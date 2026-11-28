@@ -54,6 +54,13 @@ import com.securityexpert.nexus.ui2.service.boot.Ui2Application;
  * <p>Values that differ per run (dates, tokens, cookie values, identifiers, content lengths) are normalized; a
  * response header or status that appears, disappears or changes is not. All identities are the documented
  * bootstrap defaults of a throwaway database; the machine tokens are random synthetic values.</p>
+ *
+ * <p>Recording an intentional change from CI (no local integration run needed): when a transcript differs from its
+ * golden, the full actual transcript is also written to
+ * {@code ui2/integration-tests/build/characterization-actual/<golden file name>}, and the failed {@code integration}
+ * job of {@code validation.yml} uploads that directory as the {@code characterization-actual} artifact. Download it
+ * with {@code gh run download <run-id> -n characterization-actual}, review it, and copy the files over the goldens
+ * in the same commit as the behaviour change. The data is synthetic.</p>
  */
 class HttpSurfaceCharacterizationTest {
 
@@ -984,6 +991,16 @@ class HttpSurfaceCharacterizationTest {
         return System.getenv("UI2_CHARACTERIZATION_RECORD") != null && !System.getenv("UI2_CHARACTERIZATION_RECORD").isBlank();
     }
 
+    /**
+     * On a mismatch, keeps the full actual transcript next to the build output so CI can upload it
+     * ({@code characterization-actual} artifact) and an intentional change can be recorded without a local run.
+     */
+    private static void writeActualTranscript(String resource, String actual) throws IOException {
+        Path dir = Path.of("build", "characterization-actual");
+        Files.createDirectories(dir);
+        Files.writeString(dir.resolve(resource.substring(resource.lastIndexOf('/') + 1)), actual);
+    }
+
     private static void compareToGolden(String resource, String actual) throws IOException {
         String golden;
         try (InputStream in = HttpSurfaceCharacterizationTest.class.getResourceAsStream(resource)) {
@@ -991,6 +1008,7 @@ class HttpSurfaceCharacterizationTest {
             golden = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         if (golden.equals(actual)) return;
+        writeActualTranscript(resource, actual);
         String[] expectedBlocks = golden.split("\n\n");
         String[] actualBlocks = actual.split("\n\n");
         for (int i = 0; i < Math.max(expectedBlocks.length, actualBlocks.length); i++) {
