@@ -132,4 +132,37 @@ class PolicyRevisionRecorderTest {
         assertEquals(Optional.of(M2), recorder.baseline("s", "c2", "j", M2));
         assertEquals(Optional.empty(), recorder.baseline("s", "c2", "j", null));
     }
+
+    @Test void markersAreTheSameOnlyWhenTheirJsonObjectsAreEqual() {
+        assertTrue(PolicyRevisionRecorder.sameMarker(M1, M1));
+        assertTrue(PolicyRevisionRecorder.sameMarker(M1, "{\"posix\": 1, \"uid\": \"s1\", \"publish_time\": \"2026-10-17T21:00:00+0300\"}"),
+            "PostgreSQL jsonb text reorders keys: still the same marker");
+        assertFalse(PolicyRevisionRecorder.sameMarker(M1, M2));
+        assertFalse(PolicyRevisionRecorder.sameMarker(M1, "not json"));
+        assertFalse(PolicyRevisionRecorder.sameMarker("not json", "not json"));
+        assertFalse(PolicyRevisionRecorder.sameMarker(null, null));
+        assertFalse(PolicyRevisionRecorder.sameMarker(M1, null));
+    }
+
+    @Test void theShowChangesBaselineIsTheMeasuredCursorThenTheOldestMarkerInsideTheBoundThenNone() {
+        var repository = mock(PolicyRevisionRepository.class);
+        var since = Instant.parse("2026-10-18T03:00:00Z");
+        String m0 = "{\"uid\":\"s0\",\"publish_time\":\"2026-07-01T06:00:00+0300\",\"posix\":0}";
+        var recorder = new PolicyRevisionRecorder(repository);
+        when(repository.newestMeasuredCpMarker("s", "c1", "j", since)).thenReturn(Optional.of(M1));
+        when(repository.oldestCpMarker("s", "c1", "j", since)).thenReturn(Optional.of(M2));
+        assertEquals(Optional.of(new PolicyRevisionRecorder.DiffBaseline(M1, true)), recorder.showChangesBaseline("s", "c1", "j", since));
+        // No measured row inside the bound: the oldest marker inside it, never the older measured one (m0).
+        when(repository.oldestCpMarker("s", "c2", "j", since)).thenReturn(Optional.of(M2));
+        when(repository.newestMeasuredCpMarker("s", "c2", "j", Instant.EPOCH)).thenReturn(Optional.of(m0));
+        assertEquals(Optional.of(new PolicyRevisionRecorder.DiffBaseline(M2, false)), recorder.showChangesBaseline("s", "c2", "j", since));
+        // A quiet domain: the restart point carries the last diffed marker, so there is no gap.
+        when(repository.oldestCpMarker("s", "c3", "j", since)).thenReturn(Optional.of(M1));
+        when(repository.newestMeasuredCpMarker("s", "c3", "j", Instant.EPOCH))
+            .thenReturn(Optional.of("{\"posix\": 1, \"uid\": \"s1\", \"publish_time\": \"2026-10-17T21:00:00+0300\"}"));
+        assertEquals(Optional.of(new PolicyRevisionRecorder.DiffBaseline(M1, true)), recorder.showChangesBaseline("s", "c3", "j", since));
+        assertEquals(Optional.empty(), recorder.showChangesBaseline("s", "c4", "j", since));
+        verify(repository, never()).oldestCpMarker(any(), any(), any(), argThat(at -> !since.equals(at)));
+        verify(repository, never()).latest(any(), any(), any());
+    }
 }

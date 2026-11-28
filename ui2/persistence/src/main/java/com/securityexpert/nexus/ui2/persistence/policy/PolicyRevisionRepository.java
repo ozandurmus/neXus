@@ -37,6 +37,32 @@ public class PolicyRevisionRepository {
                 r.get("revision_no", Integer.class), r.get("marker_kind", String.class), r.get("marker", String.class))));
     }
 
+    /**
+     * The Check Point show-changes cursor (last diffed marker): the published-session marker of the newest row of the
+     * container observed at or after {@code since} whose object counts were measured ({@code objects_added} is written
+     * only for a measured show-changes read). Rows older than {@code since} never count, so the cursor cannot reach back
+     * further than the caller's bound.
+     */
+    public Optional<String> newestMeasuredCpMarker(String sourceId, String containerRef, String excludingJobId, Instant since) {
+        return tx.inTransaction(db -> db.fetch("select marker::text as marker from policy_revision "
+            + "where source_id = {0} and container_ref = {1} and job_id <> {2} and marker_kind = 'CP_PUBLISHED_SESSION' "
+            + "and marker <> '{}'::jsonb and objects_added is not null and observed_at >= {3}::timestamptz "
+            + "order by observed_at desc, revision_id desc limit 1",
+            sourceId, containerRef, excludingJobId, since.toString()).stream().findFirst().map(r -> r.get("marker", String.class)));
+    }
+
+    /**
+     * The oldest published-session marker of the container observed at or after {@code since}, measured or not: the
+     * bounded restart point of the show-changes cursor when no measured row lies inside the bound.
+     */
+    public Optional<String> oldestCpMarker(String sourceId, String containerRef, String excludingJobId, Instant since) {
+        return tx.inTransaction(db -> db.fetch("select marker::text as marker from policy_revision "
+            + "where source_id = {0} and container_ref = {1} and job_id <> {2} and marker_kind = 'CP_PUBLISHED_SESSION' "
+            + "and marker <> '{}'::jsonb and observed_at >= {3}::timestamptz "
+            + "order by observed_at asc, revision_id asc limit 1",
+            sourceId, containerRef, excludingJobId, since.toString()).stream().findFirst().map(r -> r.get("marker", String.class)));
+    }
+
     /** Idempotent per (job, container): a resumed job writes the same row once. */
     public boolean record(Revision r) {
         return tx.inTransaction(db -> db.execute("insert into policy_revision(source_id, vendor, container_kind, container_ref, job_id, "
