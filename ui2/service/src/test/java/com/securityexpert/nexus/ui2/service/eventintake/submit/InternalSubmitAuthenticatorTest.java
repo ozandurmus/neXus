@@ -15,6 +15,7 @@ import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
@@ -481,6 +482,338 @@ class InternalSubmitAuthenticatorTest {
         assertNoSecretLeak(oversize, canaryBody);
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // Cases carried over from the folded eventintake.internal verifier test (2026-11-28), adapted to
+    // this API: one ACCEPTED status with MatchedSlot, 401 + closed reason codes instead of distinct
+    // TOKEN_MISMATCH / NEXT_TOKEN_EXPIRED / 503 statuses, and runtime-random tokens only.
+    // ---------------------------------------------------------------------------------------------
+
+    @Test
+    void acceptsCurrentAndNextTokensAgainstDigestOnlyConfigWithoutLeak() {
+        Instant validUntil = FIXED_NOW.plusSeconds(3600);
+        InternalSubmitTokenConfig config = new InternalSubmitTokenConfig(
+                CURRENT_SHA256_HEX, NEXT_SHA256_HEX, validUntil);
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+
+        InternalSubmitAuthResult current = authenticator.authenticateAndParse(
+                "Bearer " + CURRENT_RAW_TOKEN, VALID_BODY, config);
+        assertEquals(Status.ACCEPTED, current.status());
+        assertEquals(200, current.httpStatus());
+        assertEquals(MatchedSlot.CURRENT, current.matchedSlot());
+        assertEquals(SCOPE_UUID, current.request().scopeId());
+        assertEquals(EVENT_UUID, current.request().eventId());
+        assertNoSecretLeak(current, VALID_JSON);
+
+        // Strictly before (1 ns), exactly at (inclusive), and 1 ns after nextValidUntil.
+        InternalSubmitAuthResult before = authenticator.authenticateAndParse(
+                "Bearer " + NEXT_RAW_TOKEN, VALID_BODY, config, validUntil.minusNanos(1));
+        assertEquals(Status.ACCEPTED, before.status());
+        assertEquals(MatchedSlot.NEXT, before.matchedSlot());
+        assertEquals(SCOPE_UUID, before.request().scopeId());
+        assertEquals(EVENT_UUID, before.request().eventId());
+        assertNoSecretLeak(before, VALID_JSON);
+
+        InternalSubmitAuthResult exact = authenticator.authenticateAndParse(
+                "Bearer " + NEXT_RAW_TOKEN, VALID_BODY, config, validUntil);
+        assertEquals(Status.ACCEPTED, exact.status());
+        assertEquals(MatchedSlot.NEXT, exact.matchedSlot());
+
+        InternalSubmitAuthResult expired = authenticator.authenticateAndParse(
+                "Bearer " + NEXT_RAW_TOKEN, VALID_BODY, config, validUntil.plusNanos(1));
+        assertEquals(Status.UNAUTHORIZED, expired.status());
+        assertEquals(401, expired.httpStatus());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, expired.reasonCode());
+        assertNull(expired.request());
+        assertNull(expired.matchedSlot());
+        assertNoSecretLeak(expired, VALID_JSON);
+    }
+
+    @Test
+    void refusesNextDigestWithoutValidityBoundAtConfigurationTime() {
+        // The folded verifier accepted such a config and rejected the next token per request;
+        // this API refuses to build it at all, which is the stricter of the two.
+        assertThrows(IllegalArgumentException.class,
+                () -> new InternalSubmitTokenConfig(CURRENT_SHA256_HEX, NEXT_SHA256_HEX, null));
+        assertThrows(IllegalArgumentException.class,
+                () -> InternalSubmitTokenConfig.fromRawTokens(CURRENT_RAW_TOKEN, NEXT_RAW_TOKEN, null));
+    }
+
+    @Test
+    void rejectsWrongAndTruncatedTokensWith401() {
+        InternalSubmitTokenConfig config = InternalSubmitTokenConfig.fromRawTokens(
+                CURRENT_RAW_TOKEN, NEXT_RAW_TOKEN, FIXED_NOW.plusSeconds(3600));
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+
+        InternalSubmitAuthResult wrong = authenticator.authenticateAndParse(
+                "Bearer " + WRONG_RAW_TOKEN, VALID_BODY, config);
+        assertEquals(Status.UNAUTHORIZED, wrong.status());
+        assertEquals(401, wrong.httpStatus());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, wrong.reasonCode());
+        assertNull(wrong.request());
+
+        // Truncated by one character, still within the length bounds -> digest mismatch.
+        String truncatedLong = CURRENT_RAW_TOKEN.substring(0, CURRENT_RAW_TOKEN.length() - 1);
+        InternalSubmitAuthResult truncatedLongResult = authenticator.authenticateAndParse(
+                "Bearer " + truncatedLong, VALID_BODY, config);
+        assertEquals(Status.UNAUTHORIZED, truncatedLongResult.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, truncatedLongResult.reasonCode());
+        assertNull(truncatedLongResult.request());
+
+        // Truncated below the minimum length -> malformed header, before any digest work.
+        String truncatedShort = CURRENT_RAW_TOKEN.substring(0, InternalSubmitAuthenticator.MIN_BEARER_TOKEN_LENGTH - 1);
+        InternalSubmitAuthResult truncatedShortResult = authenticator.authenticateAndParse(
+                "Bearer " + truncatedShort, VALID_BODY, config);
+        assertEquals(Status.UNAUTHORIZED, truncatedShortResult.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_MALFORMED_AUTHORIZATION_HEADER,
+                truncatedShortResult.reasonCode());
+        assertNull(truncatedShortResult.request());
+    }
+
+    @Test
+    void rejectsMissingNonBearerWhitespaceControlAndOutOfBoundsHeadersWithClosedReasons() {
+        InternalSubmitTokenConfig config = InternalSubmitTokenConfig.fromRawToken(CURRENT_RAW_TOKEN);
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+        String half = CURRENT_RAW_TOKEN.substring(0, CURRENT_RAW_TOKEN.length() / 2);
+        String otherHalf = CURRENT_RAW_TOKEN.substring(CURRENT_RAW_TOKEN.length() / 2);
+
+        InternalSubmitAuthResult nullHeader = authenticator.authenticateAndParse(null, VALID_BODY, config);
+        assertEquals(Status.UNAUTHORIZED, nullHeader.status());
+        assertEquals(401, nullHeader.httpStatus());
+        assertEquals(InternalSubmitAuthenticator.REASON_MISSING_AUTHORIZATION_HEADER, nullHeader.reasonCode());
+        assertNull(nullHeader.request());
+
+        List<String> malformedHeaders = List.of(
+                "",
+                "   ",
+                "Bearer",
+                "Bearer ",
+                "bearer " + CURRENT_RAW_TOKEN,
+                "BEARER " + CURRENT_RAW_TOKEN,
+                "Basic " + CURRENT_RAW_TOKEN,
+                "Token " + CURRENT_RAW_TOKEN,
+                " Bearer " + CURRENT_RAW_TOKEN,
+                "Bearer  " + CURRENT_RAW_TOKEN,
+                "Bearer " + CURRENT_RAW_TOKEN + " ",
+                "Bearer " + CURRENT_RAW_TOKEN + "\t",
+                "Bearer " + CURRENT_RAW_TOKEN + "\n",
+                "Bearer " + CURRENT_RAW_TOKEN + "\r",
+                "Bearer " + half + " " + otherHalf,
+                "Bearer " + half + "\u0000" + otherHalf,
+                "Bearer " + half + "\u007f" + otherHalf,
+                "Bearer " + half + "\u00e9" + otherHalf,
+                "Bearer " + randomToken(InternalSubmitAuthenticator.MIN_BEARER_TOKEN_LENGTH - 1),
+                "Bearer " + randomToken(InternalSubmitAuthenticator.MAX_BEARER_TOKEN_LENGTH + 1));
+
+        for (int i = 0; i < malformedHeaders.size(); i++) {
+            InternalSubmitAuthResult result = authenticator.authenticateAndParse(
+                    malformedHeaders.get(i), VALID_BODY, config);
+            assertEquals(Status.UNAUTHORIZED, result.status(), "Header case " + i + " must be UNAUTHORIZED");
+            assertEquals(401, result.httpStatus());
+            assertEquals(InternalSubmitAuthenticator.REASON_MALFORMED_AUTHORIZATION_HEADER, result.reasonCode(),
+                    "Header case " + i + " must be MALFORMED_AUTHORIZATION_HEADER");
+            assertNull(result.request());
+            assertNull(result.matchedSlot());
+            assertNoSecretLeak(result, VALID_JSON);
+        }
+    }
+
+    @Test
+    void acceptsBoundaryLengthTokensAndRejectsOneOutsideEvenWithMatchingDigest() {
+        int min = InternalSubmitAuthenticator.MIN_BEARER_TOKEN_LENGTH;
+        int max = InternalSubmitAuthenticator.MAX_BEARER_TOKEN_LENGTH;
+        String minToken = randomToken(min);
+        String maxToken = randomToken(max);
+        InternalSubmitTokenConfig config = new InternalSubmitTokenConfig(
+                sha256Hex(minToken), sha256Hex(maxToken), FIXED_NOW.plusSeconds(3600));
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+
+        InternalSubmitAuthResult minResult = authenticator.authenticateAndParse(
+                "Bearer " + minToken, VALID_BODY, config);
+        assertEquals(Status.ACCEPTED, minResult.status());
+        assertEquals(MatchedSlot.CURRENT, minResult.matchedSlot());
+
+        InternalSubmitAuthResult maxResult = authenticator.authenticateAndParse(
+                "Bearer " + maxToken, VALID_BODY, config);
+        assertEquals(Status.ACCEPTED, maxResult.status());
+        assertEquals(MatchedSlot.NEXT, maxResult.matchedSlot());
+
+        // A digest-only configuration must not admit a token outside the bounds.
+        String belowMin = randomToken(min - 1);
+        String aboveMax = randomToken(max + 1);
+        InternalSubmitTokenConfig outOfBounds = new InternalSubmitTokenConfig(
+                sha256Hex(belowMin), sha256Hex(aboveMax), FIXED_NOW.plusSeconds(3600));
+        for (String token : List.of(belowMin, aboveMax)) {
+            InternalSubmitAuthResult rejected = authenticator.authenticateAndParse(
+                    "Bearer " + token, VALID_BODY, outOfBounds);
+            assertEquals(Status.UNAUTHORIZED, rejected.status());
+            assertEquals(InternalSubmitAuthenticator.REASON_MALFORMED_AUTHORIZATION_HEADER, rejected.reasonCode());
+            assertNull(rejected.request());
+        }
+    }
+
+    @Test
+    void missingConfigFailsClosedWith401AfterTheBodyCap() {
+        // The folded verifier answered 503 VERIFIER_NOT_CONFIGURED before the body cap; this API keeps the
+        // body cap first and answers 401 CONFIG_UNAVAILABLE (see InternalSubmitAuthenticator Javadoc).
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+        byte[] oversizeMalformed = ("{" + "x".repeat(InternalSubmitAuthenticator.MAX_BODY_BYTES + 100))
+                .getBytes(StandardCharsets.UTF_8);
+
+        InternalSubmitAuthResult oversize = authenticator.authenticateAndParse(null, oversizeMalformed, null);
+        assertEquals(Status.PAYLOAD_TOO_LARGE, oversize.status());
+        assertEquals(413, oversize.httpStatus());
+        assertNull(oversize.request());
+
+        InternalSubmitAuthResult noConfig = authenticator.authenticateAndParse(
+                "Bearer " + CURRENT_RAW_TOKEN, VALID_BODY, null, FIXED_NOW);
+        assertEquals(Status.UNAUTHORIZED, noConfig.status());
+        assertEquals(401, noConfig.httpStatus());
+        assertEquals(InternalSubmitAuthenticator.REASON_CONFIG_UNAVAILABLE, noConfig.reasonCode());
+        assertNull(noConfig.request());
+
+        InternalSubmitAuthResult noConfigNoHeaderNoBody = authenticator.authenticateAndParse(
+                null, null, null, FIXED_NOW);
+        assertEquals(Status.UNAUTHORIZED, noConfigNoHeaderNoBody.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_CONFIG_UNAVAILABLE, noConfigNoHeaderNoBody.reasonCode());
+    }
+
+    @Test
+    void rejectsInvalidHexDigestsInBothSlotsWithoutEchoingInput() {
+        Instant validUntil = FIXED_NOW.plusSeconds(3600);
+        String validLowerHex = sha256Hex(randomToken(InternalSubmitAuthenticator.MIN_BEARER_TOKEN_LENGTH));
+        String sentinel = "digest-sentinel-" + randomToken(InternalSubmitAuthenticator.MIN_BEARER_TOKEN_LENGTH);
+        List<String> invalidDigests = List.of(
+                "",
+                "   ",
+                validLowerHex.substring(1),
+                validLowerHex + validLowerHex.charAt(0),
+                validLowerHex.toUpperCase(),
+                'g' + validLowerHex.substring(1),
+                " " + validLowerHex,
+                validLowerHex + " ",
+                sentinel);
+
+        for (String badDigest : invalidDigests) {
+            IllegalArgumentException currentEx = assertThrows(IllegalArgumentException.class,
+                    () -> new InternalSubmitTokenConfig(badDigest));
+            IllegalArgumentException nextEx = assertThrows(IllegalArgumentException.class,
+                    () -> new InternalSubmitTokenConfig(CURRENT_SHA256_HEX, badDigest, validUntil));
+            if (!badDigest.isBlank()) {
+                assertFalse(currentEx.getMessage().contains(badDigest), "Current digest echoed");
+                assertFalse(nextEx.getMessage().contains(badDigest), "Next digest echoed");
+            }
+        }
+    }
+
+    @Test
+    void oversizeBodyWithConfiguredDigestAndNoHeaderIs413() {
+        InternalSubmitTokenConfig config = InternalSubmitTokenConfig.fromRawToken(CURRENT_RAW_TOKEN);
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+        byte[] oversizeMalformed = ("{not-json-" + "z".repeat(InternalSubmitAuthenticator.MAX_BODY_BYTES))
+                .getBytes(StandardCharsets.UTF_8);
+        assertTrue(oversizeMalformed.length > InternalSubmitAuthenticator.MAX_BODY_BYTES);
+
+        InternalSubmitAuthResult result = authenticator.authenticateAndParse(null, oversizeMalformed, config);
+        assertEquals(Status.PAYLOAD_TOO_LARGE, result.status());
+        assertEquals(413, result.httpStatus());
+        assertEquals(InternalSubmitAuthenticator.REASON_BODY_EXCEEDS_MAX_BYTES, result.reasonCode());
+        assertNull(result.request());
+    }
+
+    @Test
+    void rejectsFurtherSchemaAndUuidViolationsWith400() {
+        InternalSubmitTokenConfig config = InternalSubmitTokenConfig.fromRawToken(CURRENT_RAW_TOKEN);
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+        String scope = SCOPE_UUID.toString();
+        String event = EVENT_UUID.toString();
+        List<String> invalidPayloads = List.of(
+                "{\"scope_id\":\"" + scope + "\",\"event_id\":\"" + event.toUpperCase() + "\"}",
+                "{\"scope_id\":\"" + scope + " \",\"event_id\":\"" + event + "\"}",
+                "{\"scope_id\":\" " + scope + "\",\"event_id\":\"" + event + "\"}",
+                "{\"scope_id\":\"" + scope + "\",\"event_id\":\" " + event + " \"}",
+                "{\"scope_id\":\"" + scope.substring(0, scope.length() - 1) + "\",\"event_id\":\"" + event + "\"}",
+                "{\"scope_id\":\"" + scope + "\\n\",\"event_id\":\"" + event + "\"}",
+                "{malformed");
+
+        for (int i = 0; i < invalidPayloads.size(); i++) {
+            InternalSubmitAuthResult result = authenticator.authenticateAndParse(
+                    "Bearer " + CURRENT_RAW_TOKEN, invalidPayloads.get(i).getBytes(StandardCharsets.UTF_8), config);
+            assertEquals(Status.INVALID_PAYLOAD, result.status(), "Payload case " + i + " must be INVALID_PAYLOAD");
+            assertEquals(400, result.httpStatus());
+            assertNull(result.request());
+            assertNoSecretLeak(result, VALID_JSON);
+        }
+    }
+
+    @Test
+    void bearerAuthPrecedesEveryBodyCheckIncludingNullAndEmptyBodies() {
+        Instant validUntil = FIXED_NOW.plusSeconds(3600);
+        InternalSubmitTokenConfig config = InternalSubmitTokenConfig.fromRawTokens(
+                CURRENT_RAW_TOKEN, NEXT_RAW_TOKEN, validUntil);
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+        byte[] broken = "{broken".getBytes(StandardCharsets.UTF_8);
+
+        InternalSubmitAuthResult badAuthBadJson = authenticator.authenticateAndParse(
+                "Bearer " + WRONG_RAW_TOKEN, broken, config);
+        assertEquals(Status.UNAUTHORIZED, badAuthBadJson.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, badAuthBadJson.reasonCode());
+
+        InternalSubmitAuthResult missingAuthNullBody = authenticator.authenticateAndParse(null, null, config);
+        assertEquals(Status.UNAUTHORIZED, missingAuthNullBody.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_MISSING_AUTHORIZATION_HEADER,
+                missingAuthNullBody.reasonCode());
+        assertNull(missingAuthNullBody.request());
+
+        InternalSubmitAuthResult badTokenNullBody = authenticator.authenticateAndParse(
+                "Bearer " + WRONG_RAW_TOKEN, null, config);
+        assertEquals(Status.UNAUTHORIZED, badTokenNullBody.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, badTokenNullBody.reasonCode());
+
+        InternalSubmitAuthResult badTokenEmptyBody = authenticator.authenticateAndParse(
+                "Bearer " + WRONG_RAW_TOKEN, new byte[0], config);
+        assertEquals(Status.UNAUTHORIZED, badTokenEmptyBody.status());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, badTokenEmptyBody.reasonCode());
+
+        InternalSubmitAuthResult expiredNextNullBody = authenticator.authenticateAndParse(
+                "Bearer " + NEXT_RAW_TOKEN, null, config, validUntil.plusNanos(1));
+        assertEquals(Status.UNAUTHORIZED, expiredNextNullBody.status());
+        assertEquals(401, expiredNextNullBody.httpStatus());
+        assertEquals(InternalSubmitAuthenticator.REASON_INVALID_OR_EXPIRED_TOKEN, expiredNextNullBody.reasonCode());
+        assertNull(expiredNextNullBody.request());
+    }
+
+    @Test
+    void neverLeaksTokensDigestsOrTokenShapedFieldValuesAcrossAllOutcomes() {
+        Instant validUntil = FIXED_NOW.plusSeconds(3600);
+        InternalSubmitTokenConfig config = InternalSubmitTokenConfig.fromRawTokens(
+                CURRENT_RAW_TOKEN, NEXT_RAW_TOKEN, validUntil);
+        InternalSubmitAuthenticator authenticator = new InternalSubmitAuthenticator(FIXED_CLOCK);
+        String tokenShapedField = "{\"scope_id\":\"" + CURRENT_RAW_TOKEN + "\"}";
+        String digestShapedField = "{\"scope_id\":\"" + SCOPE_UUID + "\",\"event_id\":\"" + CURRENT_SHA256_HEX + "\"}";
+
+        List<InternalSubmitAuthResult> results = List.of(
+                authenticator.authenticateAndParse("Bearer " + CURRENT_RAW_TOKEN, VALID_BODY, config, FIXED_NOW),
+                authenticator.authenticateAndParse("Bearer " + NEXT_RAW_TOKEN, VALID_BODY, config, FIXED_NOW),
+                authenticator.authenticateAndParse("Bearer " + CURRENT_RAW_TOKEN, VALID_BODY, null, FIXED_NOW),
+                authenticator.authenticateAndParse("Bearer " + CURRENT_RAW_TOKEN,
+                        "x".repeat(1025).getBytes(StandardCharsets.UTF_8), config, FIXED_NOW),
+                authenticator.authenticateAndParse("Basic " + CURRENT_RAW_TOKEN, VALID_BODY, config, FIXED_NOW),
+                authenticator.authenticateAndParse("Bearer " + WRONG_RAW_TOKEN, VALID_BODY, config, FIXED_NOW),
+                authenticator.authenticateAndParse("Bearer " + NEXT_RAW_TOKEN, VALID_BODY, config,
+                        validUntil.plusSeconds(1)),
+                authenticator.authenticateAndParse("Bearer " + CURRENT_RAW_TOKEN,
+                        tokenShapedField.getBytes(StandardCharsets.UTF_8), config, FIXED_NOW),
+                authenticator.authenticateAndParse("Bearer " + CURRENT_RAW_TOKEN,
+                        digestShapedField.getBytes(StandardCharsets.UTF_8), config, FIXED_NOW));
+
+        for (InternalSubmitAuthResult result : results) {
+            assertFalse(result.reasonCode().isBlank());
+            assertNoSecretLeak(result, VALID_JSON);
+        }
+        assertEquals(Status.INVALID_PAYLOAD, results.get(7).status());
+        assertEquals(Status.INVALID_PAYLOAD, results.get(8).status());
+    }
+
     private static void assertNoSecretLeak(InternalSubmitAuthResult result, String rawBody) {
         assertNoSecretLeak(result.toString() + " | " + result.reasonCode(), rawBody);
     }
@@ -500,6 +833,12 @@ class InternalSubmitAuthenticatorTest {
         byte[] bytes = new byte[byteLength];
         RANDOM.nextBytes(bytes);
         return URL_ENCODER.encodeToString(bytes);
+    }
+
+    /** Random RFC 6750 b64token of exactly {@code length} characters. */
+    private static String randomToken(int length) {
+        String encoded = generateRawToken(length * 3 / 4 + 3);
+        return encoded.substring(0, length);
     }
 
     private static String generateDistinctRawToken(int byteLength, String... existing) {

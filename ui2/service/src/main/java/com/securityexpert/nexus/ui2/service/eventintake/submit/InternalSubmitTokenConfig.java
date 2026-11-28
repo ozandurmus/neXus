@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.eventintake.submit;
 
 import static com.securityexpert.nexus.ui2.service.eventintake.submit.InternalSubmitAuthenticator.MAX_BEARER_TOKEN_LENGTH;
+import static com.securityexpert.nexus.ui2.service.eventintake.submit.InternalSubmitAuthenticator.MIN_BEARER_TOKEN_LENGTH;
 
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
@@ -21,7 +22,7 @@ import java.util.regex.Pattern;
  */
 public final class InternalSubmitTokenConfig {
 
-    public static final int MIN_RAW_TOKEN_LENGTH = 32;
+    public static final int MIN_RAW_TOKEN_LENGTH = MIN_BEARER_TOKEN_LENGTH;
 
     private static final String SHA_256_ALGORITHM = "SHA-256";
     private static final Pattern LOWERCASE_SHA256_HEX_PATTERN = Pattern.compile("^[0-9a-f]{64}$");

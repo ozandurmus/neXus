@@ -172,6 +172,7 @@ test('export_reference.sql covers the P1 tables with the right categories', () =
     'ADDR cutover_segment.blocks elements', 'ADDR cutover_segment.peer_blocks elements',
     'ADDR cutover_assessment_flow.flow flow_addresses', 'HOST zone_matrix_version.content zone_names',
     'ADDR zone_matrix_version.content zone_blocks', 'ADDR zone_matrix_finding.violated_cells witness_ranges',
+    'HOST zone_matrix_run.zone_definition_gaps gap_names', 'ADDR zone_matrix_run.zone_definition_gaps gap_ranges',
     'HOST script.egress host_port_array', 'HOST script_run.egress_declared host_port_array',
     'HOST ldap_settings.servers host_port_array',
   ]) assert.ok(json.has(expected), `JSON source ${expected}`);
@@ -181,6 +182,7 @@ test('export_reference.sql covers the P1 tables with the right categories', () =
   for (const key of [
     "''zones''", "''blocks''", "''name''", "''flowSource''", "''flowDestination''", "''flowSources''", "''sourceRange''",
     "''witness''", "''source_range''", "''destination_range''",
+    "''rule_name''", "''section_name''", "''unassigned_private_ranges''",
   ]) {
     assert.ok(SQL_CODE.includes(key), `reads ${key}`);
   }

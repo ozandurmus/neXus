@@ -12,6 +12,14 @@ export const FRAMEWORK_LABELS: Readonly<Record<string, string>> = {
   FINANCIAL_BASELINE: "Financial Baseline",
 };
 
+/** One report parameter as a named value; ZM-01's opaque ids stay ids, RPT-02's framework keeps its label. */
+export function parameterLabel(key: string, value: string): string {
+  if (key === "policy_id") return `policy ${value}`;
+  if (key === "outcome") return `outcome ${value}`;
+  if (key === "include_blocks_appendix") return value === "true" ? "blocks appendix" : `blocks appendix ${value}`;
+  return `${key} ${FRAMEWORK_LABELS[value] ?? value}`;
+}
+
 export function toneOf(word: string): Tone {
   const w = word.toUpperCase();
   if (["OK", "HEALTHY", "READY", "CURRENT", "SUCCEEDED", "RESOLVED", "COLLECTED"].includes(w)) return "ok";
@@ -39,7 +47,7 @@ export function ReportDocumentPanel({ doc }: { readonly doc: ReportDocumentView 
         </Stack>
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{doc.question}</Typography>
         <Typography variant="caption">Generated {formatStamp(doc.generated_at)} · {Object.entries(doc.parameters)
-          .map(([k, v]) => `${k} ${FRAMEWORK_LABELS[v] ?? v}`).join(" · ")}</Typography>
+          .map(([k, v]) => parameterLabel(k, v)).join(" · ")}</Typography>
       </Box>
       <Box>
         <Typography variant="subtitle2">Data as of</Typography>

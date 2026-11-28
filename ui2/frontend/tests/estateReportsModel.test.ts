@@ -22,6 +22,7 @@ function template(id: string, missing: string[] = []) {
     question: `Question for ${id}`,
     formats: ["PDF", "CSV"] as const,
     framework_parameter: false,
+    zone_matrix_parameters: false,
     missing_reads: missing,
   };
 }
