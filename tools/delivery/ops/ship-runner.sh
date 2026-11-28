@@ -105,7 +105,7 @@ ci_failed_excerpt() {
   pr=$(printf '%s' "$why" | sed -nE 's#.*pull request checks failed \([^)]*/pull/([0-9]+)[^)]*\).*#\1#p' | head -1)
   [ -n "$pr" ] || { printf '\n### CI failed test lines\nCI log excerpt unavailable: no PR number in the failure reason\n'; return 0; }
   err=$(mktemp 2>/dev/null || echo /tmp/ci-excerpt.$$)
-  if ! runs=$(gh pr checks "$pr" --json name,state,link --jq '.[] | select(.state=="FAILURE" or .state=="FAILED" or .state=="ERROR") | .link' 2>"$err"); then
+  if ! runs=$(cd "$REPO" && gh pr checks "$pr" --json name,state,link --jq '.[] | select(.state=="FAILURE" or .state=="FAILED" or .state=="ERROR") | .link' 2>"$err"); then
     printf '\n### CI failed test lines\nCI log excerpt unavailable: %s\n' "$(head -c 200 "$err" | tr '\n' ' ')"; rm -f "$err"; return 0
   fi
   rm -f "$err"
@@ -113,7 +113,7 @@ ci_failed_excerpt() {
   [ -n "$runs" ] || { printf '\n### CI failed test lines\nCI log excerpt unavailable: no failed check run found\n'; return 0; }
   for rid in $runs; do
     printf '\n### CI failed test lines (run %s)\n' "$rid"
-    if out=$(gh run view "$rid" --log-failed 2>&1); then
+    if out=$(cd "$REPO" && gh run view "$rid" --log-failed 2>&1); then
       out=$(printf '%s\n' "$out" | ci_log_filter)
       [ -n "$out" ] && printf '%s\n' "$out" || printf 'CI log excerpt unavailable: no matching lines\n'
     else

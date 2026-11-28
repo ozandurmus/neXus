@@ -563,3 +563,12 @@ def test_ci_failed_excerpt_uses_failed_runs(ops):
             '"run view") printf "j\\ts\\t2026-11-28T10:00:00.0Z X FAILED\\n";; esac; }')
     r = ops.source("ship-runner.sh", f'{stub}\nci_failed_excerpt "{why}"')
     assert "run 777" in r.stdout and "X FAILED" in r.stdout
+
+
+def test_ci_failed_excerpt_runs_gh_inside_repo(ops, tmp_path):
+    why = "pull request checks failed (https://github.com/o/r/pull/42): integration; not merged"
+    stub = ('gh() { case "$1 $2" in "pr checks") echo "https://github.com/o/r/actions/runs/777/job/1"; pwd >&2;; '
+            '"run view") printf "j\\ts\\t2026-11-28T10:00:00.0Z cwd=%s FAILED\\n" "$(pwd -P)";; esac; }')
+    repo = tmp_path.resolve()
+    r = ops.source("ship-runner.sh", f'REPO="{repo}"\n{stub}\nci_failed_excerpt "{why}"')
+    assert f"cwd={repo}" in r.stdout
