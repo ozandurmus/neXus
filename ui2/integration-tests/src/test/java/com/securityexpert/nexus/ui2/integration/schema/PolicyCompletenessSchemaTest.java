@@ -5,15 +5,21 @@ import static org.junit.jupiter.api.Assertions.*;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
 import java.sql.SQLException;
+import java.time.Instant;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeSet;
 
+import org.jooq.SQLDialect;
+import org.jooq.impl.DSL;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.capability.GateRegistryFixtureLoader;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
+import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyRevisionRepository;
 
 /**
  * V163 (policy collection completeness, PO approval 2026-10-18): the seven approved gate rows against the fixture, the
@@ -169,6 +175,55 @@ class PolicyCompletenessSchemaTest {
                 + "values ('pan-2', 'pan_config_log', 'yesterday', 'j2')"));
         assertThrows(SQLException.class, () -> run("insert into policy_change_cursor(source_id, change_source, last_receive_time, updated_job_id) "
                 + "values ('pan-2', 'cp_something', '2026/10/18 06:00:02', 'j2')"));
+    }
+
+    /**
+     * The Check Point show-changes cursor (PO decision 2026-11-26 Q6 safeguard 5) is derived from these rows: the newest
+     * measured row inside the bound, else the oldest marker inside it. A months-old measured row is never reached, a row
+     * without a marker is never a cursor, and an UNCHANGED caught-up row carries its measured counts.
+     */
+    @Test void theShowChangesCursorReadsOnlyCheckPointMarkersInsideItsBound() throws Exception {
+        String head = "insert into policy_revision(source_id, vendor, container_kind, container_ref, job_id, observed_at, revision_no, "
+                + "change_state, unknown_reason, marker_kind, marker, complete, objects_added, objects_modified, objects_removed) values ";
+        run(head + "('mds-cursor', 'check_point', 'domain', 'dc', 'jc-old', timestamptz '2026-07-01 03:30:00+00', 1, 'UNKNOWN', "
+                + "'NO_PREVIOUS_MARKER', 'CP_PUBLISHED_SESSION', " + marker("s0", 0) + ", true, 4, 0, 0)");
+        run(head + "('mds-cursor', 'check_point', 'domain', 'dc', 'jc-06', timestamptz '2026-10-18 03:30:00+00', 2, 'CHANGED', null, "
+                + "'CP_PUBLISHED_SESSION', " + marker("s1", 1) + ", true, 2, 1, 0)");
+        run(head + "('mds-cursor', 'check_point', 'domain', 'dc', 'jc-0930', timestamptz '2026-10-18 06:55:00+00', 3, 'CHANGED', null, "
+                + "'CP_PUBLISHED_SESSION', " + marker("s2", 2) + ", true, null, null, null)");
+        run(head + "('mds-cursor', 'check_point', 'domain', 'dc', 'jc-12', timestamptz '2026-10-18 09:30:00+00', 3, 'UNCHANGED', null, "
+                + "'CP_PUBLISHED_SESSION', " + marker("s2", 2) + ", true, 1, 0, 0)");
+        run(head + "('mds-cursor', 'check_point', 'domain', 'dc', 'jc-x', timestamptz '2026-10-18 15:10:00+00', 3, 'UNKNOWN', "
+                + "'SIGNAL_UNAVAILABLE', null, '{}'::jsonb, false, null, null, null)");
+        run(head + "('mds-cursor', 'check_point', 'domain', 'dc', 'jc-18', timestamptz '2026-10-18 15:30:00+00', 4, 'CHANGED', null, "
+                + "'CP_PUBLISHED_SESSION', " + marker("s3", 3) + ", true, null, null, null)");
+        run(head + "('mds-cursor', 'check_point', 'domain', 'other', 'jc-12', timestamptz '2026-10-18 09:31:00+00', 1, 'UNCHANGED', null, "
+                + "'CP_PUBLISHED_SESSION', " + marker("s9", 9) + ", true, 5, 0, 0)");
+        var revisions = new PolicyRevisionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+        Instant for12 = Instant.parse("2026-10-18T03:00:00Z"), for18 = Instant.parse("2026-10-18T09:00:00Z"),
+                for00 = Instant.parse("2026-10-18T15:00:00Z"), later = Instant.parse("2026-10-19T03:00:00Z");
+        assertEquals("s2", uid(revisions.newestMeasuredCpMarker("mds-cursor", "dc", "jc-now", for12)), "the caught-up UNCHANGED row is the cursor");
+        assertEquals("s1", uid(revisions.newestMeasuredCpMarker("mds-cursor", "dc", "jc-12", for12)), "the job's own row never counts");
+        assertEquals("s1", uid(revisions.oldestCpMarker("mds-cursor", "dc", "jc-now", for12)));
+        assertEquals("s2", uid(revisions.newestMeasuredCpMarker("mds-cursor", "dc", "jc-now", for18)));
+        assertTrue(revisions.newestMeasuredCpMarker("mds-cursor", "dc", "jc-now", for00).isEmpty(), "unmeasured rows are never the cursor");
+        assertEquals("s3", uid(revisions.oldestCpMarker("mds-cursor", "dc", "jc-now", for00)), "a row without a marker is skipped");
+        assertTrue(revisions.newestMeasuredCpMarker("mds-cursor", "dc", "jc-now", later).isEmpty(), "the months-old measured row is outside the bound");
+        assertTrue(revisions.oldestCpMarker("mds-cursor", "dc", "jc-now", later).isEmpty());
+        assertEquals("s0", uid(revisions.oldestCpMarker("mds-cursor", "dc", "jc-now", Instant.EPOCH)), "it exists; only the bound keeps it out");
+        assertTrue(revisions.oldestCpMarker("mds-cursor", "missing", "jc-now", Instant.EPOCH).isEmpty());
+        try (var db = fixture.migrateConnection()) {
+            assertEquals("1|0|0", scalar(db, "select objects_added || '|' || objects_modified || '|' || objects_removed from policy_revision "
+                    + "where job_id = 'jc-12' and container_ref = 'dc' and change_state = 'UNCHANGED'"));
+        }
+    }
+
+    private static String marker(String uid, int posix) {
+        return "'{\"uid\":\"" + uid + "\",\"publish_time\":\"2026-10-18T06:00:00+0300\",\"posix\":" + posix + "}'::jsonb";
+    }
+
+    private static String uid(Optional<String> markerJson) throws Exception {
+        return new com.fasterxml.jackson.databind.ObjectMapper().readTree(markerJson.orElseThrow()).path("uid").asText();
     }
 
     private static String scalar(Connection db, String sql) throws SQLException {

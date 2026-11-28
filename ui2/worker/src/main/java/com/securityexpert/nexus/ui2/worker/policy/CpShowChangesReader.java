@@ -47,7 +47,9 @@ import com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope;
  *       job started outside the window.</li>
  *   <li><b>Bounds.</b> At most {@value PolicyCompletenessGates#CP_SHOW_CHANGES_MAX_OFFSETS} offsets of
  *       {@code limit 10} sessions; {@code show-task} polled every 5 s, at most 24 polls per task; 60 s per command, no
- *       retry; one extra trusted MDS session for the whole read (the same connect path as the collector), serial.</li>
+ *       retry; one extra trusted MDS session for the whole read (the same connect path as the collector), serial. When
+ *       the last allowed offset still returns a full page, the span was not read to its end: {@code UNKNOWN}
+ *       ({@code TRUNCATED}), never a measured sum.</li>
  *   <li><b>Fail closed.</b> An error, a missing task id, a failed or unfinished task or an unknown shape is {@code UNKNOWN}:
  *       the domain was already collected fully (as before), the revision is recorded without a change list, and no
  *       evidence is stored. The reader never throws for those.</li>
@@ -142,6 +144,7 @@ final class CpShowChangesReader {
             session = collector.openSession(run, deadline, lease);
             Map<String, Session> sessions = new LinkedHashMap<>();
             int unattributed = 0;
+            boolean reachedEnd = false;
             for (int page = 0; page < PolicyCompletenessGates.CP_SHOW_CHANGES_MAX_OFFSETS; page++) {
                 int offset = page * PolicyCompletenessGates.CP_SHOW_CHANGES_LIMIT;
                 JsonNode started1 = exec(session, PolicyCompletenessGates.C1_SHOW_CHANGES,
@@ -151,8 +154,10 @@ final class CpShowChangesReader {
                 JsonNode task = waitForTask(session, domainName, taskId, deadline, lease, polls);
                 int[] pageStats = {0, 0};
                 unattributed += absorb(task, sessions, pageStats);
-                if (pageStats[0] < PolicyCompletenessGates.CP_SHOW_CHANGES_LIMIT) break;
+                if (pageStats[0] < PolicyCompletenessGates.CP_SHOW_CHANGES_LIMIT) { reachedEnd = true; break; }
             }
+            // The last allowed page was full: sessions may lie beyond it, so the sums are not the whole span.
+            if (!reachedEnd) throw new Unknown("TRUNCATED");
             int added = 0, modified = 0, deleted = 0;
             List<Evidence> rows = new ArrayList<>();
             for (Session s : sessions.values()) {

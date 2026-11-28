@@ -199,6 +199,37 @@ class CpShowChangesReaderTest {
         assertEquals(20, commands.stream().filter(c -> c.contains("show-changes")).count());
     }
 
+    @Test void aSpanLongerThanTwentyOffsetsIsTruncatedUnknownAndStoresNothing() {
+        answers = command -> {
+            if (command.contains("show-changes")) return "{\"task-id\":\"" + TASK + "\"}";
+            int page = (int) commands.stream().filter(c -> c.contains("show-changes")).count();
+            StringBuilder changes = new StringBuilder();
+            for (int i = 0; i < 10; i++) changes.append(i == 0 ? "" : ",").append(change("s-" + page + "-" + i, "u", 1, 0, 0));
+            return task("succeeded", "{\"changes\":[" + changes + "]}");
+        };
+        var result = read(reader(trial(), signed, OPEN), PREVIOUS, CURRENT);
+        assertEquals("UNKNOWN", result.outcome());
+        assertEquals("TRUNCATED", result.reason());
+        assertFalse(result.measured(), "a truncated span never becomes measured counts");
+        assertEquals(0, result.added());
+        verify(evidence, never()).save(any(), any(), any(), any());
+        verify(transport).disconnect(session);
+    }
+
+    @Test void aSpanThatEndsOnTheLastAllowedOffsetIsComplete() {
+        answers = command -> {
+            if (command.contains("show-changes")) return "{\"task-id\":\"" + TASK + "\"}";
+            int page = (int) commands.stream().filter(c -> c.contains("show-changes")).count();
+            StringBuilder changes = new StringBuilder();
+            for (int i = 0; i < (page < 20 ? 10 : 9); i++) changes.append(i == 0 ? "" : ",").append(change("s-" + page + "-" + i, "u", 1, 0, 0));
+            return task("succeeded", "{\"changes\":[" + changes + "]}");
+        };
+        var result = read(reader(trial(), signed, OPEN), PREVIOUS, CURRENT);
+        assertEquals("COLLECTED", result.outcome());
+        assertEquals(199, result.sessions());
+        assertEquals(20, commands.stream().filter(c -> c.contains("show-changes")).count());
+    }
+
     @Test void aTaskThatNeverFinishesIsUnknownAfterExactlyTwentyFourPollsAndStoresNothing() {
         answers = command -> command.contains("show-changes") ? "{\"task-id\":\"" + TASK + "\"}" : task("in progress", "");
         var result = read(reader(trial(), signed, OPEN), PREVIOUS, CURRENT);
