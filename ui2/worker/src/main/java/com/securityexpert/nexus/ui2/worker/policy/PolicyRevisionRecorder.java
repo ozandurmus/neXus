@@ -60,6 +60,41 @@ public final class PolicyRevisionRecorder {
     }
 
     /**
+     * Where a show-changes read of one domain starts. {@code continuous} is true when everything up to the marker was
+     * diffed: the marker is the last diffed one, or a restart point carrying that same marker (nothing published since).
+     * False when the restart point leaves the changes before it UNKNOWN.
+     */
+    record DiffBaseline(String markerJson, boolean continuous) {}
+
+    /**
+     * The show-changes cursor of a Check Point domain inside the bound {@code since}: the newest measured marker observed
+     * since then, else the oldest marker observed since then (the restart point), else none (the caller then reads nothing
+     * and this run's marker becomes the start). The baseline is never a row observed before {@code since}, so a read never
+     * reaches back past the bound; an older measured row is only compared with the restart point to tell whether a gap
+     * exists.
+     */
+    Optional<DiffBaseline> showChangesBaseline(String sourceId, String container, String jobId, Instant since) {
+        var measured = repository.newestMeasuredCpMarker(sourceId, container, jobId, since);
+        if (measured.isPresent()) return Optional.of(new DiffBaseline(measured.get(), true));
+        var restart = repository.oldestCpMarker(sourceId, container, jobId, since);
+        if (restart.isEmpty()) return Optional.empty();
+        boolean continuous = repository.newestMeasuredCpMarker(sourceId, container, jobId, Instant.EPOCH)
+            .filter(lastDiffed -> sameMarker(lastDiffed, restart.get())).isPresent();
+        return Optional.of(new DiffBaseline(restart.get(), continuous));
+    }
+
+    /** Two markers are the same when their JSON objects are equal (key order ignored); null or unreadable is never the same. */
+    static boolean sameMarker(String a, String b) {
+        if (a == null || b == null) return false;
+        try {
+            JsonNode left = JSON.readTree(a), right = JSON.readTree(b);
+            return left != null && left.isObject() && left.equals(right);
+        } catch (java.io.IOException unreadable) {
+            return false;
+        }
+    }
+
+    /**
      * Writes the rows of one run and links the evidence the readers stored in the same run.
      *
      * @param since the job's start: rule revisions recorded after it belong to this collection

@@ -44,6 +44,26 @@ class PolicyCompletenessRepositoriesTest {
         assertTrue(new PolicyRevisionRepository(boundary(q -> none("revision_no", "marker_kind", "marker"))).latest("a", "b", "c").isEmpty());
     }
 
+    @Test void theShowChangesCursorIsReadOnlyInsideItsBoundFromCheckPointMarkers() {
+        var since = Instant.parse("2026-10-18T03:00:00Z");
+        var repository = new PolicyRevisionRepository(boundary(q -> one(new String[] {"marker"}, new String[] {"{\"uid\": \"s1\"}"})));
+        assertEquals(Optional.of("{\"uid\": \"s1\"}"), repository.newestMeasuredCpMarker("mds-1", "domain-1", "job-9", since));
+        assertEquals(Optional.of("{\"uid\": \"s1\"}"), repository.oldestCpMarker("mds-1", "domain-1", "job-9", since));
+        for (String query : sql) {
+            assertTrue(query.contains("job_id <> ?"));
+            assertTrue(query.contains("marker_kind = 'CP_PUBLISHED_SESSION'"));
+            assertTrue(query.contains("marker <> '{}'::jsonb"));
+            assertTrue(query.contains("observed_at >= ?::timestamptz"), "never older than the bound");
+            assertTrue(query.contains("limit 1"));
+        }
+        assertTrue(sql.get(0).contains("objects_added is not null"), "only a measured row is the last diffed marker");
+        assertTrue(sql.get(0).contains("order by observed_at desc, revision_id desc"));
+        assertFalse(sql.get(1).contains("objects_added"));
+        assertTrue(sql.get(1).contains("order by observed_at asc, revision_id asc"));
+        assertEquals(List.of("mds-1", "domain-1", "job-9", "2026-10-18T03:00:00Z", "mds-1", "domain-1", "job-9", "2026-10-18T03:00:00Z"), bindings);
+        assertTrue(new PolicyRevisionRepository(boundary(q -> none("marker"))).oldestCpMarker("a", "b", "c", since).isEmpty());
+    }
+
     @Test void aRevisionIsWrittenOncePerJobAndContainerWithNullCountsKeptNull() {
         var repository = new PolicyRevisionRepository(boundary(q -> new MockResult[] { new MockResult(1) }));
         assertTrue(repository.record(new PolicyRevisionRepository.Revision("mds-1", "check_point", "domain", "domain-1", "job-1", 2,
