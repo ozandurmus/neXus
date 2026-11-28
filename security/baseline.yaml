@@ -376,83 +376,43 @@
     },
     {
       "tool": "trivy",
-      "rule": "CVE-2026-107364",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: krb5-libs",
-      "reason": "krb5-libs in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): Red Hat lists RHEL 9 as Affected with no fixed package (security data API, read 2026-11-12); the build cannot reach the UBI package repos to update it. published 2026-11-10. CVE-2026-107364 (HIGH, Red Hat Important, CVSS 7.5): unauthenticated KDC DoS via an ASN.1 decoder read overrun. Exposure: krb5-server, krb5-workstation, kadmind and krb5kdc are not installed in either image (checked 2026-11-10 for the earlier krb5 set; same base digest); neXus runs no Kerberos KDC/admin server and no RPCSEC_GSS service (no NFS, no kadmin), and the JVM uses its own Kerberos/GSS implementation, not the system krb5-libs. Accepted under the PO base-image rule of 2026-10-30 (no fix -> time-boxed 14 days); remove when Red Hat rebuilds the base image.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-118380",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: krb5-libs",
-      "reason": "krb5-libs in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): Red Hat lists RHEL 9 as Affected with no fixed package (security data API, read 2026-11-12); the build cannot reach the UBI package repos to update it. published 2026-11-09. CVE-2026-118380 (HIGH, Red Hat Important, CVSS 7.4): an active network attacker can alter RPCSEC_GSS-protected RPC arguments (kadmind) or force plain-text replies. Exposure: krb5-server, krb5-workstation, kadmind and krb5kdc are not installed in either image (checked 2026-11-10 for the earlier krb5 set; same base digest); neXus runs no Kerberos KDC/admin server and no RPCSEC_GSS service (no NFS, no kadmin), and the JVM uses its own Kerberos/GSS implementation, not the system krb5-libs. Accepted under the PO base-image rule of 2026-10-30 (no fix -> time-boxed 14 days); remove when Red Hat rebuilds the base image.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-71199",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: krb5-libs",
-      "reason": "krb5-libs in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): Red Hat lists RHEL 9 as Affected with no fixed package (security data API, read 2026-11-12); the build cannot reach the UBI package repos to update it. published 2026-11-09. CVE-2026-71199 (HIGH, Red Hat Important, CVSS 8.1): KDC authentication-indicator bypass via an unkeyed checksum in the CAMMAC authdata container. Exposure: krb5-server, krb5-workstation, kadmind and krb5kdc are not installed in either image (checked 2026-11-10 for the earlier krb5 set; same base digest); neXus runs no Kerberos KDC/admin server and no RPCSEC_GSS service (no NFS, no kadmin), and the JVM uses its own Kerberos/GSS implementation, not the system krb5-libs. Accepted under the PO base-image rule of 2026-10-30 (no fix -> time-boxed 14 days); remove when Red Hat rebuilds the base image.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-71200",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: krb5-libs",
-      "reason": "krb5-libs in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): Red Hat lists RHEL 9 as Affected with no fixed package (security data API, read 2026-11-12); the build cannot reach the UBI package repos to update it. published 2026-11-09. CVE-2026-71200 (HIGH, Red Hat Important, CVSS 7.5): unauthenticated KDC NULL dereference via a crafted PKINIT pre-auth request. Exposure: krb5-server, krb5-workstation, kadmind and krb5kdc are not installed in either image (checked 2026-11-10 for the earlier krb5 set; same base digest); neXus runs no Kerberos KDC/admin server and no RPCSEC_GSS service (no NFS, no kadmin), and the JVM uses its own Kerberos/GSS implementation, not the system krb5-libs. Accepted under the PO base-image rule of 2026-10-30 (no fix -> time-boxed 14 days); remove when Red Hat rebuilds the base image.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-66046",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: expat",
-      "reason": "expat in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): expat 2.5.0-6.el9_8.7 is installed; Red Hat lists the RHEL 9 fix as expat-2.5.0-6.el9_8.5 (RHSA-2026:72663, 2026-09-29). CVE-2026-66046 (HIGH, Red Hat Important): quadratic-time attribute processing in Expat (denial of service on crafted XML). Exposure: the installed package already carries Red Hat's fix for this CVE in the RHEL 9.8 stream; trivy flags it only because Red Hat published the RHEL 9.9 rebuild (RHSA-2026:98478, 2026-11-11) and trivy compares against that newer release. The base digest (openjdk-21-runtime 1.24-3.1793323798, 2026-10-30) is the newest published; installed versions read from the Red Hat catalog rpm manifest 2026-11-12. Accepted as a scanner false positive under the PO base-image rule of 2026-10-30 (time-boxed 14 days); remove when the UBI9 runtime base moves to the RHEL 9.9 packages and refresh the digest then.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-77214",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: expat",
-      "reason": "expat in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): expat 2.5.0-6.el9_8.7 is installed; Red Hat lists the RHEL 9 fix as expat-2.5.0-6.el9_8.7 (RHSA-2026:88247, 2026-10-22). CVE-2026-77214 (HIGH, Red Hat Important): heap over-read in XML_ParseBuffer with a caller-supplied length. Exposure: the installed package already carries Red Hat's fix for this CVE in the RHEL 9.8 stream; trivy flags it only because Red Hat published the RHEL 9.9 rebuild (RHSA-2026:98478, 2026-11-11) and trivy compares against that newer release. The base digest (openjdk-21-runtime 1.24-3.1793323798, 2026-10-30) is the newest published; installed versions read from the Red Hat catalog rpm manifest 2026-11-12. Accepted as a scanner false positive under the PO base-image rule of 2026-10-30 (time-boxed 14 days); remove when the UBI9 runtime base moves to the RHEL 9.9 packages and refresh the digest then.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-93990",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: expat",
-      "reason": "expat in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): expat 2.5.0-6.el9_8.7 is installed; Red Hat lists the RHEL 9 fix as expat-2.5.0-6.el9_8.5 (RHSA-2026:72663, 2026-09-29). CVE-2026-93990 (HIGH, Red Hat Important): malformed UTF-16 surrogates accepted by Expat. Exposure: the installed package already carries Red Hat's fix for this CVE in the RHEL 9.8 stream; trivy flags it only because Red Hat published the RHEL 9.9 rebuild (RHSA-2026:98478, 2026-11-11) and trivy compares against that newer release. The base digest (openjdk-21-runtime 1.24-3.1793323798, 2026-10-30) is the newest published; installed versions read from the Red Hat catalog rpm manifest 2026-11-12. Accepted as a scanner false positive under the PO base-image rule of 2026-10-30 (time-boxed 14 days); remove when the UBI9 runtime base moves to the RHEL 9.9 packages and refresh the digest then.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-74860",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: libxml2",
-      "reason": "libxml2 in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): libxml2 2.9.13-14.el9_8.5 is installed; Red Hat lists the RHEL 9 fix as libxml2-2.9.13-14.el9_8.5 (RHSA-2026:71585, 2026-09-24). CVE-2026-74860 (HIGH, Red Hat Important): double free in the libxml2 Python bindings (the runtime image has no Python: python3* RPMs are erased at build). Exposure: the installed package already carries Red Hat's fix for this CVE in the RHEL 9.8 stream; trivy flags it only because Red Hat published the RHEL 9.9 rebuild (RHSA-2026:98468, 2026-11-11) and trivy compares against that newer release. The base digest (openjdk-21-runtime 1.24-3.1793323798, 2026-10-30) is the newest published; installed versions read from the Red Hat catalog rpm manifest 2026-11-12. Accepted as a scanner false positive under the PO base-image rule of 2026-10-30 (time-boxed 14 days); remove when the UBI9 runtime base moves to the RHEL 9.9 packages and refresh the digest then.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
-      "rule": "CVE-2026-86140",
-      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: libxml2",
-      "reason": "libxml2 in the Red Hat UBI9 openjdk-21-runtime base (service image and the packet-analysis image built from it, same repository): libxml2 2.9.13-14.el9_8.5 is installed; Red Hat lists the RHEL 9 fix as libxml2-2.9.13-14.el9_8.5 (RHSA-2026:71585, 2026-09-24). CVE-2026-86140 (HIGH, Red Hat Important): stack overflow in xmlSnprintfElements (valid.c). Exposure: the installed package already carries Red Hat's fix for this CVE in the RHEL 9.8 stream; trivy flags it only because Red Hat published the RHEL 9.9 rebuild (RHSA-2026:98468, 2026-11-11) and trivy compares against that newer release. The base digest (openjdk-21-runtime 1.24-3.1793323798, 2026-10-30) is the newest published; installed versions read from the Red Hat catalog rpm manifest 2026-11-12. Accepted as a scanner false positive under the PO base-image rule of 2026-10-30 (time-boxed 14 days); remove when the UBI9 runtime base moves to the RHEL 9.9 packages and refresh the digest then.",
-      "owner": "PO",
-      "review_date": "2026-11-26"
-    },
-    {
-      "tool": "trivy",
       "rule": "CVE-2026-76844",
       "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: zlib",
-      "reason": "zlib in the Red Hat UBI9 openjdk-21-runtime base (service image and the images built from it): zlib-1.2.11-40.el9 is installed (RHEL 9.8). CVE-2026-76844 (HIGH; Red Hat CVSS 8.1) is a heap overflow in gz_write() of the gzFile API after a failed write(); first flagged by the deploy gate on 2026-11-13. No fixed RHEL 9 package was available to the gate's scanner. Exposure: neXus code does not use the gzFile API (no gzopen/gzwrite; java.util.zip uses the deflate/inflate stream API, not gzwrite). Time-boxed under the PO base-image rule (14 days): take the Red Hat fix with the next base refresh, or re-review on the review date.",
+      "reason": "Red Hat security data lists no zlib package for CVE-2026-76844 as of 2026-11-28, source https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2026-76844.json: the record describes a webpack-dev-middleware path traversal (bugzilla 2521896); package_state has no RHEL 9 zlib row (RHEL 9 rows are grafana and pcs, Not affected) and affected_release has no zlib package, so no fix or applicability statement exists for zlib on RHEL 9 and the scanner mapping to zlib is UNKNOWN. zlib-1.2.11-40.el9 is installed in the Red Hat UBI9 openjdk-21-runtime base (pin sha256:e4190dfd1088, the newest 1.24 build, 2026-11-20, rpm manifests of all four architectures read 2026-11-28; service image and the images built from it). Exposure: the scanner description is a heap overflow in gz_write() of the gzFile API after a failed write(); neXus code does not use the gzFile API (no gzopen/gzwrite; java.util.zip uses the deflate/inflate stream API, not gzwrite). Time-boxed under the PO base-image rule: re-review on the review date, remove when Red Hat or the scanner data resolves the zlib mapping.",
       "owner": "PO",
-      "review_date": "2026-11-27"
+      "review_date": "2026-12-12"
+    },
+    {
+      "tool": "trivy",
+      "rule": "CVE-2026-129975",
+      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: gpgme",
+      "reason": "Red Hat package_state Affected for RHEL 9 gpgme as of 2026-11-28, source https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2026-129975.json: double free in read_status() on a crafted signature; the only affected_release row is Red Hat Hardened Images (RHSA-2026:102781, gpgme-main-2.3.1-1.hum1), none for RHEL 9 or UBI 9. gpgme-1.15.1-6.el9 comes from the Red Hat UBI9 openjdk-21-runtime base (pin sha256:e4190dfd1088, the newest 1.24 build, 2026-11-20, rpm manifests of all four architectures read 2026-11-28), as a dependency of libdnf/microdnf; no re-pin helps. Not removable from our own layer: ui2/Containerfile.script-exec, Containerfile.packet-analysis and Containerfile.restamp build FROM the service image and still run microdnf, which needs libdnf and gpgme, so removing them in the service image would break those builds. Exposure: gpgme only verifies RPM signatures for microdnf during image builds (against Red Hat's repositories through the build proxy); neXus code uses no GnuPG or gpgme (the only gpg reference under ui2/ is the dnf gpgcheck setting of the packet-analysis build stage; the JVM does not load gpgme) and no package manager runs at run time. Time-boxed under the PO base-image rule: re-review on the review date, remove when Red Hat ships a RHEL 9 gpgme fix in a new base digest.",
+      "owner": "PO",
+      "review_date": "2026-12-12"
+    },
+    {
+      "tool": "trivy",
+      "rule": "CVE-2026-124851",
+      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: libzstd",
+      "reason": "Red Hat package_state Affected for RHEL 9 zstd as of 2026-11-28, source https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2026-124851.json: information disclosure of the 64 KiB decompression buffer in Zstandard 1.5.1 through 1.5.7 when a decompression context is reused; affected_release is empty, so no RHEL 9 fix exists. libzstd-1.5.5-1.el9 (source package zstd) comes from the Red Hat UBI9 openjdk-21-runtime base (pin sha256:e4190dfd1088, the newest 1.24 build, 2026-11-20, rpm manifests of all four architectures read 2026-11-28); it is a core dependency of rpm and librepo and cannot be removed. Exposure: the JVM service does not use the system libzstd (no zstd dependency in the repository, no zstd decoding of untrusted input), rpm/librepo use it only for package files at build time. The packet-analysis image is built FROM the service image and its tshark is configured with -DENABLE_ZSTD=ON, so an uploaded capture can reach libzstd decompression; the disclosed bytes are the decompressor's own buffer from earlier decompressions in the same tshark process (a run on one operator-uploaded case, read-only root filesystem, no capabilities), and whether tshark reuses a context across frames is UNKNOWN. Time-boxed under the PO base-image rule: re-review on the review date, remove when Red Hat ships a RHEL 9 zstd fix in a new base digest.",
+      "owner": "PO",
+      "review_date": "2026-12-12"
+    },
+    {
+      "tool": "trivy",
+      "rule": "CVE-2026-82049",
+      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: python3.12",
+      "reason": "Red Hat package_state Affected for RHEL 9 python3.12 as of 2026-11-28, source https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2026-82049.json: tarfile extraction filters bypassed by an archive with a hard link to a symbolic link (CPython 3.13 and earlier); affected_release lists only Red Hat Hardened Images (python3-10 to python3-15 main), none for RHEL 9. python3.12 is not in the UBI9 openjdk-21-runtime base (it carries python3 3.9, which ui2/Containerfile erases from the service image) and not in the main service image: our own step in ui2/Containerfile.script-exec installs python3.12 on purpose, because Script Execution supports .py uploads (SCRIPT_EXECUTION_CONTRACT section 7), so it cannot be removed. Exposure: Python runs only inside the per-run script pod (uid 20185, read-only root filesystem, per-run NetworkPolicy), never inside the service; the flaw needs a script that unpacks an untrusted tar archive with tarfile, which neXus code does not do (no Python tarfile use under ui2/; the only tar handling is the Java TarEntryLister), and scripts are uploaded by authorised operators. Time-boxed under the PO base-image rule: re-review on the review date, move to the fixed python3.12 RPM when Red Hat publishes it for RHEL 9 (the image installs it at build time from the UBI 9 repositories).",
+      "owner": "PO",
+      "review_date": "2026-12-12"
+    },
+    {
+      "tool": "trivy",
+      "rule": "CVE-2026-82049",
+      "location": "registry.kube-system.svc.cluster.local/nexus-ui2-service: python3.12-libs",
+      "reason": "Same finding as the python3.12 row for CVE-2026-82049 (the tarfile module lives in python3.12-libs; same RPM source, same RHEL 9 Affected state as of 2026-11-28, source https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2026-82049.json, no RHEL 9 fix in affected_release). python3.12-libs is installed with python3.12 by ui2/Containerfile.script-exec for Script Execution .py uploads and is not part of the service or the base. Exposure: no Python tarfile use in neXus code; Python runs only in the per-run script pod (read-only root filesystem, per-run NetworkPolicy); exploitation needs a script that extracts an untrusted tar archive. Time-boxed under the PO base-image rule: re-review on the review date, move to the fixed RPM when Red Hat publishes it.",
+      "owner": "PO",
+      "review_date": "2026-12-12"
     },
     {
       "tool": "semgrep",
