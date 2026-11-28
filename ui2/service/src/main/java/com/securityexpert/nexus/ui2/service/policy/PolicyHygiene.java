@@ -78,7 +78,13 @@ public final class PolicyHygiene {
             this(shadowStatus, shadowReason, coveringRuleId, findings, permissiveness, timeStatus, expiring, counterWindow, hitSource, hitsCollectedAt, null, null);
         }
     }
-    public record Result(Map<String, Assessment> rules, boolean budgetReached) {}
+    /**
+     * {@code objects} is the object map the analysis read for schedules and permissiveness (the snapshot objects, joined with
+     * the stored Check Point inventory when one was supplied); null when the producer did not record it.
+     */
+    public record Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects) {
+        public Result(Map<String, Assessment> rules, boolean budgetReached) { this(rules, budgetReached, null); }
+    }
     /**
      * Shadowing work limits in {@link Budget} units (one object resolution, range step or candidate comparison each).
      * A rule gets {@link #RULE_WORK} units of its own: a rule that exhausts them is UNKNOWN "analysis budget" alone and
@@ -198,7 +204,8 @@ public final class PolicyHygiene {
                     var reasons = new ArrayList<Object>((List<?>) broad.get("reasons")); reasons.addAll(joins);
                     broad = PolicyRuleMetrics.permissiveness(broad.get("level"), List.copyOf(reasons), broad.get("score"));
                 }
-                var time = PolicyRuleMetrics.time(rule, snapshot.objects(), now, snapshot.metadata().vendor(), new int[]{PolicyRuleMetrics.RULE_BUDGET});
+                // Schedules read the joined map: a Check Point time object the rulebase dictionary left as a stub resolves from the stored inventory.
+                var time = PolicyRuleMetrics.time(rule, breadthObjects, now, snapshot.metadata().vendor(), new int[]{PolicyRuleMetrics.RULE_BUDGET});
                 String timeStatus = time.status(); boolean expiring = time.expiring();
                 if (timeStatus.equals("expired")) findings.add(finding("expired", "LOW", "Stored schedule has expired."));
                 else if (expiring) findings.add(finding("expired", "LOW", "Stored schedule expires within 14 days."));
@@ -268,7 +275,7 @@ public final class PolicyHygiene {
                     blocked ? blocker.id() : null, blocked ? blocker.number() : null));
             }
         }
-        return new Result(Collections.unmodifiableMap(results), budgetReached);
+        return new Result(Collections.unmodifiableMap(results), budgetReached, breadthObjects);
     }
     /**
      * The enabled, fully resolved earlier rules of one evaluation scope, indexed so a rule does real work only against

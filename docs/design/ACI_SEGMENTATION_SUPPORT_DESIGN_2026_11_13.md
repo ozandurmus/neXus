@@ -26,9 +26,10 @@ units are not in the topology yet, so a path through one leaves the known topolo
 (`EXITS_KNOWN_TOPOLOGY`). Section 4.2's "target firewall" and "zone pair" inputs apply to the override only. The UI is
 built by Carbon (record item 7).
 
-Step 1 (section 4) is implemented on branch `feat/cutover-assessment-1114`: engine `CutoverAssessment`, service,
+Step 1 (section 4) is implemented and merged on main: engine `CutoverAssessment`, service,
 `/api/v2/cutover/**` routes, actions `cutover_assessment_read` / `cutover_assessment_write`, migration
-`V212__cutover_assessment.sql`, CLI `cutover-*` commands. Differences from section 4, decided by the engineering
+`V217__cutover_assessment.sql`, CLI `cutover-*` commands (corrected 2026-11-28: was branch
+`feat/cutover-assessment-1114` and `V212`; `V212` is the unrelated `V212__asa_failover_readiness.sql`). Differences from section 4, decided by the engineering
 session within step 1's scope:
 
 - Flags not implemented yet: `NAT_NOT_EVALUATED` is a policy-level coverage item (the target has a NAT rulebase), not a

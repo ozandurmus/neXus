@@ -837,7 +837,7 @@ public final class PolicyQueryService {
         var assessment = analysis.rules().get(r.id());
         rule.put("hygiene", map(assessment));
         rule.put("timeStatus", assessment.timeStatus()); rule.put("expiring", assessment.expiring());
-        rule.put("schedules", PolicyRuleMetrics.time(r, snapshot.objects(), java.time.Instant.now(), snapshot.metadata().vendor()).schedules().stream().map(this::map).toList());
+        rule.put("schedules", PolicyRuleMetrics.time(r, analysis.objects() == null ? snapshot.objects() : analysis.objects(), java.time.Instant.now(), snapshot.metadata().vendor()).schedules().stream().map(this::map).toList());
         rule.put("permissiveness", assessment.permissiveness());
         // PAN target selectors are firewall serials; each carries the enrolled firewall's hostname when one matches exactly.
         var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(r.extras());
@@ -1297,13 +1297,13 @@ public final class PolicyQueryService {
         if (index == null) return snapshot.objects();
         Map<String, PolicyObject> out = new HashMap<>(snapshot.objects());
         var pending = new ArrayDeque<String>();
-        snapshot.objects().forEach((id, object) -> { if ("UNRESOLVED".equals(object.status()) || valueless(object)) pending.add(id); });
+        snapshot.objects().forEach((id, object) -> { if ("UNRESOLVED".equals(object.status()) || valueless(object) || scheduleless(object)) pending.add(id); });
         boolean changed = false;
         int visits = 0;
         while (!pending.isEmpty() && visits++ < 200_000) {
             String id = pending.removeFirst();
             PolicyObject current = out.get(id);
-            boolean fill = current != null && valueless(current);
+            boolean fill = current != null && (valueless(current) || scheduleless(current));
             if (current != null && !"UNRESOLVED".equals(current.status()) && !fill) continue;
             var row = current == null || fill ? null : index.inventoryObject(current.name());
             if (row == null) row = index.inventoryObject(id);
@@ -1314,9 +1314,11 @@ public final class PolicyQueryService {
             List<String> values = rowValues;
             if (values.isEmpty() && nativeType.startsWith("service-") && !nativeType.equals("service-group"))
                 values = List.of("protocol: " + nativeType.substring("service-".length()));
+            var rowSchedule = row.get("schedule") instanceof com.securityexpert.nexus.ui2.policy.PolicySchedule stored
+                && !stored.kind().equals("unknown") ? stored : null;
             if (fill && (!com.securityexpert.nexus.ui2.policy.CpObjectTypes.type(nativeType).equals(current.type())
                     || !"RESOLVED".equals(com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType))
-                    || uids.isEmpty() && values.isEmpty())) continue;
+                    || (current.type().equals("time") ? rowSchedule == null : uids.isEmpty() && values.isEmpty()))) continue;
             List<String> members = new ArrayList<>();
             for (String uid : uids) {
                 String memberId = ref(snapshot.metadata().id(), "object", uid);
@@ -1328,13 +1330,19 @@ public final class PolicyQueryService {
             }
             String type = com.securityexpert.nexus.ui2.policy.CpObjectTypes.type(nativeType);
             String name = fill ? current.name() : type.equals("any") ? "ANY" : String.valueOf(row.getOrDefault("name", id));
+            // A time object keeps its stored schedule (never an invented one): a stub or unreadable row stays schedule-less, so the rule's time status stays unknown.
             out.put(id, new PolicyObject(id, name, type, members, values,
-                com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType)));
+                com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType), type.equals("time") ? rowSchedule : null));
             changed = true;
         }
         return changed ? Collections.unmodifiableMap(out) : snapshot.objects();
     }
-    private static final Set<String> FILLABLE = Set.of("address", "group", "service", "service-group");
+    private static final Set<String> FILLABLE = Set.of("address", "group", "service", "service-group", "time-group");
+    /** A resolved Check Point time object without a readable stored schedule (a dictionary stub); the inventory row may carry it. */
+    private static boolean scheduleless(PolicyObject object) {
+        return "RESOLVED".equals(object.status()) && object.type().equals("time")
+            && (object.schedule() == null || object.schedule().kind().equals("unknown"));
+    }
     private static boolean valueless(PolicyObject object) {
         return "RESOLVED".equals(object.status()) && FILLABLE.contains(object.type()) && object.values().isEmpty() && object.members().isEmpty();
     }

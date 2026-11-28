@@ -222,6 +222,10 @@ absent setting is UNKNOWN.
    ingress/egress `nameif`.
 2. **Security-level default.** A computed default (A0-ASA-4/5), not a rule in the text; ASSUMPTION parts surface as
    UNKNOWN reasons (`ASA_SECURITY_LEVEL_DEFAULT_UNPROVEN`).
+   Code names (checked 2026-11-28): the lookup reason is `PolicyLookup.ASA_LEVEL_UNPROVEN` (text "no access list applies;
+   security-level default unproven") and the trace hop reason is `HopPolicyEvaluator.ASA_SECURITY_LEVEL_UNPROVEN`, which
+   `HopPolicyEvaluator` maps from the lookup reason; both are pinned by `AsaA0ConformanceTest`.
+   `ASA_SECURITY_LEVEL_DEFAULT_UNPROVEN` is the historical design name and no code constant carries it.
 3. **ASA real-address matching.** `HopPolicyEvaluator` needs an ASA order: NAT un-translate destination, evaluate ACLs
    on the real tuple, then source translation; egress interface from the post-un-translation route (ASSUMPTION per
    A0-ASA-18).
