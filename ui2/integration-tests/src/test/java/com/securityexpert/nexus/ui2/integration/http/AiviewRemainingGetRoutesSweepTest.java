@@ -390,15 +390,18 @@ class AiviewRemainingGetRoutesSweepTest {
                         "sources", List.of("cp_messages")));
                 String catDigest = sha256Hex("cat-1:" + e.settingsActor());
                 String catDiff = JSON.writeValueAsString(Map.of("added", 1, "removed", 0));
+                // The catalog is inserted as DRAFT, the template added, then the catalog frozen (a frozen catalog rejects template inserts).
                 exec(c, "insert into log_template_catalog(catalog_version, state, previous_version, manifest, digest, "
-                        + "template_count, diff, created_by, frozen_at, frozen_by) "
-                        + "values (?, 'FROZEN', null, ?::jsonb, ?, 1, ?::jsonb, ?, now(), ?)",
-                        catalogVersion, catManifest, catDigest, catDiff, e.settingsActor(), e.settingsActor());
+                        + "template_count, diff, created_by) "
+                        + "values (?, 'DRAFT', null, ?::jsonb, ?, 1, ?::jsonb, ?)",
+                        catalogVersion, catManifest, catDigest, catDiff, e.settingsActor());
                 exec(c, "insert into log_template(catalog_version, template_id, source_key, template_text, match_form, "
                         + "token_count, severity_weight, template_class, provenance, line_count, prevalence_devices, cohort_devices) "
                         + "values (?, ?, 'cp_messages', 'interface link up <*>', 'interface link up <*>', 4, 0.50, "
                         + "'MARKER', 'MEASURED', 12, 1, 1)",
                         catalogVersion, "t" + hex(15) + "0");
+                exec(c, "update log_template_catalog set state = 'FROZEN', frozen_at = now(), frozen_by = ? "
+                        + "where catalog_version = ?", e.settingsActor(), catalogVersion);
 
                 // 4. Custom RBAC role with planted name, hostname and IP in description
                 exec(c, "insert into rbac_roles(id, name, token_string, description, is_system) values (?, ?, ?, ?, false)",
