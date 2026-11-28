@@ -234,6 +234,10 @@ public final class LogDetectionP2Service {
                         lineWeight = hit.marker().weight();
                     }
                 }
+                if (lineMarker == null) { // a syslog severity the line carries (design 3.1), when no marker sets S
+                    OptionalDouble w = CpSyslogSeverity.weight(masked);
+                    if (w.isPresent()) lineWeight = w.getAsDouble();
+                }
             }
             String matchForm = normaliser.matchForm(tokens, keyedToken);
             Optional<TemplateRow> t = m.match(source, matchForm);

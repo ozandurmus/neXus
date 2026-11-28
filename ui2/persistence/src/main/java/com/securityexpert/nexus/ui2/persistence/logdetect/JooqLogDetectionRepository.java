@@ -328,12 +328,22 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
         });
     }
 
+    /**
+     * The newest index state of each chunk of one window ({0} device, {1} source, {2} job). {@code log_index_state} keeps one
+     * row per (chunk, masking rule set, marker list version), so after a version change a re-indexed chunk has two rows;
+     * counting both would double the window's chunk and line counts and keep an old failure status beside the new INDEXED
+     * one (root cause G980, list version markers-p1-2). A chunk not yet re-indexed keeps its older state, whose evidence
+     * rows are still the stored ones.
+     */
+    private static final String LATEST_STATE_PER_CHUNK = "select distinct on (chunk_id) chunk_id, status, lines, unparsed "
+            + "from log_index_state where device_id = {0} and source_key = {1} and job_id = {2} "
+            + "order by chunk_id, indexed_at desc, marker_list_version desc, masking_rule_set desc";
+
     @Override
     public long[] lineCounts(String deviceId, String sourceKey, String jobId) {
         return transactions.inTransaction(dsl -> {
             Record r = dsl.fetchOne("select coalesce(sum(lines), 0) as lines, coalesce(sum(unparsed), 0) as unparsed "
-                    + "from log_index_state where device_id = {0} and source_key = {1} and job_id = {2} and status = 'INDEXED'",
-                    deviceId, sourceKey, jobId);
+                    + "from (" + LATEST_STATE_PER_CHUNK + ") s where s.status = 'INDEXED'", deviceId, sourceKey, jobId);
             return new long[] {r.get("lines", Long.class), r.get("unparsed", Long.class)};
         });
     }
@@ -342,8 +352,8 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     public Map<String, Integer> indexStatuses(String deviceId, String sourceKey, String jobId) {
         return transactions.inTransaction(dsl -> {
             Map<String, Integer> out = new LinkedHashMap<>();
-            dsl.fetch("select status, count(*) as n from log_index_state where device_id = {0} and source_key = {1} "
-                    + "and job_id = {2} group by status order by status", deviceId, sourceKey, jobId)
+            dsl.fetch("select status, count(*) as n from (" + LATEST_STATE_PER_CHUNK + ") s group by status order by status",
+                    deviceId, sourceKey, jobId)
                     .forEach(r -> out.put(r.get("status", String.class), r.get("n", Integer.class)));
             return out;
         });

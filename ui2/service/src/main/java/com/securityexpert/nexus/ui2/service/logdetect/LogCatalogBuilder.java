@@ -212,11 +212,20 @@ public final class LogCatalogBuilder {
             }
             return;
         }
+        boolean marked = false;
         for (HardwareMarkers.Hit hit : markers.match(masked)) {
+            marked = true;
             double w = hit.marker().weight();
             if (acc.markerId == null || w > acc.weight || (w == acc.weight && hit.marker().id().compareTo(acc.markerId) < 0)) {
                 acc.markerId = hit.marker().id();
                 acc.weight = Math.max(acc.weight, w);
+            }
+        }
+        if (!marked) { // a Gaia syslog severity where the stored line carries one (design 3.1, amendment 2026-11-28)
+            OptionalDouble w = CpSyslogSeverity.weight(masked);
+            if (w.isPresent()) {
+                acc.vendorSeverity = true;
+                acc.weight = Math.max(acc.weight, w.getAsDouble());
             }
         }
     }

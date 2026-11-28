@@ -42,6 +42,7 @@ import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.DeviationRow;
 import com.securityexpert.nexus.ui2.persistence.report.ReportRunStore;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository.Revision;
+import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedFinding;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
@@ -50,7 +51,9 @@ import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixContent;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceBlocksAppendix;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceFixture;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceReport;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvidenceReportInputs;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredSummary;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
 
@@ -295,6 +298,103 @@ class ZoneMatrixEvidenceReportWiringTest {
         assertFalse(sql.contains("barrier-release"), "not a barrier release");
         assertFalse(sql.toUpperCase(java.util.Locale.ROOT).contains("CREATE TABLE"), "no new table");
         assertFalse(sql.toUpperCase(java.util.Locale.ROOT).contains("ADD COLUMN"), "no new column");
+    }
+
+    // ------------------------------------------------------------------ ZM-11
+
+    /** The production source with a stored summary that also carries one NOT_EVALUABLE and one UNKNOWN finding. */
+    private static final class UndecidedSource implements ZoneMatrixEvidenceReportBuilder.Source {
+        private final ZoneMatrixEvidenceReportBuilder.Source delegate;
+
+        UndecidedSource(ZoneMatrixEvidenceReportBuilder.Source delegate) {
+            this.delegate = delegate;
+        }
+
+        @Override
+        public StoredSummary storedSummary() {
+            StoredSummary real = delegate.storedSummary();
+            var template = real.findings().get(0);
+            var f = template.finding();
+            List<ZoneMatrixRunService.StoredFinding> findings = new ArrayList<>(real.findings());
+            int number = 91;
+            for (String outcome : List.of("NOT_EVALUABLE", "UNKNOWN")) {
+                var undecided = new ZoneMatrixRunRepository.Finding(f.policySourceId(), "u-zm11-" + outcome, List.of(),
+                        List.of(), "rule-id-zm11-" + outcome, number++, f.ruleName(), f.sectionId(), f.sectionName(),
+                        f.targetDeviceIds(), outcome, "planted reason " + outcome, null, List.of(), null, List.of(),
+                        List.of("planted undecided part"), null, f.firstObservedAt(), f.firstObservedAnyVersion(),
+                        f.lastObservedAt(), null, null);
+                findings.add(new ZoneMatrixRunService.StoredFinding(template.runId(), template.versionId(),
+                        template.versionNumber(), template.contentSha256(), template.policyStaleness(),
+                        template.snapshotAge(), undecided, null));
+            }
+            return new StoredSummary(real.evaluatedAt(), real.stalenessThreshold(), real.activeVersion(), real.policies(),
+                    real.notEvaluated(), findings, real.headline(), real.resolvedByVersionChangeLast7Days(),
+                    real.resolvedByVersionChangeByVersion(), real.cellCounts(), real.zoneDefinitionGaps());
+        }
+
+        @Override
+        public List<ResolvedFinding> resolvedInPeriod(Instant from, Instant to) {
+            return delegate.resolvedInPeriod(from, to);
+        }
+
+        @Override
+        public ZoneMatrixSummaryView.Labels labels(boolean masked, boolean policyRead) {
+            return delegate.labels(masked, policyRead);
+        }
+
+        @Override
+        public List<Revision> revisions(String versionId) {
+            return delegate.revisions(versionId);
+        }
+
+        @Override
+        public List<ZoneMatrixContent.Zone> auditedBlocks(String actor, String versionId) {
+            return delegate.auditedBlocks(actor, versionId);
+        }
+    }
+
+    @Test
+    void zm11TheStoredReportCarriesTheVersionHashFixedSentencesReferencesAsEnteredUnconfirmedMarksAndEveryUndecidedFinding()
+            throws Exception {
+        var undecidedService = new ReportService(new ZoneMatrixOnlyData(new UndecidedSource(source)), runs, store,
+                ReportFixtures.masker(), new ReportExecutor(Runnable::run, 2, Duration.ofSeconds(1)),
+                new ReportAccess(rbac(), new ActionRegistry()), Clock.fixed(NOW, ZoneOffset.UTC));
+        ReportDocument doc = undecidedService.preview(SECADMIN, false, ReportTemplate.ZM_01, params(null),
+                ProjectionMode.RAW);
+        String text = json(doc);
+        String hash = source.storedSummary().activeVersion().contentSha256();
+        assertNotNull(hash);
+        assertTrue(text.contains(hash), "the matrix version hash is in the report");
+        assertTrue(text.contains(ZoneMatrixEvidenceReport.ACCEPTED_DEVIATIONS_SENTENCE));
+        assertTrue(text.contains(ZoneMatrixEvidenceReport.LIMITATIONS_TEXT));
+        // Reference fields exactly as entered, unconfirmed cells marked, the confirmed one not.
+        assertTrue(text.contains(ZoneMatrixEvidenceFixture.FORMULA_REFERENCE));
+        assertTrue(text.contains(ZoneMatrixEvidenceFixture.CONFIRMED_REFERENCE));
+        var cells = ReportFixtures.rows(doc, "matrix-cells");
+        assertEquals(2, cells.size(), cells.toString());
+        assertEquals(1, cells.stream().filter(r -> r.stream().anyMatch(c -> c.startsWith("UNCONFIRMED"))).count());
+        assertEquals(1, cells.stream().filter(r -> r.contains("CONFIRMED")).count());
+        // Every NOT_EVALUABLE and UNKNOWN finding is listed with its reason, none dropped.
+        for (String outcome : List.of("NOT_EVALUABLE", "UNKNOWN")) {
+            int number = outcome.equals("NOT_EVALUABLE") ? 91 : 92;
+            List<String> row = findingRow(doc, number);
+            assertNotNull(row, outcome + " finding is listed");
+            assertTrue(row.contains(outcome), row.toString());
+            assertTrue(row.stream().anyMatch(c -> c.contains("planted reason " + outcome)), row.toString());
+        }
+        assertEquals(4, ReportFixtures.rows(doc, "findings").size(),
+                "the open and the in-period resolved violation plus both undecided findings; the one resolved before the period is not listed");
+
+        // The stored CSV file carries the same content (the R1 formula guard only prefixes the formula-like cell).
+        var row = undecidedService.submit(SECADMIN, false, ReportTemplate.ZM_01, params(null), ProjectionMode.RAW,
+                ReportFormat.CSV);
+        String csv;
+        try (InputStream in = undecidedService.download(SECADMIN, false, row.runId()).stream()) {
+            csv = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        assertTrue(csv.contains(hash));
+        assertTrue(csv.contains("planted reason NOT_EVALUABLE") && csv.contains("planted reason UNKNOWN"));
+        assertTrue(csv.contains(ZoneMatrixEvidenceFixture.CONFIRMED_REFERENCE));
     }
 
     // ------------------------------------------------------------------ ZM-28

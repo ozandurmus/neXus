@@ -105,8 +105,62 @@ class HardwareMarkersTest {
     @Test
     void everyMarkerStartsProvisionalAndTheListIsVersioned() {
         for (var m : HardwareMarkers.LIST) assertEquals(LogProvenance.PROVISIONAL, m.provenance(), m.id());
-        assertEquals(9, HardwareMarkers.LIST.size());
+        assertEquals(15, HardwareMarkers.LIST.size());
+        assertEquals("markers-p1-2", HardwareMarkers.LIST_VERSION);
         assertFalse(HardwareMarkers.LIST_VERSION.isBlank());
+    }
+
+    @Test
+    void storageMarkersOfListVersionTwoRecogniseKernelSmartdMdadmAndControllerForms() {
+        String h = "Nov 24 01:00:00 2026 FW-TANGO-04 ";
+        assertEquals("disk.medium", only(h + "kernel: sd 0:0:0:0: [sda] Sense Key : Medium Error [current] [descriptor]"));
+        assertEquals("disk.medium", only(h + "kernel: sd 0:0:0:0: [sda]  Add. Sense: Unrecovered read error - auto reallocate failed"));
+        assertEquals("disk.medium", only(h + "kernel: ata1.00: error: { UNC }"));
+        assertEquals("disk.ata", only(h + "kernel: ata1.00: exception Emask 0x0 SAct 0x0 SErr 0x0 action 0x0"));
+        assertEquals("disk.ata", only(h + "kernel: ata3.00: failed command: WRITE DMA"));
+        assertEquals("disk.offline", only(h + "kernel: sd 2:0:1:0: rejecting I/O to offline device"));
+        assertEquals("disk.offline", only(h + "kernel: sd 2:0:1:0: Device h-6c71da6d4b - not ready after error recovery"));
+        assertEquals("disk.smart", only(h + "smartd[1234]: Device: /dev/sda [SAT], FAILED SMART self-check. BACK UP DATA NOW!"));
+        assertEquals("disk.smart", only(h + "smartd[1234]: Device: /dev/sdb [SAT], 2 Offline uncorrectable sectors"));
+        assertEquals("raid.degraded", only(h + "kernel: raid1: Disk failure on sdb2, disabling device."));
+        assertEquals("raid.degraded", only(h + "kernel: md/raid1:md0: Operation continuing on 1 devices."));
+        assertEquals("raid.degraded", only(h + "kernel: md: kicking non-fresh sdb1 from array!"));
+        assertEquals("raid.degraded", only(h + "mdadm[2211]: DegradedArray event detected on md device /dev/md1"));
+        assertEquals("raid.ctrl", only(h + "kernel: megaraid_sas 0000:03:00.0: FW in FAULT state!!"));
+        assertEquals("raid.ctrl", only(h + "kernel: mpt2sas0: fault_state(0x2622)!"));
+        assertEquals("sda", hits(h + "kernel: sd 0:0:0:0: [sda] Sense Key : Medium Error [current]").get(0).keyToken());
+        assertEquals("ata3.00", hits(h + "kernel: ata3.00: failed command: WRITE DMA").get(0).keyToken());
+        assertEquals("sdb", hits(h + "smartd[1]: Device: /dev/sdb [SAT], 2 Offline uncorrectable sectors").get(0).keyToken());
+        assertEquals("md1", hits(h + "mdadm[2211]: DegradedArray event detected on md device /dev/md1").get(0).keyToken());
+        assertEquals("", hits(h + "kernel: raid1: Disk failure on sdb2, disabling device.").get(0).keyToken());
+    }
+
+    @Test
+    void storageNearMissesMatchNothing() {
+        String h = "Nov 24 01:00:00 2026 FW-TANGO-04 ";
+        assertTrue(hits(h + "kernel: md: md0 stopped.").isEmpty());
+        assertTrue(hits(h + "kernel: md/raid1:md0: active with 2 out of 2 mirrors").isEmpty());
+        assertTrue(hits(h + "kernel: ata1: SATA link up 6.0 Gbps (SStatus 133 SControl 300)").isEmpty());
+        assertTrue(hits(h + "smartd[1234]: Device: /dev/sda [SAT], opened").isEmpty());
+        assertTrue(hits(h + "kernel: sd 0:0:0:0: [sda] 937703088 512-byte logical blocks").isEmpty());
+        assertTrue(hits(h + "kernel: megaraid_sas 0000:03:00.0: FW now in Ready state").isEmpty());
+    }
+
+    @Test
+    void storageMarkersAreProvisionalBelowWeightOneAndExemptFromFleetBackgroundOnly() {
+        for (String id : new String[] {"disk.medium", "disk.ata", "disk.offline", "disk.smart", "raid.degraded", "raid.ctrl"}) {
+            var m = HardwareMarkers.byId(id).orElseThrow();
+            assertTrue(m.weight() < 1.0, id + ": no S = 1.0 storage marker, so none can ever be CRITICAL or unsuppressible");
+            assertTrue(m.weight() >= LogSeverity.EVIDENCE_FLOOR, id);
+            assertTrue(m.exemptFromFleetBackground(), id);
+            assertFalse(m.exemptFromChronic(), id);
+        }
+    }
+
+    private String only(String line) {
+        var h = hits(line);
+        assertEquals(1, h.size(), line);
+        return h.get(0).marker().id();
     }
 
     @Test

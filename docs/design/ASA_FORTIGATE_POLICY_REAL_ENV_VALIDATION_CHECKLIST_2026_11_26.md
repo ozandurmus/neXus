@@ -16,7 +16,7 @@ authority; rows `A0-ASA-n`, `A0-FG-n`), `docs/design/PO_DECISION_RECORD_2026_11_
 not copied: that sheet measures what the parser and mapper make of the stored artefacts, this checklist samples what
 the product answers and compares it with the owner's own answer). CLI forms were copied from
 `ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyOpsCli.java`, `PolicyCli.java`, `PathTopologyCli.java` and
-`NexusSessionCli.java` on `origin/main` at `8a304479`; the executable is `nexus-cli` (`overwatch-cli` is the same
+`NexusSessionCli.java` on `origin/main` at `8a304479` and re-checked on `origin/main` at `f90a8056` (refresh 2026-11-28, see the end of this document); the executable is `nexus-cli` (`overwatch-cli` is the same
 program under its new name). Every step names the design or record clause it proves.
 
 ## 0. What this run touches, and what it does not
@@ -316,3 +316,20 @@ opens a follow-up item for that finding; a run with fewer than twenty samples pe
 design section 8. The separately recorded L-V samples never advance the two `@Disabled` pins. Automated validation
 (including the CLI conformance test pinning this checklist) never replaces real-environment evidence, and recording the
 result table is evidence for, never by itself, the Product Owner's decision to advance to `REAL_ENV_VALIDATED`.
+
+---
+
+## Refresh 2026-11-28
+
+Verified against `origin/main` at `f90a8056`. Decides nothing; the DRAFT status line is unchanged and the checklist adds no step and no device command.
+
+Changed (one prerequisite):
+
+- **FortiGate hygiene (steps `H-F1` and `V` counts) changed after the first check.** Since `77fcb654` (lane D115, `PolicyHygiene.analyzeScoped`, `PartialPriorOracle`, pinned by `PolicyHygieneFortiGateInterfaceSupersetTest`; the backlog history record of `asa_fortigate_policy_model` carries the same line) a FortiGate rule whose `srcintf`/`dstintf` are named L3 interface sets can now be proven `REDUNDANT` or `CONFLICT` by an earlier rule with a superset of those interfaces, and a rule with a non-containing overlap is released to `NOT_SHADOWED`; a named interface list before `any`, and `zone` / `sdwan-zone` placements, stay fail-closed `UNKNOWN`. `fgt_shadow_proven` and `fgt_shadow_unknown` of `H-F1` are therefore **not comparable** with counts taken from a build older than `77fcb654`; the deployed build must contain it (verify against the deployed build as in `PR3`, never from a tag name) or the `H-F1` counts describe the older engine. The checklist's own expectations ("as `H-A1`", `Design step 7`, `A0-FG-9`) are unchanged.
+
+Verified and left as it was:
+
+- **`A0-FG-11` and `A0-FG-19`** are still `@Disabled` in `FortiGateA0ConformanceTest` (`Fg11 disagreementBetweenTwoEvaluationsIsUnknown`, `Fg19 extipAndMappedAddressAreEvaluatedInParallel`, both "NOT MODELLED"), so a lookup that would depend on them stays `UNKNOWN`; the backlog history record of `asa_fortigate_policy_model` (2026-11-26 open decisions) still says both wait for real FortiOS corroboration or a PO ratification; the `A0-FG-19` lane is still open. `A0-FG-18` and `A0-FG-20` remain `UNKNOWN`-pinned with `FGT_VIP_PRIORITY_UNPROVEN` and `FGT_MATCH_VIP_UNPROVEN`. Step `L-V1` and its text are unchanged.
+- Lookup, mapper and normalization verdicts: no verdict-changing commit touched `PolicyLookup`, `AsaPolicyMapper`, `FortiGatePolicyMapper` or `PolicyNormalization` since `8a304479` (`48bafe7a` added a refusal flag to `PolicyNormalization.Budget` for the Policy Insights proposal probe; it changes no charge and no verdict).
+- Every CLI form still parses and calls the documented route: `AsaFortiGateChecklistCliConformanceTest`, 4 tests, 34 commands, green at `f90a8056`. `PolicyCli` also gained a Policy Insights read route (`fd923900`); no step uses it.
+- The Zone Matrix half of the item stays out of scope; the Zone Matrix negated-address change (`e4e2e13e`, `ZoneMatrixPolicyBridge`) does not touch this checklist.

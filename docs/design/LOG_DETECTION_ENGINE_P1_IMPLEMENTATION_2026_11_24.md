@@ -10,8 +10,8 @@ built, where it chose within the design, and what stays open. It adds no device 
 | Design part | Where | State |
 |---|---|---|
 | Masking-first indexer (8.2) | `SystemLogReadService.scanMasked`, `LogEvidenceExtractor` | Decrypts a chunk in memory through the existing artefact store, masks it with one `LogMasking` session, hands lines to the matcher with their raw byte position. A failed mask is `MASKING_UNAVAILABLE`, never unmasked processing |
-| Layer A markers (3.2) | `HardwareMarkers` (list version `markers-p1-1`) | Nine markers, all `PROVISIONAL`. `kern.boot` is an anchor, not a finding |
-| Severity (3.1, 7.1) | `LogSeverity` | PAN `severity` weights; syslog weights exist for a stored priority (none is read yet: `cp_messages` has none). A `PROVISIONAL` weight of 1.0 is capped to ATTENTION with label `PROVISIONAL_CAP`; a statistical finding is never CRITICAL |
+| Layer A markers (3.2) | `HardwareMarkers` (list version `markers-p1-2` since 2026-11-28; `markers-p1-1` before) | Fifteen markers (nine of `markers-p1-1` plus six storage markers), all `PROVISIONAL`. `kern.boot` is an anchor, not a finding |
+| Severity (3.1, 7.1) | `LogSeverity`, `CpSyslogSeverity` | PAN `severity` weights; since 2026-11-28 a `cp_messages` syslog severity is read where the line carries one (leading `<PRI>` or a level word in the tag position; ids `sev.cp.*`). A `PROVISIONAL` weight of 1.0 is capped to ATTENTION with label `PROVISIONAL_CAP`; a statistical finding is never CRITICAL |
 | Noise control (3.4) | `LogFindingEvaluator` | Dedup per (device, marker, key, day); incident grouping at 10 minutes; chronic (80 % of at least 7 usable days, no rate change); fleet background (half of a cohort of at least 10); hardware exemption |
 | Coverage (7.4) | `LogCoverage`, `log_coverage` | Per (device, source, collection job). Sources other than `cp_messages` and `pan_system` are `UNSUPPORTED` |
 | Finding record, review (7.2, 7.3) | `log_finding`, `log_finding_action`, `LogFindingReadService` | Layer A fields; acknowledgement is audited and raised again on a severity rise (recorded as a `REOPEN` action); later evidence is a new day's finding, which starts OPEN |
@@ -80,3 +80,31 @@ Layer B (catalog, rarity, rate, silence, boot burst, score), layer C cards, supp
 3. `kern.boot` and the shutdown-sequence templates need a labelled planned-reboot sample before `card.reboot.unexpected` (P3).
 4. The real-environment check of P1 (replay of G1 on the stored pool, shadow volume against the budget, a database check that no new table holds line text) is
    a separate PO-run gate; automated validation here uses a masked synthetic replica of G1 through the real read path.
+
+## Root cause 2026-11-28 (G980-D15): no layer B finding, no `sev.cp.*`, no disk/RAID finding
+
+Live counts (PO session, aiview rules): `hw.mce` 10 rows on 4 devices, `hw.edac.ce` 7 rows on 1 device, `sev.pan.*` on 38
+devices, no `sev.cp.*` row, no storage row; 1,889 findings, all `layer-a-severity`, all ATTENTION, on 42 devices.
+
+1. **Hardware markers are layer A, not layer B.** Design §3.2 puts `hw.*` in layer A; their findings carry rule
+   `layer-a-severity`, kind `MARKER`, ATTENTION by §7.1 (S = 0.8) (`LogFindingEvaluator.build`). `layer-b-statistics`
+   findings exist only when the P2 switch is on and a catalog version is FROZEN (`LogDetectionP2Service.runOnce`), so
+   "zero layer B findings" under P1 alone is the designed state, not a wiring defect. No threshold, window, shadow cap or
+   ordering drops a marker row: every touched device-day is evaluated, the hardware exemption keeps `hw.mce`/`hw.edac.ce`
+   out of fleet background, and history under 7 days only adds a label. 42 finding devices = 38 PAN devices + 4 `hw.mce`
+   devices is consistent with the `hw.*` findings already being among the 1,889 (counts-only check:
+   `log_finding` grouped by `kind`, `marker_id`). No code change for this question.
+2. **No `sev.cp.*` by construction.** Before this change no code read any severity from `cp_messages`: the extractor ran
+   only the marker list on those lines, and the evaluator dropped any id outside the closed lists. The design itself
+   recorded the measured Gaia form as having no syslog priority. Added `CpSyslogSeverity` (design §3.1 amendment): a
+   leading `<PRI>` and a level word in the tag position. `LogLineTimes.gaia` also accepts a leading `<PRI>` (a PRI line
+   would otherwise be counted unparsed and match no marker at all). A line without the year is still unparsed: the
+   `unparsed` counter of `log_index_state` shows whether that matters live.
+3. **Storage markers were missing.** `markers-p1-1` had only `io.error` (block-layer I/O error). Added six storage markers
+   (design §3.2 amendment); list version `markers-p1-2`.
+
+Consequences: the list-version change re-indexes every stored chunk of `cp_messages` and `pan_system` once (state is keyed
+by marker list version; at 40 chunks per 5-minute pass about 7,150 chunks take roughly 15 hours). Findings keep their ids
+(device, marker, key, day), so re-evaluation updates them in place. No migration: `sev.cp.*` uses kind `VENDOR_SEVERITY`
+and every new key fits the V272 `key_token` CHECK. Shadow semantics unchanged: every new marker and severity value is
+`PROVISIONAL`, so nothing new can be CRITICAL (`sev.cp.crit`/`emerg`/`alert` are capped to ATTENTION with `PROVISIONAL_CAP`).
