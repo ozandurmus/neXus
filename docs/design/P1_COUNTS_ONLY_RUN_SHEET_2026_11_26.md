@@ -2,13 +2,13 @@
 
 ## Status
 
-DRAFT — 2026-11-26. Run sheet only: decides nothing and authorizes nothing; a run is authorized only by the Product Owner session that starts it. Checked against `origin/main` at `77422e86`; section 3 is checked against `fcc6af14` plus the zone matrix scale harness port branch (the harness is not on `origin/main` until that branch merges).
+DRAFT — 2026-11-26. Run sheet only: decides nothing and authorizes nothing; a run is authorized only by the Product Owner session that starts it. Checked against `origin/main` at `f90a8056` (refresh 2026-11-28; the earlier check was `77422e86`, and section 3 had been checked against `fcc6af14` plus an unmerged port branch). See "Refresh 2026-11-28" at the end for what changed.
 
 Controlling text:
 
 - `AGENTS.md` — Evidence laws (`Automated validation != real-environment validation`), Sensitive identity reporting law (`compare locally -> report the relationship, not the values`), Mandatory AIView inspection & post-parsing masking law (database inspections query counts and booleans only, never unmasked device rows), and Raw-evidence law.
 - `docs/design/PO_DECISION_RECORD_2026_11_23_P1_MIDDAY_ANSWERS.md` (`RATIFIED`, ref `PO-2026-11-23-ayyas-midday`).
-- The harness READMEs, migrations, and backlog history records cited in each section below, verified on `origin/main` at `77422e86`.
+- The harness READMEs, migrations, and backlog history records cited in each section below, verified on `origin/main` at `77422e86`, re-verified at `f90a8056` (2026-11-28).
 
 Every run on this sheet is an in-pod, read-only, counts-only Product Owner session run. None contacts a network device, none issues a device command, and none adds or changes a capability-gate row or schedule. Run them outside deploy rollout and end-to-end test windows (`measure_run.sh` stages into `/app/tmp`, which is lost on a rollout, and `probe.mjs` uses a machine session that an overlapping e2e run revokes).
 
@@ -146,7 +146,7 @@ Feeds backlog item `zone_matrix_delivery` acceptance criteria `ZM-12` (`docs/des
 
 ### Preconditions
 
-- `scripts/measurement/zone_matrix_scale/` (`README.md`, `ZoneMatrixScaleMeasure.java`, `selftest.sh`, `measure_run.sh`, `run_in_pod.sh`, `show_safe.sh`) is present on `origin/main` once branch `lane/q-20261126-0804-G756-D37-p1-zm-scale-harness-port-to-main` has merged (it was not on `origin/main` at `77422e86`). Its harness was written and self-tested on lane G615 and has not been run against any environment.
+- `scripts/measurement/zone_matrix_scale/` (`README.md`, `ZoneMatrixScaleMeasure.java`, `selftest.sh`, `measure_run.sh`, `run_in_pod.sh`, `show_safe.sh`) is present on `origin/main` (landed in `d9e8c0e3`; it was not on `origin/main` at `77422e86`, and the port branch has merged). Its harness was written and self-tested on lane G615 and has not been run against any environment.
 - The running `deploy/ui2-service` pod includes the Zone Matrix evaluator (`ZoneMatrixEvaluator`, `ZoneMatrixContent`, `ZoneBlock`); per `scripts/measurement/zone_matrix_scale/README.md`, an older pod makes `measure_run.sh` stop at the compile step (exit 5) or the run end in `fatal noclassdeffounderror`.
 - The harness does not merge Check Point domain objects into a snapshot (`ZoneMatrixPolicyBridge.withDomainObjects` is not applied), so a snapshot that depends on them can show more `NOT_EVALUABLE` rules than the screen does; read the verdict counts as how the evaluator reacts to a synthetic matrix, not as stored-policy compliance.
 - Operator host configuration (`~/.config/nexus/hosta`) and cluster `kubectl -n ui2` access exist on the operator workstation as read by `measure_run.sh`.
@@ -191,7 +191,13 @@ Per `docs/design/ZONE_MATRIX_CONTRACT.md` section 9 (`ZM-12`, heap part of `ZM-3
 | Any budget token `false` | A stored policy shape exceeds the section 9 budget | Keep `ZM-12` / `ZM-39` `PARTIAL` and open an engine, pool or block-cap tuning lane (`ZONE_MATRIX_CONTRACT.md` section 9); repeat the run first if a figure is near a limit (the pod is shared, the JVM is cold) |
 | Any budget token `not_measured`, or `snapshots_ranked` below 10, `ranked_reread_failed` or `evaluation_failed` above 0 | The run is incomplete (`all_ten_within_180s` is `not_measured` unless exactly ten policies were ranked, re-read and evaluated; `largest_*` is `not_measured` when `p01` could not be evaluated) | Nothing is evidenced; the matching `scope` counter says why. Do not record a budget claim |
 
-Limits of the figures: heap is a 20 ms sampling estimate of the harness JVM's own used heap, not a profiler and not the serving JVM; wall-clock is shared with whatever else the pod and node are doing; the harness does not prove that the hard time limit or heap ceiling of section 5.1 are enforced in the service. The interactive p95 of `ZM-39` is **not** measured by this harness.
+Limits of the figures: heap is a 20 ms sampling estimate of the harness JVM's own used heap, not a profiler and not the serving JVM; wall-clock is shared with whatever else the pod and node are doing; the harness does not itself prove that the hard time limit or the heap ceiling of section 5.1 are enforced in the service (see "What a measured figure means against the enforced ceiling" below). The interactive p95 of `ZM-39` is **not** measured by this harness.
+
+What a measured figure means against the enforced ceiling (code fact at `f90a8056`, added 2026-11-28; the earlier wording above described the time limit and heap ceiling as unenforced evidence gaps): `ZoneMatrixRunService` now enforces both section 9 limits on the run worker. The time limit is `ui2.zone-matrix.run-time-limit-seconds` (default 30) and ends a run `FAILED` `TIME_LIMIT`. The additional-heap ceiling is `ui2.zone-matrix.run-heap-ceiling-mb` (`ZoneMatrixConfiguration`, default 512) and ends a run `FAILED` `HEAP_LIMIT` (stored by migration V278; an `OutOfMemoryError` on the worker also ends the run `HEAP_LIMIT`). The two quantities differ, so a harness figure is evidence about the ceiling, never proof of it:
+
+- The ceiling guards the run worker: it compares the cumulative heap bytes allocated by the run's own pool thread since the run started (a watchdog samples every 25 ms, with in-thread stage checks) against the ceiling. It is neither JVM-wide usage nor retained live heap, and when thread allocation accounting is unsupported or disabled there is no measured heap failure, only the `OutOfMemoryError` fallback.
+- The harness measures its own JVM: `heap_additional_mb` is the highest used heap a 20 ms sampler saw minus the used heap before the call (after a best-effort `System.gc()`), so garbage collected during the call lowers it. Cumulative allocation on the run worker can exceed that figure for the same policy (short-lived garbage counts toward the ceiling), and the sampler also sees heap that other threads of the harness JVM use; the two are not convertible. A `largest_within_512mb true` therefore does not show that a production run of `p01` stays under the `HEAP_LIMIT` ceiling, and a `false` does not show that it trips it.
+- Read a clean result as: the evaluator's working set on the ten largest stored policies is within the contract section 9 order of magnitude, so the default ceiling is not expected to reject a legitimate run. Whether production runs on those policies actually end `COMPLETE` rather than `FAILED` `HEAP_LIMIT` or `TIME_LIMIT` is read from the stored run states (counts per failure reason; no per-policy detail) in a PO session, not from this harness; no step on this sheet reads them. The budget numbers (30 s, 512 MB, 180 s) are contract section 9 and are unchanged.
 
 ### Never record
 
@@ -199,7 +205,7 @@ Raw `policy_snapshot` or `zone_matrix_version` rows, policy IDs or package/devic
 
 ### Closes
 
-Closes nothing by itself and decides nothing. The harness is on `origin/main` after the merge and has been self-tested only; it has not been run, so `ZM-12` and `ZM-39` stay `PARTIAL`. After a clean, complete PO-session run (all three `budget` tokens `true`, a `done` line, no `fatal`), the PO session may record the real-environment measurement half of `ZM-12` and the heap part of `ZM-39` in `zone_matrix_delivery`; the interactive-p95 part of `ZM-39` remains open. Automated tests (`ZoneMatrixScaleMeasurementTest`, the harness self-test) and the in-pod stored-policy run are separate gates; `zone_matrix_delivery` reaches `REAL_ENV_VALIDATED` only after its remaining delivery steps and a clean live run complete.
+Closes nothing by itself and decides nothing. The harness is on `origin/main` (`d9e8c0e3`) and has been self-tested only; it has not been run, so `ZM-12` stays `PARTIAL`, and `ZM-39` stays `PARTIAL` even though its heap ceiling is now enforced in code (`9bd3ff31`): the enforcement is automated-validated, not real-environment validated. After a clean, complete PO-session run (all three `budget` tokens `true`, a `done` line, no `fatal`), the PO session may record the real-environment measurement half of `ZM-12` and the heap part of `ZM-39` in `zone_matrix_delivery`; the interactive-p95 part of `ZM-39` remains open. Automated tests (`ZoneMatrixScaleMeasurementTest`, the harness self-test) and the in-pod stored-policy run are separate gates; `zone_matrix_delivery` reaches `REAL_ENV_VALIDATED` only after its remaining delivery steps and a clean live run complete.
 
 ---
 
@@ -357,7 +363,7 @@ Three harnesses were written on a 2026-11-14 branch (`asa_fgt_policy_shape`, `as
 | `scripts/measurement/asa_fgt_policy_shape/` (`AsaFgtShapeMeasure.java`, `measure_run.sh`) | `RUNNABLE_AS_DOCUMENTED` | Calls no policy class. Its only repository dependencies are `ArtefactRef(String)`, `ArtefactStore.retrieve(ArtefactRef, byte[], boolean)`, `FileArtefactStore(Path, ArtefactStoreCipher)`, `ArtefactStoreCipher.fromBase64Key(String)` and `SecretFile.readRequired(Path, String)`; all exist with those signatures. The SQL names columns of `devices`, `device_configuration_run`, `configuration_artefact` and `backup_artefact`; none is renamed or dropped by any migration. |
 | `scripts/measurement/asa_policy_mapper_validation/` (`AsaMapperValidation.java`, `validate_run.sh`) | `RUNNABLE_AS_DOCUMENTED` | `AsaConfigPolicyParser.parse(String)` and `AsaPolicyMapper.map(String, String, String, String, AsaPolicyConfig)` match; the `AsaPolicyConfig` accessors it reads (`acls`, `networkObjects`, `serviceObjects`, `objectGroups`, `names`, `interfaces`, `accessGroups`, `counters`) and the `PolicySnapshot` records (`Section`, `Rule`, `Cell`, `PolicyObject`, failures) compile against the current sources. `validate_run.sh` still finds `policy/asa/*.tsv`. |
 | `scripts/measurement/asa_policy_evaluation/` (`AsaEvaluationMeasure.java`, `evaluation_run.sh`) | `RUNNABLE_AS_DOCUMENTED` | Same parse/map calls, plus `PolicyHygiene.analyze(PolicySnapshot, int, Instant, int)` with `PolicyHygiene.TOTAL_WORK`, `PolicyHygiene.REASONS`, `PolicyLookup.prepare(PolicySnapshot, int)`, `Prepared.evaluate(PolicyLookup.Query)` returning `PolicyResponse.body()`, the seven-argument `PolicyLookup.Query`, `PolicyLookup.REASONS`, `PolicyLookup.ASA_LIST_WORK`, `PolicyNormalization.Budget(int)` and its `left` field, `PolicyNormalization.Resolver(Map, Budget)` and `PolicyNormalization.normalize(PolicySnapshot, Section, Rule, Resolver, boolean)` with `Match.problem()`. All exist with those signatures; the package-private ones are used from the same package (`com.securityexpert.nexus.ui2.service.policy`) as before. The `evaluation_run.sh` source list (`PolicyNormalization`, `PolicyLookup`, `PolicyHygiene`, `PolicyRuleMetrics`) still exists. |
-| `scripts/measurement/fortigate_policy_evaluation/` (`FortiGateEvaluationMeasure.java`, `measure_run.sh`, `run_in_pod.sh`, `selftest.sh`, `show_safe.sh`) | `RUNNABLE_AS_DOCUMENTED` | Present once the FortiGate evaluation harness lane merges. Compiles only `FortiGateEvaluationMeasure.java` against the pod's `service.jar` and calls public APIs of `FortiGateConfigPolicyParser.parse`, `FortiGatePolicyMapper.map`, `PolicyHygiene.analyze`, and `PolicyLookup.prepare` (`A0-FG-18` `FGT_VIP_PRIORITY_UNPROVEN`, `A0-FG-20` `FGT_MATCH_VIP_UNPROVEN`) over read-only stored `show_configuration` artefacts (`d.vendor_hint = 'fortinet' and d.role in ('gateway', 'firewall')`). Offline `selftest.sh` verifies `show_safe.sh` (`filtered_lines 0`), VIP/hygiene/lookup counters, and zero canary leaks without DB or pod access. |
+| `scripts/measurement/fortigate_policy_evaluation/` (`FortiGateEvaluationMeasure.java`, `measure_run.sh`, `run_in_pod.sh`, `selftest.sh`, `show_safe.sh`) | `RUNNABLE_AS_DOCUMENTED` | Present on `origin/main` (landed in `e7653caa`; it was not there at `77422e86`). Compiles only `FortiGateEvaluationMeasure.java` against the pod's `service.jar` and calls public APIs of `FortiGateConfigPolicyParser.parse`, `FortiGatePolicyMapper.map`, `PolicyHygiene.analyze`, and `PolicyLookup.prepare` (`A0-FG-18` `FGT_VIP_PRIORITY_UNPROVEN`, `A0-FG-20` `FGT_MATCH_VIP_UNPROVEN`) over read-only stored `show_configuration` artefacts (`d.vendor_hint = 'fortinet' and d.role in ('gateway', 'firewall')`). Offline `selftest.sh` verifies `show_safe.sh` (`filtered_lines 0`), VIP/hygiene/lookup counters, and zero canary leaks without DB or pod access. |
 
 No harness is `NEEDS_PORT`, so no port lane is opened by this section. A harness that is later found to need one is not ported by the lane that discovers it; the port is a separate lane.
 
@@ -369,7 +375,7 @@ Limits of these verdicts (what a compile and a read do not prove):
 
 ### Preconditions
 
-- `scripts/measurement/asa_fgt_policy_shape/`, `scripts/measurement/asa_policy_mapper_validation/`, `scripts/measurement/asa_policy_evaluation/` and `scripts/measurement/fortigate_policy_evaluation/` (once merged to `origin/main`) are present on the checkout the PO session runs from, and that checkout is the deployed commit (see Limits above; `deploy/ui2-service` must include the 2026-11-25 `FGT_VIP_PRIORITY_UNPROVEN` / `FGT_MATCH_VIP_UNPROVEN` lookup pins).
+- `scripts/measurement/asa_fgt_policy_shape/`, `scripts/measurement/asa_policy_mapper_validation/`, `scripts/measurement/asa_policy_evaluation/` and `scripts/measurement/fortigate_policy_evaluation/` are present on `origin/main` as of `f90a8056` and must be present on the checkout the PO session runs from, and that checkout is the deployed commit (see Limits above; `deploy/ui2-service` must include the 2026-11-25 `FGT_VIP_PRIORITY_UNPROVEN` / `FGT_MATCH_VIP_UNPROVEN` lookup pins).
 - Operator host configuration (`~/.config/nexus/hosta`) and cluster `kubectl -n ui2` access exist on the operator workstation as read by the run scripts; `javac` (release 21) is on the workstation path.
 - No deploy rollout or `hosta_e2e.sh` run is active (each run script exits if `hosta_e2e.sh` is running, and `/app/tmp` is lost on a pod rollout).
 - At least one ASA or FortiGate gateway is enrolled with a stored `show_configuration` artefact; otherwise the files hold only the terminal token.
@@ -461,7 +467,7 @@ Feeds backlog item `policy_insights_p2`, PO decision Q8 of `docs/design/PO_DECIS
 
 ### Preconditions
 
-- `scripts/measurement/policy_insights_budget/` (`README.md`, `PolicyInsightsBudgetMeasure.java`, `selftest.sh`, `measure_run.sh`, `run_in_pod.sh`, `show_safe.sh`) is present on `origin/main` once the branch that adds it has merged. The harness was written and self-tested by a worker lane and has **not been run against any environment; no counts exist**.
+- `scripts/measurement/policy_insights_budget/` (`README.md`, `PolicyInsightsBudgetMeasure.java`, `selftest.sh`, `measure_run.sh`, `run_in_pod.sh`, `show_safe.sh`) is present on `origin/main` (landed in `48bafe7a`; it was not on `origin/main` at `77422e86`). The harness was written and self-tested by a worker lane and has **not been run against any environment; no counts exist**.
 - The running `deploy/ui2-service` pod's `/app/service.jar` contains the five engine classes and `PolicyHygiene`; per `scripts/measurement/policy_insights_budget/README.md`, an older pod ends the run in `fatal exceptionininitializererror`.
 - Operator host configuration (`~/.config/nexus/hosta`) and cluster `kubectl -n ui2` access exist on the operator workstation as read by `measure_run.sh`.
 - No deploy rollout or `hosta_e2e.sh` run is active (`measure_run.sh` refuses to start while `hosta_e2e.sh` runs, and `/app/tmp` is lost on a pod rollout).
@@ -523,3 +529,23 @@ Closes nothing by itself and decides nothing. After a clean, complete PO-session
 - **Anything that issues a network-device command:** excluded; any new, changed, or ad hoc parser-diagnostic device read (for example splitting Check Point `incomplete_not_attributable` gateway objects on raw replies, `docs/design/FORTIGATE_POLICY_LOOKUP_VALIDATION_READ_PROPOSAL_2026_11_23.md`, or `docs/design/MC_DEVICE_HEALTH_READ_PROPOSAL_2026_11_24.md`) requires the network-device command gate and literal Product Owner approval (`AGENTS.md` "Network action taxonomy").
 - **CyberArk and enterprise platform items (`cyberark_archive_key_custody`, `recovery_offhost_key_custody`, `enterprise_phase0_logging_monitoring_scans`):** on hold awaiting external/enterprise prerequisites rather than in-pod counts-only runs.
 - **Product Owner decisions and councils (not runs):** convening `recertification_council` (`docs/design/RULE_RECERTIFICATION_COUNCIL_PACKET_2026_11_25.md`, PO answer 4), deciding whether to widen pre-12 PAN zone-set reads after Section 1, deciding the Zone Matrix ASA/FortiGate amendment (`docs/design/ZONE_MATRIX_ASA_FORTIGATE_AMENDMENT_PROPOSAL_2026_11_25.md`, default 3(a)), and deciding the `aiview` masked read-model/DB role after Section 5 (default 3(b)).
+
+---
+
+## Refresh 2026-11-28
+
+Verified against `origin/main` at `f90a8056`. This refresh decides nothing and authorizes nothing; every status line and the Product Owner session authorization sentence above are unchanged.
+
+Changed (old wording -> code fact):
+
+- Status line and "Controlling text": check sha `77422e86` (section 3: `fcc6af14` plus an unmerged port branch) -> `f90a8056`.
+- Section 3 precondition 1: "present once branch `lane/q-20261126-0804-G756-D37-p1-zm-scale-harness-port-to-main` has merged (not on `origin/main` at `77422e86`)" -> the directory is on `origin/main` (`d9e8c0e3`), and all six files the sheet lists exist.
+- Section 3 "Limits of the figures" and "Closes": "does not prove that the hard time limit or heap ceiling of section 5.1 are enforced in the service" and "`ZM-39` stays `PARTIAL`" -> the ceiling is now enforced (`9bd3ff31`, `HEAP_LIMIT`, V278, `ui2.zone-matrix.run-heap-ceiling-mb`); added what a measured figure means against it (harness JVM sampled used heap versus cumulative per-thread allocation on the run worker). The budget numbers are unchanged.
+- Section 6, harness table and preconditions: the `fortigate_policy_evaluation` harness "present once the lane merges" -> on `origin/main` (`e7653caa`); `scripts/measurement/fortigate_policy_evaluation/` holds the five files the row lists.
+- Section 7 precondition 1: "present once the branch that adds it has merged" -> on `origin/main` (`48bafe7a`); all six listed files exist.
+
+Verified and left as it was:
+
+- Sections 1 and 2: file lists match `scripts/measurement/pan_vsys_zone_sets_pre12/` and `scripts/measurement/policy_collection_gaps/` exactly; no merge-conditional wording.
+- Sections 4 and 5, "Not on this sheet": not re-read against code beyond the existence of the cited paths; text unchanged. Section 5 and section 4 still cite `77422e86` for their on-main claims, which remain true at `f90a8056` for the paths named (directory and migration presence only).
+- Section 6 measurement history, limits and verdicts for the three 2026-11-14 harnesses: unchanged (the verdicts were checked at `26753874`; only the directory presence was re-verified, not each signature).

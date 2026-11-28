@@ -28,7 +28,8 @@ import com.securityexpert.nexus.ui2.service.systemlog.SystemLogReadService.ScanS
  * line. A line is matched on its masked form and then forgotten; only counts, device-local times, closed-vocabulary key
  * tokens and pointers (chunk id, offset, length) leave this class.
  *
- * <p>Analysed sources in P1 are {@code cp_messages} (the hardware and kernel markers) and {@code pan_system} (the vendor
+ * <p>Analysed sources in P1 are {@code cp_messages} (the hardware, kernel and storage markers, and a syslog severity where
+ * the stored line carries one: {@link CpSyslogSeverity}, ids {@code sev.cp.*}) and {@code pan_system} (the vendor
  * {@code severity} field). The other sources are {@code UNSUPPORTED} until the census measures them (design 3.1, 7.4).</p>
  *
  * <p>Buckets (design 3.4 rule 1): one device-local hour; a {@code kern.boot} anchor is its own bucket per second so each
@@ -60,9 +61,11 @@ public final class LogEvidenceExtractor {
     }
 
     private final HardwareMarkers markers;
+    private final CpSyslogSeverity cpSeverity;
 
     public LogEvidenceExtractor(HardwareMarkers markers) {
         this.markers = markers;
+        this.cpSeverity = new CpSyslogSeverity(markers::opaque);
     }
 
     public Extraction extract(SystemLogReadService reader, PendingChunk chunk) {
@@ -85,6 +88,7 @@ public final class LogEvidenceExtractor {
                     add(accs, meta, hit.marker().id(), hit.keyToken(), hit.marker().anchor() ? time.truncatedTo(ChronoUnit.SECONDS)
                             : time.truncatedTo(ChronoUnit.HOURS), time, hit.marker().weight(), chunk.chunkId(), offset, length);
                 }
+                any |= cpSeverityLine(masked, time, offset, length, chunk, accs, meta);
             }
             if (any) counters[0]++;
         });
@@ -112,6 +116,16 @@ public final class LogEvidenceExtractor {
         String key = event.find() ? event.group(1) : "";
         add(accs, meta, PAN_MARKER_PREFIX + sev.group(1).toLowerCase(java.util.Locale.ROOT), key,
                 time.truncatedTo(ChronoUnit.HOURS), time, weight.getAsDouble(), chunk.chunkId(), offset, length);
+        return true;
+    }
+
+    /** A syslog severity of S at least 0.5 on a {@code cp_messages} line (design 3.1 and 3.3); evidence under {@code sev.cp.*}. */
+    private boolean cpSeverityLine(String masked, LocalDateTime time, long offset, int length, PendingChunk chunk,
+            Map<String, Acc> accs, Map<String, String[]> meta) {
+        var hit = cpSeverity.read(masked);
+        if (hit.isEmpty() || hit.get().weight() < LogSeverity.EVIDENCE_FLOOR) return false;
+        add(accs, meta, hit.get().markerId(), hit.get().keyToken(), time.truncatedTo(ChronoUnit.HOURS), time, hit.get().weight(),
+                chunk.chunkId(), offset, length);
         return true;
     }
 

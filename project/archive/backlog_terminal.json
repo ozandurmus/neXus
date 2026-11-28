@@ -1332,6 +1332,15 @@
       "priority": "P3",
       "target": "8ec46955",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_step_6b_evidence_report_wiring",
+      "category": "policy",
+      "title": "Zone matrix step 6b: wire the evidence report (route, storage, rights, catalogue, masking cell kind; ZM-28, ZM-31, ZM-38 open)",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "Wired on main (step 6b-2: ZoneMatrixEvidenceReportBuilder, V277, ReportsController ZM-01 filters); automated validation only, real-environment run open",
+      "note": ""
     }
   ]
 }

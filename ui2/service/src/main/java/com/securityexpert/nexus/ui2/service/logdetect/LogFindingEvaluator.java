@@ -75,7 +75,9 @@ public final class LogFindingEvaluator {
     }
 
     private Optional<FindingRow> build(String deviceId, LocalDate day, DayEvidence e, List<CoverageRow> coverage) {
-        boolean pan = e.markerId().startsWith(LogEvidenceExtractor.PAN_MARKER_PREFIX);
+        // A severity the source itself wrote: the PAN vendor field (sev.pan.*) or a Gaia syslog severity (sev.cp.*).
+        boolean pan = e.markerId().startsWith(LogEvidenceExtractor.PAN_MARKER_PREFIX)
+                || e.markerId().startsWith(CpSyslogSeverity.MARKER_PREFIX);
         HardwareMarkers.Marker marker = HardwareMarkers.byId(e.markerId()).orElse(null);
         if (marker != null && marker.anchor()) return Optional.empty();
         if (marker == null && !pan) return Optional.empty(); // an id outside the closed lists is not a layer A finding

@@ -8,7 +8,7 @@ slices 1–3 personally, with a harmless non-device script, once slice 3 is live
 Controlling documents: `docs/design/SCRIPT_EXECUTION_CONTRACT.md` (FROZEN; sections 3.1–3.5 and 3.7, Amendment
 2026-11-18 items 1–5, Amendment 2026-11-18 (b) items 1–12) and
 `docs/design/PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md`. Every step below cites the clause it
-proves. CLI shapes were copied from `ui2/cli/.../ScriptCli.java` on `origin/main` at `46050da0`; the executable is
+proves. CLI shapes were copied from `ui2/cli/.../ScriptCli.java` on `origin/main` at `46050da0` and re-checked against `origin/main` at `f90a8056` (refresh 2026-11-28, see the end of this document); the executable is
 `nexus-cli` (`overwatch-cli` is the same program under its new name).
 
 **What this run touches.** No device, no external host, no management address. The scripts below print only names,
@@ -322,7 +322,7 @@ Cron is read in `Europe/Istanbul` (Amendment (b) item 12). Pick a time **five mi
 | S04 | `adm script-set "$ID_OK" --schedule "* * * * *" --enabled false`, take `K06`, wait three minutes, take `K06` | unchanged: an every-minute schedule on a disabled script fires nothing | 3.4 (`enabled=false` fires nothing) | `disabled_fires_delta=0` |
 | S05 | `adm script-set "$ID_OK" --schedule clear` | exit `0`; `schedule` is `null` | 3.4 | `schedule_cleared=true` |
 
-### N — notifications (slice 3; `NOT_RUN` when P1 or P4 is "No")
+### N — notifications (slice 3; `NOT_RUN` when P1 or P4 is "No"; N06 and N07 also need SMTP)
 
 Re-enable the script first: `adm script-set "$ID_OK" --enabled true`. `notify` is `both` (or the one receiver you
 have). Then run it once: `opr script-run "$ID_OK"`.
@@ -331,9 +331,16 @@ have). Then run it once: `opr script-run "$ID_OK"`.
 |---|---|---|---|---|
 | N01 | At the syslog receiver, count messages carrying the run id of this run (look for the id in your own receiver, do not copy it anywhere) | exactly one message, RFC 5424 shaped, with script name, version, outcome, exit code, duration and run id | 3.5 (syslog, one message per run end) | `syslog_messages_for_run=1`, `syslog_fields_present=true` |
 | N02 | In the same message, count occurrences of the marker line of script (a) (`validation_marker_line`) and of the word `nexus_env_name_count` | `0` and `0`: never output content in syslog | 3.5 ("never output content") | `syslog_has_output_content=false` |
-| N03 | In the mailbox, count mails for this run | exactly one, with the same fields and the first 4 KiB of masked output (the marker line is inside it) | 3.5 (SMTP, one mail per run end, first 4 KiB masked output) | `mails_for_run=1`, `mail_has_output_tail=true`, `mail_fields_present=true` |
+| N03 | In the mailbox, count mails for this run | exactly one, with the same fields and the masked output (the marker line is inside it); the output of `ok.sh` is far below 4 KiB, so the first 4 KiB and the last 4 KiB are the same text here (see the S3.5c note below the table) | 3.5 (SMTP, one mail per run end, 4 KiB of masked output) | `mails_for_run=1`, `mail_has_output_tail=true`, `mail_fields_present=true` |
 | N04 | Run `zz-validation-slow` (T01 again) once with `notify` `syslog` or `smtp` (`adm script-set "$ID_SLOW" --notify <mode>`) | one message or mail for the `TIMED_OUT` run, whose outcome field says `TIMED_OUT` | 3.5 (one per run end, whatever the outcome) | `notification_for_timed_out_run=1`, `notification_outcome=TIMED_OUT` |
 | N05 | `adm script-runs "$ID_OK"` for a recorded notification failure field, only if you saw no message in N01/N03 | a failure is recorded on the run and the run outcome is unchanged | 3.5 (best-effort; a notification failure never fails the run) | `notification_failure_recorded=<true|false>`, `run_outcome_unchanged=true` |
+
+| N06 | `adm script-set "$ID_OK" --notify smtp --mail-on-failure-only true`, then `opr script-run "$ID_OK"` (the run ends `SUCCESS`); then `adm script-runs "$ID_OK"` | no mail for this run (`mails_for_run=0`) and the run's notification record shows the mail channel skipped with the code `failure_only` (not `not_requested`, not `sent`); the run outcome is unchanged. `notify` `smtp` sends no syslog line, so the receiver count is `0` | 3.5 (SMTP "on failure only" per script; `ScriptRunNotifier` skips mail for a `SUCCESS` run) | `failure_only_success_mails=0`, `failure_only_code_recorded=<bool>`, `run_outcome_unchanged=true` |
+| N07 | Keep `--mail-on-failure-only true` on `zz-validation-slow`: `adm script-set "$ID_SLOW" --notify smtp --mail-on-failure-only true`, run it once as in N04 (`TIMED_OUT`) | exactly one mail for the `TIMED_OUT` run (any outcome other than `SUCCESS` counts as a failure for this switch) whose outcome field says `TIMED_OUT` | 3.5 (SMTP "on failure only": a non-`SUCCESS` run is mailed) | `failure_only_nonsuccess_mails=1`, `notification_outcome=TIMED_OUT` |
+
+**Create dialog (UI, `?screen=operations&tab=script-execution`, as `security_admin`).** The New Script dialog carries the same "Mail on failure only" switch as the settings card and a five-field cron guard (`validateFiveFieldCronShape`, on `origin/main` since `77fcb654`); neither has a CLI equivalent beyond `--mail-on-failure-only` and `--schedule`. Check once, without saving: choose Notify `none` or `syslog` and see the switch labelled "Mail on failure only (needs SMTP or Both)" and not submitted as `true`; choose `smtp` or `both` and see it labelled "Mail on failure only"; type a six-field schedule and see "Six-field cron (with seconds) is not supported ..." with the save action disabled; type a schedule with four fields and see "Schedule must have exactly five cron fields ..."; blank is valid. The server stays authoritative for the calendar check (`ScriptSchedule.normalizeFiveFieldCron`): record `ui_cron_guard_six_field_refused=<bool>`, `ui_cron_guard_wrong_count_refused=<bool>`, `ui_mail_failure_only_switch_follows_notify=<bool>`.
+
+**Open wording choice (contract 3.5, clause S3.5c; not decided here).** The FROZEN contract says the mail carries "the first 4 KiB of masked output". `ScriptRunNotifier` mails `script_run.output_tail`, which holds the **last** 4 KiB when the output exceeds 4 KiB (`tailUtf8Bytes`), so for such output the mail omits the head. The test pin `ScriptExecutionContractPinsTest#s3_5c_smtpMailCarriesFirst4KibOfMaskedOutputWhenOutputExceeds4Kib` is `@Disabled` as a `DEFECT` waiting for the Product Owner's wording choice (first 4 KiB, last 4 KiB, or both). No step in this checklist produces output above 4 KiB for a mail, so none depends on that choice; a step that does must not be added until the Product Owner has chosen.
 
 Set `notification_received=true` only when N01 or N03 passed.
 
@@ -375,7 +382,7 @@ E01-E03 | <...>                  | per_run_networkpolicy_during_run=<n>, egress_
 M01-M03 | <...>                  | refs_change_new_version=<bool>, plain_value_in_output=<bool>, base64_value_in_output=<bool>, output_masked_form_seen=<bool>, credential_refs_used_count=<n>
 L01     | <...>                  | kind=py, outcome=<enum>, imports_ok=<bool>
 S01-S05 | <...>                  | schedule_zone=<enum>, next_fire_zone_offset_ok=<bool>, scheduled_runs_delta=<n>, duplicate_fire=<bool>, disabled_fires_delta=<n>
-N01-N05 | <...>                  | syslog_messages_for_run=<n>, syslog_has_output_content=<bool>, mails_for_run=<n>, mail_has_output_tail=<bool>, notification_received=<bool>
+N01-N07 | <...>                  | syslog_messages_for_run=<n>, syslog_has_output_content=<bool>, mails_for_run=<n>, mail_has_output_tail=<bool>, notification_received=<bool>, failure_only_success_mails=<n>, failure_only_code_recorded=<bool>, failure_only_nonsuccess_mails=<n>, ui_cron_guard_six_field_refused=<bool>, ui_cron_guard_wrong_count_refused=<bool>, ui_mail_failure_only_switch_follows_notify=<bool>
 X01-X03 | <...>                  | scripts_enabled_after=<n>, objects_final_delta=<n>, active_sessions_final_delta=<n>
 ```
 
@@ -388,3 +395,17 @@ left `NOT_RUN` keeps the item at `AUTOMATED_VALIDATED` as well, and the reason i
 `slice3_not_live` or `no_receiver`; for `R09`: `audit_read_surface=none`). Optional steps (M, L) may be `NOT_RUN`
 without blocking. Only an all-`PASS` result block lets the Product Owner decide on `REAL_ENV_VALIDATED`; recording the
 block is not that decision.
+
+---
+
+## Refresh 2026-11-28
+
+Verified against `origin/main` at `f90a8056`. Decides nothing; the DRAFT status line is unchanged.
+
+Changed:
+
+- The "CLI shapes copied at `46050da0`" line now also names the `f90a8056` re-check.
+- N03: the expectation said "the first 4 KiB of masked output"; the code mails `script_run.output_tail` (the last 4 KiB). Reworded so the step proves only what does not depend on the open S3.5c wording choice (the output is below 4 KiB), and the choice is stated as open under the N table. The wording choice is not made here.
+- Added N06 and N07 (the per-script "mail on failure only" switch, `ScriptCli` `--mail-on-failure-only`, on main since `39073b04`) and the create-dialog check for the switch and the five-field cron guard (on main since `77fcb654`). The result-block row for N now reads `N01-N07`.
+
+Verified and left as it was: the V, R, T, E, M, L, S and X steps and every CLI form (`script-add`, `script-version-add`, `script-get`, `script-set`, `script-enable`, `script-disable`, `script-run`, `script-runs`, `script-list`, `script-output`, `notifications`, `notifications-test`) still dispatch to the routes the steps name (`ScriptChecklistCliConformanceTest`, 2 tests, 46 commands, green at `f90a8056`); `V266__script_execution_slice3_notifications.sql`, `ScriptRunNotifier` and `ui2/Containerfile.script-exec` exist on `origin/main`. `script-run-show` (added in `39073b04`) is not used by any step: the conformance pin has no entry for it, so N06 reads the notification record through `script-runs`.

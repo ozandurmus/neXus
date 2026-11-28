@@ -7,12 +7,13 @@ import java.util.regex.Pattern;
 /**
  * Device-local line times of the analysed sources (design sections 1.2 and 4.1; times stay {@code DEVICE_LOCAL}, never
  * converted). {@code cp_messages}: {@code <Mon> <DD> <HH:MM:SS> <YYYY> <host> ...} (phase B findings, all 1,060 sampled
- * lines). {@code pan_system}: the {@code receive_time} field, {@code YYYY/MM/DD HH:MM:SS}.
+ * lines), optionally preceded by a syslog {@code <PRI>} (read by {@link CpSyslogSeverity}; without this a PRI-carrying line
+ * would count as unparsed and match nothing). A line without the year is unparsed: its year is not on the line. {@code pan_system}: the {@code receive_time} field, {@code YYYY/MM/DD HH:MM:SS}.
  */
 public final class LogLineTimes {
     private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
     private static final Pattern GAIA = Pattern.compile(
-            "^(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+(\\d{1,2}) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})\\b");
+            "^(?:<\\d{1,3}>)?(Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)\\s+(\\d{1,2}) (\\d{2}):(\\d{2}):(\\d{2}) (\\d{4})\\b");
     private static final Pattern PAN = Pattern.compile(
             "\"receive_time\"\\s*:\\s*\"(\\d{4})/(\\d{2})/(\\d{2}) (\\d{2}):(\\d{2}):(\\d{2})\"");
 

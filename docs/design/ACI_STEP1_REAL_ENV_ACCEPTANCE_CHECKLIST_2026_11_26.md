@@ -234,3 +234,19 @@ at `AUTOMATED_VALIDATED` and opens a follow-up backlog item via `tools/delivery/
 (including the CLI conformance test pinning this checklist) never replaces real-environment evidence, and recording the
 result table is evidence for — never by itself — the Product Owner's decision to advance `aci_segmentation_step1` to
 `REAL_ENV_VALIDATED`.
+
+---
+
+## Refresh 2026-11-28
+
+Verified against `origin/main` at `f90a8056`. Decides nothing; the DRAFT status line is unchanged. The document did not name the commit it was checked against; its last change is `b855719f` (2026-11-26) and this refresh is the first recorded check line.
+
+Changed: nothing in a step, a CLI form or an expectation.
+
+Verified and left as it was:
+
+- No commit since `b855719f` touched `CutoverCli`, `CutoverAssessmentController`, or the `ui2/service` policy cutover classes the preamble cites (`CutoverAssessmentService`, `CutoverAssessment`, `CutoverFlowRetention`, `CutoverPrivacy`); every file the preamble names exists on `origin/main` (`CutoverSegmentCaveat` is under `service/pathanalysis/query`).
+- `CutoverAssessment.LOOKUP_VENDORS` is `CP`, `PAN`, `ASA`, `FGT` at `f90a8056`, as the `ACI-3` note says (vendors outside it give `NOT_EVALUABLE`).
+- Every CLI form still parses and calls the documented route: `CutoverChecklistCliConformanceTest`, 3 tests, 41 commands, green at `f90a8056`.
+- The FortiGate hygiene change of `77fcb654` does not enter this checklist (no step reads hygiene). The still-`@Disabled` `A0-FG-11` / `A0-FG-19` pins of `FortiGateA0ConformanceTest` stay as they were; this refresh did not re-derive how a FortiGate redirect target that depends on them reads in `CutoverAssessment`, and no step was changed on that point.
+- `ACI-9`..`ACI-15` stay out of scope.

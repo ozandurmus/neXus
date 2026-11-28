@@ -648,15 +648,6 @@
       "note": ""
     },
     {
-      "id": "zone_matrix_step_6b_evidence_report_wiring",
-      "category": "policy",
-      "title": "Zone matrix step 6b: wire the evidence report (route, storage, rights, catalogue, masking cell kind; ZM-28, ZM-31, ZM-38 open)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "287515a6 (builder only, not wired)",
-      "note": ""
-    },
-    {
       "id": "zone_matrix_step_7_remaining",
       "category": "policy",
       "title": "Zone matrix step 7 remainder: ZM-12 real-environment measurement stays PARTIAL (ZM-19, ZM-25, ZM-26, ZM-30, ZM-36, ZM-37, ZM-40 proven by automated tests)",

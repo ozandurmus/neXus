@@ -187,7 +187,7 @@ S is the severity weight in [0.05, 1] that every evidence row carries.
 | Family | Field or token | Values to S (PROVISIONAL) | Measured state |
 |---|---|---|---|
 | `pan_system` | `severity` (vendor field, present on all 28-field entries) | critical 1.0; high 0.8; medium 0.5; low 0.3; informational 0.15 | Four values observed in 3,900 sampled entries: informational 3,750, medium 116, critical 30 (on 6 firewalls), high 4. `low` was not observed. Its existence is vendor-documented in general but not cited here, so UNKNOWN |
-| `cp_messages` (Gaia syslog) | Syslog priority, where present in the stored line | emerg/alert/crit 1.0; err 0.5; warning 0.3; notice/info 0.15; debug 0.05 | **Probably absent.** All 1,060 sampled lines match `<Mon> <DD> <HH:MM:SS> <YYYY> <host> <prog>[<pid>]: <text>`, which has no priority or facility field. Changing the device's syslog format would be a device configuration change and is out of scope. The census confirms presence as a count. If absent, S for this family comes from the marker list (§3.2) and the catalog class only |
+| `cp_messages` (Gaia syslog) | Syslog priority, where present in the stored line | emerg/alert/crit 1.0; err 0.5; warning 0.3; notice/info 0.15; debug 0.05 | **Probably absent.** All 1,060 sampled lines match `<Mon> <DD> <HH:MM:SS> <YYYY> <host> <prog>[<pid>]: <text>`, which has no priority or facility field. Changing the device's syslog format would be a device configuration change and is out of scope. The census confirms presence as a count. If absent, S for this family comes from the marker list (§3.2) and the catalog class only. **Amendment 2026-11-28:** two positional forms are read (`CpSyslogSeverity`, evidence ids `sev.cp.<level>`, kind `VENDOR_SEVERITY`, PROVISIONAL): a leading `<PRI>` (0 to 191, severity = PRI mod 8), and a level word in the fixed position right after the `<prog>[<pid>]: ` tag written `WORD:`, `[WORD]` or `<WORD>` (closed list as for the `*.elg` rows below). A level word anywhere else is ignored. Only S ≥ 0.5 (emerg, alert, crit, err) becomes evidence (§3.3). Key token: the program tag when it is a fixed daemon name of a closed list, else a keyed opaque token. Expected live yield: the PRI form 0 (the measured form has none); the tag-position form UNKNOWN until counted |
 | `cp_fwk_elg` | Header token `[<LEVEL>]` in the connection-line form | Mapping as for syslog once the token values are known | Header on 625 of 901 visible sampled lines. The token values were masked in the measurement: UNKNOWN until the census lists them (vocabulary words only) |
 | `cp_cpd_elg`, `cp_cpwd_elg`, `cp_fwd_elg` | No level field in the measured header `[<proc> <pid> <tid>]@<host>[<DD> <Mon> <HH:MM:SS>]` | A leading level word in a fixed position after the header (closed list: EMERG, ALERT, CRIT, ERR, ERROR, WARN, WARNING, NOTICE, INFO, DEBUG) maps like syslog. A level word anywhere else is ignored | Whether such a fixed-position token exists is UNKNOWN. The census counts it by position |
 | `cp_mq_mng_elg` | Not measured | None until measured | UNKNOWN |
@@ -222,6 +222,31 @@ none of them names a component model or a failure story. All provenance stays `P
 
 New markers are added only by a catalog version (§6.5), with the same two provenance checks. Marker count and wording
 are configuration with a version. They are never edited ad hoc.
+
+**Amendment 2026-11-28 (task directive G980-D15, root cause "no Check Point severity, no disk/RAID finding"; marker list
+`markers-p1-2`).** The live P1 run counted `hw.mce` and `hw.edac.ce` rows but no storage marker row, although a read-only
+census had seen a failing disk with a RAID fault and a DIMM case in `/var/log/messages`-class sources. The list above has
+one storage marker (`io.error`), which matches only the block-layer I/O-error line; the SCSI sense, libata, md-RAID,
+smartmontools and SAS/MegaRAID controller forms a failing disk or array writes were not in the list. List version
+`markers-p1-2` adds six storage markers. All are generic Linux/smartmontools/driver message forms, none names a component
+model, all start `PROVISIONAL` under the same two checks (a) and (b), none has S = 1.0 (so none can be CRITICAL or
+unsuppressible), and all are exempt from rule 4 of §3.4 only, like `io.error`:
+
+| Marker id | Matches (masked line, before citation) | S | Key token (closed forms only) |
+|---|---|---|---|
+| `disk.medium` | SCSI `Sense Key : Medium Error` / `Hardware Error`; `Add. Sense: Unrecovered read error`; libata `error: { ... UNC ... }` | 0.8 | SCSI disk name `sd[a-z]{1,4}`, else libata port `ata<n>[.<nn>]` |
+| `disk.ata` | libata `exception Emask 0x.. SAct`; `ata<n>[.<nn>]: failed command:` | 0.5 | libata port |
+| `disk.offline` | `rejecting I/O to offline device`; `not ready after error recovery`; `Device offlined` | 0.8 | none |
+| `disk.smart` | smartd `FAILED SMART self-check`; `Currently unreadable (pending) sectors`; `Offline uncorrectable sectors` | 0.8 | `/dev/` block name `[a-z][a-z0-9]{0,15}` |
+| `raid.degraded` | md `Disk failure on <dev>, disabling device`; `Operation continuing on <n> devices`; `kicking non-fresh <dev> from array`; mdadm `Fail` / `FailSpare` / `DegradedArray event detected on md device` | 0.8 | md array `md<n>` |
+| `raid.ctrl` | MegaRAID SAS `FW in FAULT state`; LSI SAS `fault_state(0x....)` | 0.8 | none |
+
+The patterns avoid the word after `device`, which `logmask-v8` replaces by a host-label token (`Device offlined` is masked
+to `Device h-...`; the second alternative of `disk.offline` still matches). A degraded array that stays degraded becomes
+`CHRONIC` (INFO) after 7 usable days like any S = 0.8 marker, and raises again on a rate change; that is §3.4 rule 3 as
+written, recorded here so it is not read as a miss. Changing the list version re-indexes every stored chunk of the
+analysed sources once (`log_index_state` is keyed by marker list version); no migration is needed.
+
 
 ### 3.3 Every severe line becomes evidence
 

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.integration.schema;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -11,6 +12,7 @@ import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 import org.jooq.SQLDialect;
@@ -418,6 +420,28 @@ class LogDetectionRepositoryTest {
                     .map(PendingChunk::chunkId).toList());
             assertEquals(List.of("c-new-a", "c-new-b"), p1.pendingChunks("logmask-v8", "markers-p1-1", 2).stream()
                     .map(PendingChunk::chunkId).toList(), "a bounded pass takes the newest log day first");
+        }
+    }
+
+    @Test
+    void aWindowAfterAMarkerListChangeCountsOnlyTheNewestStateOfEachChunk() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_list_change")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            repository.recordIndexState(new IndexState("v1", "logmask-v8", "markers-p1-1", DEV, "cp_messages", "job-v", DAY,
+                    "UNREADABLE", 0, 0, 0));
+            repository.recordIndexState(new IndexState("v2", "logmask-v8", "markers-p1-1", DEV, "cp_messages", "job-v", DAY,
+                    "INDEXED", 50, 1, 3));
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                st.execute("update log_index_state set indexed_at = now() - interval '1 hour' where marker_list_version = 'markers-p1-1'");
+            }
+            // The list version changed: v1 is re-indexed under markers-p1-2, v2 is not yet.
+            repository.replaceChunkIndex(new IndexState("v1", "logmask-v8", "markers-p1-2", DEV, "cp_messages", "job-v", DAY,
+                    "INDEXED", 100, 4, 2), List.of());
+            assertEquals(Map.of("INDEXED", 2), repository.indexStatuses(DEV, "cp_messages", "job-v"),
+                    "one state per chunk: the old UNREADABLE row of v1 is superseded, never counted beside its new INDEXED row");
+            assertArrayEquals(new long[] {150, 5}, repository.lineCounts(DEV, "cp_messages", "job-v"),
+                    "lines are counted once per chunk, not once per list version");
         }
     }
 

@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-27T22:13:57Z
+Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-28T09:20:34Z
 
 ## Now
 - NXS-LOCAL-0424 — Policy change event trigger pure components (not wired), aiview sweep advisories, hygiene.csv and zone matrix refusal planes, zone matrix zone CIDR decomposition, runner fixes (automated_validated)
@@ -57,7 +57,6 @@ Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-27T22:13:57Z
 - P2/planned ubi_base_glibc_fix_pending
 - P2/planned zone_matrix_asa_fortigate_amendment_decision
 - P2/planned zone_matrix_attention_severity_po
-- P2/planned zone_matrix_step_6b_evidence_report_wiring
 - P2/planned zone_matrix_step_7_remaining
 - P2/planned zone_matrix_steps_3_plus
 - P3/planned CP-SHELL-M2-LAB-READ
