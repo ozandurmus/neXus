@@ -8,6 +8,8 @@ security, e2e, privacy and governance workflows; they add no device permissions.
   and integration wrappers, integration summary and test runner.
 - `security/`: scanner preparation, manifests, source/image gates and summaries.
 - `e2e/`: host and preview wrappers, image/canary helpers and AIView CLI tools.
+- `measurement/`: counts-only real-data measurement harnesses run by the PO session
+  (`policy_insights_measure/`).
 - `privacy/`: standalone repository gate and its scanner implementation.
 - `tests/`: live tooling tests and their synthetic fixtures. Root `pytest.ini`
   selects this directory; `history/` and remaining root tests stay opt-in.
@@ -19,7 +21,7 @@ python3 -m pytest -q -n 2 --dist worksteal
 python3 tools/privacy/repository_privacy_check.py
 python3 tools/delivery/project_queue.py check
 python3 tools/delivery/build_history_index.py --check
-node --test tools/tests/aiview_diag.test.mjs tools/tests/aiview_readiness.test.mjs tools/tests/aiview_leak_audit.test.mjs
+node --test tools/tests/aiview_diag.test.mjs tools/tests/aiview_readiness.test.mjs tools/tests/aiview_leak_audit.test.mjs tools/tests/policy_insights_measure.test.mjs
 ```
 
 Python file entrypoints resolve the repository independently of caller CWD.

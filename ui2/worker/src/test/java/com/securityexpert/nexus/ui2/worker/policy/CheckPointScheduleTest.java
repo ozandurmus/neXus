@@ -83,4 +83,20 @@ class CheckPointScheduleTest {
         // An unparseable hour keeps the whole schedule unknown.
         assertEquals("unknown", CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-05T00:00:00\"},\"hours-ranges\":[{\"enabled\":true,\"from\":\"x\",\"to\":\"18:00\"}]}")).kind());
     }
+    @Test void anUnreadableRecurrenceKeepsTheProvenBounds() throws Exception {
+        // "Interval" (and any pattern the product cannot read) is documented but its fields are not corroborated: the
+        // start/end stay proven, so an object past its end has expired; inside the bounds nothing is guessed.
+        var interval = CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"date\":\"31-Oct-2026\",\"time\":\"23:59\"},"
+            + "\"recurrence\":{\"pattern\":\"Interval\",\"interval\":{\"hours\":4}},\"hours-ranges\":[{\"enabled\":true,\"from\":\"00:00\",\"to\":\"23:59\"}]}"));
+        assertEquals("expired", interval.status(Instant.parse("2026-11-28T12:00:00Z")));
+        assertEquals("unknown", interval.status(Instant.parse("2026-10-02T12:00:00Z")));
+        var later = CheckPointSchedule.parse(json.readTree("{\"start\":{\"iso-8601\":\"2027-01-01T00:00\"},\"end-never\":true,\"recurrence\":{\"pattern\":\"Interval\"},\"hours-ranges\":[]}"));
+        assertEquals("upcoming", later.status(Instant.parse("2026-11-28T12:00:00Z")));
+        // Weekly with unreadable weekdays: same rule.
+        var weekly = CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-31T23:59\"},"
+            + "\"recurrence\":{\"pattern\":\"Weekly\",\"weekdays\":[\"Xyz\"]},\"hours-ranges\":[{\"enabled\":true,\"from\":\"08:00\",\"to\":\"18:00\"}]}"));
+        assertEquals("expired", weekly.status(Instant.parse("2026-11-28T12:00:00Z")));
+        // Neither bound: nothing is proven.
+        assertEquals("unknown", CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end-never\":true,\"recurrence\":{\"pattern\":\"Interval\"},\"hours-ranges\":[]}")).kind());
+    }
 }

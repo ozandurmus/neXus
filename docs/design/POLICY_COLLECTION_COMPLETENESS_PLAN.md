@@ -620,3 +620,27 @@ All still UNKNOWN. They appear as comments in `PolicyCompletenessGates`, `Panora
 | Whether a modified rule's diff names its layer | not used; a changed domain is still re-read in full |
 | Exact R81.10/R81.20 API version | not assumed; the response shape of `show-task` is searched tolerantly and an unattributable change is counted, not stored |
 | Whether policy collection load relates to the MDS crashes | not decided; the readers are off by default and bounded |
+
+### 9.6 Status update 2026-11-28 (docs reconciliation; §9.1 is left as the record of the 2026-10-18 lane)
+
+§9.1 lists plan steps 2, 3a and 4a as "Not built". On main (checked 2026-11-28 against the code, both commits are
+ancestors of main's head) that no longer holds for most of them. The numbering note: this subsection is 9.6 because a
+§9.5 (the §8 UNKNOWN register) already exists. The document's Status header is unchanged. Every status below is
+`IMPLEMENTED` and `AUTOMATED_VALIDATED` (fixtures and scripted transports only); nothing is `REAL_ENV_VALIDATED`.
+
+| Plan step | State on main | Evidence (commit; class that proves it) |
+|---|---|---|
+| 1a resume CP | not code: PO decision | n/a |
+| 1b–1c diagnose and fix CP gaps (G2–G4) | built for the gaps the commit names (empty object lists, moving listings re-read, NAT/object vendor errors told apart); C-3 still unused | `b2399daf`; `CpCollectionGapFixesTest` |
+| 2a CP object types and group-member join | built | `b2399daf`; `CpObjectTypes` (platform-core), `CheckPointPolicyMapper` with `PolicyMappersTest`, viewer join with `PolicyObjectInventoryResolutionTest` |
+| 2b PAN object types (application, application-filter, external-list, region, dynamic-user-group, profile-group) | built, parse scope only | `f366c515`; `PanoramaPolicyMapper` (platform-core) with `PanoramaNatAndObjectsTest` |
+| 2c PAN object inventory table `pan_policy_object_inventory` | **not built**: no such table in `ui2/service/src/main/resources/db/migration`, no code names it | n/a |
+| 3a PAN NAT and default rules | built, parse scope only (extra snapshot sections, no new command, no migration) | `f366c515`; `PanoramaPolicyMapper` with `PanoramaNatAndObjectsTest`, `PanNatSectionsEvaluationTest` |
+| 3b PAN NAT hit counts (P-1) | measurement only, as §9.1 states (nothing joined to a rule) | `f62b7c67` (unchanged) |
+| 3c, 3d | documentation only, no code | n/a |
+| 4a CP CHANGED_ONLY with one daily FULL | built as a partial trial: FULL in the 00:00 window, CHANGED_ONLY at 06/12/18; which domains are reused is the changed-only setting (`UI2_POLICY_CP_CHANGED_ONLY_DOMAINS`) | `b2399daf`; `PolicyCollectionJobExecutor.automaticMode`, `CpChangedOnlyDomains`, tests `CpChangedOnlyTrialTest`, `PolicyCollectionJobExecutorTest` |
+| 4b revision table, 4c who/when evidence | as §9.1 and §9.3 state (V163, partial-first readers, off unless a trial target is set); the object diff of 4b is not claimed here | `f62b7c67` (unchanged) |
+
+The §8 UNKNOWN register (§9.5) is unchanged: every entry stays UNKNOWN. The Palo Alto element shapes of 2b and 3a were
+parsed from fixtures only, so their real response shapes remain UNVERIFIED. No real-environment validation is claimed
+for any row above.

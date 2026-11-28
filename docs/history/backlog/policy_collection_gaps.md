@@ -22,3 +22,5 @@ status: in_progress · target: D-1 decision + App-ID read literal
 
 2026-11-26 open decision pointer (checked on origin/main e942a3f7; no status change). The harness directories scripts/measurement/pan_vsys_zone_sets_pre12/ and scripts/measurement/policy_collection_gaps/ exist on main. The next step is the PO-session counts-only run (docs/design/P1_COUNTS_ONLY_RUN_SHEET_2026_11_26.md, DRAFT, sections 1 and 2).
 Open for the PO: whether the PAN-OS below 12 stored-document read is widened to every firewall stays undecided until those counts exist (PO decision record 2026-11-23, answer 5); until then the 'Limits' paragraph of PAN_VSYS_ZONE_UNIVERSE_2026_11_15.md stands.
+
+2026-11-28: docs reconciliation, automated validation only, no status change. POLICY_COLLECTION_COMPLETENESS_PLAN.md section 9.6 now records which plan steps are built on main (steps 2a, 2b, 3a, 4a built; 2c not built).
