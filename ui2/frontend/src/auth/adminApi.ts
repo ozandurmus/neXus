@@ -3860,6 +3860,8 @@ export interface ReportTemplateCard {
   readonly question: string;
   readonly formats: readonly ReportFormat[];
   readonly framework_parameter: boolean;
+  /** ZM-01 only: the server takes `policy_id`, `outcome` and `include_blocks_appendix` for this template. */
+  readonly zone_matrix_parameters: boolean;
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
   readonly missing_reads: readonly string[];
 }
@@ -3944,6 +3946,10 @@ export interface ReportRequest {
   readonly from?: string;
   readonly to?: string;
   readonly framework?: string;
+  /** ZM-01 only (the server refuses these on every other template). `policy_id` is an opaque id. */
+  readonly policy_id?: string;
+  readonly outcome?: string;
+  readonly include_blocks_appendix?: boolean;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;
 }

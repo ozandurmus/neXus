@@ -184,6 +184,10 @@ json(cat, tbl, col, shape) AS (VALUES
     ('HOST',    'zone_matrix_version',      'content',        'zone_names'),
     ('ADDR',    'zone_matrix_version',      'content',        'zone_blocks'),
     ('ADDR',    'zone_matrix_finding',      'violated_cells', 'witness_ranges'),
+    -- Zone Matrix stored zone definition gaps (V276): the JSON array of {rule_id, rule_number, rule_name, section_name,
+    -- unassigned_private_ranges[]}; the rule and section names are names (HOST), the ranges are blocks (ADDR).  rule_id is opaque.
+    ('HOST',    'zone_matrix_run',          'zone_definition_gaps', 'gap_names'),
+    ('ADDR',    'zone_matrix_run',          'zone_definition_gaps', 'gap_ranges'),
     -- Script Execution (V251, V258): declared egress host:port targets (TEXT[]), exported without the port.
     ('HOST',    'script',                   'egress',          'host_port_array'),
     ('HOST',    'script_run',               'egress_declared', 'host_port_array'),
@@ -200,6 +204,7 @@ s AS (
     SELECT j.cat, j.tbl, j.col, j.shape, j.tbl || '.' || j.col || CASE j.shape
                WHEN 'elements' THEN '[]' WHEN 'zone_names' THEN '.zones[].name'
                WHEN 'zone_blocks' THEN '.zones[].blocks[]' WHEN 'witness_ranges' THEN '[].witness.ranges'
+               WHEN 'gap_names' THEN '[].rule_name|section_name' WHEN 'gap_ranges' THEN '[].unassigned_private_ranges[]'
                WHEN 'host_port_array' THEN '[]{host}' ELSE '{addresses}' END,
            CASE WHEN j.shape = 'host_port_array' THEN
            format('SELECT CASE WHEN x.h ~ ''^[0-9.]+$'' OR x.h LIKE ''%%:%%'' THEN ''ADDR'' ELSE ''HOST'' END AS cat, x.h AS v '
@@ -223,6 +228,16 @@ s AS (
                           'SELECT c->''witness''->>k FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.j) = ''array'' '
                           || 'THEN d.j ELSE ''[]''::jsonb END) c, unnest(ARRAY[''source_range'', ''destination_range'']) k '
                           || 'WHERE jsonb_typeof(c->''witness'') = ''object'''
+                      WHEN 'gap_names' THEN
+                          'SELECT g->>k FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.j) = ''array'' '
+                          || 'THEN d.j ELSE ''[]''::jsonb END) g, unnest(ARRAY[''rule_name'', ''section_name'']) k '
+                          || 'WHERE jsonb_typeof(g) = ''object'''
+                      WHEN 'gap_ranges' THEN
+                          'SELECT r FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.j) = ''array'' '
+                          || 'THEN d.j ELSE ''[]''::jsonb END) g, '
+                          || 'jsonb_array_elements_text(CASE WHEN jsonb_typeof(g->''unassigned_private_ranges'') = ''array'' '
+                          || 'THEN g->''unassigned_private_ranges'' ELSE ''[]''::jsonb END) r '
+                          || 'WHERE jsonb_typeof(g) = ''object'''
                       ELSE
                           'SELECT d.j->>k FROM unnest(ARRAY[''flowSource'', ''flowDestination'', ''sourceRange'']) k '
                           || 'UNION ALL SELECT e FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.j->''flowSources'') = ''array'' '

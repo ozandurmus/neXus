@@ -5,12 +5,12 @@ import type { ReportCatalogue, ReportDocumentView, ReportRunView } from "../src/
 
 // Masked fixtures only (REPORTS_R1_CONTRACT.md "UI"): pseudonyms and 192.0.2.x.
 const templates = [
-  { template_id: "RPT-01", title: "Executive weekly summary", audience: "Executive", question: "How is the estate doing this week?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, missing_reads: [] },
-  { template_id: "RPT-02", title: "Framework compliance and evidence coverage", audience: "Auditor", question: "How do the firewalls comply?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: true, missing_reads: [] },
-  { template_id: "RPT-03", title: "Backup coverage and anomalies", audience: "Operations", question: "Which targets have an archive?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, missing_reads: [] },
-  { template_id: "RPT-05", title: "HA and failover readiness", audience: "Operations", question: "Which clusters are ready?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, missing_reads: ["cp_failover_read"] },
-  { template_id: "RPT-17", title: "Lifecycle and licensing", audience: "Auditor", question: "Which licences, subscriptions and support contracts are expired or expiring within 30 or 90 days?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, missing_reads: [] },
-  { template_id: "ZM-01", title: "Zone matrix segmentation evidence", audience: "Compliance / Auditor", question: "Which firewall rules conflict with the published zone matrix in the period?", formats: ["PDF", "CSV"], framework_parameter: false, missing_reads: [] },
+  { template_id: "RPT-01", title: "Executive weekly summary", audience: "Executive", question: "How is the estate doing this week?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, missing_reads: [] },
+  { template_id: "RPT-02", title: "Framework compliance and evidence coverage", audience: "Auditor", question: "How do the firewalls comply?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: true, zone_matrix_parameters: false, missing_reads: [] },
+  { template_id: "RPT-03", title: "Backup coverage and anomalies", audience: "Operations", question: "Which targets have an archive?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, missing_reads: [] },
+  { template_id: "RPT-05", title: "HA and failover readiness", audience: "Operations", question: "Which clusters are ready?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, missing_reads: ["cp_failover_read"] },
+  { template_id: "RPT-17", title: "Lifecycle and licensing", audience: "Auditor", question: "Which licences, subscriptions and support contracts are expired or expiring within 30 or 90 days?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, missing_reads: [] },
+  { template_id: "ZM-01", title: "Zone matrix segmentation evidence", audience: "Compliance / Auditor", question: "Which firewall rules conflict with the published zone matrix in the period?", formats: ["PDF", "CSV"], framework_parameter: false, zone_matrix_parameters: true, missing_reads: [] },
 ] as const;
 
 function catalogue(rawView: boolean, masked: boolean): ReportCatalogue {

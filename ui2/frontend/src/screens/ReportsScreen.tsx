@@ -1,18 +1,19 @@
 import { useEffect, useRef, useState } from "react";
-import { Alert, Box, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
   generateReport, getReportCatalogue, getReportRun, listReportRuns, previewReport, reportDownloadHref,
   type ApiError, type ReportCatalogue, type ReportDocumentView, type ReportFormat, type ReportProjection,
-  type ReportRunView, type ReportTemplateCard,
+  type ReportRequest, type ReportRunView, type ReportTemplateCard,
 } from "../auth/adminApi";
 import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { formatStamp } from "../shell/time";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
-import { FRAMEWORK_LABELS, ReportDocumentPanel, planeLine, toneOf } from "./ReportDocumentPanel";
+import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, planeLine, toneOf } from "./ReportDocumentPanel";
+import { listZoneMatrixPolicies, type ZoneMatrixPolicyItem } from "./zonematrix/zoneMatrixApi";
 
-export { ReportDocumentPanel };
+export { ReportDocumentPanel, parameterLabel };
 
 /**
  * Reports R1 (docs/design/REPORTS_R1_CONTRACT.md "UI"): Catalogue, Run & preview, History. The server builds, masks
@@ -22,10 +23,20 @@ export { ReportDocumentPanel };
 
 export const REPORT_FORMATS: readonly ReportFormat[] = ["PDF", "XLSX", "CSV"];
 
+/**
+ * ZM-01 outcome filter values. Copied from the server's `ZoneMatrixSummaryView.OUTCOMES` (the only outcomes the
+ * zone matrix run service stores, in that order); the server refuses any other value with INVALID_OUTCOME.
+ */
+export const ZONE_MATRIX_REPORT_OUTCOMES: readonly string[] = ["VIOLATION", "UNKNOWN", "NOT_EVALUABLE"];
+
+/** A refusal reads "CODE: reason" when the server sent its closed code, so the code is never hidden. */
 export function reportError(err: unknown): string {
   const e = err as Partial<ApiError> | undefined;
   const body = e?.body as Record<string, unknown> | undefined;
-  if (body && typeof body.reason === "string") return body.reason;
+  if (body && typeof body.reason === "string") {
+    const code = body.error;
+    return typeof code === "string" && /^[A-Z][A-Z0-9_]+$/.test(code) ? `${code}: ${body.reason}` : body.reason;
+  }
   if (e?.status === 403) return "This session may not read reports.";
   return "The report service could not be reached.";
 }
@@ -116,6 +127,9 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const [to, setTo] = useState(today());
   const [framework, setFramework] = useState("ALL");
   const [projection, setProjection] = useState<ReportProjection>("MASKED");
+  const [policyId, setPolicyId] = useState("");
+  const [outcome, setOutcome] = useState("");
+  const [appendix, setAppendix] = useState(false);
   const [doc, setDoc] = useState<ReportDocumentView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -124,14 +138,23 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const poll = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => { if (poll.current) clearTimeout(poll.current); }, []);
   useEffect(() => { setDoc(null); setFailure(null); setMessage(null); }, [template]);
+  const zoneMatrix = catalogue?.templates.find(t => t.template_id === template)?.zone_matrix_parameters === true;
+  const policies = useZoneMatrixPolicies(zoneMatrix);
   if (error) return <Alert severity="error">The report catalogue could not be read: {error}</Alert>;
   if (!catalogue) return <Typography>Reading the report catalogue…</Typography>;
   const card = catalogue.templates.find(t => t.template_id === template) ?? catalogue.templates[0];
   if (!card) return <Typography>No report is available.</Typography>;
   const rawAllowed = catalogue.permissions.raw_view;
-  const request = (format?: ReportFormat) => ({
-    template_id: card.template_id, from, to, projection: rawAllowed ? projection : "MASKED" as ReportProjection,
-    ...(card.framework_parameter ? { framework } : {}), ...(format ? { format } : {}),
+  const effectiveProjection: ReportProjection = rawAllowed ? projection : "MASKED";
+  const appendixAllowed = rawAllowed && effectiveProjection === "RAW";
+  // ZM-01 only: the server refuses these keys on every other template, and a masked projection never asks for the appendix.
+  const zoneMatrixKeys = (): Partial<ReportRequest> => !card.zone_matrix_parameters ? {} : {
+    ...(policyId ? { policy_id: policyId } : {}), ...(outcome ? { outcome } : {}),
+    ...(appendixAllowed && appendix ? { include_blocks_appendix: true } : {}),
+  };
+  const request = (format?: ReportFormat): ReportRequest => ({
+    template_id: card.template_id, from, to, projection: effectiveProjection,
+    ...(card.framework_parameter ? { framework } : {}), ...zoneMatrixKeys(), ...(format ? { format } : {}),
   });
   const runPreview = async () => {
     setBusy(true); setFailure(null); setMessage(null);
@@ -175,6 +198,9 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
             </TextField>
           : <Typography variant="caption" data-projection-locked>Projection: masked</Typography>}
       </Stack>
+      {card.zone_matrix_parameters && <ZoneMatrixParameters policies={policies} policyId={policyId} onPolicy={setPolicyId}
+        outcome={outcome} onOutcome={setOutcome} appendix={appendix && appendixAllowed} onAppendix={setAppendix}
+        appendixAllowed={appendixAllowed} rawAllowed={rawAllowed} />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
         <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0} onClick={runPreview}>Preview</M3Button>
         {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0}
@@ -186,6 +212,59 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
       {run && <RunLine run={run} />}
       {busy && !doc && <Typography>Building the report…</Typography>}
       {doc && <ReportDocumentPanel doc={doc} />}
+    </Stack>
+  );
+}
+
+type PolicyList =
+  | { readonly state: "loading" }
+  | { readonly state: "ok"; readonly items: readonly ZoneMatrixPolicyItem[] }
+  | { readonly state: "refused"; readonly reason: string };
+
+/** Reads the stored policies for the ZM-01 filter only while the ZM-01 card is open; a refusal is kept as its reason. */
+function useZoneMatrixPolicies(enabled: boolean): PolicyList {
+  const [list, setList] = useState<PolicyList>({ state: "loading" });
+  useEffect(() => {
+    if (!enabled) return;
+    let active = true;
+    setList({ state: "loading" });
+    listZoneMatrixPolicies().then(
+      r => { if (active) setList({ state: "ok", items: r.policies }); },
+      (e: unknown) => { if (active) setList({ state: "refused", reason: reportError(e) }); });
+    return () => { active = false; };
+  }, [enabled]);
+  return list;
+}
+
+function ZoneMatrixParameters({ policies, policyId, onPolicy, outcome, onOutcome, appendix, onAppendix, appendixAllowed, rawAllowed }: {
+  readonly policies: PolicyList; readonly policyId: string; readonly onPolicy: (v: string) => void;
+  readonly outcome: string; readonly onOutcome: (v: string) => void;
+  readonly appendix: boolean; readonly onAppendix: (v: boolean) => void;
+  readonly appendixAllowed: boolean; readonly rawAllowed: boolean;
+}) {
+  const items = policies.state === "ok" ? policies.items : [];
+  const policyChoosable = policies.state === "ok" && items.length > 0;
+  return (
+    <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1, alignItems: "center" }} data-zone-matrix-parameters>
+      <TextField label="Policy" select size="small" value={policyChoosable ? policyId : ""} disabled={!policyChoosable}
+        onChange={e => onPolicy(e.target.value)} sx={{ minWidth: 260 }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
+        <MenuItem value="">All policies</MenuItem>
+        {items.map(p => <MenuItem key={p.id} value={p.id}>{p.name || p.id}</MenuItem>)}
+      </TextField>
+      {policies.state === "loading" && <Typography variant="caption" data-policy-filter-note>Reading the policy list…</Typography>}
+      {policies.state === "refused" && <Typography variant="caption" data-policy-filter-note>
+        Filtering by policy is unavailable, so the report covers all policies: {policies.reason}</Typography>}
+      {policies.state === "ok" && items.length === 0 && <Typography variant="caption" data-policy-filter-note>
+        No stored policy is listed, so the report covers all policies.</Typography>}
+      <TextField label="Outcome" select size="small" value={outcome} onChange={e => onOutcome(e.target.value)}
+        sx={{ minWidth: 200 }} SelectProps={{ displayEmpty: true }} InputLabelProps={{ shrink: true }}>
+        <MenuItem value="">All outcomes</MenuItem>
+        {ZONE_MATRIX_REPORT_OUTCOMES.map(o => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+      </TextField>
+      <FormControlLabel label="Blocks appendix" control={<Checkbox size="small" checked={appendix} disabled={!appendixAllowed}
+        onChange={e => onAppendix(e.target.checked)} />} />
+      {!appendixAllowed && <Typography variant="caption" data-blocks-appendix-note>
+        {rawAllowed ? "Choose the RAW projection to include the blocks appendix." : "The blocks appendix needs the RAW projection, which this session does not hold."}</Typography>}
     </Stack>
   );
 }
@@ -219,7 +298,7 @@ function HistoryPanel() {
         {rows.map(r => <TableRow key={r.run_id} data-history-run={r.run_id}>
           <TableCell>{formatStamp(r.requested_at)}</TableCell>
           <TableCell>{r.template_id} · {r.title}<Typography variant="caption" display="block">
-            {Object.entries(r.parameters).map(([k, v]) => `${k} ${FRAMEWORK_LABELS[v] ?? v}`).join(" · ")}</Typography></TableCell>
+            {Object.entries(r.parameters).map(([k, v]) => parameterLabel(k, v)).join(" · ")}</Typography></TableCell>
           <TableCell>{r.format}</TableCell>
           <TableCell>{r.projection}</TableCell>
           <TableCell><StatusChip tone={toneOf(r.state)} label={r.state} dense />{r.error_code && <Typography variant="caption" display="block">{r.error_code}</Typography>}<RunErrorNote code={r.error_code} /></TableCell>

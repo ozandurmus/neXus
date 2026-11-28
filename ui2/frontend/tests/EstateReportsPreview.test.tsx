@@ -32,6 +32,7 @@ const CATALOGUE: ReportCatalogue = {
       question: "Is the synthetic estate healthy?",
       formats: ["PDF", "CSV"],
       framework_parameter: true,
+      zone_matrix_parameters: false,
       missing_reads: [],
     },
     {
@@ -41,6 +42,7 @@ const CATALOGUE: ReportCatalogue = {
       question: "Are synthetic backups current?",
       formats: ["PDF"],
       framework_parameter: false,
+      zone_matrix_parameters: false,
       missing_reads: [],
     },
     {
@@ -50,6 +52,7 @@ const CATALOGUE: ReportCatalogue = {
       question: "Who may read this?",
       formats: ["PDF"],
       framework_parameter: false,
+      zone_matrix_parameters: false,
       missing_reads: ["synthetic_read"],
     },
   ],

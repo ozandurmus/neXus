@@ -30,7 +30,8 @@ import com.securityexpert.nexus.ui2.service.eventintake.submit.InternalSubmitAut
  * <p>Enforces the fail-closed verification sequence in strict order:</p>
  * <ol>
  *   <li>Pre-parse 1,024-byte body cap ({@code > 1024} bytes &rarr; {@link Status#PAYLOAD_TOO_LARGE}, HTTP 413).</li>
- *   <li>Fail-closed token configuration and strict {@code "Bearer <b64token>"} header syntax check (RFC 6750)
+ *   <li>Fail-closed token configuration and strict {@code "Bearer <b64token>"} header syntax check (RFC 6750,
+ *       token {@value #MIN_BEARER_TOKEN_LENGTH} to {@value #MAX_BEARER_TOKEN_LENGTH} characters)
  *       ({@link Status#UNAUTHORIZED}, HTTP 401).</li>
  *   <li>Constant-time SHA-256 digest comparison via {@link MessageDigest#isEqual} against
  *       {@code current} and (when configured) {@code next}, always evaluating both digests when
@@ -40,11 +41,26 @@ import com.securityexpert.nexus.ui2.service.eventintake.submit.InternalSubmitAut
  *       {@code FAIL_ON_TRAILING_TOKENS}, {@code STRICT_DUPLICATE_DETECTION}, scalar coercion disabled)
  *       with exact canonical lowercase RFC 4122 UUID verification for {@code scope_id} and {@code event_id}.</li>
  * </ol>
+ *
+ * <p>This is the single internal-submit verifier; a parallel {@code eventintake.internal} implementation was folded
+ * into it on 2026-11-28. Where the two disagreed and the decision record is silent, the fail-closed or
+ * least-revealing choice was kept deliberately:</p>
+ * <ul>
+ *   <li>Missing token configuration answers 401 {@code CONFIG_UNAVAILABLE}, not 503, so an unauthenticated
+ *       caller cannot tell a misconfigured service from a wrong token; the body cap still runs first.</li>
+ *   <li>A wrong token and an expired {@code next} token share one reason ({@code INVALID_OR_EXPIRED_TOKEN}), so a
+ *       rejection never confirms that a presented token was once valid.</li>
+ *   <li>The presented token must be {@value #MIN_BEARER_TOKEN_LENGTH} to {@value #MAX_BEARER_TOKEN_LENGTH}
+ *       characters: the tighter of the two upper bounds, and the configuration floor applied at the header as well,
+ *       so a digest-only configuration cannot admit a shorter token.</li>
+ *   <li>A {@code next} digest without {@code nextValidUntil} is refused when the configuration is built.</li>
+ * </ul>
  */
 public final class InternalSubmitAuthenticator {
 
     public static final int MAX_BODY_BYTES = 1024;
-    public static final int MAX_BEARER_TOKEN_LENGTH = 4096;
+    public static final int MIN_BEARER_TOKEN_LENGTH = 32;
+    public static final int MAX_BEARER_TOKEN_LENGTH = 512;
 
     public static final String REASON_CONFIG_UNAVAILABLE = "CONFIG_UNAVAILABLE";
     public static final String REASON_MISSING_AUTHORIZATION_HEADER = "MISSING_AUTHORIZATION_HEADER";
@@ -124,6 +140,7 @@ public final class InternalSubmitAuthenticator {
                     REASON_MISSING_AUTHORIZATION_HEADER);
         }
         if (!authorizationHeader.startsWith(BEARER_PREFIX)
+                || authorizationHeader.length() - BEARER_PREFIX.length() < MIN_BEARER_TOKEN_LENGTH
                 || authorizationHeader.length() - BEARER_PREFIX.length() > MAX_BEARER_TOKEN_LENGTH) {
             return InternalSubmitAuthResult.rejected(
                     Status.UNAUTHORIZED,
