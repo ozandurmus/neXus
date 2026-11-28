@@ -511,3 +511,13 @@ jobs:
           UI2_TEST_JDBC_URL: jdbc:postgresql://127.0.0.1:5432/postgres?user=postgres
         run: |
           ./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true :integration-tests:test
+      # Only the characterization transcripts (synthetic data) are uploaded, so an intentional HTTP-surface change
+      # can be recorded without a local run: see HttpSurfaceCharacterizationTest.
+      - name: Upload the actual characterization transcripts
+        if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: characterization-actual
+          path: ui2/integration-tests/build/characterization-actual/
+          retention-days: 7
+          if-no-files-found: ignore
