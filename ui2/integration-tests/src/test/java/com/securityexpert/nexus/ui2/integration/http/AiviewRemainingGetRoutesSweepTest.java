@@ -546,6 +546,17 @@ class AiviewRemainingGetRoutesSweepTest {
         return new Resp(resp.statusCode(), new String(resp.body(), StandardCharsets.UTF_8));
     }
 
+    /** Diagnostic only: the {@code error}/{@code action_id}/{@code reason_code} of a refusal body, never the whole body. */
+    private static String refusalCode(String body) {
+        try {
+            var node = JSON.readTree(body);
+            return "error=" + node.path("error").asText("-") + " action_id=" + node.path("action_id").asText("-")
+                    + " reason_code=" + node.path("reason_code").asText("-");
+        } catch (Exception e) {
+            return "non-json body";
+        }
+    }
+
     private static String login(String username, String password) throws Exception {
         var req = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/login"))
                 .timeout(REQUEST_TIMEOUT)
@@ -698,7 +709,8 @@ class AiviewRemainingGetRoutesSweepTest {
                         spec.routeKey() + " unmapped refusal must echo zero planted raw values");
             } else {
                 assertEquals(200, adminResp.status(),
-                        spec.routeKey() + " must return 200 OK for admin (seeded, non-vacuous)");
+                        spec.routeKey() + " must return 200 OK for admin (seeded, non-vacuous); refusal code/body class: "
+                                + refusalCode(adminResp.body()));
                 assertFalse(adminResp.body().isBlank(),
                         spec.routeKey() + " admin response body must not be empty");
                 for (int i = 0; i < spec.adminExpectedTokens().size(); i++) {
