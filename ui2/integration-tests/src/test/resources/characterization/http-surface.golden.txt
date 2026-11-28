@@ -738,7 +738,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"devices":[]}
 
@@ -753,9 +752,8 @@ header: transfer-encoding: chunked
 header: vary: Cookie
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"attention":{"backup_missing":{"count":"<n>","of":"<n>","previous":"<n>","state":"OK"},"cluster_diff":{"count":"<n>","of":"<n>","state":"UNKNOWN","unknown":"<n>"},"config_changed":{"count":"<n>","of":"<n>","state":"OK"},"failed_jobs_24h":{"count":"<n>","last_at":null,"other_terminal_24h":"<n>","previous":"<n>","state":"OK","terminal_24h":"<n>"},"managed_not_enrolled":{"count":"<n>","of":"<n>","state":"UNKNOWN"},"stale_inventory":{"count":"<n>","of":"<n>","previous":"<n>","state":"OK"}},"compliance":{"reason":"not_evaluated","state":"UNKNOWN"},"denominators":{"active_devices":"<n>","backup_targets":"<n>","clusters":"<n>","clusters_enrolled":"<n>","enrolled_devices":"<n>","gateways":"<n>"},"estate":{"compliance_state":"UNKNOWN","counts":{"ageing":"<n>","clear":"<n>","critical":"<n>","not_assessed":"<n>","partly_assessed":"<n>"},"devices":[],"facts":{"backups":{"a":"<n>","b":"<n>"},"critical":{"state":"UNKNOWN"},"evidence":{"d":"<n>","never":"<n>","r":"<n>"}},"no_archive":"<n>"},"evidence":{"backup":{"at":null,"state":"UNKNOWN"},"compliance":{"at":null,"state":"UNKNOWN"},"configuration":{"at":null,"state":"UNKNOWN"},"inventory":{"at":null,"state":"UNKNOWN"},"jobs":{"at":null,"state":"UNKNOWN"},"platform_facts":{"at":null,"state":"UNKNOWN"}},"exceptions":{"cluster_diff":{"all_refs":[],"rows":[],"total":"<n>","unknown":"<n>"},"config_changes":{"rows":[],"total":"<n>"},"failed_jobs":{"reasons":[],"rows":[],"total":"<n>"}},"generated_at":"<ts>","inventory_age":{"gt72h":"<n>","h24_72":"<n>","lt24h":"<n>","never":"<n>","of":"<n>"},"masked":true,"nexus":{"completed_24h":"<n>","last_inventory":{"check_point":null,"palo_alto":null},"oldest_running_submitted_at":null,"running":"<n>"},"platform":{"check_point":"<n>","clusters":"<n>","devices":"<n>","evidence_at":null,"hotfix_levels":[{"count":"<n>","level":null}],"palo_alto":"<n>","versions":{"check_point":{"major":[],"minor":[],"model":[]},"palo_alto":{"major":[],"minor":[],"model":[]}}},"policy_install":{"days_2_7":"<n>","last_read_at":null,"newest_at":null,"of":"<n>","older":"<n>","oldest_at":null,"state":"UNKNOWN","today":"<n>","unknown":"<n>","yesterday":"<n>"}}
+body: {"attention":{"backup_missing":{"count":"<n>","of":"<n>","previous":"<n>","state":"OK"},"cluster_diff":{"count":"<n>","of":"<n>","state":"UNKNOWN","unknown":"<n>"},"config_changed":{"count":"<n>","of":"<n>","state":"OK"},"failed_jobs_24h":{"count":"<n>","last_at":null,"other_terminal_24h":"<n>","previous":"<n>","state":"OK","terminal_24h":"<n>"},"managed_not_enrolled":{"count":"<n>","of":"<n>","state":"UNKNOWN"},"stale_inventory":{"count":"<n>","of":"<n>","previous":"<n>","state":"OK"}},"compliance":{"reason":"not_evaluated","state":"UNKNOWN"},"denominators":{"active_devices":"<n>","backup_targets":"<n>","clusters":"<n>","clusters_enrolled":"<n>","enrolled_devices":"<n>","gateways":"<n>"},"estate":{"compliance_state":"UNKNOWN","counts":{"ageing":"<n>","clear":"<n>","critical":"<n>","not_assessed":"<n>","partly_assessed":"<n>"},"devices":[],"facts":{"backups":{"a":"<n>","b":"<n>"},"critical":{"state":"UNKNOWN"},"evidence":{"d":"<n>","never":"<n>","r":"<n>"}},"no_archive":"<n>"},"evidence":{"backup":{"at":null,"state":"UNKNOWN"},"compliance":{"at":null,"state":"UNKNOWN"},"configuration":{"at":null,"state":"UNKNOWN"},"inventory":{"at":null,"state":"UNKNOWN"},"jobs":{"at":null,"state":"UNKNOWN"},"platform_facts":{"at":null,"state":"UNKNOWN"}},"exceptions":{"cluster_diff":{"all_refs":[],"rows":[],"total":"<n>","unknown":"<n>"},"config_changes":{"rows":[],"total":"<n>"},"failed_jobs":{"reasons":[],"rows":[],"total":"<n>"}},"generated_at":"<ts>","inventory_age":{"gt72h":"<n>","h24_72":"<n>","lt24h":"<n>","never":"<n>","of":"<n>"},"masked":false,"nexus":{"completed_24h":"<n>","last_inventory":{"check_point":null,"palo_alto":null},"oldest_running_submitted_at":null,"running":"<n>"},"platform":{"check_point":"<n>","clusters":"<n>","devices":"<n>","evidence_at":null,"hotfix_levels":[{"count":"<n>","level":null}],"palo_alto":"<n>","versions":{"check_point":{"major":[],"minor":[],"model":[]},"palo_alto":{"major":[],"minor":[],"model":[]}}},"policy_install":{"days_2_7":"<n>","last_read_at":null,"newest_at":null,"of":"<n>","older":"<n>","oldest_at":null,"state":"UNKNOWN","today":"<n>","unknown":"<n>","yesterday":"<n>"}}
 
 ### admin GET /sessions
 status: 200
@@ -767,7 +765,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"absolute_lifetime_seconds":"<n>","identity_labels":{"<hex64>":"nexusadmin"},"idle_timeout_seconds":"<n>","sessions":[{"absolute_expires_at":"<ts>","actor_fingerprint":"<hex12>","created_at":"<ts>","end_reason":null,"ended_by_actor_fingerprint":null,"idle_deadline_at":"<ts>","last_seen_at":"<ts>","machine":false,"session_id":"<token>","state":"ACTIVE","superseded_by_session_id":null}]}
 
@@ -781,7 +778,6 @@ header: date: <date>
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: [{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:replay_viewer"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:operation_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:security_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:compliance_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:backup_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:onboarding_admin"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:operator"},{"binding_id":"<id>","binding_kind":"LEGACY","created_at":"<ts>","created_by_actor_fingerprint":"system:bootstrap","directory_profile_id":null,"group_reference":"<id>","role_token":"role:viewer"}]
 
@@ -794,7 +790,6 @@ header: content-type: application/json
 header: date: <date>
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"as_of":"<day>","devices":[],"summary":{"devices":"<n>","license_problems":"<n>","licenses_collected":"<n>","licenses_within_60_days":"<n>","lifecycle_needs_review":"<n>","lifecycle_not_evaluated":"<n>","live_patch_missing":"<n>","live_patch_not_active":"<n>","no_lifecycle_data":"<n>","past_end_of_support":"<n>","vuln_devices_affected":"<n>","vuln_devices_exploited":"<n>","vuln_devices_not_evaluated":"<n>","vuln_oldest_source_age_days":null,"within_180_days":"<n>","within_365_days":"<n>"}}
 
@@ -833,7 +828,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"NOT_FOUND"}
 
@@ -896,7 +890,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"VALIDATION_FAILED","reason_code":"vendor_hint_invalid"}
 
@@ -910,7 +903,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"Bad Request","path":"/devices/add-single","status":"<n>","timestamp":"<ts>"}
 
@@ -938,7 +930,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"AUTHZ_NOT_EVALUATED"}
 
@@ -1368,7 +1359,7 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
+header: x-nexus-masked: false
 header: x-request-id: <request-id>
 body: <text/csv, non-empty>
 
@@ -1383,7 +1374,7 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
+header: x-nexus-masked: false
 header: x-request-id: <request-id>
 body: <text/csv, non-empty>
 
@@ -1397,7 +1388,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"INVALID_CHANGE_FILTERS"}
 
@@ -1411,7 +1401,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"INVALID_CHANGE_FILTERS"}
 
@@ -1514,7 +1503,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"error":"Bad Request","path":"/backups/0123456789abcdef/download","status":"<n>","timestamp":"<ts>"}
 
@@ -1543,7 +1531,7 @@ header: x-request-id: <request-id>
 body: {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 
 ### multipart admin POST sanitize no file part
-status: 403
+status: 400
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1552,12 +1540,11 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"RUN_ROLE_REQUIRED","reason":"Sanitizing needs operator, operation_admin or security_admin"}
+body: {"error":"FILE_REQUIRED","reason":"Send one file part named file"}
 
 ### multipart admin POST sanitize empty body
-status: 403
+status: 400
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1566,12 +1553,11 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"RUN_ROLE_REQUIRED","reason":"Sanitizing needs operator, operation_admin or security_admin"}
+body: {"error":"FILE_REQUIRED","reason":"Send one file part named file"}
 
 ### multipart admin POST sanitize broken body
-status: 403
+status: 503
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1580,12 +1566,11 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"RUN_ROLE_REQUIRED","reason":"Sanitizing needs operator, operation_admin or security_admin"}
+body: {"error":"VAULT_UNAVAILABLE","reason":"the mapping vault needs the artefact-store key"}
 
 ### multipart admin POST sanitize no boundary
-status: 403
+status: 400
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1594,9 +1579,8 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"RUN_ROLE_REQUIRED","reason":"Sanitizing needs operator, operation_admin or security_admin"}
+body: {"error":"UPLOAD_INVALID","reason":"The upload did not complete; send one file part named file"}
 
 ### multipart admin POST sanitize json content type
 status: 415
@@ -1613,7 +1597,7 @@ header: x-request-id: <request-id>
 body: {"error":"Unsupported Media Type","path":"/api/v2/sanitize","status":"<n>","timestamp":"<ts>"}
 
 ### multipart admin POST sanitize revert no file part
-status: 403
+status: 400
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1622,12 +1606,11 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"REVERT_ROLE_REQUIRED","reason":"Reverting needs security_admin or the sanitize job's creator"}
+body: {"error":"FILE_REQUIRED","reason":"Send one file part named file"}
 
 ### multipart admin POST offline-analyses unknown policy
-status: 403
+status: 404
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1636,12 +1619,11 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"ADMIN_REQUIRED"}
+body: {"error":"POLICY_NOT_FOUND"}
 
 ### multipart admin POST offline-analyses file first
-status: 403
+status: 404
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1650,9 +1632,8 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"ADMIN_REQUIRED"}
+body: {"error":"POLICY_NOT_FOUND"}
 
 ### multipart admin POST offline-analyses json content type
 status: 415
@@ -1669,7 +1650,7 @@ header: x-request-id: <request-id>
 body: {"error":"Unsupported Media Type","path":"/api/v2/policy/policies/no-such-policy/offline-analyses","status":"<n>","timestamp":"<ts>"}
 
 ### multipart admin POST cutover assessments unknown segment
-status: 403
+status: 400
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1678,12 +1659,11 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"ADMIN_REQUIRED"}
+body: {"error":"INVALID_ID"}
 
 ### multipart admin POST cutover assessments broken body
-status: 403
+status: 400
 header: cache-control: no-store
 header: connection: close
 header: content-type: application/json
@@ -1692,9 +1672,8 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"error":"ADMIN_REQUIRED"}
+body: {"error":"INVALID_ID"}
 
 ### async admin POST /session/logout
 status: 200

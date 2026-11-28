@@ -100,7 +100,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"ALL_LOCAL","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"local-auth-mode-migration"}
 
@@ -126,7 +125,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"code":"LOCAL_AUTH_MODE_INVALID","error":"LOCAL_AUTH_MODE_INVALID","message":"The body must be exactly {\"mode\": \"ALL_LOCAL\" or \"BREAK_GLASS_ONLY\"}."}
 
@@ -140,7 +138,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"code":"LOCAL_AUTH_MODE_INVALID","error":"LOCAL_AUTH_MODE_INVALID","message":"mode must be ALL_LOCAL or BREAK_GLASS_ONLY."}
 
@@ -154,7 +151,6 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
 body: {"code":"LOCAL_AUTH_MODE_INVALID","error":"LOCAL_AUTH_MODE_INVALID","message":"The body must be exactly {\"mode\": \"ALL_LOCAL\" or \"BREAK_GLASS_ONLY\"}."}
 
@@ -168,9 +164,8 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"BREAK_GLASS_ONLY","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"<user-pseudonym>"}
+body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"BREAK_GLASS_ONLY","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"<hex12>"}
 
 ### bg admin GET mode after
 status: 200
@@ -182,9 +177,8 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"BREAK_GLASS_ONLY","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"<user-pseudonym>"}
+body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"BREAK_GLASS_ONLY","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"<hex12>"}
 
 ### bg admin POST /session/logout
 status: 200
@@ -342,9 +336,8 @@ header: transfer-encoding: chunked
 header: vary: accept-encoding
 header: x-content-type-options: nosniff
 header: x-frame-options: DENY
-header: x-nexus-masked: true
 header: x-request-id: <request-id>
-body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"ALL_LOCAL","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"<user-pseudonym>"}
+body: {"break_glass_accounts":["nexusadmin (root identity)","aiview"],"can_write":true,"mode":"ALL_LOCAL","modes":["ALL_LOCAL","BREAK_GLASS_ONLY"],"updated_at":"<ts>","updated_by":"<hex12>"}
 
 ### bg nexusadmin POST /session/logout
 status: 200
