@@ -68,8 +68,7 @@ class PolicyInsightsQueryTest {
         var pan = PolicyHygieneTest.snapshot(List.of(PolicyHygieneTest.rule("r1", "any", "any", "allow", true)), PolicyHygieneTest.objects());
         assertTrue(json(query.insights(pan, 0, "", "", 90).body()).path("supported").asBoolean(), "Palo Alto answers /insights");
         var proposal = json(query.proposal(pan, 90).body());
-        assertFalse(proposal.path("supported").asBoolean(), "the reorder proposal route is unchanged by this step");
-        assertFalse(proposal.has("steps"));
+        assertTrue(proposal.path("supported").asBoolean(), "Palo Alto answers the read-only reorder proposal route (G1020)");
     }
     @Test void proposalControllerValidatesDaysUsesHeavyGuardAndProjectsForAiview() {
         var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "host", "any"), cp("r2", 2, "Accept", "host", "any"),

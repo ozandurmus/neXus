@@ -212,12 +212,12 @@ class PolicyProposalViewTest {
     }
 
     @Test
-    void nonCheckPointStillAnswersSupportedFalseWithoutRunningMerges() {
+    void unsupportedVendorStillAnswersSupportedFalseWithoutRunningMerges() {
         var view = new PolicyProposalView();
         view.setComputer(snapshot -> { throw new AssertionError("unsupported vendor started a proposal"); });
-        var pan = PolicyHygieneTest.snapshot(
-                List.of(PolicyHygieneTest.rule("r1", "any", "any", "allow", true)), PolicyHygieneTest.objects());
-        var body = json(view.response(pan, 90).body());
+        var fortiGate = PolicyUnionCoverTest.unsupportedVendorSnapshot("FGT");
+        var body = json(view.response(fortiGate, 90).body());
+        assertEquals("FGT", body.path("vendor").asText());
         assertFalse(body.path("supported").asBoolean());
         assertFalse(body.has("merges"));
         assertFalse(body.has("mergesAccepted"));
@@ -244,16 +244,35 @@ class PolicyProposalViewTest {
     @Test
     void unsupportedVendorAnswersSupportedFalseLikeInsights() {
         var view = new PolicyProposalView();
-        var pan = PolicyHygieneTest.snapshot(
-                List.of(PolicyHygieneTest.rule("r1", "any", "any", "allow", true)),
-                PolicyHygieneTest.objects());
-        var body = json(view.response(pan, 90).body());
-        assertEquals("PAN", body.path("vendor").asText());
+        var asa = PolicyUnionCoverTest.unsupportedVendorSnapshot("ASA");
+        var body = json(view.response(asa, 90).body());
+        assertEquals("ASA", body.path("vendor").asText());
         assertFalse(body.path("supported").asBoolean());
         assertFalse(body.has("steps"));
         assertFalse(body.has("packageVerdict"));
         assertFalse(body.has("order"));
         assertEquals(0, view.cacheSize(), "unsupported vendor does not populate the proposal cache");
+    }
+
+    @Test
+    void paloAltoIsSupportedAndRunsTheProposalTheEnginesWereBuiltFor() {
+        // The snapshot the two tests above used to pin a refusal with: Palo Alto now answers like Check Point.
+        var view = new PolicyProposalView();
+        var pan = PolicyHygieneTest.snapshot(
+                List.of(PolicyHygieneTest.rule("r1", "any", "any", "allow", true)),
+                PolicyHygieneTest.objects());
+        assertEquals("PAN", pan.metadata().vendor());
+        var body = json(view.response(pan, 90).body());
+        assertEquals("PAN", body.path("vendor").asText());
+        assertTrue(body.path("supported").asBoolean());
+        assertEquals(90, body.path("days").asInt());
+        assertTrue(body.has("steps"));
+        assertTrue(body.has("packageVerdict"));
+        assertTrue(body.has("order"));
+        assertTrue(body.has("merges"));
+        assertEquals(PolicyProposalView.CAVEAT, body.path("caveat").asText());
+        assertEquals(1, view.cacheSize(), "a Palo Alto package is cached like a Check Point one");
+        assertEquals(Set.of("CP", "PAN"), PolicyUnionCover.SUPPORTED_VENDORS, "the view answers exactly the engines' vendors");
     }
 
     @Test
