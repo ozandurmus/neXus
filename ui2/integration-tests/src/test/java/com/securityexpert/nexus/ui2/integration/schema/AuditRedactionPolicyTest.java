@@ -398,6 +398,12 @@ class AuditRedactionPolicyTest {
             // log_finding_action (V272): acknowledgement events; note and actor are tier-2 redacted
             "log_finding_action.action", "log_finding_action.action_id", "log_finding_action.created_at",
             "log_finding_action.finding_id",
+            // advisory_fix_rule_decision (V281): the identifying values of a proposal (opaque advisory id, closed product key,
+            // train, take, SHA-256 of a public vendor line), the closed decision word and timestamps; note and actor are tier-2 redacted
+            "advisory_fix_rule_decision.decision_id", "advisory_fix_rule_decision.decision_seq",
+            "advisory_fix_rule_decision.advisory_id", "advisory_fix_rule_decision.product_key", "advisory_fix_rule_decision.train",
+            "advisory_fix_rule_decision.take", "advisory_fix_rule_decision.line_sha256", "advisory_fix_rule_decision.decision",
+            "advisory_fix_rule_decision.decided_at",
             // local_credentials
             "local_credentials.algorithm_id", "local_credentials.created_at",
             "local_credentials.created_by_actor_fingerprint", "local_credentials.enabled",
@@ -883,6 +889,7 @@ class AuditRedactionPolicyTest {
             "system_log_file.wrapped_data_key", 1, "device_crash_entry.name_hmac", 2,
             "device_crash_entry.process", 2, "device_crash_alert.process", 2, "system_log_run.detail", 2,
             "log_finding_action.note", 2, "log_finding_action.actor", 2,
+            "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             // V161: keyed content identities are redacted like the anchors.
             "system_log_chunk.plaintext_hmac", 2, "system_log_file.content_hmac", 2,

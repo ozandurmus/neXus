@@ -119,7 +119,7 @@ public final class AdvisoryReadService {
                     AdvisoryEstate.NOT_COVERED, "NO_COMPARATOR", null, 0, 0, 0, 0, 0, null, null, 0)));
             return result;
         }
-        AdvisoryEstate estate = estate(available.get(), facts, sourceStates(now), now);
+        AdvisoryEstate estate = estate(available.get(), facts, sourceStates(now), now, false);
         estate.devices().forEach((id, a) -> result.put(id, assessmentJson(a)));
         return result;
     }
@@ -133,7 +133,7 @@ public final class AdvisoryReadService {
             body.put("advisories", List.of());
             return body;
         }
-        AdvisoryEstate estate = estate(available.get(), deviceFacts(), sourceStates(now), now);
+        AdvisoryEstate estate = estate(available.get(), deviceFacts(), sourceStates(now), now, false);
         body.put("advisories", estate.advisories().stream().filter(AdvisoryRow::listed).sorted(AdvisoryEstate.LIST_ORDER)
                 .map(AdvisoryReadService::advisoryJson).toList());
         return body;
@@ -143,10 +143,11 @@ public final class AdvisoryReadService {
     public Optional<Map<String, Object>> detail(String advisoryId, Instant now) {
         Optional<AdvisoryCore> available = core.get();
         if (available.isEmpty()) return Optional.empty();
-        AdvisoryEstate estate = estate(available.get(), deviceFacts(), sourceStates(now), now);
+        AdvisoryEstate estate = estate(available.get(), deviceFacts(), sourceStates(now), now, true);
         return estate.advisories().stream().filter(r -> r.advisory().advisoryId().equals(advisoryId)).findFirst().map(row -> {
             var body = new LinkedHashMap<String, Object>();
             body.put("advisory", advisoryJson(row));
+            body.put("fix_rules", row.fixRules().stream().map(p -> fixRuleJson(advisoryId, p)).toList());
             Map<String, List<DeviceLifecycleRepository.LivePatchItem>> patches =
                     AdvisoryModel.SOURCE_CHECKPOINT.equals(row.advisory().source()) ? livePatches.get() : Map.of();
             body.put("devices", row.verdicts().stream().sorted(VERDICT_ORDER).map(v -> {
@@ -205,10 +206,21 @@ public final class AdvisoryReadService {
         return devices.listAll().stream().map(d -> facts(d, hotfix.get(d.deviceId()))).toList();
     }
 
-    private AdvisoryEstate estate(AdvisoryCore advisoryCore, List<DeviceFacts> facts, Map<String, SourceState> sources, Instant now) {
+    /**
+     * @param withLines true when the vendor line of every proposal is shown (the advisory detail); otherwise the stored lines
+     *                  are read only when a decision exists, because only a decision needs the line it was bound to
+     */
+    private AdvisoryEstate estate(AdvisoryCore advisoryCore, List<DeviceFacts> facts, Map<String, SourceState> sources, Instant now,
+            boolean withLines) {
         List<StoredAdvisory> advisories = repository.advisories(Optional.empty());
         List<StoredKnownExploited> kev = repository.knownExploited();
-        return AdvisoryEstate.evaluate(advisoryCore, advisories, kev, sources, checkpointTrains(advisories, now), facts);
+        return AdvisoryEstate.evaluate(advisoryCore, advisories, kev, sources, checkpointTrains(advisories, now), facts,
+                fixRuleContext(withLines));
+    }
+
+    private FixRuleProposals.Context fixRuleContext(boolean withLines) {
+        List<AdvisoryRepository.StoredFixRuleDecision> decisions = repository.fixRuleDecisions();
+        return new FixRuleProposals.Context(withLines || !decisions.isEmpty() ? repository.allJumboStatements() : List.of(), decisions);
     }
 
     /**
@@ -313,6 +325,27 @@ public final class AdvisoryReadService {
         body.put("devices", Map.of("affected", row.counts().affected(), "fixed", row.counts().fixed(),
                 "not_affected", row.counts().notAffected(), "not_evaluable", row.counts().notEvaluable(),
                 "pending", row.counts().pending()));
+        return body;
+    }
+
+    /**
+     * One proposed Check Point fix rule (contract A.9): the take the vendor's resolved-issues page implies, the public vendor
+     * line(s) it was read from with their SHA-256, and the decision state. The row carries the advisory id so that the
+     * response masking advice lets the version text and the vendor line through for the masked persona.
+     */
+    static Map<String, Object> fixRuleJson(String advisoryId, FixRuleProposals.Proposal p) {
+        var body = new LinkedHashMap<String, Object>();
+        body.put("advisory_id", advisoryId);
+        body.put("product_key", p.productKey());
+        body.put("train", p.train());
+        body.put("take", p.take());
+        body.put("proposed_take", p.train() + " Jumbo Take " + p.take());
+        body.put("line", p.lines().isEmpty() ? null : String.join("\n", p.lines()));
+        body.put("line_sha256", p.lineSha256());
+        body.put("decidable", p.decidable());
+        body.put("state", p.state().name());
+        body.put("decided_by", p.decidedBy());
+        body.put("decided_at", text(p.decidedAt()));
         return body;
     }
 

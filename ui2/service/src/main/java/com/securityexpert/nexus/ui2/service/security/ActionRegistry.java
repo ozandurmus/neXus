@@ -78,6 +78,8 @@ public final class ActionRegistry {
     public static final String LOG_DETECTION_SETTINGS_WRITE = "log_detection_settings_write";
     /** Log detection engine P1 (design section 7.3): acknowledges one log finding; operation_admin and security_admin, audited, never aiview. */
     public static final String LOG_FINDING_ACKNOWLEDGE = "log_finding_acknowledge";
+    /** Confirm or reject a proposed Check Point fix rule (ADVISORY_MATCHING_CONTRACT.md A.9): security_admin only. */
+    public static final String ADVISORY_FIX_RULE_DECIDE = "advisory_fix_rule_decide";
     /** Administration > SNMP polling ({@code GET /api/v2/config/snmp-polling}); security_admin; aiview masked read-only via UI2_AIVIEW_READONLY_ADMIN. */
     public static final String SNMP_POLLING_SETTINGS_READ = "snmp_polling_settings_read";
     /** Writes SNMP polling settings ({@code PUT /api/v2/config/snmp-polling}); security_admin, never aiview. */
@@ -458,6 +460,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(LOG_DETECTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_ACKNOWLEDGE, true, Optional.of(RoleToken.OPERATION_ADMIN),
                 java.util.Set.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(ADVISORY_FIX_RULE_DECIDE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11): security_admin, like the credentials.

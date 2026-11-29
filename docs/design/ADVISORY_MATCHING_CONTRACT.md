@@ -379,6 +379,12 @@ host. The default source list of the workload includes `checkpoint`; no manifest
   with `FIX_RULE_REJECTED` and leaves the pending count. A confirmation is bound to the line it was given for: when
   the stored line or take changes, the proposal is pending again. Each decision is audited (actor, time, the four
   values), has a CLI equivalent, and is a new action in the action registry (security_admin only).
+- **Built 2026-11-29 (automated validation only; no real-environment claim).** The confirm action of this section is
+  built: action `advisory_fix_rule_decide` (security_admin only), route `POST /api/v2/lifecycle/advisories/{id}/fix-rule-decision`,
+  CLI `advisory-fix-rule`, and the insert-only audited table `advisory_fix_rule_decision` (V281). It covers the single-take
+  proposal `FIX_RULE_UNCONFIRMED` only; `MULTIPLE_FIX_TAKES` and `FIX_STATEMENT_UNCLEAR` stay pending and are shown as not
+  confirmable here. The "line" of a proposal is the set of stored vendor table lines of the `FIX` statements that name one of the
+  advisory's CVE ids for the same train and take (sorted, joined by a line feed); its SHA-256 is the hash a decision binds to.
 
 ### A.10 Live Patch
 

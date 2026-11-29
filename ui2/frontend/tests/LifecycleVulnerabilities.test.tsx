@@ -8,12 +8,12 @@ import {
   VulnerabilityDetail, basisSentence, vendorLink, vulnerabilityBasis, vulnerabilitySummary,
 } from "../src/screens/LifecycleVulnerabilitiesPanel";
 import * as api from "../src/auth/adminApi";
-import type { LifecycleAdvisory, LifecycleAdvisoryDevice, LifecycleAdvisorySource, LifecycleDevice, LifecycleVulnerabilities } from "../src/auth/adminApi";
+import type { LifecycleAdvisory, LifecycleAdvisoryDevice, LifecycleFixRule, LifecycleAdvisorySource, LifecycleDevice, LifecycleVulnerabilities } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async importOriginal => ({
   ...await importOriginal<typeof import("../src/auth/adminApi")>(),
   getLifecycle: vi.fn(), getDeviceLifecycle: vi.fn(), getLifecycleCatalog: vi.fn(), getLifecycleCatalogSources: vi.fn(),
-  getLifecycleAdvisories: vi.fn(), getLifecycleAdvisory: vi.fn(), getLifecycleAdvisorySources: vi.fn(),
+  getLifecycleAdvisories: vi.fn(), getLifecycleAdvisory: vi.fn(), getLifecycleAdvisorySources: vi.fn(), decideLifecycleFixRule: vi.fn(),
 }));
 
 function themed(node: React.ReactNode) { return render(<ThemeProvider theme={m3Theme}>{node}</ThemeProvider>); }
@@ -623,6 +623,88 @@ describe("Vulnerabilities tab", () => {
   });
 });
 
+describe("proposed Check Point fix rules (contract A.9)", () => {
+  const HASH = "a".repeat(64);
+  const cp = advisory("checkpoint:CVE-2026-90002", { source: "checkpoint", title: "Synthetic third-party component fix", cve_ids: ["CVE-2026-90002"],
+    parse_note: "THIRD_PARTY_CVE", devices: { affected: 0, fixed: 0, not_affected: 0, not_evaluable: 0, pending: 1 } });
+  const rule = (over: Partial<LifecycleFixRule> = {}): LifecycleFixRule => ({ advisory_id: cp.advisory_id, product_key: "checkpoint:gaia-gateway", train: "R81.20",
+    take: 166, proposed_take: "R81.20 Jumbo Take 166", line: "UPDATE: A component was updated to fix CVE-2026-90002.", line_sha256: HASH, decidable: true,
+    state: "PENDING", decided_by: null, decided_at: null, ...over });
+  const open = async (rules: LifecycleFixRule[], canDecide: boolean | undefined) => {
+    loadTab([cp], sources);
+    vi.mocked(api.getLifecycleAdvisory).mockResolvedValue({ advisory: cp, fix_rules: rules, can_decide_fix_rules: canDecide, devices: [
+      detailRow("FW-TANGO-04", "NOT_EVALUABLE", "FIX_RULE_UNCONFIRMED", { advisory_id: cp.advisory_id, vendor: "CHECKPOINT", version: "R81.20 Jumbo Take 119" })] });
+    themed(<LifecycleVulnerabilitiesPanel />);
+    const list = await screen.findByRole("table", { name: "Security advisories" });
+    fireEvent.click(within(list.querySelector('[data-advisory="checkpoint:CVE-2026-90002"]') as HTMLElement).getByRole("button", { name: "Show 1 device" }));
+    return await screen.findByRole("group", { name: "Proposed fix rules" });
+  };
+
+  it("shows the proposed take and its vendor line to everyone, and the buttons only to a session that may decide", async () => {
+    const readOnly = await open([rule()], false);
+    expect(within(readOnly).getByText("Gateways · R81.20: proposed fix at R81.20 Jumbo Take 166")).toBeInTheDocument();
+    expect(within(readOnly).getByText("Vendor line: UPDATE: A component was updated to fix CVE-2026-90002.")).toBeInTheDocument();
+    expect(within(readOnly).getByText("Pending confirmation").closest("[data-pill]")).toHaveAttribute("data-pill", "unknown");
+    expect(screen.queryByRole("button", { name: "Confirm rule" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Reject rule" })).toBeNull();
+  });
+
+  it("a flag the server leaves out is no permission", async () => {
+    await open([rule()], undefined);
+    expect(screen.queryByRole("button", { name: "Confirm rule" })).toBeNull();
+  });
+
+  it("offers no button for a rule whose vendor line is not stored", async () => {
+    const group = await open([rule({ line: null, line_sha256: null, decidable: false })], true);
+    expect(within(group).getByText(/No vendor line is stored for this take/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm rule" })).toBeNull();
+  });
+
+  it("asks before it confirms, sends the identifying values and re-reads", async () => {
+    await open([rule()], true);
+    vi.mocked(api.decideLifecycleFixRule).mockResolvedValue({ advisory_id: cp.advisory_id, product_key: "checkpoint:gaia-gateway", train: "R81.20", take: 166, state: "CONFIRMED" });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm rule" }));
+    expect(api.decideLifecycleFixRule).not.toHaveBeenCalled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Devices of R81.20 below this take will be judged affected");
+    const callsBefore = vi.mocked(api.getLifecycleAdvisory).mock.calls.length;
+    fireEvent.click(screen.getByRole("button", { name: "Yes, confirm rule" }));
+    await waitFor(() => expect(api.decideLifecycleFixRule).toHaveBeenCalledWith(expect.objectContaining({ product_key: "checkpoint:gaia-gateway", train: "R81.20", take: 166, line_sha256: HASH }), "CONFIRMED"));
+    await waitFor(() => expect(vi.mocked(api.getLifecycleAdvisory).mock.calls.length).toBeGreaterThan(callsBefore));
+  });
+
+  it("cancel sends nothing; reject asks too", async () => {
+    await open([rule()], true);
+    fireEvent.click(screen.getByRole("button", { name: "Reject rule" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("will then be shown as could not be judged");
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(api.decideLifecycleFixRule).not.toHaveBeenCalled();
+  });
+
+  it("says a stale refusal in words and re-reads", async () => {
+    await open([rule()], true);
+    vi.mocked(api.decideLifecycleFixRule).mockRejectedValue({ status: 409, body: { code: "FIX_RULE_STALE", error: "FIX_RULE_STALE" } });
+    fireEvent.click(screen.getByRole("button", { name: "Reject rule" }));
+    fireEvent.click(screen.getByRole("button", { name: "Yes, reject rule" }));
+    expect(await screen.findByText(/changed since this list was read/)).toBeInTheDocument();
+  });
+
+  it("shows who decided and when, and offers only the opposite decision", async () => {
+    const group = await open([rule({ state: "CONFIRMED", decided_by: "USR-0001", decided_at: "2026-11-29T10:00:00Z" })], true);
+    expect(within(group).getByText("Confirmed").closest("[data-pill]")).toHaveAttribute("data-pill", "warn");
+    expect(within(group).getByText(/Confirmed by USR-0001/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Confirm rule" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Reject rule" })).toBeInTheDocument();
+  });
+
+  it("states that several takes or an unclear statement cannot be confirmed here", () => {
+    expect(basisSentence("MULTIPLE_FIX_TAKES")).toContain("Not confirmable here");
+    expect(basisSentence("FIX_STATEMENT_UNCLEAR")).toContain("Not confirmable here");
+    expect(basisSentence("CONFIRMED_FIX_RULE")).toContain("confirmed");
+    expect(basisSentence("FIX_RULE_REJECTED")).toContain("rejected");
+  });
+});
+
 describe("advisory reads", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
   it("asks the three addresses and encodes the colon of an advisory id", async () => {
@@ -634,5 +716,16 @@ describe("advisory reads", () => {
     await actual.getLifecycleAdvisorySources();
     expect(fetchMock.mock.calls.map(c => (c as unknown[])[0])).toEqual(["/api/v2/lifecycle/advisories", "/api/v2/lifecycle/advisories/paloalto%3ACVE-2026-0001%2F..%2Fx", "/api/v2/lifecycle/advisory-sources"]);
     for (const c of fetchMock.mock.calls) expect(((c as unknown[])[1] as RequestInit).method).toBe("GET");
+  });
+  it("posts one decision with the five identifying values to the encoded advisory address", async () => {
+    const actual = await vi.importActual<typeof import("../src/auth/adminApi")>("../src/auth/adminApi");
+    const fetchMock = vi.fn(async () => new Response(JSON.stringify({ state: "CONFIRMED" }), { status: 200, headers: { "Content-Type": "application/json" } }));
+    vi.stubGlobal("fetch", fetchMock);
+    await actual.decideLifecycleFixRule({ advisory_id: "checkpoint:CVE-2026-90002", product_key: "checkpoint:gaia-gateway", train: "R81.20", take: 166,
+      proposed_take: "R81.20 Jumbo Take 166", line: "x", line_sha256: "b".repeat(64), decidable: true, state: "PENDING", decided_by: null, decided_at: null }, "CONFIRMED");
+    const [url, init] = (fetchMock.mock.calls as unknown as [string, RequestInit][]).find(c => c[1]?.method === "POST")!;
+    expect(url).toBe("/api/v2/lifecycle/advisories/checkpoint%3ACVE-2026-90002/fix-rule-decision");
+    expect(init.method).toBe("POST");
+    expect(JSON.parse(String(init.body))).toEqual({ product_key: "checkpoint:gaia-gateway", train: "R81.20", take: 166, line_sha256: "b".repeat(64), decision: "CONFIRMED" });
   });
 });

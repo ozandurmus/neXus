@@ -177,6 +177,13 @@ final class AdvisoryTestSupport {
         @Override public List<StoredJumboStatement> jumboStatements(String cveId) {
             return jumbo.stream().filter(j -> j.cveId().equals(cveId)).toList();
         }
+        @Override public List<StoredJumboStatement> allJumboStatements() { return List.copyOf(jumbo); }
+        final List<StoredFixRuleDecision> decisions = new ArrayList<>();
+        @Override public void insertFixRuleDecision(StoredFixRuleDecision d) {
+            decisions.add(new StoredFixRuleDecision(d.decisionId(), decisions.size() + 1L, d.advisoryId(), d.productKey(), d.train(),
+                    d.take(), d.lineSha256(), d.decision(), d.actor(), d.note(), d.decidedAt()));
+        }
+        @Override public List<StoredFixRuleDecision> fixRuleDecisions() { return List.copyOf(decisions); }
         /** Seeds a finished run of the given outcome that ended {@code daysAgo} days before {@code now}. */
         void seedRun(String source, String outcome, long daysAgo, Instant now) {
             Instant end = now.minus(java.time.Duration.ofDays(daysAgo));

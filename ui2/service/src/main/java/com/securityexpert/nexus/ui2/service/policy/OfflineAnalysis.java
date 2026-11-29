@@ -23,6 +23,8 @@ public final class OfflineAnalysis {
     private static final class Traffic {
         final Section section; final Rule rule;
         final NavigableMap<Long, Long> source = new TreeMap<>(), destination = new TreeMap<>(), service = new TreeMap<>();
+        /** Earliest and latest valid row time per observed value; a value seen only by rows without a time has no entry. */
+        final NavigableMap<Long, Instant[]> sourceTimes = new TreeMap<>(), destinationTimes = new TreeMap<>(), serviceTimes = new TreeMap<>();
         long flows; Instant first, last;
         Traffic(Section section, Rule rule) { this.section = section; this.rule = rule; }
         void time(Instant time) {
@@ -175,8 +177,16 @@ public final class OfflineAnalysis {
     /** Adds one attributed row to a rule's observed values; returns the number of new distinct values. */
     private static int feed(Traffic rule, long count, Instant time, String source, String destination, String protocol, String port) {
         rule.flows += count; rule.time(time);
-        return add(rule.source, PolicyRuleQuery.interval(source)[0], count) + add(rule.destination, PolicyRuleQuery.interval(destination)[0], count)
-            + add(rule.service, (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port), count);
+        long sourceKey = PolicyRuleQuery.interval(source)[0], destinationKey = PolicyRuleQuery.interval(destination)[0];
+        long serviceKey = (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port);
+        stamp(rule.sourceTimes, sourceKey, time); stamp(rule.destinationTimes, destinationKey, time); stamp(rule.serviceTimes, serviceKey, time);
+        return add(rule.source, sourceKey, count) + add(rule.destination, destinationKey, count) + add(rule.service, serviceKey, count);
+    }
+    private static void stamp(Map<Long, Instant[]> times, long value, Instant time) {
+        if (time == null) return;
+        Instant[] span = times.get(value);
+        if (span == null) times.put(value, new Instant[]{time, time});
+        else { if (time.isBefore(span[0])) span[0] = time; if (time.isAfter(span[1])) span[1] = time; }
     }
     private static void checkDistinct(int distinct) {
         if (distinct > MAX_DISTINCT) throw new IllegalArgumentException("AGGREGATE_LIMIT: maximum 500000 distinct rule/value aggregates; split the sample");
@@ -297,10 +307,11 @@ public final class OfflineAnalysis {
             var usage = new Usage(snapshot); Rule rule = traffic.rule; usage.logGap = logGap;
             List<Cell> cells = List.of(rule.source(), rule.destination(), rule.service());
             List<NavigableMap<Long, Long>> values = List.of(traffic.source, traffic.destination, traffic.service);
+            List<NavigableMap<Long, Instant[]>> times = List.of(traffic.sourceTimes, traffic.destinationTimes, traffic.serviceTimes);
             for (int i = 0; i < 3 && !usage.full; i++) {
                 Cell cell = cells.get(i);
                 usage.dimension = List.of("source", "destination", "service").get(i); usage.service = i == 2; usage.family = i == 2 ? "service" : "address";
-                usage.negated = cell.negated(); usage.observed = new Observed(values.get(i));
+                usage.negated = cell.negated(); usage.observed = new Observed(values.get(i), times.get(i));
                 usage.blanket = !snapshot.failures().isEmpty() ? INCOMPLETE : null;
                 // A rule the lookup engine cannot evaluate gets no attributed flows, so nothing in it may be called unseen.
                 usage.ruleProblem = ruleProblem == null ? null : "rule cannot be evaluated: " + ruleProblem;
@@ -350,15 +361,20 @@ public final class OfflineAnalysis {
                 if (intervals.isEmpty()) { state(e, "NOT_AUDITABLE", 0, "not matchable"); return; }
                 intervals.sort(Comparator.comparingLong((long[] r) -> r[0]));
                 long total = 0, start = intervals.get(0)[0], end = intervals.get(0)[1];
+                Instant[] seen = null;
                 for (int i = 1; i < intervals.size(); i++) {
                     var r = intervals.get(i);
                     if (r[0] <= end + 1) end = Math.max(end, r[1]);
-                    else { total += observed.between(start, end); start = r[0]; end = r[1]; }
+                    else { total += observed.between(start, end); seen = merge(seen, observed.times(start, end)); start = r[0]; end = r[1]; }
                 }
-                total += observed.between(start, end);
+                total += observed.between(start, end); seen = merge(seen, observed.times(start, end));
                 if (ruleProblem != null) state(e, "UNKNOWN", 0, ruleProblem);
                 else if (total == 0 && logGap > 0) state(e, "UNKNOWN", 0, LOG_GAP);
-                else state(e, total > 0 ? "USED" : "NOT_SEEN", total, "");
+                else {
+                    state(e, total > 0 ? "USED" : "NOT_SEEN", total, "");
+                    // Contract section 5: a USED object carries first/last seen only when the export has times and an attributed flow of it carried one.
+                    if (total > 0 && seen != null) { e.put("firstSeen", seen[0].toString()); e.put("lastSeen", seen[1].toString()); }
+                }
             } catch (Unknown unknown) {
                 String reason = unknown.getMessage();
                 if (reason.equals("analysis budget")) reason = "work budget exceeded";
@@ -369,22 +385,43 @@ public final class OfflineAnalysis {
                 state(e, "UNKNOWN", 0, reason);
             }
         }
-        static void state(Map<String, Object> e, String state, long flows, String reason) { e.put("state", state); e.put("flowCount", flows); e.put("reason", reason); }
+        static Instant[] merge(Instant[] a, Instant[] b) {
+            if (a == null) return b; if (b == null) return a;
+            return new Instant[]{b[0].isBefore(a[0]) ? b[0] : a[0], b[1].isAfter(a[1]) ? b[1] : a[1]};
+        }
+        static void state(Map<String, Object> e, String state, long flows, String reason) { e.remove("firstSeen"); e.remove("lastSeen"); e.put("state", state); e.put("flowCount", flows); e.put("reason", reason); }
         static Map<String, Object> entry(String dimension, String id, String name, String parent, int depth, String state, long flows, String reason) {
             var e = new LinkedHashMap<String, Object>();
             e.put("dimension", dimension); e.put("objectId", id); e.put("name", name); e.put("parentId", parent); e.put("depth", depth);
             state(e, state, flows, reason); return e;
         }
     }
-    /** Prefix sums over the observed values of one dimension: sum of counts inside [lo, hi] in O(log n). */
+    /**
+     * Prefix sums over the observed values of one dimension: sum of counts inside [lo, hi] in O(log n); and an iterative segment tree over the
+     * values that carried a time: earliest and latest row time inside [lo, hi] in O(log n), null when no value inside carried a time.
+     */
     private static final class Observed {
-        final long[] keys, cum;
-        Observed(NavigableMap<Long, Long> values) {
+        final long[] keys, cum, timeKeys; final Instant[] earliest, latest; final int n;
+        Observed(NavigableMap<Long, Long> values, NavigableMap<Long, Instant[]> times) {
             keys = new long[values.size()]; cum = new long[values.size() + 1]; int i = 0;
             for (var entry : values.entrySet()) { keys[i] = entry.getKey(); cum[i + 1] = cum[i] + entry.getValue(); i++; }
+            n = times.size(); timeKeys = new long[n]; earliest = new Instant[2 * n]; latest = new Instant[2 * n]; i = 0;
+            for (var entry : times.entrySet()) { timeKeys[i] = entry.getKey(); earliest[n + i] = entry.getValue()[0]; latest[n + i] = entry.getValue()[1]; i++; }
+            for (i = n - 1; i >= 1; i--) {
+                earliest[i] = earliest[2 * i].isBefore(earliest[2 * i + 1]) ? earliest[2 * i] : earliest[2 * i + 1];
+                latest[i] = latest[2 * i].isAfter(latest[2 * i + 1]) ? latest[2 * i] : latest[2 * i + 1];
+            }
         }
-        long between(long lo, long hi) { return cum[lower(hi + 1)] - cum[lower(lo)]; }
-        private int lower(long x) { int a = 0, b = keys.length; while (a < b) { int m = (a + b) >>> 1; if (keys[m] < x) a = m + 1; else b = m; } return a; }
+        long between(long lo, long hi) { return cum[lower(keys, hi + 1)] - cum[lower(keys, lo)]; }
+        Instant[] times(long lo, long hi) {
+            int l = lower(timeKeys, lo) + n, r = lower(timeKeys, hi + 1) + n; Instant min = null, max = null;
+            for (; l < r; l >>= 1, r >>= 1) {
+                if ((l & 1) == 1) { if (min == null || earliest[l].isBefore(min)) min = earliest[l]; if (max == null || latest[l].isAfter(max)) max = latest[l]; l++; }
+                if ((r & 1) == 1) { --r; if (min == null || earliest[r].isBefore(min)) min = earliest[r]; if (max == null || latest[r].isAfter(max)) max = latest[r]; }
+            }
+            return min == null ? null : new Instant[]{min, max};
+        }
+        private static int lower(long[] keys, long x) { int a = 0, b = keys.length; while (a < b) { int m = (a + b) >>> 1; if (keys[m] < x) a = m + 1; else b = m; } return a; }
     }
     private static void top(List<Map<String, Object>> out, Map<Long, Long> values, String field, LongFunction<String> format) {
         values.entrySet().stream().sorted(Map.Entry.<Long, Long>comparingByValue().reversed()).limit(50)

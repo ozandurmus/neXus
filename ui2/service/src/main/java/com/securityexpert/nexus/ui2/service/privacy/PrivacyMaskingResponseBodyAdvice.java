@@ -558,7 +558,7 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 // Path analysis A3 (PO record 2026-11-03 D-8): an override's free-text note is never shown to aiview. The
                 // topology controller already leaves it out of a masked body; this is the second, independent barrier.
                 case "override_note" -> result.put(key, null);
-                case "created_by_actor_fingerprint", "updated_by" ->
+                case "created_by_actor_fingerprint", "updated_by", "decided_by" ->
                     // A system actor such as V236's "local-auth-mode-migration" is not a person and stays readable.
                     result.put(key, maskKind(value, clusterRef, s -> !s.isBlank() && !s.startsWith("system:")
                             && !s.startsWith("migration:") && !s.endsWith("-migration") && !s.startsWith("USR-")
@@ -595,7 +595,7 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 // vendor text and product versions, never identities. The IP masker would read a four-part version such as
                 // 9.18.4.50 as an address, so these keys pass through, and only on rows that carry an advisory id (every
                 // advisory row and every device verdict row of the advisory read interface does; no other payload has the key).
-                case "title", "fixed_text", "version", "source_url" -> {
+                case "title", "fixed_text", "version", "source_url", "line", "line_sha256", "proposed_take" -> {
                     if (map.get("advisory_id") instanceof String advisoryId && advisoryId.matches("[a-z_]{1,20}:.{1,200}")) {
                         result.put(key, passThrough(value, clusterRef));
                     } else {

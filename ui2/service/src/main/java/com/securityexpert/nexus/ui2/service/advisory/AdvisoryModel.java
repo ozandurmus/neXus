@@ -38,6 +38,13 @@ public final class AdvisoryModel {
      */
     public static final Set<String> PENDING_BASES = Set.of("FIX_RULE_UNCONFIRMED", "MULTIPLE_FIX_TAKES", "FIX_STATEMENT_UNCLEAR");
 
+    /** The one pending basis a {@code security_admin} can confirm or reject: a single proposed take (contract A.9). */
+    public static final String BASIS_FIX_RULE_UNCONFIRMED = "FIX_RULE_UNCONFIRMED";
+    /** A confirmed proposal: below its take {@code AFFECTED}, at or above it {@code FIXED} (contract A.9). */
+    public static final String BASIS_CONFIRMED_FIX_RULE = "CONFIRMED_FIX_RULE";
+    /** A rejected proposal: {@code NOT_EVALUABLE}, no longer pending (contract A.9). */
+    public static final String BASIS_FIX_RULE_REJECTED = "FIX_RULE_REJECTED";
+
     /** The train value of a rule that covers the whole product. */
     public static final String ALL_TRAINS = "*";
 
@@ -82,7 +89,10 @@ public final class AdvisoryModel {
      * Check Point (amendment A-2026-11-13): a version above {@code clearFrom} (or at it, when {@code clearExclusive} is
      * false) is {@code FIXED}, because the vendor names that Jumbo take as carrying the fix or names every take above it as
      * unaffected; any other version is {@code NOT_EVALUABLE} with {@code pendingBasis}, because what the vendor published
-     * does not say it is affected. {@code clearFrom} null: no take clears it. Never yields {@code AFFECTED}.
+     * does not say it is affected. {@code clearFrom} null: no take clears it. Never yields {@code AFFECTED}, except for a
+     * proposal a {@code security_admin} confirmed (contract A.9): the estate then sets {@code pendingBasis} to
+     * {@link #BASIS_CONFIRMED_FIX_RULE} and a version below {@code clearFrom} is {@code AFFECTED}. A stored rule never carries
+     * that basis; it is made in memory from the stored proposal and the stored decision.
      */
     public record JumboFix(String clearFrom, boolean clearExclusive, String pendingBasis) implements VersionRule {
     }
