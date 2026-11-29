@@ -24,7 +24,7 @@ import {
 } from "./PathDiagram";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { VERDICT_SENTENCE, dependsOn, explain, ruleLabel, ruleWithheld, verdictTone, verdictWord } from "./pathWords";
+import { VERDICT_SENTENCE, branchEndCode, dependsOn, explain, ruleLabel, ruleWithheld, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 export {
@@ -232,7 +232,7 @@ function BranchColumn({
         <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
           <Typography component="h4" sx={{ ...TYPE.section, m: 0 }}>{multi ? `Branch ${branch.branch_id}` : "Path"}</Typography>
           <StatusPill tone={verdictTone(branch.verdict)} word={verdictWord(branch.verdict)} dense fact="branch-verdict" />
-          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{explain(branch.termination)}</Typography>
+          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{explain(branchEndCode(branch))}</Typography>
         </Stack>
       )}
       {asymmetric && (
@@ -250,7 +250,7 @@ function BranchColumn({
         ))}
       </Stack>
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-        End of branch: {explain(branch.termination)}
+        End of branch: {explain(branchEndCode(branch))}
       </Typography>
       <ReturnPath branch={branch} />
     </Stack>

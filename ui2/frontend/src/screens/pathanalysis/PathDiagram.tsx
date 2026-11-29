@@ -31,7 +31,7 @@ import { MONO, m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { HopDeviceBadge } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { explain, verdictTone, verdictWord } from "./pathWords";
+import { branchEndCode, explain, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 /** Cap on extra attached neighbour segments shown when "Show neighbours" is enabled. */
@@ -182,6 +182,9 @@ const UNKNOWN_STOP_REASONS = new Set([
   "ENGINE_DATA_ERROR",
 ]);
 
+/** Exit context the engine records beside a stop (branch warning or last-hop note); shown with the stop, never dropped. */
+const STOP_CONTEXT_CODES: readonly string[] = ["DESTINATION_IN_KNOWN_TOPOLOGY", "EXIT_VIA_DEFAULT_ROUTE", "EXIT_VIA_VSX_WARP"];
+
 function isBranchUnknownStop(branch: PathBranch, result: PathResult): boolean {
   if (branch.verdict === "UNKNOWN" || branch.verdict === "ALLOWED_TO_EDGE") return true;
   if (UNKNOWN_STOP_REASONS.has(branch.verdict_reason) || UNKNOWN_STOP_REASONS.has(branch.termination)) return true;
@@ -199,7 +202,7 @@ function branchUnknownReasons(branch: PathBranch, result: PathResult): string[] 
     }
   };
   if (branch.termination !== "DELIVERED" && branch.termination !== "BLOCKED") {
-    push(branch.termination);
+    push(branchEndCode(branch));
   }
   for (const hop of branch.hops) {
     if (hop.verdict === "UNKNOWN") {
@@ -207,6 +210,10 @@ function branchUnknownReasons(branch: PathBranch, result: PathResult): string[] 
     }
   }
   push(branch.verdict_reason);
+  // Why the path left the known topology: a branch warning and the last hop's exit notes limit what the stop means.
+  for (const code of STOP_CONTEXT_CODES) {
+    if (branch.warnings.includes(code) || branch.hops[branch.hops.length - 1]?.notes.includes(code)) push(code);
+  }
   if (result.verdict === "UNKNOWN" || result.verdict === "ALLOWED_TO_EDGE") {
     push(result.verdict_reason);
   }
