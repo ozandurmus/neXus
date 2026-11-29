@@ -393,6 +393,8 @@ public final class HopNatEvaluator {
     static final int ASA_NAT_ROWS = 20;
 
     private static Nat asa(PolicySnapshot snapshot, Tuple tuple, Budget budget) {
+        // NO_TRANSLATION says "no collected rule can touch the tuple": a rule the collection lost could, so a failure is UNKNOWN.
+        if (!snapshot.failures().isEmpty()) return unknown(tuple, NAT_COLLECTION_INCOMPLETE, List.of());
         var resolver = new Resolver(snapshot.objects(), budget);
         List<Map<String, Object>> touching = new ArrayList<>();
         boolean touched = false;
@@ -441,6 +443,8 @@ public final class HopNatEvaluator {
     // ---- FortiGate -----------------------------------------------------------------------------------------------------
 
     private static Nat fortiGate(PolicySnapshot snapshot, Tuple tuple, String ingressZone, String egressZone, Budget budget) {
+        // Same fail-closed rule as ASA: a lost VIP, central SNAT or policy could touch the tuple.
+        if (!snapshot.failures().isEmpty()) return unknown(tuple, NAT_COLLECTION_INCOMPLETE, List.of());
         var resolver = new Resolver(snapshot.objects(), budget);
         List<Map<String, Object>> touching = new ArrayList<>();
         boolean touched = false;
