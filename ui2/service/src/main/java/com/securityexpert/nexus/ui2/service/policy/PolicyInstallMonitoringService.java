@@ -414,7 +414,7 @@ public final class PolicyInstallMonitoringService {
     }
 
     private List<Map<String, Object>> buildRows(StoredEvidence evidence, boolean masked) {
-        List<Map<String, Object>> rows = new ArrayList<>();
+        List<BuiltRow> rows = new ArrayList<>();
         Map<String, Instant> lastChanges = evidence.packageLastChangeAt() == null ? Map.of() : evidence.packageLastChangeAt();
         Map<String, DevicePolicyInstall> installs = evidence.deviceInstalls() == null ? Map.of() : evidence.deviceInstalls();
         Map<String, DomainGatewayInventory> cpDomains = evidence.cpDomainGateways() == null ? Map.of() : evidence.cpDomainGateways();
@@ -435,7 +435,9 @@ public final class PolicyInstallMonitoringService {
             DerivedStatus derived = deriveCiscoAsaState(asa.relation(), newerChanged);
             Instant lastChange = asa.latestChangedConfigAt() != null ? asa.latestChangedConfigAt() : asa.backupCreatedAt();
             rows.add(toRowMap(
-                    "asa:" + asa.deviceId(),
+                    "asa:",
+                    asa.deviceId(),
+                    false,
                     asa.deviceId(),
                     asa.hostname(),
                     "",
@@ -460,7 +462,9 @@ public final class PolicyInstallMonitoringService {
             String containerLabel = isManager ? "FortiManager ADOM" : "Direct FortiOS (cfg-save automatic)";
             String pkgLabel = isManager ? "FortiManager policy package" : "Local firewall policy";
             rows.add(toRowMap(
-                    "fgt:" + fgt.deviceId(),
+                    "fgt:",
+                    fgt.deviceId(),
+                    false,
                     fgt.deviceId(),
                     fgt.hostname(),
                     "",
@@ -477,13 +481,55 @@ public final class PolicyInstallMonitoringService {
             ));
         }
 
-        rows.sort(Comparator
+        List<Map<String, Object>> finished = finishRowIds(rows, masked);
+        finished.sort(Comparator
                 .comparing((Map<String, Object> r) -> String.valueOf(r.getOrDefault("vendor", "")))
                 .thenComparing(r -> String.valueOf(r.getOrDefault("container_name", "")))
                 .thenComparing(r -> String.valueOf(r.getOrDefault("package_name", "")))
                 .thenComparing(r -> String.valueOf(r.getOrDefault("hostname", "")))
                 .thenComparing(r -> String.valueOf(r.getOrDefault("row_id", ""))));
-        return rows;
+        return finished;
+    }
+
+    /**
+     * One row as built, with what a masked answer needs to keep {@code row_id} unique: the id as the unmasked answer
+     * shows it, and the masked id in two parts (head ends after the target segment, tail is the context part).
+     */
+    private record BuiltRow(Map<String, Object> row, String rawRowId, String maskedHead, String maskedTail) {}
+
+    /**
+     * The unmasked answer keeps every row id as built. In a masked answer two different raw ids can still show the
+     * same id (the pseudonym registry matches names without case, so two target names that differ only in case share
+     * one hostname pseudonym): the raw ids of such a group, in their natural order, get {@code ~2}, {@code ~3} ... after
+     * the target segment, the first keeping the plain id. The order depends on the colliding raw ids alone, never on
+     * the input order, and the suffix says nothing about a name.
+     */
+    private static List<Map<String, Object>> finishRowIds(List<BuiltRow> built, boolean masked) {
+        List<Map<String, Object>> out = new ArrayList<>(built.size());
+        if (!masked) {
+            built.forEach(b -> out.add(b.row()));
+            return out;
+        }
+        Map<String, TreeSet<String>> rawIdsByMaskedId = new HashMap<>();
+        for (BuiltRow b : built) {
+            rawIdsByMaskedId.computeIfAbsent(String.valueOf(b.row().get("row_id")), k -> new TreeSet<>()).add(b.rawRowId());
+        }
+        for (BuiltRow b : built) {
+            TreeSet<String> group = rawIdsByMaskedId.get(String.valueOf(b.row().get("row_id")));
+            if (group.size() == 1) {
+                out.add(b.row());
+                continue;
+            }
+            int ordinal = group.headSet(b.rawRowId()).size() + 1;
+            if (ordinal == 1) {
+                out.add(b.row());
+                continue;
+            }
+            Map<String, Object> changed = new LinkedHashMap<>(b.row());
+            changed.put("row_id", b.maskedHead() + "~" + ordinal + b.maskedTail());
+            out.add(Collections.unmodifiableMap(changed));
+        }
+        return out;
     }
 
     private void buildCheckPointRowsForPackage(
@@ -492,7 +538,7 @@ public final class PolicyInstallMonitoringService {
             Map<String, DevicePolicyInstall> installs,
             Instant pkgLastChange,
             boolean masked,
-            List<Map<String, Object>> out
+            List<BuiltRow> out
     ) {
         String domainKey = snapshot.sourceId() + ":" + snapshot.containerId();
         DomainGatewayInventory domainInv = cpDomains.get(domainKey);
@@ -537,8 +583,11 @@ public final class PolicyInstallMonitoringService {
                     if (matchedTarget != null && matchedTarget.name() != null) {
                         emittedKeys.add(matchedTarget.name() + ":" + context);
                     }
+                    // gw.uid() is the vendor's opaque object id, not a management name: it stays in the id as is.
                     out.add(toRowMap(
-                            "cp:" + snapshot.id() + ":" + targetKey + (context.isEmpty() ? "" : ":" + context),
+                            "cp:" + snapshot.id() + ":",
+                            targetKey,
+                            false,
                             deviceId,
                             gw.name(),
                             context,
@@ -576,7 +625,9 @@ public final class PolicyInstallMonitoringService {
             );
             String targetKey = deviceId != null ? deviceId : (target.name() == null ? "unknown" : target.name());
             out.add(toRowMap(
-                    "cp:" + snapshot.id() + ":" + targetKey + (context.isEmpty() ? "" : ":" + context),
+                    "cp:" + snapshot.id() + ":",
+                    targetKey,
+                    deviceId == null && target.name() != null && !target.name().isBlank(),
                     deviceId,
                     target.name() == null || target.name().isBlank() ? targetKey : target.name(),
                     context,
@@ -611,7 +662,7 @@ public final class PolicyInstallMonitoringService {
             Map<String, DevicePolicyInstall> installs,
             Instant dgLastChange,
             boolean masked,
-            List<Map<String, Object>> out
+            List<BuiltRow> out
     ) {
         PolicyFirewallNames fwNames = this.firewalls;
         for (PolicySnapshot.Target target : snapshot.targets() == null ? List.<PolicySnapshot.Target>of() : snapshot.targets()) {
@@ -634,7 +685,9 @@ public final class PolicyInstallMonitoringService {
                     ? direct.policyName().get()
                     : snapshot.name();
             out.add(toRowMap(
-                    "pan:" + snapshot.id() + ":" + targetKey + (context.isEmpty() ? "" : ":" + context),
+                    "pan:" + snapshot.id() + ":",
+                    targetKey,
+                    !enrolled && !rawTargetName.isBlank(),
                     deviceId,
                     rawTargetName.isEmpty() ? targetKey : rawTargetName,
                     context,
@@ -652,8 +705,17 @@ public final class PolicyInstallMonitoringService {
         }
     }
 
-    private Map<String, Object> toRowMap(
-            String rowId,
+    /**
+     * @param rowIdPrefix   vendor tag and snapshot id, e.g. {@code cp:<snapshot>:}
+     * @param targetKey     the id's target segment: the device id, an opaque vendor object id, or (for a target without
+     *                      a device id) the raw management name
+     * @param targetKeyIsName whether {@code targetKey} is a raw management name; the masked answer then shows the same
+     *                      pseudonym as the row's {@code hostname}, never the name
+     */
+    private BuiltRow toRowMap(
+            String rowIdPrefix,
+            String targetKey,
+            boolean targetKeyIsName,
             String deviceId,
             String rawHostname,
             String context,
@@ -668,6 +730,8 @@ public final class PolicyInstallMonitoringService {
             Instant lastChangeAt,
             boolean masked
     ) {
+        String rawContextForId = context == null ? "" : context;
+        String rowId = rowIdPrefix + targetKey + (rawContextForId.isEmpty() ? "" : ":" + rawContextForId);
         String targetTokenSeed = (deviceId != null && !deviceId.isBlank())
                 ? deviceId
                 : (rawHostname == null || rawHostname.isBlank() ? rowId : rawHostname);
@@ -700,8 +764,9 @@ public final class PolicyInstallMonitoringService {
         // screens use (PolicyLookupController, ZoneMatrixService), in the context column and in the row id built from it.
         String rawContext = context == null ? "" : context;
         String displayContext = masked && !rawContext.isEmpty() ? names.maskVirtualSystem(rawContext, null) : rawContext;
-        String displayRowId = masked && !rawContext.isEmpty() && rowId.endsWith(":" + rawContext)
-                ? rowId.substring(0, rowId.length() - rawContext.length()) + displayContext : rowId;
+        String maskedHead = rowIdPrefix + (targetKeyIsName ? displayHostname : targetKey);
+        String maskedTail = rawContext.isEmpty() ? "" : ":" + displayContext;
+        String displayRowId = masked ? maskedHead + maskedTail : rowId;
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("row_id", displayRowId);
         row.put("device_id", deviceId);
@@ -718,7 +783,7 @@ public final class PolicyInstallMonitoringService {
         row.put("installed_at", installedAt == null ? null : installedAt.toString());
         row.put("last_change_at", lastChangeAt == null ? null : lastChangeAt.toString());
         row.put("reason", derived.reason());
-        return Collections.unmodifiableMap(row);
+        return new BuiltRow(Collections.unmodifiableMap(row), rowId, maskedHead, maskedTail);
     }
 
     private StoredEvidence loadFromDatabase() {

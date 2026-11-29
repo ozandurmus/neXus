@@ -11,7 +11,6 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringServic
 import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringService.Request;
 import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringService.StoredEvidence;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.time.Instant;
@@ -886,19 +885,139 @@ class PolicyInstallStateDerivationOracleTest {
         assertEquals(raw.get("counts"), masked.get("counts"));
     }
 
+    private static final ObjectMapper JSON = new ObjectMapper();
+
+    private static Map<String, Object> answer(Evidence ev, boolean masked) {
+        return new PolicyInstallMonitoringService(ev::build, new TopologyNamePseudonymizer(new byte[32]))
+                .status(new Request("", "", "", 0), masked);
+    }
+
+    private static List<String> rowIds(Map<String, Object> answer) {
+        List<String> ids = new ArrayList<>();
+        rows(answer).forEach(r -> ids.add(String.valueOf(r.get("row_id"))));
+        return ids;
+    }
+
     /**
-     * Targets without a device id are listed under their management name and the row id is built from it, so the masked
-     * answer still carries the raw name in {@code row_id} (toRowMap masks only the context part of the id). The brief
-     * allows a fix of this lane only for the derivation tables, so the defect is pinned, not fixed.
+     * A target without a device id is listed under its management name and the row id used to be built from it; the
+     * masked answer must show the row's own hostname pseudonym there, in every row, for both evidence shapes.
      */
-    @Disabled("DEFECT: row_id of a masked Check Point or Palo Alto row for a target without a device id carries the raw management name")
     @Test
     void maskedRowIdOfAnUnenrolledTargetCarriesNoRawGatewayName() throws Exception {
-        Evidence ev = mixedEvidence(true);
-        PolicyInstallMonitoringService service = new PolicyInstallMonitoringService(ev::build, names);
-        String serialized = new ObjectMapper().writeValueAsString(service.status(new Request("", "", "", 0), true));
-        for (String secret : ev.secrets) {
-            assertFalse(serialized.contains(secret), "masked answer carries a planted raw name (" + secret.length() + " chars): " + secret);
+        for (boolean unenrolled : new boolean[] {true, false}) {
+            Evidence ev = mixedEvidence(unenrolled);
+            Map<String, Object> masked = answer(ev, true);
+            String serialized = JSON.writeValueAsString(masked);
+            for (String secret : ev.secrets) {
+                assertFalse(serialized.contains(secret), "masked answer carries a planted raw name (" + secret.length()
+                        + " chars, unenrolled=" + unenrolled + "): " + secret);
+            }
+            List<String> ids = rowIds(masked);
+            assertEquals(ev.planted.size(), ids.size());
+            assertEquals(ids.size(), new HashSet<>(ids).size(), "masked row ids must stay unique");
+            assertEquals(ids, rowIds(answer(ev, true)), "the same input must give the same masked ids");
+            // the id's target segment is the device id for an enrolled row and the row's own hostname otherwise
+            for (Map<String, Object> row : rows(masked)) {
+                String vendor = String.valueOf(row.get("vendor"));
+                if (!VENDOR_CHECK_POINT.equals(vendor) && !VENDOR_PALO_ALTO.equals(vendor)) {
+                    continue;
+                }
+                String prefix = (VENDOR_CHECK_POINT.equals(vendor) ? "cp:" : "pan:") + row.get("package_id") + ":";
+                String segment = row.get("device_id") != null ? String.valueOf(row.get("device_id")) : String.valueOf(row.get("hostname"));
+                String ctx = String.valueOf(row.get("context"));
+                assertEquals(prefix + segment + (ctx.isEmpty() ? "" : ":" + ctx), row.get("row_id"));
+            }
+        }
+        // the evidence with unenrolled targets does contain some, or the loop above proves nothing
+        assertTrue(rows(answer(mixedEvidence(true), true)).stream().anyMatch(r -> r.get("device_id") == null));
+    }
+
+    /** Unmasked ids are keys for the screen, the CLI and the Estate model: exactly the pre-fix shape, for both shapes. */
+    @Test
+    void rawRowIdsAreUnchangedAndMaskedRowIdsOfEnrolledTargetsKeepTheirDeviceIdSegment() {
+        for (boolean unenrolled : new boolean[] {true, false}) {
+            Evidence ev = mixedEvidence(unenrolled);
+            Set<String> expected = new HashSet<>();
+            ev.planted.forEach(p -> expected.add(p.rowId()));
+            assertEquals(expected, new HashSet<>(rowIds(answer(ev, false))), "raw row ids, unenrolled=" + unenrolled);
+            // enrolled rows: the masked id differs from the raw one only inside the context part
+            Set<String> maskedIds = new HashSet<>(rowIds(answer(ev, true)));
+            for (Planted p : ev.planted) {
+                if (p.rowId().contains("-U-") || !(p.rowId().startsWith("cp:") || p.rowId().startsWith("pan:"))) {
+                    continue;
+                }
+                String[] parts = p.rowId().split(":", 4);
+                String head = parts[0] + ":" + parts[1] + ":" + parts[2];
+                assertTrue(maskedIds.stream().anyMatch(id -> id.equals(head) || id.startsWith(head + ":")),
+                        "masked id of an enrolled row keeps " + head);
+            }
+        }
+    }
+
+    /** Names and contexts with and without a colon: the id is built from parts, so no split can cut a name in half. */
+    @Test
+    void maskedRowIdIsBuiltFromPartsSoColonsInNamesAndContextsCannotLeakOrSplit() throws Exception {
+        String[][] cases = {
+                {"FW-SYNTHETIC-C1", ""}, {"FW-SYNTHETIC-C2", "vsys-synthetic-1"}, {"FW-SYNTHETIC:C3", ""},
+                {"FW-SYNTHETIC:C4", "vsys:synthetic:2"}, {"FW-SYNTHETIC-C5", "vsys:synthetic:3"}, {"FW-SYNTHETIC-C6:", "vsys-synthetic-4"}};
+        for (String vendor : new String[] {"CP", "PAN"}) {
+            Evidence ev = new Evidence();
+            List<PolicySnapshot.Target> targets = new ArrayList<>();
+            for (String[] c : cases) {
+                targets.add(new PolicySnapshot.Target(null, c[0], c[1], "IN_SYNC"));
+            }
+            ev.snapshots.add(new PolicySnapshot.Metadata("snap-colon", "src-1", "SRC-NAME-1", vendor, "cont-1", "CONT-NAME-SYNTHETIC",
+                    "PKG-SYNTHETIC-COLON", BASE.toString(), "art-1", targets));
+            String tag = "CP".equals(vendor) ? "cp:" : "pan:";
+            List<String> rawIds = rowIds(answer(ev, false));
+            assertEquals(cases.length, new HashSet<>(rawIds).size());
+            for (String[] c : cases) {
+                assertTrue(rawIds.contains(tag + "snap-colon:" + c[0] + (c[1].isEmpty() ? "" : ":" + c[1])), "raw id kept: " + c[0]);
+            }
+            Map<String, Object> masked = answer(ev, true);
+            String serialized = JSON.writeValueAsString(masked);
+            for (String[] c : cases) {
+                assertFalse(serialized.contains(c[0]), "name leaks (" + vendor + "): " + c[0]);
+                if (!c[1].isEmpty()) {
+                    assertFalse(serialized.contains(c[1]), "context leaks (" + vendor + "): " + c[1]);
+                }
+            }
+            List<String> ids = rowIds(masked);
+            assertEquals(cases.length, new HashSet<>(ids).size(), "masked ids unique (" + vendor + ")");
+            for (Map<String, Object> row : rows(masked)) {
+                String ctx = String.valueOf(row.get("context"));
+                assertEquals(tag + "snap-colon:" + row.get("hostname") + (ctx.isEmpty() ? "" : ":" + ctx), row.get("row_id"));
+            }
+        }
+    }
+
+    /** Identity law: no case folding. Two raw names that differ only in case are two rows with two ids, raw and masked. */
+    @Test
+    void namesDifferingOnlyInCaseAreTwoRowsWithTwoIdsRawAndMasked() throws Exception {
+        for (String vendor : new String[] {"CP", "PAN"}) {
+            Evidence ev = new Evidence();
+            List<PolicySnapshot.Target> targets = List.of(
+                    new PolicySnapshot.Target(null, "FW-SYNTHETIC-CASE", "", "IN_SYNC"),
+                    new PolicySnapshot.Target(null, "fw-synthetic-case", "", "IN_SYNC"));
+            ev.snapshots.add(new PolicySnapshot.Metadata("snap-case", "src-1", "SRC-NAME-1", vendor, "cont-1", "CONT-NAME-SYNTHETIC",
+                    "PKG-SYNTHETIC-CASE", BASE.toString(), "art-1", targets));
+            assertEquals(2, new HashSet<>(rowIds(answer(ev, false))).size(), "raw ids (" + vendor + ")");
+            Map<String, Object> masked = answer(ev, true);
+            assertEquals(2, rows(masked).size());
+            List<String> ids = rowIds(masked);
+            assertEquals(2, new HashSet<>(ids).size(), "masked ids (" + vendor + ") " + ids);
+            // the registry matches names without case, so both rows show one hostname; the ids stay apart, by raw order
+            assertEquals(rows(masked).get(0).get("hostname"), rows(masked).get(1).get("hostname"));
+            String plain = (("CP".equals(vendor) ? "cp:" : "pan:") + "snap-case:" + rows(masked).get(0).get("hostname"));
+            assertEquals(Set.of(plain, plain + "~2"), new HashSet<>(ids), "masked ids (" + vendor + ")");
+            assertEquals(ids, rowIds(answer(ev, true)), "stable (" + vendor + ")");
+            // the suffix follows the raw names' order, not the input order: the row of the raw name that sorts first keeps the plain id
+            Evidence reversed = new Evidence();
+            reversed.snapshots.add(new PolicySnapshot.Metadata("snap-case", "src-1", "SRC-NAME-1", vendor, "cont-1", "CONT-NAME-SYNTHETIC",
+                    "PKG-SYNTHETIC-CASE", BASE.toString(), "art-1", List.of(targets.get(1), targets.get(0))));
+            assertEquals(new HashSet<>(ids), new HashSet<>(rowIds(answer(reversed, true))), "input order (" + vendor + ")");
+            String serialized = JSON.writeValueAsString(masked);
+            assertFalse(serialized.contains("FW-SYNTHETIC-CASE") || serialized.contains("fw-synthetic-case"), "name leaks");
         }
     }
 
