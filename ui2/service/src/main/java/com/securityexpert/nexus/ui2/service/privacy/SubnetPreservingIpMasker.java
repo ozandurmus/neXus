@@ -171,17 +171,24 @@ public class SubnetPreservingIpMasker {
             from = span[1];
             int start = span[0];
             int end = span[1];
-            if (!isIpv6Literal(withoutIpv4Tail(text.substring(start, end)))) {
+            String candidate = text.substring(start, end);
+            if (!isIpv6Literal(withoutIpv4Tail(candidate))) {
                 // A single colon at an edge is punctuation after or before a literal ("2001:db8::1: unreachable"),
                 // not part of it; the literal alone is then judged by its shape.
                 int innerStart = text.charAt(start) == ':' && !text.startsWith("::", start) ? start + 1 : start;
                 int innerEnd = text.charAt(end - 1) == ':' && !text.startsWith("::", end - 2) ? end - 1 : end;
-                if ((innerStart == start && innerEnd == end) || innerStart >= innerEnd
-                        || !isIpv6Literal(withoutIpv4Tail(text.substring(innerStart, innerEnd)))) {
-                    continue;
+                if ((innerStart != start || innerEnd != end) && innerStart < innerEnd
+                        && isIpv6Literal(withoutIpv4Tail(text.substring(innerStart, innerEnd)))) {
+                    start = innerStart;
+                    end = innerEnd;
+                } else {
+                    // An endpoint label <literal>:<port>: the address part is redacted, the port is kept.
+                    int addressLength = endpointAddressLength(candidate);
+                    if (addressLength == 0) {
+                        continue;
+                    }
+                    end = start + addressLength;
                 }
-                start = innerStart;
-                end = innerEnd;
             }
             if (sb == null) {
                 sb = new StringBuilder(text.length());
@@ -316,6 +323,29 @@ public class SubnetPreservingIpMasker {
             return new int[]{start, end};
         }
         return null;
+    }
+
+    /**
+     * The length of the address part of a flow endpoint label {@code <IPv6 literal>:<port>}, or 0. The Packet Analysis
+     * engine labels an IPv6 endpoint as address, colon, port (2026-11-29, aiview_packet_compare_topology_masking_defects):
+     * with a five-digit port the whole label is no literal, so before this rule the address stayed raw. Only a candidate
+     * that is not itself a literal reaches here (the caller tries the whole first), so an ambiguous text whose last group
+     * reads as a port and as a group is masked whole, fail closed. The port is one to five ASCII digits and is kept; the
+     * part before it must be a literal by {@link #isIpv6Literal}, so a MAC address, a clock time or a scope operator
+     * followed by digits is answered as before. ({@code [<literal>]:<port>} needs no rule: the bracket ends the literal.)
+     */
+    private static int endpointAddressLength(String candidate) {
+        int lastColon = candidate.lastIndexOf(':');
+        int portLength = candidate.length() - lastColon - 1;
+        if (lastColon <= 0 || portLength < 1 || portLength > 5) {
+            return 0;
+        }
+        for (int k = lastColon + 1; k < candidate.length(); k++) {
+            if (!isAsciiDigit(candidate.charAt(k))) {
+                return 0;
+            }
+        }
+        return isIpv6Literal(candidate.substring(0, lastColon)) ? lastColon : 0;
     }
 
     /** The candidate with a trailing dotted IPv4 replaced by the two groups it stands for, so the shape check can read it. */

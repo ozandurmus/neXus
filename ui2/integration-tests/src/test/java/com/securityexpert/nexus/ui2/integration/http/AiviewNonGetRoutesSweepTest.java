@@ -94,19 +94,16 @@ class AiviewNonGetRoutesSweepTest {
             // masked space and gets them back unchanged; masking the echo would turn them into other addresses. The
             // finding is only the caller's own raw input (2 occurrences: source and destination); the seeded rule,
             // object and policy data the lookup found carries none (the masked-space request above counts 0).
-            "POST /api/v2/policy/policies/*/lookup (typed raw input) ADDRESS",
-            // MASKING DEFECTS, open (found by the packet-analysis rows; production code is not changed in this lane).
-            // 1. compare, HOSTNAME, 2 occurrences (1 per comparison): the report's per-capture counts
-            //    ($.prefilter_excluded) come back in the difference list keyed by capture file name, and the masker rewrites
-            //    names in values, not in object keys; a capture named after a host leaks the host name.
-            "POST /api/v2/packet-analysis/cases/*/compare HOSTNAME",
-            // 2. compare ADDRESS (2 occurrences, 1 per comparison) and topology ADDRESS (9 occurrences in one answer): the
-            //    engine labels an IPv6 flow endpoint as "<address>:<port>"; with a port of five digits (an ephemeral client
-            //    port such as 41000) the text is not a valid IPv6 literal, so the address masker leaves the whole label
-            //    and the client address stays raw ("<address>:80" parses as a literal and is redacted). Counted by
-            //    ipv6EndpointCount, which the shared address counters cannot see (they stop at a following colon).
-            "POST /api/v2/packet-analysis/cases/*/compare ADDRESS",
-            "PUT /api/v2/packet-analysis/cases/*/topology ADDRESS");
+            "POST /api/v2/policy/policies/*/lookup (typed raw input) ADDRESS");
+    // Closed 2026-11-29 (aiview_packet_compare_topology_masking_defects; production masking changed, these rows prove it):
+    // 1. compare HOSTNAME: a difference item whose before or after side is missing carried the whole per-capture map
+    //    ($.diff.metrics[*].after for metric "$.prefilter_excluded") keyed by raw capture file names; the advice now masks
+    //    that value as if it stood under its own report key, and a capture name in the metric path as a capture name.
+    // 2. compare and topology ADDRESS: an IPv6 flow endpoint labelled "<address>:<five-digit port>"
+    //    ($.diff.metrics[*].after.connections[*].client, $.report.session_events.connections[*].client,
+    //    $.nexus_correlation.flows[*].tuple and its capture_proves.tuple) was no IPv6 literal, so the address stayed raw;
+    //    the IP masker now redacts the address part and keeps the port. ipv6EndpointCount still counts that form, which
+    //    the shared address counters cannot see (they stop at a following colon).
 
     private static final String UNKNOWN_ID = "00000000-0000-4000-8000-0000000000aa";
 
@@ -324,7 +321,7 @@ class AiviewNonGetRoutesSweepTest {
                         + "as aiview created it). Two comparisons of the saved report: one whose reference and previous "
                         + "export are both typed with raw values (the typed values come back masked), and one with metrics "
                         + "that resolve to engine text and an empty previous export, so every value of the saved report "
-                        + "comes back as a difference (nothing typed). Surviving values: see KNOWN_LEAKS",
+                        + "comes back as a difference (nothing typed). No seeded value survives (closed 2026-11-29, see KNOWN_LEAKS)",
                 200, c -> {
                     String compare = PA + "/cases/" + c.state("caseId") + "/compare";
                     PacketCaseDuckDbSeed.Values v = placeAnalysis(c);
@@ -348,8 +345,8 @@ class AiviewNonGetRoutesSweepTest {
         TABLE.put("PUT " + PA + "/cases/*/topology", Row.fire(
                 "the same analysis database, the topology the seed analysed sent as saved (its first point is named after a "
                         + "capture file that carries a raw hostname): the finished case is re-run by the engine inside the "
-                        + "request (no worker, no background analysis) and the answer is the case state. Surviving values: "
-                        + "see KNOWN_LEAKS",
+                        + "request (no worker, no background analysis) and the answer is the case state. No seeded value "
+                        + "survives (closed 2026-11-29, see KNOWN_LEAKS)",
                 200, c -> List.of(Req.json("PUT", PA + "/cases/" + c.state("caseId") + "/topology",
                         analysisTopology(c.e)))));
         TABLE.put("DELETE " + PA + "/telemetry/*", Row.fire(
@@ -889,10 +886,17 @@ class AiviewNonGetRoutesSweepTest {
 
     private static void walk(JsonNode node, String path, Map<String, ValueClass> raw, List<String> out) {
         if (node.isObject()) {
-            node.fields().forEachRemaining(f -> walk(f.getValue(), path + "/" + f.getKey(), raw, out));
+            node.fields().forEachRemaining(f -> {
+                // a raw value used as an object key is reported as the key position, never the key itself
+                if (!AiviewSweepEstate.count(f.getKey(), raw).isEmpty() && !out.contains(path + "/{key}")) {
+                    out.add(path + "/{key}");
+                }
+                walk(f.getValue(), path + "/" + f.getKey(), raw, out);
+            });
         } else if (node.isArray()) {
             for (int i = 0; i < node.size(); i++) walk(node.get(i), path + "/*", raw, out);
-        } else if (node.isTextual() && !AiviewSweepEstate.count(node.asText(), raw).isEmpty() && !out.contains(path)) {
+        } else if (node.isTextual() && (!AiviewSweepEstate.count(node.asText(), raw).isEmpty()
+                || estate != null && ipv6EndpointCount(node.asText()) > 0) && !out.contains(path)) {
             out.add(path);
         }
     }
