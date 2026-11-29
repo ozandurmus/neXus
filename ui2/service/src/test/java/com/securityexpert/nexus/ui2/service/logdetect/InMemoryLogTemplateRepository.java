@@ -275,4 +275,88 @@ class InMemoryLogTemplateRepository implements LogTemplateRepository {
         reopenCount++;
         p1.findings.put(row.findingId(), row);
     }
+
+    // ---- fleet rare-events reads (same contract as the SQL of JooqLogTemplateRepository)
+
+    @Override
+    public List<TemplateWindowRow> templateWindowStats(String version, String sourceKey, LocalDate from, LocalDate toExclusive,
+            int maxDevices) {
+        Map<String, List<CountRow>> byTemplate = new TreeMap<>();
+        for (CountRow c : counts) {
+            LocalDate d = c.bucketStart().toLocalDate();
+            if (c.catalogVersion().equals(version) && c.sourceKey().equals(sourceKey) && !d.isBefore(from) && d.isBefore(toExclusive)) {
+                byTemplate.computeIfAbsent(c.templateId(), k -> new ArrayList<>()).add(c);
+            }
+        }
+        List<TemplateWindowRow> out = new ArrayList<>();
+        for (var e : byTemplate.entrySet()) {
+            List<CountRow> rows = e.getValue();
+            int devices = (int) rows.stream().map(CountRow::deviceId).distinct().count();
+            if (devices > maxDevices) continue;
+            out.add(new TemplateWindowRow(sourceKey, e.getKey(), rows.stream().anyMatch(CountRow::provisional),
+                    rows.stream().mapToDouble(CountRow::severityWeight).max().orElse(0),
+                    rows.stream().map(CountRow::markerId).filter(java.util.Objects::nonNull).min(String::compareTo).orElse(null),
+                    devices, rows.stream().mapToLong(CountRow::lineCount).sum(),
+                    rows.stream().map(c -> c.bucketStart().toLocalDate()).min(LocalDate::compareTo).orElseThrow(),
+                    rows.stream().map(c -> c.bucketStart().toLocalDate()).max(LocalDate::compareTo).orElseThrow()));
+        }
+        return out;
+    }
+
+    @Override
+    public List<TemplateDayRow> templateDayStats(String version, String sourceKey, Collection<String> ids, LocalDate from,
+            LocalDate toExclusive) {
+        Map<String, Map<LocalDate, List<CountRow>>> grouped = new TreeMap<>();
+        for (CountRow c : counts) {
+            LocalDate d = c.bucketStart().toLocalDate();
+            if (c.catalogVersion().equals(version) && c.sourceKey().equals(sourceKey) && ids.contains(c.templateId())
+                    && !d.isBefore(from) && d.isBefore(toExclusive)) {
+                grouped.computeIfAbsent(c.templateId(), k -> new TreeMap<>()).computeIfAbsent(d, k -> new ArrayList<>()).add(c);
+            }
+        }
+        List<TemplateDayRow> out = new ArrayList<>();
+        grouped.forEach((id, days) -> days.forEach((day, rows) -> out.add(new TemplateDayRow(id, day,
+                (int) rows.stream().map(CountRow::deviceId).distinct().count(), rows.stream().mapToLong(CountRow::lineCount).sum()))));
+        return out;
+    }
+
+    @Override
+    public List<LocalDate> fleetIndexedDays(String version, String sourceKey, LocalDate from, LocalDate toExclusive) {
+        Set<LocalDate> out = new TreeSet<>();
+        for (TemplateIndexState s : states.values()) {
+            if (s.catalogVersion().equals(version) && s.sourceKey().equals(sourceKey) && "INDEXED".equals(s.status())
+                    && !s.logDay().isBefore(from) && s.logDay().isBefore(toExclusive)) out.add(s.logDay());
+        }
+        return new ArrayList<>(out);
+    }
+
+    @Override
+    public Map<String, ProvisionalTemplate> provisionalTemplates(Collection<String> ids) {
+        Map<String, ProvisionalTemplate> out = new TreeMap<>();
+        for (String id : ids) if (provisional.containsKey(id)) out.put(id, provisional.get(id));
+        return out;
+    }
+
+    @Override
+    public Map<String, Double> templateMaxScores(Collection<String> ids, LocalDate from, LocalDate toExclusive) {
+        Map<String, Double> out = new TreeMap<>();
+        for (FindingRow f : p1.findings.values()) {
+            if (f.layerB() == null || !ids.contains(f.layerB().templateId()) || f.windowDay().isBefore(from)
+                    || !f.windowDay().isBefore(toExclusive)) continue;
+            out.merge(f.layerB().templateId(), f.layerB().score(), Math::max);
+        }
+        return out;
+    }
+
+    @Override
+    public List<TemplateFindingRow> templateFindings(String templateId, LocalDate from, LocalDate toExclusive, int limit) {
+        return p1.findings.values().stream()
+                .filter(f -> f.layerB() != null && f.layerB().templateId().equals(templateId) && !f.windowDay().isBefore(from)
+                        && f.windowDay().isBefore(toExclusive))
+                .sorted(Comparator.comparingDouble((FindingRow f) -> -f.layerB().score()).thenComparing(FindingRow::windowDay,
+                        Comparator.reverseOrder()).thenComparing(FindingRow::findingId))
+                .limit(Math.max(1, Math.min(limit, 500)))
+                .map(f -> new TemplateFindingRow(f.findingId(), f.deviceId(), f.severity(), f.layerB().score(), f.reviewState(),
+                        f.windowDay())).toList();
+    }
 }

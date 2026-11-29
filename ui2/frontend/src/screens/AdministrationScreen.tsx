@@ -30,6 +30,7 @@ import { SamlSettingsPanel } from "../components/settings/SamlSettingsPanel";
 import { NotificationSettingsPanel } from "../components/settings/NotificationSettingsPanel";
 import { SystemLogSettingsPanel } from "../components/settings/SystemLogSettingsPanel";
 import { LogDetectionCatalogPanel } from "../components/settings/LogDetectionCatalogPanel";
+import { LogRareEventsPanel } from "../components/settings/LogRareEventsPanel";
 import { SnmpPollingPanel } from "../components/settings/SnmpPollingPanel";
 
 interface AdminSectionDef {
@@ -118,6 +119,7 @@ const PAGES: readonly AdminPageDef[] = [
       { slug: "notifications", administratorOnly: true, label: "Notifications", panel: <NotificationSettingsPanel /> },
       { slug: "system-logs", administratorOnly: true, label: "Log collection", panel: <SystemLogSettingsPanel /> },
       { slug: "log-detection", administratorOnly: true, label: "Template catalog", panel: <LogDetectionCatalogPanel /> },
+      { slug: "log-rare-events", administratorOnly: true, label: "Rare log events", panel: <LogRareEventsPanel /> },
     ],
   },
   {

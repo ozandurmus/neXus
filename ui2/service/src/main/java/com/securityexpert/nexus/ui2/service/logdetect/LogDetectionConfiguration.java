@@ -2,6 +2,10 @@ package com.securityexpert.nexus.ui2.service.logdetect;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.Map;
+import java.util.Set;
 
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.context.annotation.Bean;
@@ -9,6 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import org.springframework.scheduling.annotation.Scheduled;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.device.DeviceReadRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
@@ -83,6 +88,20 @@ public class LogDetectionConfiguration {
     @Bean
     public LogFindingReadService logFindingReadService(LogDetectionRepository repository) {
         return new LogFindingReadService(repository, Clock.systemUTC());
+    }
+
+    /** The fleet rare-events read side (design section 9); device names come from the device read port. */
+    @Bean
+    public LogRareTemplateReadService logRareTemplateReadService(LogDetectionRepository detection, LogTemplateRepository templates,
+            DeviceReadRepository devices) {
+        return new LogRareTemplateReadService(detection, templates, ids -> {
+            Map<String, String> names = new HashMap<>();
+            Set<String> wanted = new HashSet<>(ids);
+            for (var identity : devices.listNameIdentities()) {
+                if (wanted.contains(identity.deviceId()) && identity.hostname().isPresent()) names.put(identity.deviceId(), identity.hostname().get());
+            }
+            return names;
+        }, Clock.systemUTC());
     }
 
     @Bean

@@ -69,7 +69,8 @@ class SystemLogReadSecurityRouteTest {
         assertNull(method.invoke(interceptor, "POST", BASE + "/dev-1/sources"));
         assertNull(method.invoke(interceptor, "DELETE", BASE + "/chunks/chunk-1/text"));
         var mapped = SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.entrySet().stream()
-                .filter(e -> ActionRegistry.SYSTEM_LOG_READ.equals(e.getValue())).map(Map.Entry::getKey).sorted().toList();
+                .filter(e -> ActionRegistry.SYSTEM_LOG_READ.equals(e.getValue()) && !e.getKey().contains("/api/v2/log-templates")) // counted in LogTemplateSecurityRouteTest
+                .map(Map.Entry::getKey).sorted().toList();
         // Eight system-log read routes plus the five log detection engine reads (findings, chips, coverage, budget, one
         // finding), which share the action so the aiview action set stays what the PO decided.
         assertEquals(8 + 5, mapped.size(), mapped.toString());

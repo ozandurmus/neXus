@@ -191,6 +191,7 @@ final class NexusSessionCli {
         SupportBundleCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
+        LogTemplateCli.printUsage();
         ZonesMatrixCli.printUsage();
         ReportsCli.printUsage();
         PathTopologyCli.printUsage();
@@ -370,6 +371,7 @@ final class NexusSessionCli {
                 }
                 case "log-chips" -> print(call("GET", LOG_FINDINGS + "/chips", null));
                 case "log-budget" -> print(call("GET", LOG_FINDINGS + "/budget", null));
+                case "log-templates", "log-template" -> new LogTemplateCli(this).run(args);
                 case "log-detection" -> print(call("GET", LOG_DETECTION_SETTINGS, null));
                 case "log-detection-set" -> {
                     require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]");
