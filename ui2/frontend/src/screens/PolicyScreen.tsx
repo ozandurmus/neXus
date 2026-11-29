@@ -42,6 +42,7 @@ import { useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { statusWord } from "../shell/presenters";
 import { csvCell } from "./offlineCsv";
 import { plural } from "../shell/plural";
+import { NOT_ITEMISED, failureLines, failureProblem } from "./policyCollectionFailureWords";
 
 // The policy page API returns a fixed 200 rules per page (PolicyQueryService.page); the client does not choose it.
 const RULE_PAGE_SIZE = 200;
@@ -93,9 +94,7 @@ export function runningLabel(job: PolicyCollectionStatus, now: Date) {
 export { csvCell };
 function failureSentence(reason: string, step?: number, total?: number) {
   const scope = step === undefined ? "" : ` at collection ${progress(step, total ?? 0)}`;
-  const problem = /TIMEOUT|TimedOut|JOB_DEADLINE/.test(reason) ? "the time limit was reached"
-    : /HTTP_403|AuthenticationFailed|HostKeyRejected/.test(reason) ? "access was refused"
-    : /PARSE|INVALID|RESPONSE|XML/.test(reason) ? "the reply was incomplete" : "the source did not answer";
+  const problem = failureProblem(reason);
   return `Last collection ${reason.startsWith("PARTIAL_SNAPSHOT") ? "was incomplete" : "failed"}${scope} — ${problem}`;
 }
 /** Fixed-list UNKNOWN parts: readable evidence is complete; this part is explicitly unknown, never silently missing. */
@@ -139,8 +138,9 @@ export function collectionSummaryLine(job: PolicyCollectionStatus, partial: bool
  * Everything the card used to print inline -- domain list, rule counts, unit failure codes -- behind one disclosure.
  * Failure codes are safe enums and stay visible to every reader; progress and the transcript keep their admin gate.
  */
-function CollectionDetails({ job, partial, allowed, domainName }: { job: PolicyCollectionStatus; partial: boolean; allowed: boolean; domainName: (containerId: string) => string }) {
-  const codes = job.unitFailureCodes?.length ? job.unitFailureCodes : ["COLLECTION_FAILED"];
+export function CollectionDetails({ job, partial, allowed, domainName }: { job: PolicyCollectionStatus; partial: boolean; allowed: boolean; domainName: (containerId: string) => string }) {
+  const itemised = (job.unitFailureCodes ?? []).filter(code => code !== "VENDOR_NAME_NOT_UNIQUE");
+  const failures = failureLines(itemised);
   return <Box sx={{ mt: 0.25 }}>
     <Typography variant="caption" display="block">{collectionSummaryLine(job, partial)}</Typography>
     <Box component="details" sx={{ overflowWrap: "anywhere" }}>
@@ -155,7 +155,14 @@ function CollectionDetails({ job, partial, allowed, domainName }: { job: PolicyC
           </Typography>)}
         </Box>
       </>}
-      {partial && <Typography variant="caption" display="block">Unit failure codes: {codes.join(", ")}</Typography>}
+      {partial && (itemised.length === 0
+        ? !(job.unitFailureCodes ?? []).length && <Typography variant="caption" display="block">{NOT_ITEMISED}</Typography>
+        : <Box component="ul" aria-label="Unit failures" sx={{ m: 0, pl: 2 }}>
+          {failures.lines.map(line => <Typography component="li" key={line.code} variant="caption" display="list-item">
+            {plural(line.count, "unit")}: {line.text} ({line.code})
+          </Typography>)}
+          {failures.more > 0 && <Typography component="li" variant="caption" display="list-item">+{failures.more} more codes</Typography>}
+        </Box>)}
       {partial && allowed && <><CollectionProgress job={job} />
         <JobTranscriptDrawer jobId={job.jobId} jobType="policy-collection" submittedAt={job.startedAt ?? job.collectedAt} hasTranscript={job.hasTranscript === true} title="Policy collection transcript" /></>}
     </Box>

@@ -854,7 +854,8 @@ it.each(["running", "stalled", "completed", "gaps", "failed"])("renders the %s c
     const disclosure = screen.getByText("Details").closest("details")!;
     expect(disclosure.open).toBe(false);
     fireEvent.click(screen.getByText("Details"));
-    expect(within(disclosure).getByText("Unit failure codes: TIMEOUT, HTTP_403")).toBeInTheDocument();
+    expect(within(disclosure).getByText("1 unit: A read reached its time limit. A later collection may succeed. (TIMEOUT)")).toBeInTheDocument();
+    expect(within(disclosure).getByText("1 unit: The management API answered HTTP 403. (HTTP_403)")).toBeInTheDocument();
     expect(screen.queryByText(/COLLECTION_FAILED/)).toBeNull();
     expect(within(disclosure).queryByRole("button", { name: "Transcript" })).toBeNull();
   } else if (state === "completed") expect(screen.getByText("Collected · UNKNOWN")).toBeInTheDocument();
@@ -884,8 +885,9 @@ it("folds an MDS card's domains and failure codes into one status line plus Deta
   fireEvent.click(within(card).getByText("Details"));
   // Nothing dropped: rule counts, every domain, every code, progress and the transcript are one click away.
   expect(within(disclosure).getByText(/Rules: 10 reused · 20 fetched/)).toBeInTheDocument();
-  expect(within(disclosure).getAllByRole("listitem")).toHaveLength(3);
-  expect(within(disclosure).getByText("Unit failure codes: INVALID_OR_INCOMPLETE_RESPONSE, TIMEOUT")).toBeInTheDocument();
+  expect(within(within(disclosure).getByRole("list", { name: "Collection domains" })).getAllByRole("listitem")).toHaveLength(3);
+  expect(within(within(disclosure).getByRole("list", { name: "Unit failures" })).getAllByRole("listitem")).toHaveLength(2);
+  expect(within(disclosure).getByText("1 unit: The reply was invalid or incomplete. (INVALID_OR_INCOMPLETE_RESPONSE)")).toBeInTheDocument();
   expect(within(disclosure).getByText(/^Collection progress:/)).toBeInTheDocument();
   expect(within(disclosure).getByRole("button", { name: "Transcript" })).toBeInTheDocument();
   expect(within(disclosure).getByRole("button", { name: "Download" })).toBeInTheDocument();
