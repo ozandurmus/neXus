@@ -2743,6 +2743,8 @@ export type RuleObjectState = "USED" | "NOT_SEEN" | "NOT_AUDITABLE" | "UNKNOWN";
 export interface RuleObjectUsage {
   dimension: RuleObjectDimension; objectId: string; name: string; parentId: string | null; depth: number;
   state: RuleObjectState; flowCount: number; reason?: string | null;
+  /** First and last time the object was seen in the file (ISO-8601 UTC text). Absent from an analysis stored before the field existed and for every state but USED; both or none. */
+  firstSeen?: string | null; lastSeen?: string | null;
 }
 export interface OfflineRule {
   ruleId: string; name: string; number: number; action: string; sectionName: string; flowCount: number;

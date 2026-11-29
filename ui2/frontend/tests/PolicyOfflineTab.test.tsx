@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.mocked(getOfflineAnalysis).mockResolvedValue(result); vi.mocked(uploadOfflineAnalysis).mockResolvedValue({ id: "a1" });
   vi.mocked(deleteOfflineAnalysis).mockResolvedValue({ deleted: true });
 });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 async function chooseAnalysis() {
   const select = await screen.findByLabelText("Stored analysis"); fireEvent.mouseDown(select); fireEvent.click(await screen.findByRole("option", { name: /FILE-ALPHA/ }));
   await screen.findByText("Sample summary");
@@ -29,6 +29,18 @@ async function chooseAnalysis() {
 function file(text: string) {
   const f = new File([text], "synthetic.csv", { type: "text/csv" });
   vi.spyOn(f, "slice").mockReturnValue({ size: f.size, text: async () => text } as Blob); return f;
+}
+/** A .csv.gz pick: the picker hands over a File; the preview reads its first compressed bytes and a stubbed DecompressionStream inflates them. */
+function gzFile(name = "log.csv.gz") {
+  const f = new File([new Uint8Array([0x1f, 0x8b, 8, 0])], name, { type: "application/gzip" });
+  vi.spyOn(f, "slice").mockReturnValue({ size: f.size, arrayBuffer: async () => new Uint8Array([0x1f, 0x8b, 8, 0]).buffer } as unknown as Blob); return f;
+}
+function stubDecompression(text: string | Error) {
+  class FakeDecompression {
+    readable = new ReadableStream<Uint8Array>({ start(controller) { if (text instanceof Error) controller.error(text); else { controller.enqueue(new TextEncoder().encode(text)); controller.close(); } } });
+    writable = new WritableStream<Uint8Array>();
+  }
+  vi.stubGlobal("DecompressionStream", FakeDecompression);
 }
 it("detects common vendor headers without guessing ambiguous columns", () => {
   for (const headers of [["Source IP", "Destination IP", "Destination Port", "Protocol", "Event Count"],
@@ -43,6 +55,45 @@ it("previews at most 20 rows, handles quoting/BOM, and rejects mapping-unsafe he
   expect(parsePreview("a,b\n" + "x,y\n".repeat(30), true).rows).toHaveLength(20);
   expect(() => parsePreview("src,src\nx,y", true)).toThrow(); expect(() => parsePreview('a,b\n"bad', true)).toThrow();
   expect(parsePreview('a,b\nx,y\n"partial', false).rows).toEqual([["x", "y"]]);
+});
+it("accepts a .csv.gz file, previews its decompressed head and still refuses other names", async () => {
+  vi.mocked(listOfflineAnalyses).mockResolvedValue({ analyses: [], canManage: true });
+  stubDecompression("src,dst,dstport,proto\n192.0.2.8,198.51.100.8,443,tcp\n");
+  render(<PolicyOfflineTab policy="p1" openRule={vi.fn()} />);
+  const input = await screen.findByLabelText("SIEM CSV file");
+  expect(input).toHaveAttribute("accept", expect.stringContaining(".csv.gz"));
+  expect(document.body).toHaveTextContent("the limit of 100 MB is counted after decompression");
+  fireEvent.change(input, { target: { files: [gzFile()] } });
+  await screen.findByRole("table", { name: "CSV preview, first 20 rows" });
+  expect(screen.getByText("192.0.2.8")).toBeInTheDocument(); expect(document.querySelector("[data-preview-note]")).toBeNull();
+  fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+  await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenCalledWith("p1", expect.objectContaining({ name: "log.csv.gz" }), { source: "src", destination: "dst", port: "dstport", protocol: "proto" }));
+  for (const name of ["log.txt", "log.csv.gz.exe", "log.gz"]) {
+    fireEvent.change(input, { target: { files: [new File(["x"], name)] } });
+    // the standing hint and the refusal carry the same sentence
+    await waitFor(() => expect(screen.getAllByText(/Select a nonempty \.csv or \.csv\.gz file, maximum 100 MB/)).toHaveLength(2));
+    expect(screen.queryByRole("table", { name: "CSV preview, first 20 rows" })).not.toBeInTheDocument();
+    fireEvent.change(input, { target: { files: [] } }); await waitFor(() => expect(screen.getAllByText(/Select a nonempty/)).toHaveLength(1));
+  }
+});
+it("falls back to typing the column names when the browser cannot preview a compressed file, or the stream is damaged", async () => {
+  vi.mocked(listOfflineAnalyses).mockResolvedValue({ analyses: [], canManage: true });
+  vi.stubGlobal("DecompressionStream", undefined);
+  const view = render(<PolicyOfflineTab policy="p1" openRule={vi.fn()} />);
+  let input = await screen.findByLabelText("SIEM CSV file");
+  for (const damaged of [false, true]) {
+    if (damaged) { view.unmount(); stubDecompression(new Error("synthetic damaged stream")); render(<PolicyOfflineTab policy="p1" openRule={vi.fn()} />); input = await screen.findByLabelText("SIEM CSV file"); }
+    fireEvent.change(input, { target: { files: [gzFile("LOG.CSV.GZ")] } });
+    await waitFor(() => expect(document.querySelector("[data-preview-note]")).toHaveTextContent("This browser cannot preview a compressed file; map the columns by name"));
+    expect(screen.queryByRole("table", { name: "CSV preview, first 20 rows" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeDisabled();
+    for (const [label, value] of [["Source IP", "src"], ["Destination IP", "dst"], ["Destination port", "dstport"], ["Protocol", "proto"]])
+      fireEvent.change(screen.getByRole("textbox", { name: new RegExp(`^${label}`) }), { target: { value } });
+    await waitFor(() => expect(screen.getByLabelText(/I confirm the mapping/)).toBeEnabled());
+    fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+    await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenLastCalledWith("p1", expect.objectContaining({ name: "LOG.CSV.GZ" }), { source: "src", destination: "dst", port: "dstport", protocol: "proto" }));
+  }
 });
 it("says which snapshot the sample was evaluated against, with its freshness, and UNKNOWN when it was not recorded", async () => {
   vi.mocked(getOfflineAnalysis).mockResolvedValue({ ...result, collectedAt: "2026-10-08T12:00:00Z" });

@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App, screenFromSearch } from "../src/App";
 import { PolicyOfflineTab, ruleRefusalText } from "../src/screens/PolicyOfflineTab";
+import { formatStamp } from "../src/shell/time";
 import { NOT_SEEN_WORDING, RuleUsageResult, ruleUsageCsv } from "../src/screens/RuleUsageResult";
 import { RuleUsageScreen, ruleUsageModeFromUrl } from "../src/screens/RuleUsageScreen";
 import { activeLeafId, groupOfLeaf } from "../src/shell/navModel";
@@ -188,7 +189,7 @@ describe("Rule object usage: the one-rule result", () => {
     expect(rowOf("HOST-BRAVO")).toHaveAttribute("data-state", "NOT_SEEN"); expect(rowOf("HOST-BRAVO")).toHaveTextContent("Not seen");
     expect(rowOf("GROUP-BRAVO")).toHaveTextContent("UNKNOWN"); expect(rowOf("GROUP-BRAVO")).toHaveTextContent("unresolved object"); expect(rowOf("GROUP-BRAVO")).not.toHaveTextContent("Not seen");
     const anyRow = document.querySelector<HTMLElement>('tr[data-object="s1"]')!;
-    expect(anyRow).toHaveTextContent("Not auditable"); expect(within(anyRow).getAllByRole("cell")[3]).toHaveTextContent("any");
+    expect(anyRow).toHaveTextContent("Not auditable"); expect(within(anyRow).getAllByRole("cell")[4]).toHaveTextContent("any");
     // a reason the server left out is said, never left blank
     const { unmount } = show({ ...oneRule, rules: [{ ...oneRule.rules[0], objectUsage: [{ ...usage[3], name: "GROUP-ECHO", reason: null }] }] });
     expect(rowOf("GROUP-ECHO")).toHaveTextContent("No reason was given by the server.");
@@ -245,13 +246,73 @@ describe("Rule object usage: the one-rule result", () => {
   it("exports the object list from the aggregates alone, formula-safe, the wording on each not seen row", () => {
     const csv = ruleUsageCsv({ ...oneRule, rules: [{ ...oneRule.rules[0], objectUsage: [...usage, { ...usage[1], name: "=synthetic-formula" }] }] });
     const lines = csv.split("\r\n");
-    expect(lines[0]).toBe('"Rule number","Rule name","Period start","Period end","Dimension","Object","Object id","Parent id","Depth","State","Flows","Reason","Note"');
+    expect(lines[0]).toBe('"Rule number","Rule name","Period start","Period end","Dimension","Object","Object id","Parent id","Depth","State","Flows","First seen","Last seen","Reason","Note"');
     expect(lines).toHaveLength(9);
-    expect(lines[3]).toBe(`"12","RULE-ALPHA","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z","source","HOST-BRAVO","o2","g1","1","NOT_SEEN","0","","${NOT_SEEN_WORDING}"`);
-    expect(lines[4]).toContain('"UNKNOWN","","unresolved object",""');
+    expect(lines[3]).toBe(`"12","RULE-ALPHA","2026-11-01T00:00:00Z","2026-11-08T00:00:00Z","source","HOST-BRAVO","o2","g1","1","NOT_SEEN","0","","","","${NOT_SEEN_WORDING}"`);
+    expect(lines[4]).toContain('"UNKNOWN","","","","unresolved object",""');
     expect(csv).toContain("'=synthetic-formula");
     // nothing but the object list: no observed value of the sample leaves in this file
     expect(csv).not.toContain("192.0.2.8");
+  });
+});
+
+describe("Rule object usage: first and last seen, and the log coverage", () => {
+  const T1 = "2026-11-02T08:15:00Z", T2 = "2026-11-05T17:40:00Z";
+  const withUsage = (objectUsage: RuleObjectUsage[]): OfflineAnalysisResult => ({ ...oneRule, rules: [{ ...oneRule.rules[0], objectUsage }] });
+  const timed: RuleObjectUsage[] = usage.map((u) => u.state === "USED" ? { ...u, firstSeen: T1, lastSeen: T2 } : u);
+  const seen = (row: Element) => row.querySelector('[data-cell="seen"]')!.textContent;
+  const show = (result: OfflineAnalysisResult) => render(<RuleUsageResult result={result} openRule={vi.fn()} onExport={vi.fn()} />);
+
+  it("shows first -> last, in the screen's time format, for a USED object, a group and its members each their own", () => {
+    show(withUsage([{ ...usage[0], firstSeen: T1, lastSeen: T2 }, { ...usage[1], firstSeen: "2026-11-03T01:00:00Z", lastSeen: "2026-11-04T02:00:00Z" }, usage[2]]));
+    expect(seen(rowOf("GROUP-ALPHA"))).toBe(`${formatStamp(T1)} -> ${formatStamp(T2)}`);
+    expect(seen(rowOf("HOST-ALPHA"))).toBe(`${formatStamp("2026-11-03T01:00:00Z")} -> ${formatStamp("2026-11-04T02:00:00Z")}`);
+    expect(seen(rowOf("GROUP-ALPHA"))).not.toBe(seen(rowOf("HOST-ALPHA")));
+  });
+
+  it("says no time in the file for a USED object without the keys, and a dash for the other states", () => {
+    show(withUsage(usage));
+    expect(seen(rowOf("HOST-ALPHA"))).toBe("no time in the file");
+    expect(seen(rowOf("HOST-BRAVO"))).toBe("-");
+    expect(seen(rowOf("GROUP-BRAVO"))).toBe("-");
+    expect(seen(document.querySelector('tr[data-object="s1"]')!)).toBe("-");
+  });
+
+  it("shows an unparsable value as received with UNKNOWN, and treats one key alone as absent", () => {
+    show(withUsage([{ ...usage[0], firstSeen: "not-a-time", lastSeen: T2 }, { ...usage[1], firstSeen: T1 }, { ...usage[2], state: "USED", firstSeen: null, lastSeen: T2 }]));
+    expect(seen(rowOf("GROUP-ALPHA"))).toBe(`not-a-time UNKNOWN -> ${formatStamp(T2)}`);
+    expect(seen(rowOf("HOST-ALPHA"))).toBe("no time in the file");
+    expect(seen(rowOf("HOST-BRAVO"))).toBe("no time in the file");
+  });
+
+  it("never shows a time on a state that is not USED, even if the server sent one", () => {
+    show(withUsage([{ ...usage[2], firstSeen: T1, lastSeen: T2 }]));
+    expect(seen(rowOf("HOST-BRAVO"))).toBe("-");
+  });
+
+  it("states that log coverage is UNKNOWN on every result, with times or without", () => {
+    for (const variant of [withUsage(timed), withUsage(usage), withUsage([]), { ...oneRule, periodStart: "", periodEnd: "" }]) {
+      const { unmount } = show(variant);
+      expect(document.querySelector('[data-fact="log-coverage"]')).toHaveTextContent("Whether logging covered the whole period is UNKNOWN: the export does not say.");
+      unmount();
+    }
+  });
+
+  it("exports First seen and Last seen after Flows, values only for entries that carry them, and guards a formula", () => {
+    const csv = ruleUsageCsv(withUsage([{ ...usage[0], firstSeen: T1, lastSeen: T2 }, usage[1], usage[2], { ...usage[4], firstSeen: "=synthetic-formula", lastSeen: T2 }, { ...usage[3], firstSeen: T1 }]));
+    const lines = csv.split("\r\n");
+    expect(lines[0]).toContain('"State","Flows","First seen","Last seen","Reason","Note"');
+    expect(lines[1]).toContain(`"USED","40","${T1}","${T2}","",""`);
+    expect(lines[2]).toContain('"USED","40","","","",""');
+    expect(lines[3]).toContain('"NOT_SEEN","0","","","",');
+    expect(lines[4]).toContain(`"USED","40","'=synthetic-formula","${T2}"`);
+    expect(lines[5]).toContain('"UNKNOWN","","","","unresolved object"');
+  });
+
+  it("renders an older stored analysis without any of the keys, and the export of it", () => {
+    show(withUsage(usage));
+    expect(screen.getByRole("region", { name: "Rule object usage result" })).toBeInTheDocument();
+    expect(ruleUsageCsv(withUsage(usage)).split("\r\n")).toHaveLength(8);
   });
 });
 

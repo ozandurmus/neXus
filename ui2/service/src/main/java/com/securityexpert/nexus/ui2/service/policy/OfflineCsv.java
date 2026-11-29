@@ -3,6 +3,9 @@ package com.securityexpert.nexus.ui2.service.policy;
 import java.io.*;
 import java.nio.charset.*;
 import java.util.*;
+import java.util.zip.CRC32;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 
 /** UTF-8 comma-separated records, including escaped quotes and embedded newlines; never spools to disk. */
 public final class OfflineCsv {
@@ -13,6 +16,63 @@ public final class OfflineCsv {
     public static final Set<String> REQUIRED = Set.of("source", "destination", "port", "protocol");
     public static final Set<String> FIELDS = Set.of("source", "destination", "port", "protocol", "time", "action",
         "sourceZone", "destinationZone", "rule", "count");
+    public static final String GZIP_INVALID = "CSV_GZIP_INVALID: the file is not a valid gzip stream";
+    /**
+     * Streaming gzip reader for a ".csv.gz" upload. Hand its result to the constructor so the limit counts DECOMPRESSED bytes.
+     * Members are read back to back as one stream; a bad header, a corrupt or cut member, a checksum or length mismatch and
+     * any byte after the last member are refused with the fixed {@link #GZIP_INVALID} text (never a JDK message). Failures of
+     * the underlying stream stay IOExceptions. Nothing is buffered beyond one 8 KB block.
+     */
+    public static InputStream gzip(InputStream raw) { return new StrictGzip(raw); }
+    private static final class StrictGzip extends InputStream {
+        private final InputStream raw; private final Inflater inflater = new Inflater(true); private final CRC32 crc = new CRC32();
+        private final byte[] buffer = new byte[8192]; private int pos, lim; private boolean first = true, inMember, done; private long size;
+        StrictGzip(InputStream raw) { this.raw = raw; }
+        private static IllegalArgumentException invalid() { return new IllegalArgumentException(GZIP_INVALID); }
+        private int next() throws IOException {
+            if (pos >= lim) { int n = raw.read(buffer, 0, buffer.length); if (n <= 0) { if (n == 0) throw invalid(); return -1; } pos = 0; lim = n; }
+            return buffer[pos++] & 0xff;
+        }
+        private int need() throws IOException { int b = next(); if (b < 0) throw invalid(); return b; }
+        private long le(int bytes) throws IOException { long v = 0; for (int i = 0; i < bytes; i++) v |= (long) need() << (8 * i); return v; }
+        /** @return false at a clean end of the stream (after at least one member) */
+        private boolean header() throws IOException {
+            int b = next();
+            if (b < 0) { if (first) throw invalid(); return false; }
+            if (b != 0x1f || need() != 0x8b || need() != 8) throw invalid();
+            int flags = need(); if ((flags & 0xe0) != 0) throw invalid();
+            le(6);
+            if ((flags & 4) != 0) for (long n = le(2); n > 0; n--) need();
+            if ((flags & 8) != 0) while (need() != 0) { }
+            if ((flags & 16) != 0) while (need() != 0) { }
+            if ((flags & 2) != 0) le(2);
+            first = false; inMember = true; crc.reset(); size = 0; inflater.reset(); return true;
+        }
+        @Override public int read() throws IOException { byte[] one = new byte[1]; int n = read(one, 0, 1); return n < 0 ? -1 : one[0] & 0xff; }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            Objects.checkFromIndexSize(off, len, b.length); if (len == 0) return 0;
+            while (!done) {
+                if (!inMember && !header()) { done = true; break; }
+                if (inflater.needsInput()) {
+                    if (pos >= lim && next() >= 0) pos--;
+                    if (pos >= lim) throw invalid();
+                    inflater.setInput(buffer, pos, lim - pos); pos = lim;
+                }
+                int n;
+                try { n = inflater.inflate(b, off, len); } catch (DataFormatException corrupt) { throw invalid(); }
+                if (inflater.needsDictionary()) throw invalid();
+                if (n > 0) { crc.update(b, off, n); size += n; }
+                if (inflater.finished()) {
+                    pos = lim - inflater.getRemaining();
+                    if (le(4) != crc.getValue() || le(4) != (size & 0xffffffffL)) throw invalid();
+                    inMember = false;
+                }
+                if (n > 0) return n;
+            }
+            return -1;
+        }
+        @Override public void close() throws IOException { inflater.end(); raw.close(); }
+    }
     private final PushbackReader reader;
     public OfflineCsv(InputStream input, long limit) {
         reader = new PushbackReader(new BufferedReader(new InputStreamReader(limited(input, limit),
