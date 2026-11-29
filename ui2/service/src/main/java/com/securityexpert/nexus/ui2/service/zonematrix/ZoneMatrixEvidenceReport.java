@@ -245,6 +245,10 @@ public final class ZoneMatrixEvidenceReport {
         if (resolved && resolvedAt != null && first != null && resolvedAt.isBefore(first)) {
             return Inclusion.UNDECIDABLE;
         }
+        if (resolved && resolvedAt == null) {
+            // the open interval has no known end and the resolution may have been inside the period: never dropped
+            return Inclusion.UNDECIDABLE;
+        }
         if (resolvedAt != null && inRange(resolvedAt, from, to)) {
             return Inclusion.IN_PERIOD;
         }
@@ -256,9 +260,6 @@ public final class ZoneMatrixEvidenceReport {
         }
         if (to != null && !first.isBefore(to)) {
             return Inclusion.OUTSIDE_PERIOD;
-        }
-        if (resolved && resolvedAt == null) {
-            return Inclusion.UNDECIDABLE;
         }
         return Inclusion.IN_PERIOD;
     }
@@ -412,7 +413,7 @@ public final class ZoneMatrixEvidenceReport {
         meta.add(kv("Published at (UTC)", Cell.time(v == null ? null : v.publishedAt())));
         meta.add(kv("Editors", Cell.text(v == null || v.editors().isEmpty() ? UNKNOWN : String.join(", ", v.editors()))));
         meta.add(kv("Published by", Cell.text(v == null ? UNKNOWN : orUnknown(v.publisher()))));
-        meta.add(kv("Template origin", Cell.text(v == null || v.templateOrigin() == null || v.templateOrigin().isBlank()
+        meta.add(kv("Template origin", Cell.text(v == null ? UNKNOWN : v.templateOrigin() == null || v.templateOrigin().isBlank()
                 ? "none (the matrix was not seeded from a template)" : v.templateOrigin())));
         Table metaTable = new Table("matrix-version", "Matrix version",
                 List.of(new Column("field", "Field"), new Column("value", "Value")), meta, "");
