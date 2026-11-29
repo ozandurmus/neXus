@@ -374,6 +374,11 @@ public final class AuditPresentationAllowlist {
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",
                     "previous_version", "state", "template_count")),
             Map.entry("log_finding_action", Set.of("action", "action_id", "created_at", "finding_id")),
+            // V281: a decision on a proposed Check Point fix rule: the identifying values of the proposal (opaque advisory id,
+            // closed product key, train, take, SHA-256 of a public vendor line), the closed decision word and the timestamp;
+            // note and actor are tier-2 redacted.
+            Map.entry("advisory_fix_rule_decision", Set.of("advisory_id", "decided_at", "decision", "decision_id", "decision_seq",
+                    "line_sha256", "product_key", "take", "train")),
             // V151: summaries are counts, field names, formats and enum-like values only -- nothing to redact.
             Map.entry("system_log_measurement", Set.of(
                     "device_id", "job_id", "measured_at", "measurement_id", "source", "summary",

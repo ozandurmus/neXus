@@ -43,7 +43,7 @@ class AdvisoryControllerTest {
         byte[] key = String.join("-", "synthetic", "advisory", "mask", "key").getBytes(StandardCharsets.UTF_8);
         var names = new TopologyNamePseudonymizer(key);
         var advice = new PrivacyMaskingResponseBodyAdvice(new SubnetPreservingIpMasker(key), names);
-        var controller = new AdvisoryController(new AdvisoryReadService(repo, devices, () -> Optional.of(core)));
+        var controller = new AdvisoryController(new AdvisoryReadService(repo, devices, () -> Optional.of(core)), new AdvisoryFixRuleService(repo, () -> Optional.of(core)));
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(advice).build();
 
         String masked = mvc.perform(get("/api/v2/lifecycle/advisories/cisco:cisco-sa-example").requestAttr(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true))
@@ -95,7 +95,7 @@ class AdvisoryControllerTest {
 
     @Test void anUnknownAdvisoryIsA404CodeWordAndTheSourcesRouteAnswers() throws Exception {
         when(devices.listAll()).thenReturn(List.of());
-        var controller = new AdvisoryController(new AdvisoryReadService(repo, devices, () -> Optional.of(core)));
+        var controller = new AdvisoryController(new AdvisoryReadService(repo, devices, () -> Optional.of(core)), new AdvisoryFixRuleService(repo, () -> Optional.of(core)));
         var mvc = MockMvcBuilders.standaloneSetup(controller).build();
         mvc.perform(get("/api/v2/lifecycle/advisories/paloalto:CVE-0000-0000")).andExpect(status().isNotFound());
         String body = mvc.perform(get("/api/v2/lifecycle/advisories/paloalto:CVE-0000-0000")).andReturn().getResponse().getContentAsString();

@@ -141,6 +141,12 @@ public final class DefaultAdvisoryEvaluator implements AdvisoryEvaluator {
      * the last take the vendor names affected), the version is FIXED; otherwise it is NOT_EVALUABLE with the rule's basis.
      */
     private static Hit jumbo(AdvisoryModel.JumboFix j, String version, ProductComparator cmp) {
+        if (AdvisoryModel.BASIS_CONFIRMED_FIX_RULE.equals(j.pendingBasis()) && j.clearFrom() != null) {
+            // A proposal a security_admin confirmed (contract A.9): the take is now a statement of fact, both ways.
+            return cmp.compare(version, j.clearFrom()) >= 0
+                    ? new Hit(RANK_FIXED, AdvisoryModel.VerdictKind.FIXED, AdvisoryModel.BASIS_CONFIRMED_FIX_RULE)
+                    : new Hit(RANK_AFFECTED, AdvisoryModel.VerdictKind.AFFECTED, AdvisoryModel.BASIS_CONFIRMED_FIX_RULE);
+        }
         if (j.clearFrom() != null) {
             int c = cmp.compare(version, j.clearFrom());
             if (j.clearExclusive() ? c > 0 : c >= 0) {

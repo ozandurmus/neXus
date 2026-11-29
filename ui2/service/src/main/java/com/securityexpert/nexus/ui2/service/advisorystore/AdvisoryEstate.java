@@ -86,7 +86,11 @@ public final class AdvisoryEstate {
 
     /** One advisory with its exploited flag and the verdicts of the estate's devices. */
     public record AdvisoryRow(StoredAdvisory advisory, boolean exploited, LocalDate exploitedSince, Counts counts,
-            List<DeviceVerdict> verdicts, boolean listed) { }
+            List<DeviceVerdict> verdicts, boolean listed, List<FixRuleProposals.Proposal> fixRules) {
+        public AdvisoryRow {
+            fixRules = fixRules == null ? List.of() : List.copyOf(fixRules);
+        }
+    }
 
     private final Map<String, DeviceAssessment> devices;
     private final List<AdvisoryRow> advisories;
@@ -117,7 +121,7 @@ public final class AdvisoryEstate {
     }
 
     private record Prepared(StoredAdvisory advisory, AdvisoryModel.ParseState state, Severity severity, boolean exploited,
-            LocalDate exploitedSince, Map<String, List<ProductRule>> rulesByProduct) { }
+            LocalDate exploitedSince, Map<String, List<ProductRule>> rulesByProduct, List<FixRuleProposals.Proposal> fixRules) { }
 
     public static AdvisoryEstate evaluate(AdvisoryCore core, List<StoredAdvisory> stored, List<StoredKnownExploited> exploited,
             Map<String, SourceState> sources, List<DeviceFacts> deviceFacts) {
@@ -127,6 +131,17 @@ public final class AdvisoryEstate {
     /** As above; {@code checkpointTrains}: the state of each Check Point train (a train without an entry is never loaded). */
     public static AdvisoryEstate evaluate(AdvisoryCore core, List<StoredAdvisory> stored, List<StoredKnownExploited> exploited,
             Map<String, SourceState> sources, Map<String, TrainState> checkpointTrains, List<DeviceFacts> deviceFacts) {
+        return evaluate(core, stored, exploited, sources, checkpointTrains, deviceFacts, FixRuleProposals.Context.EMPTY);
+    }
+
+    /**
+     * As above; {@code fixRules}: the stored vendor lines and the decisions on proposed Check Point fix rules (contract A.9).
+     * A confirmed proposal makes its rule a confirmed rule (below the take AFFECTED), a rejected one a rule no take clears
+     * (NOT_EVALUABLE, not pending); a pending one stays pending.
+     */
+    public static AdvisoryEstate evaluate(AdvisoryCore core, List<StoredAdvisory> stored, List<StoredKnownExploited> exploited,
+            Map<String, SourceState> sources, Map<String, TrainState> checkpointTrains, List<DeviceFacts> deviceFacts,
+            FixRuleProposals.Context fixRules) {
         Map<String, LocalDate> kev = new HashMap<>();
         for (StoredKnownExploited k : exploited) kev.merge(k.cveId(), k.dateAdded(), (a, b) -> a.isBefore(b) ? a : b);
 
@@ -151,7 +166,11 @@ public final class AdvisoryEstate {
                 LocalDate added = kev.get(cve);
                 if (added != null && (since == null || added.isBefore(since))) since = added;
             }
-            Prepared p = new Prepared(a, unreadable ? AdvisoryModel.ParseState.NEEDS_REVIEW : parseState(a.parseState()), severity(a.severity()), since != null, since, rulesByProduct);
+            List<FixRuleProposals.Proposal> proposals = unreadable || !"PARSED".equals(a.parseState())
+                    || !AdvisoryModel.SOURCE_CHECKPOINT.equals(a.source()) ? List.of()
+                    : FixRuleProposals.of(a.advisoryId(), a.cveIds(), rulesByProduct, fixRules);
+            Prepared p = new Prepared(a, unreadable ? AdvisoryModel.ParseState.NEEDS_REVIEW : parseState(a.parseState()), severity(a.severity()), since != null, since,
+                    FixRuleProposals.applied(rulesByProduct, proposals), proposals);
             prepared.add(p);
             for (String product : rulesByProduct.keySet()) {
                 if (sourceOf(product).equals(a.source())) byProduct.computeIfAbsent(product, k -> new ArrayList<>()).add(p);
@@ -260,7 +279,7 @@ public final class AdvisoryEstate {
             boolean namesEstateProduct = p.rulesByProduct().keySet().stream().anyMatch(estateProducts::contains);
             boolean listed = !verdicts.isEmpty() || (p.state() == AdvisoryModel.ParseState.NEEDS_REVIEW && namesEstateProduct);
             rows.add(new AdvisoryRow(p.advisory(), p.exploited(), p.exploitedSince(),
-                    new Counts(affected, fixed, notAffected, notEvaluable, pending), verdicts, listed));
+                    new Counts(affected, fixed, notAffected, notEvaluable, pending), verdicts, listed, p.fixRules()));
         }
         return new AdvisoryEstate(assessments, rows);
     }
