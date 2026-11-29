@@ -26,6 +26,7 @@ import { Timestamp } from "../shell/Timestamp";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
+import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
 
 function formatDurationMs(durationMs: number | null | undefined): string {
   if (durationMs === null || durationMs === undefined) return "—";
@@ -421,7 +422,17 @@ export function ScriptRunsSection({
 
                 {selectedRunDetail.failure_reason ? (
                   <Alert severity="warning" data-testid="script-run-failure-reason">
-                    Failure reason: {selectedRunDetail.failure_reason}
+                    <Box>Failure reason:</Box>
+                    {startAttemptRefused(selectedRunDetail.failure_reason) !== null ? (
+                      <Box data-testid="script-run-failure-attempt-refused">
+                        {startAttemptRefused(selectedRunDetail.failure_reason)}
+                      </Box>
+                    ) : null}
+                    {scriptRunFailureParts(selectedRunDetail.failure_reason).map((part, index) => (
+                      <Box key={`${index}:${part.token}`} data-testid="script-run-failure-part">
+                        {scriptRunFailureLine(part)}
+                      </Box>
+                    ))}
                   </Alert>
                 ) : null}
 
