@@ -4,7 +4,6 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -90,10 +89,6 @@ class AsaAclUseSoundnessOracleTest {
 
     /** A top-level unit: one top-level line or a block header with its children; moved as a whole in S5. */
     record Unit(Kind kind, List<String> lines, List<Role> roles) {}
-
-    /** Placements that are known to fail; they run in their own pinned {@code @Disabled} test (see the bottom). */
-    private static final Set<Kind> DEFECT_KINDS =
-            EnumSet.of(Kind.OBJECT_NETWORK_CHILD, Kind.OBJECT_SERVICE_CHILD, Kind.OBJECT_GROUP_CHILD);
 
     private static final String TS = "2026-11-29T10:00:00Z";
 
@@ -564,7 +559,6 @@ class AsaAclUseSoundnessOracleTest {
     @Test
     void aclUseClassIsSoundExactAndOrderIndependentOverSeededConfigs() {
         EnumSet<Kind> allowed = EnumSet.allOf(Kind.class);
-        allowed.removeAll(DEFECT_KINDS);
         Result r = run(allowed);
         System.out.println("AsaAclUseSoundnessOracle " + report("sound kinds", r));
         for (Kind k : allowed) {
@@ -586,36 +580,67 @@ class AsaAclUseSoundnessOracleTest {
         assertTrue(o.uses.get("ACL-ALPHA-01").equals(List.of("unknown", "unparsed_reference")), String.valueOf(o.uses));
     }
 
-    // DEFECT pins: each kind of DEFECT_KINDS alone, so a fix of one parser branch turns exactly one pin green.
+    // Hand-written cases for an unread child of an object, object service or object-group block (section 16).
 
-    private static void assertKindSound(Kind k) {
-        Result r = run(EnumSet.of(k));
-        assertTrue(r.violationsByRuleAndKind.isEmpty(),
-                "ACL use classification violations " + r.violationsByRuleAndKind + "\n" + String.join("\n", r.messages));
+    private static final String ACL_X = "ACL-ALPHA-01";
+
+    private static String withBlock(String block) {
+        return "access-list " + ACL_X + " extended permit ip any any\n"
+                + "access-list ACL-BRAVO-02 extended permit ip any any\n" + block;
+    }
+
+    private static List<String> unknownReason() {
+        return List.of("unknown", "unparsed_reference");
+    }
+
+    private static final List<String> UNREAD_CHILD_BLOCKS = List.of(
+            "object network OBJ1\n host 192.0.2.10\n %s\n",
+            "object service SVC1\n service tcp destination eq 443\n %s\n",
+            "object-group network OG1\n network-object host 192.0.2.10\n %s\n");
+
+    private static final List<String> UNREAD_CHILD_LINES =
+            List.of("binding-acl %s", "inspect-acl %s", "acl-member %s");
+
+    @Test
+    void anUnreadObjectChildNamingAnAclReadsUnknownWithTheUnparsedReferenceReason() {
+        for (int i = 0; i < UNREAD_CHILD_BLOCKS.size(); i++) {
+            String block = UNREAD_CHILD_BLOCKS.get(i).formatted(UNREAD_CHILD_LINES.get(i).formatted(ACL_X));
+            Observed o = observe(withBlock(block));
+            assertTrue(o.uses.get(ACL_X).equals(unknownReason()), block + " -> " + o.uses);
+            assertTrue(o.occurrences.get(ACL_X) == 1, "listed once as not evaluated: " + o.occurrences);
+            assertTrue(o.uses.get("ACL-BRAVO-02").equals(List.of("none")), block + " -> " + o.uses);
+        }
     }
 
     @Test
-    @Disabled("DEFECT: an unknown child of 'object network' (e.g. ' binding-acl ACL-X' under 'object network OBJ' with a"
-            + " valid 'host' child) sets netObjSawUnknownChild but never reaches unparsedLines, so ACL-X reads [none]"
-            + " although a configuration line names it; expected [unknown, unparsed_reference]"
-            + " (section 16, PO 2026-11-23 item 2)")
-    void defectObjectNetworkUnknownChildNamingAnAclReadsNone() {
-        assertKindSound(Kind.OBJECT_NETWORK_CHILD);
+    void anUnreadObjectChildNamingNoDefinedAclLeavesTheOtherAclsNone() {
+        for (int i = 0; i < UNREAD_CHILD_BLOCKS.size(); i++) {
+            String block = UNREAD_CHILD_BLOCKS.get(i).formatted(UNREAD_CHILD_LINES.get(i).formatted("ACL-UNDEFINED-99"));
+            Observed o = observe(withBlock(block));
+            assertTrue(o.uses.get(ACL_X).equals(List.of("none")), block + " -> " + o.uses);
+            assertTrue(o.uses.get("ACL-BRAVO-02").equals(List.of("none")), block + " -> " + o.uses);
+        }
     }
 
     @Test
-    @Disabled("DEFECT: an unknown child of 'object service' (e.g. ' inspect-acl ACL-X') sets svcObjSawUnknownChild but"
-            + " never reaches unparsedLines, so ACL-X reads [none]; expected [unknown, unparsed_reference]"
-            + " (section 16, PO 2026-11-23 item 2)")
-    void defectObjectServiceUnknownChildNamingAnAclReadsNone() {
-        assertKindSound(Kind.OBJECT_SERVICE_CHILD);
+    void aDescriptionNamingAnAclAssertsNothingEvenInABlockWithAnUnreadChild() {
+        for (int i = 0; i < UNREAD_CHILD_BLOCKS.size(); i++) {
+            String block = UNREAD_CHILD_BLOCKS.get(i).formatted(UNREAD_CHILD_LINES.get(i).formatted("ACL-UNDEFINED-99"))
+                    .replaceFirst("\n", "\n description uses " + ACL_X + "\n");
+            Observed o = observe(withBlock(block));
+            assertTrue(o.uses.get(ACL_X).equals(List.of("none")), block + " -> " + o.uses);
+        }
     }
 
     @Test
-    @Disabled("DEFECT: an unparsed child of 'object-group' (e.g. ' acl-member ACL-X') is counted in unparsedOgChildren but"
-            + " never reaches unparsedLines, so ACL-X reads [none]; expected [unknown, unparsed_reference]"
-            + " (section 16, PO 2026-11-23 item 2)")
-    void defectObjectGroupUnparsedChildNamingAnAclReadsNone() {
-        assertKindSound(Kind.OBJECT_GROUP_CHILD);
+    void aLookalikeNameInAnUnreadObjectChildIsNotTakenForTheAcl() {
+        // identity law: no prefix match, no case folding
+        for (String lookalike : List.of("ACL-ALPHA-010", "ACL-ALPHA-0", "acl-alpha-01", "ACL-ALPHA-01-X")) {
+            for (int i = 0; i < UNREAD_CHILD_BLOCKS.size(); i++) {
+                String block = UNREAD_CHILD_BLOCKS.get(i).formatted(UNREAD_CHILD_LINES.get(i).formatted(lookalike));
+                Observed o = observe(withBlock(block));
+                assertTrue(o.uses.get(ACL_X).equals(List.of("none")), block + " -> " + o.uses);
+            }
+        }
     }
 }

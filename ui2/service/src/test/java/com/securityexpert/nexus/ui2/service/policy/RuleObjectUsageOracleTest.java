@@ -1,0 +1,674 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
+import static org.junit.jupiter.api.Assertions.*;
+import org.junit.jupiter.api.Disabled;
+import org.junit.jupiter.api.Test;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+/**
+ * A seeded oracle for Rule object usage, One-rule mode ({@code docs/design/RULE_OBJECT_USAGE_CONTRACT.md}, FROZEN 2026-11-13).
+ * The one property the contract is built on: an object is {@code NOT_SEEN} only when it is fully resolved, auditable and
+ * no attributed flow falls inside it. A false {@code NOT_SEEN} becomes a cleanup decision (recertification contract 3.4).
+ *
+ * <p>The model below is written from the contract, independent of {@link OfflineAnalysis}: a tiny address universe
+ * (192.0.2.0 to 192.0.2.63, four /28 subnets) and a tiny port universe are enumerated by brute force, every object is a
+ * plain set, a flow is inside an object when its value is a member of that set. Fixed seeds; every failure prints the
+ * seed and the generated case.
+ *
+ * <p>Traceability, ROU-1 .. ROU-9 (status as of 2026-11-29):
+ * <table>
+ *   <caption>Which test proves which acceptance criterion</caption>
+ *   <tr><th>Id</th><th>Test</th><th>Status</th></tr>
+ *   <tr><td>ROU-1</td><td>{@code RuleObjectUsageOracleTest#nearMissAndAmbiguousIdentifiersAreRefusedNeverGuessed};
+ *       {@code OfflineAnalysisTest#oneRuleRefusesUnknownAndAmbiguousIdentifiers}</td><td>PROVEN</td></tr>
+ *   <tr><td>ROU-2</td><td>Agreement / disagreement / unknown counters: {@code RuleObjectUsageOracleTest#generatedRulebasesAndLogsMatchTheBruteForceOracle}
+ *       (identity-column cases). Attribution that follows the log is NOT implemented (section 4): see the two
+ *       {@code @Disabled} tests of this class and {@code logNamingTheRuleForRowsTheEngineSetsAsideNeverLeavesNotSeen}</td>
+ *       <td>NOT PROVEN (DEFECT: attribution always follows the lookup engine; the log decides nothing. The false {@code NOT_SEEN}
+ *       it caused is closed towards UNKNOWN; the log-decides behaviour itself stays open)</td></tr>
+ *   <tr><td>ROU-3</td><td>{@code RuleObjectUsageOracleTest#generatedRulebasesAndLogsMatchTheBruteForceOracle},
+ *       {@code #unresolvedCyclicDeepIncompleteAndOverBudgetNeverShowNotSeen}, {@code #negatedAnyIpv6AndNonTcpUdpMembersAreNotAuditable};
+ *       {@code OfflineAnalysisTest#oneRuleNestedGroupShowsUsedAndNotSeenMembers}</td><td>PROVEN</td></tr>
+ *   <tr><td>ROU-4</td><td>{@code RuleObjectUsageOracleTest#unresolvedCyclicDeepIncompleteAndOverBudgetNeverShowNotSeen};
+ *       {@code OfflineAnalysisTest#oneRuleUnresolvedMemberIsUnknownAndNothingBelowItIsNotSeen},
+ *       {@code OfflineAnalysisTest#oneRuleIncompleteSnapshotCollectionIsUnknown}</td><td>PROVEN</td></tr>
+ *   <tr><td>ROU-5</td><td>{@code RuleObjectUsageOracleTest#generatedRulebasesAndLogsMatchTheBruteForceOracle} (serialized result holds
+ *       no input line, header or mapping value);
+ *       {@code OfflineAnalysisTest#wholePolicyOutputIsUnchangedExceptModeAndStoredAggregatesKeepForbiddenKeysOut};
+ *       the V146 CHECK: {@code OfflineAnalysisSchemaTest#migrationIsIdempotentRollbackSafeGrantsAppWritesAndAuditsDeletionWithoutAggregates}</td>
+ *       <td>PROVEN</td></tr>
+ *   <tr><td>ROU-6</td><td>Masked half: {@code OfflineAnalysisApiTest#realGateRefusesViewerUploadDeleteAndMasksStoredReads},
+ *       {@code OfflineAnalysisControllerTest#objectUsageEntriesKeepStatesAndLinksButPseudonymizeNames},
+ *       {@code OfflineAnalysisControllerTest#projectionMasksEveryObservedAddressNameFilenameAndUploader},
+ *       {@code AiviewInsightsOfflineTopologySweepTest#noPlantedRawValueSurvivesInInsightsOfflineTopologyAndSystemLogPlanes}</td>
+ *       <td>NOT PROVEN (the masked half is proven; no test shows that a raw-view role sees the real observed values of an offline analysis)</td></tr>
+ *   <tr><td>ROU-7</td><td>{@code LegacyRoutes.test.ts} ("Offline analysis is Rule object usage in Whole policy mode, its parameters kept")</td><td>PROVEN</td></tr>
+ *   <tr><td>ROU-8</td><td>{@code RuleObjectUsageOracleTest#wholePolicyResultOnAFixedFixtureIsPinned};
+ *       {@code OfflineAnalysisTest#wholePolicyOutputIsUnchangedExceptModeAndStoredAggregatesKeepForbiddenKeysOut}</td><td>PINNED</td></tr>
+ *   <tr><td>ROU-9</td><td>{@code RuleObjectUsageOracleTest#noVendorPresetExistsInTheMappingCode}</td><td>PROVEN (no preset exists in the code)</td></tr>
+ * </table>
+ * The wording rule: the contract sentence "Not seen in the uploaded period. This is not proof ..." is a frontend constant
+ * ({@code NOT_SEEN_WORDING}, {@code RuleUsageResult.tsx}, pinned by {@code RuleUsage.test.tsx}); the result document carries
+ * {@link OfflineAnalysis#ATTRIBUTION} ("Unseen means not seen in attributed flows only"), asserted here on every analysis.
+ */
+class RuleObjectUsageOracleTest {
+    // ---------------------------------------------------------------- columns (distinctive, so a leak is visible)
+    static final String H_SRC = "c_src_q1", H_DST = "c_dst_q2", H_PORT = "c_prt_q3", H_PROTO = "c_pro_q4", H_COUNT = "c_cnt_q5", H_RULE = "c_rul_q6";
+    static Map<String, String> mapping(boolean identity) {
+        var m = new HashMap<String, String>(Map.of("source", H_SRC, "destination", H_DST, "port", H_PORT, "protocol", H_PROTO, "count", H_COUNT));
+        if (identity) m.put("rule", H_RULE);
+        return m;
+    }
+    static String header(boolean identity) { return String.join(",", H_SRC, H_DST, H_PORT, H_PROTO, H_COUNT) + (identity ? "," + H_RULE : "") + "\n"; }
+    static final String[] RULE_IDS = {"ra", "rb", "rc"}, RULE_NAMES = {"OBJ-RULE-ONE", "OBJ-RULE-TWO", "OBJ-RULE-TWO"};
+    static final String[] DIM = {"source", "destination", "service"};
+    static final Set<String> STATES = Set.of("USED", "NOT_SEEN", "NOT_AUDITABLE", "UNKNOWN");
+
+    // ---------------------------------------------------------------- tiny PRNG
+    static final class Rng {
+        private long s;
+        Rng(long seed) { s = seed * 0x9E3779B97F4A7C15L + 0x2545F4914F6CDD1DL; if (s == 0) s = 1; for (int i = 0; i < 4; i++) next(); }
+        long next() { s ^= s << 13; s ^= s >>> 7; s ^= s << 17; return s; }
+        int n(int bound) { return (int) Long.remainderUnsigned(next(), bound); }
+        boolean chance(int percent) { return n(100) < percent; }
+        <T> T pick(List<T> list) { return list.get(n(list.size())); }
+    }
+
+    // ---------------------------------------------------------------- the model
+    record MObj(boolean any, List<String> members, Set<Integer> leaf) {}
+    enum Kind { FLOW, V6, PROTO, BAD_PORT, BAD_ADDR, BAD_COUNT, SHORT }
+    static final class Row {
+        final Kind kind; final String src, dst, port, proto, count, rule; final int srcOff, dstOff, svc; final long weight;
+        Row(Kind kind, String src, String dst, String port, String proto, String count, String rule, int srcOff, int dstOff, int svc, long weight) {
+            this.kind = kind; this.src = src; this.dst = dst; this.port = port; this.proto = proto; this.count = count; this.rule = rule;
+            this.srcOff = srcOff; this.dstOff = dstOff; this.svc = svc; this.weight = weight;
+        }
+        boolean invalid() { return kind.ordinal() >= Kind.BAD_PORT.ordinal(); }
+        int value(int dimension) { return dimension == 0 ? srcOff : dimension == 1 ? dstOff : svc; }
+        String line(boolean identity) {
+            if (kind == Kind.SHORT) return src + "," + dst;
+            return String.join(",", src, dst, port, proto, count) + (identity ? "," + rule : "");
+        }
+    }
+    static String addrText(int offset) {
+        return offset >= 0 ? "192.0.2." + offset : offset == -1 ? "198.51.100.8" : offset == -2 ? "203.0.113.8" : "198.51.100.77";
+    }
+
+    static final class Case {
+        final long seed; final boolean identity; final Rng r;
+        final Map<String, PolicyObject> objects = new LinkedHashMap<>(); final Map<String, MObj> model = new HashMap<>();
+        final List<List<List<String>>> refs = new ArrayList<>(); final boolean[] negated = new boolean[3];
+        final String[] uuids = {"uuid-ra", "uuid-rb", "uuid-rc"};
+        int chosen; String identifier; final List<Row> rows = new ArrayList<>();
+        List<CollectionFailure> failures = List.of();
+        final List<String> addressPool = new ArrayList<>(), servicePool = new ArrayList<>(), leaves = new ArrayList<>();
+        Case(long seed, boolean identity) { this.seed = seed; this.identity = identity; r = new Rng(seed); }
+
+        void addLeaf(String id, String type, Set<Integer> set, String... values) {
+            objects.put(id, new PolicyObject(id, "OBJ-" + type.toUpperCase(Locale.ROOT) + "-" + id.toUpperCase(Locale.ROOT), type, List.of(), List.of(values), "RESOLVED"));
+            model.put(id, new MObj(false, List.of(), set));
+        }
+        void addGroup(String id, String type, List<String> members) {
+            objects.put(id, new PolicyObject(id, "OBJ-GRP-" + id.toUpperCase(Locale.ROOT), type, members, List.of(), "RESOLVED"));
+            model.put(id, new MObj(false, members, null));
+        }
+        /** Brute-force set of an object: null is "everything" (the any object). */
+        Set<Integer> set(String id) {
+            var o = model.get(id);
+            if (o.any()) return null;
+            if (o.leaf() != null) return o.leaf();
+            var out = new HashSet<Integer>();
+            for (String member : o.members()) { var s = set(member); if (s == null) return null; out.addAll(s); }
+            return out;
+        }
+        Set<Integer> cellSet(int rule, int dim) {
+            var out = new HashSet<Integer>();
+            for (String id : refs.get(rule).get(dim)) { var s = set(id); if (s == null) return null; out.addAll(s); }
+            return out;
+        }
+        Rule rule(int i) {
+            Cell source = new Cell(refs.get(i).get(0), i == chosen && negated[0]), destination = new Cell(refs.get(i).get(1), i == chosen && negated[1]),
+                service = new Cell(refs.get(i).get(2), i == chosen && negated[2]);
+            return new Rule(RULE_IDS[i], uuids[i], i + 1, RULE_NAMES[i], true, source, destination, service, new Cell(List.of("any"), false),
+                i == 2 ? "deny" : "allow", "Log", "", Map.of("from", List.of("any"), "to", List.of("any")));
+        }
+        PolicySnapshot snapshot() {
+            var base = PolicyLookupTest.pan(rule(0), rule(1), rule(2));
+            return new PolicySnapshot(base.metadata(), base.sections(), objects, failures);
+        }
+        String text() {
+            var sb = new StringBuilder(header(identity));
+            for (Row row : rows) sb.append(row.line(identity)).append('\n');
+            return sb.toString();
+        }
+        Map<String, Object> run(boolean oneRule) throws Exception {
+            return OfflineAnalysis.analyze(snapshot(), OfflineAnalysisTest.csv(text()), mapping(identity), oneRule ? identifier : null);
+        }
+        String describe() {
+            var sb = new StringBuilder("seed=" + seed + " identity=" + identity + " chosen=" + RULE_IDS[chosen] + " identifier=" + identifier + " negated=" + Arrays.toString(negated)
+                + " failures=" + failures.size() + "\n");
+            for (int i = 0; i < 3; i++) sb.append(" rule ").append(RULE_IDS[i]).append(" ").append(refs.get(i)).append("\n");
+            if (objects.size() <= 60) for (var o : objects.values()) sb.append("  ").append(o.id()).append(' ').append(o.type()).append(' ').append(o.members()).append(o.values()).append(' ').append(o.status()).append("\n");
+            else sb.append("  (").append(objects.size()).append(" objects)\n");
+            sb.append(" rows:");
+            for (int i = 0; i < Math.min(rows.size(), 80); i++) sb.append(" [").append(rows.get(i).line(identity)).append("]");
+            return sb.toString();
+        }
+    }
+
+    static final List<Integer> PORTS = new ArrayList<>();
+    static { for (int p = 20; p <= 45; p++) PORTS.add(p); PORTS.addAll(List.of(53, 67, 68, 80, 443, 8080)); }
+
+    /** A well-formed, fully resolvable three-rule rulebase and a log; every rule is evaluable, so attribution is by the lookup engine alone. */
+    static Case generate(long seed, boolean identity) {
+        var c = new Case(seed, identity); var r = c.r;
+        c.objects.put("any", new PolicyObject("any", "OBJ-ANY-01", "any", List.of(), List.of(), "RESOLVED")); c.model.put("any", new MObj(true, List.of(), null));
+        // Address leaves: 8 hosts, 3 ranges, 3 of the 4 /28 subnets; one host is forced inside a subnet so an overlapping pair exists.
+        var blocks = new ArrayList<>(List.of(0, 16, 32, 48)); Collections.shuffle(blocks, new Random(seed));
+        for (int i = 0; i < 3; i++) {
+            int b = blocks.get(i); var set = new HashSet<Integer>(); for (int k = 0; k < 16; k++) set.add(b + k);
+            c.addLeaf("n" + i, "network", set, "ip-netmask: 192.0.2." + b + "/28"); c.leaves.add("n" + i);
+        }
+        for (int i = 0; i < 8; i++) {
+            int off = i == 0 ? blocks.get(0) + r.n(16) : r.n(64);
+            c.addLeaf("h" + i, i % 2 == 0 ? "address" : "host", Set.of(off), "ipv4-address: 192.0.2." + off); c.leaves.add("h" + i);
+        }
+        for (int i = 0; i < 3; i++) {
+            int lo = r.n(54), hi = lo + 1 + r.n(9); var set = new HashSet<Integer>(); for (int k = lo; k <= hi; k++) set.add(k);
+            c.addLeaf("a" + i, "address-range", set, "ip-range: 192.0.2." + lo + "-192.0.2." + hi); c.leaves.add("a" + i);
+        }
+        var shuffled = new ArrayList<>(c.leaves); Collections.shuffle(shuffled, new Random(seed + 1));
+        c.addGroup("g1", "group", shuffled.subList(0, 2 + r.n(2)));
+        c.addGroup("g2", "group", List.of("g1", shuffled.get(5)));
+        // g3 shares a member with g1 and nests g2 (depth 3: g3 > g2 > g1 > leaf).
+        c.addGroup("g3", "group", List.of("g2", shuffled.get(6), shuffled.get(0)));
+        c.addressPool.addAll(c.leaves); c.addressPool.addAll(List.of("g1", "g2", "g3"));
+        // Services.
+        for (int i = 0; i < 6; i++) {
+            boolean udp = r.chance(40); var set = new HashSet<Integer>(); var items = new ArrayList<String>();
+            for (int k = 0, n = 1 + r.n(2); k < n; k++) {
+                if (r.chance(50)) { int p = r.pick(PORTS); items.add(String.valueOf(p)); set.add((udp ? 100000 : 0) + p); }
+                else { int lo = 20 + r.n(15), hi = lo + 1 + r.n(6); items.add(lo + "-" + hi); for (int p = lo; p <= hi; p++) set.add((udp ? 100000 : 0) + p); }
+            }
+            String ports = String.join(",", items), proto = udp ? "udp" : "tcp";
+            if (r.chance(50)) c.addLeaf("sv" + i, "service", set, "protocol: " + proto, "port: " + ports);
+            else c.addLeaf("sv" + i, "service", set, "protocol/" + proto + "/port: " + ports);
+            c.servicePool.add("sv" + i);
+        }
+        c.addGroup("sg1", "service-group", List.of("sv0", "sv1")); c.addGroup("sg2", "service-group", List.of("sg1", "sv2", "sv0"));
+        c.servicePool.addAll(List.of("sg1", "sg2"));
+        // Rule cells: rules ra and rb random, rc is any/any/any deny.
+        for (int i = 0; i < 3; i++) {
+            var rule = new ArrayList<List<String>>();
+            for (int d = 0; d < 3; d++) {
+                if (i == 2) { rule.add(List.of("any")); continue; }
+                var pool = new ArrayList<>(d == 2 ? c.servicePool : c.addressPool); Collections.shuffle(pool, new Random(seed * 31 + i * 7 + d));
+                var cell = new ArrayList<>(pool.subList(0, 1 + r.n(3)));
+                if (r.chance(8)) cell.set(0, "any");
+                rule.add(cell);
+            }
+            c.refs.add(rule);
+        }
+        c.chosen = r.chance(50) ? 0 : 1; c.identifier = r.chance(50) ? RULE_IDS[c.chosen] : c.uuids[c.chosen];
+        fillRows(c);
+        return c;
+    }
+
+    static void fillRows(Case c) {
+        var r = c.r; int n = 5 + r.n(56);
+        var reported = List.of("ra", "uuid-ra", "OBJ-RULE-ONE", "rb", "uuid-rb", "OBJ-RULE-TWO", "", "rc");
+        for (int i = 0; i < n; i++) {
+            String rule = r.pick(reported); long weight = 1 + r.n(9); String count = String.valueOf(weight);
+            int roll = r.n(100);
+            if (roll < 70) {
+                int target = r.n(3) < 2 ? (r.chance(60) ? c.chosen : 1 - c.chosen) : 2;
+                int src = pickAddr(c, c.cellSet(target, 0)), dst = pickAddr(c, c.cellSet(target, 1)), svc = pickSvc(c, c.cellSet(target, 2));
+                boolean udp = svc >= 100000; int port = svc % 100000;
+                String proto = udp ? r.pick(List.of("udp", "UDP", "17")) : r.pick(List.of("tcp", "TCP", "6"));
+                c.rows.add(new Row(Kind.FLOW, addrText(src), addrText(dst), String.valueOf(port), proto, count, rule, src, dst, svc, weight));
+            } else if (roll < 76) {
+                String v6 = "2001:db8::" + (1 + r.n(9)); boolean first = r.chance(50);
+                c.rows.add(new Row(Kind.V6, first ? v6 : "192.0.2.5", first ? "198.51.100.8" : v6, "443", "tcp", count, rule, 0, 0, 0, weight));
+            } else if (roll < 82) {
+                c.rows.add(new Row(Kind.PROTO, "192.0.2.5", "198.51.100.8", "53", r.pick(List.of("icmp", "gre", "50", "ICMP")), count, rule, 0, 0, 0, weight));
+            } else if (roll < 86) {
+                c.rows.add(new Row(Kind.BAD_PORT, "192.0.2.5", "198.51.100.8", r.pick(List.of("70000", "abc", "-1", "", "4x")), "tcp", count, rule, 0, 0, 0, weight));
+            } else if (roll < 90) {
+                c.rows.add(new Row(Kind.BAD_ADDR, r.pick(List.of("192.0.2.256", "host", "1.2.3", "192.0.2.01", "zz::1")), "198.51.100.8", "443", "tcp", count, rule, 0, 0, 0, weight));
+            } else if (roll < 94) {
+                c.rows.add(new Row(Kind.BAD_COUNT, "192.0.2.5", "198.51.100.8", "443", "tcp", r.pick(List.of("0", "x", "-1", "1e3", "")), rule, 0, 0, 0, weight));
+            } else c.rows.add(new Row(Kind.SHORT, "192.0.2.5", "198.51.100.8", "", "", "", rule, 0, 0, 0, weight));
+        }
+    }
+    private static int pickAddr(Case c, Set<Integer> s) {
+        var r = c.r;
+        if (s != null && !s.isEmpty() && r.chance(75)) return new ArrayList<>(new TreeSet<>(s)).get(r.n(s.size()));
+        return r.chance(8) ? -1 - r.n(3) : r.chance(88) ? r.n(64) : 64 + r.n(100);
+    }
+    private static int pickSvc(Case c, Set<Integer> s) {
+        var r = c.r;
+        if (s != null && !s.isEmpty() && r.chance(75)) return new ArrayList<>(new TreeSet<>(s)).get(r.n(s.size()));
+        return (r.chance(35) ? 100000 : 0) + r.pick(PORTS);
+    }
+
+    // ---------------------------------------------------------------- expectations
+    static final class Exp {
+        long rows, invalid, flows, attributed, other, unknown, agree, disagree, cmpUnknown, logGap; final long[] perRule = new long[3];
+        final List<Row> attributedRows = new ArrayList<>(); final List<List<Row>> byRule = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+        final Map<Kind, Integer> kinds = new EnumMap<>(Kind.class);
+    }
+    /** -1 when the log names no single rule (blank, or a name two rules share). */
+    static int reportedRule(String reported) {
+        return switch (reported) { case "ra", "uuid-ra", "OBJ-RULE-ONE" -> 0; case "rb", "uuid-rb" -> 1; case "rc", "uuid-rc" -> 2; default -> -1; };
+    }
+    static Exp expect(Case c, boolean oneRule) {
+        var e = new Exp();
+        for (Row row : c.rows) {
+            e.rows++; e.kinds.merge(row.kind, 1, Integer::sum);
+            if (row.invalid()) { e.invalid++; continue; }
+            e.flows += row.weight;
+            boolean logNamesChosen = oneRule && c.identity && reportedRule(row.rule) == c.chosen;
+            if (row.kind != Kind.FLOW) { e.unknown += row.weight; if (c.identity) e.cmpUnknown += row.weight; if (logNamesChosen) e.logGap += row.weight; continue; }
+            int decider = 2;
+            for (int i = 0; i < 3 && decider == 2; i++) {
+                if (i == 2) break;
+                boolean in = true;
+                for (int d = 0; d < 3; d++) { var s = c.cellSet(i, d); in &= s == null || s.contains(row.value(d)); }
+                if (in) decider = i;
+            }
+            if (oneRule && decider != c.chosen) { e.other += row.weight; if (logNamesChosen) e.logGap += row.weight; continue; }
+            e.attributed += row.weight; e.perRule[decider] += row.weight; e.byRule.get(decider).add(row);
+            if (decider == c.chosen || !oneRule) e.attributedRows.add(row);
+            if (c.identity) {
+                int named = reportedRule(row.rule);
+                if (named < 0) e.cmpUnknown += row.weight; else if (named == decider) e.agree += row.weight; else e.disagree += row.weight;
+            }
+        }
+        return e;
+    }
+    static Map<String, Object> entry(String dimension, String id, String name, String parent, int depth, String state, long flows, String reason) {
+        var e = new LinkedHashMap<String, Object>();
+        e.put("dimension", dimension); e.put("objectId", id); e.put("name", name); e.put("parentId", parent); e.put("depth", depth);
+        e.put("state", state); e.put("flowCount", flows); e.put("reason", reason);
+        return e;
+    }
+    /** The log names the chosen rule for flows nobody attributed (the engine decided another rule, or could not decide): a member without an attributed flow is then UNKNOWN, never NOT_SEEN. */
+    static final String LOG_GAP = "the log names this rule for flows the lookup did not attribute to it";
+    static List<Map<String, Object>> expectUsage(Case c, Exp exp) {
+        var out = new ArrayList<Map<String, Object>>();
+        for (int d = 0; d < 3; d++) for (String ref : c.refs.get(c.chosen).get(d)) walk(c, out, d, ref, null, 0, exp);
+        return out;
+    }
+    static void walk(Case c, List<Map<String, Object>> out, int d, String id, String parent, int depth, Exp exp) {
+        var o = c.objects.get(id); var m = c.model.get(id);
+        var e = entry(DIM[d], id, o.name(), parent, depth, "UNKNOWN", 0, ""); out.add(e);
+        if (m.any()) { e.put("state", "NOT_AUDITABLE"); e.put("reason", "any"); return; }
+        for (String child : m.members()) walk(c, out, d, child, id, depth + 1, exp);
+        var s = c.set(id); long total = 0;
+        for (Row row : exp.attributedRows) if (s.contains(row.value(d))) total += row.weight;
+        e.put("state", total > 0 ? "USED" : exp.logGap > 0 ? "UNKNOWN" : "NOT_SEEN"); e.put("flowCount", total);
+        if (total == 0 && exp.logGap > 0) e.put("reason", LOG_GAP);
+    }
+
+    // ---------------------------------------------------------------- tallies
+    static final class Tally {
+        final Map<String, Long> counts = new TreeMap<>();
+        void add(String key) { counts.merge(key, 1L, Long::sum); }
+        long get(String key) { return counts.getOrDefault(key, 0L); }
+    }
+    static void tallyStates(Tally t, List<Map<String, Object>> usage) { for (var e : usage) t.add("state:" + e.get("state")); }
+
+    @SuppressWarnings("unchecked") static List<Map<String, Object>> usageOf(Map<String, Object> result) {
+        return (List<Map<String, Object>>) ((Map<String, Object>) ((List<?>) result.get("rules")).get(0)).get("objectUsage");
+    }
+    static long sum(Object stats) { long total = 0; for (Object o : (List<?>) stats) total += (Long) ((Map<?, ?>) o).get("count"); return total; }
+    static <T> T failing(Case c, Throwable cause) {
+        throw new AssertionError(cause.getClass().getSimpleName() + ": " + cause.getMessage() + "\n" + c.describe(), cause);
+    }
+
+    // ---------------------------------------------------------------- 1. the oracle
+    private void checkAccounting(Case c, Map<String, Object> result, Exp e, boolean oneRule) throws Exception {
+        assertEquals(oneRule ? "ONE_RULE" : "WHOLE_POLICY", result.get("mode"));
+        assertEquals(e.rows, result.get("rowCount")); assertEquals(e.invalid, result.get("invalidRows"));
+        assertEquals(e.flows, result.get("flowCount")); assertEquals(e.attributed, result.get("attributedFlows"));
+        if (oneRule) assertEquals(e.other, result.get("otherRuleRows"));
+        assertEquals(c.rows.stream().filter(r -> !r.invalid()).count(), (Long) result.get("rowCount") - (Long) result.get("invalidRows"), "rowCount = invalidRows + rows counted valid");
+        assertEquals(e.flows, e.attributed + e.other + e.unknown, "flows conserve across attributed + otherRuleRows + unknown");
+        assertEquals(e.invalid, sum(result.get("parseStats")), "every invalid row has exactly one parse reason");
+        assertEquals(e.unknown, sum(result.get("unknownStats")), "every undecidable flow has exactly one unknown reason");
+        assertEquals(e.flows, sum(result.get("verdictStats")), "every valid flow has exactly one verdict");
+        assertEquals(c.identity, result.get("comparisonEnabled"));
+        assertEquals(e.agree, result.get("agreementCount")); assertEquals(e.disagree, result.get("disagreementCount")); assertEquals(e.cmpUnknown, result.get("comparisonUnknownCount"));
+        var rules = OfflineAnalysisTest.rules(result);
+        if (oneRule) {
+            assertEquals(1, rules.size()); assertEquals(RULE_IDS[c.chosen], rules.get(0).get("ruleId")); assertEquals(RULE_IDS[c.chosen], result.get("ruleId"));
+            assertEquals(e.attributed, rules.get(0).get("flowCount"));
+        } else {
+            assertEquals(3, rules.size()); long total = 0;
+            for (var rule : rules) {
+                int i = Arrays.asList(RULE_IDS).indexOf(rule.get("ruleId")); assertEquals(e.perRule[i], rule.get("flowCount")); total += (Long) rule.get("flowCount");
+                assertFalse(rule.containsKey("objectUsage"), "whole-policy mode carries no per-object states");
+                var rows = e.byRule.get(i);
+                assertEquals(rows.stream().map(x -> x.srcOff).distinct().count(), ((Number) rule.get("distinctSources")).longValue());
+                assertEquals(rows.stream().map(x -> x.dstOff).distinct().count(), ((Number) rule.get("distinctDestinations")).longValue());
+                assertEquals(rows.stream().map(x -> x.svc).distinct().count(), ((Number) rule.get("distinctServices")).longValue());
+            }
+            assertEquals(e.attributed, total, "nothing is double counted across rules");
+        }
+        assertEquals(OfflineAnalysis.ATTRIBUTION, result.get("attributionNote")); assertEquals(OfflineAnalysis.CAUTION, result.get("caution"));
+        assertTrue(result.get("attributionNote").toString().contains("Unseen means not seen in attributed flows only"));
+        // ROU-5: nothing of the input crosses into the result.
+        String json = new ObjectMapper().writeValueAsString(result);
+        for (String forbidden : List.of(H_SRC, H_DST, H_PORT, H_PROTO, H_COUNT, H_RULE, "\"rows\"", "\"mapping\"", "\"headers\"", "\"csv\"", "\"raw\"", "\"file\""))
+            assertFalse(json.contains(forbidden), "result leaks " + forbidden);
+        for (Row row : c.rows) assertFalse(json.contains(row.line(c.identity)), "result echoes an input line");
+    }
+
+    @Test void generatedRulebasesAndLogsMatchTheBruteForceOracle() {
+        var t = new Tally(); int attributedCases = 0, otherCases = 0, identityDisagree = 0;
+        for (int i = 0; i < 300; i++) {
+            var c = generate(1000 + i, i % 2 == 1);
+            try {
+                var e = expect(c, true); var result = c.run(true);
+                checkAccounting(c, result, e, true);
+                var usage = usageOf(result); var expected = expectUsage(c, e);
+                assertEquals(expected.size(), usage.size(), "one entry per expanded member");
+                for (int k = 0; k < expected.size(); k++) assertEquals(expected.get(k), usage.get(k), "entry " + k);
+                for (var entry : usage) {
+                    assertTrue(STATES.contains(entry.get("state")), "exactly one state of the closed set");
+                    if (entry.get("state").equals("UNKNOWN") || entry.get("state").equals("NOT_AUDITABLE")) assertFalse(entry.get("reason").toString().isBlank(), "ROU-3 reason");
+                    if (entry.get("objectId").equals("any")) assertEquals("NOT_AUDITABLE", entry.get("state"));
+                }
+                tallyStates(t, usage); for (var k : e.kinds.entrySet()) t.counts.merge("row:" + k.getKey(), (long) k.getValue(), Long::sum);
+                if (e.attributed > 0) attributedCases++; if (e.other > 0) otherCases++; if (e.disagree > 0) identityDisagree++;
+                // The same log through Whole policy mode: per-rule counts and conservation.
+                var whole = expect(c, false); checkAccounting(c, c.run(false), whole, false);
+            } catch (AssertionError | Exception bad) { failing(c, bad); }
+        }
+        assertTrue(t.get("state:NOT_SEEN") >= 30, "NOT_SEEN reached " + t.get("state:NOT_SEEN"));
+        assertTrue(t.get("state:UNKNOWN") >= 20, "log-gap UNKNOWN reached " + t.get("state:UNKNOWN"));
+        assertTrue(t.get("state:USED") >= 30, "USED reached " + t.get("state:USED"));
+        assertTrue(t.get("state:NOT_AUDITABLE") >= 5, "any reached " + t.get("state:NOT_AUDITABLE"));
+        for (Kind k : Kind.values()) assertTrue(t.get("row:" + k) >= 20, k + " rows reached " + t.get("row:" + k));
+        assertTrue(attributedCases >= 100 && otherCases >= 100 && identityDisagree >= 10, attributedCases + " " + otherCases + " " + identityDisagree);
+    }
+
+    // ---------------------------------------------------------------- 2. ROU-4, hard
+    enum Cause { UNRESOLVED, CYCLE, DEEP, INCOMPLETE, BUDGET }
+    static Case tainted(long seed, Cause cause) {
+        var c = generate(seed, false); var r = c.r; int d = r.n(2); var cell = new ArrayList<>(c.refs.get(c.chosen).get(d));
+        String l1 = r.pick(c.leaves), l2 = r.pick(c.leaves), l3 = r.pick(c.leaves);
+        switch (cause) {
+            case UNRESOLVED -> {
+                // A member that is missing or stored unresolved, directly under a group or one group deeper.
+                if (r.chance(50)) c.objects.put("t_bad", new PolicyObject("t_bad", "OBJ-BAD-01", "address", List.of(), List.of("ipv4-address: 192.0.2.9"), "UNRESOLVED"));
+                c.addGroup("t_mid", "group", List.of(l1, "t_bad", l2));
+                c.addGroup("t_top", "group", r.chance(50) ? List.of(l3, "t_mid") : List.of(l3, "t_bad", l2));
+                cell.add("t_top");
+            }
+            case CYCLE -> {
+                if (r.chance(50)) { c.addGroup("t_a", "group", List.of(l1, "t_b")); c.addGroup("t_b", "group", List.of(l2, "t_a")); cell.add("t_a"); }
+                else { c.addGroup("t_s", "group", List.of("t_s", l1, l2)); cell.add("t_s"); }
+            }
+            case DEEP -> {
+                int length = 36 + r.n(15);
+                for (int i = 0; i < length; i++) c.addGroup("t_" + i, "group", i == length - 1 ? List.of(l1, l2) : List.of(l3, "t_" + (i + 1)));
+                cell.add("t_0");
+            }
+            case INCOMPLETE -> c.failures = List.of(new CollectionFailure("layer", "reason", "name", 0, null));
+            case BUDGET -> {
+                // Shared members reached through many groups: the object count is small, the work (one unit per reference) is not.
+                int size = 520 + r.n(40); var hosts = new ArrayList<String>(); var groups = new ArrayList<String>();
+                for (int i = 0; i < size; i++) { String id = "bh" + i; c.addLeaf(id, "address", Set.of(i % 64), "ipv4-address: 192.0.2." + (i % 64)); hosts.add(id); }
+                for (int i = 0; i < size; i++) { String id = "bg" + i; c.addGroup(id, "group", hosts); groups.add(id); }
+                c.addGroup("t_big", "group", groups); cell.add("t_big");
+            }
+        }
+        c.refs.get(c.chosen).set(d, cell);
+        return c;
+    }
+    static boolean closureOk(Case c, String id, Set<String> path) {
+        var o = c.objects.get(id);
+        if (o == null || !"RESOLVED".equals(o.status())) return false;
+        if (path.size() >= 32 || !path.add(id)) return false;
+        try { for (String member : o.members()) if (!closureOk(c, member, path)) return false; return true; } finally { path.remove(id); }
+    }
+
+    @Test void unresolvedCyclicDeepIncompleteAndOverBudgetNeverShowNotSeen() {
+        var t = new Tally();
+        for (Cause cause : Cause.values()) {
+            int cases = cause == Cause.BUDGET ? 22 : 60;
+            for (int i = 0; i < cases; i++) {
+                var c = tainted(5000 + cause.ordinal() * 1000 + i, cause);
+                try {
+                    var usage = usageOf(c.run(true));
+                    var chain = new String[200]; assertFalse(usage.isEmpty());
+                    for (var entry : usage) {
+                        assertTrue(STATES.contains(entry.get("state")), "one state of the closed set");
+                        String state = (String) entry.get("state"); String reason = (String) entry.get("reason");
+                        if (state.equals("UNKNOWN") || state.equals("NOT_AUDITABLE")) assertFalse(reason == null || reason.isBlank(), "ROU-3 reason: " + entry);
+                        int depth = (Integer) entry.get("depth");
+                        if (depth == 0) Arrays.fill(chain, null);
+                        chain[depth] = (String) entry.get("objectId");
+                        t.add("state:" + state);
+                        if (state.equals("UNKNOWN")) t.add(cause + ":" + reason);
+                        if (state.equals("NOT_SEEN")) {
+                            // ROU-4 as the contract states it: nothing under a group that does not resolve as a whole, no cycle, no depth overflow, no incomplete snapshot.
+                            assertTrue(c.failures.isEmpty(), "ROU-4: NOT_SEEN in an incomplete snapshot: " + entry);
+                            for (int k = 0; k <= depth; k++) assertTrue(closureOk(c, chain[k], new HashSet<>()), "ROU-4: NOT_SEEN below an unresolved/cyclic/too deep group: " + entry);
+                        }
+                    }
+                    // The rule the lookup engine cannot evaluate receives no attributed flows: nothing in it is NOT_SEEN, in any cell.
+                    assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), "a rule that cannot be evaluated has no NOT_SEEN member");
+                    if (cause == Cause.INCOMPLETE) assertTrue(usage.stream().allMatch(e -> e.get("state").equals("UNKNOWN") && e.get("reason").equals("snapshot collection incomplete")));
+                    if (cause == Cause.UNRESOLVED) assertTrue(usage.stream().anyMatch(e -> e.get("state").equals("UNKNOWN") && e.get("reason").equals("unresolved object")));
+                    if (cause == Cause.CYCLE || cause == Cause.DEEP) assertTrue(usage.stream().anyMatch(e -> "group cycle or depth limit".equals(e.get("reason"))));
+                    if (cause == Cause.BUDGET) {
+                        assertTrue(usage.size() <= 2001);
+                        assertTrue(usage.stream().anyMatch(e -> "object limit".equals(e.get("reason")) || "work budget exceeded".equals(e.get("reason"))));
+                    }
+                } catch (AssertionError | Exception bad) { failing(c, bad); }
+            }
+        }
+        // Non-vacuity: every cause produced UNKNOWN entries carrying its own reason.
+        assertTrue(t.get("UNRESOLVED:unresolved object") >= 20, "unresolved " + t.counts);
+        assertTrue(t.get("CYCLE:group cycle or depth limit") >= 20, "cycle " + t.counts);
+        assertTrue(t.get("DEEP:group cycle or depth limit") >= 20, "deep " + t.counts);
+        assertTrue(t.get("INCOMPLETE:snapshot collection incomplete") >= 20, "incomplete " + t.counts);
+        assertTrue(t.get("BUDGET:object limit") + t.get("BUDGET:work budget exceeded") >= 20, "budget " + t.counts);
+        assertTrue(t.get("state:UNKNOWN") >= 100);
+    }
+
+    /** Regression (defect found by the oracle, seed 9000): the rule's own expansion exhausted the work budget, siblings of the big group read NOT_SEEN. */
+    @Test void ruleThatExhaustsTheWorkBudgetNeverLeavesASiblingNotSeen() throws Exception {
+        var c = tainted(9000, Cause.BUDGET); var usage = usageOf(c.run(true));
+        assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), usage.stream().filter(e -> e.get("state").equals("NOT_SEEN")).toList().toString());
+        assertTrue(usage.stream().anyMatch(e -> e.get("reason").toString().contains("analysis budget")), "the siblings say why");
+        assertTrue(usage.stream().filter(e -> e.get("state").equals("UNKNOWN")).noneMatch(e -> e.get("reason").toString().isBlank()));
+    }
+
+    // ---------------------------------------------------------------- 3. NOT_AUDITABLE members
+    @Test void negatedAnyIpv6AndNonTcpUdpMembersAreNotAuditable() {
+        var t = new Tally();
+        for (int i = 0; i < 60; i++) {
+            var c = generate(9000 + i, i % 3 == 0); var r = c.r; int variant = i % 5, d = r.n(3); String special = null; boolean wrapped = false;
+            switch (variant) {
+                case 0 -> c.negated[d] = true;
+                case 1 -> { // IPv6 members, both spellings
+                    c.addLeaf("v6a", "address", Set.of(), "ipv6-address: 2001:db8::5"); c.addLeaf("v6b", "network", Set.of(), "ip-netmask: 2001:db8::/32");
+                    special = r.chance(50) ? "v6a" : "v6b"; d = r.n(2);
+                }
+                case 2 -> { // non TCP/UDP service members
+                    c.addLeaf("sx1", "service", Set.of(), "protocol: icmp", "icmp-type: 8", "icmp-code: 0"); c.addLeaf("sx2", "service", Set.of(), "protocol: sctp", "port: 80");
+                    special = r.chance(50) ? "sx1" : "sx2"; d = 2;
+                }
+                case 3 -> c.refs.get(c.chosen).set(d, new ArrayList<>(List.of("any")));
+                default -> { /* control: a plain case */ }
+            }
+            if (special != null) {
+                var cell = new ArrayList<>(c.refs.get(c.chosen).get(d));
+                if (r.chance(50)) { wrapped = true; c.addGroup("wrap", d == 2 ? "service-group" : "group", List.of(d == 2 ? "sv0" : "h0", special)); cell.add("wrap"); }
+                else cell.add(special);
+                c.refs.get(c.chosen).set(d, cell);
+            }
+            try {
+                var result = c.run(true); var usage = usageOf(result); tallyStates(t, usage);
+                for (var entry : usage) {
+                    assertTrue(STATES.contains(entry.get("state")));
+                    if (entry.get("state").equals("UNKNOWN") || entry.get("state").equals("NOT_AUDITABLE")) assertFalse(entry.get("reason").toString().isBlank(), "ROU-3 reason");
+                }
+                if (variant == 0) {
+                    for (var entry : usage) {
+                        if (entry.get("dimension").equals(DIM[c.negated[0] ? 0 : c.negated[1] ? 1 : 2])) { assertEquals("NOT_AUDITABLE", entry.get("state")); assertEquals("negated cell", entry.get("reason")); }
+                        else assertNotEquals("NOT_SEEN", entry.get("state"), "a rule with a negated cell cannot be evaluated: " + entry);
+                    }
+                } else if (variant == 1 || variant == 2) {
+                    final String member = special;
+                    assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), "an unmatchable member makes the rule unevaluable");
+                    var own = usage.stream().filter(e -> e.get("objectId").equals(member)).toList(); assertFalse(own.isEmpty());
+                    for (var entry : own) assertEquals("NOT_AUDITABLE", entry.get("state"), "never NOT_SEEN, never USED: " + entry);
+                    if (wrapped) assertEquals("UNKNOWN", usage.stream().filter(e -> e.get("objectId").equals("wrap")).findFirst().orElseThrow().get("state"));
+                } else if (variant == 3) {
+                    assertEquals(expectUsage(c, expect(c, true)), usage);
+                    assertTrue(usage.stream().filter(x -> x.get("objectId").equals("any")).allMatch(x -> x.get("state").equals("NOT_AUDITABLE") && x.get("reason").equals("any")));
+                }
+            } catch (AssertionError | Exception bad) { failing(c, bad); }
+        }
+        assertTrue(t.get("state:NOT_AUDITABLE") >= 20, "NOT_AUDITABLE reached " + t.get("state:NOT_AUDITABLE"));
+    }
+
+    // ---------------------------------------------------------------- 4. ROU-1
+    @Test void nearMissAndAmbiguousIdentifiersAreRefusedNeverGuessed() throws Exception {
+        int refused = 0, ambiguous = 0, accepted = 0;
+        for (int i = 0; i < 120; i++) {
+            var c = generate(20000 + i, false); var r = c.r;
+            c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.5", "198.51.100.8", "443", "tcp", "1", "", 5, -1, 443, 1));
+            int mode = i % 3;
+            if (mode == 1) { c.uuids[1] = "dup-uuid"; c.uuids[2] = "dup-uuid"; }      // two rules share one uuid
+            if (mode == 2) { c.uuids[1] = RULE_IDS[0]; c.uuids[2] = "uuid-rc"; }       // a uuid equals another rule's id
+            var valid = new HashSet<String>();
+            for (int k = 0; k < 3; k++) { valid.add(RULE_IDS[k]); valid.add(c.uuids[k]); }
+            try {
+                // Exact identifiers: resolve, or are ambiguous when two rules answer to it.
+                for (int k = 0; k < 3; k++) for (String id : List.of(RULE_IDS[k], c.uuids[k])) {
+                    int holders = 0; for (int j = 0; j < 3; j++) if (id.equals(RULE_IDS[j]) || id.equals(c.uuids[j])) holders++;
+                    c.identifier = id;
+                    if (holders == 1) { assertEquals(RULE_IDS[k], c.run(true).get("ruleId")); accepted++; }
+                    else {
+                        var bad = assertThrows(IllegalArgumentException.class, () -> c.run(true));
+                        assertTrue(bad.getMessage().startsWith("RULE_AMBIGUOUS"), bad.getMessage()); ambiguous++;
+                    }
+                }
+                // Near misses: never accepted, whatever they resemble (case, spacing, prefix, suffix, a name, the empty text).
+                var near = new LinkedHashSet<String>();
+                for (String id : new ArrayList<>(valid)) {
+                    near.add(id.toUpperCase(Locale.ROOT)); near.add(id.toLowerCase(Locale.ROOT).equals(id) ? id.toUpperCase(Locale.ROOT) : id.toLowerCase(Locale.ROOT));
+                    near.add(" " + id); near.add(id + " "); near.add(id + "\t"); near.add(id.substring(0, id.length() - 1)); near.add(id.substring(1)); near.add(id + "x");
+                    near.add("0" + id); near.add(id.replace('-', '_'));
+                }
+                near.addAll(List.of("OBJ-RULE-ONE", "OBJ-RULE-TWO", "obj-rule-one", "r", "u", "uuid", "ra,rb", "*", "%", "ra%", "..", "null"));
+                near.removeAll(valid);
+                for (String id : near) {
+                    c.identifier = id;
+                    var bad = assertThrows(IllegalArgumentException.class, () -> c.run(true), "near miss accepted: [" + id + "]");
+                    assertTrue(bad.getMessage().startsWith("RULE_NOT_FOUND"), id + " -> " + bad.getMessage()); refused++;
+                }
+                c.identifier = null; assertEquals("WHOLE_POLICY", c.run(true).get("mode"), "no identifier is Whole policy mode, not a guess");
+            } catch (AssertionError | Exception bad) { failing(c, bad); }
+        }
+        assertTrue(refused >= 1000 && ambiguous >= 40 && accepted >= 200, refused + " " + ambiguous + " " + accepted);
+    }
+
+    // ---------------------------------------------------------------- 5. ROU-8 regression pin
+    @Test void wholePolicyResultOnAFixedFixtureIsPinned() throws Exception {
+        // Derived from the oracle's reading of the fixture, not from a run: r1 (host, tcp/443) decides the first row, the
+        // any/any deny r2 decides the second; the third row has an invalid source address.
+        var snapshot = PolicyLookupTest.pan(PolicyHygieneTest.rule("r1", "host", "port", "allow", true), PolicyHygieneTest.rule("r2", "any", "any", "deny", true));
+        var result = OfflineAnalysis.analyze(snapshot, OfflineAnalysisTest.csv(OfflineAnalysisTest.HEADER
+            + "192.0.2.8,198.51.100.8,443,tcp\n203.0.113.8,198.51.100.8,80,tcp\nbad,1,2,3\n"), OfflineAnalysisTest.MAPPING);
+        assertEquals(new LinkedHashSet<>(List.of("mode", "policyId", "collectedAt", "rowCount", "invalidRows", "flowCount", "attributedFlows", "periodStart", "periodEnd",
+            "parseStats", "unknownStats", "verdictStats", "agreementCount", "disagreementCount", "comparisonUnknownCount", "comparisonEnabled",
+            "comparisonNote", "attributionNote", "limitations", "caution", "rules")), new LinkedHashSet<>(result.keySet()));
+        assertEquals("WHOLE_POLICY", result.get("mode"));
+        assertEquals(3L, result.get("rowCount")); assertEquals(1L, result.get("invalidRows")); assertEquals(2L, result.get("flowCount")); assertEquals(2L, result.get("attributedFlows"));
+        assertEquals(List.of(Map.of("statReason", "invalid IP address", "count", 1L)), result.get("parseStats"));
+        assertEquals(List.of(), result.get("unknownStats"));
+        assertEquals(List.of(Map.of("statReason", "ALLOWED", "count", 1L), Map.of("statReason", "DENIED", "count", 1L)), result.get("verdictStats"));
+        assertEquals(0L, result.get("agreementCount")); assertEquals(0L, result.get("disagreementCount")); assertEquals(0L, result.get("comparisonUnknownCount"));
+        assertEquals(false, result.get("comparisonEnabled")); assertEquals("", result.get("periodStart")); assertEquals("", result.get("periodEnd"));
+        var rules = OfflineAnalysisTest.rules(result); assertEquals(2, rules.size());
+        for (var rule : rules) {
+            assertEquals(new LinkedHashSet<>(List.of("ruleId", "name", "number", "action", "sectionId", "sectionName", "flowCount", "firstTime", "lastTime", "distinctSources",
+                "distinctDestinations", "distinctServices", "topObserved", "zeroTraffic", "severity", "unseenMembers", "narrowing", "memberStatus")), new LinkedHashSet<>(rule.keySet()));
+            assertEquals(1L, rule.get("flowCount")); assertEquals(1, rule.get("distinctSources")); assertEquals("RESOLVED", rule.get("memberStatus")); assertEquals("LOW", rule.get("severity"));
+        }
+        assertEquals(List.of("r1", "r2"), rules.stream().map(x -> x.get("ruleId")).sorted().toList());
+        assertEquals(List.of(), rules.stream().filter(x -> x.get("ruleId").equals("r1")).findFirst().orElseThrow().get("unseenMembers"));
+    }
+
+    // ---------------------------------------------------------------- 6. ROU-9
+    @Test void noVendorPresetExistsInTheMappingCode() throws IOException {
+        Path root = Path.of("").toAbsolutePath(); Path java = null, frontend = null;
+        for (Path dir = root; dir != null; dir = dir.getParent()) {
+            var j = dir.resolve("src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineCsv.java");
+            if (java == null && Files.exists(j)) java = j;
+            var f = dir.resolve("frontend/src/screens/offlineCsv.ts");
+            if (frontend == null && Files.exists(f)) frontend = f;
+        }
+        assertNotNull(java, "the mapping code (OfflineCsv.java) is the test's evidence");
+        var files = new ArrayList<Path>(List.of(java, java.resolveSibling("OfflineAnalysis.java"), java.resolveSibling("OfflineAnalysisService.java")));
+        if (frontend != null) { files.add(frontend); var tab = frontend.resolveSibling("PolicyOfflineTab.tsx"); if (Files.exists(tab)) files.add(tab); }
+        for (Path file : files) {
+            String text = Files.readString(file).toLowerCase(Locale.ROOT);
+            for (String word : List.of("preset", "logs & monitor", "traffic csv export")) assertFalse(text.contains(word), file.getFileName() + " mentions a vendor preset: " + word);
+        }
+    }
+
+    // ---------------------------------------------------------------- 7. ROU-2: the log names the rule
+    static Case logCase(String loggedRule) {
+        var c = new Case(1, true);
+        c.objects.putAll(PolicyHygieneTest.objects()); c.model.put("any", new MObj(true, List.of(), null));
+        c.addLeaf("src", "address", Set.of(8), "ipv4-address: 192.0.2.8");
+        c.refs.add(List.of(List.of("src"), List.of("any"), List.of("port"))); c.refs.add(List.of(List.of("any"), List.of("any"), List.of("any"))); c.refs.add(List.of(List.of("any"), List.of("any"), List.of("any")));
+        c.chosen = 0; c.identifier = "ra";
+        // The log names the chosen rule for a flow whose source is NOT 192.0.2.8: the lookup engine decides rc (any/any deny), the log says ra.
+        c.rows.add(new Row(Kind.FLOW, "203.0.113.8", "198.51.100.8", "443", "tcp", "4", loggedRule, -2, -1, 443, 4));
+        return c;
+    }
+    @Test void logNamingTheRuleForRowsTheEngineSetsAsideNeverLeavesNotSeen() throws Exception {
+        // Today the engine alone attributes (section 4 says the log does). A flow the log gives to the chosen rule but the
+        // engine sets aside is a flow nobody attributed: no member that could have carried it may be called NOT_SEEN.
+        var c = logCase("ra"); c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
+        var result = c.run(true);
+        assertEquals(4L, result.get("otherRuleRows")); assertEquals(0L, result.get("attributedFlows"));
+        var usage = usageOf(result);
+        assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), usage.toString());
+        assertTrue(usage.stream().filter(e -> e.get("state").equals("UNKNOWN")).allMatch(e -> !e.get("reason").toString().isBlank()));
+        // A log that names another rule, or nothing, leaves the engine's answer untouched.
+        for (String other : List.of("rb", "", "OBJ-RULE-TWO")) {
+            var untouched = usageOf(logCase(other).run(true));
+            assertTrue(untouched.stream().anyMatch(e -> e.get("state").equals("NOT_SEEN")), other + " " + untouched);
+        }
+    }
+    @Disabled("DEFECT: RULE_OBJECT_USAGE_CONTRACT section 4 / ROU-2: with a rule identity column the log decides which rows belong to the rule; today only the lookup engine attributes, so the flow below is set aside and 'port' reads UNKNOWN (was NOT_SEEN) instead of USED with 4 flows")
+    @Test void logAttributionFollowsTheRuleIdentityColumn() throws Exception {
+        var c = logCase("ra"); c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
+        var result = c.run(true);
+        assertEquals(4L, result.get("attributedFlows")); assertEquals(0L, result.get("otherRuleRows"));
+        var port = usageOf(result).stream().filter(e -> e.get("objectId").equals("port")).findFirst().orElseThrow();
+        assertEquals("USED", port.get("state")); assertEquals(4L, port.get("flowCount"));
+    }
+    @Disabled("DEFECT: RULE_OBJECT_USAGE_CONTRACT section 4 / ROU-2: a row the log gives to another rule is not the chosen rule's; today a row the engine decides for the chosen rule is attributed whatever the log says, so its members read USED")
+    @Test void aRowTheLogGivesToAnotherRuleIsNotAttributed() throws Exception {
+        var c = logCase("rb"); c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
+        c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "rb", 8, -1, 443, 4));
+        var result = c.run(true);
+        assertEquals(0L, result.get("attributedFlows"));
+        assertEquals("NOT_SEEN", usageOf(result).stream().filter(e -> e.get("objectId").equals("src")).findFirst().orElseThrow().get("state"));
+    }
+}
