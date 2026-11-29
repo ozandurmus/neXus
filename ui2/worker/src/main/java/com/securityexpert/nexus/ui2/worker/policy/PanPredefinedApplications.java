@@ -19,7 +19,9 @@ import javax.xml.stream.XMLStreamReader;
  * ({@code type} and {@code code}). Everything else in the reply is skipped while streaming and never retained.
  * <p>Fail closed: a reply that is not {@code status="success"}, an application name outside the closed character set,
  * the same name twice, a value outside its closed shape (kept as {@code UNPARSED}, which the engine reads as unknown
- * ports) or more than {@link #MAX_APPLICATIONS} entries gives no catalogue at all ({@link Unreadable}).
+ * ports) or more than {@link #MAX_APPLICATIONS} entries gives no catalogue at all ({@link Unreadable}). A value whose
+ * element text lost characters to the 512 character accumulation limit, or whose element has a child element, is outside
+ * every closed shape and is kept as {@code UNPARSED}, never as the valid-looking part that was left.
  */
 final class PanPredefinedApplications {
     private PanPredefinedApplications() {}
@@ -48,6 +50,8 @@ final class PanPredefinedApplications {
             Deque<String> path = new ArrayDeque<>();
             String current = null; List<String> values = null; Map<String, String> icmp = new HashMap<>();
             StringBuilder text = new StringBuilder();
+            boolean dropped = false;                         // characters of the current element's text were lost to the limit
+            Deque<boolean[]> children = new ArrayDeque<>();  // per open element: has it had a child element?
             while (xml.hasNext()) {
                 int event = xml.next();
                 if (event == XMLStreamConstants.START_ELEMENT) {
@@ -58,7 +62,9 @@ final class PanPredefinedApplications {
                         if (!success) throw new Unreadable("STATUS_NOT_SUCCESS");
                     }
                     path.addLast(name);
-                    text.setLength(0);
+                    if (!children.isEmpty()) children.peekLast()[0] = true;
+                    children.addLast(new boolean[1]);
+                    text.setLength(0); dropped = false;
                     // response/result/application/entry: one application.
                     if (path.size() == 4 && name.equals("entry") && List.copyOf(path).subList(0, 3).equals(List.of("response", "result", "application"))) {
                         current = xml.getAttributeValue(null, "name");
@@ -68,10 +74,12 @@ final class PanPredefinedApplications {
                         values = new ArrayList<>(); icmp.clear();
                     }
                 } else if (event == XMLStreamConstants.CHARACTERS || event == XMLStreamConstants.CDATA) {
-                    if (current != null && text.length() < 512) text.append(xml.getText());
+                    if (current != null) { if (text.length() < 512) text.append(xml.getText()); else dropped = true; }
                 } else if (event == XMLStreamConstants.END_ELEMENT) {
                     String relative = current == null || path.size() < 5 ? null : String.join("/", List.copyOf(path).subList(4, path.size()));
-                    String value = text.toString().trim();
+                    // A text that lost characters, or an element with a child element, is outside every closed shape: UNPARSED.
+                    boolean mixed = children.removeLast()[0];
+                    String value = dropped || mixed ? "" : text.toString().trim();
                     if (relative != null) switch (relative) {
                         case "default/port/member" -> values.add("default/port: " + (PORT.matcher(value).matches() ? value : "UNPARSED"));
                         case "default/ident-by-ip-protocol" -> values.add("default/ident-by-ip-protocol: " + (NUMBER.matcher(value).matches() ? value : "UNPARSED"));
@@ -80,7 +88,7 @@ final class PanPredefinedApplications {
                             icmp.put(relative, NUMBER.matcher(value).matches() ? value : "UNPARSED");
                         default -> { }
                     }
-                    text.setLength(0);
+                    text.setLength(0); dropped = false;
                     if (path.size() == 4 && current != null) {
                         for (String family : List.of("icmp", "icmp6")) {
                             String base = "default/ident-by-" + family + "-type/";

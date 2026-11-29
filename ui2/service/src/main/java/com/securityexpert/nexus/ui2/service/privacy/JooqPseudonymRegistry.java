@@ -41,6 +41,13 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
         }
     }
 
+    /**
+     * What one claim transaction learned. The caches are updated from it only after the transaction returned, so a
+     * transaction that fails at commit leaves no pseudonym in this instance that the table does not hold (V54 kind of
+     * instability). {@code held} is false for the exhaustion answer, which is not stored.
+     */
+    private record Outcome(String pseudonym, boolean held, List<String> takenByOthers) {}
+
     @Override
     public String claim(String kind, String rawKey, List<String> candidates) {
         String rawCacheKey = kind + "|" + rawKey;
@@ -49,34 +56,34 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
         ensureLoaded();
         cached = byRaw.get(rawCacheKey);
         if (cached != null) return cached;
-        return transactionBoundary.inTransaction(dsl -> {
+        Outcome outcome = transactionBoundary.inTransaction(dsl -> {
             var existing = dsl.fetchOptional("select pseudonym from pseudonym_registry where kind = {0} and raw_key = {1}", kind, rawKey);
             if (existing.isPresent()) {
-                String p = existing.get().get(0, String.class);
-                byRaw.put(rawCacheKey, p);
-                taken.add(kind + "|" + p);
-                return p;
+                return new Outcome(existing.get().get(0, String.class), true, List.of());
             }
+            List<String> takenByOthers = new java.util.ArrayList<>();
             for (String candidate : candidates) {
                 String candidateKey = kind + "|" + candidate;
                 if (taken.contains(candidateKey)) continue;
                 int inserted = dsl.execute("insert into pseudonym_registry(kind, raw_key, pseudonym) values ({0}, {1}, {2}) "
                         + "on conflict do nothing", kind, rawKey, candidate);
                 if (inserted == 1) {
-                    taken.add(candidateKey);
-                    byRaw.put(rawCacheKey, candidate);
-                    return candidate;
+                    return new Outcome(candidate, true, takenByOthers);
                 }
-                taken.add(candidateKey);
                 var raced = dsl.fetchOptional("select pseudonym from pseudonym_registry where kind = {0} and raw_key = {1}", kind, rawKey);
                 if (raced.isPresent()) {
-                    String p = raced.get().get(0, String.class);
-                    byRaw.put(rawCacheKey, p);
-                    taken.add(kind + "|" + p);
-                    return p;
+                    // The conflict was on the raw key (another instance claimed it first): the candidate may still be free.
+                    return new Outcome(raced.get().get(0, String.class), true, takenByOthers);
                 }
+                takenByOthers.add(candidate);
             }
-            return candidates.get(0);
+            return new Outcome(candidates.get(0), false, takenByOthers);
         });
+        for (String candidate : outcome.takenByOthers()) taken.add(kind + "|" + candidate);
+        if (outcome.held()) {
+            taken.add(kind + "|" + outcome.pseudonym());
+            byRaw.put(rawCacheKey, outcome.pseudonym());
+        }
+        return outcome.pseudonym();
     }
 }
