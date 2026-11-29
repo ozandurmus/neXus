@@ -941,7 +941,10 @@ public final class FortiGateConfigPolicyParser {
 
         String scalar(String key) {
             List<String> v = fields.get(key);
-            return (v == null || v.isEmpty()) ? null : v.get(0);
+            if (v == null || v.isEmpty()) return null;
+            // A scalar key carries one value. A second value is text the reader did not understand: the joined text
+            // matches no literal the mapper knows, so the setting is UNKNOWN and never its first value (A0-FG-5).
+            return v.size() == 1 ? v.get(0) : String.join(" ", v);
         }
 
         List<String> list(String key) {
