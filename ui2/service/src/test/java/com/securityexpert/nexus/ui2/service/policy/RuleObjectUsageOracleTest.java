@@ -4,7 +4,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static org.junit.jupiter.api.Assertions.*;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.file.*;
@@ -26,11 +25,15 @@ import java.util.*;
  *   <tr><th>Id</th><th>Test</th><th>Status</th></tr>
  *   <tr><td>ROU-1</td><td>{@code RuleObjectUsageOracleTest#nearMissAndAmbiguousIdentifiersAreRefusedNeverGuessed};
  *       {@code OfflineAnalysisTest#oneRuleRefusesUnknownAndAmbiguousIdentifiers}</td><td>PROVEN</td></tr>
- *   <tr><td>ROU-2</td><td>Agreement / disagreement / unknown counters: {@code RuleObjectUsageOracleTest#generatedRulebasesAndLogsMatchTheBruteForceOracle}
- *       (identity-column cases). Attribution that follows the log is NOT implemented (section 4): see the two
- *       {@code @Disabled} tests of this class and {@code logNamingTheRuleForRowsTheEngineSetsAsideNeverLeavesNotSeen}</td>
- *       <td>NOT PROVEN (DEFECT: attribution always follows the lookup engine; the log decides nothing. The false {@code NOT_SEEN}
- *       it caused is closed towards UNKNOWN; the log-decides behaviour itself stays open)</td></tr>
+ *   <tr><td>ROU-2</td><td>Attribution follows the log: {@code #generatedRulebasesAndLogsMatchTheBruteForceOracle} (independent log-decides model over usable-chosen,
+ *       usable-other, empty, unknown and ambiguous rule values, rows the engine cannot decide, and the metamorphic check that rows given to another rule
+ *       change no member state), {@code #logAttributionFollowsTheRuleIdentityColumn}, {@code #aRowTheLogGivesToAnotherRuleIsNotAttributed},
+ *       {@code #aRowTheLookupCannotDecideIsAttributedByTheLogAndStillCountedUnknown}, {@code #aRowTheLogGivesNoUsableAnswerForStaysWithTheLookupEngine},
+ *       {@code #aMalformedRowIsNeverAttributedWhateverTheLogSays}. Disagreements counted, never resolved:
+ *       {@code #logAttributionDisagreementsAreCountedNeverResolved} and the agreement / disagreement / unknown counters of the oracle.
+ *       Flows the log gives to the chosen rule that cannot be attributed (IPv6, other protocol) stay UNKNOWN, never NOT_SEEN:
+ *       {@code #logNamingTheRuleForFlowsNoIntervalCanBeBuiltForNeverLeavesNotSeen}</td>
+ *       <td>PROVEN (automated validation only)</td></tr>
  *   <tr><td>ROU-3</td><td>{@code RuleObjectUsageOracleTest#generatedRulebasesAndLogsMatchTheBruteForceOracle},
  *       {@code #unresolvedCyclicDeepIncompleteAndOverBudgetNeverShowNotSeen}, {@code #negatedAnyIpv6AndNonTcpUdpMembersAreNotAuditable};
  *       {@code OfflineAnalysisTest#oneRuleNestedGroupShowsUsedAndNotSeenMembers}</td><td>PROVEN</td></tr>
@@ -221,7 +224,8 @@ class RuleObjectUsageOracleTest {
 
     static void fillRows(Case c) {
         var r = c.r; int n = 5 + r.n(56);
-        var reported = List.of("ra", "uuid-ra", "OBJ-RULE-ONE", "rb", "uuid-rb", "OBJ-RULE-TWO", "", "rc");
+        // usable (id, uuid, unique name), empty, a value no rule answers to, and a name two rules share (ambiguous).
+        var reported = List.of("ra", "uuid-ra", "OBJ-RULE-ONE", "rb", "uuid-rb", "OBJ-RULE-TWO", "", "rc", "uuid-rc", "zz-no-such-rule", "RA");
         for (int i = 0; i < n; i++) {
             String rule = r.pick(reported); long weight = 1 + r.n(9); String count = String.valueOf(weight);
             int roll = r.n(100);
@@ -258,38 +262,67 @@ class RuleObjectUsageOracleTest {
 
     // ---------------------------------------------------------------- expectations
     static final class Exp {
-        long rows, invalid, flows, attributed, other, unknown, agree, disagree, cmpUnknown, logGap; final long[] perRule = new long[3];
+        long rows, invalid, flows, attributed, other, unknown, unknownOnly, agree, disagree, cmpUnknown, logGap; final long[] perRule = new long[3];
         final List<Row> attributedRows = new ArrayList<>(); final List<List<Row>> byRule = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
-        final Map<Kind, Integer> kinds = new EnumMap<>(Kind.class);
+        final List<Row> setAsideByLog = new ArrayList<>();
+        final Map<Kind, Integer> kinds = new EnumMap<>(Kind.class); final Map<String, Long> tags = new TreeMap<>();
+        void tag(String key) { tags.merge(key, 1L, Long::sum); }
     }
-    /** -1 when the log names no single rule (blank, or a name two rules share). */
-    static int reportedRule(String reported) {
-        return switch (reported) { case "ra", "uuid-ra", "OBJ-RULE-ONE" -> 0; case "rb", "uuid-rb" -> 1; case "rc", "uuid-rc" -> 2; default -> -1; };
+    static final int EMPTY = -1, UNKNOWN_NAME = -2, AMBIGUOUS = -3;
+    /** What the log's rule column says: a rule index (0..2) when the value resolves to exactly one rule, else EMPTY, UNKNOWN_NAME (no rule answers to it) or AMBIGUOUS (two rules do). */
+    static int logAnswer(String reported) {
+        return switch (reported) {
+            case "ra", "uuid-ra", "OBJ-RULE-ONE" -> 0; case "rb", "uuid-rb" -> 1; case "rc", "uuid-rc" -> 2;
+            case "" -> EMPTY; case "OBJ-RULE-TWO" -> AMBIGUOUS; default -> UNKNOWN_NAME;
+        };
     }
+    /**
+     * The contract, section 4 / ROU-2, as an independent model. One-rule mode with a rule identity column: a usable log answer decides which rule
+     * the row belongs to (the chosen rule, or another one that sets it aside); an empty, unknown or ambiguous value gives no answer and the lookup
+     * engine's deciding rule attributes. The counters compare the log with the engine for every row, whoever the row is attributed to.
+     */
     static Exp expect(Case c, boolean oneRule) {
-        var e = new Exp();
+        var e = new Exp(); boolean engineBlind = !c.failures.isEmpty();
         for (Row row : c.rows) {
             e.rows++; e.kinds.merge(row.kind, 1, Integer::sum);
             if (row.invalid()) { e.invalid++; continue; }
             e.flows += row.weight;
-            boolean logNamesChosen = oneRule && c.identity && reportedRule(row.rule) == c.chosen;
-            if (row.kind != Kind.FLOW) { e.unknown += row.weight; if (c.identity) e.cmpUnknown += row.weight; if (logNamesChosen) e.logGap += row.weight; continue; }
+            int log = oneRule && c.identity ? logAnswer(row.rule) : EMPTY;
+            boolean logChosen = log == c.chosen, logOther = log >= 0 && log != c.chosen;
+            if (oneRule && c.identity) e.tag("log:" + (log >= 0 ? (logChosen ? "chosen" : "other") : log == EMPTY ? "empty" : log == UNKNOWN_NAME ? "unknown" : "ambiguous"));
+            if (row.kind != Kind.FLOW || engineBlind) {
+                // The lookup engine says UNKNOWN (IPv6, a protocol other than tcp/udp, or an incomplete snapshot).
+                e.unknown += row.weight; if (c.identity) e.cmpUnknown += row.weight;
+                if (logChosen && row.kind != Kind.FLOW) { e.logGap += row.weight; e.unknownOnly += row.weight; e.tag("engineUnknown:logChosenNotRepresentable"); }
+                else if (logChosen) { attribute(e, row, c.chosen, oneRule, c); e.tag("engineUnknown:attributedByLog"); }
+                else if (logOther) { e.other += row.weight; e.setAsideByLog.add(row); }
+                else e.unknownOnly += row.weight;
+                continue;
+            }
             int decider = 2;
-            for (int i = 0; i < 3 && decider == 2; i++) {
-                if (i == 2) break;
+            for (int i = 0; i < 2; i++) {
                 boolean in = true;
                 for (int d = 0; d < 3; d++) { var s = c.cellSet(i, d); in &= s == null || s.contains(row.value(d)); }
-                if (in) decider = i;
+                if (in) { decider = i; break; }
             }
-            if (oneRule && decider != c.chosen) { e.other += row.weight; if (logNamesChosen) e.logGap += row.weight; continue; }
-            e.attributed += row.weight; e.perRule[decider] += row.weight; e.byRule.get(decider).add(row);
-            if (decider == c.chosen || !oneRule) e.attributedRows.add(row);
             if (c.identity) {
-                int named = reportedRule(row.rule);
-                if (named < 0) e.cmpUnknown += row.weight; else if (named == decider) e.agree += row.weight; else e.disagree += row.weight;
+                int named = logAnswer(row.rule);
+                if (named == EMPTY || named == AMBIGUOUS) e.cmpUnknown += row.weight; else if (named == decider) e.agree += row.weight; else e.disagree += row.weight;
             }
+            int owner = !oneRule ? decider : logChosen ? c.chosen : logOther ? log : decider;
+            if (oneRule && owner != c.chosen) {
+                e.other += row.weight; if (logOther) e.setAsideByLog.add(row);
+                if (logOther && decider == c.chosen) e.tag("engineChosen:setAsideByLog");
+                continue;
+            }
+            if (oneRule && logChosen && decider != c.chosen) e.tag("engineOther:attributedByLog");
+            attribute(e, row, owner, oneRule, c);
         }
         return e;
+    }
+    private static void attribute(Exp e, Row row, int owner, boolean oneRule, Case c) {
+        e.attributed += row.weight; e.perRule[owner] += row.weight; e.byRule.get(owner).add(row);
+        if (owner == c.chosen || !oneRule) e.attributedRows.add(row);
     }
     static Map<String, Object> entry(String dimension, String id, String name, String parent, int depth, String state, long flows, String reason) {
         var e = new LinkedHashMap<String, Object>();
@@ -298,7 +331,7 @@ class RuleObjectUsageOracleTest {
         return e;
     }
     /** The log names the chosen rule for flows nobody attributed (the engine decided another rule, or could not decide): a member without an attributed flow is then UNKNOWN, never NOT_SEEN. */
-    static final String LOG_GAP = "the log names this rule for flows the lookup did not attribute to it";
+    static final String LOG_GAP = "the log names this rule for flows that could not be attributed (IPv6 or a protocol other than TCP or UDP)";
     static List<Map<String, Object>> expectUsage(Case c, Exp exp) {
         var out = new ArrayList<Map<String, Object>>();
         for (int d = 0; d < 3; d++) for (String ref : c.refs.get(c.chosen).get(d)) walk(c, out, d, ref, null, 0, exp);
@@ -338,7 +371,7 @@ class RuleObjectUsageOracleTest {
         assertEquals(e.flows, result.get("flowCount")); assertEquals(e.attributed, result.get("attributedFlows"));
         if (oneRule) assertEquals(e.other, result.get("otherRuleRows"));
         assertEquals(c.rows.stream().filter(r -> !r.invalid()).count(), (Long) result.get("rowCount") - (Long) result.get("invalidRows"), "rowCount = invalidRows + rows counted valid");
-        assertEquals(e.flows, e.attributed + e.other + e.unknown, "flows conserve across attributed + otherRuleRows + unknown");
+        assertEquals(e.flows, e.attributed + e.other + e.unknownOnly, "flows conserve across attributed + otherRuleRows + flows nobody could give to a rule (an UNKNOWN row the log also attributes or sets aside is counted once, here)");
         assertEquals(e.invalid, sum(result.get("parseStats")), "every invalid row has exactly one parse reason");
         assertEquals(e.unknown, sum(result.get("unknownStats")), "every undecidable flow has exactly one unknown reason");
         assertEquals(e.flows, sum(result.get("verdictStats")), "every valid flow has exactly one verdict");
@@ -348,6 +381,11 @@ class RuleObjectUsageOracleTest {
         if (oneRule) {
             assertEquals(1, rules.size()); assertEquals(RULE_IDS[c.chosen], rules.get(0).get("ruleId")); assertEquals(RULE_IDS[c.chosen], result.get("ruleId"));
             assertEquals(e.attributed, rules.get(0).get("flowCount"));
+            // The values of every attributed row (engine-attributed or log-attributed) feed the chosen rule's observed sets; nothing else does.
+            var mine = e.byRule.get(c.chosen);
+            assertEquals(mine.stream().map(x -> x.srcOff).distinct().count(), ((Number) rules.get(0).get("distinctSources")).longValue());
+            assertEquals(mine.stream().map(x -> x.dstOff).distinct().count(), ((Number) rules.get(0).get("distinctDestinations")).longValue());
+            assertEquals(mine.stream().map(x -> x.svc).distinct().count(), ((Number) rules.get(0).get("distinctServices")).longValue());
         } else {
             assertEquals(3, rules.size()); long total = 0;
             for (var rule : rules) {
@@ -373,16 +411,36 @@ class RuleObjectUsageOracleTest {
         var t = new Tally(); int attributedCases = 0, otherCases = 0, identityDisagree = 0;
         for (int i = 0; i < 300; i++) {
             var c = generate(1000 + i, i % 2 == 1);
+            // Every sixth case (all with a rule identity column) is an incomplete snapshot: the lookup engine answers UNKNOWN for every row, only the log can attribute.
+            if (i % 6 == 5) c.failures = List.of(new CollectionFailure("layer", "reason", "name", 0, null));
             try {
                 var e = expect(c, true); var result = c.run(true);
                 checkAccounting(c, result, e, true);
                 var usage = usageOf(result); var expected = expectUsage(c, e);
                 assertEquals(expected.size(), usage.size(), "one entry per expanded member");
-                for (int k = 0; k < expected.size(); k++) assertEquals(expected.get(k), usage.get(k), "entry " + k);
+                for (int k = 0; k < expected.size(); k++) {
+                    var want = expected.get(k);
+                    if (!c.failures.isEmpty()) want = entry((String) want.get("dimension"), (String) want.get("objectId"), (String) want.get("name"), (String) want.get("parentId"), (Integer) want.get("depth"), "UNKNOWN", 0L, "snapshot collection incomplete");
+                    assertEquals(want, usage.get(k), "entry " + k);
+                }
+                // The property the contract is built on, stated directly: NOT_SEEN means no attributed flow falls inside the member.
+                for (var entry : usage) if (entry.get("state").equals("NOT_SEEN")) {
+                    var members = c.set((String) entry.get("objectId")); int d = Arrays.asList(DIM).indexOf(entry.get("dimension"));
+                    for (Row row : e.attributedRows) assertFalse(members.contains(row.value(d)), "NOT_SEEN member holds an attributed flow: " + entry);
+                    assertTrue(e.logGap == 0 && c.failures.isEmpty(), "NOT_SEEN although a flow the log gave to this rule was left unattributed: " + entry);
+                }
+                // A row the log gave to another rule never moves a member of the chosen rule: the same log without those rows gives the same states.
+                if (c.identity && !e.setAsideByLog.isEmpty()) {
+                    var saved = new ArrayList<>(c.rows); c.rows.removeAll(e.setAsideByLog);
+                    try { if (c.rows.stream().anyMatch(x -> !x.invalid())) assertEquals(usage, usageOf(c.run(true)), "rows the log gave to another rule changed a member state"); }
+                    finally { c.rows.clear(); c.rows.addAll(saved); }
+                    t.add("metamorphic:setAsideRowsRemoved");
+                }
+                for (var tag : e.tags.entrySet()) t.counts.merge("tag:" + tag.getKey(), tag.getValue(), Long::sum);
                 for (var entry : usage) {
                     assertTrue(STATES.contains(entry.get("state")), "exactly one state of the closed set");
                     if (entry.get("state").equals("UNKNOWN") || entry.get("state").equals("NOT_AUDITABLE")) assertFalse(entry.get("reason").toString().isBlank(), "ROU-3 reason");
-                    if (entry.get("objectId").equals("any")) assertEquals("NOT_AUDITABLE", entry.get("state"));
+                    if (entry.get("objectId").equals("any") && c.failures.isEmpty()) assertEquals("NOT_AUDITABLE", entry.get("state"));
                 }
                 tallyStates(t, usage); for (var k : e.kinds.entrySet()) t.counts.merge("row:" + k.getKey(), (long) k.getValue(), Long::sum);
                 if (e.attributed > 0) attributedCases++; if (e.other > 0) otherCases++; if (e.disagree > 0) identityDisagree++;
@@ -396,6 +454,11 @@ class RuleObjectUsageOracleTest {
         assertTrue(t.get("state:NOT_AUDITABLE") >= 5, "any reached " + t.get("state:NOT_AUDITABLE"));
         for (Kind k : Kind.values()) assertTrue(t.get("row:" + k) >= 20, k + " rows reached " + t.get("row:" + k));
         assertTrue(attributedCases >= 100 && otherCases >= 100 && identityDisagree >= 10, attributedCases + " " + otherCases + " " + identityDisagree);
+        // Non-vacuity of the log-decides model: every kind of rule column value, and every way the log and the engine can part, was generated.
+        for (String tag : List.of("log:chosen", "log:other", "log:empty", "log:unknown", "log:ambiguous", "engineUnknown:attributedByLog", "engineUnknown:logChosenNotRepresentable",
+            "engineOther:attributedByLog", "engineChosen:setAsideByLog"))
+            assertTrue(t.get("tag:" + tag) >= 20, tag + " reached " + t.get("tag:" + tag) + " " + t.counts);
+        assertTrue(t.get("metamorphic:setAsideRowsRemoved") >= 50, "metamorphic reached " + t.get("metamorphic:setAsideRowsRemoved"));
     }
 
     // ---------------------------------------------------------------- 2. ROU-4, hard
@@ -630,45 +693,112 @@ class RuleObjectUsageOracleTest {
     }
 
     // ---------------------------------------------------------------- 7. ROU-2: the log names the rule
+    /** Rules ra (source 192.0.2.8, any, service "port"), rb and rc (any/any/any). The one row has source 203.0.113.8, so the lookup engine decides rb and never ra. */
     static Case logCase(String loggedRule) {
         var c = new Case(1, true);
         c.objects.putAll(PolicyHygieneTest.objects()); c.model.put("any", new MObj(true, List.of(), null));
         c.addLeaf("src", "address", Set.of(8), "ipv4-address: 192.0.2.8");
+        c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
         c.refs.add(List.of(List.of("src"), List.of("any"), List.of("port"))); c.refs.add(List.of(List.of("any"), List.of("any"), List.of("any"))); c.refs.add(List.of(List.of("any"), List.of("any"), List.of("any")));
         c.chosen = 0; c.identifier = "ra";
-        // The log names the chosen rule for a flow whose source is NOT 192.0.2.8: the lookup engine decides rc (any/any deny), the log says ra.
         c.rows.add(new Row(Kind.FLOW, "203.0.113.8", "198.51.100.8", "443", "tcp", "4", loggedRule, -2, -1, 443, 4));
         return c;
     }
-    @Test void logNamingTheRuleForRowsTheEngineSetsAsideNeverLeavesNotSeen() throws Exception {
-        // Today the engine alone attributes (section 4 says the log does). A flow the log gives to the chosen rule but the
-        // engine sets aside is a flow nobody attributed: no member that could have carried it may be called NOT_SEEN.
-        var c = logCase("ra"); c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
-        var result = c.run(true);
-        assertEquals(4L, result.get("otherRuleRows")); assertEquals(0L, result.get("attributedFlows"));
-        var usage = usageOf(result);
-        assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), usage.toString());
-        assertTrue(usage.stream().filter(e -> e.get("state").equals("UNKNOWN")).allMatch(e -> !e.get("reason").toString().isBlank()));
-        // A log that names another rule, or nothing, leaves the engine's answer untouched.
-        for (String other : List.of("rb", "", "OBJ-RULE-TWO")) {
-            var untouched = usageOf(logCase(other).run(true));
-            assertTrue(untouched.stream().anyMatch(e -> e.get("state").equals("NOT_SEEN")), other + " " + untouched);
+    static Map<String, Object> usageEntry(Map<String, Object> result, String objectId) {
+        return usageOf(result).stream().filter(e -> e.get("objectId").equals(objectId)).findFirst().orElseThrow();
+    }
+    @Test void logNamingTheRuleForFlowsNoIntervalCanBeBuiltForNeverLeavesNotSeen() throws Exception {
+        // The log gives the flow to the chosen rule, but the row is IPv6 or a protocol that is not tcp/udp: there is no interval to add, so nothing is attributed
+        // and no member that could have carried it may be called NOT_SEEN (ROU-4).
+        for (Row row : List.of(new Row(Kind.V6, "2001:db8::5", "198.51.100.8", "443", "tcp", "4", "ra", 0, 0, 0, 4),
+                               new Row(Kind.PROTO, "203.0.113.8", "198.51.100.8", "53", "icmp", "4", "uuid-ra", 0, 0, 0, 4))) {
+            var c = logCase("ra"); c.rows.clear(); c.rows.add(row);
+            var result = c.run(true);
+            assertEquals(0L, result.get("attributedFlows")); assertEquals(0L, result.get("otherRuleRows")); assertEquals(4L, result.get("comparisonUnknownCount"));
+            var usage = usageOf(result);
+            assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), usage.toString());
+            assertEquals("UNKNOWN", usageEntry(result, "port").get("state")); assertEquals(LOG_GAP, usageEntry(result, "port").get("reason"));
+            assertTrue(usage.stream().filter(e -> e.get("state").equals("UNKNOWN")).allMatch(e -> !e.get("reason").toString().isBlank()));
+            // The same row given to another rule is set aside and leaves the chosen rule's members alone.
+            var other = logCase("rb"); other.rows.clear(); other.rows.add(new Row(row.kind, row.src, row.dst, row.port, row.proto, row.count, "rb", 0, 0, 0, 4));
+            var set = other.run(true);
+            assertEquals(4L, set.get("otherRuleRows")); assertEquals(0L, set.get("attributedFlows")); assertEquals("NOT_SEEN", usageEntry(set, "port").get("state"));
         }
     }
-    @Disabled("DEFECT: RULE_OBJECT_USAGE_CONTRACT section 4 / ROU-2: with a rule identity column the log decides which rows belong to the rule; today only the lookup engine attributes, so the flow below is set aside and 'port' reads UNKNOWN (was NOT_SEEN) instead of USED with 4 flows")
+    @Test void aRowTheLogGivesNoUsableAnswerForStaysWithTheLookupEngine() throws Exception {
+        // The log gives no answer (empty, a name no rule answers to, a name two rules share): the engine decides rb, the row is set aside, as before ROU-2.
+        for (String none : List.of("", "zz-no-such-rule", "RA", "OBJ-RULE-TWO")) {
+            var untouched = usageOf(logCase(none).run(true));
+            assertTrue(untouched.stream().anyMatch(e -> e.get("state").equals("NOT_SEEN")), none + " " + untouched);
+            var result = logCase(none).run(true); assertEquals(4L, result.get("otherRuleRows")); assertEquals(0L, result.get("attributedFlows"));
+        }
+        // ... and with a row the engine decides for the chosen rule, the same four values attribute it, whatever the unusable value was.
+        for (String none : List.of("", "zz-no-such-rule", "RA", "OBJ-RULE-TWO")) {
+            var c = logCase(none); c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", none, 8, -1, 443, 4));
+            var result = c.run(true);
+            assertEquals(4L, result.get("attributedFlows"), none); assertEquals(0L, result.get("otherRuleRows"), none);
+            assertEquals("USED", usageEntry(result, "src").get("state"), none);
+        }
+    }
+    @Test void logAttributionDisagreementsAreCountedNeverResolved() throws Exception {
+        // Log says the chosen rule, engine decides rb: attributed, counted as a disagreement.
+        var against = logCase("ra").run(true);
+        assertEquals(4L, against.get("attributedFlows")); assertEquals(4L, against.get("disagreementCount")); assertEquals(0L, against.get("agreementCount")); assertEquals(0L, against.get("comparisonUnknownCount"));
+        // Log says rb, engine decides rb: agreement, set aside, still counted (set-aside rows are counted too).
+        var agree = logCase("rb").run(true);
+        assertEquals(4L, agree.get("otherRuleRows")); assertEquals(4L, agree.get("agreementCount")); assertEquals(0L, agree.get("disagreementCount"));
+        // Log says rb, engine decides the chosen rule ra: the row is set aside against the engine, counted as a disagreement, and its members are not credited.
+        var c = logCase("rb"); c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "rb", 8, -1, 443, 4));
+        var result = c.run(true);
+        assertEquals(0L, result.get("attributedFlows")); assertEquals(4L, result.get("otherRuleRows")); assertEquals(4L, result.get("disagreementCount")); assertEquals(0L, result.get("agreementCount"));
+        assertEquals("NOT_SEEN", usageEntry(result, "src").get("state")); assertEquals("NOT_SEEN", usageEntry(result, "port").get("state"));
+        // An unknown name does not answer: the engine attributes (ra here) and the value counts as a disagreement, as before.
+        var unknownName = logCase("zz-no-such-rule"); unknownName.rows.clear(); unknownName.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "zz-no-such-rule", 8, -1, 443, 4));
+        var u = unknownName.run(true); assertEquals(4L, u.get("attributedFlows")); assertEquals(4L, u.get("disagreementCount"));
+    }
+    @Test void aRowTheLookupCannotDecideIsAttributedByTheLogAndStillCountedUnknown() throws Exception {
+        var c = logCase("ra"); c.failures = List.of(new CollectionFailure("layer", "reason", "name", 0, null));
+        var result = c.run(true);
+        assertEquals(4L, result.get("attributedFlows")); assertEquals(0L, result.get("otherRuleRows")); assertEquals(4L, result.get("comparisonUnknownCount"));
+        assertEquals(List.of(Map.of("statReason", "snapshot collection incomplete", "count", 4L)), result.get("unknownStats"));
+        assertEquals(4L, OfflineAnalysisTest.rules(result).get(0).get("flowCount"));
+        // The snapshot is incomplete: every member stays UNKNOWN (ROU-4) even though a flow was attributed.
+        assertTrue(usageOf(result).stream().allMatch(e -> e.get("state").equals("UNKNOWN") && e.get("reason").equals("snapshot collection incomplete")));
+        // Without the log's answer the same row is not attributed.
+        var blank = logCase(""); blank.failures = c.failures; var b = blank.run(true);
+        assertEquals(0L, b.get("attributedFlows")); assertEquals(0L, b.get("otherRuleRows"));
+        // Another rule's row is set aside.
+        var other = logCase("rb"); other.failures = c.failures; assertEquals(4L, other.run(true).get("otherRuleRows"));
+    }
+    @Test void aMalformedRowIsNeverAttributedWhateverTheLogSays() throws Exception {
+        var c = logCase("ra"); c.rows.clear();
+        for (String port : List.of("70000", "abc", "")) c.rows.add(new Row(Kind.BAD_PORT, "192.0.2.8", "198.51.100.8", port, "tcp", "4", "ra", 0, 0, 0, 4));
+        c.rows.add(new Row(Kind.BAD_COUNT, "192.0.2.8", "198.51.100.8", "443", "tcp", "0", "ra", 0, 0, 0, 4));
+        c.rows.add(new Row(Kind.BAD_ADDR, "192.0.2.256", "198.51.100.8", "443", "tcp", "4", "ra", 0, 0, 0, 4));
+        c.rows.add(new Row(Kind.SHORT, "192.0.2.8", "198.51.100.8", "", "", "", "ra", 0, 0, 0, 4));
+        var result = c.run(true);
+        assertEquals(6L, result.get("invalidRows")); assertEquals(0L, result.get("attributedFlows")); assertEquals(0L, result.get("otherRuleRows")); assertEquals(0L, result.get("flowCount"));
+        assertEquals(0L, OfflineAnalysisTest.rules(result).get(0).get("flowCount"));
+    }
     @Test void logAttributionFollowsTheRuleIdentityColumn() throws Exception {
-        var c = logCase("ra"); c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
+        var c = logCase("ra");
         var result = c.run(true);
         assertEquals(4L, result.get("attributedFlows")); assertEquals(0L, result.get("otherRuleRows"));
         var port = usageOf(result).stream().filter(e -> e.get("objectId").equals("port")).findFirst().orElseThrow();
         assertEquals("USED", port.get("state")); assertEquals(4L, port.get("flowCount"));
+        // The attributed row feeds the chosen rule's observed values exactly as an engine-attributed row does.
+        var rule = OfflineAnalysisTest.rules(result).get(0);
+        assertEquals(4L, rule.get("flowCount")); assertEquals(1, rule.get("distinctSources")); assertEquals(1, rule.get("distinctDestinations")); assertEquals(1, rule.get("distinctServices"));
+        // Whole policy mode ignores the log's answer: the engine decides rb for the same row, ra sees nothing.
+        var whole = c.run(false);
+        assertEquals(4L, whole.get("attributedFlows"));
+        for (var r : OfflineAnalysisTest.rules(whole)) assertEquals(r.get("ruleId").equals("rb") ? 4L : 0L, r.get("flowCount"), r.get("ruleId").toString());
     }
-    @Disabled("DEFECT: RULE_OBJECT_USAGE_CONTRACT section 4 / ROU-2: a row the log gives to another rule is not the chosen rule's; today a row the engine decides for the chosen rule is attributed whatever the log says, so its members read USED")
     @Test void aRowTheLogGivesToAnotherRuleIsNotAttributed() throws Exception {
-        var c = logCase("rb"); c.objects.put("port", PolicyHygieneTest.object("port", "service", "protocol: tcp", "port: 443"));
+        var c = logCase("rb");
         c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "rb", 8, -1, 443, 4));
         var result = c.run(true);
-        assertEquals(0L, result.get("attributedFlows"));
+        assertEquals(0L, result.get("attributedFlows")); assertEquals(4L, result.get("otherRuleRows"));
         assertEquals("NOT_SEEN", usageOf(result).stream().filter(e -> e.get("objectId").equals("src")).findFirst().orElseThrow().get("state"));
     }
 }
