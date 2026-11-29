@@ -1,0 +1,376 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneTest.NOW;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.PAN_ID;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.PAN_OBJECTS;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.ZA;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.ZB;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.ZC;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.panRule;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.panRuleCells;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.panSection;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyUnionCoverTest.panSnapshot;
+import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.Mockito.mock;
+import org.junit.jupiter.api.Test;
+import java.util.*;
+
+/**
+ * Policy Insights phase P2 for Palo Alto packages (POLICY_INSIGHTS_DESIGN_2026_11_24.md sections 3.3, 4, 7 and 9): the
+ * read-only {@code /insights} list and {@code /insights/{id}} detail answer a Palo Alto device-group package with graded,
+ * fail-closed insights; ASA and FortiGate stay {@code supported=false}; the AIView projection hides every planted
+ * device-group, zone, rule, profile, log-forwarding and object name and keeps the grades and counts. Synthetic data only
+ * (DG-ALPHA-01 style labels, 192.0.2.0/24 and 198.51.100.0/24). Automated validation only: nothing here is
+ * real-environment evidence.
+ */
+class PolicyInsightsPanTest {
+    final ObjectMapper mapper = new ObjectMapper();
+    final TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(new byte[32]);
+    final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
+    final PolicyQueryService query = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips);
+
+    /** Profile group and log forwarding readable and equal: the full effect signature is known. */
+    static final Map<String, List<String>> PROF_A = Map.of("profile-setting/group", List.of("PROF-ALPHA"), "log-setting", List.of("LOG-FWD-ALPHA"));
+    static final List<String> I1_TO_I7 = List.of("I1", "I2", "I3", "I4", "I5", "I7");
+
+    JsonNode json(Object body) { return mapper.valueToTree(body); }
+    JsonNode masked(Object body) { return json(PolicyPrivacy.mask(mapper.convertValue(body, Map.class), "", names, ips)); }
+    static PolicyInsights.Report report(PolicySnapshot snapshot, Map<String, Integer> windows) {
+        return PolicyInsights.analyze(snapshot, PolicyHygiene.analyze(snapshot, 90, NOW, 250000), null, windows, 90);
+    }
+    static List<PolicyInsights.Insight> of(PolicyInsights.Report report, String type) { return report.insights().stream().filter(i -> i.type().equals(type)).toList(); }
+    static List<String> ruleIds(PolicyInsights.Insight insight) { return insight.rules().stream().map(PolicyInsights.RuleRef::ruleId).toList(); }
+    static PolicySnapshot withTargets(PolicySnapshot base, List<Target> targets) {
+        var m = base.metadata();
+        return new PolicySnapshot(new Metadata(m.id(), m.sourceId(), m.sourceName(), m.vendor(), m.containerId(), m.containerName(), m.name(),
+            m.collectedAt(), m.artefactRef(), targets), base.sections(), base.objects(), base.failures());
+    }
+    static PolicySnapshot withObjects(PolicySnapshot base, Map<String, PolicyObject> extra) {
+        var objects = new LinkedHashMap<>(base.objects()); objects.putAll(extra);
+        return new PolicySnapshot(base.metadata(), base.sections(), objects, base.failures());
+    }
+    static PolicySnapshot incomplete(PolicySnapshot base) {
+        return new PolicySnapshot(base.metadata(), base.sections(), base.objects(), List.of(new CollectionFailure("layer", "COLLECTION_PENDING")));
+    }
+
+    /** One device group, pre phase: r2 (one host) is fully covered by r1 (a /31) with the same action and zones. */
+    static PolicySnapshot shadowPackage() {
+        return panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("r1", 1, "allow", List.of(ZA), List.of(ZC), "lo", "any", "svc-p1", PROF_A),
+            panRule("r2", 2, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", PROF_A)));
+    }
+
+    @Test void aPaloAltoPackageAnswersTheListAndTheDetail() {
+        var snapshot = shadowPackage();
+        var body = json(query.insights(snapshot, 0, "", "", 90).body());
+        assertEquals("PAN", body.path("vendor").asText());
+        assertTrue(body.path("supported").asBoolean());
+        assertTrue(body.path("complete").asBoolean());
+        assertEquals(2, body.path("counts").path("rules").asInt());
+        assertEquals(body.path("total").asInt(), body.path("insights").size());
+        for (String block : List.of("unionCover", "partialShadow", "merge", "safeReorder", "byType", "byGrade")) assertTrue(body.has(block), block);
+        var i1 = json(query.insights(snapshot, 0, "I1", "", 90).body()).path("insights");
+        assertEquals(1, i1.size());
+        assertEquals("PROVEN", i1.get(0).path("evidenceGrade").asText());
+        assertEquals(PolicyInsights.INSTALL_STATE_NOT_VERIFIED, i1.get(0).path("insightCaveats").get(0).asText());
+        assertEquals("r2", i1.get(0).path("rules").get(0).path("ruleId").asText());
+        assertEquals("r1", i1.get(0).path("rules").get(1).path("ruleId").asText());
+
+        var detail = json(query.insightDetail(snapshot, i1.get(0).path("insightId").asText(), 90).orElseThrow().body());
+        assertEquals(2, detail.path("rules").size());
+        assertEquals(List.of("r2", "r1"), List.of(detail.path("rules").get(0).path("id").asText(), detail.path("rules").get(1).path("id").asText()));
+        assertEquals(0, detail.path("objects").size(), "no Palo Alto object inventory: the insight's own objects are empty, not guessed");
+        assertTrue(detail.path("ruleObjects").size() > 0, "the objects the compared cells name are listed");
+        for (JsonNode o : detail.path("ruleObjects")) assertEquals(0, o.path("values").size());
+        assertTrue(query.insightDetail(snapshot, "not-an-insight", 90).isEmpty());
+    }
+
+    @Test void asaAndFortiGateStayUnsupportedNeverAnEmptyList() {
+        for (String vendor : List.of("ASA", "FGT")) {
+            var snapshot = PolicyUnionCoverTest.unsupportedVendorSnapshot(vendor);
+            var body = json(query.insights(snapshot, 0, "", "", 90).body());
+            assertEquals(vendor, body.path("vendor").asText());
+            assertFalse(body.path("supported").asBoolean(), vendor);
+            assertFalse(body.has("insights"), vendor); assertFalse(body.has("counts"), vendor); assertFalse(body.has("notEvaluable"), vendor);
+            assertTrue(query.insightDetail(snapshot, "x", 90).isEmpty(), vendor);
+            assertFalse(json(query.proposal(snapshot, 90).body()).path("supported").asBoolean(), vendor);
+        }
+    }
+
+    @Test void anIncompleteSnapshotGivesNoProvenRuleInsight() {
+        var stored = incomplete(panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("r1", 1, "allow", List.of(ZA), List.of(ZC), "lo", "any", "svc-p1", PROF_A),
+            panRule("r2", 2, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", PROF_A),
+            panRule("r3", 3, "allow", List.of(ZA), List.of(ZC), "hi", "any", "svc-p1", PROF_A),
+            panRule("r4", 4, "allow", List.of(ZA), List.of(ZC), "net", "any", "svc-p1", PROF_A))));
+        var report = report(stored, Map.of());
+        assertFalse(report.complete());
+        var i1 = of(report, "I1");
+        assertEquals(1, i1.size(), "the full shadow is still listed, with its reason");
+        assertEquals(PolicyInsights.NOT_EVALUABLE, i1.get(0).grade());
+        assertEquals(List.of(PolicyInsights.SHADOW_INCOMPLETE), i1.get(0).evidence());
+        assertEquals(PolicyInsights.NEW_COLLECTION, i1.get(0).needs()); assertEquals(PolicyInsights.PROVEN, i1.get(0).raiseGrade());
+        assertTrue(i1.get(0).caveats().isEmpty(), "only a PROVEN insight carries the install-state caveat");
+        for (var i : report.insights()) if (I1_TO_I7.contains(i.type())) assertNotEquals(PolicyInsights.PROVEN, i.grade(), i.type() + " " + ruleIds(i));
+        assertTrue(report.unionCover().notEvaluable().stream().anyMatch(m -> PolicyUnionCover.INCOMPLETE.equals(m.get("unionReason"))));
+        // The same package complete: r4 (the /30) is covered by r1 and r3 together (I3), r2 is the I1.
+        var complete = report(new PolicySnapshot(stored.metadata(), stored.sections(), stored.objects()), Map.of());
+        assertEquals(PolicyInsights.PROVEN, of(complete, "I1").get(0).grade());
+        assertEquals(List.of(PolicyInsights.PROVEN), of(complete, "I3").stream().map(PolicyInsights.Insight::grade).toList());
+        // Through the read path: the list says complete=false and carries no PROVEN rule insight either.
+        var body = json(query.insights(stored, 0, "", "", 90).body());
+        assertFalse(body.path("complete").asBoolean());
+        for (JsonNode row : body.path("insights"))
+            if (I1_TO_I7.contains(row.path("insightType").asText())) assertNotEquals("PROVEN", row.path("evidenceGrade").asText());
+    }
+
+    @Test void anExhaustedWorkBudgetIsNotEvaluableNeverProven() {
+        var snapshot = panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("r1", 1, "allow", List.of(ZA), List.of(ZC), "lo", "any", "svc-p1", PROF_A),
+            panRule("r2", 2, "allow", List.of(ZA), List.of(ZC), "hi", "any", "svc-p1", PROF_A),
+            panRule("r3", 3, "allow", List.of(ZA), List.of(ZC), "net", "any", "svc-p1", PROF_A)));
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        var full = PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90);
+        assertEquals(List.of(PolicyInsights.PROVEN), of(full, "I3").stream().map(PolicyInsights.Insight::grade).toList(), "the unlimited pass proves the cover");
+        var starved = PolicyUnionCover.analyze(snapshot, hygiene, 1, 1);
+        var report = PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90, starved);
+        var i3 = of(report, "I3");
+        assertFalse(i3.isEmpty());
+        for (var i : i3) {
+            assertEquals(PolicyInsights.NOT_EVALUABLE, i.grade());
+            assertEquals(List.of(PolicyInsights.I3_BUDGET), i.evidence());
+            assertEquals(PolicyUnionCover.BUDGET, i.counter().get("unionReason"));
+        }
+        assertEquals(0, report.unionCover().covered());
+        assertTrue(report.unionCover().notProven() > 0, "Q8: the budget hit is counted");
+        var partial = PolicyPartialShadow.analyze(snapshot, hygiene, starved, 1, 1);
+        var i4 = of(PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90, starved, partial), "I4");
+        for (var i : i4) assertEquals(PolicyInsights.NOT_EVALUABLE, i.grade());
+    }
+
+    @Test void noMoveOrMergeCrossesPrePostOrADeviceGroupAndAnAnchorBlocksAMove() {
+        // Shared pre / DG pre / DG post. dCross overlaps Shared pre s1 (other section), pAnchor (application-default) sits
+        // between pBroad and pBlocked, pSafe* share a known profile group and log setting.
+        var stored = panSnapshot(
+            panSection("Shared", "pre-rulebase",
+                panRule("s1", 1, "allow", List.of(ZA), List.of(ZB), "lo", "any", "svc-p1", Map.of())),
+            panSection("DG-ALPHA-01", "pre-rulebase",
+                panRule("dCross", 1, "allow", List.of(ZA), List.of(ZB), "net", "any", "svc-p1", Map.of()),
+                panRule("dBroad", 2, "allow", List.of(ZC), List.of(ZB), "lo", "any", "svc-p1", Map.of("profile-setting/group", List.of("PROF-ALPHA"))),
+                panRule("dSpec", 3, "allow", List.of(ZC), List.of(ZB), "net", "any", "svc-p1", Map.of("profile-setting/group", List.of("PROF-BRAVO")))),
+            panSection("DG-ALPHA-01", "post-rulebase",
+                panRule("pBroad", 1, "allow", List.of(ZC), List.of(ZB), "lo", "other", "svc-p2", Map.of()),
+                panRule("pAnchor", 2, "allow", List.of(ZC), List.of(ZB), "h0", "other", PolicyUnionCoverTest.panAppDefaultRef(), Map.of()),
+                panRule("pBlocked", 3, "allow", List.of(ZC), List.of(ZB), "net", "other", "svc-p2", Map.of()),
+                panRule("pSafeBroad", 4, "allow", List.of(ZB), List.of(ZC), "lo", "other", "svc-p2", Map.of("profile-setting/group", List.of("PROF-ALPHA"))),
+                panRule("pSafeSpec", 5, "allow", List.of(ZB), List.of(ZC), "net", "other", "svc-p2", Map.of("profile-setting/group", List.of("PROF-ALPHA")))));
+        var report = report(stored, Map.of());
+        Map<String, String> sectionOf = new HashMap<>();
+        for (var s : stored.sections()) for (var r : s.rules()) sectionOf.put(r.id(), s.id());
+        var i7 = of(report, "I7");
+        assertEquals(List.of("dSpec", "pSafeSpec"), i7.stream().map(i -> i.rules().get(0).ruleId()).toList());
+        for (var i : i7) {
+            assertEquals(PolicyInsights.PROVEN, i.grade());
+            String home = sectionOf.get(i.rules().get(0).ruleId());
+            for (var ref : i.rules()) assertEquals(home, sectionOf.get(ref.ruleId()), "an I7 move never leaves its section: " + ref.ruleId());
+            assertFalse(ruleIds(i).contains("pAnchor"), "an anchor is never crossed");
+        }
+        // dSpec's profile group differs from dBroad's: verdict-safe, inspection changes; pSafeSpec: the Palo Alto SAFE wording.
+        assertEquals(List.of(PolicyInsights.I7_INSPECTION), i7.get(0).evidence());
+        assertEquals(PolicyReorder.SAFE_INSPECTION_CHANGES, i7.get(0).counter().get("reorderResult"));
+        assertEquals(List.of(PolicyInsights.I7_SAFE_PAN), i7.get(1).evidence());
+        assertEquals(PolicyReorder.SAFE, i7.get(1).counter().get("reorderResult"));
+        assertFalse(i7.get(1).evidence().get(0).contains("Check Point"));
+        assertEquals(1, report.safeReorder().crossesSection(), "the pre/Shared move is refused and counted");
+        assertEquals(1, report.safeReorder().anchorBlocked(), "the move across the application rule is refused and counted");
+        // I5: nothing merges across a section boundary or with the anchor.
+        for (var i : of(report, "I5")) {
+            assertEquals(sectionOf.get(i.rules().get(0).ruleId()), sectionOf.get(i.rules().get(1).ruleId()));
+            assertFalse(ruleIds(i).contains("pAnchor"));
+        }
+        // I1-I4: the anchor takes part in no proven cover or overlap.
+        for (var i : report.insights())
+            if (Set.of("I3", "I4").contains(i.type()) && i.grade().equals(PolicyInsights.PROVEN)) assertFalse(ruleIds(i).contains("pAnchor"), i.type());
+    }
+
+    @Test void targetedAndApplicationRulesAreAnchorsForCoverMergeAndMove() {
+        // r1 is a targeted rule and r2 an application rule; without them r3+r4 would cover r5 (I3), r4 would merge with
+        // its neighbours and r5 would promote above them.
+        var stored = panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("r1", 1, "allow", List.of(ZA), List.of(ZC), "lo", "any", "svc-p1", Map.of("target-selectors", List.of("SERIAL-ALPHA-01"))),
+            panRuleCells("r2", 2, true, "allow", "start=no, end=yes", List.of(ZA), List.of(ZC), List.of("hi"), List.of("any"), List.of("svc-p1"),
+                List.of(PolicyUnionCoverTest.panContentAppRef()), PROF_A),
+            panRule("r5", 3, "allow", List.of(ZA), List.of(ZC), "net", "any", "svc-p1", PROF_A)));
+        var report = report(stored, Map.of());
+        for (var i : report.insights()) {
+            if (!I1_TO_I7.contains(i.type()) || !i.grade().equals(PolicyInsights.PROVEN)) continue;
+            if (Set.of("I3", "I5", "I7").contains(i.type())) {
+                assertFalse(ruleIds(i).contains("r1"), "a targeted rule is never part of a cover, merge or move: " + i.type());
+                assertFalse(ruleIds(i).contains("r2"), "an application rule is never part of a cover, merge or move: " + i.type());
+            }
+        }
+        assertTrue(of(report, "I3").stream().noneMatch(i -> i.grade().equals(PolicyInsights.PROVEN)), "anchors never make a union cover");
+        assertTrue(of(report, "I1").isEmpty(), "a targeted or application rule never covers alone");
+    }
+
+    @Test void aMergeNeedsAKnownEqualProfileGroupAndCarriesThePaloAltoWording() {
+        var known = panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("a", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", PROF_A),
+            panRule("b", 2, "allow", List.of(ZA), List.of(ZC), "h2", "any", "svc-p1", PROF_A)));
+        var i5 = of(report(known, Map.of()), "I5");
+        assertEquals(1, i5.size());
+        assertEquals(PolicyInsights.PROVEN, i5.get(0).grade());
+        assertEquals(List.of(PolicyInsights.I5_MERGE_PAN), i5.get(0).evidence());
+        assertEquals(List.of("a", "b"), ruleIds(i5.get(0)));
+        // No profile group collected: the effect signature is UNKNOWN, so the pair is refused (counted), never offered.
+        var unknown = panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("a", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", Map.of()),
+            panRule("b", 2, "allow", List.of(ZA), List.of(ZC), "h2", "any", "svc-p1", Map.of())));
+        var report = report(unknown, Map.of());
+        assertTrue(of(report, "I5").isEmpty());
+        assertEquals(1, report.merge().differentEffect());
+        // The same pair split across pre and post is never a merge.
+        var split = panSnapshot(
+            panSection("DG-ALPHA-01", "pre-rulebase", panRule("a", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", PROF_A)),
+            panSection("DG-ALPHA-01", "post-rulebase", panRule("b", 1, "allow", List.of(ZA), List.of(ZC), "h2", "any", "svc-p1", PROF_A)));
+        assertTrue(of(report(split, Map.of()), "I5").isEmpty());
+    }
+
+    @Test void disabledAndScheduleInsightsReadTheStoredFlagAndScheduleAndAnUncollectedScheduleIsNotEvaluable() {
+        String ended = "sched-ended", missing = ref(PAN_ID, "schedule", "SCHED-UNCOLLECTED");
+        var stored = withObjects(panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRuleCells("off", 1, false, "allow", "start=no, end=yes", List.of(ZA), List.of(ZC), List.of("h0"), List.of("any"), List.of("svc-p1"), List.of("any"), Map.of()),
+            panRule("old", 2, "allow", List.of(ZA), List.of(ZC), "h1", "any", "svc-p1", Map.of("schedule", List.of(ended))),
+            panRule("gap", 3, "allow", List.of(ZA), List.of(ZC), "h2", "any", "svc-p1", Map.of("schedule", List.of(missing))),
+            panRule("stub", 4, "allow", List.of(ZB), List.of(ZC), "h3", "any", "svc-p1", Map.of("schedule", List.of("sched-1"))),
+            panRule("plain", 5, "allow", List.of(ZB), List.of(ZC), "h0", "other", "svc-p2", Map.of()))),
+            Map.of(ended, new PolicyObject(ended, "OBJ-SCHED-ENDED", "schedule", List.of(), List.of(), "RESOLVED",
+                new PolicySchedule("one-time", null, "2026-01-01T00:00", List.of(), "UTC", true))));
+        var report = report(stored, Map.of());
+        var i8 = of(report, "I8");
+        assertEquals(List.of("off"), i8.stream().map(i -> i.rules().get(0).ruleId()).toList());
+        assertEquals(PolicyInsights.PROVEN, i8.get(0).grade());
+        Map<String, String> i9 = new TreeMap<>();
+        for (var i : of(report, "I9")) i9.put(i.rules().get(0).ruleId(), i.grade());
+        assertEquals(Map.of("old", PolicyInsights.PROVEN, "gap", PolicyInsights.NOT_EVALUABLE, "stub", PolicyInsights.NOT_EVALUABLE), i9,
+            "an uncollected Palo Alto schedule is NOT_EVALUABLE, not 'no schedule'; a rule without a schedule has no I9");
+        for (var i : of(report, "I9")) if (i.grade().equals(PolicyInsights.NOT_EVALUABLE)) {
+            assertEquals(List.of("Schedule evidence is incomplete."), i.evidence());
+            assertEquals(PolicyInsights.NEW_COLLECTION, i.needs());
+        }
+    }
+
+    static final List<Target> TWO_MEMBERS = List.of(new Target("dev-fw-01", "FW-TANGO-04", "vsys1", "in-sync"), new Target("dev-fw-02", "FW-JULIET-06", "vsys1", "in-sync"));
+    static FirewallHits member(String device, Long hits) { return new FirewallHits(device, "vsys1", hits, null, null, null, null, NOW.toString()); }
+    static Rule counted(Rule rule, Long hits, List<FirewallHits> members) {
+        return rule.withHitCounts(new HitCounts(hits, null, null, "device", NOW.toString(), null, members).withLevel());
+    }
+
+    @Test void zeroHitsNeedEveryTargetAndAMissingTargetIsANamedReasonNeverAZero() {
+        var stored = withTargets(panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            counted(panRule("all", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", Map.of()), 0L, List.of(member("dev-fw-01", 0L), member("dev-fw-02", 0L))),
+            // The aggregate leaves the sum null when one member did not answer (PolicyHitCounts.aggregate).
+            counted(panRule("half", 2, "allow", List.of(ZA), List.of(ZC), "h1", "any", "svc-p1", Map.of()), null, List.of(member("dev-fw-01", 0L))),
+            counted(panRule("nulled", 3, "allow", List.of(ZA), List.of(ZC), "h2", "any", "svc-p1", Map.of()), 0L, List.of(member("dev-fw-01", 0L), member("dev-fw-02", null))),
+            panRule("none", 4, "allow", List.of(ZA), List.of(ZC), "h3", "any", "svc-p1", Map.of()))), TWO_MEMBERS);
+        var report = report(stored, Map.of());
+        var i10 = of(report, "I10");
+        assertEquals(List.of("all"), i10.stream().map(i -> i.rules().get(0).ruleId()).toList(), "a missing target answer is never a zero");
+        assertEquals(PolicyInsights.INDICATED, i10.get(0).grade(), "the counter window is unknown");
+        assertEquals("device", i10.get(0).counter().get("hitSource"));
+        assertEquals(0L, ((Number) i10.get(0).counter().get("hits")).longValue());
+        // A measured window on every target raises it to SUPPORTED (the tested condition phase P3 feeds).
+        assertEquals(PolicyInsights.SUPPORTED, of(report(stored, Map.of("all", 120)), "I10").get(0).grade());
+        assertEquals(3, report.counts().hitsMissing()); assertEquals(1, report.counts().hitsCollected());
+        Map<String, Integer> named = new TreeMap<>();
+        for (var n : report.notEvaluable()) if (n.insightType().equals("I10")) named.put(n.evidence(), n.rules());
+        assertEquals(Map.of(PolicyInsights.HITS_TARGET_MISSING, 2, "Hit counts were not collected or are invalid.", 1), named);
+        for (var n : report.notEvaluable()) if (n.insightType().equals("I10")) {
+            assertEquals(PolicyInsights.SUPPORTED, n.raiseGrade()); assertEquals(PolicyInsights.NEW_COLLECTION, n.needs());
+        }
+    }
+
+    @Test void unusedAndDuplicateObjectsAreNotEvaluableWithAReasonWithoutAnObjectInventory() {
+        var report = report(shadowPackage(), Map.of());
+        assertTrue(of(report, "I11").isEmpty()); assertTrue(of(report, "I12").isEmpty());
+        var byType = new LinkedHashMap<String, PolicyInsights.NotEvaluable>();
+        report.notEvaluable().forEach(n -> byType.put(n.insightType(), n));
+        assertEquals(PolicyInsights.I11_NOT_COLLECTED, byType.get("I11").evidence());
+        assertNull(byType.get("I11").rules(), "package-wide, not a rule count");
+        assertEquals(PolicyInsights.INDICATED, byType.get("I11").raiseGrade(), "without a vendor report I11 is at most an INDICATED lower bound");
+        assertEquals(PolicyInsights.I12_NOT_COMPARABLE, byType.get("I12").evidence());
+        assertEquals(PolicyInsights.NEW_COLLECTION, byType.get("I12").needs());
+        var body = json(query.insights(shadowPackage(), 0, "", "", 90).body());
+        Set<String> types = new TreeSet<>();
+        for (JsonNode row : body.path("notEvaluable")) {
+            types.add(row.path("insightType").asText());
+            assertEquals("NOT_EVALUABLE", row.path("evidenceGrade").asText());
+            String evidence = row.path("evidence").get(0).asText();
+            assertTrue(PolicyInsights.EVIDENCE.contains(evidence) || PolicyHygiene.EVIDENCE.contains(evidence), evidence);
+        }
+        assertEquals(Set.of("I10", "I11", "I12"), types, "the package has no hit counters: its rules are counted under I10 by named reason");
+        // Check Point keeps its P1 answer: nothing is listed as not evaluable.
+        var cp = PolicyHygieneCheckPointScopeTest.cpSnapshot(PolicyHygieneTest.cpSection("s1", null,
+            PolicyHygieneCheckPointScopeTest.cp("r1", 1, "Accept", "host", "any")));
+        assertEquals(0, json(query.insights(cp, 0, "", "", 90).body()).path("notEvaluable").size());
+    }
+
+    /** A device group with planted names in every name-carrying place: zones, rules, objects, profile, log forwarding, schedule. */
+    static PolicySnapshot plantedPackage() {
+        var base = panSnapshot(
+            panSection("DG-ALPHA-01", "pre-rulebase",
+                panRule("r1", 1, "allow", List.of(ZA), List.of(ZC), "lo", "any", "svc-p1", PROF_A),
+                panRule("r2", 2, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", PROF_A),
+                panRule("r3", 3, "allow", List.of(ZB), List.of(ZC), "hi", "other", "svc-p1", Map.of("schedule", List.of("sched-1"))),
+                panRuleCells("r4", 4, false, "deny", "start=no, end=yes", List.of(ZB), List.of(ZA), List.of("h3"), List.of("any"), List.of("svc-p2"), List.of("any"), PROF_A)),
+            panSection("DG-ALPHA-01", "post-rulebase",
+                panRule("p1", 1, "allow", List.of(ZB), List.of(ZC), "lo", "other", "svc-p2", PROF_A),
+                panRule("p2", 2, "allow", List.of(ZB), List.of(ZC), "net", "other", "svc-p2", PROF_A)));
+        return withTargets(base, TWO_MEMBERS);
+    }
+    static final List<String> PLANTED = List.of("DG-ALPHA-01", ZA, ZB, ZC, "OBJ-RULE-", "OBJ-TEST-", "OBJ-SCHED-", "PROF-ALPHA", "LOG-FWD-ALPHA",
+        "COMMENT-");
+
+    @Test void theAiviewProjectionHidesEveryPlantedPaloAltoNameAndKeepsGradesAndCounts() {
+        var snapshot = plantedPackage();
+        var rawBody = query.insights(snapshot, 0, "", "", 90).body();
+        var raw = json(rawBody);
+        // The raw response does carry the planted names (so the masked check below is not vacuous).
+        assertTrue(raw.toString().contains("OBJ-RULE-"));
+        var body = masked(rawBody);
+        for (String planted : PLANTED) assertFalse(body.toString().contains(planted), "list leaks " + planted);
+        for (String key : List.of("total", "counts", "byType", "byGrade", "unionCover", "partialShadow", "merge", "safeReorder", "notEvaluable", "complete", "vendor", "supported"))
+            assertEquals(raw.path(key), body.path(key), key);
+        assertTrue(raw.path("total").asInt() >= 4, "I1, I7, I8 and I9 at least");
+        assertEquals(raw.path("insights").size(), body.path("insights").size());
+        for (int k = 0; k < raw.path("insights").size(); k++) {
+            var r = raw.path("insights").get(k); var m = body.path("insights").get(k);
+            for (String key : List.of("insightId", "insightType", "evidenceGrade", "insightScope", "raiseTo", "insightCaveats", "evidence", "objectIds"))
+                assertEquals(r.path(key), m.path(key), key);
+            assertEquals(r.path("rules").size(), m.path("rules").size());
+            for (int j = 0; j < r.path("rules").size(); j++) {
+                assertEquals(r.path("rules").get(j).path("ruleId"), m.path("rules").get(j).path("ruleId"));
+                assertEquals(r.path("rules").get(j).path("insightRole"), m.path("rules").get(j).path("insightRole"));
+                assertNotEquals(r.path("rules").get(j).path("name"), m.path("rules").get(j).path("name"), "rule name is pseudonymised");
+            }
+        }
+        // Every detail: no planted name, the same insight row and the same rule ids.
+        for (JsonNode row : raw.path("insights")) {
+            var rawDetail = query.insightDetail(snapshot, row.path("insightId").asText(), 90).orElseThrow().body();
+            var r = json(rawDetail); var m = masked(rawDetail);
+            for (String planted : PLANTED) assertFalse(m.toString().contains(planted), "detail " + row.path("insightType").asText() + " leaks " + planted);
+            assertEquals(r.path("insight").path("evidenceGrade"), m.path("insight").path("evidenceGrade"));
+            assertEquals(r.path("rules").findValuesAsText("id"), m.path("rules").findValuesAsText("id"));
+            assertEquals(r.path("ruleObjects").size(), m.path("ruleObjects").size());
+            assertEquals(r.path("complete"), m.path("complete"));
+        }
+    }
+}
