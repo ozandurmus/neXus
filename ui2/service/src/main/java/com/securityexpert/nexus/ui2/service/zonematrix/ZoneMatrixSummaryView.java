@@ -10,6 +10,7 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.Stor
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredSummary;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService.StoredZoneDefinitionGap;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.Refused;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixStaleness.CountHeadline;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixStaleness.StalenessThreshold;
 import java.time.Duration;
 import java.time.Instant;
@@ -36,6 +37,10 @@ import java.util.Set;
  *       reads {@link ZoneMatrixRunRepository.Cell#witness()} or {@link ZoneMatrixRunRepository.Cell#natView()}.</li>
  *   <li><b>UNKNOWN stays UNKNOWN</b>: an unknown snapshot age, a policy with no {@code COMPLETE} run (collection failures
  *       unknown) or an unreadable zone name is {@code null} / {@code "UNKNOWN"}, never {@code 0} or {@code "OK"}.</li>
+ *   <li><b>A count is exact only on evidence</b> ({@code ZM-26}, {@code ZM-35}): the stored {@code exact} flag is honoured
+ *       only while every covered policy is {@code CURRENT} and {@code COMPLETE} and nothing is undecided
+ *       ({@link #exactOnRead}); otherwise the headline, its staleness headline and the per-cell counts read "at least N" and
+ *       a zero reads "no proven violations in evaluated rules".</li>
  *   <li><b>Findings</b> are sorted deterministically (severity, outcome, policy, rule number, then identity), filtered,
  *       then capped; {@code total_findings}, {@code returned}, {@code more} and {@code capped} say what was left out.</li>
  * </ul>
@@ -55,6 +60,9 @@ public final class ZoneMatrixSummaryView {
     /** Shown with the threshold while it is the interim value (amendment 2026-11-23). */
     public static final String INTERIM_THRESHOLD_LABEL =
             "interim value set by the Product Owner (2026-11-23) until the bank answers; not the bank's value";
+
+    /** Contract 7.2: the text of a zero count that is not proven. */
+    static final String NO_PROVEN_VIOLATIONS = "no proven violations in evaluated rules";
 
     private static final List<String> SEVERITY_ORDER = List.of("CRITICAL", "HIGH", "MEDIUM", "LOW");
 
@@ -152,8 +160,7 @@ public final class ZoneMatrixSummaryView {
         out.put("witnesses_included", false);
         out.put("staleness_threshold", threshold(summary.stalenessThreshold()));
         out.put("active_version", hasActive ? activeVersion(active) : null);
-        out.put("headline", summary.headline() == null ? null : headline(summary.headline(),
-                summary.resolvedByVersionChangeLast7Days().size()));
+        out.put("headline", summary.headline() == null ? null : headline(summary));
         out.put("headline_absent_reason", summary.headline() == null ? "no active version: no headline row" : null);
 
         List<Map<String, Object>> policies = new ArrayList<>(summary.policies().size());
@@ -245,7 +252,45 @@ public final class ZoneMatrixSummaryView {
         return out;
     }
 
-    private static Map<String, Object> headline(StoredHeadline h, int resolvedLast7Days) {
+    /**
+     * Whether the stored headline may be shown as an exact count (contract 7.2, {@code ZM-26}, {@code ZM-35}). Fail closed
+     * on read: the stored flag is honoured only when the evidence in the same summary agrees, so a stored {@code exact}
+     * never overrides a stale or incomplete covered policy, an undecided finding, or no covered policy at all.
+     */
+    static boolean exactOnRead(StoredSummary s) {
+        StoredHeadline h = s.headline();
+        if (h == null || !h.exact()) return false;
+        if (s.policies().isEmpty()) return false;
+        for (PolicyCoverage p : s.policies()) {
+            if (p.staleness().verdict() != ZoneMatrixStaleness.Verdict.CURRENT || !"COMPLETE".equals(p.coverage())) return false;
+        }
+        if (h.notEvaluableFindings() + h.unknownFindings() + h.becameUndecidedFindings() > 0) return false;
+        if (h.stalePolicies() > 0 || h.incompletePolicies() > 0 || h.olderVersionPolicies() > 0) return false;
+        for (StoredFinding f : s.findings()) {
+            String outcome = f.finding().outcome();
+            if (ZoneMatrixEvaluator.OUTCOME_NOT_EVALUABLE.equals(outcome) || ZoneMatrixEvaluator.OUTCOME_UNKNOWN.equals(outcome)
+                    || f.finding().flags().contains(ZoneMatrixFindingLifecycle.FLAG_BECAME_UNDECIDED)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** The headline text of a count that is a lower bound: never a bare number, and for zero the contract's sentence. */
+    private static String lowerBoundText(StoredHeadline h) {
+        int n = h.distinctViolatingRules();
+        if (n == 0) return NO_PROVEN_VIOLATIONS;
+        String text = h.text();
+        if (text.startsWith("at least " + n + " ")) return text;
+        String bare = h.countText();
+        if (!bare.isEmpty() && text.startsWith(bare)) return "at least " + n + text.substring(bare.length());
+        return "at least " + n + " (lower bound): " + text;
+    }
+
+    private static Map<String, Object> headline(StoredSummary summary) {
+        StoredHeadline h = summary.headline();
+        int resolvedLast7Days = summary.resolvedByVersionChangeLast7Days().size();
+        boolean exact = exactOnRead(summary);
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("version_id", h.versionId());
         out.put("version_number", h.versionNumber());
@@ -263,13 +308,15 @@ public final class ZoneMatrixSummaryView {
         out.put("older_version_policies", h.olderVersionPolicies());
         out.put("not_evaluated_policies", h.notEvaluatedPolicies());
         out.put("resolved_by_version_change_last_7_days", resolvedLast7Days);
-        out.put("exact", h.exact());
-        out.put("count_text", h.countText());
-        out.put("text", h.text());
+        out.put("exact", exact);
+        out.put("count_text", exact ? h.countText() : "at least " + h.distinctViolatingRules());
+        out.put("text", exact ? h.text() : lowerBoundText(h));
         out.put("outside_headline_text", h.outsideHeadlineText());
-        // Fail closed on read (ZM-26): a headline carrying undecided findings is never projected as exact.
-        var shown = ZoneMatrixStaleness.withUndecided(h.stalenessHeadline(),
-                h.notEvaluableFindings() + h.unknownFindings() + h.becameUndecidedFindings());
+        // Fail closed on read (ZM-26): a count the evidence does not allow to be exact is never projected as exact.
+        var shown = exact
+                ? ZoneMatrixStaleness.withUndecided(h.stalenessHeadline(),
+                        h.notEvaluableFindings() + h.unknownFindings() + h.becameUndecidedFindings())
+                : new CountHeadline(h.stalenessHeadline().count(), false, "at least " + h.stalenessHeadline().count());
         Map<String, Object> staleness = new LinkedHashMap<>();
         staleness.put("count", shown.count());
         staleness.put("exact", shown.exact());
@@ -453,7 +500,7 @@ public final class ZoneMatrixSummaryView {
             rows.add(row);
         }
         out.put("cell_counts", rows);
-        out.put("cell_counts_exact", summary.headline() == null ? null : summary.headline().exact());
+        out.put("cell_counts_exact", summary.headline() == null ? null : exactOnRead(summary));
         out.put("cell_counts_total", sorted.size());
         out.put("cell_counts_returned", rows.size());
         out.put("cell_counts_more", sorted.size() - rows.size());
