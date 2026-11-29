@@ -144,7 +144,7 @@ final class NexusSessionCli {
         System.out.println("  syslog-settings                                collection settings: retention, caps, the management-server and spike-data switches");
         System.out.println("  syslog-settings-set <key>=<value> ...          security_admin; e.g. spike_data_enabled=true raw_retention_days=45 (audited)");
         System.out.println("  log-findings [deviceId] [severity=..] [state=..] [days=..] [limit=..]   log detection findings (layer A), worst first; counts and pointers only");
-        System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget   one finding; coverage per source and window; the devices-list chip data; the alert-budget counters");
+        System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget   one finding (on a cluster member it carries the peer member's own count, never corroboration); coverage per source and window; the devices-list chip data; the alert-budget counters");
         System.out.println("  log-finding-ack <id> [note]                    operation_admin and above: acknowledge a finding (audited; raised again on a rise or later evidence)");
         System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");

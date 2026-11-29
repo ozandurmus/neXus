@@ -1458,7 +1458,7 @@ export function DeviceInventoryPanels({
             label: "Logs",
             panel: (
               <Stack spacing={2}>
-                <LogFindingsPanel key={`findings-${device.device_id}`} deviceId={device.device_id} />
+                <LogFindingsPanel key={`findings-${device.device_id}`} deviceId={device.device_id} clusterMember={Boolean(device.cluster_member_ref)} />
                 <DeviceLogsPanel key={device.device_id} deviceId={device.device_id} vendorHint={device.vendor_hint} />
               </Stack>
             ),

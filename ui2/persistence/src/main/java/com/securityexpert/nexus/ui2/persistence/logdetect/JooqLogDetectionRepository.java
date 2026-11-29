@@ -246,6 +246,38 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     @Override
+    public PeerDay peerDayCount(String peerDeviceId, String sourceKey, String markerId, LocalDate logDay) {
+        return transactions.inTransaction(dsl -> {
+            var counted = dsl.fetchOne("select coalesce(sum(line_count), 0) as n, count(*) as cnt from log_event_count "
+                    + "where device_id = {0} and source_key = {1} and marker_id = {2} and bucket_start >= cast({3} as date) "
+                    + "and bucket_start < cast({3} as date) + 1", peerDeviceId, sourceKey, markerId, logDay.toString());
+            return peerDay(dsl, peerDeviceId, sourceKey, logDay, counted.get("n", Long.class), counted.get("cnt", Integer.class));
+        });
+    }
+
+    @Override
+    public PeerDay peerTemplateDayCount(String peerDeviceId, String sourceKey, String templateId, String catalogVersion,
+            LocalDate logDay) {
+        return transactions.inTransaction(dsl -> {
+            var counted = dsl.fetchOne("select coalesce(sum(line_count), 0) as n, count(*) as cnt from log_template_count "
+                    + "where device_id = {0} and source_key = {1} and template_id = {2} and catalog_version = {3} "
+                    + "and bucket_start >= cast({4} as date) and bucket_start < cast({4} as date) + 1",
+                    peerDeviceId, sourceKey, templateId, catalogVersion, logDay.toString());
+            return peerDay(dsl, peerDeviceId, sourceKey, logDay, counted.get("n", Long.class), counted.get("cnt", Integer.class));
+        });
+    }
+
+    private static PeerDay peerDay(DSLContext dsl, String deviceId, String sourceKey, LocalDate day, long lines, int rows) {
+        boolean indexed = dsl.fetchOne("select exists (select 1 from log_index_state where device_id = {0} and source_key = {1} "
+                + "and log_day = cast({2} as date) and status = 'INDEXED') as present", deviceId, sourceKey, day.toString())
+                .get("present", Boolean.class);
+        List<String> states = dsl.fetch("select state from log_coverage where device_id = {0} and source_key = {1} "
+                + "and window_day = cast({2} as date) order by job_id", deviceId, sourceKey, day.toString())
+                .map(r -> r.get("state", String.class));
+        return new PeerDay(lines, rows, indexed, states);
+    }
+
+    @Override
     public int historyDays(String deviceId, String sourceKey) {
         return transactions.inTransaction(dsl -> dsl.fetchOne(
                 "select count(distinct log_day) as n from log_index_state where device_id = {0} and source_key = {1} "

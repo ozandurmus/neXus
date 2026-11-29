@@ -15,6 +15,7 @@ import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
+import { LogFindingPeerLine } from "./LogFindingPeerLine";
 import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
   layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote,
@@ -53,7 +54,7 @@ export function chipFromAnswers(deviceId: string, findings: LogFindingsAnswer, c
   };
 }
 
-function FindingCard({ finding, onAcknowledged }: { readonly finding: LogFinding; readonly onAcknowledged: () => void }) {
+function FindingCard({ finding, onAcknowledged, clusterMember }: { readonly finding: LogFinding; readonly onAcknowledged: () => void; readonly clusterMember: boolean }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const kinds = layerBKinds(finding);
@@ -110,6 +111,7 @@ function FindingCard({ finding, onAcknowledged }: { readonly finding: LogFinding
           : `evidence: ${finding.evidence_pointers.length} pointer${finding.evidence_pointers.length === 1 ? "" : "s"} (chunk ${finding.evidence_pointers[0].chunk_id}, offset ${finding.evidence_pointers[0].offset})`}
       </Typography>
       <LogFindingEvidenceLines pointers={finding.evidence_pointers} />
+      {clusterMember && <LogFindingPeerLine findingId={finding.finding_id} />}
       {finding.review_state === "OPEN" && finding.severity !== "INFO" && (
         <Box sx={{ mt: 1 }}>
           <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} onClick={acknowledge} disabled={busy}>Acknowledge</M3Button>
@@ -120,7 +122,7 @@ function FindingCard({ finding, onAcknowledged }: { readonly finding: LogFinding
   );
 }
 
-export function LogFindingsPanel({ deviceId }: { readonly deviceId: string }) {
+export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly deviceId: string; readonly clusterMember?: boolean }) {
   const findings = useFetchOnMount(() => getLogFindings(deviceId), describeApiError);
   const coverage = useFetchOnMount(() => getLogCoverage(deviceId), describeApiError);
 
@@ -175,7 +177,7 @@ export function LogFindingsPanel({ deviceId }: { readonly deviceId: string }) {
       ) : (
         <Stack spacing={1}>
           {f.findings.map((finding) => (
-            <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={findings.refresh} />
+            <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={findings.refresh} clusterMember={clusterMember} />
           ))}
           {f.truncated && <Typography variant="caption">list truncated: narrow with the CLI (log-findings)</Typography>}
         </Stack>

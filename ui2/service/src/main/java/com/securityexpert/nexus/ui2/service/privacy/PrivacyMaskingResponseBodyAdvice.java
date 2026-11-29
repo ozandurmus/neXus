@@ -404,6 +404,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (isCompareDifferenceItem(map)) {
             return maskCompareDifferenceItem(map, clusterRef);
         }
+        if (isLogPeer(map)) {
+            return maskLogPeer(map, clusterRef);
+        }
         // A device row's own hostname is masked with its device ID, so two devices with the same name (an ASA
         // failover pair) never share a pseudonym (UI review 2026-10-18, F-1).
         final String rowDeviceId = map.get("device_id") instanceof String id && !id.isBlank() ? id : null;
@@ -675,6 +678,44 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
      * path is free text, with a capture file name after a capture-keyed segment masked as a capture name, as the map keys
      * are. Everything else is masked exactly as before.
      */
+    /**
+     * The {@code peer} object of a log finding detail (LogFindingPeer): an opaque device ref, the peer's registry name,
+     * the cluster reference, closed-vocabulary words and counts. Keyed on the body shape, because a bare {@code label}
+     * means other things elsewhere.
+     */
+    private static boolean isLogPeer(Map<?, ?> map) {
+        return map.containsKey("device_ref") && map.containsKey("label") && map.containsKey("state") && map.containsKey("source")
+                && map.containsKey("day") && map.containsKey("note");
+    }
+
+    /**
+     * The peer's name becomes the device pseudonym the devices list gives the same member (same name, cluster reference
+     * and device id); the state and reason words pass only from their closed sets, so a word outside them is masked as
+     * free text; the counts, day, source and marker are product facts.
+     */
+    private Map<String, Object> maskLogPeer(Map<?, ?> map, String clusterRef) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        String deviceRef = map.get("device_ref") instanceof String id && !id.isBlank() ? id : null;
+        for (Map.Entry<?, ?> entry : map.entrySet()) {
+            String key = String.valueOf(entry.getKey());
+            Object value = entry.getValue();
+            switch (key) {
+                case "device_ref", "source", "marker_id", "template_id", "day", "lines" -> result.put(key, passThrough(value, clusterRef));
+                case "note" -> result.put(key, com.securityexpert.nexus.ui2.service.logdetect.LogFindingPeer.NOTE.equals(value) ? value
+                        : maskObject(value, clusterRef));
+                case "label" -> result.put(key, value instanceof String s ? topologyPseudonymizer.maskDeviceName(s, clusterRef, deviceRef)
+                        : null);
+                case "cluster_member_ref" -> result.put(key, maskKind(value, clusterRef, topologyPseudonymizer::maskClusterName));
+                case "state" -> result.put(key, value instanceof String s && ("COUNT".equals(s) || "UNKNOWN".equals(s)) ? s
+                        : maskObject(value, clusterRef));
+                case "reason" -> result.put(key, value instanceof String s && com.securityexpert.nexus.ui2.service.logdetect
+                        .LogFindingPeer.REASONS.contains(s) ? s : maskObject(value, clusterRef));
+                default -> result.put(maskKey(key, result), maskObject(value, clusterRef));
+            }
+        }
+        return result;
+    }
+
     private Map<String, Object> maskCompareDifferenceItem(Map<?, ?> map, String clusterRef) {
         String metric = (String) map.get("metric");
         String lastKey = metric.substring(metric.lastIndexOf('.') + 1);

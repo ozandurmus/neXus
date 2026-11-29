@@ -86,8 +86,32 @@ public class LogDetectionConfiguration {
     }
 
     @Bean
-    public LogFindingReadService logFindingReadService(LogDetectionRepository repository) {
-        return new LogFindingReadService(repository, Clock.systemUTC());
+    public LogFindingReadService logFindingReadService(LogDetectionRepository repository, DeviceReadRepository devices) {
+        return new LogFindingReadService(repository, Clock.systemUTC(), new LogFindingPeer(new LogFindingPeer.Port() {
+            @Override
+            public java.util.Optional<LogFindingPeer.Cluster> clusterOf(String deviceId) {
+                var self = devices.findSummary(deviceId);
+                if (self.isEmpty() || self.get().clusterMemberRef().isEmpty() || self.get().clusterMemberRef().get().isBlank()) {
+                    return java.util.Optional.empty();
+                }
+                String ref = self.get().clusterMemberRef().get();
+                var others = devices.findMembersByClusterRef(ref).stream().filter(d -> !d.deviceId().equals(deviceId))
+                        .map(d -> new LogFindingPeer.Member(d.deviceId(), d.observedHostname().orElse(null))).toList();
+                return java.util.Optional.of(new LogFindingPeer.Cluster(ref, others));
+            }
+
+            @Override
+            public LogDetectionRepository.PeerDay markerDay(String peerDeviceId, String sourceKey, String markerId,
+                    java.time.LocalDate day) {
+                return repository.peerDayCount(peerDeviceId, sourceKey, markerId, day);
+            }
+
+            @Override
+            public LogDetectionRepository.PeerDay templateDay(String peerDeviceId, String sourceKey, String templateId,
+                    String catalogVersion, java.time.LocalDate day) {
+                return repository.peerTemplateDayCount(peerDeviceId, sourceKey, templateId, catalogVersion, day);
+            }
+        }));
     }
 
     /** The fleet rare-events read side (design section 9); device names come from the device read port. */

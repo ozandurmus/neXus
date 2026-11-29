@@ -3283,6 +3283,30 @@ export interface LogFindingLayerB {
   readonly prevalence: string;
 }
 
+/**
+ * The peer member's own count beside a finding on a cluster member (design section 9). Detail route only; a device that is no
+ * cluster member has no `peer`. Never corroboration: one member's lines are one member's lines (AGENTS.md evidence laws).
+ * `label` is the registry name, a pseudonym for the replay viewer; `device_ref` is an opaque device id.
+ */
+export type LogFindingPeerReason = "PEER_NOT_RESOLVED" | "PEER_AMBIGUOUS" | "PEER_COVERAGE_NOT_EVALUATED" | "PEER_NOT_INDEXED" | "PEER_READ_FAILED";
+
+export interface LogFindingPeer {
+  readonly device_ref: string | null;
+  readonly label: string | null;
+  readonly cluster_member_ref?: string | null;
+  readonly source: string;
+  readonly marker_id: string | null;
+  /** Present on a layer B finding: the template compared under the same catalog version. */
+  readonly template_id?: string;
+  readonly day: string;
+  readonly state: "COUNT" | "UNKNOWN";
+  /** Only for COUNT: the peer's lines of the marker (or template) on its device-local day; 0 only where its coverage was evaluated. */
+  readonly lines?: number;
+  /** Only for UNKNOWN. */
+  readonly reason?: LogFindingPeerReason | (string & {});
+  readonly note: string;
+}
+
 export interface LogFinding {
   readonly finding_id: string;
   readonly device_id: string;
@@ -3324,6 +3348,8 @@ export interface LogFinding {
   readonly review_at: string | null;
   readonly first_raised_at: string | null;
   readonly updated_at: string | null;
+  /** The detail route only (`getLogFinding`), and only for a device that is a cluster member. */
+  readonly peer?: LogFindingPeer;
 }
 
 export interface LogFindingEnvelope {
@@ -3380,6 +3406,9 @@ export const getLogFindings = (deviceId: string, days = 7) =>
 
 export const getLogCoverage = (deviceId: string) =>
   call<LogCoverageAnswer>(`/api/v2/log-findings/coverage?device_id=${encodeURIComponent(deviceId)}`, "GET");
+
+export const getLogFinding = (findingId: string) =>
+  call<LogFindingEnvelope & { readonly finding: LogFinding }>(`/api/v2/log-findings/${encodeURIComponent(findingId)}`, "GET");
 
 export const getLogFindingChips = () =>
   call<LogFindingChipsAnswer>("/api/v2/log-findings/chips", "GET");
