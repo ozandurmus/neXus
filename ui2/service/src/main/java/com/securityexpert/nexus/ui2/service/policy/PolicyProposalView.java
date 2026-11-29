@@ -10,10 +10,15 @@ import java.util.concurrent.Semaphore;
 
 /**
  * Read-only view and per-snapshot single-flight cache over {@link PolicyProposal}
- * (POLICY_INSIGHTS_DESIGN_2026_11_24.md, FROZEN, sections 6.1, 6.4, 7 Check Point, 8 item 4, 9 phase P2;
- * PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md Q2, Q3, Q7, Q8, Q9; phase P2 step c-2c).
+ * (POLICY_INSIGHTS_DESIGN_2026_11_24.md, FROZEN, sections 6.1, 6.4, 7 Check Point and Palo Alto, 8 item 4, 9 phase P2
+ * "Check Point, then Palo Alto"; PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md Q2, Q3, Q7, Q8, Q9; phase P2 step c-2c).
  *
- * <p>Check Point packages only: another vendor answers {@code supported=false} like {@code /insights}.
+ * <p>Check Point and Palo Alto packages: exactly the vendors of {@link PolicyUnionCover#SUPPORTED_VENDORS}, the engines'
+ * own list. Any other vendor (Cisco ASA, FortiGate, ...) answers {@code supported=false} with no analysis and no cache
+ * entry. Palo Alto semantics are the engines' (design section 7): a rule never moves between pre, local and post or
+ * between device groups (each is its own section, so such a step is refused {@link PolicyReorder#CROSSES_SECTION});
+ * application, user, schedule and targeted rules are anchors; profile group and log setting are part of the effect
+ * signature, and an unreadable one is never proven equal.
  * Calls {@link PolicyProposal#allOfferedMoves(PolicySnapshot)} up to {@link #MAX_SUBJECTS} candidates in rule order
  * (and {@link PolicyProposal#propose(PolicySnapshot, List, int, int)} on the first {@link #MAX_SUBJECTS} when a package
  * has more, reporting {@code candidatesTotal}, {@code tried}, {@code notTried}, {@code truncated} and
@@ -31,7 +36,7 @@ public final class PolicyProposalView {
     static final int MAX_CACHED = 4;
     private static final int DAYS = 90;
 
-    /** Fixed caveat string required on every Check Point proposal response (design 3.1, 6.1, 6.4; Q2, Q7). */
+    /** Fixed caveat string required on every supported proposal response, either vendor (design 3.1, 6.1, 6.4; Q2, Q7). */
     public static final String CAVEAT =
             "Moves are stacked in the order shown: each accepted move is applied before proving the next. "
             + "The label \"no behaviour change\" is only ever given to an EQUIVALENT package of SAFE steps. "
@@ -79,13 +84,13 @@ public final class PolicyProposalView {
     }
 
     /**
-     * Read-only proposal response for {@code snapshot}. Non-Check-Point packages answer {@code supported=false} without
-     * running or caching an analysis.
+     * Read-only proposal response for {@code snapshot}. A vendor outside {@link PolicyUnionCover#SUPPORTED_VENDORS}
+     * answers {@code supported=false} without running or caching an analysis.
      */
     public PolicyResponse response(PolicySnapshot snapshot, int days) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("vendor", snapshot.metadata().vendor());
-        if (!"CP".equals(snapshot.metadata().vendor())) {
+        if (!supported(snapshot)) {
             body.put("supported", false);
             return new PolicyResponse(body);
         }
@@ -96,6 +101,11 @@ public final class PolicyProposalView {
         body.put("complete", snapshot.failures().isEmpty());
         body.putAll(computed.fields());
         return new PolicyResponse(body);
+    }
+
+    /** The engines' own vendor list ({@link PolicyUnionCover#SUPPORTED_VENDORS}), never a second one. */
+    static boolean supported(PolicySnapshot snapshot) {
+        return PolicyUnionCover.SUPPORTED_VENDORS.contains(snapshot.metadata().vendor());
     }
 
     private Computed cached(PolicySnapshot snapshot) {
@@ -148,7 +158,7 @@ public final class PolicyProposalView {
             int mergeWorkLimit, int mergeRuleLimit) {
         int cap = Math.max(1, maxSubjects);
         int orderCap = Math.max(1, maxOrderRules);
-        List<String> candidates = !"CP".equals(stored.metadata().vendor()) || !stored.failures().isEmpty()
+        List<String> candidates = !supported(stored) || !stored.failures().isEmpty()
                 ? List.of()
                 : candidateIds(stored);
         int candidatesTotal = candidates.size();
@@ -293,7 +303,10 @@ public final class PolicyProposalView {
         return out;
     }
 
-    /** Closed-structure AIView projection for {@code order}: section and rule ids, counts and "+N more" only. */
+    /**
+     * Closed-structure AIView projection for {@code order}: section and rule ids, counts and "+N more" only. Any other key
+     * (a section, device-group or zone name) is dropped; the ids are the mapper's opaque hashed references.
+     */
     static List<Map<String, Object>> maskOrder(List<?> sections) {
         List<Map<String, Object>> out = new ArrayList<>(sections.size());
         for (Object item : sections) {
