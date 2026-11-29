@@ -48,8 +48,13 @@ import java.util.*;
  *   <tr><td>ROU-6</td><td>Masked half: {@code OfflineAnalysisApiTest#realGateRefusesViewerUploadDeleteAndMasksStoredReads},
  *       {@code OfflineAnalysisControllerTest#objectUsageEntriesKeepStatesAndLinksButPseudonymizeNames},
  *       {@code OfflineAnalysisControllerTest#projectionMasksEveryObservedAddressNameFilenameAndUploader},
- *       {@code AiviewInsightsOfflineTopologySweepTest#noPlantedRawValueSurvivesInInsightsOfflineTopologyAndSystemLogPlanes}</td>
- *       <td>NOT PROVEN (the masked half is proven; no test shows that a raw-view role sees the real observed values of an offline analysis)</td></tr>
+ *       {@code AiviewInsightsOfflineTopologySweepTest#noPlantedRawValueSurvivesInInsightsOfflineTopologyAndSystemLogPlanes};
+ *       Raw-view half and the file: {@code OfflineAnalysisRawViewApiTest#everyRoleWithPolicyReadExceptTheReplayViewerSeesRealObservedValuesAndTheReplayViewerSeesMaskedOnes},
+ *       {@code OfflineAnalysisRawViewApiTest#theListRouteGivesTheSameRawAndMaskedPair},
+ *       {@code OfflineAnalysisRawViewApiTest#aRoleWithoutPolicyReadAndAnAnonymousCallerGetNoAnswerAtAll},
+ *       {@code OfflineAnalysisRawViewApiTest#noRouteReturnsTheUploadedFileAndTheStoredResultCarriesNoFileKey}</td>
+ *       <td>PROVEN (same input per role through the real gate chain: security_admin, onboarding_admin and the root identity see the real
+ *       values, the replay viewer the masked ones; one pinned observation, {@code OBSERVED_anIdentityHoldingReplayViewerAndARawViewRoleIsMasked})</td></tr>
  *   <tr><td>ROU-7</td><td>{@code LegacyRoutes.test.ts} ("Offline analysis is Rule object usage in Whole policy mode, its parameters kept")</td><td>PROVEN</td></tr>
  *   <tr><td>ROU-8</td><td>{@code RuleObjectUsageOracleTest#wholePolicyResultOnAFixedFixtureIsPinned};
  *       {@code OfflineAnalysisTest#wholePolicyOutputIsUnchangedExceptModeAndStoredAggregatesKeepForbiddenKeysOut}</td><td>PINNED</td></tr>
