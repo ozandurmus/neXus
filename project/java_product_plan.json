@@ -1,7 +1,7 @@
 {
   "schema_version": "1.0",
-  "reviewed_at": "2026-11-26",
-  "reviewed_current_build": "NXS-LOCAL-0424",
+  "reviewed_at": "2026-11-29",
+  "reviewed_current_build": "NXS-LOCAL-0427",
   "authority": [
     "docs/design/UI2_0_BASELINE_CONTRACT.md",
     "docs/design/UI2_0_ARCHITECTURE_CONTRACT.md"
@@ -394,6 +394,8 @@
     "pan_change_actor_submitted_join_gap": "java_debt",
     "backup_claim_time_authorization_recheck": "java_debt",
     "cve_acceptances_review_2026_11_28": "java_debt",
+    "cve_acceptances_review_2026_12_12": "java_debt",
+    "aiview_packet_compare_topology_masking_defects": "java_debt",
     "script_run_launcher_stdout_race": "java_debt",
     "estate_view_review_open_points": "java_feature",
     "backup_module_cutover_authorization": "java_debt",

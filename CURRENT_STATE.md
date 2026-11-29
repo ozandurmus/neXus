@@ -1,12 +1,12 @@
 # neXus — Current State
 
-Checkpoint of 2026-11-27 against `origin/main` at `201e1c48`; ships through 2026-11-27 11:55 are merged.
+Checkpoint of 2026-11-29 against `origin/main` at `94e11e87`; ships through 2026-11-29 03:53 are merged.
 `project/QUEUE.md` and its tool-managed data own delivery state; repository
 source proves implementation, not the current deployment or device health.
 
 ## Product today
 
-UI2 is the maintained Java/React product; repository schema is **V275**.
+UI2 is the maintained Java/React product; repository schema is **V278**.
 Inventory, configuration, compliance, encrypted backups, Operations, Policy,
 lifecycle and security checks, Packet Analysis and device system logs use
 masked `aiview` projections. Restore from the UI remains disabled. Sign-in uses
@@ -20,9 +20,9 @@ an audited switch (V203). Cisco ASA and FortiGate have identity, HA facts and fa
 
 ## Active build
 
-`NXS-LOCAL-0424` — **AUTOMATED_VALIDATED** (2026-11-27): policy change event trigger building blocks as pure code only (verifiers, kill switch, module fence test; no listener, route or pod; design DRAFT), more aiview sweep planes. `0423`: Policy Insights proposal route, I5 merges, Palo Alto engine; zone matrix tab fixes; V274/V275; DRAFT real-environment checklists. `0420`-`0422`: zone matrix on-demand run route, witness read and Violations/Coverage tabs, aiview sweep rounds 3-9 with leak fixes, Script Execution output tail in Jobs, log detection P2 default off (V273). `0416` log detection P1 in shadow (V272); MC device health read gated and off (V271).
-ships since 2026-11-18 are `NXS-LOCAL-0392`-`0424`. `NXS-LOCAL-0391` (release queue) stays IN_PROGRESS.
-`NXS-LOCAL-0383` (enterprise alignment phase 0) stays IN_PROGRESS: directory sign-in, JSON logs, metrics, CodeQL and Spring Security steps 1-5 landed; SAML stays off until ADFS metadata exists.
+`NXS-LOCAL-0427` — **AUTOMATED_VALIDATED** (2026-11-29): Policy Insights list and detail answer Palo Alto (service side), ASA/FortiGate and zone matrix oracle tests, Reports CLI parity, aiview sweeps. `0426`: the root local-admin identity is no longer treated as the masked persona (G996), Check Point show-changes cursor bound, I5 merges in proposals. `0425`: zone matrix zone definition gaps (V276), ZM-01 evidence report in Reports (V277), ZM-39 heap ceiling (V278), Check Point ICMP services, log detection UI, sign-out masking reset. `0424`: event trigger building blocks as pure code only (verifiers, kill switch, status panel; no listener, route or pod; design DRAFT). Log detection P1 in shadow (V272/V273); MC health read off (V271).
+ships since 2026-11-18 are `NXS-LOCAL-0392`-`0427`. `NXS-LOCAL-0391` (release queue) stays IN_PROGRESS.
+`NXS-LOCAL-0383` (enterprise alignment phase 0) stays IN_PROGRESS: directory sign-in, JSON logs, metrics, CodeQL, Spring Security 1-5 landed; SAML off until ADFS metadata exists.
 
 Until 2026-11-18: ASA readiness on for all five pairs, Traffic and ARP check signed off (V249), Panorama change-actor trial on, Policy installation P1 monitoring live. Drafts only: policy installation P2-P4, ASA failover execution.
 
@@ -79,15 +79,12 @@ Authority: [contract](docs/design/DATA_SANITIZER_CONTRACT.md).
 - NSPM wave 2 and 3 and per-device job serialization are not merged here.
 - Support bundles: all vendors built; vendor upload untested against real vendor hosts; PO-attended pilot open.
 - Database roles: V242 roles exist, no workload switched. Module pods: backup pod at 0 replicas, cutover not done.
-- Verify: the first ASA saved-state relations (the MDS export half is verified by the PO); the first policy chunk garbage collection counts. Counts-only run sheet (DRAFT) for the open P1 items: `docs/design/P1_COUNTS_ONLY_RUN_SHEET_2026_11_26.md`.
-- Review 2026-11-28: time-boxed CVE acceptances (`cve_acceptances_review_2026_11_28`).
-- Open follow-ups: nightly e2e fails on a legitimate Platform status warning; cisa_kev fetch refused during a deploy; Trivy cache claim; failover four-eyes check.
+- Verify: the first ASA saved-state relations (the MDS export half is verified by the PO); the first policy chunk garbage collection counts. Counts-only run sheet (DRAFT): `docs/design/P1_COUNTS_ONLY_RUN_SHEET_2026_11_26.md`.
+- Open follow-ups: nightly e2e fails on a Platform status warning; cisa_kev fetch refused during a deploy; Trivy cache claim; failover four-eyes check.
 - Masking residual gaps: closed in rules by logmask-v7/v8 (queued), not measured
   on a real masked sample (`masking_residual_gaps_system_log_and_sanitizer`);
-  aiview sweep: round 10 and further planes, automated only (`aiview_masking_leak_audit`).
+  aiview sweep: rounds 10 and 12 and further planes, automated only (`aiview_masking_leak_audit`); three packet compare and topology defects are pinned open (`aiview_packet_compare_topology_masking_defects`). The PO's sign-out check of the masking reset is open.
 - Real-env validation of the worker manifest sync
   (`manifest_drift_service_worker_configuration_policy`) and the Check Point aiview readiness script client error
   (`cp_aiview_readiness_script_client_error`) are open follow-ups.
-- CVE exceptions remain time-boxed in `security/baseline.yaml`; the remaining
-  UBI base entries review **2026-11-14**, the rest **2026-12-31**. glibc waits
-  for a Red Hat fix (`ubi_base_glibc_fix_pending`). Acceptance is not remediation.
+- CVE exceptions are time-boxed in `security/baseline.yaml`: reviewed 2026-11-28, next review 2026-12-12 (`cve_acceptances_review_2026_12_12`). glibc waits for a Red Hat fix (`ubi_base_glibc_fix_pending`). Acceptance is not remediation.

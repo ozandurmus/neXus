@@ -1,0 +1,5 @@
+# NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980
+
+## Summary
+
+The read-only Policy Insights list and detail now answer Palo Alto packages with ASA and FortiGate still unsupported (94e11e87), Check Point rule time status joins stored time objects (012c3cd1), and Reports R1 has named nexus-cli commands (8de7abf8); log detection storage markers and a Gaia syslog severity reader were added after the G980 root cause (a626b1ff). Also brute-force oracle and scale tests for ASA and FortiGate lookup and hygiene (94e11e87), the zone matrix evaluator (b911aa07) and Palo Alto Policy Insights (b911aa07), PostgreSQL proofs for the Script Execution run repository, run sheet SQL and checklist scripts (8de7abf8, a5faa4cf), aiview sweeps for ZM-01 and zone gaps, packet compare and topology, and Infoblox grid summary (091a1d94, 8de7abf8, b911aa07), and the internal submit verifier fold (091a1d94); automated validation only.

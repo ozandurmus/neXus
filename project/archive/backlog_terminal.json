@@ -1341,6 +1341,15 @@
       "priority": "P2",
       "target": "Wired on main (step 6b-2: ZoneMatrixEvidenceReportBuilder, V277, ReportsController ZM-01 filters); automated validation only, real-environment run open",
       "note": ""
+    },
+    {
+      "id": "cve_acceptances_review_2026_11_28",
+      "category": "security",
+      "title": "Review time-boxed CVE acceptances due 2026-11-28 (base image, nodejs, ruby, cyrus-sasl)",
+      "status": "done",
+      "priority": "P2",
+      "target": "security/baseline.yaml; reviewed 2026-11-28: 17 removed, 31 extended to 2026-12-12 and runtime pin refreshed c4bb540e; gpgme, libzstd and python3.12 accepted to 2026-12-12 7b0d204e; Ruby stays (installed version not verified)",
+      "note": ""
     }
   ]
 }

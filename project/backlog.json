@@ -70,7 +70,7 @@
       "title": "Script Execution: operator scripts (.sh/.py/.jar or...",
       "status": "in_progress",
       "priority": "P1",
-      "target": "PO decision record 2026-09-22 (automation...; Slice 1 (V251, f141bb2b), slice 2 (V258, 084c89d7) and slice 3 run-end notifications (V266, 8420aaf1) on main; create-dialog mail-on-failure and cron checks 77fcb654, notifier PostgreSQL tests 3163afa7; not real-env validated. Real-env checklist DRAFT (cbc1713c).",
+      "target": "PO decision record 2026-09-22 (automation...; Slice 1 (V251, f141bb2b), slice 2 (V258, 084c89d7) and slice 3 run-end notifications (V266, 8420aaf1) on main; create-dialog mail-on-failure and cron checks 77fcb654, notifier PostgreSQL tests 3163afa7; run repository PostgreSQL proof 8de7abf8 and checklist scripts offline proof a5faa4cf (automated only); not real-env validated. Real-env checklist DRAFT (cbc1713c).",
       "note": ""
     },
     {
@@ -88,7 +88,7 @@
       "title": "Masking leak audit: compare aiview responses against the...",
       "status": "in_progress",
       "priority": "P1",
-      "target": "PO 2026-09-22 proposal (separate masked...; sweep round 10 1c19b650, hygiene.csv 6b6dc81d, advisories b583cef7, zone matrix witness refusal b164c55d; automated only",
+      "target": "PO 2026-09-22 proposal (separate masked...; sweep round 10 1c19b650 and 6f2d066c, round 12 a86d476c, hygiene.csv 6b6dc81d, advisories b583cef7, zone matrix witness refusal b164c55d, V271/V273 f90a8056, ZM-01 and zone gaps 091a1d94, packet compare and topology 8de7abf8, Infoblox grid summary b911aa07; automated only",
       "note": ""
     },
     {
@@ -213,7 +213,8 @@
       "priority": "P2",
       "id": "policy_insights_p2",
       "title": "Policy Insights phase P2: G1 engine, union cover (I3), partial shadow (I4), safe reorder (I5, I7) and reorder-only proposal; Check Point then Palo Alto",
-      "status": "in_progress"
+      "status": "in_progress",
+      "target": "I1-I7 engines, proposal route fd923900, Palo Alto engines a9d144ed, I5 merges in proposals b37c1119, proposal panel cd90f522, Check Point time-object join 012c3cd1, Palo Alto differential and scale tests b911aa07, Palo Alto /insights list and detail 94e11e87 (service side; frontend wording open); automated only"
     },
     {
       "id": "nspm_wave1_acceptance",
@@ -302,7 +303,7 @@
       "title": "Zone matrix: freeze contract, then deliver in steps",
       "status": "in_progress",
       "priority": "P1",
-      "target": "Council 2026-11-13; bank inputs pending; step 6a builder 287515a6, step 7a 0fd6a834, step 7c negated IPv4 cells e4e2e13e; real-env checklist DRAFT (b855719f)",
+      "target": "Council 2026-11-13; bank inputs pending; step 6a builder 287515a6, step 7a 0fd6a834, step 7c negated IPv4 cells e4e2e13e, step 7d Check Point ICMP services 4fe67ab8, zone definition gaps V276 9b014152, ZM-01 report V277 b24e3910, ZM-39 heap ceiling V278 9bd3ff31, evaluator oracle b911aa07 (automated only); real-env checklist DRAFT (b855719f)",
       "note": ""
     },
     {
@@ -320,7 +321,7 @@
       "title": "ASA and FortiGate policy model for lookup and hygiene",
       "status": "in_progress",
       "priority": "P1",
-      "target": "ACI decision 2026-11-14; hygiene pins a845e91c and 77fcb654; real-env checklist DRAFT d7386ead, not run",
+      "target": "ACI decision 2026-11-14; hygiene pins a845e91c and 77fcb654; lookup and hygiene shadow oracle and scale tests 94e11e87 (automated only); real-env checklist DRAFT d7386ead, not run",
       "note": ""
     },
     {
@@ -540,15 +541,6 @@
       "note": ""
     },
     {
-      "id": "cve_acceptances_review_2026_11_28",
-      "category": "security",
-      "title": "Review time-boxed CVE acceptances due 2026-11-28 (base image, nodejs, ruby, cyrus-sasl)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "security/baseline.yaml; drop ruby from the script-execution image if no fix",
-      "note": ""
-    },
-    {
       "id": "script_run_launcher_stdout_race",
       "category": "CI",
       "title": "Script-run launcher stdout capture race: investigation not confirmed",
@@ -599,7 +591,7 @@
       "title": "Zone matrix step 4b-2: run lifecycle, triggers, routes and tabs",
       "status": "in_progress",
       "priority": "P1",
-      "target": "85a28224: lifecycle and triggers; 3252272a: stored-summary route; 6d3149e1: Overview attention row; run route 586cb710; Violations, Coverage and Evaluate tabs (8768cb55, d7149b40) and zone CIDR preview (b583cef7) on main; evidence report wiring (6b-2, V277) and heap ceiling (V278) on main",
+      "target": "85a28224: lifecycle and triggers; 3252272a: stored-summary route; 6d3149e1: Overview attention row; run route 586cb710; Violations, Coverage and Evaluate tabs (8768cb55, d7149b40), zone CIDR preview (b583cef7), Coverage on-demand run trigger 4fe67ab8, evidence-report wiring b24e3910 and ZM-39 heap ceiling 9bd3ff31 on main (evidence report 6b-2 V277, heap ceiling V278); real-env measurement of the ceiling open",
       "note": ""
     },
     {
@@ -644,7 +636,7 @@
       "title": "Log detection P1 runs in shadow: review findings against real evidence before any alerting (V272)",
       "status": "planned",
       "priority": "P2",
-      "target": "842ff7cb",
+      "target": "842ff7cb; G980 root cause and marker list a626b1ff; Devices chips and catalog admin UI 5f03c3ea",
       "note": ""
     },
     {
@@ -744,6 +736,24 @@
       "status": "planned",
       "priority": "P1",
       "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md",
+      "note": ""
+    },
+    {
+      "id": "cve_acceptances_review_2026_12_12",
+      "category": "security",
+      "title": "Review time-boxed CVE acceptances due 2026-12-12 (base image, nodejs, ruby, gpgme, libzstd, python3.12)",
+      "status": "planned",
+      "priority": "P2",
+      "target": "security/baseline.yaml; follows c4bb540e and 7b0d204e; drop python3.12 and ruby rows if Red Hat ships a fix",
+      "note": ""
+    },
+    {
+      "id": "aiview_packet_compare_topology_masking_defects",
+      "category": "engineering",
+      "title": "Fix three masking defects pinned in the aiview packet compare and topology sweep: capture file name as an object key, IPv6 address:port flow labels with a five-digit port",
+      "status": "planned",
+      "priority": "P2",
+      "target": "8de7abf8 pins them in KNOWN_LEAKS; no production code changed yet",
       "note": ""
     }
   ]
