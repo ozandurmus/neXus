@@ -5,7 +5,6 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
 
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
@@ -2175,12 +2174,11 @@ class FortiGateConfigFailClosedOracleTest {
     }
 
     /**
-     * DEFECT pin (A0-FG-3, design section 11): a configuration the reader found unbalanced (lost `next`, truncation) loses
-     * its later policies, the only trace is {@code counters.unbalancedBlocks}, and the mapper puts no collection failure
-     * on the snapshot, so a lookup answers DENIED from the implicit deny for traffic a lost policy would have allowed.
-     * The fix needs the lookup to read the failure (a service file outside this lane).
+     * Pin (A0-FG-3, design section 11): a configuration the reader found unbalanced (lost `next`, truncation) loses its
+     * later policies and the only trace is {@code counters.unbalancedBlocks}. The mapper therefore puts the fixed-token
+     * {@code FGT_CONFIG_UNBALANCED} collection failure on the snapshot (G1075), so a lookup answers UNKNOWN instead of DENIED
+     * from the implicit deny for traffic a lost policy would have allowed.
      */
-    @Disabled("DEFECT: unbalanced input loses policies silently; the snapshot carries no collection failure (A0-FG-3)")
     @Test
     void unbalancedInputMustMarkTheSnapshotIncomplete() {
         String text = baseConfig("set action accept", "set status enable");

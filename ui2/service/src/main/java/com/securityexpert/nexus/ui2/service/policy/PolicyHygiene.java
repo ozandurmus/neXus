@@ -180,12 +180,15 @@ public final class PolicyHygiene {
                 // ordering (lookup and offline analysis skip them the same way). Before 2026-11-03 a CP NAT section broke
                 // the access-layer scope, so 5,494 NAT and 7,156 later access rules read "earlier sections not analysed".
                 for (Rule rule : section.rules()) {
+                    // "No parsed feature uses this list" is an absence claim: a line the collection lost may name it, so on a
+                    // snapshot with a collection failure the list is neither "unused" nor "used" (fail closed, reason below).
+                    boolean aclNone = "ASA".equals(snapshot.metadata().vendor()) && List.of("none").equals(rule.extras().get("asa-acl-use"));
+                    boolean aclIncomplete = aclNone && !snapshot.failures().isEmpty();
                     List<Finding> findings = Boolean.FALSE.equals(rule.enabled()) ? List.of(finding("disabled", "LOW", "Rule is disabled."))
-                        : "ASA".equals(snapshot.metadata().vendor()) && List.of("none").equals(rule.extras().get("asa-acl-use"))
-                            ? List.of(finding("unused", "LOW", ASA_ACL_NOT_REFERENCED)) : List.of();
+                        : aclNone && !aclIncomplete ? List.of(finding("unused", "LOW", ASA_ACL_NOT_REFERENCED)) : List.of();
                     boolean aclUseUnknown = "ASA".equals(snapshot.metadata().vendor())
                         && rule.extras().get("asa-acl-use") instanceof List<?> use && use.contains("unknown");
-                    results.put(rule.id(), new Assessment("UNKNOWN", aclUseUnknown ? ASA_ACL_USE_UNKNOWN : "unsupported rulebase", null, findings,
+                    results.put(rule.id(), new Assessment("UNKNOWN", aclUseUnknown ? ASA_ACL_USE_UNKNOWN : aclIncomplete ? "snapshot collection incomplete" : "unsupported rulebase", null, findings,
                         PolicyRuleMetrics.permissiveness("Unknown", List.of(), 0), "unknown", false,
                         "Counter window unknown.", "UNKNOWN", null, null, null));
                 }
