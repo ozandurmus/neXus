@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { deleteOfflineAnalysis, getOfflineAnalysis, listOfflineAnalyses, uploadOfflineAnalysis, type OfflineAnalysisResult, type OfflineAnalysisSummary, type OfflineRule } from "../auth/adminApi";
-import { csvText, detectMapping, fields, parsePreview, required, type CsvField } from "./offlineCsv";
+import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, csvText, detectMapping, fields, gzipPreviewText, isCsvName, isGzipName, parsePreview, required, type CsvField } from "./offlineCsv";
 import { RuleUsagePicker, type RuleChoice } from "./RuleUsagePicker";
 import { NarrowingSuggestion, RuleUsageResult, ruleUsageCsv } from "./RuleUsageResult";
 import { PLANE_ADMIN, ROLE_LOCK_LABEL, useRoleAllows } from "../shell/actionAccess";
@@ -36,7 +36,7 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy" }: { policy
   const [rule, setRule] = useState<RuleChoice | null>(null);
   const [analyses, setAnalyses] = useState<OfflineAnalysisSummary[]>([]), [canManage, setCanManage] = useState(false);
   const [page, setPage] = useState(0), [refresh, setRefresh] = useState(0), [loading, setLoading] = useState(true);
-  const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<{ headers: string[]; rows: string[][] } | null>(null);
+  const [file, setFile] = useState<File | null>(null), [preview, setPreview] = useState<{ headers: string[]; rows: string[][] } | null>(null), [previewNote, setPreviewNote] = useState("");
   const [mapping, setMapping] = useState<Partial<Record<CsvField, string>>>({}), [confirmed, setConfirmed] = useState(false);
   const [result, setResult] = useState<OfflineAnalysisResult | null>(null), [busy, setBusy] = useState(false), [error, setError] = useState("");
   const [filter, setFilter] = useState("all"), [rulePage, setRulePage] = useState(0);
@@ -50,11 +50,19 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy" }: { policy
     return () => { active = false; };
   }, [policy, page, refresh]);
   const selectFile = async (selected?: File) => {
-    const request = ++generation.current; setFile(null); setPreview(null); setConfirmed(false); setMapping({}); setError("");
+    const request = ++generation.current; setFile(null); setPreview(null); setPreviewNote(""); setConfirmed(false); setMapping({}); setError("");
     if (!selected) return;
-    if (!selected.name.toLowerCase().endsWith(".csv") || selected.size > 100_000_000 || !selected.size) { setError("Select a nonempty .csv file, maximum 100 MB."); return; }
+    if (!isCsvName(selected.name) || selected.size > 100_000_000 || !selected.size) { setError(`${FILE_HINT}.`); return; }
     try {
-      const prefix = selected.slice(0, 21 * 65536); const text = await prefix.text();
+      if (isGzipName(selected.name)) {
+        // A compressed file is previewed from its first ~1.3 MB; without a usable preview the operator names the columns.
+        const head = await gzipPreviewText(selected);
+        if (generation.current !== request) return;
+        if (!head) { setFile(selected); setPreview({ headers: [], rows: [] }); setPreviewNote(NO_PREVIEW_NOTE); return; }
+        const parsed = parsePreview(head.text, head.complete);
+        setFile(selected); setPreview(parsed); setMapping(detectMapping(parsed.headers)); return;
+      }
+      const prefix = selected.slice(0, PLAIN_PREVIEW_BYTES); const text = await prefix.text();
       const parsed = parsePreview(text, prefix.size === selected.size);
       if (generation.current === request) { setFile(selected); setPreview(parsed); setMapping(detectMapping(parsed.headers)); }
     } catch { if (generation.current === request) setError("CSV preview failed. Use UTF-8, commas and valid quoting; records must not exceed 65536 characters."); }
@@ -71,7 +79,7 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy" }: { policy
       const columns: Record<string, string> = Object.fromEntries(Object.entries(mapping).filter(([, value]) => value));
       // One-rule mode names its rule inside the same mapping document; whole-policy mode sends the columns alone, as before.
       const data = await uploadOfflineAnalysis(policy, file, mode === "rule" && rule ? { ...columns, ruleId: rule.ruleId } : columns);
-      if (mounted.current) { setFile(null); setPreview(null); setConfirmed(false); setRefresh(r => r + 1); await show(data.id); }
+      if (mounted.current) { setFile(null); setPreview(null); setPreviewNote(""); setConfirmed(false); setRefresh(r => r + 1); await show(data.id); }
     } catch (failure) {
       if (mounted.current) {
         const code = (failure as { status?: number }).status;
@@ -122,20 +130,24 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy" }: { policy
     </Box>}
     {canManage && <Box sx={{ my: 2 }}>
       {mode === "rule" && <RuleUsagePicker policy={policy} value={rule} onChange={setRule} disabled={busy} />}
-      <Button component="label" disabled={busy}>Choose SIEM CSV<input aria-label="SIEM CSV file" type="file" accept=".csv,text/csv" hidden onChange={e => { void selectFile(e.target.files?.[0]); e.target.value = ""; }} /></Button>
-      <Typography variant="caption" display="block">UTF-8 CSV, up to 100 MB and 2,000,000 rows. Maximum 256 columns and 65536 characters per record. Count: 1–1,000,000,000. Time: ISO-8601 UTC or epoch seconds/milliseconds. TCP/UDP IPv4 attribution; other protocols and IPv6 remain UNKNOWN. Large samples may require splitting at 500,000 distinct rule/value aggregates.</Typography>
+      <Button component="label" disabled={busy}>Choose SIEM CSV<input aria-label="SIEM CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void selectFile(e.target.files?.[0]); e.target.value = ""; }} /></Button>
+      <Typography variant="caption" display="block">UTF-8 CSV or gzip-compressed .csv.gz, up to 2,000,000 rows. {FILE_HINT}. Maximum 256 columns and 65536 characters per record. Count: 1–1,000,000,000. Time: ISO-8601 UTC or epoch seconds/milliseconds. TCP/UDP IPv4 attribution; other protocols and IPv6 remain UNKNOWN. Large samples may require splitting at 500,000 distinct rule/value aggregates.</Typography>
       {preview && <>
         <Typography variant="subtitle1">Confirm column mapping · {file?.name}</Typography>
+        {previewNote && <Typography variant="caption" display="block" role="status" data-preview-note>{previewNote}. Type the exact header of each column; the server refuses a name the file does not have.</Typography>}
         <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }}>
-          {fields.map(field => <TextField key={field} select label={labels[field]} value={mapping[field] ?? ""} required={required.includes(field)} disabled={busy}
-            sx={{ minWidth: 180 }} onChange={e => { setMapping(m => ({ ...m, [field]: e.target.value })); setConfirmed(false); }}>
-            <MenuItem value="">{required.includes(field) ? "Select column" : "Not mapped"}</MenuItem>
-            {preview.headers.map(header => <MenuItem key={header} value={header}>{header}</MenuItem>)}
-          </TextField>)}
+          {fields.map(field => previewNote
+            ? <TextField key={field} label={labels[field]} value={mapping[field] ?? ""} required={required.includes(field)} disabled={busy} sx={{ minWidth: 180 }}
+              onChange={e => { setMapping(m => ({ ...m, [field]: e.target.value })); setConfirmed(false); }} />
+            : <TextField key={field} select label={labels[field]} value={mapping[field] ?? ""} required={required.includes(field)} disabled={busy}
+              sx={{ minWidth: 180 }} onChange={e => { setMapping(m => ({ ...m, [field]: e.target.value })); setConfirmed(false); }}>
+              <MenuItem value="">{required.includes(field) ? "Select column" : "Not mapped"}</MenuItem>
+              {preview.headers.map(header => <MenuItem key={header} value={header}>{header}</MenuItem>)}
+            </TextField>)}
         </Stack>
         <Typography variant="caption">Header detection is a suggestion. Action is informational; attribution uses the stored policy. A SIEM rule value must equal the stored ID, UID or unambiguous name.</Typography>
-        <Box sx={{ overflow: "auto", maxHeight: 300 }}><Table size="small" aria-label="CSV preview, first 20 rows"><TableHead><TableRow>{preview.headers.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
-          <TableBody>{preview.rows.map((row, i) => <TableRow key={i}>{row.map((value, j) => <TableCell key={j}>{value}</TableCell>)}</TableRow>)}</TableBody></Table></Box>
+        {!previewNote && <Box sx={{ overflow: "auto", maxHeight: 300 }}><Table size="small" aria-label="CSV preview, first 20 rows"><TableHead><TableRow>{preview.headers.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
+          <TableBody>{preview.rows.map((row, i) => <TableRow key={i}>{row.map((value, j) => <TableCell key={j}>{value}</TableCell>)}</TableRow>)}</TableBody></Table></Box>}
         <FormControlLabel label="I confirm the mapping and that the sample is for this policy/firewall" control={<Checkbox checked={confirmed} disabled={busy || !validMapping} onChange={e => setConfirmed(e.target.checked)} />} />
         <Button disabled={busy || !confirmed || !validMapping || (mode === "rule" && !rule)} onClick={() => void submit()}>Upload and analyze</Button>
         {mode === "rule" && !rule && <Typography variant="caption" display="block">Choose the rule first: a One rule analysis is made for exactly one rule.</Typography>}

@@ -77,10 +77,13 @@ public final class OfflineAnalysisController {
             String filename = file.getName();
             if (filename == null) return error(400, "CSV_FILE_REQUIRED");
             filename = filename.replace('\\', '/'); filename = filename.substring(filename.lastIndexOf('/') + 1);
+            String lowerName = filename.toLowerCase(Locale.ROOT); boolean gzip = lowerName.endsWith(".csv.gz");
             if (filename.isBlank() || filename.length() > 200 || filename.chars().anyMatch(Character::isISOControl)
-                    || !filename.toLowerCase(Locale.ROOT).endsWith(".csv")) return error(400, "CSV_FILENAME: upload a .csv file with a name of at most 200 characters");
+                    || !(gzip || lowerName.endsWith(".csv"))) return error(400, "CSV_FILENAME: upload a .csv or .csv.gz file with a name of at most 200 characters");
             Map<String, Object> result;
-            try (var stream = file.openStream()) { result = OfflineAnalysis.analyze(snapshot.get(), stream, mapping, ruleId); }
+            // A .csv.gz body is inflated while it streams, before the analysis: the 100 MB limit then counts decompressed bytes
+            // and the multipart caps above keep bounding the compressed upload.
+            try (var stream = file.openStream(); var csv = gzip ? OfflineCsv.gzip(stream) : stream) { result = OfflineAnalysis.analyze(snapshot.get(), csv, mapping, ruleId); }
             if (parts.hasNext()) return error(400, "MULTIPART_PARTS: exactly mapping and one file are allowed");
             String analysis = analyses.save(id, actor(request), filename, result);
             return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(Map.of("id", analysis)));

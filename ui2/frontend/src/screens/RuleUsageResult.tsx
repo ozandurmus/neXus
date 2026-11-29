@@ -35,16 +35,32 @@ const judged = (state: string) => state === "USED" || state === "NOT_SEEN";
 /** NOT_AUDITABLE and UNKNOWN always say why (ROU-3); a missing reason is said, never left blank. */
 export const usageReason = (entry: RuleObjectUsage) => judged(entry.state) ? "" : (entry.reason?.trim() || "No reason was given by the server.");
 
+/** Both values or none: one without the other is treated as absent, and only a USED entry can carry them. */
+const seenTimes = (entry: RuleObjectUsage): { readonly first: string; readonly last: string } | null => {
+  const first = typeof entry.firstSeen === "string" ? entry.firstSeen.trim() : "";
+  const last = typeof entry.lastSeen === "string" ? entry.lastSeen.trim() : "";
+  return entry.state === "USED" && first && last ? { first, last } : null;
+};
+/** One time as the screen shows it: UTC through the shared helper, or as received with UNKNOWN when it is not a time. */
+const seenStamp = (value: string) => Number.isNaN(new Date(value).getTime()) ? `${value} UNKNOWN` : formatStamp(value);
+/** The "Seen" cell: what the file says, never the period bounds, never a blank. */
+export function seenText(entry: RuleObjectUsage): string {
+  if (entry.state !== "USED") return "-";
+  const times = seenTimes(entry);
+  return times ? `${seenStamp(times.first)} -> ${seenStamp(times.last)}` : "no time in the file";
+}
+
 const number = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN";
 const ROW_STEP = 200;
 
 /** The object list as CSV: one line per object or member, in tree order, from the stored aggregates only. */
 export function ruleUsageCsv(result: OfflineAnalysisResult): string {
   const rule = result.rules[0];
-  const rows: string[][] = [["Rule number", "Rule name", "Period start", "Period end", "Dimension", "Object", "Object id", "Parent id", "Depth", "State", "Flows", "Reason", "Note"]];
+  const rows: string[][] = [["Rule number", "Rule name", "Period start", "Period end", "Dimension", "Object", "Object id", "Parent id", "Depth", "State", "Flows", "First seen", "Last seen", "Reason", "Note"]];
   for (const entry of rule?.objectUsage ?? []) {
+    const times = seenTimes(entry);
     rows.push([String(rule.number ?? ""), rule.name ?? "", result.periodStart || "UNKNOWN", result.periodEnd || "UNKNOWN", entry.dimension, entry.name ?? "", entry.objectId ?? "",
-      entry.parentId ?? "", String(entry.depth ?? 0), entry.state, judged(entry.state) ? String(entry.flowCount ?? 0) : "", usageReason(entry), entry.state === "NOT_SEEN" ? NOT_SEEN_WORDING : ""]);
+      entry.parentId ?? "", String(entry.depth ?? 0), entry.state, judged(entry.state) ? String(entry.flowCount ?? 0) : "", times?.first ?? "", times?.last ?? "", usageReason(entry), entry.state === "NOT_SEEN" ? NOT_SEEN_WORDING : ""]);
   }
   return csvText(rows);
 }
@@ -93,7 +109,7 @@ function DimensionTree({ label, entries, notSeenOnly }: { readonly label: string
       : visible.length === 0 ? <Typography sx={{ px: 2, pb: 1.5 }}>No {label.toLowerCase()} object is marked not seen.</Typography>
       : <Box sx={{ overflowX: "auto" }}>
         <Table size="small" aria-label={`${label} objects`}>
-          <TableHead><TableRow><TableCell>Object</TableCell><TableCell>State</TableCell><TableCell align="right">Flows</TableCell><TableCell>Why</TableCell></TableRow></TableHead>
+          <TableHead><TableRow><TableCell>Object</TableCell><TableCell>State</TableCell><TableCell align="right">Flows</TableCell><TableCell>Seen</TableCell><TableCell>Why</TableCell></TableRow></TableHead>
           <TableBody>
             {visible.slice(0, limit).map(({ entry, index, hasChildren, holdsNotSeen }) => {
               const pill = pillOf(entry.state);
@@ -112,6 +128,7 @@ function DimensionTree({ label, entries, notSeenOnly }: { readonly label: string
                 </TableCell>
                 <TableCell><StatusPill dense tone={pill.tone} word={pill.word} /></TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: "tabular-nums" }}>{judged(entry.state) ? number(entry.flowCount ?? 0) : "—"}</TableCell>
+                <TableCell data-cell="seen" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{seenText(entry)}</TableCell>
                 <TableCell>{usageReason(entry)}</TableCell>
               </TableRow>;
             })}
@@ -157,6 +174,7 @@ export function RuleUsageResult({ result, openRule, onExport, onDelete, busy = f
     </Stack>
     <Typography data-fact="rule-header">Section {rule.sectionName || "UNKNOWN"} · Action {rule.action || "UNKNOWN"}</Typography>
     <Typography data-fact="period">Period covered by the file: {result.periodStart || "UNKNOWN"} – {result.periodEnd || "UNKNOWN"}</Typography>
+    <Typography data-fact="log-coverage">Whether logging covered the whole period is UNKNOWN: the export does not say.</Typography>
     {/* The stored snapshot the sample was matched against: its age bounds how far the attribution can be trusted. */}
     <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center" data-evaluated-snapshot="true">
       <Typography>Evaluated against snapshot collected {result.collectedAt ? formatStamp(result.collectedAt) : "UNKNOWN"}</Typography>

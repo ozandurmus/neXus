@@ -10,8 +10,11 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
+import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.zip.GZIPOutputStream;
+import org.mockito.ArgumentCaptor;
 
 class OfflineAnalysisControllerTest {
     final PolicyQueryService policies = mock(PolicyQueryService.class);
@@ -29,6 +32,32 @@ class OfflineAnalysisControllerTest {
             + "\r\n--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"synthetic.csv\"\r\nContent-Type: text/csv\r\n\r\n" + data
             + (extra ? "\r\n--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"extra\"\r\n\r\nx" : "") + "\r\n--SyntheticBoundary--\r\n";
         request.setContent(content.getBytes(StandardCharsets.UTF_8)); return request;
+    }
+    MockHttpServletRequest fileRequest(String filename, byte[] data) {
+        var request = new MockHttpServletRequest("POST", "/api/v2/policy/policies/p1/offline-analyses");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, "synthetic-actor");
+        request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, false);
+        request.setContentType("multipart/form-data; boundary=SyntheticBoundary");
+        var out = new ByteArrayOutputStream();
+        out.writeBytes(("--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"mapping\"\r\n\r\n" + MAPPING
+            + "\r\n--SyntheticBoundary\r\nContent-Disposition: form-data; name=\"file\"; filename=\"" + filename + "\"\r\nContent-Type: application/octet-stream\r\n\r\n").getBytes(StandardCharsets.UTF_8));
+        out.writeBytes(data); out.writeBytes("\r\n--SyntheticBoundary--\r\n".getBytes(StandardCharsets.UTF_8));
+        request.setContent(out.toByteArray()); return request;
+    }
+    static byte[] gzip(byte[]... members) throws Exception {
+        var out = new ByteArrayOutputStream();
+        for (byte[] member : members) { try (var gz = new GZIPOutputStream(out)) { gz.write(member); } }
+        return out.toByteArray();
+    }
+    static byte[] utf8(String text) { return text.getBytes(StandardCharsets.UTF_8); }
+    static byte[] concat(byte[]... parts) { var out = new ByteArrayOutputStream(); for (byte[] part : parts) out.writeBytes(part); return out.toByteArray(); }
+    void assertRefused(int status, String error, String filename, byte[] body) {
+        clearInvocations(analyses);
+        var response = controller.upload("p1", fileRequest(filename, body));
+        assertEquals(status, response.getStatusCode().value());
+        assertEquals(Map.of("error", error), response.getBody());
+        assertFalse(response.getBody().toString().contains("synthetic"), "the refusal must not echo a file name or content");
+        verify(analyses, never()).save(anyString(), anyString(), anyString(), anyMap());
     }
     void allow() {
         when(rbac.evaluateAny(anyString(), anySet(), any())).thenReturn(new RbacEvaluator.Decision(AuthzOutcome.PERMITTED, Optional.of("test"), Optional.empty(), Optional.empty()));
@@ -111,5 +140,70 @@ class OfflineAnalysisControllerTest {
         assertEquals("tcp/443-444", masked.get("observedService")); assertEquals(100, masked.get("coveragePercent"));
         assertEquals(sample.get("zeroTraffic"), masked.get("zeroTraffic")); assertEquals("invalid IP address", masked.get("statReason"));
         assertEquals("UNKNOWN", PolicyPrivacy.mask("synthetic-secret-marker", "statReason", names, ips));
+    }
+
+    static final String GZIP_REFUSED = "CSV_GZIP_INVALID: the file is not a valid gzip stream";
+    static final String ROWS = "src,dst,port,proto\r\n192.0.2.8,198.51.100.8,443,tcp\r\n192.0.2.9,198.51.100.8,443,tcp\r\n";
+    @SuppressWarnings("unchecked") Map<String, Object> stored() {
+        var captor = ArgumentCaptor.forClass(Map.class);
+        verify(analyses).save(eq("p1"), eq("synthetic-actor"), anyString(), captor.capture());
+        return (Map<String, Object>) captor.getValue();
+    }
+    @Test void gzipUploadStoresTheSameAggregatesAsThePlainCsvAndKeepsTheUploadedName() throws Exception {
+        allow();
+        assertEquals(201, controller.upload("p1", fileRequest("synthetic-log.csv", utf8(ROWS))).getStatusCode().value());
+        var plain = stored(); clearInvocations(analyses);
+        for (String name : List.of("synthetic-log.csv.gz", "SYNTHETIC-LOG.CSV.GZ")) {
+            assertEquals(201, controller.upload("p1", fileRequest(name, gzip(utf8(ROWS)))).getStatusCode().value());
+            verify(analyses).save(eq("p1"), eq("synthetic-actor"), eq(name), anyMap());
+            assertEquals(plain, stored()); clearInvocations(analyses);
+        }
+    }
+    @Test void concatenatedGzipMembersAreReadAsOneFile() throws Exception {
+        allow();
+        assertEquals(201, controller.upload("p1", fileRequest("synthetic.csv", utf8(ROWS))).getStatusCode().value());
+        var plain = stored(); clearInvocations(analyses);
+        var split = gzip(utf8("src,dst,port,proto\r\n192.0.2.8,198.51.100.8,443,tcp\r\n"), utf8("192.0.2.9,198.51.100.8,443,tcp\r\n"));
+        assertEquals(201, controller.upload("p1", fileRequest("synthetic.csv.gz", split)).getStatusCode().value());
+        assertEquals(plain, stored());
+    }
+    @Test void onlyCsvAndCsvGzNamesAreAcceptedAndNothingIsEchoed() throws Exception {
+        allow(); String expected = "CSV_FILENAME: upload a .csv or .csv.gz file with a name of at most 200 characters";
+        byte[] zipped = gzip(utf8(ROWS));
+        for (String name : List.of("synthetic.gz", "synthetic.csv.gz.exe", "synthetic.csv.gzip", "syn\u0007thetic.csv.gz", "synthetic\u0001.csv.gz", ".txt"))
+            assertRefused(400, expected, name, zipped);
+    }
+    @Test void aPlainCsvBodyNamedGzipAndABrokenGzipAreRefusedWithAFixedCode() throws Exception {
+        allow(); byte[] good = gzip(utf8(ROWS));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", utf8(ROWS));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", new byte[0]);
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", Arrays.copyOf(good, good.length / 2));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", Arrays.copyOf(good, 6));
+        var flipped = good.clone(); flipped[flipped.length - 6] ^= 0x55;   // inside the checksum
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", flipped);
+        var corrupt = good.clone(); corrupt[15] ^= (byte) 0xff;
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", corrupt);
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", Arrays.copyOf(good, good.length - 1));
+    }
+    @Test void bytesAfterTheLastMemberAreRefusedNotIgnored() throws Exception {
+        allow(); byte[] good = gzip(utf8(ROWS));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", concat(good, utf8("synthetic-trailing-garbage")));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", concat(good, new byte[] {0}));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", concat(good, new byte[] {0x1f}));
+        assertRefused(400, GZIP_REFUSED, "synthetic.csv.gz", concat(good, gzip(utf8("x")), utf8("tail")));
+    }
+    @Test void aSmallGzipThatInflatesPastTheLimitIsRefused413LikeAPlainCsv() throws Exception {
+        allow();
+        // 1,700 records of about 60 KB each: well over the 100 MB limit once inflated, a few hundred KB compressed.
+        var out = new ByteArrayOutputStream(); String pad = "a".repeat(60_000);
+        try (var gz = new GZIPOutputStream(out)) {
+            gz.write(utf8("src,dst,port,proto,pad\r\n"));
+            byte[] row = utf8("192.0.2.8,198.51.100.8,443,tcp," + pad + "\r\n");
+            for (int i = 0; i < 1_800; i++) gz.write(row);
+        }
+        byte[] bomb = out.toByteArray(); assertTrue(bomb.length < 1_000_000, "the test body must be small compressed");
+        assertRefused(413, "CSV_SIZE_LIMIT: maximum 100 MB", "synthetic.csv.gz", bomb);
+        // the slot and the permit were released: a normal upload still works
+        assertEquals(201, controller.upload("p1", fileRequest("synthetic.csv.gz", gzip(utf8(ROWS)))).getStatusCode().value());
     }
 }

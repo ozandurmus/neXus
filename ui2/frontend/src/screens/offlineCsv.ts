@@ -44,3 +44,36 @@ export function parsePreview(text: string, complete: boolean): { headers: string
   if (!headers.length || headers.some(h => !h.trim()) || new Set(headers).size !== headers.length) throw new Error("Unique, nonempty CSV headers are required.");
   return { headers, rows: records.slice(0, 20) };
 }
+
+/** The plain preview reads this many bytes, the gzip preview this many COMPRESSED bytes (about 1.3 MB); the server counts the real size. */
+export const PLAIN_PREVIEW_BYTES = 21 * 65536;
+export const GZIP_PREVIEW_BYTES = 1_300_000;
+export const NO_PREVIEW_NOTE = "This browser cannot preview a compressed file; map the columns by name";
+export const FILE_HINT = "Select a nonempty .csv or .csv.gz file, maximum 100 MB; the limit of 100 MB is counted after decompression";
+const lower = (name: string) => name.toLowerCase();
+export const isGzipName = (name: string) => lower(name).endsWith(".csv.gz");
+export const isCsvName = (name: string) => lower(name).endsWith(".csv") || isGzipName(name);
+/**
+ * The first decompressed characters of a .csv.gz file, read from its first ~1.3 MB only. null when this browser has no
+ * DecompressionStream or the stream is damaged or yields nothing: the caller then asks for the mapping by column name.
+ * `complete` is true only when the whole file was read to its end without error.
+ */
+export async function gzipPreviewText(file: Blob): Promise<{ text: string; complete: boolean } | null> {
+  const Decompression = (globalThis as { DecompressionStream?: new (format: string) => { readable: ReadableStream<Uint8Array>; writable: WritableStream<Uint8Array> } }).DecompressionStream;
+  if (typeof Decompression !== "function") return null;
+  const prefix = file.slice(0, GZIP_PREVIEW_BYTES), whole = prefix.size >= file.size;
+  let text = "", ended = false;
+  try {
+    const stream = new Decompression("gzip"), writer = stream.writable.getWriter(), reader = stream.readable.getReader(), decoder = new TextDecoder("utf-8", { fatal: false });
+    const writing = prefix.arrayBuffer().then(bytes => writer.write(new Uint8Array(bytes))).then(() => writer.close()).catch(() => undefined);
+    try {
+      while (text.length < PLAIN_PREVIEW_BYTES) {
+        const { value, done } = await reader.read();
+        if (done) { ended = true; break; }
+        text += decoder.decode(value, { stream: true });
+      }
+    } finally { void reader.cancel().catch(() => undefined); void writer.abort().catch(() => undefined); await writing; }
+  } catch { if (whole || !text) return null; }
+  if (!text) return null;
+  return { text: text.slice(0, PLAIN_PREVIEW_BYTES), complete: whole && ended };
+}

@@ -59,7 +59,7 @@ final class PathTopologyCli {
             if (idLabel != null) out.append(" <").append(idLabel).append('>');
             for (String q : query) out.append(" [").append(q).append(']');
             if (bodyKind == BodyKind.JSON) out.append(" <json|@file>");
-            if (bodyKind == BodyKind.MULTIPART_OFFLINE_CSV) out.append(" <mappingJson|@file> <file.csv>");
+            if (bodyKind == BodyKind.MULTIPART_OFFLINE_CSV) out.append(" <mappingJson|@file> <file.csv|file.csv.gz>");
             return out.toString();
         }
     }

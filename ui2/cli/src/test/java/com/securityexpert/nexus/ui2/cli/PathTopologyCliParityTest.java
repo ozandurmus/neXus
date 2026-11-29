@@ -376,6 +376,8 @@ class PathTopologyCliParityTest {
             System.setOut(out);
         }
         String usage = stdout.toString(StandardCharsets.UTF_8);
+        assertTrue(usage.contains("policy-offline-analysis-upload <policyId> <mappingJson|@file> <file.csv|file.csv.gz>"),
+                "the upload usage line must carry both the .csv and the .csv.gz form");
         List<String> names = PathTopologyCli.names();
         Map<String, Row> table = commands(home.resolve("sample.csv"));
         assertEquals(table.size(), names.size());
