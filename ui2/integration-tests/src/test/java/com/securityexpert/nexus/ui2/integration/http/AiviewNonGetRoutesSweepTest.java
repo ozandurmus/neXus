@@ -46,6 +46,7 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore;
 import com.securityexpert.nexus.ui2.persistence.artefact.FileArtefactStore;
 import com.securityexpert.nexus.ui2.platform.ArtefactStoreCipher;
+import com.securityexpert.nexus.ui2.platform.PacketAnalysisPaths;
 import com.securityexpert.nexus.ui2.service.boot.DeviceCompositionConfiguration;
 import com.securityexpert.nexus.ui2.service.boot.Ui2Application;
 import com.securityexpert.nexus.ui2.service.security.AiviewReachableRoutes;
@@ -68,6 +69,15 @@ import com.securityexpert.nexus.ui2.service.security.AiviewReachableRoutes;
  * device read, a discovery or a collection is either skipped or sent with identifiers that cannot resolve, so it
  * is refused before anything is queued. Output names route, status and value <em>class</em> with a count, never a value.
  * Seeded values are synthetic and built at runtime ({@link AiviewSweepEstate}).</p>
+ *
+ * <p>Packet Analysis success paths: the case aiview creates has no analysis, and no aiview route finishes one inside the
+ * test. {@code POST .../cases/*}{@code /compare} and {@code PUT .../cases/*}{@code /topology} read a completed analysis
+ * database, so their rows place one for that case ({@link PacketCaseDuckDbSeed}, built by the real engine, shared with
+ * {@code AiviewPacketCaseViewsSweepTest}; no case row is changed, the file alone is the "ready" state) and remove it again
+ * before the next row, so {@code analyze} still starts from a case with none. Both rows are covered success paths
+ * (200). What remains {@code NOT COVERED} (12 rows, the runtime summary prints the count): path validate, static-route
+ * preview, discovery start, inventory collect, configuration collect, source collect, diagnostics, the system-log
+ * layout review, and the four failover readiness routes; every one would reach a device if it succeeded.</p>
  */
 class AiviewNonGetRoutesSweepTest {
 
@@ -84,7 +94,19 @@ class AiviewNonGetRoutesSweepTest {
             // masked space and gets them back unchanged; masking the echo would turn them into other addresses. The
             // finding is only the caller's own raw input (2 occurrences: source and destination); the seeded rule,
             // object and policy data the lookup found carries none (the masked-space request above counts 0).
-            "POST /api/v2/policy/policies/*/lookup (typed raw input) ADDRESS");
+            "POST /api/v2/policy/policies/*/lookup (typed raw input) ADDRESS",
+            // MASKING DEFECTS, open (found by the packet-analysis rows; production code is not changed in this lane).
+            // 1. compare, HOSTNAME, 2 occurrences (1 per comparison): the report's per-capture counts
+            //    ($.prefilter_excluded) come back in the difference list keyed by capture file name, and the masker rewrites
+            //    names in values, not in object keys; a capture named after a host leaks the host name.
+            "POST /api/v2/packet-analysis/cases/*/compare HOSTNAME",
+            // 2. compare ADDRESS (2 occurrences, 1 per comparison) and topology ADDRESS (9 occurrences in one answer): the
+            //    engine labels an IPv6 flow endpoint as "<address>:<port>"; with a port of five digits (an ephemeral client
+            //    port such as 41000) the text is not a valid IPv6 literal, so the address masker leaves the whole label
+            //    and the client address stays raw ("<address>:80" parses as a literal and is redacted). Counted by
+            //    ipv6EndpointCount, which the shared address counters cannot see (they stop at a following colon).
+            "POST /api/v2/packet-analysis/cases/*/compare ADDRESS",
+            "PUT /api/v2/packet-analysis/cases/*/topology ADDRESS");
 
     private static final String UNKNOWN_ID = "00000000-0000-4000-8000-0000000000aa";
 
@@ -297,16 +319,39 @@ class AiviewNonGetRoutesSweepTest {
                 200, c -> List.of(Req.json("PUT", PA + "/telemetry/" + c.state("telemetryId"),
                         Map.of("time_zone", "UTC", "offset_seconds", 0)))));
         TABLE.put("POST " + PA + "/cases/*/compare", Row.fire(
-                "NOT COVERED: a comparison reads the completed analysis database of the case; the seed holds none "
-                        + "(409 ANALYSIS_NOT_READY), no aiview route finishes an analysis inside the test",
-                409, c -> List.of(Req.json("POST", PA + "/cases/" + c.state("caseId") + "/compare",
-                        Map.of("reference", c.e.cpMemberA().hostname(), "against", c.e.cpMemberB().managementAddress())))));
+                "the case gets a real analysis database (built by the engine from synthetic packet rows whose addresses, "
+                        + "names and serial are the estate's raw values; the only state set is that file, the case row stays "
+                        + "as aiview created it). Two comparisons of the saved report: one whose reference and previous "
+                        + "export are both typed with raw values (the typed values come back masked), and one with metrics "
+                        + "that resolve to engine text and an empty previous export, so every value of the saved report "
+                        + "comes back as a difference (nothing typed). Surviving values: see KNOWN_LEAKS",
+                200, c -> {
+                    String compare = PA + "/cases/" + c.state("caseId") + "/compare";
+                    PacketCaseDuckDbSeed.Values v = placeAnalysis(c);
+                    Map<String, Object> reference = Map.of("schema_version", 1, "items", List.of(
+                            referenceItem("m-summary", "resolved text of the first finding", "$.findings[0].summary"),
+                            referenceItem("m-reset", "resolved text of the first reset", "$.f5.resets[0].reason"),
+                            referenceItem("m-peer", "resolved vendor evidence of the first reset", "$.f5.resets[0].evidence[0].vendor"),
+                            referenceItem("m-flow", "resolved flow of the first reset", "$.f5.resets[0].flow")));
+                    Map<String, Object> typedReference = Map.of("schema_version", 1, "items", List.of(Map.of(
+                            "id", "m-typed", "description", "expected at " + c.e.cpMemberA().hostname() + " "
+                                    + c.e.cpMemberA().managementAddress() + " by " + c.e.principal(),
+                            "metric", "$.finding_count",
+                            "expected", c.e.cpMemberA().serial(), "check", Map.of("equals", c.e.cpMemberB().managementAddress()))));
+                    return List.of(
+                            Req.json("POST", compare, Map.of("reference", reference, "against", Map.of("report", Map.of()))),
+                            Req.json("POST", compare, Map.of("reference", typedReference, "against", Map.of("report", Map.of(
+                                    "finding_count", c.e.panFirewall().managementAddress(),
+                                    "findings", List.of(Map.of("type", "tcp_reset", "hop", "forward:p1:p2",
+                                            "direction", "forward", "summary", v.embeddingText())))))));
+                }));
         TABLE.put("PUT " + PA + "/cases/*/topology", Row.fire(
-                "NOT COVERED: saving a topology re-runs the analysis of a finished case; the seed holds none (409 "
-                        + "ANALYSIS_NOT_READY)",
-                409, c -> List.of(Req.json("PUT", PA + "/cases/" + c.state("caseId") + "/topology",
-                        Map.of("nodes", List.of(Map.of("name", c.e.cpMemberA().hostname(),
-                                "address", c.e.cpMemberA().managementAddress())))))));
+                "the same analysis database, the topology the seed analysed sent as saved (its first point is named after a "
+                        + "capture file that carries a raw hostname): the finished case is re-run by the engine inside the "
+                        + "request (no worker, no background analysis) and the answer is the case state. Surviving values: "
+                        + "see KNOWN_LEAKS",
+                200, c -> List.of(Req.json("PUT", PA + "/cases/" + c.state("caseId") + "/topology",
+                        analysisTopology(c.e)))));
         TABLE.put("DELETE " + PA + "/telemetry/*", Row.fire(
                 "deletes the telemetry file just uploaded",
                 200, c -> List.of(Req.bare("DELETE", PA + "/telemetry/" + c.state("telemetryId")))));
@@ -327,7 +372,9 @@ class AiviewNonGetRoutesSweepTest {
             "POST /api/v2/policy/policies/*/lookup", Estate::ruleId,
             "POST /compliance/evaluate", e -> "\"total_firewalls\":",
             "POST /api/v2/reports/preview", e -> "RPT-05",
-            "POST /api/v2/path-analysis/query", e -> "\"verdict\":");
+            "POST /api/v2/path-analysis/query", e -> "\"verdict\":",
+            "POST " + PA + "/cases/*/compare", e -> "\"metric_difference_count\":",
+            "PUT " + PA + "/cases/*/topology", e -> "\"flow\":\"");
 
     private static String enc(String value) {
         return java.net.URLEncoder.encode(value, StandardCharsets.UTF_8);
@@ -353,6 +400,58 @@ class AiviewNonGetRoutesSweepTest {
     private static byte[] emptyPcap() {
         return new byte[] {(byte) 0xd4, (byte) 0xc3, (byte) 0xb2, (byte) 0xa1, 2, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 (byte) 0xff, (byte) 0xff, 0, 0, 1, 0, 0, 0};
+    }
+
+    // ------------------------------------------------------------------ the analysis database of the case
+
+    /** The planted text of the analysis database: the estate's own raw values, in the places the engine keeps them. */
+    private static PacketCaseDuckDbSeed.Values analysisValues(Estate e) {
+        String dnsName = "srv." + e.panFirewall().hostname() + ".example.test";
+        String embedding = "reset toward " + e.cpMemberA().hostname() + " (serial " + e.cpMemberA().serial() + ") at "
+                + e.cpMemberA().managementAddress() + " approved by " + e.principal() + " for " + dnsName + " from "
+                + e.cpMemberB().managementAddress();
+        return new PacketCaseDuckDbSeed.Values(e.cpMemberB().managementAddress(), e.panFirewall().managementAddress(),
+                e.management().managementAddress(), e.ipv6Management(), analysisServerV6, dnsName,
+                "cap-" + e.cpMemberA().hostname() + ".pcap", embedding);
+    }
+
+    private static Map<String, Object> analysisTopology(Estate e) {
+        try {
+            return PacketCaseDuckDbSeed.topologyBody(analysisValues(e));
+        } catch (Exception failure) {
+            throw new IllegalStateException("could not build the topology of the analysis database", failure);
+        }
+    }
+
+    private static Map<String, Object> referenceItem(String id, String description, String metric) {
+        return Map.of("id", id, "description", description, "metric", metric, "expected", 0, "check", Map.of("equals", 0));
+    }
+
+    /**
+     * Gives the case aiview created its analysis database (the file only; the case row is left as aiview made it) and
+     * proves the seed holds estate values of every class a response could leak, so a zero count is over real data.
+     */
+    private static PacketCaseDuckDbSeed.Values placeAnalysis(Ctx c) {
+        PacketCaseDuckDbSeed.Values values = analysisValues(c.e);
+        try {
+            String caseId = c.state("caseId");
+            PacketCaseDuckDbSeed.seed(PacketAnalysisPaths.caseDir(paRoot, caseId), values);
+            Map<ValueClass, Integer> present = AiviewSweepEstate.count(
+                    PacketCaseDuckDbSeed.sourceText(PacketAnalysisPaths.projectDuckDb(paRoot, caseId)), countedRaw);
+            for (ValueClass cls : List.of(ValueClass.HOSTNAME, ValueClass.ADDRESS, ValueClass.SERIAL, ValueClass.PRINCIPAL)) {
+                assertTrue(present.getOrDefault(cls, 0) > 0, "the case analysis database holds no estate " + cls + " value: " + present);
+            }
+            return values;
+        } catch (Exception e) {
+            throw new IllegalStateException("could not place the case analysis database: " + e.getClass().getSimpleName(), e);
+        }
+    }
+
+    /** Removes the analysis database again, so the rows after it see a case with no finished analysis, as before. */
+    private static void removeAnalysis(Ctx c) throws IOException {
+        Path db = PacketAnalysisPaths.projectDuckDb(paRoot, c.state("caseId"));
+        Files.deleteIfExists(db);
+        Files.deleteIfExists(db.resolveSibling(db.getFileName() + ".wal"));
     }
 
     // ------------------------------------------------------------------ path analysis query
@@ -510,6 +609,11 @@ class AiviewNonGetRoutesSweepTest {
     private static ConfigurableApplicationContext context;
     private static int port;
     private static Path work;
+    private static Path paRoot;
+    /** A second IPv6 host for the analysis database (the estate has one host address, the other v6 values are network ids). */
+    private static String analysisServerV6;
+    /** Every value the sweep counts in a response: the estate's and the extra ones the analysis database carries. */
+    private static Map<String, ValueClass> countedRaw;
     private static ArtefactStore store;
     private static Estate estate;
 
@@ -522,7 +626,12 @@ class AiviewNonGetRoutesSweepTest {
         Path storeRoot = Files.createDirectory(work.resolve("artefacts"));
         store = new FileArtefactStore(storeRoot,
                 ArtefactStoreCipher.fromBase64Key(Base64.getEncoder().encodeToString(storeKey)));
+        paRoot = Files.createDirectory(work.resolve("pa"));
         estate = Estate.generate();
+        analysisServerV6 = estate.ipv6Management().substring(0, estate.ipv6Management().lastIndexOf(':') + 1)
+                + Integer.toHexString(0x100 + RANDOM.nextInt(0xefff));
+        countedRaw = new LinkedHashMap<>(estate.raw());
+        countedRaw.put(analysisServerV6, ValueClass.ADDRESS);
         AiviewSweepEstate.seedInto(fixture, store, estate);
         context = new SpringApplicationBuilder(Ui2Application.class)
                 .initializers(ctx -> ctx.addBeanFactoryPostProcessor(AiviewNonGetRoutesSweepTest::useTestArtefactStore))
@@ -537,7 +646,7 @@ class AiviewNonGetRoutesSweepTest {
                         "--ui2.role-binding.group-reference-key-file=" + keyFile("group_ref.key"),
                         "--ui2.credential-store.key-file=" + keyFile("credential.key"),
                         "--ui2.failover.master-key-file=" + work.resolve("failover.key"),
-                        "--ui2.packet-analysis.root=" + Files.createDirectory(work.resolve("pa")),
+                        "--ui2.packet-analysis.root=" + paRoot,
                         "--ui2.sanitizer.work-dir=" + Files.createDirectory(work.resolve("sanitizer")),
                         "--ui2.scheduling.enabled=false");
         port = Integer.parseInt(context.getEnvironment().getRequiredProperty("local.server.port"));
@@ -702,6 +811,7 @@ class AiviewNonGetRoutesSweepTest {
                 record(key + variant + (row.covered() ? "" : " [NOT COVERED]"), resp);
                 captureIds(key, resp, ctx);
             }
+            if (key.equals("PUT " + PA + "/cases/*/topology")) removeAnalysis(ctx);
             // after the create and the uploads: read the case and the list back, masked, with the raw-named children
             if (key.equals("PUT " + PA + "/telemetry/*")) {
                 String caseTarget = PA + "/cases/" + ctx.state("caseId");
@@ -733,8 +843,10 @@ class AiviewNonGetRoutesSweepTest {
 
     /** Counts, prints one line (route, status, value classes with counts, field paths) and remembers a finding. */
     private static void record(String label, Resp resp) {
-        Map<String, ValueClass> raw = estate.raw();
-        Map<ValueClass, Integer> found = AiviewSweepEstate.count(resp.body(), raw);
+        Map<String, ValueClass> raw = countedRaw;
+        Map<ValueClass, Integer> found = new TreeMap<>(AiviewSweepEstate.count(resp.body(), raw));
+        int endpoints = ipv6EndpointCount(resp.body());
+        if (endpoints > 0) found.merge(ValueClass.ADDRESS, endpoints, Integer::sum);
         requestCount++;
         occurrenceCount += found.values().stream().mapToInt(Integer::intValue).sum();
         String routeKey = label.replace(" [NOT COVERED]", "").replace(" (setup create)", "").replace(" (read-back)", "");
@@ -747,6 +859,21 @@ class AiviewNonGetRoutesSweepTest {
         });
         REPORT.add(String.format(Locale.ROOT, "AIVIEW_NONGET FIRE  %3d %-70s raw=%s%s", resp.status(), label,
                 found.isEmpty() ? "0" : found.toString(), found.isEmpty() ? "" : " at=" + fieldsHolding(resp.body(), raw)));
+    }
+
+    /**
+     * Occurrences of a planted IPv6 host of the analysis database written as {@code address:port}, the way the engine labels
+     * a flow endpoint. The shared counter does not count an address followed by a colon (it would take the next group of a
+     * longer address for a match), so this counts the endpoint form it leaves out; it is disjoint from the shared count.
+     */
+    private static int ipv6EndpointCount(String body) {
+        int n = 0;
+        for (String host : List.of(estate.ipv6Management(), analysisServerV6)) {
+            Matcher m = Pattern.compile("(?<![0-9a-f:])" + Pattern.quote(host) + ":[0-9]+(?![0-9a-f:])",
+                    Pattern.CASE_INSENSITIVE).matcher(body);
+            while (m.find()) n++;
+        }
+        return n;
     }
 
     /** The JSON field paths whose text holds a seeded raw value (the path only, never the value; at most 8). */
