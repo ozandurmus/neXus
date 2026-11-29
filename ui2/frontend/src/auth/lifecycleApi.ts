@@ -141,6 +141,16 @@ export interface LifecycleAdvisoryDevice {
   /** Check Point only: the Live Patch that names this advisory on the device. A label; the verdict never uses it. */
   live_patch?: { patch: string; status: string; used_in_verdict: false } | null;
 }
+/**
+ * One proposed Check Point fix rule (ADVISORY_MATCHING_CONTRACT.md A.9): the take the vendor's resolved-issues page implies,
+ * the public vendor line(s) it was read from and their SHA-256. `state` PENDING until a security_admin decides; a decision
+ * binds to the take and the line hash, so a changed line is PENDING again. `decidable` is false when no vendor line is stored.
+ */
+export interface LifecycleFixRule {
+  advisory_id: string; product_key: string; train: string; take: number; proposed_take: string;
+  line: string | null; line_sha256: string | null; decidable: boolean;
+  state: "PENDING" | "CONFIRMED" | "REJECTED"; decided_by: string | null; decided_at: string | null;
+}
 export interface LifecycleAdvisorySource {
   source: string; last_run_at: string | null; outcome: "OK" | "PARTIAL" | "FAILED" | null; reason: string | null;
   advisories: number; needs_review: number; oldest: string | null; newest: string | null; age_days: number | null;
@@ -172,7 +182,13 @@ export const getLifecycle = () => apiCall<LifecycleFleet>("/api/v2/lifecycle", "
 export const getDeviceLifecycle = (id: string) => apiCall<LifecycleDevice>(`/devices/${encodeURIComponent(id)}/lifecycle`, "GET");
 export const getLifecycleAdvisories = () => apiCall<{ as_of: string; advisories: LifecycleAdvisory[] }>("/api/v2/lifecycle/advisories", "GET");
 export const getLifecycleAdvisory = (id: string) =>
-  apiCall<{ advisory: LifecycleAdvisory; devices: LifecycleAdvisoryDevice[] }>(`/api/v2/lifecycle/advisories/${encodeURIComponent(id)}`, "GET");
+  apiCall<{ advisory: LifecycleAdvisory; devices: LifecycleAdvisoryDevice[]; fix_rules?: LifecycleFixRule[]; can_decide_fix_rules?: boolean }>(
+    `/api/v2/lifecycle/advisories/${encodeURIComponent(id)}`, "GET");
+/** Confirm or reject one proposed fix rule (security_admin; the server refuses a stale take or line with FIX_RULE_STALE). */
+export const decideLifecycleFixRule = (rule: LifecycleFixRule, decision: "CONFIRMED" | "REJECTED") =>
+  apiCall<{ advisory_id: string; product_key: string; train: string; take: number; state: string }>(
+    `/api/v2/lifecycle/advisories/${encodeURIComponent(rule.advisory_id)}/fix-rule-decision`, "POST",
+    { product_key: rule.product_key, train: rule.train, take: rule.take, line_sha256: rule.line_sha256, decision });
 export const getLifecycleAdvisorySources = () => apiCall<{ sources: LifecycleAdvisorySource[] }>("/api/v2/lifecycle/advisory-sources", "GET");
 export const getLifecycleCatalog = () => apiCall<{ entries: LifecycleCatalogEntry[]; can_manage: boolean }>("/api/v2/lifecycle/catalog", "GET");
 export const saveLifecycleCatalog = (entry: LifecycleCatalogInput, id?: string) =>

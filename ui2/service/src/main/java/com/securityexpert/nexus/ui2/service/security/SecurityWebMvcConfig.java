@@ -292,6 +292,7 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
             // Log detection engine P2, the fleet rare-events view (design section 9): two reads of system_log_read, no write.
             Map.entry("GET /api/v2/log-templates", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-templates/*", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("POST /api/v2/lifecycle/advisories/*/fix-rule-decision", ActionRegistry.ADVISORY_FIX_RULE_DECIDE),
             Map.entry("GET /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
             Map.entry("PUT /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
             // Log detection engine P2 (design sections 6.5 and 9): the template catalog under the same two settings actions.

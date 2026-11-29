@@ -111,4 +111,28 @@ public interface AdvisoryRepository {
     default List<StoredJumboStatement> jumboStatements(String cveId) {
         return List.of();
     }
+
+    /** Every stored statement of every train (the Check Point fix-rule decision reads the lines of its proposals). */
+    default List<StoredJumboStatement> allJumboStatements() {
+        return List.of();
+    }
+
+    /**
+     * One decision of a {@code security_admin} on a proposed Check Point fix rule (V281, contract A.9): the proposal is named
+     * by advisory id, product key, train, proposed take and {@code lineSha256}, the SHA-256 of the vendor line(s) it was read
+     * from. {@code decision} is {@code CONFIRMED} or {@code REJECTED}; {@code decisionSeq} orders the decisions (assigned by
+     * the store, 0 before the row is stored).
+     */
+    record StoredFixRuleDecision(String decisionId, long decisionSeq, String advisoryId, String productKey, String train,
+            int take, String lineSha256, String decision, String actor, String note, Instant decidedAt) { }
+
+    /** Appends one decision (insert-only; the store audits it). The actor is the audited actor fingerprint. */
+    default void insertFixRuleDecision(StoredFixRuleDecision decision) {
+        throw new UnsupportedOperationException("fix rule decisions are not stored by this repository");
+    }
+
+    /** Every decision, oldest first (ascending {@code decisionSeq}); history included. */
+    default List<StoredFixRuleDecision> fixRuleDecisions() {
+        return List.of();
+    }
 }

@@ -23,11 +23,27 @@ class AdvisorySecurityTest {
                 "/api/v2/lifecycle/advisories/cisco:cisco-sa-example", "/api/v2/lifecycle/advisory-sources")) {
             assertEquals(ActionRegistry.DEVICE_READ, resolve.invoke(interceptor, "GET", path), path);
         }
-        // No write route exists in this part: nothing but GET is mapped under the advisory paths.
+        // The one write is the fix-rule decision (contract A.9); nothing else but GET is mapped under the advisory paths.
         for (String method : List.of("POST", "PUT", "DELETE")) {
             assertNull(resolve.invoke(interceptor, method, "/api/v2/lifecycle/advisories"), method);
             assertNull(resolve.invoke(interceptor, method, "/api/v2/lifecycle/advisories/paloalto:CVE-2026-0001"), method);
         }
+        for (String method : List.of("PUT", "DELETE", "GET")) {
+            assertNotEquals(ActionRegistry.ADVISORY_FIX_RULE_DECIDE,
+                    resolve.invoke(interceptor, method, "/api/v2/lifecycle/advisories/checkpoint:CVE-2026-90002/fix-rule-decision"), method);
+        }
+    }
+
+    @Test void theFixRuleDecisionIsItsOwnActionForTheSecurityAdminOnly() throws Exception {
+        var interceptor = new GateChainInterceptor(null, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE);
+        Method resolve = GateChainInterceptor.class.getDeclaredMethod("actionIdFor", String.class, String.class);
+        resolve.setAccessible(true);
+        assertEquals(ActionRegistry.ADVISORY_FIX_RULE_DECIDE,
+                resolve.invoke(interceptor, "POST", "/api/v2/lifecycle/advisories/checkpoint:CVE-2026-90002/fix-rule-decision"));
+        var action = new ActionRegistry().find(ActionRegistry.ADVISORY_FIX_RULE_DECIDE).orElseThrow();
+        assertTrue(action.consoleSubmittable());
+        assertEquals(java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN), action.requiredRoleTokens(),
+                "security_admin only: not operation_admin, not the replay viewer");
     }
 
     @Test void theLifecycleSourceIngestRoutesAreExplicitlyUngatedForTheKnownSourceOnly() {

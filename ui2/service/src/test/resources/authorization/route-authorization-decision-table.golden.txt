@@ -1,4 +1,4 @@
-# route authorization decision table; kinds=18 routes=681 rows=12258
+# route authorization decision table; kinds=18 routes=682 rows=12276
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -9126,6 +9126,24 @@ machine-replay-viewer | POST /api/v2/jobs/synthetic-ref/reconcile | REFUSE 403 a
 viewer-no-csrf | POST /api/v2/jobs/synthetic-ref/reconcile | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /api/v2/jobs/synthetic-ref/reconcile | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /api/v2/jobs/synthetic-ref/reconcile | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-viewer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-operator | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-onboarding_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-backup_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-compliance_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-security_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | PERMIT actor=match session=match replay-viewer=- | authz=[advisory_fix_rule_decide:PERMITTED]
+role-operation_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-replay_viewer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+root | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | PERMIT actor=match session=match replay-viewer=- | authz=[advisory_fix_rule_decide:PERMITTED]
+machine-replay-viewer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}

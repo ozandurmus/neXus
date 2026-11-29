@@ -189,6 +189,7 @@ final class NexusSessionCli {
         SanitizerCli.printUsage();
         CutoverCli.printUsage();
         SupportBundleCli.printUsage();
+        AdvisoryCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         LogTemplateCli.printUsage();
@@ -491,6 +492,8 @@ final class NexusSessionCli {
                     if (cutover != -1) yield cutover;
                     int bundles = new SupportBundleCli(this).run(args);
                     if (bundles != -1) yield bundles;
+                    int advisories = new AdvisoryCli(this).run(args);
+                    if (advisories != -1) yield advisories;
                     int scripts = new ScriptCli(this).run(args);
                     if (scripts != -1) yield scripts;
                     int staticRoute = new StaticRouteCli(this).run(args);

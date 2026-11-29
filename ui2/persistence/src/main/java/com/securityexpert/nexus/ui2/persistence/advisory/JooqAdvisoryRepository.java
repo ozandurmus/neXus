@@ -12,6 +12,7 @@ import java.util.Optional;
 
 import org.jooq.Record;
 
+import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /** Plain-SQL implementation of {@link AdvisoryRepository} over the V205 tables. */
@@ -20,10 +21,15 @@ public final class JooqAdvisoryRepository implements AdvisoryRepository {
     private static final String RUN_COLUMNS = "run_id, source, started_at, ended_at, outcome, documents_received, rejected, "
             + "advisories_stored, advisories_needing_review, documents_fetched, documents_failed, reason";
 
+    /** The action id the audit trigger records for a fix-rule decision (the route's action in the action registry). */
+    public static final String FIX_RULE_DECISION_ACTION = "advisory_fix_rule_decide";
+
     private final TransactionBoundary transactions;
+    private final AuditedTransactionBoundary audited;
 
     public JooqAdvisoryRepository(TransactionBoundary transactions) {
         this.transactions = Objects.requireNonNull(transactions, "transactions");
+        this.audited = new AuditedTransactionBoundary(transactions);
     }
 
     @Override
@@ -229,6 +235,40 @@ public final class JooqAdvisoryRepository implements AdvisoryRepository {
                         row.get("cve_id", String.class), row.get("kind", String.class), row.get("product_text", String.class),
                         row.get("sk_ref", String.class), row.get("evidence", String.class), row.get("source_url", String.class),
                         row.get("content_sha256", String.class))).toList());
+    }
+
+    @Override
+    public List<StoredJumboStatement> allJumboStatements() {
+        return transactions.inTransaction(dsl -> dsl.fetch("select train, take, cve_id, kind, product_text, sk_ref, evidence, "
+                + "source_url, content_sha256 from checkpoint_jumbo_statement order by train, take, cve_id, kind")
+                .stream().map(row -> new StoredJumboStatement(row.get("train", String.class), number(row.get("take")),
+                        row.get("cve_id", String.class), row.get("kind", String.class), row.get("product_text", String.class),
+                        row.get("sk_ref", String.class), row.get("evidence", String.class), row.get("source_url", String.class),
+                        row.get("content_sha256", String.class))).toList());
+    }
+
+    @Override
+    public void insertFixRuleDecision(StoredFixRuleDecision d) {
+        audited.inTransaction(d.actor(), FIX_RULE_DECISION_ACTION, dsl -> dsl.execute(
+                "insert into advisory_fix_rule_decision(decision_id, advisory_id, product_key, train, take, line_sha256, decision, "
+                        + "actor, note) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8})",
+                d.decisionId(), d.advisoryId(), d.productKey(), d.train(), d.take(), d.lineSha256(), d.decision(), d.actor(),
+                d.note()));
+    }
+
+    @Override
+    public List<StoredFixRuleDecision> fixRuleDecisions() {
+        return transactions.inTransaction(dsl -> dsl.fetch("select decision_id, decision_seq, advisory_id, product_key, train, take, "
+                + "line_sha256, decision, actor, note, decided_at from advisory_fix_rule_decision order by decision_seq")
+                .stream().map(row -> {
+                    OffsetDateTime at = row.get("decided_at", OffsetDateTime.class);
+                    Number seq = row.get("decision_seq", Number.class);
+                    return new StoredFixRuleDecision(row.get("decision_id", String.class), seq == null ? 0 : seq.longValue(),
+                            row.get("advisory_id", String.class), row.get("product_key", String.class),
+                            row.get("train", String.class), number(row.get("take")), row.get("line_sha256", String.class),
+                            row.get("decision", String.class), row.get("actor", String.class), row.get("note", String.class),
+                            at == null ? null : at.toInstant());
+                }).toList());
     }
 
     private static FeedRun run(Record row) {

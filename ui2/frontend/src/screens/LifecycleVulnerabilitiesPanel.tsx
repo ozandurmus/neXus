@@ -1,8 +1,8 @@
 import { Fragment, useEffect, useState } from "react";
 import { Alert, Box, Chip, FormControlLabel, Link, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
-  getLifecycleAdvisories, getLifecycleAdvisory, getLifecycleAdvisorySources,
-  type LifecycleAdvisory, type LifecycleAdvisoryDevice, type LifecycleAdvisorySource, type LifecycleVulnerabilities,
+  decideLifecycleFixRule, getLifecycleAdvisories, getLifecycleAdvisory, getLifecycleAdvisorySources,
+  type LifecycleAdvisory, type LifecycleAdvisoryDevice, type LifecycleAdvisorySource, type LifecycleFixRule, type LifecycleVulnerabilities,
 } from "../auth/adminApi";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { PRODUCT_NAME } from "../brand/product";
@@ -79,8 +79,10 @@ const BASIS_SENTENCES = new Map([
   ["JUMBO_FIX_INCLUDED", "The device's Jumbo take is at or above the take whose resolved issues list this CVE."],
   ["ABOVE_AFFECTED_TAKE", "The device's Jumbo take is above the last take the vendor names as affected."],
   ["FIX_RULE_UNCONFIRMED", "Pending confirmation: the vendor's resolved-issues list names a later Jumbo take as the fix; the vendor did not say this take is affected."],
-  ["MULTIPLE_FIX_TAKES", "Pending confirmation: the resolved-issues list names this CVE in more than one Jumbo take; the device is below the highest."],
-  ["FIX_STATEMENT_UNCLEAR", "Pending confirmation: the resolved-issues list mentions this CVE without saying it was resolved."],
+  ["MULTIPLE_FIX_TAKES", "Pending confirmation: the resolved-issues list names this CVE in more than one Jumbo take; the device is below the highest. Not confirmable here: no single take is proposed."],
+  ["FIX_STATEMENT_UNCLEAR", "Pending confirmation: the resolved-issues list mentions this CVE without saying it was resolved. Not confirmable here: no take is proposed."],
+  ["CONFIRMED_FIX_RULE", "A security administrator confirmed the proposed fix take: below it the device is affected, at or above it fixed."],
+  ["FIX_RULE_REJECTED", "A security administrator rejected the proposed fix take; this device cannot be judged against it."],
   ["NO_FIX_TAKE_PUBLISHED", "The vendor names this version as affected and no Jumbo take is listed as resolving it."],
   ["VERSION_MISSING", "No software version is stored for the device."],
   ["JUMBO_TAKE_MISSING", "No Jumbo Hotfix take is stored for the device; it is never taken as take 0."],
@@ -231,24 +233,89 @@ export function vendorLink(url: string | null | undefined): URL | null {
   catch { return null; }
 }
 
+const PRODUCT_WORDS = new Map([["checkpoint:gaia-gateway", "Gateways"], ["checkpoint:gaia-management", "Management servers"]]);
+const FIX_RULE_ERRORS = new Map([
+  ["FIX_RULE_STALE", "The proposed take or its vendor line changed since this list was read. The list was re-read; check the new line before deciding."],
+  ["FIX_RULE_NOT_CONFIRMABLE", "This statement names no single take, so it cannot be confirmed here."],
+  ["FIX_RULE_NOT_FOUND", "The advisory has no proposed rule for this product and version."],
+  ["ADVISORY_NOT_FOUND", "The advisory is no longer stored."],
+  ["FIX_RULE_DECISION_INVALID", "The decision was not accepted."],
+  ["FIX_RULE_DECISION_NOT_PERMITTED", "Your role does not allow this action."],
+  ["ACTION_REFUSED", "Your role does not allow this action."]]);
+const fixRuleError = (error: unknown) => { const word = lifecycleError(error); return FIX_RULE_ERRORS.get(word) ?? word; };
+
+/**
+ * The proposed Check Point fix rules of one advisory (contract A.9): the take, the public vendor line it was read from and the
+ * decision. The buttons exist only for a session the server says may decide; the server decides every request again.
+ */
+function FixRules({ rules, canDecide, onChanged }: { rules: LifecycleFixRule[]; canDecide: boolean; onChanged: () => void }) {
+  const [asking, setAsking] = useState<{ key: string; decision: "CONFIRMED" | "REJECTED" } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const keyOf = (r: LifecycleFixRule) => `${r.product_key}|${r.train}`;
+  async function decide(rule: LifecycleFixRule, decision: "CONFIRMED" | "REJECTED") {
+    setBusy(true); setError(null);
+    try { await decideLifecycleFixRule(rule, decision); setAsking(null); }
+    catch (e) { setError(fixRuleError(e)); setAsking(null); }
+    finally { setBusy(false); onChanged(); }
+  }
+  const stateWord = (r: LifecycleFixRule) => r.state === "CONFIRMED" ? <StatusPill tone="warn" word="Confirmed" dense fact="advisory:fix-rule-confirmed" />
+    : r.state === "REJECTED" ? <StatusPill tone="unknown" word="Rejected" dense fact="advisory:fix-rule-rejected" />
+    : <StatusPill tone="unknown" word="Pending confirmation" dense fact="advisory:pending" />;
+  return <Stack spacing={1} role="group" aria-label="Proposed fix rules">
+    <Typography variant="subtitle2">Proposed fix rules</Typography>
+    <Typography variant="caption" display="block">{`${PRODUCT_NAME} proposes the take of the vendor's resolved-issues line as the fix; a Security Administrator confirms or rejects it. Until then no device is judged affected by it. A decision applies to this take and this vendor line only: when either changes, the rule is pending again.`}</Typography>
+    {error && <Alert severity="error">{error}</Alert>}
+    {rules.map(r => {
+      const mine = asking?.key === keyOf(r) ? asking : null;
+      const may = canDecide && r.decidable;
+      return <Box key={keyOf(r)} data-fix-rule={keyOf(r)} sx={{ borderLeft: 2, borderColor: "divider", pl: 1.5 }}>
+        <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: "wrap", gap: 1 }}>
+          <Typography variant="body2">{`${PRODUCT_WORDS.get(r.product_key) ?? r.product_key} · ${r.train}: proposed fix at ${r.proposed_take}`}</Typography>
+          {stateWord(r)}
+        </Stack>
+        {r.line ? caption(`Vendor line: ${r.line}`) : caption("No vendor line is stored for this take: the rule cannot be decided now.", m3.warningInk)}
+        {r.state !== "PENDING" && r.decided_at && caption(`${r.state === "CONFIRMED" ? "Confirmed" : "Rejected"}${r.decided_by ? ` by ${r.decided_by}` : ""} ${formatStamp(r.decided_at)}`)}
+        {may && !mine && <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
+          {r.state !== "CONFIRMED" && <M3Button emphasis="tonal" disabled={busy} onClick={() => setAsking({ key: keyOf(r), decision: "CONFIRMED" })}>Confirm rule</M3Button>}
+          {r.state !== "REJECTED" && <M3Button emphasis="text" disabled={busy} onClick={() => setAsking({ key: keyOf(r), decision: "REJECTED" })}>Reject rule</M3Button>}
+        </Stack>}
+        {may && mine && <Box role="alert" sx={{ mt: 0.5 }}>
+          <Typography variant="body2">{mine.decision === "CONFIRMED"
+            ? `Confirm that ${r.proposed_take} carries the fix? Devices of ${r.train} below this take will be judged affected.`
+            : `Reject ${r.proposed_take} as the fix? Devices of ${r.train} will then be shown as could not be judged.`}</Typography>
+          <Stack direction="row" spacing={1} sx={{ mt: 0.5 }}>
+            <M3Button emphasis="tonal" disabled={busy} onClick={() => decide(r, mine.decision)}>{mine.decision === "CONFIRMED" ? "Yes, confirm rule" : "Yes, reject rule"}</M3Button>
+            <M3Button emphasis="text" disabled={busy} onClick={() => setAsking(null)}>Cancel</M3Button>
+          </Stack>
+        </Box>}
+      </Box>;
+    })}
+  </Stack>;
+}
+
 const VERDICTS = new Map([["AFFECTED", "Affected"], ["NOT_EVALUABLE", "Could not be judged"], ["FIXED", "Fixed"], ["NOT_AFFECTED", "Not affected"]]);
 const VERDICT_ORDER = [...VERDICTS.keys()];
 const verdictRank = (verdict: string) => { const i = VERDICT_ORDER.indexOf(verdict); return i < 0 ? VERDICT_ORDER.length : i; };
 
 /** The devices of one advisory: verdict, the version compared, the rule that decided, and the vendor's fix statement. */
-function AdvisoryDevices({ advisory }: { advisory: LifecycleAdvisory }) {
+function AdvisoryDevices({ advisory, onDecided }: { advisory: LifecycleAdvisory; onDecided: () => void }) {
   const detail = useFetchOnMount(() => getLifecycleAdvisory(advisory.advisory_id), lifecycleError);
   const [all, setAll] = useState(false);
   if (detail.error) return <Alert severity="error">{detail.error}<M3Button emphasis="tonal" onClick={detail.refresh}>Retry</M3Button></Alert>;
   if (!detail.data) return <Typography variant="body2">Loading devices…</Typography>;
   const devices = [...(detail.data.devices ?? [])].sort((a, b) => verdictRank(a.verdict) - verdictRank(b.verdict));
-  if (!devices.length) return <Typography variant="body2">No device has a verdict for this advisory.</Typography>;
+  const fixRules = detail.data.fix_rules ?? [];
+  const rules = fixRules.length > 0 && <FixRules rules={fixRules} canDecide={detail.data.can_decide_fix_rules === true}
+    onChanged={() => { detail.refresh(); onDecided(); }} />;
+  if (!devices.length) return <Stack spacing={1}>{rules}<Typography variant="body2">No device has a verdict for this advisory.</Typography></Stack>;
   const visible = all ? devices : devices.slice(0, ADVISORY_PAGE);
   const verdict = (d: LifecycleAdvisoryDevice) => d.verdict === "AFFECTED" ? <StatusPill tone={advisory.exploited ? "bad" : "warn"} word="Affected" dense />
     : d.verdict === "NOT_EVALUABLE" && PENDING_BASES.has(d.basis) ? <StatusPill tone="unknown" word="Pending confirmation" dense fact="advisory:pending" />
     : d.verdict === "NOT_EVALUABLE" ? <StatusPill tone="unknown" word="Could not be judged" dense />
     : <Typography variant="body2" component="span">{VERDICTS.get(d.verdict) ?? d.verdict}</Typography>;
   return <Stack spacing={1} role="group" aria-label={`Devices of ${advisory.advisory_id}`}>
+    {rules}
     {devices.some(d => d.verdict === "AFFECTED") && <Typography variant="body2">{AFFECTED_BY_VERSION}</Typography>}
     <Table size="small" aria-label={`Devices judged against ${advisory.advisory_id}`}>
       <TableHead><TableRow>{["Device", "Vendor", "Version compared", "Verdict", "Basis", "Vendor fix statement"].map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
@@ -307,7 +374,7 @@ const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "NONE", "UNKNOWN"];
 const judgedDevices = (a: LifecycleAdvisory) => count(a.devices?.affected) + count(a.devices?.fixed) + count(a.devices?.not_affected)
   + count(a.devices?.not_evaluable) + count(a.devices?.pending);
 
-function AdvisoryRow({ a, open, onToggle, exploitedKnown }: { a: LifecycleAdvisory; open: boolean; onToggle: () => void; exploitedKnown: boolean }) {
+function AdvisoryRow({ a, open, onToggle, exploitedKnown, onDecided }: { a: LifecycleAdvisory; open: boolean; onToggle: () => void; exploitedKnown: boolean; onDecided: () => void }) {
   const affected = count(a.devices?.affected);
   const notJudged = count(a.devices?.not_evaluable);
   const pending = count(a.devices?.pending);
@@ -345,7 +412,7 @@ function AdvisoryRow({ a, open, onToggle, exploitedKnown }: { a: LifecycleAdviso
         ? <Link href={link.href} target="_blank" rel="noopener noreferrer" aria-label={`Vendor page of ${a.advisory_id} on ${link.hostname} (opens in a new tab)`}>{link.hostname}</Link>
         : <Typography variant="caption" sx={{ ...muted, wordBreak: "break-all" }}>{a.source_url ? `Not linked: ${a.source_url}` : "—"}</Typography>}</TableCell>
     </TableRow>
-    {open && <TableRow><TableCell colSpan={headings.length}><AdvisoryDevices advisory={a} /></TableCell></TableRow>}
+    {open && <TableRow><TableCell colSpan={headings.length}><AdvisoryDevices advisory={a} onDecided={onDecided} /></TableCell></TableRow>}
   </Fragment>;
 }
 
@@ -404,7 +471,7 @@ export function LifecycleVulnerabilitiesPanel() {
       <TableContainer><Table size="small" aria-label="Security advisories">
         <TableHead><TableRow>{headings.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
         <TableBody>
-          {visible.map(a => <AdvisoryRow key={a.advisory_id} a={a} open={open.has(a.advisory_id)} onToggle={() => toggle(a.advisory_id)} exploitedKnown={exploitedKnown} />)}
+          {visible.map(a => <AdvisoryRow key={a.advisory_id} a={a} open={open.has(a.advisory_id)} onToggle={() => toggle(a.advisory_id)} exploitedKnown={exploitedKnown} onDecided={list.refresh} />)}
           {!filtered.length && <TableRow><TableCell colSpan={headings.length}>{advisories.length ? "No advisories match these filters"
             : "No advisory in the loaded sources names a product and version of this fleet."}</TableCell></TableRow>}
         </TableBody>
