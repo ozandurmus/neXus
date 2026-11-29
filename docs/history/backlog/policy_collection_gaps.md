@@ -24,3 +24,5 @@ status: in_progress · target: D-1 decision + App-ID read literal
 Open for the PO: whether the PAN-OS below 12 stored-document read is widened to every firewall stays undecided until those counts exist (PO decision record 2026-11-23, answer 5); until then the 'Limits' paragraph of PAN_VSYS_ZONE_UNIVERSE_2026_11_15.md stands.
 
 2026-11-28: docs reconciliation, automated validation only, no status change. POLICY_COLLECTION_COMPLETENESS_PLAN.md section 9.6 now records which plan steps are built on main (steps 2a, 2b, 3a, 4a built; 2c not built).
+
+2026-11-29: static drift guard for the counts-only run sheet and four real-environment checklists added (tools/tests/test_p1_run_sheet_and_checklist_guard.py; automated validation only, no run performed)
