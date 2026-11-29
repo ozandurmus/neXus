@@ -810,4 +810,112 @@ class PrivacyMaskingResponseBodyAdviceTest {
                 inventoryContext, null, null, null, serverRequest, null);
         assertThat(result.get("context")).isEqualTo("physical");
     }
+
+    // ---- aiview_packet_compare_topology_masking_defects (2026-11-29): compare difference items and IPv6 endpoint labels
+
+    private static Map<String, Object> differenceItem(String metric, Object before, Object after, String status) {
+        Map<String, Object> item = new LinkedHashMap<>();
+        item.put("metric", metric);
+        item.put("before", before);
+        item.put("after", after);
+        item.put("status", status);
+        return item;
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void masksTheCaptureNamesOfACompareDifferenceItemForReplayViewer() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        String capture = "cap-synthetic-edge-07.pcap";
+        topologyPseudonymizer.maskDeviceName("synthetic-edge-07", null); // a registered name, as a device list registers it
+        Map<String, Object> body = Map.of("diff", Map.of("metrics", List.of(
+                differenceItem("$.prefilter_excluded", null, Map.of(capture, 3), "missing"),
+                differenceItem("$.prefilter_excluded_by_file." + capture, 1, 2, "changed"),
+                differenceItem("$.points.synthetic-edge-07.packet_count", 4, 5, "changed"))));
+
+        Map<String, Object> result = (Map<String, Object>) advice.beforeBodyWrite(body, null, null, null, serverRequest, null);
+        List<Map<String, Object>> items = (List<Map<String, Object>>) ((Map<String, Object>) result.get("diff")).get("metrics");
+        String maskedCapture = topologyPseudonymizer.maskDeviceName(capture, null);
+        assertThat(maskedCapture).isNotEqualTo(capture);
+        assertThat(items.get(0)).containsEntry("metric", "$.prefilter_excluded").containsEntry("status", "missing");
+        assertThat(items.get(0).get("before")).isNull();
+        assertThat(items.get(0).get("after")).isEqualTo(Map.of(maskedCapture, 3));
+        assertThat(items.get(1).get("metric")).isEqualTo("$.prefilter_excluded_by_file." + maskedCapture);
+        assertThat(items.get(1)).containsEntry("before", 1).containsEntry("after", 2);
+        assertThat((String) items.get(2).get("metric")).startsWith("$.points.").endsWith(".packet_count")
+                .doesNotContain("synthetic-edge-07");
+        assertThat(result.toString()).doesNotContain("synthetic-edge-07");
+    }
+
+    @Test
+    void leavesACompareDifferenceItemUnchangedForAnotherRole() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(false);
+        Map<String, Object> body = Map.of("diff", Map.of("metrics", List.of(
+                differenceItem("$.prefilter_excluded", null, Map.of("cap-synthetic-edge-07.pcap", 3), "missing"))));
+        assertThat(advice.beforeBodyWrite(body, null, null, null, serverRequest, null)).isSameAs(body);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void masksOtherMetricFieldsExactlyAsBefore() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        Map<String, Object> onset = new LinkedHashMap<>();
+        onset.put("metric", "retrans_percent");
+        onset.put("reason", "unknown:no_baseline");
+        onset.put("status", "unknown");
+        Map<String, Object> route = new LinkedHashMap<>();
+        route.put("metric", 10);
+        route.put("destination_prefix", "198.51.100.0/24");
+        Map<String, Object> result = (Map<String, Object>) advice.beforeBodyWrite(
+                Map.of("onsets", List.of(onset), "routes", List.of(route)), null, null, null, serverRequest, null);
+        assertThat(((List<Map<String, Object>>) result.get("onsets")).get(0)).isEqualTo(onset);
+        Map<String, Object> maskedRoute = ((List<Map<String, Object>>) result.get("routes")).get(0);
+        assertThat(maskedRoute.get("metric")).isEqualTo(10);
+        assertThat(maskedRoute.get("destination_prefix")).isNotEqualTo("198.51.100.0/24");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void masksTheAddressOfAnIpv6EndpointLabelAndKeepsThePort() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        Map<String, Object> connection = new LinkedHashMap<>();
+        connection.put("client", "2001:db8:810d::a2df:41000");
+        connection.put("server", "2001:db8:810d::1024:80");
+        connection.put("bracketed", "[2001:db8:810d::a2df]:41000");
+        connection.put("summary", "stream 2001:db8:810d::1024:443 \u21c4 2001:db8:810d::a2df:52344 at 12:30:45");
+        Map<String, Object> flow = new LinkedHashMap<>();
+        flow.put("tuple", "TCP 2001:db8:810d::a2df:41000 -> 2001:db8:810d::1024:443");
+        flow.put("capture_proves", Map.of("tuple", "2001:db8:810d::a2df:65535"));
+        Map<String, Object> body = Map.of(
+                "report", Map.of("session_events", Map.of("connections", List.of(connection))),
+                "nexus_correlation", Map.of("flows", List.of(flow)));
+
+        Map<String, Object> result = (Map<String, Object>) advice.beforeBodyWrite(body, null, null, null, serverRequest, null);
+        Map<String, Object> c = ((List<Map<String, Object>>) ((Map<String, Object>) ((Map<String, Object>) result.get("report"))
+                .get("session_events")).get("connections")).get(0);
+        assertThat(c.get("client")).isEqualTo("[REDACTED_IP]:41000");
+        // a two-digit port also reads as the last group of a literal: ambiguous, so the whole token is masked (as before)
+        assertThat(c.get("server")).isEqualTo("[REDACTED_IP]");
+        assertThat(c.get("bracketed")).isEqualTo("[[REDACTED_IP]]:41000");
+        assertThat(c.get("summary")).isEqualTo("stream [REDACTED_IP] \u21c4 [REDACTED_IP]:52344 at 12:30:45");
+        Map<String, Object> f = ((List<Map<String, Object>>) ((Map<String, Object>) result.get("nexus_correlation")).get("flows")).get(0);
+        assertThat(f.get("tuple")).isEqualTo("TCP [REDACTED_IP]:41000 -> [REDACTED_IP]");
+        assertThat(((Map<String, Object>) f.get("capture_proves")).get("tuple")).isEqualTo("[REDACTED_IP]:65535");
+        assertThat(result.toString()).doesNotContain("2001:db8", "a2df", "810d");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void leavesIpv6EndpointLookAlikesAsBefore() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        List<String> lookAlikes = List.of("mac aa:bb:cc:dd:ee:ff", "mac 00:11:22:33:44:55", "at 12:30:45 today",
+                "clock 10:15:00:12345", "std::string and Foo::bar", "version 1.2.3-r4:10", "ratio 3:1", "bind :: and ::1:41000");
+        Map<String, Object> body = Map.of("notes", lookAlikes);
+        Map<String, Object> result = (Map<String, Object>) advice.beforeBodyWrite(body, null, null, null, serverRequest, null);
+        assertThat(result.get("notes")).isEqualTo(lookAlikes);
+        // an IPv4 with a port keeps its relationship-preserving pseudonym and its port
+        Map<String, Object> v4 = (Map<String, Object>) advice.beforeBodyWrite(Map.of("client", "192.0.2.1:443"),
+                null, null, null, serverRequest, null);
+        assertThat((String) v4.get("client")).endsWith(":443").doesNotStartWith("192.0.2.1:");
+    }
 }

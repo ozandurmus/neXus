@@ -572,7 +572,8 @@ public final class JobLogQueryService {
             return "";
         }
         String v = value;
-        if (!v.isEmpty() && "=+-@\t\r".indexOf(v.charAt(0)) >= 0) {
+        // Same predicate as the policy and report writers (guarded by the CsvFormulaGuardParity tests).
+        if (v.matches("(?s)^[\\s\\p{Cc}]*[=+@-].*") || v.startsWith("\t") || v.startsWith("\r") || v.startsWith("\n")) {
             v = "'" + v;
         }
         if (v.contains(",") || v.contains("\"") || v.contains("\n") || v.contains("\r")) {

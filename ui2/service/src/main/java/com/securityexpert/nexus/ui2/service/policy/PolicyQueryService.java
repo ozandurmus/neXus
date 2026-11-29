@@ -1106,9 +1106,9 @@ public final class PolicyQueryService {
         }
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
-    private static String csvCell(Object value) {
+    static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);
-        if (text.matches("(?s)^[\\s]*[=+@-].*")) text = "'" + text;
+        if (text.matches("(?s)^[\\s\\p{Cc}]*[=+@-].*") || text.startsWith("\t") || text.startsWith("\r") || text.startsWith("\n")) text = "'" + text;
         return "\"" + text.replace("\"", "\"\"") + "\"";
     }
     private final PolicyProposalView proposals = new PolicyProposalView(hygieneSlots);

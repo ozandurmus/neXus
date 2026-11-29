@@ -289,6 +289,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (isMemberDiffField(map)) {
             return maskMemberDiffField(map, clusterRef);
         }
+        if (isCompareDifferenceItem(map)) {
+            return maskCompareDifferenceItem(map, clusterRef);
+        }
         // A device row's own hostname is masked with its device ID, so two devices with the same name (an ASA
         // failover pair) never share a pseudonym (UI review 2026-10-18, F-1).
         final String rowDeviceId = map.get("device_id") instanceof String id && !id.isBlank() ? id : null;
@@ -607,6 +610,53 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         }
         return map.size() == 3 && map.containsKey("device_id") && map.containsKey("context")
                 && map.containsKey("interface_name");
+    }
+
+    /** The report keys whose value is a map keyed by capture file name (CaseSetup), masked by the switch above. */
+    private static final List<String> CAPTURE_KEYED = List.of("prefilter_excluded_by_file", "prefilter_excluded");
+
+    /**
+     * One entry of the Packet Analysis compare difference list ({@code ReferenceCompare.walkDiff}: {@code metric},
+     * {@code before}, {@code after}, {@code status} and nothing else, the metric a {@code $}-rooted report path). Keyed on
+     * the body shape, so the static-route or onset {@code metric} fields elsewhere stay untouched.
+     */
+    static boolean isCompareDifferenceItem(Map<?, ?> map) {
+        return map.size() == 4 && map.get("metric") instanceof String metric && metric.startsWith("$")
+                && map.containsKey("before") && map.containsKey("after") && map.containsKey("status");
+    }
+
+    /**
+     * A compare difference item (2026-11-29, aiview_packet_compare_topology_masking_defects). {@code before} and
+     * {@code after} are the report values at the {@code metric} path, so a whole per-capture map ({@code $.prefilter_excluded})
+     * came back keyed by raw capture file names: such a value is masked as if it stood under its own report key. The metric
+     * path is free text, with a capture file name after a capture-keyed segment masked as a capture name, as the map keys
+     * are. Everything else is masked exactly as before.
+     */
+    private Map<String, Object> maskCompareDifferenceItem(Map<?, ?> map, String clusterRef) {
+        String metric = (String) map.get("metric");
+        String lastKey = metric.substring(metric.lastIndexOf('.') + 1);
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("metric", maskCompareMetricPath(metric, clusterRef));
+        for (String side : List.of("before", "after")) {
+            Object value = map.get(side);
+            result.put(side, CAPTURE_KEYED.contains(lastKey) && value instanceof Map<?, ?>
+                    ? maskMap(Map.of(lastKey, value), clusterRef).get(lastKey)
+                    : maskObject(value, clusterRef));
+        }
+        result.put("status", maskObject(map.get("status"), clusterRef));
+        return result;
+    }
+
+    private String maskCompareMetricPath(String metric, String clusterRef) {
+        for (String key : CAPTURE_KEYED) {
+            int at = metric.indexOf("." + key + ".");
+            if (at >= 0) {
+                int nameStart = at + key.length() + 2;
+                return topologyPseudonymizer.maskText(ipMasker.maskText(metric.substring(0, nameStart)))
+                        + topologyPseudonymizer.maskDeviceName(metric.substring(nameStart), clusterRef);
+            }
+        }
+        return topologyPseudonymizer.maskText(ipMasker.maskText(metric));
     }
 
     /** {@code aa:bb:cc:dd:ee:ff} to {@code aa:bb:cc:**:**:**}; anything else is withheld entirely. */
