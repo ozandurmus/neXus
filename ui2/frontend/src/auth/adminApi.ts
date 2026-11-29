@@ -3411,6 +3411,18 @@ export interface LogCoverageAnswer extends LogFindingEnvelope {
   readonly summary: LogCoverageSummary;
   readonly sources: readonly (LogCoverageSummary & { readonly source_key: string })[];
   readonly windows: readonly { readonly source_key: string; readonly job_id: string; readonly window_day: string; readonly state: string; readonly reason: string; readonly history_days: number }[];
+  /** The device timeline's boot anchors (device-local, labelled by `time_basis`); absent from a server that predates them. */
+  readonly boot_anchors?: readonly LogBootAnchor[];
+  /** What `boot_anchors` counts, as the server words it. */
+  readonly boot_anchors_counts?: string;
+  /** True when the server's read cap was reached: older anchors are not listed. */
+  readonly boot_anchors_truncated?: boolean;
+}
+
+/** One stored `kern.boot` anchor: a device-local time (yyyy-MM-ddTHH:mm:ss) and its device-local day. Nothing else. */
+export interface LogBootAnchor {
+  readonly at: string;
+  readonly day: string;
 }
 
 export interface LogFindingChipData {

@@ -16,6 +16,7 @@ import { MONO, m3 } from "../theme/m3Theme";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
+import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
   layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
@@ -68,7 +69,7 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
     acknowledgeLogFinding(finding.finding_id).then(onAcknowledged, (err) => setError(describeApiError(err))).finally(() => setBusy(false));
   };
   return (
-    <Box data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
+    <Box id={`log-finding-${finding.finding_id}`} data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         <StatusChip tone={severityTone(finding.severity)} label={finding.severity} dense title={severityRuleWord(finding.severity_rule)} />
         {kinds.map((k) => <StatusChip key={k} tone="neutral" label={k} dense title={layerBKindWord(k)} />)}
@@ -188,6 +189,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           ))}
         </Stack>
       </Box>
+      <LogFindingsTimeline findings={f} coverage={c} />
       {f.findings.length === 0 ? (
         <Typography variant="body2" data-testid="log-findings-empty">
           {chip.state === "NO_FINDINGS"
