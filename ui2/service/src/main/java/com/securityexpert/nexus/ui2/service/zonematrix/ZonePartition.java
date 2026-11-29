@@ -59,8 +59,13 @@ public final class ZonePartition {
                 redundant.add(new RedundantBlock(next.zoneId(), next.block().toString(), top.block().toString()));
                 continue;
             }
-            if (top != null && top.zoneId().equals(next.zoneId()))
-                redundant.add(new RedundantBlock(next.zoneId(), next.block().toString(), top.block().toString()));
+            // every open block contains `next` (CIDR blocks nest or are disjoint); the nearest one of the same zone may lie
+            // below a block of another zone (A in z1 > B in z2 > C in z1: C is redundant against A)
+            for (Placed sameZone : open)
+                if (sameZone.zoneId().equals(next.zoneId())) {
+                    redundant.add(new RedundantBlock(next.zoneId(), next.block().toString(), sameZone.block().toString()));
+                    break;
+                }
             if (cursor.compareTo(next.block().start()) < 0) {
                 emit(out, family, cursor, next.block().start().subtract(BigInteger.ONE), top == null ? null : top.zoneId());
                 cursor = next.block().start();
