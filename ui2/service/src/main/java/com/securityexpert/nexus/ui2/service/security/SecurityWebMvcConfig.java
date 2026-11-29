@@ -304,6 +304,10 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
             Map.entry("GET /api/v2/config/log-detection/catalogs/*", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
             Map.entry("POST /api/v2/config/log-detection/catalogs", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
             Map.entry("POST /api/v2/config/log-detection/catalogs/*/freeze", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
+            // Reclassify one template in a DRAFT version (design section 7.3): the list reads like the catalog, the change is a settings
+            // write. A route carries at most one wildcard (GateChainInterceptor), so the template id travels in the body.
+            Map.entry("GET /api/v2/config/log-detection/catalogs/*/templates", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
+            Map.entry("POST /api/v2/config/log-detection/catalogs/*/reclassify", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
             // Phase B settings (section 14): the one row of retention, caps and the two switches; security_admin only.
             Map.entry("GET /api/v2/config/system-logs", ActionRegistry.SYSTEM_LOG_SETTINGS_READ),
             Map.entry("PUT /api/v2/config/system-logs", ActionRegistry.SYSTEM_LOG_SETTINGS_WRITE),

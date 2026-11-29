@@ -149,6 +149,8 @@ final class NexusSessionCli {
         LogSuppressionCli.printUsage();
         System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
+        System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, reclassified mark); default 100, at most 500");
+        System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
         System.out.println("                                                 default_credential_reference_id=<ref>|null; vendor=<vendor>:on|off[:<ref>] (repeat: the");
@@ -393,6 +395,15 @@ final class NexusSessionCli {
                 case "log-catalog-freeze" -> {
                     require(args, 2, "log-catalog-freeze <version>");
                     yield print(call("POST", LOG_DETECTION_SETTINGS + "/catalogs/" + opaque(args[1]) + "/freeze", json(new LinkedHashMap<>())));
+                }
+                case "log-templates-draft" -> {
+                    require(args, 2, "log-templates-draft <version> [source] [text-filter] [limit=N]");
+                    yield print(call("GET", LOG_DETECTION_SETTINGS + "/catalogs/" + opaque(args[1]) + "/templates" + draftTemplateQuery(args), null));
+                }
+                case "log-template-reclassify" -> {
+                    require(args, 4, "log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"");
+                    yield print(call("POST", LOG_DETECTION_SETTINGS + "/catalogs/" + opaque(args[1]) + "/reclassify",
+                            json(reclassifyBody(args))));
                 }
                 case "syslog-settings" -> print(call("GET", SYSLOG_SETTINGS, null));
                 case "snmp-polling" -> print(call("GET", SNMP_POLLING, null));
@@ -1097,6 +1108,57 @@ final class NexusSessionCli {
             else typed = value;
             body.put(key, typed);
         }
+        return body;
+    }
+
+    /** {@code log-templates-draft <version> [source] [text-filter] [limit=N]}: the first bare word is the source, the next the text. */
+    static String draftTemplateQuery(String[] args) {
+        List<String> pairs = new ArrayList<>();
+        int bare = 0;
+        for (int i = 2; i < args.length; i++) {
+            if (args[i].startsWith("limit=")) {
+                pairs.add("limit=" + java.net.URLEncoder.encode(args[i].substring(6), StandardCharsets.UTF_8));
+            } else if (bare == 0) {
+                pairs.add("source=" + java.net.URLEncoder.encode(opaque(args[i]), StandardCharsets.UTF_8));
+                bare++;
+            } else if (bare == 1) {
+                pairs.add("q=" + java.net.URLEncoder.encode(args[i], StandardCharsets.UTF_8));
+                bare++;
+            } else {
+                throw new UsageException("log-templates-draft <version> [source] [text-filter] [limit=N], got: " + args[i]);
+            }
+        }
+        return pairs.isEmpty() ? "" : "?" + String.join("&", pairs);
+    }
+
+    /**
+     * {@code log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason="..."}: S is sent as the number
+     * written; the words after {@code reason=} that are not another key belong to the reason (an unquoted reason still works).
+     */
+    static Map<String, Object> reclassifyBody(String[] args) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("template_id", opaque(args[2]));
+        StringBuilder reason = null;
+        for (int i = 3; i < args.length; i++) {
+            String a = args[i];
+            if (a.startsWith("s=") && reason == null) {
+                try {
+                    body.put("s_weight", new java.math.BigDecimal(a.substring(2).strip()));
+                } catch (NumberFormatException e) {
+                    throw new UsageException("s= is a number such as 0.4, got: " + a);
+                }
+            } else if (a.startsWith("class=") && reason == null) {
+                body.put("template_class", a.substring(6).strip());
+            } else if (a.startsWith("reason=") && reason == null) {
+                reason = new StringBuilder(a.substring(7));
+            } else if (reason != null) {
+                reason.append(' ').append(a);
+            } else {
+                throw new UsageException("log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\", got: " + a);
+            }
+        }
+        if (reason == null) throw new UsageException("log-template-reclassify needs reason=\"...\" (8 to 500 characters)");
+        body.put("reason", reason.toString().strip());
         return body;
     }
 

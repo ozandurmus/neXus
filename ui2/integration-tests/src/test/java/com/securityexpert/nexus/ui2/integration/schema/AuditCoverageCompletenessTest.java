@@ -76,7 +76,9 @@ class AuditCoverageCompletenessTest {
             Map.entry("notification_routes", Set.of("trg_audit_notification_routes_config",          // V100
                     "trg_audit_notification_routes_row")),
             Map.entry("zone_matrix_revision", Set.of("tr_audit_zone_matrix_revision")),               // V216
-            Map.entry("zone_matrix_access_log", Set.of("tr_audit_zone_matrix_access_log")));          // V216
+            Map.entry("zone_matrix_access_log", Set.of("tr_audit_zone_matrix_access_log")),           // V216
+            // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
+            Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each

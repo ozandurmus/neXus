@@ -7,7 +7,9 @@ import type {
   LogCatalogDetailAnswer,
   LogCatalogFreezeAnswer,
   LogCatalogListAnswer,
+  LogCatalogTemplatesAnswer,
   LogDetectionSettings,
+  LogTemplateReclassifyAnswer,
 } from "../src/auth/adminApi";
 import { LogDetectionCatalogPanel } from "../src/components/settings/LogDetectionCatalogPanel";
 import { AdministrationScreen } from "../src/screens/AdministrationScreen";
@@ -24,6 +26,8 @@ const api = vi.hoisted(() => ({
   getDetail: vi.fn(),
   startBuild: vi.fn(),
   freeze: vi.fn(),
+  listTemplates: vi.fn(),
+  reclassify: vi.fn(),
 }));
 
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
@@ -36,6 +40,8 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => {
     getLogCatalogDetail: api.getDetail,
     startLogCatalogBuild: api.startBuild,
     freezeLogCatalog: api.freeze,
+    listLogCatalogTemplates: api.listTemplates,
+    reclassifyLogTemplate: api.reclassify,
   };
 });
 
@@ -111,6 +117,32 @@ const detailAnswer: LogCatalogDetailAnswer = {
   },
 };
 
+const T1 = "t" + "0".repeat(30) + "1";
+const T2 = "t" + "0".repeat(30) + "2";
+
+function templatesAnswer(state: string, overrides: Partial<LogCatalogTemplatesAnswer> = {}): LogCatalogTemplatesAnswer {
+  return {
+    catalog_version: state === "DRAFT" ? "cat-2" : "cat-1",
+    state,
+    matching: 2,
+    shown: 2,
+    more: 0,
+    limit: 100,
+    templates: [
+      {
+        template_id: T1, source_key: "cp_messages", template_text: "kernel: <*> link is down", template_class: "UNCLASSED",
+        s_weight: 0.3, marker_id: null, provenance: "MEASURED", prevalence_devices: 7, cohort_devices: 20, line_count: 1200, reclassified: false,
+      },
+      {
+        template_id: T2, source_key: "cp_messages", template_text: "sshd: login failed for <*>", template_class: "VENDOR_SEVERITY",
+        s_weight: 0.5, marker_id: null, provenance: "MEASURED", prevalence_devices: 3, cohort_devices: 20, line_count: 40, reclassified: true,
+        reclassified_reason: "routine on this platform", reclassified_at: "2026-11-29T09:00:00Z",
+      },
+    ],
+    ...overrides,
+  };
+}
+
 function mountPanel(session: SessionInfo | null = null) {
   return render(
     <ThemeProvider theme={m3Theme}>
@@ -141,6 +173,15 @@ describe("LogDetectionCatalogPanel", () => {
       to: "2026-11-24",
       started_at: "2026-11-26T12:00:00Z",
     });
+    api.listTemplates.mockReset().mockImplementation(async (version: string) => templatesAnswer(version === "cat-2" ? "DRAFT" : "FROZEN"));
+    api.reclassify.mockReset().mockImplementation(async (version: string, id: string): Promise<LogTemplateReclassifyAnswer> => ({
+      catalog_version: version,
+      template_id: id,
+      from: { template_class: "UNCLASSED", s_weight: 0.3 },
+      to: { template_class: "VENDOR_SEVERITY", s_weight: 0.8 },
+      reclassified: true,
+      digest: "c".repeat(64),
+    }));
     api.freeze.mockReset().mockImplementation(async (version: string): Promise<LogCatalogFreezeAnswer> => ({
       catalog_version: version,
       state: "FROZEN",
@@ -357,5 +398,135 @@ describe("LogDetectionCatalogPanel", () => {
     fireEvent.click(await screen.findByRole("option", { name: "cat-1" }));
     await waitFor(() => expect(api.getDetail).toHaveBeenCalledWith("cat-2", "cat-1"));
     expect(await screen.findByTestId("catalog-diff-view")).toHaveTextContent("Diff: cat-1 → cat-2");
+  });
+  async function openTemplates(version: string) {
+    await screen.findByText("Active catalog cat-1");
+    fireEvent.click(within(screen.getByTestId(`catalog-row-${version}`)).getByRole("button", { name: "Inspect" }));
+    return screen.findByTestId("catalog-templates-section");
+  }
+
+  it("lists a DRAFT version's templates with prevalence, class, S and the reclassified mark, and offers the form", async () => {
+    mountPanel();
+    const section = await openTemplates("cat-2");
+    await waitFor(() => expect(api.listTemplates).toHaveBeenCalledWith("cat-2", {}));
+    expect(await within(section).findByTestId("templates-count")).toHaveTextContent("2 templates shown of 2 matching");
+    expect(within(section).getByTestId(`template-row-${T1}`)).toHaveTextContent("7 of 20 devices");
+    expect(within(section).getByTestId(`template-row-${T1}`)).toHaveTextContent("S 0.3");
+    expect(within(section).getByTestId(`template-row-${T2}`)).toHaveTextContent("reclassified");
+    expect(screen.getByTestId(`template-reason-${T2}`)).toHaveTextContent("Last reclassification: routine on this platform");
+    expect(within(screen.getByTestId(`template-row-${T1}`)).getByRole("button", { name: "Reclassify" })).toBeInTheDocument();
+  });
+
+  it("filters the template list and prints +N more when the page is capped", async () => {
+    api.listTemplates.mockResolvedValue(templatesAnswer("DRAFT", { matching: 140, shown: 2, more: 138 }));
+    mountPanel();
+    const section = await openTemplates("cat-2");
+    expect(await within(section).findByTestId("templates-count")).toHaveTextContent("2 templates shown of 140 matching · +138 more");
+    fireEvent.change(within(section).getByLabelText("Filter templates"), { target: { value: "link is down" } });
+    fireEvent.click(within(section).getByRole("button", { name: "Search" }));
+    await waitFor(() => expect(api.listTemplates).toHaveBeenLastCalledWith("cat-2", { q: "link is down" }));
+  });
+
+  it("records a reclassification only with a reason of 8 characters and an explicit confirmation, then refreshes", async () => {
+    mountPanel();
+    await openTemplates("cat-2");
+    const row = await screen.findByTestId(`template-row-${T1}`);
+    fireEvent.click(within(row).getByRole("button", { name: "Reclassify" }));
+    const form = await screen.findByTestId(`reclassify-form-${T1}`);
+    const submit = within(form).getByRole("button", { name: "Record reclassification" });
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(/S weight/), { target: { value: "0.8" } });
+    fireEvent.change(within(form).getByLabelText(/Reason/), { target: { value: "short" } });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    expect(submit).toBeDisabled();
+    fireEvent.change(within(form).getByLabelText(/Reason/), { target: { value: "serious on this platform" } });
+    expect(submit).toBeEnabled();
+    api.listCatalogs.mockResolvedValueOnce({
+      ...storedCatalogs,
+      catalogs: storedCatalogs.catalogs.map((c) => (c.catalog_version === "cat-2" ? { ...c, digest: "c".repeat(64) } : c)),
+    });
+    fireEvent.click(submit);
+    await waitFor(() => expect(api.reclassify).toHaveBeenCalledWith("cat-2", T1, { s_weight: 0.8, reason: "serious on this platform" }));
+    expect(await screen.findByTestId("reclassify-notice")).toHaveTextContent("takes effect when cat-2 is frozen");
+    expect(screen.queryByTestId(`reclassify-form-${T1}`)).toBeNull();
+    await waitFor(() => expect(api.listTemplates.mock.calls.length).toBeGreaterThan(1));
+    await waitFor(() => expect(screen.getByTestId("catalog-row-cat-2")).toHaveTextContent("sha256:cccccccccccc"));
+  });
+
+  it("sends the class when only the class changes and shows the closed code word of a refusal", async () => {
+    api.reclassify.mockRejectedValueOnce({ status: 409, body: { code: "CATALOG_NOT_DRAFT", message: "x" } });
+    mountPanel();
+    await openTemplates("cat-2");
+    fireEvent.click(within(await screen.findByTestId(`template-row-${T1}`)).getByRole("button", { name: "Reclassify" }));
+    const form = await screen.findByTestId(`reclassify-form-${T1}`);
+    fireEvent.mouseDown(within(form).getByRole("combobox", { name: /Class/ }));
+    fireEvent.click(await screen.findByRole("option", { name: "MARKER" }));
+    fireEvent.change(within(form).getByLabelText(/Reason/), { target: { value: "this is a hardware fault" } });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.click(within(form).getByRole("button", { name: "Record reclassification" }));
+    await waitFor(() => expect(api.reclassify).toHaveBeenCalledWith("cat-2", T1, { template_class: "MARKER", reason: "this is a hardware fault" }));
+    expect(await within(form).findByText("CATALOG_NOT_DRAFT")).toBeInTheDocument();
+    expect(within(form).getByText(/a frozen version is never edited/)).toBeInTheDocument();
+  });
+
+  it("shows the Layer A marker warning from the server", async () => {
+    api.reclassify.mockResolvedValueOnce({
+      catalog_version: "cat-2", template_id: T1, from: { template_class: "MARKER", s_weight: 1 }, to: { template_class: "MARKER", s_weight: 0.6 },
+      reclassified: true, digest: "d".repeat(64), warning: "LAYER_A_MARKER_RECLASSIFIED",
+    });
+    mountPanel();
+    await openTemplates("cat-2");
+    fireEvent.click(within(await screen.findByTestId(`template-row-${T1}`)).getByRole("button", { name: "Reclassify" }));
+    const form = await screen.findByTestId(`reclassify-form-${T1}`);
+    fireEvent.change(within(form).getByLabelText(/S weight/), { target: { value: "0.6" } });
+    fireEvent.change(within(form).getByLabelText(/Reason/), { target: { value: "known benign on this model" } });
+    fireEvent.click(within(form).getByRole("checkbox"));
+    fireEvent.click(within(form).getByRole("button", { name: "Record reclassification" }));
+    expect(await screen.findByTestId("reclassify-notice")).toHaveTextContent("LAYER_A_MARKER_RECLASSIFIED");
+  });
+
+  it("shows a FROZEN version's templates read-only with the last reclassification reason and no form", async () => {
+    api.listTemplates.mockResolvedValue(templatesAnswer("FROZEN"));
+    mountPanel();
+    const section = await openTemplates("cat-1");
+    expect(await within(section).findByTestId(`template-row-${T2}`)).toHaveTextContent("reclassified");
+    expect(screen.getByTestId(`template-reason-${T2}`)).toHaveTextContent("routine on this platform");
+    expect(within(section).queryByRole("button", { name: "Reclassify" })).toBeNull();
+    expect(api.reclassify).not.toHaveBeenCalled();
+  });
+
+  it("shows the aiview persona the list but never the reclassification form", async () => {
+    mountPanel({
+      displayName: "aiview",
+      roleTokens: ["replay_viewer", "security_admin"],
+      permissions: ["Administration"],
+      canReadAdministration: true,
+      onSignOut: () => {},
+    });
+    const section = await openTemplates("cat-2");
+    expect(await within(section).findByTestId(`template-row-${T1}`)).toBeInTheDocument();
+    expect(within(section).queryByRole("button", { name: "Reclassify" })).toBeNull();
+    expect(within(section).queryByRole("button", { name: "Record reclassification" })).toBeNull();
+  });
+
+  it("shows a template read error as its closed code word and no list", async () => {
+    api.listTemplates.mockRejectedValueOnce({ status: 404, body: { code: "CATALOG_NOT_FOUND", message: "No such catalog version." } });
+    mountPanel();
+    const section = await openTemplates("cat-2");
+    expect(await within(section).findByText("CATALOG_NOT_FOUND")).toBeInTheDocument();
+    expect(within(section).queryByTestId("templates-count")).toBeNull();
+  });
+
+  it("marks a reclassified template in the freeze diff", async () => {
+    api.getDetail.mockResolvedValue({
+      ...detailAnswer,
+      diff: {
+        ...detailAnswer.diff,
+        class_changes: [{ template_id: T1, class_from: "UNCLASSED", class_to: "VENDOR_SEVERITY", s_from: 0.3, s_to: 0.8, marker_from: null, marker_to: null, reclassified: true }],
+      },
+    });
+    mountPanel();
+    await openTemplates("cat-2");
+    expect(await screen.findByTestId("catalog-diff-view")).toHaveTextContent("UNCLASSED (S 0.3) → VENDOR_SEVERITY (S 0.8) · reclassified by a Security Admin");
   });
 });

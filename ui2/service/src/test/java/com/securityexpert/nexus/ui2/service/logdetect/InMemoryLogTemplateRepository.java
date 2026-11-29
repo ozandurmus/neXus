@@ -38,6 +38,7 @@ class InMemoryLogTemplateRepository implements LogTemplateRepository {
     final Map<String, TemplateIndexState> states = new LinkedHashMap<>();
     final List<CountRow> counts = new ArrayList<>();
     final Map<String, ProvisionalTemplate> provisional = new TreeMap<>();
+    final List<Reclassification> reclassified = new ArrayList<>();
     int reopenCount;
     /** Number of repository calls of the online path (switch-off proof). */
     int onlineCalls;
@@ -116,6 +117,36 @@ class InMemoryLogTemplateRepository implements LogTemplateRepository {
                 c.createdAt(), Instant.now());
         catalogs.put(version, frozen);
         return Optional.of(frozen);
+    }
+
+    @Override
+    public ReclassifyOutcome reclassify(String actor, String version, String templateId, String toClass, double toS, String reason,
+            java.util.function.Function<List<TemplateRow>, String> digester) {
+        CatalogRow c = catalogs.get(version);
+        if (c == null) return new ReclassifyOutcome("CATALOG_NOT_FOUND", null, null, null);
+        if (c.frozen()) return new ReclassifyOutcome("CATALOG_NOT_DRAFT", null, null, null);
+        List<TemplateRow> rows = new ArrayList<>(templates.getOrDefault(version, List.of()));
+        int at = -1;
+        for (int i = 0; i < rows.size(); i++) if (rows.get(i).templateId().equals(templateId)) at = i;
+        if (at < 0) return new ReclassifyOutcome("TEMPLATE_NOT_FOUND", null, null, null);
+        TemplateRow old = rows.get(at);
+        double s = Math.round(toS * 100.0) / 100.0;
+        TemplateRow updated = new TemplateRow(old.catalogVersion(), old.templateId(), old.sourceKey(), old.templateText(), old.matchForm(),
+                old.tokenCount(), old.markerId(), s, toClass, old.provenance(), old.lineCount(), old.prevalenceDevices(),
+                old.cohortDevices(), old.fleetFirstSeen());
+        rows.set(at, updated);
+        templates.put(version, List.copyOf(rows));
+        reclassified.add(new Reclassification("r-" + (reclassified.size() + 1), version, templateId, old.templateClass(), toClass,
+                old.severityWeight(), s, reason, actor, Instant.now()));
+        String digest = digester.apply(rows);
+        catalogs.put(version, new CatalogRow(version, c.state(), c.previousVersion(), c.manifestJson(), digest, c.templateCount(),
+                c.diffJson(), c.createdAt(), c.frozenAt()));
+        return new ReclassifyOutcome("OK", old, updated, digest);
+    }
+
+    @Override
+    public List<Reclassification> reclassifications(String version) {
+        return reclassified.stream().filter(r -> r.catalogVersion().equals(version)).toList();
     }
 
     @Override
