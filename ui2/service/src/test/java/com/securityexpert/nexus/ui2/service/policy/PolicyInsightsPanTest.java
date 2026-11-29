@@ -323,6 +323,79 @@ class PolicyInsightsPanTest {
         assertEquals(0, json(query.insights(cp, 0, "", "", 90).body()).path("notEvaluable").size());
     }
 
+    // Insight I6 (overly broad) for a Palo Alto package: the stored permissiveness level is exactly High.
+    static PolicySnapshot levelsPackage() {
+        return panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRule("high", 1, "allow", List.of(ZA), List.of(ZC), "h0", "any", "svc-p1", Map.of()), panRule("medium", 2, "allow", List.of(ZA), List.of(ZC), "h1", "any", "svc-p1", Map.of()),
+            panRule("low", 3, "allow", List.of(ZA), List.of(ZC), "h2", "h3", "svc-p1", Map.of()), panRule("unknown", 4, "allow", List.of(ZB), List.of(ZC), "h0", "any", "svc-p1", Map.of()),
+            panRule("odd", 5, "allow", List.of(ZB), List.of(ZC), "h1", "any", "svc-p1", Map.of()), panRule("absent", 6, "allow", List.of(ZB), List.of(ZC), "h2", "any", "svc-p1", Map.of())));
+    }
+    @Test void aHighStoredLevelIsOneProvenI6OnPaloAltoAndNoOtherLevelMakesOne() {
+        var report = PolicyInsightsTest.reportWith(levelsPackage(), PolicyInsightsTest.LEVELS);
+        var i6 = of(report, "I6");
+        assertEquals(List.of("high"), i6.stream().map(i -> i.rules().get(0).ruleId()).toList(), "Low, Medium, Unknown, an odd word and a missing map make none");
+        assertEquals(PolicyInsights.PROVEN, i6.get(0).grade());
+        assertEquals(List.of("Any source", "Any destination", "Large CIDR in service"), i6.get(0).evidence());
+        assertEquals(PolicyInsights.SUPPORTED, i6.get(0).raiseGrade()); assertEquals(PolicyInsights.TRAFFIC_LOGS, i6.get(0).needs());
+        assertEquals(List.of(PolicyInsights.INSTALL_STATE_NOT_VERIFIED), i6.get(0).caveats());
+        assertEquals(1, report.byType().get("I6"));
+        var rows = report.notEvaluable().stream().filter(n -> n.insightType().equals("I6")).toList();
+        assertEquals(1, rows.size(), "one entry, one count per rule");
+        assertEquals(3, rows.get(0).rules());
+        assertEquals(PolicyInsights.I6_UNKNOWN, rows.get(0).evidence());
+        assertEquals(PolicyInsights.NOT_RESOLVABLE_NEEDS, rows.get(0).needs());
+        var order = new ArrayList<>(report.notEvaluable().stream().map(PolicyInsights.NotEvaluable::insightType).toList());
+        assertTrue(order.containsAll(List.of("I6", "I11", "I12")), order.toString());
+    }
+    @Test void aNaturalPaloAltoAnyAnyAnyRuleIsHighAndADisabledOneIsI8Only() {
+        var snapshot = panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRuleCells("big", 1, true, "allow", "start=no, end=yes", List.of(ZA), List.of(ZC), List.of("any"), List.of("any"), List.of("any"), List.of("any"), PROF_A),
+            panRuleCells("off", 2, false, "allow", "start=no, end=yes", List.of(ZB), List.of(ZC), List.of("any"), List.of("any"), List.of("any"), List.of("any"), PROF_A)));
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        assertEquals("High", hygiene.rules().get("big").permissiveness().get("level"));
+        var report = PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90);
+        assertEquals(List.of("big"), of(report, "I6").stream().map(i -> i.rules().get(0).ruleId()).toList());
+        assertEquals(hygiene.rules().get("big").permissiveness().get("reasons"), of(report, "I6").get(0).evidence());
+        assertEquals(List.of("off"), of(report, "I8").stream().map(i -> i.rules().get(0).ruleId()).toList());
+    }
+    @Test void i6IsOrderedBetweenI5AndI7AndLeavesThePackageNumbersAndTheMeasurementBlocksAlone() {
+        var snapshot = levelsPackage();
+        var calm = PolicyInsightsTest.verdict("Low", 0);
+        var noBroad = PolicyInsightsTest.reportWith(snapshot, PolicyInsightsTest.verdicts("high", calm, "medium", calm, "low", calm, "unknown", calm, "odd", calm, "absent", calm));
+        var broad = PolicyInsightsTest.reportWith(snapshot, PolicyInsightsTest.LEVELS);
+        assertEquals(noBroad.counts(), broad.counts());
+        assertEquals(noBroad.safeReorder(), broad.safeReorder()); assertEquals(noBroad.merge(), broad.merge());
+        assertEquals(noBroad.insights(), broad.insights().stream().filter(i -> !i.type().equals("I6")).toList());
+        var types = new ArrayList<>(broad.byType().keySet());
+        assertTrue(types.indexOf("I5") < types.indexOf("I6") && types.indexOf("I6") < types.indexOf("I7"), types.toString());
+    }
+    @Test void anI6ListAndDetailPassTheAiviewProjectionWithTheReasonsKeptAndEveryPlantedNameHidden() {
+        var snapshot = withTargets(panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase",
+            panRuleCells("big", 1, true, "allow", "start=no, end=yes", List.of(ZA), List.of(ZC), List.of("any"), List.of("any"), List.of("any"), List.of("any"), PROF_A))), TWO_MEMBERS);
+        var rawBody = query.insights(snapshot, 0, "I6", "", 90).body();
+        var raw = json(rawBody);
+        assertEquals(1, raw.path("total").asInt());
+        assertTrue(raw.toString().contains("OBJ-RULE-big"), "the raw list carries the planted rule name");
+        var body = masked(rawBody);
+        for (String planted : PLANTED) assertFalse(body.toString().contains(planted), "list leaks " + planted);
+        var row = body.path("insights").get(0);
+        assertEquals("I6", row.path("insightType").asText());
+        assertEquals(raw.path("insights").get(0).path("evidence"), row.path("evidence"), "closed permissiveness reasons are kept, never 'withheld'");
+        assertEquals(PolicyInsights.TRAFFIC_LOGS, row.path("raiseTo").path("insightNeeds").asText());
+        assertNotEquals(raw.path("insights").get(0).path("rules").get(0).path("name"), row.path("rules").get(0).path("name"));
+        var rawDetail = query.insightDetail(snapshot, row.path("insightId").asText(), 90).orElseThrow().body();
+        for (String planted : PLANTED) assertFalse(masked(rawDetail).toString().contains(planted), "detail leaks " + planted);
+        // An unassessable rule's not-evaluated row survives the projection as the same closed sentence.
+        var unknown = panSnapshot(panSection("DG-ALPHA-01", "pre-rulebase", panRule("u", 1, "allow", List.of(ZA), List.of(ZC), "missing-object", "any", "svc-p1", Map.of())));
+        var unknownBody = masked(query.insights(unknown, 0, "", "", 90).body());
+        boolean named = false;
+        for (JsonNode n : unknownBody.path("notEvaluable")) if (n.path("insightType").asText().equals("I6")) {
+            named = true; assertEquals(PolicyInsights.I6_UNKNOWN, n.path("evidence").get(0).asText());
+        }
+        assertTrue(named, "the unassessable selector is named, not shown as 'not broad'");
+        assertEquals(0, unknownBody.path("byType").path("I6").asInt());
+    }
+
     /** A device group with planted names in every name-carrying place: zones, rules, objects, profile, log forwarding, schedule. */
     static PolicySnapshot plantedPackage() {
         var base = panSnapshot(

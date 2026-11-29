@@ -871,7 +871,8 @@ class PolicyPrivacyTreeOracleTest {
         c.put("counterWindow", s -> s.equals("Counter window unknown; first hit is not a counter start.")
                 || s.equals("Counter window unknown.") || s.matches("Counter window unknown; bounded above by rule age: [0-9]+ days\\."));
         c.put("evidence", s -> s.equals("Evidence withheld in AIView.") || PolicyHygiene.EVIDENCE.contains(s)
-                || PolicyInsights.EVIDENCE.contains(s) || hygiene.stream().anyMatch(r -> s.equals("Shadowing: " + r + ".")));
+                || PolicyInsights.EVIDENCE.contains(s) || hygiene.stream().anyMatch(r -> s.equals("Shadowing: " + r + "."))
+                || s.matches("(?:Any |Large CIDR in |Negated )(source|destination|service|application)(?: needs analysis)?") || PolicyRuleMetrics.FIXED_REASONS.contains(s));
         c.put("status", in(enums, "COLLECTING", "COLLECTED", "REUSED", "UNKNOWN"));
         c.put("mode", in(Set.of("ONE_RULE", "WHOLE_POLICY"), "UNKNOWN"));
         c.put("state", in(Set.of("USED", "NOT_SEEN", "NOT_AUDITABLE", "REQUESTED", "CLAIMED", "EXECUTING", "RECONCILING",

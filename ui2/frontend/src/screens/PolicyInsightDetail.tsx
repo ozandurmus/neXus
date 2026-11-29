@@ -3,7 +3,7 @@ import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, Table
 import { getPolicyInsight, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
 import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, coverReasons,
-  insightGradeColor, insightHeadline, mergeCaveat, profileNote, raiseText, suggestedActions,
+  insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, profileNote, raiseText, suggestedActions,
   type ChangeItem, type SuggestedAction } from "./policyInsightActions";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
@@ -41,7 +41,7 @@ function coverFields(insight: PolicyInsight): Readonly<Record<string, Cover>> {
   }
 }
 const ROLE_TAG: Readonly<Record<InsightType, string>> = {
-  I1: "Never reached", I2: "Never reached", I3: "Never reached", I4: "Partly shadowed", I5: "Keeps identity", I7: "Promoted",
+  I1: "Never reached", I2: "Never reached", I3: "Never reached", I4: "Partly shadowed", I5: "Keeps identity", I6: "Broad rule", I7: "Promoted",
   I8: "Disabled", I9: "Time-limited", I10: "No recent hits", I11: "", I12: "",
 };
 const sectionTitle = { fontSize: 10.5, fontWeight: 700, letterSpacing: "0.08em", textTransform: "uppercase", color: m3.onSurfaceVar, display: "block", mt: 2.5, mb: 0.75 } as const;
@@ -187,6 +187,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
     </>}
 
     <Typography component="h3" sx={sectionTitle}>Suggested actions</Typography>
+    {actions.length === 0 && <Typography variant="body2" data-insight-suggestion>{insightSuggestion(insight)}</Typography>}
     <Box component="ul" aria-label="Suggested actions" sx={{ m: 0, p: 0, listStyle: "none", display: "grid", gap: 1 }}>
       {actions.map(action => <ActionCard key={action.kind} action={action} insight={insight} chosen={planned?.kind === action.kind}
         add={() => addChange(insight, action, detail.collectedAt)} />)}
@@ -215,6 +216,8 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
         {" "}Overlapping earlier rules: {counter.overlappingRules}{Number(counter.moreOverlapping) > 0 ? ` (+${counter.moreOverlapping} more not listed)` : ""}.</Typography>}
       {counter.partialReason !== undefined && <Typography variant="body2">Not proven: {String(counter.partialReason)}. The rule may or may not overlap earlier rules; nothing is claimed.</Typography>}
     </Box>}
+    {insight.insightType === "I6" && typeof counter.permissivenessScore === "number" && <Typography variant="body2" aria-label="Permissiveness evidence" sx={{ mt: 1 }}>
+      Stored permissiveness: {String(counter.permissivenessLevel ?? "UNKNOWN")}, score {counter.permissivenessScore}. The reasons above are the ones the Hygiene view shows.</Typography>}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
   </>;

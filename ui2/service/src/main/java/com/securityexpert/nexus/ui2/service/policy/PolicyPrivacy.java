@@ -22,6 +22,10 @@ public final class PolicyPrivacy {
             "global", "ASA security-level default", "ASA NAT section 1", "ASA NAT section 2", "ASA NAT section 3", "ASA not evaluated",
             "FGT implicit deny", "FGT VIP", "FGT central SNAT", "FGT not evaluated");
     private static final Set<String> HYGIENE_REASONS = PolicyHygiene.REASONS;
+    /** One closed reason word of a stored permissiveness verdict (also the evidence of an I6 insight): no name or address. */
+    static boolean permissivenessReason(String s) {
+        return s.matches("(?:Any |Large CIDR in |Negated )(source|destination|service|application)(?: needs analysis)?") || PolicyRuleMetrics.FIXED_REASONS.contains(s);
+    }
     private static final Set<String> HYGIENE_EVIDENCE = PolicyHygiene.EVIDENCE;
     private static final Set<String> MERGE_EMPTY_REASONS = Set.of(PolicyProposalMerges.UNSUPPORTED_VENDOR,
             PolicyProposalMerges.INCOMPLETE, PolicyProposalMerges.NO_CANDIDATE);
@@ -64,8 +68,7 @@ public final class PolicyPrivacy {
             String level = String.valueOf(metric.get("level"));
             List<?> reasons = metric.get("reasons") instanceof List<?> list ? list : List.of();
             return PolicyRuleMetrics.permissiveness(Set.of("Low", "Medium", "High", "Unknown").contains(level) ? level : "Unknown",
-                    reasons.stream().filter(r -> r instanceof String s && (s.matches("(?:Any |Large CIDR in |Negated )(source|destination|service|application)(?: needs analysis)?")
-                            || PolicyRuleMetrics.FIXED_REASONS.contains(s))).toList(),
+                    reasons.stream().filter(r -> r instanceof String s && permissivenessReason(s)).toList(),
                     metric.get("score") instanceof Number n ? n : 0);
         }
         if (key.equals("refused") && value instanceof Map<?, ?> refused) return PolicyProposalView.maskRefused(refused);
@@ -174,7 +177,7 @@ public final class PolicyPrivacy {
         if (key.equals("hitSource")) return Set.of("device", "mds").contains(text) ? text : "UNKNOWN";
         if (key.equals("counterWindow")) return text.equals("Counter window unknown; first hit is not a counter start.")
             || text.matches("Counter window unknown; bounded above by rule age: [0-9]+ days\\.") ? text : "Counter window unknown.";
-        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + "."))
+        if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 
         if (OPAQUE.contains(key) || key.equals("refs") || key.equals("members") || key.equals("collectedAt")) return text;
@@ -217,6 +220,7 @@ public final class PolicyPrivacy {
         if (key.equals("comment")) return "Withheld in AIView";
         if (key.equals("sourceName")) return names.maskDeviceName(text, null);
         if (key.equals("containerName")) return names.maskDomainName(text);
+        if (key.equals("permissivenessLevel")) return Set.of("Low", "Medium", "High", "Unknown").contains(text) ? text : "Unknown";
         if (key.equals("level")) return Set.of("zero", "low", "medium", "high").contains(text) ? text : "UNKNOWN";
         if (key.equals("source")) return Set.of("device", "mds", "Shared", "CP access layer", "CP NAT rulebase",
                 "ASA access-group", "ASA NAT", "ASA implicit", "ASA not evaluated",

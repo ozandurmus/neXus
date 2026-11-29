@@ -94,7 +94,7 @@ afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); window.localStora
 
 it("places I5 between I4 and I7 with the exact label, suggestion, filter chip, measurement line and non-green chip", async () => {
   expect(INSIGHT_TYPES.indexOf("I5")).toBe(INSIGHT_TYPES.indexOf("I4") + 1);
-  expect(INSIGHT_TYPES.indexOf("I7")).toBe(INSIGHT_TYPES.indexOf("I5") + 1);
+  expect(INSIGHT_TYPES.indexOf("I7")).toBe(INSIGHT_TYPES.indexOf("I6") + 1);
   expect(TYPE_LABEL.I5).toBe("Merge candidate (adjacent rules)");
   expect(TYPE_SUGGESTION.I5).toBe("Merge these two adjacent rules into one; the merged rule keeps the first rule's identity. No command is generated.");
   expect(insightGradeColor("I5", "PROVEN")).toBe("info");
