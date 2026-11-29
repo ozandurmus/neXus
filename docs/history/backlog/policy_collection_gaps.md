@@ -26,3 +26,4 @@ Open for the PO: whether the PAN-OS below 12 stored-document read is widened to 
 2026-11-28: docs reconciliation, automated validation only, no status change. POLICY_COLLECTION_COMPLETENESS_PLAN.md section 9.6 now records which plan steps are built on main (steps 2a, 2b, 3a, 4a built; 2c not built).
 
 2026-11-29 queue truth: waits for the PO-run counts-only runs (run sheet sections 1 and 2), the PAN-OS below 12 zone-set decision that follows those counts, and D-1 plus the App-ID read literal (a device command, the PO's literal only); source docs/design/P1_COUNTS_ONLY_RUN_SHEET_2026_11_26.md
+2026-11-29: static drift guard for the counts-only run sheet and four real-environment checklists added (tools/tests/test_p1_run_sheet_and_checklist_guard.py; automated validation only, no run performed)
