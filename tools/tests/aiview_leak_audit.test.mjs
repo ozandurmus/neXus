@@ -175,6 +175,8 @@ test('export_reference.sql covers the P1 tables with the right categories', () =
     'HOST zone_matrix_run.zone_definition_gaps gap_names', 'ADDR zone_matrix_run.zone_definition_gaps gap_ranges',
     'HOST script.egress host_port_array', 'HOST script_run.egress_declared host_port_array',
     'HOST ldap_settings.servers host_port_array',
+    'ADDR infoblox_grid_summary.top_networks grid_top_networks',
+    'HOST infoblox_grid_summary.licenses grid_license_members',
   ]) assert.ok(json.has(expected), `JSON source ${expected}`);
   for (const source of [...plain, ...json]) assert.ok(CATEGORIES.includes(source.split(' ')[0]), `category of ${source}`);
   // JSON shapes read only named keys, and invalid JSON is skipped rather than raising.
@@ -183,6 +185,7 @@ test('export_reference.sql covers the P1 tables with the right categories', () =
     "''zones''", "''blocks''", "''name''", "''flowSource''", "''flowDestination''", "''flowSources''", "''sourceRange''",
     "''witness''", "''source_range''", "''destination_range''",
     "''rule_name''", "''section_name''", "''unassigned_private_ranges''",
+    "''network''", "''member''",
   ]) {
     assert.ok(SQL_CODE.includes(key), `reads ${key}`);
   }
@@ -417,4 +420,47 @@ test('IdPool indexes byKey, rejects boolean/status/whitespace/non-positive numbe
   });
   failing.io.request = async () => { throw new Error(`connection refused for ${SECRET_ID}`); };
   await assert.rejects(run(args, env, failing.io));
+});
+
+test('export_reference.sql declares infoblox_grid_summary JSON sources and excludes the grid scope keyword', () => {
+  assert.match(SQL_CODE, /WHEN 'grid_top_networks' THEN '\[\]\.network'/);
+  assert.match(SQL_CODE, /WHEN 'grid_license_members' THEN '\[\]\.member'/);
+  assert.match(SQL_CODE, /WHEN 'grid_top_networks' THEN\s+'SELECT e->>''network'' FROM jsonb_array_elements\(CASE WHEN jsonb_typeof\(d\.j\) = ''array''/);
+  assert.match(SQL_CODE, /WHEN 'grid_license_members' THEN\s+'SELECT e->>''member'' FROM jsonb_array_elements\(CASE WHEN jsonb_typeof\(d\.j\) = ''array''/);
+  assert.ok(
+    SQL_CODE.includes("lower(btrim(coalesce(e->>''member'', ''''))) <> ''grid''"),
+    "excludes 'grid' scope keyword from infoblox_grid_summary.licenses[].member",
+  );
+
+  const V4_NET = '198.51.100.64/26';
+  const V6_NET = '2001:db8:cafe::/48';
+  const MEMBER = 'ibx-grid-xa1b2c.example.invalid';
+  const lines = [
+    '#src\tADDR\tinfoblox_grid_summary.top_networks[].network\t1',
+    '#src\tHOST\tinfoblox_grid_summary.licenses[].member\t1',
+  ];
+  for (const [cat, value] of [['ADDR', V4_NET], ['ADDR', V6_NET], ['HOST', MEMBER]]) {
+    for (const [c, n] of exported(cat, value)) lines.push(`${c}\t${digest(SALT, n)}`);
+  }
+  const { reference } = parseReference(lines.join('\n') + '\n');
+  const scanner = new Scanner(reference, SALT);
+  const leaked = scanner.scan(JSON.stringify({
+    top_networks: [{ network: V4_NET, percent: 81.2 }, { network: V6_NET, percent: 12.5 }],
+    licenses: [
+      { member: MEMBER, expiry_date: '2027-06-01', type: 'DNS' },
+      { member: 'grid', expiry_date: '2027-06-01', type: 'NIOS' },
+    ],
+  }));
+  assert.equal(leaked.get('ADDR'), 2);
+  assert.equal(leaked.get('IPV4'), 1);
+  assert.equal(leaked.get('HOST'), 1);
+
+  const masked = scanner.scan(JSON.stringify({
+    top_networks: [{ network: '240.19.88.64/26', percent: 81.2 }, { network: '[REDACTED_IP]', percent: 12.5 }],
+    licenses: [
+      { member: 'MD-TANGO-04', expiry_date: '2027-06-01', type: 'DNS' },
+      { member: 'grid', expiry_date: '2027-06-01', type: 'NIOS' },
+    ],
+  }));
+  assert.equal(masked.size, 0);
 });

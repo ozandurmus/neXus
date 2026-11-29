@@ -21,9 +21,9 @@
 -- separators removed the way the probe tokenizes) so a block printed as text is found by its network address.
 -- Later planes (V251 - V274 and older actor columns): Script Execution script names and declared egress host:port
 -- targets and the LDAP servers (HOST, or ADDR for an IP literal), failover / cluster-run references (CLUSTER),
--- Infoblox / Management Center grid member and notification / support-upload hosts (HOST, ADDR), log detection
--- evidence/finding key tokens (ADDR, SERIAL), Zone Matrix violated-cell witness ranges (ADDR), and the person or
--- principal columns of older and newer migrations (USER).  Opaque ids, actor fingerprints, device-id lists, closed
+-- Infoblox / Management Center grid member, Infoblox grid summary (top networks ADDR, license members HOST) and
+-- notification / support-upload hosts (HOST, ADDR), log detection evidence/finding key tokens (ADDR, SERIAL), Zone
+-- Matrix violated-cell witness ranges (ADDR), and the person or principal columns of older and newer migrations (USER).  Opaque ids, actor fingerprints, device-id lists, closed
 -- enums, V271 grid_member.health_messages (pre-masked text, never raw vendor JSON), V273 closed-vocabulary template
 -- columns (log_template / log_provisional_template / log_finding.template_text), and V274 support_bundle_request
 -- closed-vocabulary / UUID columns (previous_request_id, auto_retry, hold_reasons, retry_outcome) are not sources.
@@ -31,7 +31,8 @@
 BEGIN READ ONLY;
 
 -- Source columns that exist in this schema (column names only; a missing one is skipped and shows as absent in the meta lines).
--- Plain columns are read as text.  JSON sources (shape = elements / zone_names / zone_blocks / witness_ranges / flow_addresses) read
+-- Plain columns are read as text.  JSON sources (shape = elements / zone_names / zone_blocks / witness_ranges /
+-- grid_top_networks / grid_license_members / flow_addresses) read
 -- text out of a JSONB column or a TEXT column holding JSON; a value that is not valid JSON, or not of the expected
 -- shape, contributes nothing (never an error).  The shape host_port_array reads a TEXT[] column of host:port items:
 -- the port is cut off, an IP literal (digits and dots, or any value with a colon left) is exported as ADDR and
@@ -192,7 +193,10 @@ json(cat, tbl, col, shape) AS (VALUES
     ('HOST',    'script',                   'egress',          'host_port_array'),
     ('HOST',    'script_run',               'egress_declared', 'host_port_array'),
     -- Directory service (V204): the configured LDAP servers (TEXT[], bare host names or addresses; the port is its own column).
-    ('HOST',    'ldap_settings',            'servers',         'host_port_array')
+    ('HOST',    'ldap_settings',            'servers',         'host_port_array'),
+    -- Infoblox grid summary (V92): top DHCP/IPAM networks (ADDR) and per-member license bindings (HOST, excluding 'grid').
+    ('ADDR',    'infoblox_grid_summary',    'top_networks',    'grid_top_networks'),
+    ('HOST',    'infoblox_grid_summary',    'licenses',        'grid_license_members')
 ),
 -- One SELECT per source: plain columns as text; JSON sources parse each row's value (NULL when it is not valid JSON,
 -- pg_input_is_valid is PostgreSQL 16) and read the named elements out of it.
@@ -205,6 +209,7 @@ s AS (
                WHEN 'elements' THEN '[]' WHEN 'zone_names' THEN '.zones[].name'
                WHEN 'zone_blocks' THEN '.zones[].blocks[]' WHEN 'witness_ranges' THEN '[].witness.ranges'
                WHEN 'gap_names' THEN '[].rule_name|section_name' WHEN 'gap_ranges' THEN '[].unassigned_private_ranges[]'
+               WHEN 'grid_top_networks' THEN '[].network' WHEN 'grid_license_members' THEN '[].member'
                WHEN 'host_port_array' THEN '[]{host}' ELSE '{addresses}' END,
            CASE WHEN j.shape = 'host_port_array' THEN
            format('SELECT CASE WHEN x.h ~ ''^[0-9.]+$'' OR x.h LIKE ''%%:%%'' THEN ''ADDR'' ELSE ''HOST'' END AS cat, x.h AS v '
@@ -238,6 +243,13 @@ s AS (
                           || 'jsonb_array_elements_text(CASE WHEN jsonb_typeof(g->''unassigned_private_ranges'') = ''array'' '
                           || 'THEN g->''unassigned_private_ranges'' ELSE ''[]''::jsonb END) r '
                           || 'WHERE jsonb_typeof(g) = ''object'''
+                      WHEN 'grid_top_networks' THEN
+                          'SELECT e->>''network'' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.j) = ''array'' '
+                          || 'THEN d.j ELSE ''[]''::jsonb END) e WHERE jsonb_typeof(e) = ''object'''
+                      WHEN 'grid_license_members' THEN
+                          'SELECT e->>''member'' FROM jsonb_array_elements(CASE WHEN jsonb_typeof(d.j) = ''array'' '
+                          || 'THEN d.j ELSE ''[]''::jsonb END) e '
+                          || 'WHERE jsonb_typeof(e) = ''object'' AND lower(btrim(coalesce(e->>''member'', ''''))) <> ''grid'''
                       ELSE
                           'SELECT d.j->>k FROM unnest(ARRAY[''flowSource'', ''flowDestination'', ''sourceRange'']) k '
                           || 'UNION ALL SELECT e FROM jsonb_array_elements_text(CASE WHEN jsonb_typeof(d.j->''flowSources'') = ''array'' '
