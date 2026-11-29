@@ -138,6 +138,26 @@ public final class LogFindingController {
         return json(catalogs.freeze(actor, version));
     }
 
+    @GetMapping("/api/v2/config/log-detection/catalogs/{version}/templates")
+    public ResponseEntity<Map<String, Object>> catalogTemplates(@PathVariable String version,
+            @RequestParam(value = "source", required = false) String source,
+            @RequestParam(value = "q", required = false) String text,
+            @RequestParam(value = "limit", required = false) Integer limit) {
+        return json(catalogs.templates(version, source, text, limit));
+    }
+
+    /** The template id is a body field: a gate route carries at most one wildcard (the version). */
+    @PostMapping("/api/v2/config/log-detection/catalogs/{version}/reclassify")
+    public ResponseEntity<Map<String, Object>> reclassifyTemplate(@PathVariable String version,
+            @RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
+        String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        if (actor == null || !maySetSwitch(request, actor)) {
+            return error(new LogFindingReadService.Refusal(403, "LOG_DETECTION_SETTINGS_NOT_PERMITTED",
+                    "Reclassifying a template needs the Security Admin role."));
+        }
+        return json(catalogs.reclassify(actor, version, body));
+    }
+
     private boolean maySetSwitch(HttpServletRequest request, String actor) {
         if (PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) return false;
         return rbac.evaluateAny(actor, actions.find(ActionRegistry.LOG_DETECTION_SETTINGS_WRITE).orElseThrow().requiredRoleTokens(),

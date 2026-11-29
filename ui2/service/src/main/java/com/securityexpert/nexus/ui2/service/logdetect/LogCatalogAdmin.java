@@ -4,6 +4,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -16,6 +17,9 @@ import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.Reclassification;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.ReclassifyOutcome;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
 import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answer;
 
 /**
@@ -164,6 +168,180 @@ public final class LogCatalogAdmin {
         body.put("digest", r.catalog().digest());
         body.put("diff", parse(r.catalog().diffJson()));
         return Answer.ok(body);
+    }
+
+    // ------------------------------------------------------------ templates and reclassification (design section 7.3)
+
+    /** Default and largest page of the template list. */
+    public static final int TEMPLATE_PAGE_DEFAULT = 100;
+    public static final int TEMPLATE_PAGE_MAX = 500;
+    private static final Pattern TEMPLATE_ID = Pattern.compile("t[0-9a-f]{31}");
+    private static final Pattern SOURCE = Pattern.compile("[a-z][a-z0-9_]{1,39}");
+    private static final java.util.Set<String> CLASSES = java.util.Set.of("MARKER", "VENDOR_SEVERITY", "UNCLASSED");
+    private static final java.util.Set<String> RECLASSIFY_FIELDS = java.util.Set.of("template_id", "s_weight", "template_class", "reason");
+    private static final int REASON_MIN = 8;
+    private static final int REASON_MAX = 500;
+    private static final int FILTER_MAX = 100;
+
+    /**
+     * The templates of one catalog version, filtered by source and by a case-insensitive text (vocabulary form) or id
+     * fragment, at most {@code limit} (default 100, at most 500) in source and id order, with the count of the rest. Vocabulary
+     * form only (the miner already masked and placeholder-typed it); a template an operator reclassified carries
+     * {@code reclassified: true} and the reason of the last record.
+     */
+    public Answer templates(String version, String source, String text, Integer limit) {
+        if (version == null || !VERSION.matcher(version).matches()) {
+            return Answer.refused(400, "CATALOG_VERSION_INVALID", "A catalog version is cat- and a number.");
+        }
+        if (source != null && !source.isEmpty() && !SOURCE.matcher(source).matches()) {
+            return Answer.refused(400, "SOURCE_INVALID", "A source is a lower-case word such as cp_messages.");
+        }
+        if (text != null && text.length() > FILTER_MAX) {
+            return Answer.refused(400, "FILTER_INVALID", "The text filter is at most " + FILTER_MAX + " characters.");
+        }
+        Optional<CatalogRow> catalog = repository.catalog(version);
+        if (catalog.isEmpty()) return Answer.refused(404, "CATALOG_NOT_FOUND", "No such catalog version.");
+        int page = limit == null || limit < 1 ? TEMPLATE_PAGE_DEFAULT : Math.min(limit, TEMPLATE_PAGE_MAX);
+        String needle = text == null || text.isBlank() ? null : text.strip().toLowerCase(java.util.Locale.ROOT);
+        Map<String, Reclassification> last = new java.util.HashMap<>();
+        for (Reclassification r : repository.reclassifications(version)) last.put(r.templateId(), r);
+        List<Map<String, Object>> shown = new java.util.ArrayList<>();
+        int matching = 0;
+        for (TemplateRow t : repository.templates(version)) {
+            if (source != null && !source.isEmpty() && !source.equals(t.sourceKey())) continue;
+            if (needle != null && !t.templateText().toLowerCase(java.util.Locale.ROOT).contains(needle)
+                    && !t.templateId().startsWith(needle)) continue;
+            matching++;
+            if (shown.size() >= page) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("template_id", t.templateId());
+            m.put("source_key", t.sourceKey());
+            m.put("template_text", t.templateText());
+            m.put("template_class", t.templateClass());
+            m.put("s_weight", t.severityWeight());
+            m.put("marker_id", t.markerId());
+            m.put("provenance", t.provenance());
+            m.put("prevalence_devices", t.prevalenceDevices());
+            m.put("cohort_devices", t.cohortDevices());
+            m.put("line_count", t.lineCount());
+            Reclassification r = last.get(t.templateId());
+            m.put("reclassified", r != null);
+            if (r != null) {
+                m.put("reclassified_reason", r.reason());
+                m.put("reclassified_at", r.createdAt() == null ? null : r.createdAt().toString());
+            }
+            shown.add(m);
+        }
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("catalog_version", version);
+        body.put("state", catalog.get().state());
+        body.put("matching", matching);
+        body.put("shown", shown.size());
+        body.put("more", matching - shown.size());
+        body.put("limit", page);
+        body.put("templates", shown);
+        return Answer.ok(body);
+    }
+
+    /**
+     * Reclassifies the template named by the body's {@code template_id} in a DRAFT version: its S weight (0.05 to 1, at most two decimals), its class, or both, with a
+     * reason of 8 to 500 characters. One transaction writes the row, the record and the recomputed digest; the freeze diff
+     * then carries the change. A FROZEN version is refused 409, never edited. Reclassifying a layer-A marker template away from
+     * S 1.0 is allowed and answered with {@code warning: LAYER_A_MARKER_RECLASSIFIED}. The caller has checked Security Admin.
+     */
+    public Answer reclassify(String actorFingerprint, String version, Map<String, Object> body) {
+        if (actorFingerprint == null || actorFingerprint.isBlank()) {
+            return Answer.refused(403, "LOG_DETECTION_SETTINGS_NOT_PERMITTED", "No authenticated session.");
+        }
+        if (version == null || !VERSION.matcher(version).matches()) {
+            return Answer.refused(400, "CATALOG_VERSION_INVALID", "A catalog version is cat- and a number.");
+        }
+        if (body == null) return Answer.refused(400, "TEMPLATE_RECLASSIFY_INVALID", "The body must carry a template id, a reason and a change.");
+        String templateId = body.get("template_id") instanceof String t ? t : null;
+        if (templateId == null || !TEMPLATE_ID.matcher(templateId).matches()) {
+            return Answer.refused(400, "TEMPLATE_ID_INVALID", "A template id is t and 31 hex characters.");
+        }
+        for (String key : body.keySet()) {
+            if (!RECLASSIFY_FIELDS.contains(key)) {
+                return Answer.refused(400, "TEMPLATE_RECLASSIFY_INVALID", key + ": not a reclassification field");
+            }
+        }
+        Double newS = null;
+        if (body.get("s_weight") != null) {
+            newS = parseS(body.get("s_weight"));
+            if (newS == null) return Answer.refused(400, "S_WEIGHT_INVALID", "S is a number from 0.05 to 1 with at most two decimals.");
+        }
+        String newClass = null;
+        if (body.get("template_class") != null) {
+            if (!(body.get("template_class") instanceof String c) || !CLASSES.contains(c)) {
+                return Answer.refused(400, "TEMPLATE_CLASS_INVALID", "The class is MARKER, VENDOR_SEVERITY or UNCLASSED.");
+            }
+            newClass = c;
+        }
+        String reason = body.get("reason") instanceof String r ? r.strip() : null;
+        if (reason == null || reason.codePointCount(0, reason.length()) < REASON_MIN
+                || reason.codePointCount(0, reason.length()) > REASON_MAX) {
+            return Answer.refused(400, "REASON_INVALID", "The reason is " + REASON_MIN + " to " + REASON_MAX + " characters.");
+        }
+        if (newS == null && newClass == null) {
+            return Answer.refused(400, "NO_CHANGE", "Give a new S weight, a new class, or both.");
+        }
+        Optional<CatalogRow> catalog = repository.catalog(version);
+        if (catalog.isEmpty()) return Answer.refused(404, "CATALOG_NOT_FOUND", "No such catalog version.");
+        if (catalog.get().frozen()) {
+            return Answer.refused(409, "CATALOG_NOT_DRAFT", "Only a DRAFT version can be reclassified; a frozen version is never edited.");
+        }
+        TemplateRow current = repository.templates(version).stream().filter(t -> t.templateId().equals(templateId)).findFirst()
+                .orElse(null);
+        if (current == null) return Answer.refused(404, "TEMPLATE_NOT_FOUND", "No such template in this catalog version.");
+        double toS = newS == null ? current.severityWeight() : newS;
+        String toClass = newClass == null ? current.templateClass() : newClass;
+        if (toClass.equals(current.templateClass()) && Math.abs(toS - current.severityWeight()) < 0.005) {
+            return Answer.refused(400, "NO_CHANGE", "The template already has this class and S weight.");
+        }
+        ReclassifyOutcome out = catalogs.reclassify(actorFingerprint, version, templateId, toClass, toS, reason);
+        if (!out.ok()) {
+            return switch (out.status()) {
+                case "CATALOG_NOT_FOUND" -> Answer.refused(404, out.status(), "No such catalog version.");
+                case "TEMPLATE_NOT_FOUND" -> Answer.refused(404, out.status(), "No such template in this catalog version.");
+                default -> Answer.refused(409, "CATALOG_NOT_DRAFT",
+                        "Only a DRAFT version can be reclassified; a frozen version is never edited.");
+            };
+        }
+        Map<String, Object> answer = new LinkedHashMap<>();
+        answer.put("catalog_version", version);
+        answer.put("template_id", templateId);
+        answer.put("from", Map.of("template_class", out.before().templateClass(), "s_weight", out.before().severityWeight()));
+        answer.put("to", Map.of("template_class", out.after().templateClass(), "s_weight", out.after().severityWeight()));
+        answer.put("reclassified", true);
+        answer.put("digest", out.digest());
+        boolean lowered = out.before().severityWeight() >= 1.0 && (out.after().severityWeight() < 1.0
+                || !out.after().templateClass().equals(out.before().templateClass()));
+        if (out.before().markerId() != null && lowered) answer.put("warning", "LAYER_A_MARKER_RECLASSIFIED");
+        return Answer.ok(answer);
+    }
+
+    /** S as a JSON number (or a numeric string) in 0.05..1 with at most two decimals; null when it is none. */
+    private static Double parseS(Object value) {
+        java.math.BigDecimal d;
+        try {
+            if (value instanceof Number n) {
+                if (n instanceof Double || n instanceof Float) {
+                    double v = n.doubleValue();
+                    if (Double.isNaN(v) || Double.isInfinite(v)) return null;
+                }
+                d = new java.math.BigDecimal(n.toString());
+            } else if (value instanceof String t && t.length() <= 12) {
+                d = new java.math.BigDecimal(t.strip());
+            } else {
+                return null;
+            }
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (d.stripTrailingZeros().scale() > 2) return null;
+        if (d.compareTo(new java.math.BigDecimal("0.05")) < 0 || d.compareTo(java.math.BigDecimal.ONE) > 0) return null;
+        return d.doubleValue();
     }
 
     private static Object parse(String json) {

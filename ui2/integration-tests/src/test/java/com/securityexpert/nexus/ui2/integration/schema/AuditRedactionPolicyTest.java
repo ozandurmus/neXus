@@ -897,6 +897,7 @@ class AuditRedactionPolicyTest {
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
+            "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             // V161: keyed content identities are redacted like the anchors.
             "system_log_chunk.plaintext_hmac", 2, "system_log_file.content_hmac", 2,
             // V184: a device virtual-router name.

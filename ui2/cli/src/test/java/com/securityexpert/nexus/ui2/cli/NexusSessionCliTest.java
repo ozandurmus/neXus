@@ -328,6 +328,25 @@ class NexusSessionCliTest {
                     "POST /api/v2/config/log-detection/catalogs/cat-2/freeze"), calls);
             assertTrue(bodies.contains("{\"p2_enabled\":true}"), bodies.toString());
             assertTrue(bodies.contains("{\"from\":\"2026-10-09\",\"to\":\"2026-11-05\"}"), bodies.toString());
+            // P2: reclassify a template of a DRAFT version (design section 7.3)
+            calls.clear();
+            bodies.clear();
+            String tid = "t" + "0".repeat(30) + "1";
+            assertEquals(0, cli.run(new String[] {"log-templates-draft", "cat-2"}));
+            assertEquals(0, cli.run(new String[] {"log-templates-draft", "cat-2", "cp_messages", "link down", "limit=20"}));
+            assertEquals(0, cli.run(new String[] {"log-template-reclassify", "cat-2", tid, "s=0.4", "class=UNCLASSED",
+                    "reason=routine", "link", "flap"}));
+            assertEquals(java.util.List.of("GET /api/v2/config/log-detection/catalogs/cat-2/templates",
+                    "GET /api/v2/config/log-detection/catalogs/cat-2/templates?source=cp_messages&q=link+down&limit=20",
+                    "POST /api/v2/config/log-detection/catalogs/cat-2/reclassify"), calls);
+            assertEquals("{\"template_id\":\"" + tid + "\",\"s_weight\":0.4,\"template_class\":\"UNCLASSED\",\"reason\":\"routine link flap\"}",
+                    bodies.get(bodies.size() - 1));
+            calls.clear();
+            assertEquals(2, cli.run(new String[] {"log-template-reclassify", "cat-2", tid, "s=0.4"}));
+            assertEquals(2, cli.run(new String[] {"log-template-reclassify", "cat-2", tid, "s=high", "reason=x"}));
+            assertEquals(2, cli.run(new String[] {"log-templates-draft", "../cat-2"}));
+            assertEquals(2, cli.run(new String[] {"log-template-reclassify", "cat-2", "../x", "s=0.4", "reason=routine"}));
+            assertTrue(calls.isEmpty(), calls.toString());
         } finally {
             server.stop(0);
         }

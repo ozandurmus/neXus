@@ -27,6 +27,7 @@ import {
   type LogDetectionSettingsPatch,
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
+import { LogCatalogTemplatesSection } from "./LogCatalogTemplatesSection";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { PLANE_ADMIN, planeGranted } from "../../shell/actionAccess";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
@@ -106,7 +107,7 @@ function DiffSection({ diff }: { readonly diff: LogCatalogDiffPayload | null }) 
           <Typography variant="caption" sx={{ fontWeight: 600 }}>Class and severity weight changes:</Typography>
           {diff.class_changes.slice(0, 10).map((ch) => (
             <Typography key={ch.template_id} variant="caption" sx={{ display: "block", fontFamily: MONO }}>
-              {`${ch.template_id}: ${ch.class_from} (S ${ch.s_from}) → ${ch.class_to} (S ${ch.s_to})`}
+              {`${ch.template_id}: ${ch.class_from} (S ${ch.s_from}) → ${ch.class_to} (S ${ch.s_to})${ch.reclassified ? " · reclassified by a Security Admin" : ""}`}
             </Typography>
           ))}
         </Box>
@@ -228,6 +229,9 @@ export function LogDetectionCatalogPanel() {
   const sessionAllowsWrite = (session === null || session.canReadAdministration !== false)
     && planeGranted(session?.permissions, PLANE_ADMIN);
   const canWrite = (settings.can_write ?? true) && sessionAllowsWrite;
+  // The aiview inspection persona reads the template list and never sees the reclassification form (design section 8.4).
+  const canReclassify = canWrite && !(session?.roleTokens ?? []).includes("replay_viewer");
+  const selectedState = catalogsView.catalogs.find((c) => c.catalog_version === selectedVersion)?.state ?? detail?.state ?? "";
 
   const parsedShadow = draftShadowDays.trim() === "" ? undefined : Number(draftShadowDays);
   const hasShadowChange = parsedShadow !== undefined && Number.isFinite(parsedShadow);
@@ -614,6 +618,14 @@ export function LogDetectionCatalogPanel() {
                     )}
                     <DiffSection diff={detail.diff} />
                   </Stack>
+                )}
+                {selectedState && (
+                  <LogCatalogTemplatesSection
+                    version={selectedVersion}
+                    state={selectedState}
+                    canReclassify={canReclassify}
+                    onReclassified={() => { void listLogCatalogs().then(setCatalogsView).catch(() => undefined); }}
+                  />
                 )}
               </Box>
             )}

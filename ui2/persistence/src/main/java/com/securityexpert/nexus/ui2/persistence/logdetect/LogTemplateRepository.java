@@ -84,6 +84,29 @@ public interface LogTemplateRepository {
      */
     Optional<CatalogRow> freeze(String actorFingerprint, String catalogVersion, String previousVersion, String diffJson);
 
+    /** One recorded reclassification of a template in a DRAFT version (V283); the reason is operator free text, 8 to 500 characters. */
+    record Reclassification(String reclassificationId, String catalogVersion, String templateId, String fromClass, String toClass,
+            double fromS, double toS, String reason, String actor, Instant createdAt) {
+    }
+
+    /** The outcome of {@link #reclassify}: {@code status} is OK, CATALOG_NOT_FOUND, CATALOG_NOT_DRAFT or TEMPLATE_NOT_FOUND. */
+    record ReclassifyOutcome(String status, TemplateRow before, TemplateRow after, String digest) {
+        public boolean ok() {
+            return "OK".equals(status);
+        }
+    }
+
+    /**
+     * Audited reclassification of one template of a DRAFT version, in ONE transaction: the version row is locked and must be
+     * a DRAFT, the template row gets the new class and S, the {@link Reclassification} record is inserted and the version's
+     * digest is recomputed over the final rows with {@code digester} and stored. A FROZEN version is never touched.
+     */
+    ReclassifyOutcome reclassify(String actorFingerprint, String catalogVersion, String templateId, String toClass, double toS,
+            String reason, java.util.function.Function<List<TemplateRow>, String> digester);
+
+    /** Every reclassification record of the version, oldest first. */
+    List<Reclassification> reclassifications(String catalogVersion);
+
     List<DeviceStatRow> deviceStats(String catalogVersion, String deviceId, String sourceKey);
 
     Optional<DeviceWindowRow> deviceWindow(String catalogVersion, String deviceId, String sourceKey);

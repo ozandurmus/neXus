@@ -13,6 +13,8 @@ import java.util.function.Function;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.Reclassification;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.ReclassifyOutcome;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TrainingChunk;
 import com.securityexpert.nexus.ui2.service.systemlog.SystemLogReadService;
@@ -106,7 +108,7 @@ public final class LogCatalogService {
         Optional<CatalogRow> previous = repository.activeCatalog();
         String diff = LogCatalogDiff.json(previous.orElse(null),
                 previous.map(p -> repository.templates(p.catalogVersion())).orElse(List.of()), row.get(),
-                repository.templates(version), LogCatalogBuilder.Params.defaults().miner());
+                repository.templates(version), LogCatalogBuilder.Params.defaults().miner(), reclassifiedIds(version));
         Optional<CatalogRow> frozen = repository.freeze(actorFingerprint, version,
                 previous.map(CatalogRow::catalogVersion).orElse(null), diff);
         return frozen.map(c -> new FreezeResult(true, "OK", c)).orElse(new FreezeResult(false, "NOT_A_DRAFT", null));
@@ -118,7 +120,23 @@ public final class LogCatalogService {
         Optional<CatalogRow> to = repository.catalog(toVersion);
         if (from.isEmpty() || to.isEmpty()) return Optional.empty();
         return Optional.of(LogCatalogDiff.diff(from.get(), repository.templates(fromVersion), to.get(),
-                repository.templates(toVersion), LogCatalogBuilder.Params.defaults().miner()));
+                repository.templates(toVersion), LogCatalogBuilder.Params.defaults().miner(), reclassifiedIds(toVersion)));
+    }
+
+    /** Template ids with a reclassification record in the version. */
+    Set<String> reclassifiedIds(String version) {
+        Set<String> ids = new java.util.TreeSet<>();
+        for (Reclassification r : repository.reclassifications(version)) ids.add(r.templateId());
+        return ids;
+    }
+
+    /**
+     * Reclassifies one template of a DRAFT version (design section 7.3): the row, the record and the version's digest
+     * change in one transaction; the diff is computed at the freeze from the final rows. A FROZEN version is refused.
+     */
+    public ReclassifyOutcome reclassify(String actorFingerprint, String version, String templateId, String toClass, double toS,
+            String reason) {
+        return repository.reclassify(actorFingerprint, version, templateId, toClass, toS, reason, LogCatalogBuilder::digest);
     }
 
     /** Versions with state, digest and counts (no template text). */

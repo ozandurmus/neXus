@@ -3546,6 +3546,8 @@ export interface LogCatalogDiffPayload {
     readonly s_to: number;
     readonly marker_from: string | null;
     readonly marker_to: string | null;
+    /** True when a security admin reclassified this template in the DRAFT (design section 7.3). */
+    readonly reclassified?: boolean;
   }[];
   readonly mapping?: Readonly<Record<string, readonly string[]>>;
   readonly marker_list?: { readonly from: string; readonly to: string };
@@ -3622,6 +3624,75 @@ export const startLogCatalogBuild = (window: { readonly from: string; readonly t
 
 export const freezeLogCatalog = (version: string) =>
   call<LogCatalogFreezeAnswer>(`/api/v2/config/log-detection/catalogs/${encodeURIComponent(version)}/freeze`, "POST", {});
+
+// Templates of one catalog version and the reclassification of a DRAFT template (design section 7.3; CLI
+// `log-templates-draft`, `log-template-reclassify`). Vocabulary form only, never a log line; the reason is operator free text.
+export type LogTemplateClass = "MARKER" | "VENDOR_SEVERITY" | "UNCLASSED";
+
+export interface LogCatalogTemplate {
+  readonly template_id: string;
+  readonly source_key: string;
+  readonly template_text: string;
+  readonly template_class: LogTemplateClass;
+  readonly s_weight: number;
+  readonly marker_id: string | null;
+  readonly provenance: string;
+  readonly prevalence_devices: number;
+  readonly cohort_devices: number;
+  readonly line_count: number;
+  readonly reclassified: boolean;
+  readonly reclassified_reason?: string;
+  readonly reclassified_at?: string | null;
+}
+
+export interface LogCatalogTemplatesAnswer {
+  readonly catalog_version: string;
+  readonly state: string;
+  /** Templates matching the filter (all pages). */
+  readonly matching: number;
+  readonly shown: number;
+  /** Matching templates not shown ("+N more"). */
+  readonly more: number;
+  readonly limit: number;
+  readonly templates: readonly LogCatalogTemplate[];
+}
+
+export interface LogTemplateReclassifyRequest {
+  readonly s_weight?: number;
+  readonly template_class?: LogTemplateClass;
+  readonly reason: string;
+}
+
+export interface LogTemplateReclassifyAnswer {
+  readonly catalog_version: string;
+  readonly template_id: string;
+  readonly from: { readonly template_class: LogTemplateClass; readonly s_weight: number };
+  readonly to: { readonly template_class: LogTemplateClass; readonly s_weight: number };
+  readonly reclassified: boolean;
+  readonly digest: string;
+  readonly warning?: string;
+}
+
+export const listLogCatalogTemplates = (
+  version: string,
+  filter: { readonly source?: string; readonly q?: string; readonly limit?: number } = {},
+) => {
+  const pairs: string[] = [];
+  if (filter.source) pairs.push(`source=${encodeURIComponent(filter.source)}`);
+  if (filter.q) pairs.push(`q=${encodeURIComponent(filter.q)}`);
+  if (filter.limit) pairs.push(`limit=${filter.limit}`);
+  return call<LogCatalogTemplatesAnswer>(
+    `/api/v2/config/log-detection/catalogs/${encodeURIComponent(version)}/templates${pairs.length ? `?${pairs.join("&")}` : ""}`,
+    "GET",
+  );
+};
+
+export const reclassifyLogTemplate = (version: string, templateId: string, body: LogTemplateReclassifyRequest) =>
+  call<LogTemplateReclassifyAnswer>(
+    `/api/v2/config/log-detection/catalogs/${encodeURIComponent(version)}/reclassify`,
+    "POST",
+    { template_id: templateId, ...body },
+  );
 
 // ---------------------------------------------------------------------------------------------------------------
 // Fleet rare log events (`GET /api/v2/log-templates`, `GET /api/v2/log-templates/{id}`; CLI `log-templates`, `log-template`;

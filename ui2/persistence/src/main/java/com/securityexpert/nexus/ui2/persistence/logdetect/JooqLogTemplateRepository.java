@@ -185,7 +185,11 @@ public final class JooqLogTemplateRepository implements LogTemplateRepository {
 
     @Override
     public List<TemplateRow> templates(String catalogVersion) {
-        return transactions.inTransaction(dsl -> dsl.fetch("select catalog_version, template_id, source_key, template_text, "
+        return transactions.inTransaction(dsl -> templateRows(dsl, catalogVersion));
+    }
+
+    private static List<TemplateRow> templateRows(DSLContext dsl, String catalogVersion) {
+        return dsl.fetch("select catalog_version, template_id, source_key, template_text, "
                 + "match_form, token_count, marker_id, severity_weight, template_class, provenance, line_count, "
                 + "prevalence_devices, cohort_devices, cast(fleet_first_seen as text) as fleet_first_seen from log_template "
                 + "where catalog_version = {0} order by source_key, template_id", catalogVersion)
@@ -195,7 +199,48 @@ public final class JooqLogTemplateRepository implements LogTemplateRepository {
                         r.get("severity_weight", java.math.BigDecimal.class).doubleValue(),
                         r.get("template_class", String.class), r.get("provenance", String.class),
                         r.get("line_count", Long.class), r.get("prevalence_devices", Integer.class),
-                        r.get("cohort_devices", Integer.class), day(r.get("fleet_first_seen", String.class)))));
+                        r.get("cohort_devices", Integer.class), day(r.get("fleet_first_seen", String.class))));
+    }
+
+    @Override
+    public ReclassifyOutcome reclassify(String actorFingerprint, String catalogVersion, String templateId, String toClass, double toS,
+            String reason, java.util.function.Function<List<TemplateRow>, String> digester) {
+        return audited.inTransaction(actorFingerprint, CATALOG_FREEZE_ACTION, dsl -> {
+            var state = dsl.fetchOptional("select state from log_template_catalog where catalog_version = {0} for update",
+                    catalogVersion);
+            if (state.isEmpty()) return new ReclassifyOutcome("CATALOG_NOT_FOUND", null, null, null);
+            if (!"DRAFT".equals(state.get().get("state", String.class))) {
+                return new ReclassifyOutcome("CATALOG_NOT_DRAFT", null, null, null);
+            }
+            List<TemplateRow> before = templateRows(dsl, catalogVersion);
+            TemplateRow old = before.stream().filter(t -> t.templateId().equals(templateId)).findFirst().orElse(null);
+            if (old == null) return new ReclassifyOutcome("TEMPLATE_NOT_FOUND", null, null, null);
+            java.math.BigDecimal s = round(toS, 2);
+            dsl.execute("update log_template set template_class = {2}, severity_weight = {3} "
+                    + "where catalog_version = {0} and template_id = {1}", catalogVersion, templateId, toClass, s);
+            dsl.execute("insert into log_template_reclassification(reclassification_id, catalog_version, template_id, from_class, "
+                    + "to_class, from_s, to_s, reason, actor) values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8})",
+                    UUID.randomUUID().toString(), catalogVersion, templateId, old.templateClass(), toClass,
+                    round(old.severityWeight(), 2), s, reason, actorFingerprint);
+            List<TemplateRow> after = templateRows(dsl, catalogVersion);
+            String digest = digester.apply(after);
+            dsl.execute("update log_template_catalog set digest = {1} where catalog_version = {0} and state = 'DRAFT'",
+                    catalogVersion, digest);
+            TemplateRow updated = after.stream().filter(t -> t.templateId().equals(templateId)).findFirst().orElseThrow();
+            return new ReclassifyOutcome("OK", old, updated, digest);
+        });
+    }
+
+    @Override
+    public List<Reclassification> reclassifications(String catalogVersion) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select reclassification_id, catalog_version, template_id, from_class, "
+                + "to_class, from_s, to_s, reason, actor, created_at from log_template_reclassification "
+                + "where catalog_version = {0} order by created_at, reclassification_id", catalogVersion)
+                .map(r -> new Reclassification(r.get("reclassification_id", String.class), r.get("catalog_version", String.class),
+                        r.get("template_id", String.class), r.get("from_class", String.class), r.get("to_class", String.class),
+                        r.get("from_s", java.math.BigDecimal.class).doubleValue(),
+                        r.get("to_s", java.math.BigDecimal.class).doubleValue(), r.get("reason", String.class),
+                        r.get("actor", String.class), JooqLogDetectionRepository.instant(r, "created_at"))));
     }
 
     private static LocalDate day(String text) {

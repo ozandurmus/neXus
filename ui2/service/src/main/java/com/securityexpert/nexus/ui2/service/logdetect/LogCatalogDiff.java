@@ -36,8 +36,14 @@ public final class LogCatalogDiff {
     /** The diff as a JSON object; {@code previous} null gives the first version's diff (every template added). */
     public static String json(CatalogRow previous, List<TemplateRow> oldTemplates, CatalogRow next, List<TemplateRow> newTemplates,
             TemplateMiner.Params params) {
+        return json(previous, oldTemplates, next, newTemplates, params, Set.of());
+    }
+
+    /** As {@link #json(CatalogRow, List, CatalogRow, List, TemplateMiner.Params)}; {@code reclassified} marks the class changes an operator made in the DRAFT. */
+    public static String json(CatalogRow previous, List<TemplateRow> oldTemplates, CatalogRow next, List<TemplateRow> newTemplates,
+            TemplateMiner.Params params, Set<String> reclassified) {
         try {
-            return JSON.writeValueAsString(diff(previous, oldTemplates, next, newTemplates, params));
+            return JSON.writeValueAsString(diff(previous, oldTemplates, next, newTemplates, params, reclassified));
         } catch (JsonProcessingException e) {
             throw new IllegalStateException("diff not serialisable", e);
         }
@@ -45,6 +51,15 @@ public final class LogCatalogDiff {
 
     public static Map<String, Object> diff(CatalogRow previous, List<TemplateRow> oldTemplates, CatalogRow next,
             List<TemplateRow> newTemplates, TemplateMiner.Params params) {
+        return diff(previous, oldTemplates, next, newTemplates, params, Set.of());
+    }
+
+    /**
+     * As above; a class change whose template id is in {@code reclassified} (a reclassification record exists for it in the
+     * new version, design section 7.3) carries the additive field {@code reclassified: true}.
+     */
+    public static Map<String, Object> diff(CatalogRow previous, List<TemplateRow> oldTemplates, CatalogRow next,
+            List<TemplateRow> newTemplates, TemplateMiner.Params params, Set<String> reclassified) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("from_version", previous == null ? null : previous.catalogVersion());
         out.put("to_version", next.catalogVersion());
@@ -87,6 +102,7 @@ public final class LogCatalogDiff {
                 m.put("s_to", n.severityWeight());
                 m.put("marker_from", o.markerId());
                 m.put("marker_to", n.markerId());
+                if (reclassified.contains(n.templateId())) m.put("reclassified", true);
                 changed.add(m);
             }
         }
