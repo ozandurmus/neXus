@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Box, Typography } from "@mui/material";
 
 import { getPolicyHygieneSummary, type PolicyHygieneSummary } from "../auth/adminApi";
+import { PolicyHaPairsList } from "./PolicyHaPairsList";
 import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
 
 import { KpiCard, KpiRow } from "../shell/KpiCard";
@@ -62,6 +63,7 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
   const haSummary = summary as PolicyHygieneSummaryWithHa | null;
   const haPairsCountedOnce = typeof haSummary?.haPairsCountedOnce === "number" && haSummary.haPairsCountedOnce > 0 ? haSummary.haPairsCountedOnce : 0;
   const haPairsDivergent = typeof haSummary?.haPairsDivergent === "number" && haSummary.haPairsDivergent > 0 ? haSummary.haPairsDivergent : 0;
+  const haPairsUnknown = typeof haSummary?.haPairsUnknown === "number" && haSummary.haPairsUnknown > 0 ? haSummary.haPairsUnknown : 0;
   const analysed = summary ? summary.containers.length - summary.pending : 0;
   const packages = rows.reduce((sum, row) => sum + row.policyIds.length, 0);
   const stale = rows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now).state; return state === "stale" || state === "old"; });
@@ -89,6 +91,7 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
           {plural(haPairsDivergent, "HA pair context")} flagged HA_POLICY_DIVERGENT: member policies differ, so both members are counted separately and never merged.
         </Typography>
       )}
+      {(haPairsDivergent > 0 || haPairsCountedOnce > 0 || haPairsUnknown > 0) && <PolicyHaPairsList />}
       {summary && summary.totals.unknown > 0 && <WhyUnknown summary={summary} />}
       <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 820 }}>
         Counts are rules carrying a finding of each class, read from each container's stored snapshot (time shown); a finding the stored evidence cannot decide is counted as UNKNOWN, never as clean.{haPairsCountedOnce > 0 ? ` Identical HA pairs (${plural(haPairsCountedOnce, "pair")}) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member.` : ""} Open a container below for the rules behind the numbers.

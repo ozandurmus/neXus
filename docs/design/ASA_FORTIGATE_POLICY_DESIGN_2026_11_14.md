@@ -352,6 +352,8 @@ synthetic (`192.0.2.x`, masked names), never real configuration.
 | 8 | Trace: `HopPolicyEvaluator`/`HopNatEvaluator` ASA and FortiGate orders; `PathPolicyBinder`/`PathEngine`/`TopologyBuilder` vendor sets; ASA `nameif`/FortiGate interface binding from inventory | 6 | Trace hops through ASA/FortiGate |
 | 9 | Zone matrix (when its contract is frozen) and the ACI pre-cutover analysis consume the new snapshots (interface/zone axes) | 6, 7, zone-matrix contract | ACI capability 1 evaluates ASA/FortiGate targets |
 
+Step 7 implementation note (2026-11-29): the Hygiene fleet view lists the HA pair contexts behind the divergent / counted-once sentences ("Show HA pair details", `PolicyHaPairsList`, read from `GET /api/v2/policy/ha-pairs` only when opened): vendor, context, masked member names, outcome, reason and the age of both member snapshots; an unreadable answer is UNKNOWN, never an empty list.
+
 Real-environment validation (separate gate, after step 6): 20 masked lookups per vendor chosen by the PO, compared
 with the device's own answer (R2 `packet-tracer` on ASA; a FortiGate equivalent to be researched and proposed then),
 recorded like path analysis A6. Without it the build stays AUTOMATED_VALIDATED.

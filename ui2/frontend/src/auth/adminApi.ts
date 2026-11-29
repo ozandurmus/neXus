@@ -2625,6 +2625,24 @@ export interface PolicyHygieneSummaryRow {
 }
 export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number> }
 export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
+/** Outcome of comparing the two members' policy content in one context; a word this build does not know is shown as the word. */
+export type PolicyHaOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN" | (string & {});
+/** Why a context was not compared (null for SAME and HA_POLICY_DIVERGENT); a word this build does not know is shown as the word. */
+export type PolicyHaReason = "MEMBER_POLICY_MISSING" | "PAIR_IDENTITY_NOT_MATCH" | "SNAPSHOT_HAS_COLLECTION_FAILURES" | "CONTEXT_SET_DIFFERS" | (string & {});
+/** One ASA context or FortiGate VDOM of an enrolled HA pair. `pairRef` is opaque (a React key only); neither the content hash nor the rules are returned. */
+export interface PolicyHaPairRow {
+  pairRef: string; vendor: "ASA" | "FGT" | (string & {}); haContext: string;
+  haOutcome: PolicyHaOutcome; haReason: PolicyHaReason | null;
+  memberDevices: { deviceId: string; name?: string | null }[];
+  newerSnapshotAgeSeconds: number | null; olderSnapshotAgeSeconds: number | null;
+}
+export interface PolicyHaPairsResponse {
+  pairCount: number; contextRowCount: number;
+  contextRowsByOutcome: Record<string, number>;
+  contextRows: PolicyHaPairRow[];
+}
+/** Read-only; the Hygiene fleet view calls it only when the operator opens the HA pair details. */
+export const getPolicyHaPairs = () => call<PolicyHaPairsResponse>("/api/v2/policy/ha-pairs", "GET");
 export const getPolicyRule = (id: string, rule: string, days = 90) =>
   call<PolicyRuleDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules?ruleId=${encodeURIComponent(rule)}&days=${days}`, "GET");
 export async function downloadPolicyHygiene(id: string, findingClass: string, severity: string, days: number) {
