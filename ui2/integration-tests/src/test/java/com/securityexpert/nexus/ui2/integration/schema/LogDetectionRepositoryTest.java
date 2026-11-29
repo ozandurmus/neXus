@@ -155,6 +155,55 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void bootAnchorsAreTheDistinctKernBootTimesOfThisDeviceFromTheDayOnNewestKept() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_boot_anchors")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            LocalDate since = LocalDate.of(2026, 11, 20);
+            // c1: this device. A boot, a second row at the same second (another source), a late boot of the last second of a day,
+            // a boot before the window, another marker, and the first second of the window day itself.
+            repository.replaceChunkIndex(new IndexState("c1", "logmask-v8", "markers-p1-1", DEV, "cp_messages", "job-1", DAY, "INDEXED", 10, 5, 0),
+                    List.of(event("b1", "c1", "kern.boot", "", "2026-11-23T23:59:59", 1, "2026-11-23T23:59:59", "2026-11-23T23:59:59"),
+                            event("b2", "c1", "kern.boot", "", "2026-11-21T04:10:00", 1, "2026-11-21T04:10:00", "2026-11-21T04:10:00"),
+                            event("b3", "c1", "kern.boot", "", "2026-11-20T00:00:00", 1, "2026-11-20T00:00:00", "2026-11-20T00:00:00"),
+                            event("b4", "c1", "kern.boot", "", "2026-11-19T23:59:59", 1, "2026-11-19T23:59:59", "2026-11-19T23:59:59"),
+                            event("m1", "c1", "hw.mce", "", "2026-11-22T01:00:00", 1, "2026-11-22T01:00:00", "2026-11-22T01:00:00")));
+            repository.replaceChunkIndex(new IndexState("c2", "logmask-v8", "markers-p1-1", DEV, "cp_audit", "job-2", DAY, "INDEXED", 10, 5, 0),
+                    List.of(new EventRow("b5", "c2", DEV, "cp_audit", "kern.boot", "", LocalDateTime.parse("2026-11-21T04:10:00"), 0.1, 1,
+                            LocalDateTime.parse("2026-11-21T04:10:00"), LocalDateTime.parse("2026-11-21T04:10:00"), List.of(new Pointer("c2", 1, 2)))));
+            repository.replaceChunkIndex(new IndexState("c3", "logmask-v8", "markers-p1-1", "dev-other", "cp_messages", "job-3", DAY, "INDEXED", 10, 5, 0),
+                    List.of(new EventRow("o1", "c3", "dev-other", "cp_messages", "kern.boot", "", LocalDateTime.parse("2026-11-22T05:00:00"), 0.1, 1,
+                            LocalDateTime.parse("2026-11-22T05:00:00"), LocalDateTime.parse("2026-11-22T05:00:00"), List.of(new Pointer("c3", 1, 2)))));
+            assertEquals(List.of(LocalDateTime.parse("2026-11-20T00:00:00"), LocalDateTime.parse("2026-11-21T04:10:00"),
+                    LocalDateTime.parse("2026-11-23T23:59:59")), repository.bootAnchors(DEV, since));
+            assertEquals(List.of(LocalDateTime.parse("2026-11-22T05:00:00")), repository.bootAnchors("dev-other", since));
+            assertEquals(List.of(), repository.bootAnchors("dev-none", since));
+            assertEquals(4, repository.bootAnchors(DEV, since.minusDays(1)).size(), "sinceDay is honoured");
+            assertEquals(List.of(LocalDateTime.parse("2026-11-23T23:59:59")), repository.bootAnchors(DEV, LocalDate.of(2026, 11, 23)));
+        }
+    }
+
+    @Test
+    void bootAnchorsAreCappedAtTwoHundredKeepingTheNewestInAscendingOrder() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_boot_anchor_cap")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            LocalDateTime first = LocalDateTime.parse("2026-11-20T00:00:00");
+            List<EventRow> rows = new ArrayList<>();
+            for (int i = 0; i < 205; i++) {
+                String at = first.plusSeconds(i).toString();
+                rows.add(event("b" + i, "c1", "kern.boot", "", at, 1, at, at));
+            }
+            repository.replaceChunkIndex(new IndexState("c1", "logmask-v8", "markers-p1-1", DEV, "cp_messages", "job-1", DAY, "INDEXED", 205, 205, 0), rows);
+            var anchors = repository.bootAnchors(DEV, LocalDate.of(2026, 11, 20));
+            assertEquals(200, anchors.size());
+            assertEquals(first.plusSeconds(5), anchors.get(0), "the five oldest are dropped");
+            assertEquals(first.plusSeconds(204), anchors.get(199));
+            assertEquals(anchors.stream().sorted().toList(), anchors);
+        }
+    }
+
+    @Test
     void evidenceRowsAreIdempotentPerChunkAndAggregateOverTheDay() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_events")) {
             fixture.runFlyway();

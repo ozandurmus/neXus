@@ -1,0 +1,170 @@
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+
+import { m3Theme } from "../src/theme/m3Theme";
+import { JobWindowContext } from "../src/shell/JobWindow";
+import { LogFindingsPanel } from "../src/screens/LogFindingsPanel";
+import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer, LogSuppressionsAnswer } from "../src/auth/adminApi";
+
+/**
+ * Suppressing a finding rule on a device (design section 7.3), as the findings panel shows it. Masked synthetic state only
+ * (FW-TANGO-04). The server tells the panel whether the session may write; a session that may not, and aiview, sees the
+ * suppressed state as text with no button at all.
+ */
+const DEVICE = "FW-TANGO-04";
+const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
+afterEach(() => vi.unstubAllGlobals());
+
+const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
+const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
+  finding_id: "a".repeat(32), device_id: DEVICE, source_key: "cp_messages", layer: "A", rule_id: "layer-a-severity", kind: "MARKER",
+  marker_id: "hw.edac.ce", key_token: "CPU_SrcID#1_MC#0_Chan#2_DIMM#0", window_day: "2026-11-24", window_start: "2026-11-24T00:30:00",
+  window_end: "2026-11-24T04:54:00", time_basis: "DEVICE_LOCAL", severity: "ATTENTION", severity_rule: "WEIGHT_AT_LEAST_0_5",
+  score: { s: 0.8, r: null, c: null, score: null, note: "" }, provenance: "PROVISIONAL",
+  counts: { lines: 45, peak_bucket_lines: 10, history_days: 1, baseline_days: 0, presence_days: 0, cohort_devices: 0, prevalence_devices: 0, counts: "" },
+  chronic: false, fleet_background: false, labels: [], incident_group: "0123456789abcdef", coverage_state: "EVALUATED",
+  evidence_pointers: [{ chunk_id: "chunk-1", offset: 120, length: 160 }],
+  versions: { masking_rule_set: "logmask-v8", marker_list: "markers-p1-2", config: "p1-config-1", catalog: null },
+  review_state: "OPEN", suppression: null, review_at: null, first_raised_at: null, updated_at: null, ...over,
+});
+const suppressedFinding = (over: Partial<LogFinding> = {}) => finding({
+  finding_id: "b".repeat(32), marker_id: "hw.mce", key_token: "", review_state: "SUPPRESSED",
+  suppression: { suppression_id: "00000000-0000-0000-0000-000000000001", reason: "known noise on the test pair", expires_at: "2026-12-13T12:00:00Z", acknowledged: false },
+  ...over,
+});
+const findings = (list: LogFinding[]): LogFindingsAnswer => ({ ...envelope, device_id: DEVICE, days: 7, truncated: false, findings: list });
+const summary = { windows_total: 4, windows_evaluated: 4, by_state: {}, counts: "recorded windows" };
+const coverage: LogCoverageAnswer = { ...envelope, device_id: DEVICE, window_days: 7, summary, sources: [{ source_key: "cp_messages", ...summary }], windows: [] };
+const suppressions = (mayWrite: boolean): LogSuppressionsAnswer => ({ suppressions: [], include: "active", counts: "active suppressions", may_write: mayWrite });
+
+interface Calls { readonly posts: { readonly url: string; readonly body: unknown }[] }
+function stub(list: LogFinding[], mayWrite: boolean, calls: Calls = { posts: [] }, createStatus = 200): Calls {
+  vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
+    if (init?.method === "POST") {
+      calls.posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
+      return createStatus === 200 ? json({ suppression: {} }) : json({ error: "MARKER_NOT_SUPPRESSIBLE" }, createStatus);
+    }
+    if (url.startsWith("/api/v2/log-suppressions")) return json(suppressions(mayWrite));
+    if (url.startsWith("/api/v2/log-findings/coverage")) return json(coverage);
+    if (url.startsWith("/api/v2/log-findings?")) return json(findings(list));
+    if (url.includes("csrf") || url.includes("/session")) return json({ token: "t", csrf_token: "t" });
+    return json({}, 404);
+  }));
+  return calls;
+}
+
+const view = () => render(
+  <ThemeProvider theme={m3Theme}>
+    <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingsPanel deviceId={DEVICE} /></JobWindowContext.Provider>
+  </ThemeProvider>);
+
+describe("log finding suppression in the findings panel", () => {
+  it("lets a session that may write suppress the rule on this device through a confirmation step", async () => {
+    const calls = stub([finding()], true);
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
+    fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: "14" } });
+    expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(true); // no reason yet
+    fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "known noise on the test pair" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    const confirm = screen.getByTestId("suppress-confirm-text").textContent ?? "";
+    expect(confirm).toContain("hw.edac.ce");
+    expect(confirm).toContain("14 days");
+    expect(confirm).toContain("stays created and counted");
+    expect(calls.posts).toEqual([]); // nothing sent before the confirmation
+    fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
+    await waitFor(() => expect(calls.posts).toHaveLength(1));
+    expect(calls.posts[0].url).toBe("/api/v2/log-suppressions");
+    expect(calls.posts[0].body).toEqual({ rule_key: "hw.edac.ce", device_ids: [DEVICE], days: 14, reason: "known noise on the test pair" });
+  });
+
+  it("refuses more than 90 days or no reason before anything is sent", async () => {
+    stub([finding()], true);
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
+    fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "noise" } });
+    fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: "91" } });
+    expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(true);
+    expect(document.body.textContent).toContain("whole number of days from 1 to 90");
+    fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: "90" } });
+    expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("shows the server's refusal when it says no", async () => {
+    stub([finding()], true, { posts: [] }, 409);
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
+    fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "noise" } });
+    fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
+    await screen.findByRole("alert");
+    expect(screen.getByRole("alert").textContent).toContain("MARKER_NOT_SUPPRESSIBLE");
+  });
+
+  it("offers no suppress button to a session that may not write, and none to aiview", async () => {
+    stub([finding(), suppressedFinding()], false);
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByRole("button", { name: "Suppress this rule on this device" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Show suppressed" }));
+    expect(screen.queryByRole("button", { name: "Revoke suppression" })).toBeNull();
+    // the suppressed state is text: reason and expiry
+    expect(screen.getByTestId("finding-suppression").textContent).toBe("Suppressed until 2026-12-13: known noise on the test pair");
+  });
+
+  it("explains why a marker with severity weight 1.0 cannot be suppressed", async () => {
+    stub([finding({ marker_id: "hw.edac.ue", severity: "CRITICAL", score: { s: 1.0, r: null, c: null, score: null, note: "" } })], true);
+    view();
+    await screen.findByTestId("suppress-not-offered");
+    expect(screen.getByTestId("suppress-not-offered").textContent).toContain("severity weight 1.0");
+    expect(screen.getByTestId("suppress-not-offered").textContent).toContain("acknowledged");
+    expect(screen.queryByRole("button", { name: "Suppress this rule on this device" })).toBeNull();
+  });
+
+  it("hides suppressed findings behind a toggle that says what it counts, and lists them with reason and expiry", async () => {
+    stub([finding(), suppressedFinding()], true);
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByText("hw.mce")).toBeNull();
+    expect(screen.getByTestId("log-findings-suppressed-summary").textContent).toContain(
+      "1 suppressed finding in the last 7 days: still created and counted by the engine, but not in the chip or the open counts");
+    // the chip counts the open finding only
+    expect(screen.getByText("ATTENTION 1")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Show suppressed" }));
+    await screen.findByText("hw.mce");
+    expect(screen.getByTestId("finding-suppression").textContent).toContain("known noise on the test pair");
+    expect(screen.getByRole("button", { name: "Hide suppressed" })).toBeTruthy();
+    // still only the open finding in the chip
+    expect(screen.getByText("ATTENTION 1")).toBeTruthy();
+  });
+
+  it("revokes a suppression with a reason, for a session that may write", async () => {
+    const calls = stub([suppressedFinding()], true);
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Show suppressed" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Revoke suppression" }));
+    expect((screen.getByRole("button", { name: "Confirm revoke" }) as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Revoke reason"), { target: { value: "no longer noise" } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
+    await waitFor(() => expect(calls.posts).toHaveLength(1));
+    expect(calls.posts[0].url).toBe("/api/v2/log-suppressions/00000000-0000-0000-0000-000000000001/revoke");
+    expect(calls.posts[0].body).toEqual({ reason: "no longer noise" });
+  });
+
+  it("says when every finding is suppressed, and does not call the device healthy", async () => {
+    stub([suppressedFinding()], false);
+    view();
+    const text = await screen.findByTestId("log-findings-all-suppressed");
+    expect(text.textContent).toContain("Every finding in the last 7 days is suppressed (1); none is counted in the chip.");
+    expect(screen.getByTestId("log-finding-chip").getAttribute("data-state")).toBe("NO_FINDINGS");
+  });
+
+  it("marks a suppressed finding that was also acknowledged", async () => {
+    const s = suppressedFinding();
+    stub([{ ...s, suppression: { ...s.suppression!, acknowledged: true } }], false);
+    view();
+    fireEvent.click(await screen.findByRole("button", { name: "Show suppressed" }));
+    expect(screen.getByTestId("finding-suppression").textContent).toContain("(also acknowledged)");
+  });
+});

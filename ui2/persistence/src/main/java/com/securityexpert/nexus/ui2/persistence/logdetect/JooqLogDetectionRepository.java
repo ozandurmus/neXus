@@ -34,7 +34,7 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
             + "event_count, peak_bucket_count, history_days, baseline_days, presence_days, cohort_devices, "
             + "prevalence_devices, chronic, fleet_background, array_to_string(labels, ',') as labels, incident_group, "
             + "coverage_state, cast(pointers as text) as pointers, masking_rule_set, marker_list_version, config_version, "
-            + "review_state, review_by, review_at, first_raised_at, updated_at, phase, template_id, template_text, "
+            + JooqLogSuppressionRepository.EFFECTIVE_STATE + " as review_state, review_by, review_at, first_raised_at, updated_at, phase, template_id, template_text, "
             + "catalog_version, normaliser_version, array_to_string(kinds, ',') as kinds, rarity, change_factor, score, "
             + "z_score, baseline_median, baseline_mad, device_first_seen, fleet_first_seen";
 
@@ -428,9 +428,16 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     @Override
+    public Optional<FindingRow> findingStored(String findingId) {
+        String stored = FINDING_COLUMNS.replace(JooqLogSuppressionRepository.EFFECTIVE_STATE + " as review_state", "review_state");
+        return transactions.inTransaction(dsl -> dsl.fetchOptional("select " + stored
+                + " from log_finding f where finding_id = {0}", findingId).map(JooqLogDetectionRepository::finding));
+    }
+
+    @Override
     public Optional<FindingRow> finding(String findingId) {
         return transactions.inTransaction(dsl -> dsl.fetchOptional("select " + FINDING_COLUMNS
-                + " from log_finding where finding_id = {0}", findingId).map(JooqLogDetectionRepository::finding));
+                + " from log_finding f where finding_id = {0}", findingId).map(JooqLogDetectionRepository::finding));
     }
 
     @Override
@@ -490,9 +497,9 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     @Override
     public List<FindingRow> findings(FindingQuery q) {
         int bounded = Math.max(1, Math.min(q.limit(), 1000));
-        return transactions.inTransaction(dsl -> dsl.fetch("select " + FINDING_COLUMNS + " from log_finding "
+        return transactions.inTransaction(dsl -> dsl.fetch("select " + FINDING_COLUMNS + " from log_finding f "
                 + "where (cast({0} as text) is null or device_id = {0}) and (cast({1} as text) is null or severity = {1}) "
-                + "and (cast({2} as text) is null or review_state = {2}) "
+                + "and (cast({2} as text) is null or " + JooqLogSuppressionRepository.EFFECTIVE_STATE + " = {2}) "
                 + "and (cast({3} as text) is null or window_day >= cast({3} as date)) "
                 + "order by case severity when 'CRITICAL' then 0 when 'ATTENTION' then 1 when 'UNKNOWN' then 2 else 3 end, "
                 + "window_day desc, severity_weight desc, window_end desc, finding_id limit {4} offset {5}",
@@ -514,11 +521,24 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     @Override
+    public List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay) {
+        // The newest BOOT_ANCHOR_LIMIT distinct times, returned oldest first.
+        List<LocalDateTime> newestFirst = transactions.inTransaction(dsl -> dsl.fetch(
+                "select distinct bucket_start from log_event_count where device_id = {0} and marker_id = 'kern.boot' "
+                        + "and bucket_start >= cast({1} as date) order by bucket_start desc limit {2}",
+                deviceId, sinceDay.toString(), BOOT_ANCHOR_LIMIT)
+                .map(r -> r.get("bucket_start", LocalDateTime.class)));
+        List<LocalDateTime> ascending = new ArrayList<>(newestFirst);
+        java.util.Collections.reverse(ascending);
+        return ascending;
+    }
+
+    @Override
     public List<BudgetRow> attentionCounts(LocalDate sinceDay) {
         return transactions.inTransaction(dsl -> dsl.fetch(
-                "select device_id, cast(window_day as text) as day, severity, count(*) as n from log_finding "
+                "select device_id, cast(window_day as text) as day, severity, count(*) as n from log_finding f "
                         + "where window_day >= cast({0} as date) and severity in ('CRITICAL', 'ATTENTION') "
-                        + "and review_state <> 'SUPPRESSED' group by device_id, window_day, severity "
+                        + "and " + JooqLogSuppressionRepository.EFFECTIVE_STATE + " <> 'SUPPRESSED' group by device_id, window_day, severity "
                         + "order by window_day desc, device_id", sinceDay.toString())
                 .map(r -> new BudgetRow(r.get("device_id", String.class), LocalDate.parse(r.get("day", String.class)),
                         r.get("severity", String.class), r.get("n", Integer.class))));
@@ -533,7 +553,7 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
             dsl.execute("insert into log_finding_action(action_id, finding_id, action, actor, note) "
                     + "values ({0}, {1}, 'ACKNOWLEDGE', {2}, {3})", UUID.randomUUID().toString(), findingId, actorFingerprint,
                     note);
-            return dsl.fetchOptional("select " + FINDING_COLUMNS + " from log_finding where finding_id = {0}", findingId)
+            return dsl.fetchOptional("select " + FINDING_COLUMNS + " from log_finding f where finding_id = {0}", findingId)
                     .map(JooqLogDetectionRepository::finding);
         });
     }

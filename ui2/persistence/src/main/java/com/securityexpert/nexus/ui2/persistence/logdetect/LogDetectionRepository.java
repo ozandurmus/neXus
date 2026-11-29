@@ -280,7 +280,11 @@ public interface LogDetectionRepository {
     /** Coverage rows in the {@code EVALUATION_FAILED} state, oldest attempt first: the windows the next pass evaluates again. */
     List<CoverageRow> failedEvaluations(int limit);
 
+    /** The finding as a reader sees it: the review state is SUPPRESSED while an active suppression holds it. */
     Optional<FindingRow> finding(String findingId);
+
+    /** The finding with its STORED review state, never the derived SUPPRESSED: what the evaluators decide a reopen on. */
+    Optional<FindingRow> findingStored(String findingId);
 
     /**
      * Inserts a finding, or updates the evidence part of an existing one. The review columns ({@code review_state},
@@ -299,6 +303,16 @@ public interface LogDetectionRepository {
     List<FindingRow> findings(FindingQuery query);
 
     List<CoverageRow> coverage(String deviceId, LocalDate sinceDay);
+
+    /** The most boot anchors one read returns; the newest are kept when a device has more. */
+    int BOOT_ANCHOR_LIMIT = 200;
+
+    /**
+     * The device-local times of the device's {@code kern.boot} evidence ({@code marker_id = 'kern.boot'}, one per second bucket) on or after the
+     * device-local day {@code sinceDay}: distinct, ascending, at most {@link #BOOT_ANCHOR_LIMIT} (the newest are kept when
+     * more exist). Times only: no line, no pointer, no key. A boot that left no stored evidence is not in the answer.
+     */
+    List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay);
 
     /** Findings of ATTENTION or CRITICAL severity per device and day since {@code sinceDay}, for the budget view. */
     List<BudgetRow> attentionCounts(LocalDate sinceDay);

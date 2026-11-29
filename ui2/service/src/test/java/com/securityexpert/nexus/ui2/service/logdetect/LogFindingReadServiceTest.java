@@ -8,13 +8,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.EventRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Pointer;
 
@@ -240,6 +243,72 @@ class LogFindingReadServiceTest {
         assertFalse(((Map<String, Object>) service.finding(id).body().get("finding")).containsKey("peer"));
     }
 
+    // ------------------------------------------------------------ the device timeline's boot anchors
+
+    private void boot(String device, String marker, LocalDateTime at) {
+        repo.events.add(new EventRow("e-" + device + marker + at, "c-" + at, device, "cp_messages", marker, "", at, 0.1, 1, at, at,
+                List.of(new Pointer("c1", 1, 2))));
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> anchors(Map<String, Object> body) {
+        return (List<Map<String, Object>>) body.get("boot_anchors");
+    }
+
+    @Test
+    void theCoverageAnswerCarriesSortedBootAnchorsOfThisDeviceOnly() {
+        windows("FW-TANGO-04", "EVALUATED");
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 23, 23, 59, 59));
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 20, 3, 0, 0));
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 20, 3, 0, 0)); // same second on a second source: one anchor
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 1, 3, 0, 0)); // before the window
+        boot("FW-TANGO-04", "hw.mce", LocalDateTime.of(2026, 11, 21, 4, 0, 0)); // not a boot
+        boot("FW-BRAVO-02", "kern.boot", LocalDateTime.of(2026, 11, 22, 5, 0, 0)); // another device
+        var body = service.coverage("FW-TANGO-04").body();
+        assertEquals(List.of(Map.of("at", "2026-11-20T03:00:00", "day", "2026-11-20"),
+                Map.of("at", "2026-11-23T23:59:59", "day", "2026-11-23")), anchors(body));
+        assertEquals(false, body.get("boot_anchors_truncated"));
+        assertEquals("DEVICE_LOCAL", body.get("time_basis"));
+        assertTrue(String.valueOf(body.get("boot_anchors_counts")).contains("kern.boot anchors seen in stored evidence for the last 7 days"));
+        assertTrue(String.valueOf(body.get("boot_anchors_counts")).contains("a boot with no stored evidence is not shown"));
+        assertEquals(1, ((List<?>) body.get("windows")).size(), "the existing keys are unchanged");
+    }
+
+    @Test
+    void aDeviceWithoutCoverageRowsKeepsTodaysShapePlusEmptyAnchors() {
+        var body = service.coverage("FW-TANGO-04").body();
+        assertEquals(List.of(), anchors(body));
+        assertEquals(false, body.get("boot_anchors_truncated"));
+        assertEquals(List.of(), body.get("windows"));
+        assertEquals(0, ((Map<?, ?>) body.get("summary")).get("windows_total"));
+    }
+
+    @Test
+    void aSecondAnchorKeepsItsSecondEvenWhenTheSecondsAreZero() {
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 22, 6, 30, 0));
+        assertEquals("2026-11-22T06:30:00", anchors(service.coverage("FW-TANGO-04").body()).get(0).get("at"));
+    }
+
+    @Test
+    void theAnchorListIsCappedAtTheNewestAndSaysSo() {
+        LocalDateTime first = LocalDateTime.of(2026, 11, 18, 0, 0, 0);
+        for (int i = 0; i < LogDetectionRepository.BOOT_ANCHOR_LIMIT + 5; i++) boot("FW-TANGO-04", "kern.boot", first.plusSeconds(i));
+        var body = service.coverage("FW-TANGO-04").body();
+        var list = anchors(body);
+        assertEquals(LogDetectionRepository.BOOT_ANCHOR_LIMIT, list.size());
+        assertEquals(true, body.get("boot_anchors_truncated"));
+        assertEquals(first.plusSeconds(5).toString(), list.get(0).get("at"), "the oldest five are dropped, the newest kept");
+        assertEquals(first.plusSeconds(LogDetectionRepository.BOOT_ANCHOR_LIMIT + 4).toString(), list.get(list.size() - 1).get("at"));
+    }
+
+    @Test
+    void theCoverageRefusalIsUnchanged() {
+        var refused = service.coverage("../x");
+        assertEquals(400, refused.refusal().status());
+        assertEquals("DEVICE_ID_INVALID", refused.refusal().code());
+        assertEquals("DEVICE_ID_INVALID", service.coverage(null).refusal().code());
+    }
+
     @Test
     @SuppressWarnings("unchecked")
     void aFailedPeerReadIsAnUnknownWithItsOwnReasonNotARegistryFact() {
@@ -271,5 +340,29 @@ class LogFindingReadServiceTest {
         assertEquals("PEER_READ_FAILED", peer.get("reason"));
         assertFalse(peer.containsKey("lines"));
         assertTrue(LogFindingPeer.REASONS.contains("PEER_READ_FAILED"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theAiviewProjectionPassesTheAnchorsAsWrittenAndTheyCarryOnlyTwoTimestampStrings() {
+        windows("FW-TANGO-04", "EVALUATED");
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 23, 8, 5, 9));
+        var raw = service.coverage("FW-TANGO-04").body();
+        byte[] key = new byte[32];
+        byte[] seed = String.join("-", "synth", "timeline", "mask", "key").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        System.arraycopy(seed, 0, key, 0, seed.length);
+        var advice = new com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice(
+                new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(key),
+                new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(key));
+        Map<String, Object> masked = (Map<String, Object>) advice.maskObject(raw, null);
+        assertEquals(raw.keySet(), masked.keySet(), "aiview gets the same closed keys");
+        assertEquals(anchors(raw), anchors(masked), "the anchors pass as written");
+        assertEquals(raw.get("boot_anchors_counts"), masked.get("boot_anchors_counts"));
+        assertEquals(raw.get("boot_anchors_truncated"), masked.get("boot_anchors_truncated"));
+        for (Map<String, Object> a : anchors(masked)) {
+            assertEquals(java.util.Set.of("at", "day"), a.keySet());
+            assertTrue(((String) a.get("at")).matches("\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}"));
+            assertTrue(((String) a.get("day")).matches("\\d{4}-\\d{2}-\\d{2}"));
+        }
     }
 }

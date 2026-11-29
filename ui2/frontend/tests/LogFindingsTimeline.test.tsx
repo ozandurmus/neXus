@@ -1,0 +1,105 @@
+import { fireEvent, render, screen, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+
+import { m3Theme } from "../src/theme/m3Theme";
+import { LogFindingsTimeline } from "../src/screens/LogFindingsTimeline";
+import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer } from "../src/auth/adminApi";
+
+/** The device timeline as the operator reads it: hatch and word for UNKNOWN, accessible bars and markers, no claim of health. */
+const TODAY = "2026-11-24";
+const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
+const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
+  finding_id: "a".repeat(32), device_id: "FW-TANGO-04", source_key: "cp_messages", layer: "A", rule_id: "layer-a-severity", kind: "MARKER",
+  marker_id: "hw.edac.ce", key_token: "CPU_SrcID#1_MC#0_Chan#2_DIMM#0", window_day: TODAY, window_start: "2026-11-24T00:30:00",
+  window_end: "2026-11-24T04:54:00", time_basis: "DEVICE_LOCAL", severity: "ATTENTION", severity_rule: "WEIGHT_AT_LEAST_0_5",
+  score: { s: 0.8, r: null, c: null, score: null, note: "" }, provenance: "PROVISIONAL",
+  counts: { lines: 45, peak_bucket_lines: 10, history_days: 1, baseline_days: 0, presence_days: 0, cohort_devices: 0, prevalence_devices: 0, counts: "" },
+  chronic: false, fleet_background: false, labels: [], incident_group: "0123456789abcdef", coverage_state: "EVALUATED",
+  evidence_pointers: [], versions: { masking_rule_set: "logmask-v8", marker_list: "markers-p1-1", config: "p1-config-1", catalog: null },
+  review_state: "OPEN", review_at: null, first_raised_at: null, updated_at: null, ...over,
+});
+const findings = (list: LogFinding[]): LogFindingsAnswer => ({ ...envelope, device_id: "FW-TANGO-04", days: 7, truncated: false, findings: list });
+const win = (day: string, state: string, source = "cp_messages") => ({ source_key: source, job_id: "job", window_day: day, state, reason: "R", history_days: 30 });
+const coverage = (over: Partial<LogCoverageAnswer> = {}): LogCoverageAnswer => ({
+  ...envelope, device_id: "FW-TANGO-04", window_days: 7, summary: { windows_total: 0, windows_evaluated: 0, by_state: {}, counts: "" },
+  sources: [], windows: [], ...over,
+});
+const view = (f: LogFinding[], c: LogCoverageAnswer) => render(
+  <ThemeProvider theme={m3Theme}><LogFindingsTimeline findings={findings(f)} coverage={c} today={TODAY} /></ThemeProvider>);
+const laneOf = (day: string) => screen.getAllByTestId("timeline-lane").find((l) => l.getAttribute("data-day") === day)!;
+
+afterEach(() => vi.restoreAllMocks());
+
+describe("LogFindingsTimeline", () => {
+  it("draws one lane per day, newest first, with the device-local caption and the axis ticks", () => {
+    view([], coverage());
+    expect(screen.getAllByTestId("timeline-lane").map((l) => l.getAttribute("data-day"))).toEqual(
+      ["2026-11-24", "2026-11-23", "2026-11-22", "2026-11-21", "2026-11-20", "2026-11-19", "2026-11-18"]);
+    expect(screen.getByTestId("timeline-caption").textContent).toContain("times are device-local");
+    for (const tick of ["00", "06", "12", "18", "24"]) expect(screen.getAllByText(tick).length).toBeGreaterThan(0);
+  });
+
+  it("shades a non-evaluated window with a hatch and a word, and does not hatch an evaluated one", () => {
+    view([], coverage({ windows: [win(TODAY, "GAP"), win(TODAY, "EVALUATED")] }));
+    const cells = within(laneOf(TODAY)).getAllByTestId("timeline-window");
+    const gap = cells.find((c) => c.getAttribute("data-state") === "GAP")!;
+    const ok = cells.find((c) => c.getAttribute("data-state") === "EVALUATED")!;
+    expect(gap.getAttribute("data-hatched")).toBe("true");
+    expect(gap.textContent).toBe("GAP · UNKNOWN");
+    expect(ok.getAttribute("data-hatched")).toBe("false");
+    expect(ok.textContent).toBe("EVALUATED · evaluated");
+  });
+
+  it("draws a day without coverage as UNKNOWN and claims no health while a window is not evaluated", () => {
+    view([], coverage({ windows: [win("2026-11-23", "GAP")] }));
+    const none = laneOf(TODAY);
+    expect(none.getAttribute("data-has-coverage")).toBe("false");
+    expect(within(none).getByTestId("timeline-no-coverage").textContent).toBe("no coverage (UNKNOWN)");
+    expect(within(none).getByTestId("timeline-track").getAttribute("data-hatched")).toBe("true");
+    expect(screen.getByTestId("timeline-unknown-note").textContent).toContain("not a statement of health");
+    expect(screen.getByTestId("log-findings-timeline").textContent).not.toMatch(/healthy|no findings|all clear/i);
+  });
+
+  it("gives a finding bar an accessible label with its title, and scrolls to its card on click", () => {
+    const card = document.createElement("div");
+    card.id = `log-finding-${"a".repeat(32)}`;
+    const scroll = vi.fn();
+    card.scrollIntoView = scroll;
+    document.body.appendChild(card);
+    view([finding()], coverage({ windows: [win(TODAY, "EVALUATED")] }));
+    const bar = screen.getByRole("button", { name: "ATTENTION hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0, 00:30 to 04:54" });
+    expect(bar.getAttribute("title")).toBe(bar.getAttribute("aria-label"));
+    expect(bar.textContent).toBe("hw.edac.ce");
+    fireEvent.click(bar);
+    expect(scroll).toHaveBeenCalledTimes(1);
+    card.remove();
+  });
+
+  it("marks a boot with an accessible label and prints the server's counting sentence; boots are not buttons", () => {
+    view([], coverage({
+      windows: [win(TODAY, "EVALUATED")], boot_anchors: [{ at: "2026-11-24T03:05:09", day: TODAY }],
+      boot_anchors_counts: "kern.boot anchors seen in stored evidence for the last 7 days; a boot with no stored evidence is not shown",
+    }));
+    const boot = screen.getByRole("img", { name: "boot 03:05" });
+    expect(laneOf(TODAY).contains(boot)).toBe(true);
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("timeline-boot-counts").textContent).toContain("a boot with no stored evidence is not shown");
+    expect(screen.queryByTestId("timeline-boot-truncated")).toBeNull();
+  });
+
+  it("says when boot anchors are missing from the answer or cut at the cap", () => {
+    const { unmount } = view([], coverage());
+    expect(screen.getByTestId("timeline-boot-counts").textContent).toContain("not reported by this server (UNKNOWN)");
+    unmount();
+    view([], coverage({ boot_anchors: [], boot_anchors_counts: "kern.boot anchors", boot_anchors_truncated: true }));
+    expect(screen.getByTestId("timeline-boot-truncated").textContent).toContain("older anchors are not drawn");
+  });
+
+  it("prints counted numbers for a lane and never an expected number", () => {
+    view([finding()], coverage({ windows: [win(TODAY, "EVALUATED"), win(TODAY, "EVALUATED"), win(TODAY, "GAP")] }));
+    const text = within(laneOf(TODAY)).getByTestId("timeline-lane-summary").textContent!;
+    expect(text).toBe("3 windows recorded, 2 evaluated, 1 UNKNOWN · 1 finding drawn · 0 boot anchors");
+    expect(text).not.toMatch(/expected/i);
+  });
+});

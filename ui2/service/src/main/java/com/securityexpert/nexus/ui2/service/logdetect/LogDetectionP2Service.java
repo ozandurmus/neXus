@@ -326,7 +326,7 @@ public final class LogDetectionP2Service {
         List<FindingRow> rows = LayerBEvaluator.evaluate(input);
         if (markersOff) return rows;
         for (FindingRow f : rows) {
-            Optional<FindingRow> existing = findings.finding(f.findingId());
+            Optional<FindingRow> existing = findings.findingStored(f.findingId());
             if (existing.isPresent() && !"OPEN".equals(existing.get().reviewState()) && reopens(existing.get(), f)) {
                 repository.reopenLayerBFinding(LogFindingEvaluator.SYSTEM_ACTOR, f, reopenNote(existing.get(), f));
             } else {

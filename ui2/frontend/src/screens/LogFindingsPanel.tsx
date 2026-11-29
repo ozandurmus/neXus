@@ -4,7 +4,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
-  acknowledgeLogFinding, getLogCoverage, getLogFindings, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
+  acknowledgeLogFinding, getLogCoverage, getLogFindings, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
   type LogFindingsAnswer,
 } from "../auth/adminApi";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
@@ -16,10 +16,12 @@ import { MONO, m3 } from "../theme/m3Theme";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
+import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote,
+  layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
 } from "./logFindingsModel";
+import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
 import { sourceLabel } from "./DeviceLogsPanel";
 
 /**
@@ -54,7 +56,9 @@ export function chipFromAnswers(deviceId: string, findings: LogFindingsAnswer, c
   };
 }
 
-function FindingCard({ finding, onAcknowledged, clusterMember }: { readonly finding: LogFinding; readonly onAcknowledged: () => void; readonly clusterMember: boolean }) {
+function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false }: {
+  readonly finding: LogFinding; readonly onAcknowledged: () => void; readonly clusterMember: boolean; readonly mayWrite?: boolean;
+}) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const kinds = layerBKinds(finding);
@@ -65,7 +69,7 @@ function FindingCard({ finding, onAcknowledged, clusterMember }: { readonly find
     acknowledgeLogFinding(finding.finding_id).then(onAcknowledged, (err) => setError(describeApiError(err))).finally(() => setBusy(false));
   };
   return (
-    <Box data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
+    <Box id={`log-finding-${finding.finding_id}`} data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         <StatusChip tone={severityTone(finding.severity)} label={finding.severity} dense title={severityRuleWord(finding.severity_rule)} />
         {kinds.map((k) => <StatusChip key={k} tone="neutral" label={k} dense title={layerBKindWord(k)} />)}
@@ -112,6 +116,13 @@ function FindingCard({ finding, onAcknowledged, clusterMember }: { readonly find
       </Typography>
       <LogFindingEvidenceLines pointers={finding.evidence_pointers} />
       {clusterMember && <LogFindingPeerLine findingId={finding.finding_id} />}
+      {suppressionLine(finding) && (
+        <Typography data-testid="finding-suppression" variant="body2" sx={{ mt: 0.75 }}>{suppressionLine(finding)}</Typography>
+      )}
+      {mayWrite && finding.suppression && <RevokeControl suppressionId={finding.suppression.suppression_id} onDone={onAcknowledged} />}
+      {mayWrite && finding.review_state !== "SUPPRESSED" && finding.review_state !== "CLOSED" && (
+        <SuppressControl finding={finding} onDone={onAcknowledged} />
+      )}
       {finding.review_state === "OPEN" && finding.severity !== "INFO" && (
         <Box sx={{ mt: 1 }}>
           <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} onClick={acknowledge} disabled={busy}>Acknowledge</M3Button>
@@ -125,6 +136,9 @@ function FindingCard({ finding, onAcknowledged, clusterMember }: { readonly find
 export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly deviceId: string; readonly clusterMember?: boolean }) {
   const findings = useFetchOnMount(() => getLogFindings(deviceId), describeApiError);
   const coverage = useFetchOnMount(() => getLogCoverage(deviceId), describeApiError);
+  // Whether this session may suppress is the server's answer (`may_write`); a failed read only means the action is not offered.
+  const suppressions = useFetchOnMount(() => getLogSuppressions(), describeApiError);
+  const [showSuppressed, setShowSuppressed] = useState(false);
 
   if (findings.error || coverage.error) {
     // A failed read is UNKNOWN, never "no findings".
@@ -141,6 +155,13 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const c = coverage.data;
   const chip = chipFromAnswers(deviceId, f, c);
   const shadow = shadowNote(f.shadow, f.shadow_until);
+  const { open, suppressed } = splitSuppressed(f.findings);
+  const shown = showSuppressed ? f.findings : open;
+  const mayWrite = suppressions.data?.may_write === true;
+  const refreshAll = () => {
+    findings.refresh();
+    suppressions.refresh();
+  };
   return (
     <Stack spacing={1.5} data-testid="log-findings-panel">
       <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -168,6 +189,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           ))}
         </Stack>
       </Box>
+      <LogFindingsTimeline findings={f} coverage={c} />
       {f.findings.length === 0 ? (
         <Typography variant="body2" data-testid="log-findings-empty">
           {chip.state === "NO_FINDINGS"
@@ -176,8 +198,21 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
         </Typography>
       ) : (
         <Stack spacing={1}>
-          {f.findings.map((finding) => (
-            <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={findings.refresh} clusterMember={clusterMember} />
+          {suppressed.length > 0 && (
+            <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="log-findings-suppressed-summary">
+              <Typography variant="body2">{suppressedCountLine(suppressed.length, f.days)}</Typography>
+              <M3Button emphasis="outlined" onClick={() => setShowSuppressed((v) => !v)}>
+                {showSuppressed ? "Hide suppressed" : "Show suppressed"}
+              </M3Button>
+            </Stack>
+          )}
+          {shown.length === 0 && (
+            <Typography variant="body2" data-testid="log-findings-all-suppressed">
+              {`Every finding in the last ${f.days} days is suppressed (${suppressed.length}); none is counted in the chip. ${coverageLine(c.summary)}.`}
+            </Typography>
+          )}
+          {shown.map((finding) => (
+            <FindingCard key={finding.finding_id} finding={finding} onAcknowledged={refreshAll} clusterMember={clusterMember} mayWrite={mayWrite} />
           ))}
           {f.truncated && <Typography variant="caption">list truncated: narrow with the CLI (log-findings)</Typography>}
         </Stack>
