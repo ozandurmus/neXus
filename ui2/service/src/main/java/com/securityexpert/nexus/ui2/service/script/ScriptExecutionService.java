@@ -949,32 +949,49 @@ public final class ScriptExecutionService {
         }
         Set<String> targets = new LinkedHashSet<>(scriptRepository.findEnrolledDeviceIdsByEndpointHosts(hosts));
         if (deviceRepository != null) {
+            Set<String> declaredKeys = new LinkedHashSet<>();
             for (String host : hosts) {
-                deviceRepository.findDeviceIdByEndpointAddress(host).ifPresent(targets::add);
+                declaredKeys.add(host.toLowerCase(Locale.ROOT));
             }
-            for (DeviceSummaryRecord summary : deviceRepository.listAll()) {
+            List<DeviceSummaryRecord> devices = deviceRepository.listAll();
+            Set<String> enrolledIds = new LinkedHashSet<>();
+            for (DeviceSummaryRecord summary : devices) {
+                if (summary.enrollmentState() != DeviceEnrollmentState.DRAFT) {
+                    enrolledIds.add(summary.deviceId());
+                }
+            }
+            for (String host : hosts) {
+                // The endpoint lookup knows no enrollment state: a DRAFT device is never an egress target (A1-2).
+                deviceRepository.findDeviceIdByEndpointAddress(host).filter(enrolledIds::contains).ifPresent(targets::add);
+            }
+            for (DeviceSummaryRecord summary : devices) {
                 if (summary.enrollmentState() == DeviceEnrollmentState.DRAFT) {
                     continue;
                 }
-                summary.managementIp().ifPresent(ip -> {
-                    String endpointHost = stripPortFromEndpoint(ip);
-                    for (String host : hosts) {
-                        if (endpointHost.equalsIgnoreCase(host) || ip.strip().equalsIgnoreCase(host)) {
-                            targets.add(summary.deviceId());
-                        }
-                    }
-                });
-                deviceRepository.findEndpointByDeviceId(summary.deviceId()).map(EndpointRecord::addressRef).ifPresent(addr -> {
-                    String endpointHost = stripPortFromEndpoint(addr);
-                    for (String host : hosts) {
-                        if (endpointHost.equalsIgnoreCase(host) || addr.strip().equalsIgnoreCase(host)) {
-                            targets.add(summary.deviceId());
-                        }
-                    }
-                });
+                if (summary.managementIp().filter(ip -> storedAddressMatches(ip, declaredKeys)).isPresent()
+                        || deviceRepository.findEndpointByDeviceId(summary.deviceId()).map(EndpointRecord::addressRef)
+                                .filter(addr -> storedAddressMatches(addr, declaredKeys)).isPresent()) {
+                    targets.add(summary.deviceId());
+                }
             }
         }
         return new EgressValidation(List.copyOf(normalized), List.copyOf(targets), null);
+    }
+
+    /**
+     * True when a stored endpoint address (a host, {@code host:port} or {@code [v6]:port}) denotes a declared egress
+     * host: by case-insensitive text, or, for numeric literals, by the same normalised address on both sides. The
+     * stored side goes through {@link #normalizeLiteralAddress} exactly like the declared side, so a compressed, an
+     * expanded and an IPv4-mapped spelling of one address meet. No name is ever resolved.
+     */
+    private static boolean storedAddressMatches(String addressRef, Set<String> declaredKeys) {
+        String whole = addressRef.strip().toLowerCase(Locale.ROOT);
+        String host = stripPortFromEndpoint(addressRef).toLowerCase(Locale.ROOT);
+        if (declaredKeys.contains(whole) || declaredKeys.contains(host)) {
+            return true;
+        }
+        return normalizeLiteralAddress(host).filter(declaredKeys::contains).isPresent()
+                || normalizeLiteralAddress(whole).filter(declaredKeys::contains).isPresent();
     }
 
     private static String stripPortFromEndpoint(String addressRef) {
@@ -1021,6 +1038,9 @@ public final class ScriptExecutionService {
                 return null;
             }
         }
+        if (!portPart.matches("[0-9]+")) {
+            return null;
+        }
         int port;
         try {
             port = Integer.parseInt(portPart);
@@ -1037,17 +1057,43 @@ public final class ScriptExecutionService {
 
     /**
      * Normalizes numeric IPv4 / IPv6 literals (including IPv4-mapped IPv6 such as {@code ::ffff:c000:0201}) without
-     * issuing a DNS query, so device-egress correlation cannot be bypassed by alternate IP literal encodings.
+     * issuing a DNS query, so device-egress correlation cannot be bypassed by alternate IP literal encodings. IPv4 is
+     * read as the broker's resolver reads it (one to four decimal parts, as {@code InetAddress} does); a host that is
+     * not a numeric literal is never handed to a resolver, which would send a DNS query for it.
      */
     private static Optional<String> normalizeLiteralAddress(String host) {
-        if (host == null || !(host.contains(":") || host.matches("[0-9.]+"))) {
+        if (host == null) {
             return Optional.empty();
         }
-        try {
-            return Optional.of(InetAddress.getByName(host).getHostAddress().toLowerCase(Locale.ROOT));
-        } catch (IOException | RuntimeException e) {
+        String h = host.strip();
+        if (h.contains(":")) {
+            if (!h.matches("[0-9A-Fa-f:.]+")) {
+                return Optional.empty();
+            }
+            try {
+                // Bracketed, the JDK parses an IPv6 literal and never falls back to a name lookup.
+                return Optional.of(InetAddress.getByName("[" + h + "]").getHostAddress().toLowerCase(Locale.ROOT));
+            } catch (IOException | RuntimeException e) {
+                return Optional.empty();
+            }
+        }
+        if (!h.matches("[0-9]+(\\.[0-9]+){0,3}")) {
             return Optional.empty();
         }
+        String[] parts = h.split("\\.");
+        long value = 0;
+        for (int i = 0; i < parts.length; i++) {
+            java.math.BigInteger part = new java.math.BigInteger(parts[i]);
+            boolean last = i == parts.length - 1;
+            java.math.BigInteger limit = java.math.BigInteger.ONE
+                    .shiftLeft(last ? 8 * (5 - parts.length) : 8).subtract(java.math.BigInteger.ONE);
+            if (part.compareTo(limit) > 0) {
+                return Optional.empty();
+            }
+            value = last ? value | part.longValue() : value | (part.longValue() << (8 * (3 - i)));
+        }
+        return Optional.of(((value >> 24) & 255) + "." + ((value >> 16) & 255) + "." + ((value >> 8) & 255) + "."
+                + (value & 255));
     }
 
     private record CredentialRefsValidation(List<String> normalizedRefs, Outcome.Refused refusal) {

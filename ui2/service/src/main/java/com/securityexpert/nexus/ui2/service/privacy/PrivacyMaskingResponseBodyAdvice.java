@@ -2,10 +2,12 @@ package com.securityexpert.nexus.ui2.service.privacy;
 
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -241,7 +243,117 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (obj instanceof List<?> list) {
             return maskList((List<?>) list, parentContextRef);
         }
+        // Jackson writes a Set, any other Collection and an array as a JSON array: they are masked element by element
+        // (as a List) instead of passing through raw (tree oracle 2026-11-29).
+        if (obj instanceof Collection<?> collection) {
+            return maskList(new ArrayList<>(collection), parentContextRef);
+        }
+        if (obj instanceof Object[] array) {
+            return maskList(Arrays.asList(array), parentContextRef);
+        }
+        if (obj instanceof char[] chars) {
+            return maskObject(new String(chars), parentContextRef);
+        }
         return obj;
+    }
+
+    /** A value that holds other values: a map, a collection (a Set, a List), an array or a JSON node. */
+    private static boolean isContainer(Object value) {
+        return value instanceof Map<?, ?> || value instanceof Collection<?> || value instanceof Object[]
+                || value instanceof JsonNode;
+    }
+
+    /**
+     * A multi-word field name: lower snake_case ({@code fortinet_conversion}) or lowerCamelCase ({@code hostName}). A
+     * hostname carries no underscore (RFC 952/1123), so such a key is a field name; running it through the text masker
+     * would rename it whenever one word of it equals a registered name ({@code root}, {@code lab}) and hide the field.
+     */
+    private static final java.util.regex.Pattern FIELD_NAME =
+            java.util.regex.Pattern.compile("[a-z][a-z0-9]*(?:_[a-z0-9]+)+|[a-z][a-z0-9]*(?:[A-Z][a-z0-9]*)+");
+
+    /**
+     * A map key that is itself a value (a map keyed by a hostname or an address) goes through the text maskers; a key the
+     * switch below spells is a field name and never reaches here, and neither does a multi-word field name
+     * ({@link #FIELD_NAME}). A masked key that already exists in {@code taken} (every IPv6 literal redacts to the same
+     * text) gets a numbered suffix: an entry is never lost.
+     */
+    private String maskKey(String key, Map<String, Object> taken) {
+        if (FIELD_NAME.matcher(key).matches()) {
+            return key;
+        }
+        String masked = topologyPseudonymizer.maskText(ipMasker.maskText(key));
+        if (masked == null || masked.isEmpty()) {
+            masked = key;
+        }
+        if (!taken.containsKey(masked)) {
+            return masked;
+        }
+        int n = 2;
+        while (taken.containsKey(masked + "#" + n)) {
+            n++;
+        }
+        return masked + "#" + n;
+    }
+
+    /**
+     * A value of a branch that masks a String by its kind: a String is masked by {@code kind}; a list, set or array is
+     * masked element by element by the same kind; a map and a JSON node are masked as free text; a number, boolean or
+     * null stays as it is. Before 2026-11-29 any non-String value under such a key went out raw.
+     */
+    private Object maskKind(Object value, String clusterRef, UnaryOperator<String> kind) {
+        if (value instanceof String text) {
+            return kind.apply(text);
+        }
+        if (value instanceof JsonNode node) {
+            return maskKind(plainFromJsonNode(node), clusterRef, kind);
+        }
+        if (value instanceof Map<?, ?>) {
+            return maskObject(value, clusterRef);
+        }
+        if (value instanceof Collection<?> || value instanceof Object[]) {
+            Collection<?> items = value instanceof Collection<?> c ? c : Arrays.asList((Object[]) value);
+            List<Object> out = new ArrayList<>(items.size());
+            for (Object item : items) {
+                out.add(maskKind(item, clusterRef, kind));
+            }
+            return out;
+        }
+        return value;
+    }
+
+    /**
+     * A value under a documented pass-through key (product facts, opaque ids, closed vocabularies): a scalar, and a list
+     * of scalars, keep their value (what the Product Owner approved); a map, a set, an array or a list that holds a
+     * container is masked as free text instead of passing a nested identity through.
+     */
+    private Object passThrough(Object value, String clusterRef) {
+        if (value instanceof JsonNode node) {
+            return passThrough(plainFromJsonNode(node), clusterRef);
+        }
+        if (value instanceof List<?> list) {
+            for (Object item : list) {
+                if (isContainer(item)) {
+                    return maskObject(value, clusterRef);
+                }
+            }
+            return value;
+        }
+        return isContainer(value) ? maskObject(value, clusterRef) : value;
+    }
+
+    /** A list of names: a String by {@code kind}, a container as free text, any other scalar as its text. */
+    private List<Object> maskNameList(List<?> items, String clusterRef, UnaryOperator<String> kind) {
+        List<Object> out = new ArrayList<>(items.size());
+        for (Object item : items) {
+            if (item instanceof String name) {
+                out.add(kind.apply(name));
+            } else if (isContainer(item)) {
+                out.add(maskObject(item, clusterRef));
+            } else {
+                out.add(String.valueOf(item));
+            }
+        }
+        return out;
     }
 
     private static Object plainFromJsonNode(JsonNode node) {
@@ -304,31 +416,19 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             String key = String.valueOf(entry.getKey());
             Object value = entry.getValue();
 
-            if (value == null) {
-                result.put(key, null);
-                continue;
-            }
-
+            // A null value goes through the branch of its key like any other value (a map keyed by a name must not keep
+            // that name as the key of a null entry); every branch below answers null for null.
             switch (key) {
                 // Product facts, never identities (2026-09-25): a four-part version such as "7.4.15.1" read as an address
                 // by the IP masker, and a type label equal to a device name ("Reporter") read as that name.
-                case "presented_fingerprint", "expected_fingerprint_prefix" -> result.put(key, value);
-                case "platform", "hardware_type", "hypervisor", "software_version", "model", "platform_family" -> result.put(key, value);
+                case "presented_fingerprint", "expected_fingerprint_prefix" -> result.put(key, passThrough(value, clusterRef));
+                case "platform", "hardware_type", "hypervisor", "software_version", "model", "platform_family" ->
+                    result.put(key, passThrough(value, clusterRef));
                 // V148: a link-layer address keeps its vendor prefix (OUI) only; a zone name becomes a stable pseudonym.
-                case "mac_address" -> result.put(key, value instanceof String mac ? maskMac(mac) : value);
-                case "observed_macs" -> {
-                    if (value instanceof List<?> macList) {
-                        List<Object> maskedMacs = new ArrayList<>(macList.size());
-                        for (Object item : macList) {
-                            maskedMacs.add(item instanceof String mac ? maskMac(mac) : item);
-                        }
-                        result.put(key, maskedMacs);
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                case "mac_address", "observed_macs" -> result.put(key, maskKind(value, clusterRef,
+                        PrivacyMaskingResponseBodyAdvice::maskMac));
                 case "zone", "source_zone", "destination_zone", "ingress_zone", "egress_zone" ->
-                    result.put(key, value instanceof String zone ? topologyPseudonymizer.maskPolicyName("zone", zone) : value);
+                    result.put(key, maskKind(value, clusterRef, zone -> topologyPseudonymizer.maskPolicyName("zone", zone)));
                 // V184: an interface's virtual router and a route's table name the same routing instance: one "vrf"
                 // pseudonym for both (as the IP search's route_table), so aiview can still relate them and neither
                 // field leaks the raw name.
@@ -340,45 +440,29 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 case "context" -> result.put(key, value instanceof String ctx && isTopologyContextBody(map)
                         ? maskContext(ctx) : maskObject(value, clusterRef));
                 case "routing_context", "table" ->
-                    result.put(key, value instanceof String vrf ? topologyPseudonymizer.maskPolicyName("vrf", vrf) : value);
+                    result.put(key, maskKind(value, clusterRef, vrf -> topologyPseudonymizer.maskPolicyName("vrf", vrf)));
                 case "interface_name", "ingress_interface_name", "egress_interface_name", "vendor_interface",
                         "egress_interface", "egressInterface" ->
-                    result.put(key, value instanceof String iface ? topologyPseudonymizer.maskPolicyName("interface", iface) : value);
+                    result.put(key, maskKind(value, clusterRef, iface -> topologyPseudonymizer.maskPolicyName("interface", iface)));
                 case "policy_name", "rule_name", "section_name", "route_name", "routeName" ->
-                    result.put(key, value instanceof String r ? topologyPseudonymizer.maskPolicyName("rule", r) : value);
-                case "matched_source_objects", "matched_destination_objects", "matched_service_objects" -> {
-                    if (value instanceof List<?> objList) {
-                        List<Object> maskedObjs = new ArrayList<>(objList.size());
-                        for (Object item : objList) {
-                            if (item instanceof String s && !"any".equalsIgnoreCase(s)) {
-                                maskedObjs.add(topologyPseudonymizer.maskPolicyName("object", s));
-                            } else {
-                                maskedObjs.add(item);
-                            }
-                        }
-                        result.put(key, maskedObjs);
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                    result.put(key, maskKind(value, clusterRef, r -> topologyPseudonymizer.maskPolicyName("rule", r)));
+                case "matched_source_objects", "matched_destination_objects", "matched_service_objects" ->
+                    result.put(key, maskKind(value, clusterRef, s -> "any".equalsIgnoreCase(s) ? s
+                            : topologyPseudonymizer.maskPolicyName("object", s)));
                 case "member_macs", "member_zones" -> {
-                    if (value instanceof Map<?, ?> byMember) {
+                    UnaryOperator<String> byMember = "member_macs".equals(key) ? PrivacyMaskingResponseBodyAdvice::maskMac
+                            : text -> topologyPseudonymizer.maskPolicyName("zone", text);
+                    if (value instanceof Map<?, ?> byMemberMap) {
                         Map<String, Object> masked = new LinkedHashMap<>();
-                        byMember.forEach((member, v) -> masked.put(String.valueOf(member), v instanceof String text
-                                ? ("member_macs".equals(key) ? maskMac(text) : topologyPseudonymizer.maskPolicyName("zone", text))
-                                : v));
+                        byMemberMap.forEach((member, v) -> masked.put(maskKey(String.valueOf(member), masked),
+                                maskKind(v, clusterRef, byMember)));
                         result.put(key, masked);
                     } else {
-                        result.put(key, value);
+                        result.put(key, maskKind(value, clusterRef, byMember));
                     }
                 }
-                case "cluster_member_ref" -> {
-                    if (value instanceof String s) {
-                        result.put(key, topologyPseudonymizer.maskClusterName(s));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                case "cluster_member_ref" ->
+                    result.put(key, maskKind(value, clusterRef, topologyPseudonymizer::maskClusterName));
                 case "hostname", "subject_cn", "issuer_cn", "device", "point_label", "capture_name",
                         "target_label", "member_label" -> {
                     if (value instanceof String s && "hostname".equals(key) && rowDeviceId != null) {
@@ -392,38 +476,26 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                         result.put(key, maskObject(value, clusterRef));
                     }
                 }
-                case "domain", "qname", "sni" -> {
-                    if (value instanceof String s && com.securityexpert.nexus.ui2.packetanalysis.privacy.PayloadMasker
-                            .TOKEN.matcher(s).matches()) {
+                case "domain", "qname", "sni" -> result.put(key, maskKind(value, clusterRef, s ->
                         // Already a Packet Analysis payload token: masking it again would break "same host" links.
-                        result.put(key, s);
-                    } else if (value instanceof String s) {
-                        result.put(key, topologyPseudonymizer.maskDomainName(s));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
-                case "file" -> {
-                    if (value instanceof String s) {
-                        result.put(key, topologyPseudonymizer.maskDeviceName(s, clusterRef));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                        com.securityexpert.nexus.ui2.packetanalysis.privacy.PayloadMasker.TOKEN.matcher(s).matches()
+                                ? s : topologyPseudonymizer.maskDomainName(s)));
+                case "file" -> result.put(key, maskKind(value, clusterRef,
+                        s -> topologyPseudonymizer.maskDeviceName(s, clusterRef)));
                 case "prefilter_excluded", "prefilter_excluded_by_file" -> {
                     if (value instanceof Map<?, ?> byCapture) {
                         Map<String, Object> masked = new LinkedHashMap<>();
                         byCapture.forEach((capName, v) -> masked.put(
-                                topologyPseudonymizer.maskDeviceName(String.valueOf(capName), clusterRef),
+                                maskCaptureKey(String.valueOf(capName), clusterRef, masked),
                                 maskObject(v, clusterRef)));
                         result.put(key, masked);
                     } else {
                         result.put(key, maskObject(value, clusterRef));
                     }
                 }
-                case "folder" -> result.put(key, "[REDACTED_PATH]");
+                case "folder" -> result.put(key, value == null ? null : "[REDACTED_PATH]");
                 case "path" -> {
-                    if (map.containsKey("inventory") && map.containsKey("checkpoint")) {
+                    if (value != null && map.containsKey("inventory") && map.containsKey("checkpoint")) {
                         result.put(key, "[REDACTED_PATH]");
                     } else {
                         result.put(key, maskObject(value, clusterRef));
@@ -431,44 +503,29 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 }
                 case "prefix", "payload_hex" -> result.put(key, null);
                 case "virtual_system", "member" -> {
-                    if (value instanceof String s && "virtual_system".equals(key) && managedDeviceRow) {
-                        result.put(key, topologyPseudonymizer.maskManagedDeviceName(s));
-                    } else if (value instanceof String s && "member".equals(key) && !"grid".equals(s)
-                            && (map.containsKey("expiry_date") || map.containsKey("expiration_status")
-                                    || map.containsKey("days_remaining"))) {
-                        // An Infoblox license row (grid summary, or its Lifecycle projection) names the grid member it
-                        // is bound to: the same MD- name as the grid member row, so the two can be matched on screen.
-                        result.put(key, topologyPseudonymizer.maskManagedDeviceName(s));
-                    } else if (value instanceof String s) {
-                        result.put(key, "member".equals(key) && ("grid".equals(s)
-                                || map.containsKey("checkNo") && s.matches("Member [12]")) ? s
-                                : topologyPseudonymizer.maskVirtualSystem(s, clusterRef));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
-                case "serial_number" -> {
-                    if (value instanceof String s) {
-                        result.put(key, topologyPseudonymizer.maskSerial(s));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
-                case "affected_devices", "target_devices" -> {
-                    if (value instanceof List<?> devList) {
-                        List<String> maskedList = new ArrayList<>();
-                        for (Object devItem : devList) {
-                            if (devItem instanceof String devStr) {
-                                maskedList.add(topologyPseudonymizer.maskDeviceName(devStr, clusterRef));
-                            } else {
-                                maskedList.add(String.valueOf(devItem));
-                            }
+                    // An Infoblox license row (grid summary, or its Lifecycle projection) names the grid member it is
+                    // bound to: the same MD- name as the grid member row, so the two can be matched on screen.
+                    final boolean licenseRow = map.containsKey("expiry_date") || map.containsKey("expiration_status")
+                            || map.containsKey("days_remaining");
+                    result.put(key, maskKind(value, clusterRef, s -> {
+                        if ("virtual_system".equals(key) && managedDeviceRow) {
+                            return topologyPseudonymizer.maskManagedDeviceName(s);
                         }
-                        result.put(key, maskedList);
-                    } else if (value instanceof String s) {
-                        result.put(key, topologyPseudonymizer.maskDeviceName(s, clusterRef));
+                        if ("member".equals(key) && !"grid".equals(s) && licenseRow) {
+                            return topologyPseudonymizer.maskManagedDeviceName(s);
+                        }
+                        return "member".equals(key) && ("grid".equals(s)
+                                || map.containsKey("checkNo") && s.matches("Member [12]")) ? s
+                                : topologyPseudonymizer.maskVirtualSystem(s, clusterRef);
+                    }));
+                }
+                case "serial_number" -> result.put(key, maskKind(value, clusterRef, topologyPseudonymizer::maskSerial));
+                case "affected_devices", "target_devices" -> {
+                    UnaryOperator<String> deviceName = s -> topologyPseudonymizer.maskDeviceName(s, clusterRef);
+                    if (value instanceof List<?> devList) {
+                        result.put(key, maskNameList(devList, clusterRef, deviceName));
                     } else {
-                        result.put(key, value);
+                        result.put(key, maskKind(value, clusterRef, deviceName));
                     }
                 }
                 case "virtual_systems" -> {
@@ -476,8 +533,7 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                         result.put(key, Arrays.stream(s.split(",\\s*")).filter(item -> !item.isBlank())
                                 .map(topologyPseudonymizer::maskManagedDeviceName).collect(Collectors.joining(", ")));
                     } else if (managerListing && value instanceof List<?> listed) {
-                        result.put(key, listed.stream().map(item -> item instanceof String name
-                                ? topologyPseudonymizer.maskManagedDeviceName(name) : String.valueOf(item)).toList());
+                        result.put(key, maskNameList(listed, clusterRef, topologyPseudonymizer::maskManagedDeviceName));
                     } else if (value instanceof String s) {
                         String masked = Arrays.stream(s.split(",\\s*"))
                                 .filter(item -> !item.isBlank())
@@ -485,17 +541,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                                 .collect(Collectors.joining(", "));
                         result.put(key, masked);
                     } else if (value instanceof List<?> vsList) {
-                        List<String> maskedList = new ArrayList<>();
-                        for (Object vsItem : vsList) {
-                            if (vsItem instanceof String vsStr) {
-                                maskedList.add(topologyPseudonymizer.maskVirtualSystem(vsStr, clusterRef));
-                            } else {
-                                maskedList.add(String.valueOf(vsItem));
-                            }
-                        }
-                        result.put(key, maskedList);
+                        result.put(key, maskNameList(vsList, clusterRef, vs -> topologyPseudonymizer.maskVirtualSystem(vs, clusterRef)));
                     } else {
-                        result.put(key, value);
+                        result.put(key, maskKind(value, clusterRef, vs -> topologyPseudonymizer.maskVirtualSystem(vs, clusterRef)));
                     }
                 }
                 case "address", "management_ip", "network", "ip_addresses", "destination", "next_hop",
@@ -510,74 +558,69 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 // Path analysis A3 (PO record 2026-11-03 D-8): an override's free-text note is never shown to aiview. The
                 // topology controller already leaves it out of a masked body; this is the second, independent barrier.
                 case "override_note" -> result.put(key, null);
-                case "created_by_actor_fingerprint", "updated_by" -> {
+                case "created_by_actor_fingerprint", "updated_by" ->
                     // A system actor such as V236's "local-auth-mode-migration" is not a person and stays readable.
-                    if (value instanceof String s && !s.isBlank() && !s.startsWith("system:")
-                            && !s.startsWith("migration:") && !s.endsWith("-migration") && !s.startsWith("USR-")) {
-                        result.put(key, topologyPseudonymizer.identityTokens().user(s.strip()));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                    result.put(key, maskKind(value, clusterRef, s -> !s.isBlank() && !s.startsWith("system:")
+                            && !s.startsWith("migration:") && !s.endsWith("-migration") && !s.startsWith("USR-")
+                            ? topologyPseudonymizer.identityTokens().user(s.strip()) : s));
                 // Path analysis A3: topology ids are keyed hashes under a per-snapshot secret (no address or name
                 // inside), and the closed topology vocabularies are product facts, not identities.
                 case "snapshot_id", "node_id", "segment_id", "attachment_id", "conflict_id", "override_id",
                         "peer_device_id", "active_member_device_id", "from_node_id", "to_node_id", "node_ids",
                         "member_device_ids", "node_kind", "segment_kind", "conflict_kind", "resolution", "link_kind",
                         "override_action", "reason_code", "override_status", "no_match_reason", "flags" ->
-                    result.put(key, value);
+                    result.put(key, passThrough(value, clusterRef));
+                // Free text: a String is masked by both text maskers; maskObject does exactly that, and masks a list,
+                // map or set of texts the same way.
                 case "terminal_reason", "latest_job_terminal_reason", "peer_follow_reason", "observed_value",
-                        "observedValue", "message", "command_text", "commandText", "detail" -> {
-                    if (value instanceof String s) {
-                        result.put(key, topologyPseudonymizer.maskText(ipMasker.maskText(s)));
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                        "observedValue", "message", "command_text", "commandText", "detail" ->
+                    result.put(key, maskObject(value, clusterRef));
                 case "device_id", "unitId", "unit_id", "clusterId", "cluster_id", "runId", "run_id",
                         "approvalId", "approval_id", "jobId", "job_id", "preview_id", "previewId",
                         "target_device_id", "member_device_id", "memberDeviceId",
                         "case_id", "point_id", "capture_id", "interface_id",
                         "ingress_interface_id", "egress_interface_id",
                         "policy_id", "rule_id", "section_id", "nat_point_a", "nat_point_b",
-                        "previous_request_id", "retry_request_id" -> {
+                        "previous_request_id", "retry_request_id" ->
                     // Opaque internal UUIDs preserved for seamless frontend routing
-                    result.put(key, value);
-                }
+                    result.put(key, passThrough(value, clusterRef));
                 case "status", "inventory_status", "policy_status", "action", "proto", "side",
                         "hold_reasons", "retry_outcome", "not_started_summary", "collection_window_ends_at" ->
-                    result.put(key, value);
+                    result.put(key, passThrough(value, clusterRef));
                 // V271: a Management Center's managed-device health. The state is a closed vocabulary; the texts are vendor
                 // text the worker already scrubbed once (addresses, hostnames, identifiers), masked here a second time.
-                case "health_state" -> result.put(key, value);
-                case "health_messages" -> {
-                    if (value instanceof List<?> texts) {
-                        List<Object> maskedTexts = new ArrayList<>(texts.size());
-                        for (Object item : texts) {
-                            maskedTexts.add(item instanceof String text ? topologyPseudonymizer.maskText(ipMasker.maskText(text)) : item);
-                        }
-                        result.put(key, maskedTexts);
-                    } else {
-                        result.put(key, value);
-                    }
-                }
+                case "health_state" -> result.put(key, passThrough(value, clusterRef));
+                case "health_messages" -> result.put(key, maskObject(value, clusterRef));
                 // Advisory matching (ADVISORY_MATCHING_CONTRACT.md section 8): an advisory row and a device verdict row hold public
                 // vendor text and product versions, never identities. The IP masker would read a four-part version such as
                 // 9.18.4.50 as an address, so these keys pass through, and only on rows that carry an advisory id (every
                 // advisory row and every device verdict row of the advisory read interface does; no other payload has the key).
                 case "title", "fixed_text", "version", "source_url" -> {
                     if (map.get("advisory_id") instanceof String advisoryId && advisoryId.matches("[a-z_]{1,20}:.{1,200}")) {
-                        result.put(key, value);
+                        result.put(key, passThrough(value, clusterRef));
                     } else {
                         result.put(key, maskObject(value, clusterRef));
                     }
                 }
-                default -> {
-                    result.put(key, maskObject(value, clusterRef));
-                }
+                // Any other key: its value is masked as free text, and so is the key itself when the key is a value (a
+                // map keyed by a hostname or an address).
+                default -> result.put(maskKey(key, result), maskObject(value, clusterRef));
             }
         }
         return result;
+    }
+
+    /** A capture file name used as a map key: masked as a device name; a gap ("Unknown" for every address) stays unique. */
+    private String maskCaptureKey(String name, String clusterRef, Map<String, Object> taken) {
+        String masked = topologyPseudonymizer.maskDeviceName(name, clusterRef);
+        if (masked == null || !taken.containsKey(masked)) {
+            return masked;
+        }
+        int n = 2;
+        while (taken.containsKey(masked + "#" + n)) {
+            n++;
+        }
+        return masked + "#" + n;
     }
 
     /**
@@ -696,7 +739,7 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                     case "policy_installed" -> v instanceof String name ? topologyPseudonymizer.maskPolicyName("rule", name) : v;
                     default -> maskObject(v, clusterRef);
                 };
-                values.put(String.valueOf(e.getKey()), masked);
+                values.put(maskKey(String.valueOf(e.getKey()), values), masked);
             }
         }
         result.put("values", values);
@@ -753,11 +796,16 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
                 return masked;
             }
             String maskedText = ipMasker.maskText(text);
-            return maskedText.equals(text) ? masked : maskedText;
+            // Text with an address in it and a name beside it ("<host> at <address>") keeps no registered name either.
+            return maskedText.equals(text) ? masked : topologyPseudonymizer.maskText(maskedText);
         }
-        if (value instanceof List<?> list) {
-            List<Object> result = new ArrayList<>(list.size());
-            for (Object item : list) {
+        if (value instanceof JsonNode node) {
+            return maskAddressValue(plainFromJsonNode(node), parentContextRef);
+        }
+        if (value instanceof Collection<?> || value instanceof Object[]) {
+            Collection<?> items = value instanceof Collection<?> c ? c : Arrays.asList((Object[]) value);
+            List<Object> result = new ArrayList<>(items.size());
+            for (Object item : items) {
                 result.add(maskAddressValue(item, parentContextRef));
             }
             return result;
