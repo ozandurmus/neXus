@@ -185,9 +185,12 @@ public final class AsaConfigPolicyParser {
                                 pendingNetObj = new NetworkObject(currentBlockName, "FQDN", w.get(2), w.get(1), false);
                             } else {
                                 netObjSawUnknownChild = true;
+                                if (!recognisedUse) unparsedLines.add(rl);
                             }
                         } else {
+                            // an unread child of an object may name an ACL (UNKNOWN, not 'none')
                             netObjSawUnknownChild = true;
+                            if (!recognisedUse) unparsedLines.add(rl);
                         }
                     }
                     case "object service" -> {
@@ -201,7 +204,9 @@ public final class AsaConfigPolicyParser {
                                 svcObjSawUnknownChild = true;
                             }
                         } else {
+                            // an unread child of a service object may name an ACL (UNKNOWN, not 'none')
                             svcObjSawUnknownChild = true;
+                            if (!recognisedUse) unparsedLines.add(rl);
                         }
                     }
                     case "object-group" -> {
@@ -210,8 +215,13 @@ public final class AsaConfigPolicyParser {
                         } else {
                             GroupChild child = parseObjectGroupChild(currentOgType, currentOgProto, w, names);
                             ogChildren.add(child);
-                            if (child.unparsed()) unparsedOgChildren++;
-                            else parsedOgChildren++;
+                            if (child.unparsed()) {
+                                unparsedOgChildren++;
+                                // an unread group member may name an ACL (UNKNOWN, not 'none'); added once
+                                if (!recognisedUse) unparsedLines.add(rl);
+                            } else {
+                                parsedOgChildren++;
+                            }
                         }
                     }
                     default -> {

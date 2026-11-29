@@ -54,7 +54,7 @@ public final class OfflineAnalysis {
             }
         }
         String chosen = ruleId == null ? null : resolveRule(snapshot, traffic, ruleId);
-        long otherRuleRows = 0;
+        long otherRuleRows = 0, logNamed = 0, logNamedAttributed = 0;
         Map<String, Long> parse = new TreeMap<>(), unknown = new TreeMap<>(), verdicts = new TreeMap<>();
         long rows = 0, invalid = 0, flows = 0, attributed = 0, agreements = 0, disagreements = 0, comparisonUnknown = 0;
         int distinct = 0; Instant first = null, last = null;
@@ -77,6 +77,9 @@ public final class OfflineAnalysis {
                 sourceZone = zone(rawValue(row, columns, "sourceZone")); destinationZone = zone(rawValue(row, columns, "destinationZone"));
             } catch (RowProblem bad) { invalid++; parse.merge(bad.getMessage(), 1L, Long::sum); continue; }
             flows += count;
+            // Flows the log gives to the chosen rule (it resolves to exactly that rule): if the lookup engine does not attribute them, no member may read NOT_SEEN.
+            boolean logNamesChosen = chosen != null && columns.containsKey("rule") && Set.of(chosen).equals(names.get(rawValue(row, columns, "rule")));
+            if (logNamesChosen) logNamed += count;
             if (time != null) { if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
             if (source.contains(":") || destination.contains(":") || !Set.of("tcp", "udp").contains(protocol)) {
                 unknown.merge(source.contains(":") || destination.contains(":") ? "IPv6 unsupported" : "protocol unsupported", count, Long::sum);
@@ -99,7 +102,7 @@ public final class OfflineAnalysis {
             }
             if (decided.isEmpty()) { unknown.merge("no deciding rule", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count; continue; }
             if (chosen != null && !decided.contains(chosen)) { otherRuleRows += count; continue; }
-            attributed += count;
+            attributed += count; if (logNamesChosen) logNamedAttributed += count;
             for (String id : decided) {
                 var rule = traffic.get(id);
                 if (rule == null) throw new IllegalArgumentException("SNAPSHOT_IDENTITY: deciding rule missing");
@@ -131,7 +134,7 @@ public final class OfflineAnalysis {
         out.put("comparisonEnabled", columns.containsKey("rule")); out.put("comparisonNote", COMPARISON); out.put("attributionNote", ATTRIBUTION);
         out.put("limitations", PolicyLookup.LIMITATIONS); out.put("caution", CAUTION);
         var results = new ArrayList<Map<String, Object>>();
-        for (Traffic rule : traffic.values()) if (chosen == null || rule.rule.id().equals(chosen)) results.add(finish(snapshot, rule, rows, first, last, chosen != null));
+        for (Traffic rule : traffic.values()) if (chosen == null || rule.rule.id().equals(chosen)) results.add(finish(snapshot, rule, rows, first, last, chosen != null, logNamed - logNamedAttributed));
         results.sort(Comparator.comparingLong((Map<String, Object> r) -> (Long) r.get("flowCount")).reversed());
         out.put("rules", results); return out;
     }
@@ -188,10 +191,10 @@ public final class OfflineAnalysis {
     private static List<Map<String, Object>> statistics(Map<String, Long> stats) {
         return stats.entrySet().stream().map(e -> Map.<String, Object>of("statReason", e.getKey(), "count", e.getValue())).toList();
     }
-    private static Map<String, Object> finish(PolicySnapshot snapshot, Traffic traffic, long rows, Instant first, Instant last, boolean oneRule) {
+    private static Map<String, Object> finish(PolicySnapshot snapshot, Traffic traffic, long rows, Instant first, Instant last, boolean oneRule, long logGap) {
         String[] problem = new String[1];
         var out = finish(snapshot, traffic, rows, first, last, problem);
-        if (oneRule) out.put("objectUsage", Usage.list(snapshot, traffic, problem[0]));
+        if (oneRule) out.put("objectUsage", Usage.list(snapshot, traffic, problem[0], logGap));
         return out;
     }
     private static Map<String, Object> finish(PolicySnapshot snapshot, Traffic traffic, long rows, Instant first, Instant last, String[] ruleProblem) {
@@ -211,7 +214,10 @@ public final class OfflineAnalysis {
         var unseen = new ArrayList<Map<String, Object>>();
         out.put("unseenMembers", unseen); out.put("narrowing", Map.of());
         try {
-            var match = normalize(snapshot, traffic.section, rule, resolver, true);
+            Match match;
+            // The rule's own expansion ran out of work budget: the lookup could not evaluate it either, so no member of it may read NOT_SEEN.
+            try { match = normalize(snapshot, traffic.section, rule, resolver, true); }
+            catch (Unknown exhausted) { ruleProblem[0] = exhausted.getMessage(); throw exhausted; }
             ruleProblem[0] = match.problem();
             if (match.problem() != null || !snapshot.failures().isEmpty()) {
                 out.put("memberStatus", "UNKNOWN"); out.put("lookupReason", match.problem() == null ? "snapshot collection incomplete" : match.problem()); return out;
@@ -259,12 +265,13 @@ public final class OfflineAnalysis {
         static final int MAX = 2000;
         static final Set<String> GROUPS = Set.of("group", "address-group", "service-group");
         static final String INCOMPLETE = "snapshot collection incomplete";
+        static final String LOG_GAP = "the log names this rule for flows the lookup did not attribute to it";
         final PolicySnapshot snapshot; final Resolver resolver; final Budget budget = new Budget(WORK);
         final List<Map<String, Object>> out = new ArrayList<>(); boolean full;
-        String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed;
+        String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed; long logGap;
         Usage(PolicySnapshot snapshot) { this.snapshot = snapshot; resolver = new Resolver(snapshot.objects(), budget); }
-        static List<Map<String, Object>> list(PolicySnapshot snapshot, Traffic traffic, String ruleProblem) {
-            var usage = new Usage(snapshot); Rule rule = traffic.rule;
+        static List<Map<String, Object>> list(PolicySnapshot snapshot, Traffic traffic, String ruleProblem, long logGap) {
+            var usage = new Usage(snapshot); Rule rule = traffic.rule; usage.logGap = logGap;
             List<Cell> cells = List.of(rule.source(), rule.destination(), rule.service());
             List<NavigableMap<Long, Long>> values = List.of(traffic.source, traffic.destination, traffic.service);
             for (int i = 0; i < 3 && !usage.full; i++) {
@@ -327,6 +334,7 @@ public final class OfflineAnalysis {
                 }
                 total += observed.between(start, end);
                 if (ruleProblem != null) state(e, "UNKNOWN", 0, ruleProblem);
+                else if (total == 0 && logGap > 0) state(e, "UNKNOWN", 0, LOG_GAP);
                 else state(e, total > 0 ? "USED" : "NOT_SEEN", total, "");
             } catch (Unknown unknown) {
                 String reason = unknown.getMessage();
