@@ -543,10 +543,15 @@ public final class ZoneMatrixService {
         return published;
     }
 
-    /** The four-eyes refusal code for this publisher, or null. Principals are compared in canonical form. */
+    /**
+     * The four-eyes refusal code for this publisher, or null. Principals are compared in canonical form. A publisher or
+     * participant whose name the failover approval's canonicalization refuses cannot be compared, so that publish is
+     * refused (PRINCIPAL_NOT_ELIGIBLE, fail closed) unless it is already a SELF_APPROVAL.
+     */
     String fourEyes(String actor, Set<String> participants) {
         String me = canonical(actor);
         if (participants.stream().map(ZoneMatrixService::canonical).anyMatch(me::equals)) return "SELF_APPROVAL";
+        if (notComparable(actor) || participants.stream().anyMatch(ZoneMatrixService::notComparable)) return "PRINCIPAL_NOT_ELIGIBLE";
         if (!principals.holdsComplianceAdmin(actor) && participants.stream().noneMatch(principals::holdsComplianceAdmin))
             return "COMPLIANCE_ROLE_MISSING";
         return null;
@@ -580,6 +585,17 @@ public final class ZoneMatrixService {
     }
 
     static String canonical(String principal) { return principal == null ? "" : principal.strip().toLowerCase(Locale.ROOT); }
+
+    /**
+     * True for a principal the failover approval's canonicalization refuses (section 3.4: "the same canonicalization the
+     * failover approval uses"): null or empty, a control character or tab anywhere, or trailing whitespace. Such a name
+     * is never compared, so it never publishes and a draft it changed is not publishable (see {@link #fourEyes}).
+     */
+    static boolean notComparable(String principal) {
+        if (principal == null || principal.isEmpty()) return true;
+        if (principal.chars().anyMatch(Character::isISOControl)) return true;
+        return !principal.equals(principal.stripTrailing());
+    }
 
     private static Refused changed() {
         return new Refused(409, "REQUEST_CHANGED", "the draft changed since you loaded it; reload and try again");
@@ -823,25 +839,35 @@ public final class ZoneMatrixService {
             if (severity(ea.severity()) < severity(eb.severity())) out.add(new Loosening("SEVERITY_DOWNGRADED", p[0], p[1], null, null));
         }
         Map<String, Boolean> receivesLooser = new HashMap<>();
-        for (ZonePartition.Move m : ZonePartition.moves(before.partition(), after.partition())) {
+        List<ZonePartition.Move> moves = ZonePartition.moves(before.partition(), after.partition());
+        Set<String> fromUnassigned = new HashSet<>();
+        for (ZonePartition.Move m : moves) if (m.fromZoneId() == null && m.toZoneId() != null) fromUnassigned.add(m.toZoneId());
+        for (ZonePartition.Move m : moves) {
             String from = m.fromZoneId() == null ? ZoneMatrixContent.UNASSIGNED : m.fromZoneId();
             String to = m.toZoneId() == null ? ZoneMatrixContent.UNASSIGNED : m.toZoneId();
             if (m.fromZoneId() != null)
                 out.add(new Loosening("ADDRESSES_MOVED", from, to, m.family().name(), m.addresses().toString()));
-            else if (receivesLooser.computeIfAbsent(to, z -> looserThanUnassigned(before, sb, after, sa, z)))
+            else if (receivesLooser.computeIfAbsent(to, z -> looserThanUnassigned(before, sb, after, sa, z, fromUnassigned)))
                 out.add(new Loosening("UNASSIGNED_SHRUNK", from, to, m.family().name(), m.addresses().toString()));
         }
         return out;
     }
 
-    /** Whether zone {@code zone} of {@code after} is less strict, towards any endpoint, than UNASSIGNED was before. */
+    /**
+     * Whether zone {@code zone} of {@code after} is less strict, towards any endpoint, than UNASSIGNED was before. An
+     * endpoint {@code x} of {@code after} holds addresses that were in {@code x} itself (when it existed) or, when it also
+     * received addresses from UNASSIGNED ({@code fromUnassigned}, which includes {@code zone}), in UNASSIGNED; each such
+     * origin is compared (addresses that left another zone are ADDRESSES_MOVED anyway).
+     */
     private static boolean looserThanUnassigned(ZoneMatrixContent before, ZoneMatrixContent.Statements sb, ZoneMatrixContent after,
-            ZoneMatrixContent.Statements sa, String zone) {
+            ZoneMatrixContent.Statements sa, String zone, Set<String> fromUnassigned) {
         String u = ZoneMatrixContent.UNASSIGNED;
         for (String x : after.endpoints()) {
-            String xb = x.equals(zone) ? u : x;
-            if (!xb.equals(u) && before.zone(xb).isEmpty()) continue;
-            if (ZoneMatrixContent.looser(sb.of(u, xb), sa.of(zone, x)) || ZoneMatrixContent.looser(sb.of(xb, u), sa.of(x, zone))) return true;
+            List<String> origins = new ArrayList<>(2);
+            if (x.equals(u) || x.equals(zone) || fromUnassigned.contains(x)) origins.add(u);
+            if (!x.equals(u) && before.zone(x).isPresent()) origins.add(x);
+            for (String xb : origins)
+                if (ZoneMatrixContent.looser(sb.of(u, xb), sa.of(zone, x)) || ZoneMatrixContent.looser(sb.of(xb, u), sa.of(x, zone))) return true;
         }
         return false;
     }
