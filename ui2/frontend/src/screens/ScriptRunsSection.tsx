@@ -22,36 +22,15 @@ import { formatBytes } from "../shell/bytes";
 import { M3Button } from "../shell/M3Widgets";
 import { actorLabel } from "../shell/presenters";
 import { StatusPill } from "../shell/StatusPill";
-import type { Tone } from "../shell/tone";
 import { Timestamp } from "../shell/Timestamp";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
-import { describeApiError, describeRunNotification, formatRunAs } from "./ScriptFormHelpers";
+import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
 
 function formatDurationMs(durationMs: number | null | undefined): string {
   if (durationMs === null || durationMs === undefined) return "—";
   if (durationMs < 1000) return `${durationMs} ms`;
   return `${(durationMs / 1000).toFixed(1)} s`;
-}
-
-function runStatusPillProps(run: ScriptRunSummary): { readonly tone: Tone; readonly word: string } {
-  const outcome = run.outcome?.toUpperCase() ?? null;
-  const state = run.state.toUpperCase();
-  if (outcome === "SUCCESS" || (state === "COMPLETED" && !outcome)) {
-    return { tone: "ok", word: outcome ?? state };
-  }
-  if (
-    outcome === "FAILURE" ||
-    outcome === "TIMED_OUT" ||
-    state === "FAILED" ||
-    state === "REJECTED"
-  ) {
-    return { tone: "bad", word: outcome ?? state };
-  }
-  if (state === "OUTCOME_UNKNOWN" || state === "CANCELLED") {
-    return { tone: "warn", word: outcome ? `${state} · ${outcome}` : state };
-  }
-  return { tone: "neutral", word: outcome ? `${state} · ${outcome}` : state };
 }
 
 function triggerBrowserTextDownload(content: string, fileName: string): void {
@@ -274,7 +253,7 @@ export function ScriptRunsSection({
               </TableHead>
               <TableBody>
                 {runs.map((run) => {
-                  const pill = runStatusPillProps(run);
+                  const pill = runStatusPill(run);
                   const notified = describeRunNotification(run);
                   const isSelected = selectedRunId === run.run_id;
                   return (
@@ -359,8 +338,8 @@ export function ScriptRunsSection({
                       Run {selectedRunDetail.run_id}
                     </Typography>
                     <StatusPill
-                      tone={runStatusPillProps(selectedRunDetail).tone}
-                      word={runStatusPillProps(selectedRunDetail).word}
+                      tone={runStatusPill(selectedRunDetail).tone}
+                      word={runStatusPill(selectedRunDetail).word}
                       dense
                     />
                     <Typography sx={{ ...TYPE.mono, color: m3.onSurfaceVar }}>
