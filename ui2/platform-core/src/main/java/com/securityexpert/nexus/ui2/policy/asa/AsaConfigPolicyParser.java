@@ -751,6 +751,7 @@ public final class AsaConfigPolicyParser {
         while (idx < w.size()) {
             String tok = w.get(idx);
             if ("log".equals(tok)) {
+                if (log) return unparsedExtendedAce(aclName, w, remarks); // each tail option once: a repeat is not carried
                 log = true;
                 idx++;
                 if (idx < w.size() && ("disable".equals(w.get(idx)) || "default".equals(w.get(idx)))) {
@@ -767,10 +768,11 @@ public final class AsaConfigPolicyParser {
                     }
                 }
             } else if ("time-range".equals(tok)) {
-                if (idx + 1 >= w.size()) return unparsedExtendedAce(aclName, w, remarks);
+                if (idx + 1 >= w.size() || timeRange != null) return unparsedExtendedAce(aclName, w, remarks);
                 timeRange = w.get(idx + 1);
                 idx += 2;
             } else if ("inactive".equals(tok)) {
+                if (inactive) return unparsedExtendedAce(aclName, w, remarks);
                 inactive = true;
                 idx++;
             } else {
@@ -826,7 +828,7 @@ public final class AsaConfigPolicyParser {
         } else {
             while (i < w.size() && !IDENTITY_NAME_STOP.contains(w.get(i))) {
                 String t = w.get(i);
-                if (isValidIpv4(t) || isIpv6Literal(t) || names.containsKey(t)) return -1;
+                if (isValidIpv4(t) || isIpv6Literal(t) || isIpv6Prefix(t, names) || names.containsKey(t)) return -1;
                 name.append(' ').append(t);
                 i++;
             }

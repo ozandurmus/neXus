@@ -169,13 +169,25 @@ public class SubnetPreservingIpMasker {
         int[] span;
         while ((span = findIpv6Leak(text, from)) != null) {
             from = span[1];
-            if (isIpv6Literal(withoutIpv4Tail(text.substring(span[0], span[1])))) {
-                if (sb == null) {
-                    sb = new StringBuilder(text.length());
+            int start = span[0];
+            int end = span[1];
+            if (!isIpv6Literal(withoutIpv4Tail(text.substring(start, end)))) {
+                // A single colon at an edge is punctuation after or before a literal ("2001:db8::1: unreachable"),
+                // not part of it; the literal alone is then judged by its shape.
+                int innerStart = text.charAt(start) == ':' && !text.startsWith("::", start) ? start + 1 : start;
+                int innerEnd = text.charAt(end - 1) == ':' && !text.startsWith("::", end - 2) ? end - 1 : end;
+                if ((innerStart == start && innerEnd == end) || innerStart >= innerEnd
+                        || !isIpv6Literal(withoutIpv4Tail(text.substring(innerStart, innerEnd)))) {
+                    continue;
                 }
-                sb.append(text, copied, span[0]).append(IPV6_REDACTED);
-                copied = span[1];
+                start = innerStart;
+                end = innerEnd;
             }
+            if (sb == null) {
+                sb = new StringBuilder(text.length());
+            }
+            sb.append(text, copied, start).append(IPV6_REDACTED);
+            copied = end;
         }
         if (sb == null) {
             return text;
@@ -275,6 +287,10 @@ public class SubnetPreservingIpMasker {
                     break;
                 }
             }
+            // A leading "::" followed by one group ("::5", "::abcd") has no hex digit before a colon but is a literal.
+            if (!hexThenColon && i - start > 2 && text.charAt(start) == ':' && text.charAt(start + 1) == ':') {
+                hexThenColon = true;
+            }
             if (!hexThenColon) {
                 continue;
             }
@@ -287,6 +303,9 @@ public class SubnetPreservingIpMasker {
                 int j = end;
                 while (j < n && (isAsciiDigit(text.charAt(j)) || text.charAt(j) == '.')) {
                     j++;
+                }
+                while (j > end && text.charAt(j - 1) == '.') {
+                    j--; // a sentence-final dot after the tail is punctuation, not part of the address
                 }
                 ParsedIpv4 tail = parseIpv4(text.subSequence(lastColon + 1, j).toString());
                 if (tail != null && tail.cidr() == null && tail.o1() <= 255 && tail.o2() <= 255 && tail.o3() <= 255
