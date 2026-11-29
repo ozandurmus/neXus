@@ -173,6 +173,68 @@ export function shadowNote(shadow: boolean, until: string | null): string | null
     : "Shadow period: findings are stored and shown here only; the devices list does not show them yet.";
 }
 
+// ---------------------------------------------------------------------------------------------------------------
+// Suppression of a finding rule on chosen devices (design section 7.3).
+
+export const SUPPRESSION_MAX_DAYS = 90;
+export const SUPPRESSION_MAX_REASON = 500;
+
+/** The rule key a suppression of this finding names: the marker id (layer A) or the template id (layer B). */
+export function suppressionRuleKey(f: LogFinding): string {
+  return f.layer === "B" && f.layer_b?.template_id ? f.layer_b.template_id : f.marker_id;
+}
+
+/**
+ * Null when the suppress action may be offered on this finding; otherwise the sentence that says why not. A layer-A finding of
+ * severity weight 1.0 (an S = 1.0 marker) can be acknowledged but never suppressed by rule; the server refuses it too.
+ */
+export function suppressionNotOffered(f: LogFinding): string | null {
+  if (f.review_state === "SUPPRESSED") return "This rule is already suppressed on this device.";
+  if (f.layer !== "B" && f.score.s >= 1) {
+    return "Suppress is not offered: this marker has severity weight 1.0. It can be acknowledged, but never suppressed by rule.";
+  }
+  return null;
+}
+
+/** A days field and a reason field as typed: null when both are valid, else the sentence that says what is wrong. */
+export function suppressionInputError(daysText: string, reason: string): string | null {
+  const days = Number(daysText);
+  if (daysText.trim() === "" || !Number.isInteger(days) || days < 1 || days > SUPPRESSION_MAX_DAYS) {
+    return `The expiry is a whole number of days from 1 to ${SUPPRESSION_MAX_DAYS}.`;
+  }
+  const r = reason.trim();
+  if (r.length === 0) return "A reason is required.";
+  if (r.length > SUPPRESSION_MAX_REASON) return `The reason is at most ${SUPPRESSION_MAX_REASON} characters.`;
+  return null;
+}
+
+/** The confirmation sentence: what is suppressed, where, until when, and what is not lost. */
+export function suppressionConfirmText(f: LogFinding, days: number): string {
+  return `Suppress ${suppressionRuleKey(f)} on this device for ${days} day${days === 1 ? "" : "s"}? The finding stays created and `
+    + "counted and is listed under suppressed; it leaves the chip and the open counts until the suppression expires or is revoked.";
+}
+
+/** "Suppressed until 2026-12-13: known noise (also acknowledged)"; null for a finding no suppression holds. */
+export function suppressionLine(f: LogFinding): string | null {
+  const s = f.suppression;
+  if (f.review_state !== "SUPPRESSED") return null;
+  if (!s) return "Suppressed (the suppression record could not be read)";
+  return `Suppressed until ${s.expires_at.slice(0, 10)}: ${s.reason}${s.acknowledged ? " (also acknowledged)" : ""}`;
+}
+
+/** The findings a suppression holds, and the others. */
+export function splitSuppressed(findings: readonly LogFinding[]): { readonly open: readonly LogFinding[]; readonly suppressed: readonly LogFinding[] } {
+  return {
+    open: findings.filter((f) => f.review_state !== "SUPPRESSED"),
+    suppressed: findings.filter((f) => f.review_state === "SUPPRESSED"),
+  };
+}
+
+/** Says what the number counts: findings in the window that an active suppression holds. */
+export function suppressedCountLine(n: number, days: number): string {
+  return `${n} suppressed finding${n === 1 ? "" : "s"} in the last ${days} days: still created and counted by the engine, but not in the chip or the open counts`;
+}
+
 /** Findings of ATTENTION or above are counted; INFO is listed. */
 export function countedFindings(findings: readonly LogFinding[]): readonly LogFinding[] {
   return findings.filter((f) => f.severity === "CRITICAL" || f.severity === "ATTENTION");

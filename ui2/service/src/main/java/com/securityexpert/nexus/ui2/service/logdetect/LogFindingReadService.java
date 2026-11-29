@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Pointer;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
 
 /**
  * The read side of the log detection engine, phase P1 (design sections 7.2 to 7.4 and 9): findings, the log chip of the
@@ -69,15 +70,27 @@ public final class LogFindingReadService {
     private final Clock clock;
     /** The peer member's own count of the detail answer; null where no device registry is wired (the field is then absent). */
     private final LogFindingPeer peer;
+    /** Names the suppression that holds a SUPPRESSED finding (design section 7.3); null: the reading carries no suppression object. */
+    private final LogSuppressionRepository suppressions;
 
     public LogFindingReadService(LogDetectionRepository repository, Clock clock) {
-        this(repository, clock, null);
+        this(repository, clock, (LogFindingPeer) null, (LogSuppressionRepository) null);
     }
 
     public LogFindingReadService(LogDetectionRepository repository, Clock clock, LogFindingPeer peer) {
+        this(repository, clock, peer, null);
+    }
+
+    public LogFindingReadService(LogDetectionRepository repository, Clock clock, LogSuppressionRepository suppressions) {
+        this(repository, clock, null, suppressions);
+    }
+
+    public LogFindingReadService(LogDetectionRepository repository, Clock clock, LogFindingPeer peer,
+            LogSuppressionRepository suppressions) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.peer = peer;
+        this.suppressions = suppressions;
     }
 
     private LocalDate today() {
@@ -116,6 +129,7 @@ public final class LogFindingReadService {
         body.put("truncated", rows.size() >= bounded);
         List<Map<String, Object>> list = new ArrayList<>();
         for (FindingRow r : rows) list.add(finding(r));
+        attachSuppressions(list);
         body.put("findings", list);
         return Answer.ok(body);
     }
@@ -128,6 +142,7 @@ public final class LogFindingReadService {
         if (row.isEmpty()) return Answer.refused(404, "FINDING_NOT_FOUND", "No such finding.");
         Map<String, Object> body = envelope();
         Map<String, Object> shaped = finding(row.get());
+        attachSuppressions(List.of(shaped));
         peerOf(row.get()).ifPresent(p -> shaped.put("peer", p));
         body.put("finding", shaped);
         return Answer.ok(body);
@@ -154,6 +169,31 @@ public final class LogFindingReadService {
             m.put("reason", LogFindingPeer.PEER_READ_FAILED);
             m.put("note", LogFindingPeer.NOTE);
             return Optional.of(m);
+        }
+    }
+
+    /**
+     * A finding read as SUPPRESSED names the suppression that holds it (design section 7.3: "carry the suppression id"): its
+     * id, reason, expiry and whether the finding was also acknowledged on its own. Every other finding carries
+     * {@code suppression: null}. The state itself is derived by the repository from the active suppression rows.
+     */
+    private void attachSuppressions(List<Map<String, Object>> findings) {
+        List<String> held = new ArrayList<>();
+        for (Map<String, Object> f : findings) {
+            f.put("suppression", null);
+            if ("SUPPRESSED".equals(f.get("review_state"))) held.add((String) f.get("finding_id"));
+        }
+        if (held.isEmpty() || suppressions == null) return;
+        Map<String, LogSuppressionRepository.Reference> refs = suppressions.referencesFor(held);
+        for (Map<String, Object> f : findings) {
+            LogSuppressionRepository.Reference ref = refs.get((String) f.get("finding_id"));
+            if (ref == null) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("suppression_id", ref.suppressionId());
+            m.put("reason", ref.reason());
+            m.put("expires_at", iso(ref.expiresAt()));
+            m.put("acknowledged", ref.acknowledged());
+            f.put("suppression", m);
         }
     }
 
@@ -344,7 +384,9 @@ public final class LogFindingReadService {
         Optional<FindingRow> row = repository.acknowledge(actorFingerprint, findingId, note == null || note.isBlank() ? null : note.strip());
         if (row.isEmpty()) return Answer.refused(404, "FINDING_NOT_FOUND", "No such finding.");
         Map<String, Object> body = envelope();
-        body.put("finding", finding(row.get()));
+        Map<String, Object> one = finding(row.get());
+        attachSuppressions(List.of(one));
+        body.put("finding", one);
         return Answer.ok(body);
     }
 

@@ -379,6 +379,9 @@ public final class AuditPresentationAllowlist {
             // note and actor are tier-2 redacted.
             Map.entry("advisory_fix_rule_decision", Set.of("advisory_id", "decided_at", "decision", "decision_id", "decision_seq",
                     "line_sha256", "product_key", "take", "train")),
+            // V282: a suppression's rule key, opaque device ids and dates; reason, revoke_reason and the actors are tier-2 redacted.
+            Map.entry("log_finding_suppression", Set.of("created_at", "device_ids", "expires_at", "revoked_at", "rule_key", "rule_kind",
+                    "suppression_id")),
             // V151: summaries are counts, field names, formats and enum-like values only -- nothing to redact.
             Map.entry("system_log_measurement", Set.of(
                     "device_id", "job_id", "measured_at", "measurement_id", "source", "summary",

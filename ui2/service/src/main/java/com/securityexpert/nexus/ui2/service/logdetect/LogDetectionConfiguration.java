@@ -15,8 +15,10 @@ import org.springframework.scheduling.annotation.Scheduled;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceReadRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
 import com.securityexpert.nexus.ui2.service.systemlog.SystemLogReadService;
@@ -86,7 +88,8 @@ public class LogDetectionConfiguration {
     }
 
     @Bean
-    public LogFindingReadService logFindingReadService(LogDetectionRepository repository, DeviceReadRepository devices) {
+    public LogFindingReadService logFindingReadService(LogDetectionRepository repository, DeviceReadRepository devices,
+            LogSuppressionRepository suppressions) {
         return new LogFindingReadService(repository, Clock.systemUTC(), new LogFindingPeer(new LogFindingPeer.Port() {
             @Override
             public java.util.Optional<LogFindingPeer.Cluster> clusterOf(String deviceId) {
@@ -111,7 +114,7 @@ public class LogDetectionConfiguration {
                     String catalogVersion, java.time.LocalDate day) {
                 return repository.peerTemplateDayCount(peerDeviceId, sourceKey, templateId, catalogVersion, day);
             }
-        }));
+        }), suppressions);
     }
 
     /** The fleet rare-events read side (design section 9); device names come from the device read port. */
@@ -126,6 +129,16 @@ public class LogDetectionConfiguration {
             }
             return names;
         }, Clock.systemUTC());
+    }
+
+    @Bean
+    public LogSuppressionRepository logSuppressionRepository(TransactionBoundary transactions) {
+        return new JooqLogSuppressionRepository(transactions);
+    }
+
+    @Bean
+    public LogSuppressionService logSuppressionService(LogSuppressionRepository suppressions) {
+        return new LogSuppressionService(suppressions, Clock.systemUTC());
     }
 
     @Bean
