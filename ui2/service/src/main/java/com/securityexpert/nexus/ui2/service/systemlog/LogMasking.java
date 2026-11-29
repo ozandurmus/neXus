@@ -5,7 +5,10 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.CoderResult;
 import java.nio.charset.Charset;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -100,6 +103,9 @@ public final class LogMasking {
 
     /** {@code hcp_report_<host>_<dd>_<mm>_<yy>_<HH>_<MM>}: prefix, host, time parts. */
     private static final Pattern HCP_REPORT = Pattern.compile("(?i)(hcp_report_)(.+?)((?:_\\d{1,4}){5})");
+
+    /** The most underscore-separated tokens an inventory device name is read across in a file name. */
+    private static final int MAX_NAME_TOKENS = 8;
 
     private static final java.util.Set<String> EXTENSIONS = java.util.Set.of("tar", "gz", "tgz", "zip", "txt", "log", "csv",
             "elg", "json", "pcap", "pcapng", "bz2", "xz");
@@ -283,13 +289,27 @@ public final class LogMasking {
         }
 
         /**
-         * A stored chunk: UTF-8 when the whole chunk is valid UTF-8, otherwise ISO-8859-1 (one byte, one character,
-         * so a legacy code page survives byte for byte). Every line goes through the rules and its terminator
-         * ({@code LF}, {@code CRLF}, {@code CR}, none) is written back exactly.
+         * A stored chunk: UTF-8 when the whole chunk is valid UTF-8, otherwise UTF-8 with every stray byte (one that
+         * is no part of a valid UTF-8 sequence) held aside as a private-use character, so a legacy code page survives
+         * byte for byte and a stray byte reads as a delimiter, never as a letter glued to a neighbouring name (read as
+         * ISO-8859-1, the lead byte of a UTF-8 {@code «}, {@code “} or {@code →} next to a name is the letter
+         * {@code Â} or {@code â} and the name was no longer a token of its own). Only when the chunk already holds one
+         * of those private-use characters is it read as ISO-8859-1, one byte one character. Every line goes through the
+         * rules and its terminator ({@code LF}, {@code CRLF}, {@code CR}, none) is written back exactly.
          */
         public byte[] maskChunk(byte[] chunk) {
             Objects.requireNonNull(chunk, "chunk");
-            Charset charset = isValidUtf8(chunk) ? StandardCharsets.UTF_8 : StandardCharsets.ISO_8859_1;
+            if (isValidUtf8(chunk)) {
+                return maskWith(chunk, StandardCharsets.UTF_8);
+            }
+            byte[] escaped = escapeStrayBytes(chunk);
+            if (escaped == null) {
+                return maskWith(chunk, StandardCharsets.ISO_8859_1);
+            }
+            return restoreStrayBytes(maskWith(escaped, StandardCharsets.UTF_8));
+        }
+
+        private byte[] maskWith(byte[] chunk, Charset charset) {
             ByteArrayOutputStream out = new ByteArrayOutputStream(chunk.length + 64);
             try {
                 TextFormat.process(new ByteArrayInputStream(chunk), out, new TextEncoding(charset, 0), rewriter());
@@ -306,7 +326,9 @@ public final class LogMasking {
          * {@code hcp_report_<host>_<time>.tar.gz}; the estate dictionary and the heuristic pass follow on each token.
          * In that HCP report shape ({@code hcp_report_} + host + five numeric time parts, findings record 2026-10-17
          * section 8) the host part is masked whatever it looks like, a plain word included ({@code logmask-v4}).
-         * Extensions are kept.
+         * Extensions are kept. An identity name that holds an underscore ({@code fw_edge_02}) is matched on the whole
+         * stem (estate dictionary) and, for an inventory name, as a run of consecutive tokens, before the tokens are
+         * masked one by one.
          */
         public String maskFileName(String name) {
             if (name == null || name.isEmpty()) {
@@ -322,19 +344,30 @@ public final class LogMasking {
                 counts.add(TextSanitizer.HOSTNAME);
                 return hcp.group(1) + mappers.names().label(host) + hcp.group(3) + name.substring(stemEnd);
             }
+            // An identity name that holds an underscore ({@code fw_edge_02}, {@code Block_Rule}) is no single
+            // underscore-separated token, so it is matched on the whole stem first (the estate dictionary reads a
+            // {@code _} as a part delimiter), then, for an inventory name, as a run of consecutive tokens.
+            masked = estate.replace(masked, counts);
+            String[] tokens = masked.split("_", -1);
             StringBuilder out = new StringBuilder(masked.length() + 16);
-            int start = 0;
-            while (start <= masked.length()) {
-                int end = masked.indexOf('_', start);
-                if (end < 0) {
-                    end = masked.length();
+            int i = 0;
+            while (i < tokens.length) {
+                int last = i;
+                Optional<String> pseudonym = Optional.empty();
+                for (int j = Math.min(tokens.length - 1, i + MAX_NAME_TOKENS - 1); j > i && pseudonym.isEmpty(); j--) {
+                    pseudonym = known.pseudonymFor(String.join("_", java.util.Arrays.copyOfRange(tokens, i, j + 1)));
+                    last = pseudonym.isPresent() ? j : last;
                 }
-                String token = masked.substring(start, end);
-                out.append(maskToken(token));
-                if (end < masked.length()) {
+                if (pseudonym.isPresent()) {
+                    counts.add(TextSanitizer.DEVICE_NAME);
+                    out.append(pseudonym.get());
+                } else {
+                    out.append(maskToken(tokens[i]));
+                }
+                i = last + 1;
+                if (i < tokens.length) {
                     out.append('_');
                 }
-                start = end + 1;
             }
             return out.append(name, stemEnd, name.length()).toString();
         }
@@ -427,6 +460,58 @@ public final class LogMasking {
             if (PRINCIPAL_KEYS.contains(normalized)) return Kind.PRINCIPAL;
             return null;
         }
+    }
+
+    /** A stray byte {@code b} (0x80 to 0xFF) is held as {@code U+F700 + b}: a private-use character, never a letter. */
+    private static final char STRAY_BASE = '\uF700';
+
+    private static boolean isStray(char c) {
+        return c >= STRAY_BASE + 0x80 && c <= STRAY_BASE + 0xFF;
+    }
+
+    /** The chunk as UTF-8 with its stray bytes held aside, or null when it already holds a private-use stray code. */
+    private static byte[] escapeStrayBytes(byte[] chunk) {
+        CharsetDecoder decoder = StandardCharsets.UTF_8.newDecoder().onMalformedInput(CodingErrorAction.REPORT)
+                .onUnmappableCharacter(CodingErrorAction.REPORT);
+        ByteBuffer in = ByteBuffer.wrap(chunk);
+        CharBuffer out = CharBuffer.allocate(chunk.length + 1);
+        StringBuilder text = new StringBuilder(chunk.length + 16);
+        while (true) {
+            CoderResult result = decoder.decode(in, out, true);
+            out.flip();
+            for (int i = 0; i < out.length(); i++) {
+                if (isStray(out.charAt(i))) {
+                    return null;
+                }
+            }
+            text.append(out);
+            out.clear();
+            if (result.isUnderflow()) {
+                return text.toString().getBytes(StandardCharsets.UTF_8);
+            }
+            if (result.isError()) {
+                for (int k = 0; k < result.length(); k++) {
+                    text.append((char) (STRAY_BASE + (in.get() & 0xFF)));
+                }
+            }
+        }
+    }
+
+    /** The masked bytes with every held-aside stray byte written back as itself. */
+    private static byte[] restoreStrayBytes(byte[] masked) {
+        String text = new String(masked, StandardCharsets.UTF_8);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(masked.length);
+        int from = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (isStray(c)) {
+                out.writeBytes(text.substring(from, i).getBytes(StandardCharsets.UTF_8));
+                out.write(c - STRAY_BASE);
+                from = i + 1;
+            }
+        }
+        out.writeBytes(text.substring(from).getBytes(StandardCharsets.UTF_8));
+        return out.toByteArray();
     }
 
     private static boolean isValidUtf8(byte[] bytes) {
