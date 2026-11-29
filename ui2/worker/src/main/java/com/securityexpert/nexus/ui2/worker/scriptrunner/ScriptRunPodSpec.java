@@ -138,6 +138,9 @@ public final class ScriptRunPodSpec {
         while (lower.endsWith(".")) {
             lower = lower.substring(0, lower.length() - 1);
         }
+        if (lower.isBlank()) {
+            return true; // empty after normalisation ("." or "[]"): fail closed like a blank name
+        }
         if (PROTECTED_HOST_NAMES.contains(lower)) {
             return true;
         }
@@ -179,8 +182,14 @@ public final class ScriptRunPodSpec {
         if (pct > 0) {
             hostAddr = hostAddr.substring(0, pct);
         }
-        if (nodeIps != null && nodeIps.contains(hostAddr)) {
-            return true;
+        if (nodeIps != null) {
+            for (String ip : nodeIps) {
+                // the same normalisation as an environment token: case, brackets, zone id, compressed IPv6
+                if (ip != null && !ip.isBlank()
+                        && stripZoneIndex(ip.strip().toLowerCase(Locale.ROOT)).equals(hostAddr)) {
+                    return true;
+                }
+            }
         }
         if (env != null) {
             for (String key : List.of("KUBERNETES_SERVICE_HOST", "UI2_DB_HOST", "UI2_NODE_IPS", "UI2_PROTECTED_EGRESS_IPS")) {
@@ -347,11 +356,12 @@ public final class ScriptRunPodSpec {
     }
 
     private static String stripZoneIndex(String hostAddr) {
-        int pct = hostAddr.indexOf('%');
-        String stripped = pct > 0 ? hostAddr.substring(0, pct) : hostAddr;
+        String stripped = hostAddr;
         if (stripped.startsWith("[") && stripped.endsWith("]")) {
-            stripped = stripped.substring(1, stripped.length() - 1);
+            stripped = stripped.substring(1, stripped.length() - 1); // before the zone id: "[v6%eth0]"
         }
+        int pct = stripped.indexOf('%');
+        stripped = pct > 0 ? stripped.substring(0, pct) : stripped;
         if (stripped.contains(":") || stripped.matches("[0-9.]+")) {
             try {
                 return normalizeInetAddress(InetAddress.getByName(stripped)).getHostAddress().toLowerCase(Locale.ROOT);

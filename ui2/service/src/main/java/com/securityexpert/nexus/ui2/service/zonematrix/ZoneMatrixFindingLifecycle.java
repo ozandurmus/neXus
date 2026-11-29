@@ -239,9 +239,11 @@ public final class ZoneMatrixFindingLifecycle {
                     } else if (otherViolation == null) {
                         otherViolation = ev;
                     }
-                } else if (ZoneMatrixEvaluator.OUTCOME_COMPLIANT.equals(o)
-                        || ZoneMatrixEvaluator.OUTCOME_NOT_APPLICABLE.equals(o)) {
+                } else if (ZoneMatrixEvaluator.OUTCOME_COMPLIANT.equals(o)) {
                     decidedNotViolating = true;
+                } else if (ZoneMatrixEvaluator.OUTCOME_NOT_APPLICABLE.equals(o)) {
+                    // Counted, not a finding (disabled, deny-type, ended schedule, out of rulebase): resolves like an
+                    // absent rule (rule 5 above), never as a rule or matrix version change.
                 } else if (undecided == null) {
                     undecided = ev;
                 }
