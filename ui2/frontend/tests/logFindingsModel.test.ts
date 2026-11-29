@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
-  chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, findingCounts, findingTitle, labelWord,
-  layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityTone, shadowNote,
+  chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
+  layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote,
 } from "../src/screens/logFindingsModel";
 
 const summary = (total: number, evaluated: number) => ({ windows_total: total, windows_evaluated: evaluated, by_state: {}, counts: "recorded windows" });
@@ -137,6 +137,19 @@ describe("log findings model", () => {
   it("counts ATTENTION and above only", () => {
     const list = [finding(), finding({ severity: "INFO" }), finding({ severity: "CRITICAL" }), finding({ severity: "UNKNOWN" })];
     expect(countedFindings(list).map((f) => f.severity)).toEqual(["ATTENTION", "CRITICAL"]);
+  });
+
+  it("words the expected-window rule and lists an EXPECTED_WINDOW finding without counting it", () => {
+    const expected = finding({
+      layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_FAILOVER_RUN", labels: ["EXPECTED_WINDOW", "HA_ROLE_UNKNOWN"],
+    });
+    expect(labelWord("EXPECTED_WINDOW")).toBe("expected window");
+    expect(severityRuleWord("B_EXPECTED_WINDOW_FAILOVER_RUN")).toBe("expected: Overwatch ran a failover on this device in this window");
+    expect(severityRuleWord("B_RATE_SPIKE_S_AT_LEAST_0_3")).toBe("Severity by rule B_RATE_SPIKE_S_AT_LEAST_0_3");
+    expect(expectedWindowReason(expected)).toBe("expected: Overwatch ran a failover on this device in this window");
+    expect(expectedWindowReason(finding())).toBeNull();
+    expect(countedFindings([expected])).toEqual([]);
+    expect(countedFindings([expected, finding()]).length).toBe(1);
   });
 
   it("explains the shadow period only while it runs", () => {

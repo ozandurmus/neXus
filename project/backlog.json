@@ -755,6 +755,249 @@
       "priority": "P2",
       "target": "8de7abf8 pins them in KNOWN_LEAKS; no production code changed yet",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__s35c_wording",
+      "category": "ui2",
+      "title": "[PO] S3.5c mail body: last 4 KiB or a stored head - done when the S3.5c pin of ScriptExecutionContractPinsTest is green",
+      "status": "planned",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__real_env_run",
+      "category": "ui2",
+      "title": "[REAL-ENV] PO run of slices 1-3 - done when the 2026-11-23 checklist result is in the epic note",
+      "status": "planned",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__free_text_po",
+      "category": "ui2",
+      "title": "[PO] aiview and operator-typed free text - done when AiviewFailoverIncidentsSweepTest KNOWN_LEAKS is empty or accepted",
+      "status": "planned",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__live_probe",
+      "category": "ui2",
+      "title": "[REAL-ENV] Live counts-only leak probe - done when run sheet section 5 counts are recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__read_model_po",
+      "category": "ui2",
+      "title": "[PO] Masked read-model and DB role for aiview - done when a PO record answers 2026-11-23 section 3(b)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__bank_inputs",
+      "category": "policy",
+      "title": "[PO] Bank inputs: regulation, retention, staleness, compliance team - done when a PO record fills all four",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__zm28_reading",
+      "category": "policy",
+      "title": "[PO] ZM-28 reading (audit row names the artefact, manifest has the sha256) - done when ZM-28 is not PARTIAL",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__exception_record",
+      "category": "policy",
+      "title": "[PO] Exception record (contract 8.6) - done when its contract amendment is FROZEN",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__real_env_checklist",
+      "category": "policy",
+      "title": "[REAL-ENV] PO run of the 2026-11-26 acceptance checklist - done when its result is in the epic note",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__scale_run",
+      "category": "policy",
+      "title": "[REAL-ENV] ZM-12/ZM-39 scale run and V267/V278 live check - done when run sheet section 3 is recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 5.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__observed_pins_po",
+      "category": "policy",
+      "title": "[PO] Three OBSERVED_ run-lifecycle pins - done when each is ratified or made a DEFECT pin",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 5.1",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__ipv6_blocks_po",
+      "category": "policy",
+      "title": "[PO] IPv6 segment blocks - done when the PO answers and a CutoverAssessment test pins it",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__bank_inputs",
+      "category": "policy",
+      "title": "[PO] Bank inputs: log export header sample, Phase 2 cutover date - done when in a PO record",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__real_env_segment",
+      "category": "policy",
+      "title": "[REAL-ENV] PO run of the step 1 checklist on one segment - done when its result is recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__fortios_read_po",
+      "category": "policy",
+      "title": "[PO] FortiOS read literal or ratify A0-FG-11/19 - done when both FortiGateA0ConformanceTest pins are enabled",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__hapol1_comment_po",
+      "category": "policy",
+      "title": "[PO] ASA remark in the HAPOL1 pair hash - done when the PO answers and HaPolicyPairingOracleTest pins it",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__real_env_checklist",
+      "category": "policy",
+      "title": "[REAL-ENV] PO run of the checklist and run sheet section 6 - done when both results are recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__bank_q6_q16",
+      "category": "policy",
+      "title": "[PO] Bank inputs Q6 (owners) and Q16 (evidence retention) - done when section 14.2 has both",
+      "status": "planned",
+      "priority": "P1",
+      "target": "RULE_RECERTIFICATION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rev3_freeze",
+      "category": "policy",
+      "title": "[PO] Revision 3 with council answers, then freeze - done when the contract status reads FROZEN",
+      "status": "planned",
+      "priority": "P1",
+      "target": "RULE_RECERTIFICATION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "recertification_council__convene",
+      "category": "governance",
+      "title": "[PO] PO session runs the external council - done when its full output is in docs/design/",
+      "status": "planned",
+      "priority": "P1",
+      "target": "council packet 2026-11-25",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pre12_counts",
+      "category": "collection",
+      "title": "[REAL-ENV] Run sheet section 1, PAN-OS below 12 zone sets - done when the counts are recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "P1 run sheet s1-2",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pre12_widen_po",
+      "category": "collection",
+      "title": "[PO] Widen the below-12 zone read to every firewall - done when the PO answers after section 1",
+      "status": "planned",
+      "priority": "P1",
+      "target": "P1 run sheet s1-2",
+      "note": ""
+    },
+    {
+      "id": "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run",
+      "category": "verification",
+      "title": "[REAL-ENV] Run sheet section 4 on asa_config_relation - done when counts and reading are recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "P1 run sheet s4",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__fact_check",
+      "category": "policy",
+      "title": "[PO][REAL-ENV] 1-day SIEM fact check - done when its record selects Q1 and Q9 (PO record 3.3)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__scheduling_safeguards",
+      "category": "policy",
+      "title": "After the fact check: Q6 safeguards 1-3 - done when the migration and claim SQL tests are on main",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__intake_pod",
+      "category": "policy",
+      "title": "After the fact check: ui2-event-intake pod (Q8, Q9) - done when its manifest and a submit test are on main",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__cp_pilot",
+      "category": "policy",
+      "title": "[REAL-ENV] 14-day Check Point pilot - done when the section 8 step 2 measurement record is committed",
+      "status": "planned",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
     }
   ]
 }

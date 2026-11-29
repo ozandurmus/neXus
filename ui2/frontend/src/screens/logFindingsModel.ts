@@ -150,6 +150,21 @@ export function labelWord(label: string): string {
   return LABEL_WORDS[label] ?? label;
 }
 
+/** Words of the severity rules whose reason the reader must see (design 4.6, 7.1); any other rule keeps the plain wording. */
+const SEVERITY_RULE_WORDS: Record<string, string> = {
+  B_EXPECTED_WINDOW_FAILOVER_RUN: "expected: Overwatch ran a failover on this device in this window",
+};
+
+/** The reason a finding has its severity: a named sentence for a known rule, else "Severity by rule <code>". */
+export function severityRuleWord(rule: string): string {
+  return SEVERITY_RULE_WORDS[rule] ?? `Severity by rule ${rule}`;
+}
+
+/** The sentence shown on a finding capped by an expected window, or null for any other finding. */
+export function expectedWindowReason(f: LogFinding): string | null {
+  return f.labels.includes("EXPECTED_WINDOW") ? (SEVERITY_RULE_WORDS[f.severity_rule] ?? SEVERITY_RULE_WORDS.B_EXPECTED_WINDOW_FAILOVER_RUN) : null;
+}
+
 /** The shadow banner: findings are stored but shown on this admin screen only. */
 export function shadowNote(shadow: boolean, until: string | null): string | null {
   if (!shadow) return null;

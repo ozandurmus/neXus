@@ -4,6 +4,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -30,6 +31,8 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     /** When true, cohort and prevalence are computed from the stored coverage and evidence like the SQL does. */
     boolean computeFleet;
     Integer historyOverride;
+    /** The failover windows the fake ledger holds (FAILOVER runs that started, one row per member device). */
+    final List<FailoverWindow> failoverWindows = new ArrayList<>();
 
     @Override
     public Settings settings() {
@@ -322,6 +325,14 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     public List<CoverageRow> coverage(String deviceId, LocalDate sinceDay) {
         return coverage.values().stream().filter(c -> deviceId == null || c.deviceId().equals(deviceId))
                 .filter(c -> !c.windowDay().isBefore(sinceDay)).toList();
+    }
+
+    @Override
+    public List<FailoverWindow> failoverWindows(Collection<String> deviceIds, Instant from, Instant to) {
+        return failoverWindows.stream().filter(w -> deviceIds.contains(w.deviceId()) && w.start() != null && w.start().isBefore(to)
+                && (w.end() == null || w.end().isAfter(from)))
+                .sorted(Comparator.comparing(FailoverWindow::deviceId).thenComparing(FailoverWindow::start)
+                        .thenComparing(FailoverWindow::runId)).toList();
     }
 
     @Override

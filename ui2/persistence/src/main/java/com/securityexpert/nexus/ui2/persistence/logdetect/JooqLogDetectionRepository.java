@@ -513,6 +513,28 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                 .get("n", Integer.class));
     }
 
+    @Override
+    public List<FailoverWindow> failoverWindows(java.util.Collection<String> deviceIds, Instant from, Instant to) {
+        if (deviceIds.isEmpty()) return List.of();
+        int n = deviceIds.size();
+        StringBuilder in = new StringBuilder();
+        for (int i = 0; i < n; i++) in.append(i == 0 ? "" : ", ").append('{').append(i).append('}');
+        Object[] binds = new Object[n + 2];
+        int i = 0;
+        for (String id : deviceIds) binds[i++] = id;
+        binds[n] = OffsetDateTime.ofInstant(from, java.time.ZoneOffset.UTC);
+        binds[n + 1] = OffsetDateTime.ofInstant(to, java.time.ZoneOffset.UTC);
+        // target_member_ids holds the enrolled member device ids of the run (a JSONB array of text); anything else gives no row.
+        String sql = "select m.device_id as device_id, r.run_id as run_id, r.started_at as started_at, r.finished_at as finished_at "
+                + "from failover_run r cross join lateral jsonb_array_elements_text("
+                + "case when jsonb_typeof(r.target_member_ids) = 'array' then r.target_member_ids else '[]'::jsonb end) "
+                + "as m(device_id) where r.run_kind = 'FAILOVER' and r.started_at is not null and m.device_id in (" + in + ") "
+                + "and r.started_at < cast({" + (n + 1) + "} as timestamptz) and (r.finished_at is null or r.finished_at > "
+                + "cast({" + n + "} as timestamptz)) order by m.device_id, r.started_at, r.run_id";
+        return transactions.inTransaction(dsl -> dsl.fetch(sql, binds).map(r -> new FailoverWindow(r.get("device_id", String.class),
+                r.get("run_id", String.class), instant(r, "started_at"), instant(r, "finished_at"))));
+    }
+
     // ------------------------------------------------------------ mapping
 
     static FindingRow finding(Record r) {

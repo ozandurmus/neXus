@@ -135,4 +135,93 @@ class PolicyInsightsQueryTest {
         assertEquals("LOGS", waiting.path("reasonClass").asText());
         assertEquals(1, waiting.path("rules").asInt());
     }
+    // ---- the insight list as CSV (design section 8 item 2) ----
+    static com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule renamed(com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule r, String name) {
+        return new com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule(r.id(), r.uuid(), r.number(), name, r.enabled(), r.source(), r.destination(), r.service(),
+            r.application(), r.action(), r.log(), r.comment(), r.extras(), r.hitCounts());
+    }
+    com.securityexpert.nexus.ui2.policy.PolicySnapshot csvSnapshot(String shadowedName) {
+        return cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "host", "any"), renamed(cp("r2", 2, "Accept", "host", "any"), shadowedName),
+            PolicyInsightsTest.withHits(cp("r3", 3, "Accept", "net", "any"), 0L, null)));
+    }
+    String csv(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, String type, String grade, boolean masked) {
+        return new String(query.insightsCsv(snapshot, type, grade, 90, masked), java.nio.charset.StandardCharsets.UTF_8);
+    }
+    static List<String> lines(String csv) { return Arrays.stream(csv.split("\r\n")).toList(); }
+
+    @Test void csvHasAFixedHeaderAndOneRowPerListedInsightForEveryFilter() {
+        var snapshot = csvSnapshot("RULE-ALPHA-02");
+        String header = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence";
+        var all = json(query.insights(snapshot, 0, "", "", 90).body());
+        assertTrue(all.path("total").asInt() >= 3, "the fixture carries several insight types");
+        var types = new TreeSet<String>(); var grades = new TreeSet<String>();
+        for (JsonNode row : all.path("insights")) { types.add(row.path("insightType").asText()); grades.add(row.path("evidenceGrade").asText()); }
+        assertTrue(types.size() >= 2 && !grades.isEmpty());
+        List<String[]> filters = new ArrayList<>(); filters.add(new String[] {"", ""});
+        for (String t : types) filters.add(new String[] {t, ""});
+        for (String g : grades) filters.add(new String[] {"", g});
+        for (String t : types) for (String g : grades) filters.add(new String[] {t, g});
+        for (String[] f : filters) {
+            var lines = lines(csv(snapshot, f[0], f[1], false));
+            assertEquals(header, lines.get(0), "fixed header");
+            var list = json(query.insights(snapshot, 0, f[0], f[1], 90).body());
+            assertEquals(list.path("total").asInt(), lines.size() - 1, "rows = list total for " + Arrays.toString(f));
+            // The list's order: the same insight ids, top to bottom.
+            for (int i = 0; i < list.path("insights").size(); i++) assertTrue(lines.get(i + 1).startsWith("\"" + list.path("insights").get(i).path("insightId").asText() + "\","), "order row " + i);
+        }
+        assertTrue(csv(snapshot, "", "", false).endsWith("\r\n"));
+    }
+    @Test void csvGuardsAFormulaPrefixedRuleName() {
+        var snapshot = csvSnapshot("=HYPERLINK(\"x\")");
+        var csv = csv(snapshot, "", "", false);
+        assertFalse(csv.contains(",\"=HYPERLINK"), "no cell starts with =");
+        assertTrue(csv.contains("\"'=HYPERLINK(\"\"x\"\")"), "the cell is prefixed with an apostrophe and quotes are doubled");
+        for (String prefix : List.of("=", "+", "-", "@", "\t", "\r")) {
+            var row = csv(csvSnapshot(prefix + "cmd"), "", "", false);
+            assertFalse(row.contains(",\"" + prefix + "cmd"), "guarded: " + prefix.strip());
+        }
+    }
+    @Test void aMaskedCsvCarriesNoRawNamesTheUnmaskedOneDoes() {
+        var snapshot = csvSnapshot("FW-TANGO-04 via 192.0.2.7");
+        var raw = csv(snapshot, "", "", false);
+        var masked = csv(snapshot, "", "", true);
+        assertTrue(raw.contains("FW-TANGO-04 via 192.0.2.7"));
+        assertFalse(masked.contains("FW-TANGO-04")); assertFalse(masked.contains("192.0.2.7")); assertFalse(masked.contains("OBJ-RULE-"));
+        assertEquals(lines(raw).size(), lines(masked).size());
+        // Exactly the projection the JSON list gives the masked caller: the same rule names, in the same order.
+        var list = masked(query.insights(snapshot, 0, "", "", 90).body());
+        var maskedLines = lines(masked);
+        for (int i = 0; i < list.path("insights").size(); i++) {
+            var names = new ArrayList<String>();
+            for (JsonNode r : list.path("insights").get(i).path("rules")) names.add(r.path("name").asText());
+            assertTrue(maskedLines.get(i + 1).contains("\"" + String.join("; ", names) + "\""), "masked names of row " + i + " equal the list's");
+        }
+    }
+    @Test void csvControllerValidatesAnswers404SetsHeadersAndMasksForAiview() {
+        var snapshot = csvSnapshot("RULE-ALPHA-02");
+        var mocked = mock(PolicyQueryService.class);
+        when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
+        when(mocked.insightsCsv(any(), anyString(), anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> query.insightsCsv(snapshot, inv.getArgument(1), inv.getArgument(2), inv.getArgument(3), inv.getArgument(4)));
+        var controller = new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked);
+        var request = mock(jakarta.servlet.http.HttpServletRequest.class);
+        assertEquals(400, controller.insightsCsv("p1", "I99", "", 90, request).getStatusCode().value());
+        assertEquals(400, controller.insightsCsv("p1", "", "BOGUS", 90, request).getStatusCode().value());
+        assertEquals(400, controller.insightsCsv("p1", "", "", 0, request).getStatusCode().value());
+        assertEquals(400, controller.insightsCsv("p1", "", "", 36501, request).getStatusCode().value());
+        assertEquals(404, controller.insightsCsv("missing", "", "", 90, request).getStatusCode().value());
+        var ok = controller.insightsCsv("p1", "", "", 90, request);
+        assertEquals(200, ok.getStatusCode().value());
+        assertEquals("attachment; filename=policy-insights.csv", ok.getHeaders().getFirst("Content-Disposition"));
+        assertTrue(ok.getHeaders().getFirst("Cache-Control").contains("no-store"));
+        assertTrue(String.valueOf(ok.getHeaders().getContentType()).startsWith("text/csv"));
+        verify(mocked).insightsCsv(snapshot, "", "", 90, false);
+    }
+    @Test void anUnsupportedPackageAnswersTheHeaderRowOnly() {
+        for (String vendor : List.of("ASA", "FGT")) {
+            var body = lines(csv(PolicyUnionCoverTest.unsupportedVendorSnapshot(vendor), "", "", false));
+            assertEquals(1, body.size(), vendor);
+            assertTrue(body.get(0).startsWith("Insight id,Type,"), vendor);
+            assertEquals(1, lines(csv(PolicyUnionCoverTest.unsupportedVendorSnapshot(vendor), "I1", "PROVEN", true)).size(), vendor);
+        }
+    }
 }

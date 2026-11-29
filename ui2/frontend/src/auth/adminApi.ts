@@ -2580,6 +2580,12 @@ export interface PolicyInsightDetail {
 }
 export const getPolicyInsights = (id: string, page = 0, type = "", grade = "", days = 90) =>
   call<PolicyInsightsPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insights?page=${page}&${new URLSearchParams({ type, grade, days: String(days) })}`, "GET");
+/** The insight list for the type / grade filter as one CSV file (no paging); the same error shape as `call`, so a 503 POLICY_BUSY reads as a wait. */
+export async function downloadPolicyInsights(id: string, type: string, grade: string, days: number) {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/insights.csv?${new URLSearchParams({ type, grade, days: String(days) })}`, { credentials: "include" });
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Insights export failed" })) } satisfies ApiError;
+  return response.blob();
+}
 export interface ProposalRuleRef { ruleId: string; ruleName: string; ruleNumber: number }
 export interface ProposalStep {
   subject: ProposalRuleRef | null; above: ProposalRuleRef | null; result: string; reason?: string | null; accepted: boolean;

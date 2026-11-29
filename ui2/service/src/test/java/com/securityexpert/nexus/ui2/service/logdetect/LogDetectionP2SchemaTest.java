@@ -83,6 +83,22 @@ class LogDetectionP2SchemaTest {
         assertTrue(sql.contains("trg_audit_log_template_catalog"), "build and freeze are audited");
     }
 
+    @Test
+    void theExpectedWindowMigrationAddsTheOneLabelAndNothingElse() throws IOException {
+        String v273 = migration();
+        String v279;
+        try (InputStream in = LogDetectionP2SchemaTest.class.getResourceAsStream("/db/migration/V279__log_finding_expected_window_label.sql")) {
+            v279 = new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+        Matcher before = Pattern.compile("ADD CONSTRAINT log_finding_labels_check CHECK \\(labels <@ ARRAY\\[(.*?)\\]::text\\[\\]\\)", Pattern.DOTALL).matcher(v273);
+        Matcher after = Pattern.compile("ADD CONSTRAINT log_finding_labels_check CHECK \\(labels <@ ARRAY\\[(.*?)\\]::text\\[\\]\\)", Pattern.DOTALL).matcher(v279);
+        assertTrue(before.find() && after.find());
+        String old = before.group(1).replaceAll("\\s+", " ").strip();
+        assertEquals(old + ", 'EXPECTED_WINDOW'", after.group(1).replaceAll("\\s+", " ").strip(), "the same list plus EXPECTED_WINDOW");
+        assertTrue(v279.contains("NOT VALID;") && v279.contains("VALIDATE CONSTRAINT log_finding_labels_check;"));
+        assertEquals(3, Pattern.compile("(?m)^ALTER TABLE log_finding ").matcher(v279).results().count(), "drop, add, validate: one constraint, nothing else");
+    }
+
     /** Splits a CREATE TABLE body at the top-level commas. */
     private static List<String> splitColumns(String body) {
         List<String> out = new ArrayList<>();

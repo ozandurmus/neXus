@@ -64,6 +64,17 @@ public final class PolicyController {
         return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.insights(s, page, type, grade, days)))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
+    /** Policy Insights: the insight list as a CSV file for the same filters (no paging); the same validation, 400 and 404 as the list. */
+    @GetMapping("/api/v2/policy/policies/{id}/insights.csv")
+    public ResponseEntity<?> insightsCsv(@PathVariable String id, @RequestParam(defaultValue = "") String type,
+            @RequestParam(defaultValue = "") String grade, @RequestParam(defaultValue = "90") int days, HttpServletRequest request) {
+        if (!validInsight(type, grade, days)) return error(HttpStatus.BAD_REQUEST);
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ResponseEntity.ok().cacheControl(CacheControl.noStore())
+            .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-insights.csv")
+            .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
+            .body(policies.insightsCsv(s, type, grade, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+    }
     @GetMapping("/api/v2/policy/policies/{id}/insight")
     public ResponseEntity<?> insight(@PathVariable String id, @RequestParam String insightId, @RequestParam(defaultValue = "90") int days) {
         if (!validInsight("", "", days) || !insightId.matches("[0-9a-f-]{36}")) return error(HttpStatus.BAD_REQUEST);

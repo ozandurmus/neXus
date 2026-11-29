@@ -1350,6 +1350,276 @@
       "priority": "P2",
       "target": "security/baseline.yaml; reviewed 2026-11-28: 17 removed, 31 extended to 2026-12-12 and runtime pin refreshed c4bb540e; gpgme, libzstd and python3.12 accepted to 2026-12-12 7b0d204e; Ruby stays (installed version not verified)",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__slices_1_2_runner",
+      "category": "ui2",
+      "title": "Slices 1-2: script records, versions, per-run pod, masked audited output (V251, V258) - done when ScriptRunDispatchSequenceOracleTest and ScriptOutputMaskingTest pass on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__slice3_notify",
+      "category": "ui2",
+      "title": "Slice 3: run-end syslog/SMTP notifications (V266) - done when ScriptRunNotifierPostgresIntegrationTest passes on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__slice4_screen_cli",
+      "category": "ui2",
+      "title": "Slice 4 screen, run history and CLI parity - done when ScriptExecutionPanel.test.tsx and ScriptCliParityTest pass on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__get_route_sweep",
+      "category": "ui2",
+      "title": "Raw-versus-masked sweep of every aiview GET route and plane on synthetic seeds - done when AiviewRawVersusMaskedSweepTest and the plane Aiview*SweepTest classes pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__non_get_sweep",
+      "category": "ui2",
+      "title": "Non-GET aiview route sweep incl. path query and packet compare - done when AiviewNonGetRoutesSweepTest passes on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__masker_oracles",
+      "category": "ui2",
+      "title": "Seeded leak oracles for the IP, hostname, log and response-body maskers - done when SubnetPreservingIpMaskerLeakOracleTest and PrivacyMaskingResponseBodyAdviceTreeOracleTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__steps_1_3",
+      "category": "policy",
+      "title": "Steps 1-3: zone model, matrix statements, evaluation engine (V216, V220, V228) - done when ZoneMatrixAcceptanceCriteriaTest and ZoneMatrixEvaluatorTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__steps_4_5",
+      "category": "policy",
+      "title": "Steps 4-5: durable runs, finding lifecycle, tabs, Overview row (V267) - done when ZoneMatrixStepFourAcceptancePinsTest and attentionRulesZoneMatrix.test.ts pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__step6_report",
+      "category": "policy",
+      "title": "Step 6: evidence report through Reports R1 (V277) - done when ZoneMatrixEvidenceReportWiringTest passes on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__step7_abcd",
+      "category": "policy",
+      "title": "Step 7a-7d: per-family resolution, PAN apps, negated IPv4, CP ICMP - done when ZoneMatrixPerFamilyResolutionTest and ZoneMatrixPanApplicationsTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__lifecycle_routes",
+      "category": "policy",
+      "title": "Run lifecycle, triggers, summary, run and witness routes - done when ZoneMatrixRunLifecycleAndTriggersTest and ZoneMatrixFindingWitnessRouteTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 5.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__tabs",
+      "category": "policy",
+      "title": "Violations, Coverage, Evaluate tabs, run trigger and Trace link - done when ZoneMatrixViolationsCoverage.test.tsx and ZoneMatrixCoverageRunTrigger.test.tsx pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 5.1",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__report_heap",
+      "category": "policy",
+      "title": "Evidence report wiring (V277) and ZM-39 heap ceiling (V278) - done when ZoneMatrixRunServiceTest and ZoneMatrixEvidenceReportWiringTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 5.1",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__assessment_screen",
+      "category": "policy",
+      "title": "Step 1 cutover assessment (V217), screen and ASA/FortiGate targets - done when CutoverAcceptanceCriteriaTest and Cutover.test.tsx pass on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__flow_retention",
+      "category": "policy",
+      "title": "Q7 90-day flow retention - done when CutoverRepositoryDatabaseTest and CutoverFlowRetentionTest pass on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__acceptance_pins",
+      "category": "policy",
+      "title": "Acceptance pins, checklist CLI conformance and seeded oracle - done when CutoverChecklistCliConformanceTest and CutoverAssessmentOracleTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__parse_eval",
+      "category": "policy",
+      "title": "ASA and FortiGate parsers, mappers, lookup and hygiene - done when AsaLookupOracleTest, FortiGateLookupOracleTest and AsaFortiGateHygieneShadowOracleTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__trace",
+      "category": "policy",
+      "title": "ASA and FortiGate Trace hops - done when PathEngineAsaTest and PathEngineFortiGateTest pass on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__ui_cli_parity",
+      "category": "policy",
+      "title": "Viewer, lookup tab, objects and CLI parity for ASA/FortiGate - done when PolicyCliParityTest and PolicyLookupTabAsaFortiGate.test.tsx pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__ha_pairs",
+      "category": "policy",
+      "title": "HA_POLICY_DIVERGENT read and SAME pairs counted once - done when PolicyHygieneFleetSummaryTest and HaPolicyPairingOracleTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__contract_rev2",
+      "category": "policy",
+      "title": "Contract DRAFT revision 2.2 and council packet - done when both are on main (RULE_RECERTIFICATION_CONTRACT.md, COUNCIL_PACKET_2026_11_25)",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_RECERTIFICATION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "recertification_council__packet",
+      "category": "governance",
+      "title": "Council input packet - done when RULE_RECERTIFICATION_COUNCIL_PACKET_2026_11_25.md is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "council packet 2026-11-25",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__cp_gateway_d1",
+      "category": "collection",
+      "title": "CP gateway objects bound by management addresses (D-1) - done when PolicyHygieneGatewayBoundTest and CpGatewayFieldPresenceOracleTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s1-2",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_app_ports",
+      "category": "collection",
+      "title": "PAN application default ports from the App-ID catalogue (V221) - done when PolicyHygieneApplicationDefaultTest and PanPredefinedApplicationsOracleTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s1-2",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_vsys_zones",
+      "category": "collection",
+      "title": "PAN vsys zone universe (V229) and lone-any decision - done when ZoneUniverseDecisionOracleTest passes and the 2026-11-17 live counts are recorded",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s1-2",
+      "note": ""
+    },
+    {
+      "id": "verify_first_scheduled_mds_export_and_asa_saved_state__mds_export",
+      "category": "verification",
+      "title": "Scheduled MDS export half - done when verified by the PO (PO_DECISION_RECORD_2026_11_23_P1_MIDDAY_ANSWERS section 4)",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s4",
+      "note": ""
+    },
+    {
+      "id": "verify_first_scheduled_mds_export_and_asa_saved_state__asa_mask_pins",
+      "category": "verification",
+      "title": "ASA saved-state mask rule and run sheet SQL on seeded data - done when AsaConfigRelationMaskShapesTest passes on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s4",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__intake_security",
+      "category": "policy",
+      "title": "Intake verifiers: webhook envelope, mTLS pin, downgrade guard, internal submit - done when WebhookEnvelopeVerifierTest and InternalSubmitAuthenticatorTest pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__killswitch_panel",
+      "category": "policy",
+      "title": "Kill-switch and operator status panel with aiview projection - done when EventTriggerKillSwitchTest and EventTriggerStatusPanel.test.tsx pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__collector_bounds",
+      "category": "policy",
+      "title": "Safeguard 5: CP show-changes cursor and Panorama skipHits seam - done when CpShowChangesReaderTest and PanoramaPolicyCollectorTest pass on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO record 2026-11-26",
+      "note": ""
     }
   ]
 }

@@ -221,6 +221,35 @@ describe("LogFindingsPanel", () => {
   });
 });
 
+describe("expected window findings", () => {
+  const expected = (over: Partial<LogFinding> = {}) => finding({
+    finding_id: "f".repeat(32), layer: "B", phase: "P2", rule_id: "layer-b-statistics", kind: "FLEET_RARE", marker_id: "tpl.cp_messages",
+    key_token: "t-synth-expected", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_FAILOVER_RUN", labels: ["EXPECTED_WINDOW"],
+    score: { s: 0.5, r: 0.7, c: 1.0, score: 35, note: "" }, ...over,
+  });
+
+  it("lists an EXPECTED_WINDOW finding with its reason and the label, and offers no acknowledge button", async () => {
+    stub(findings([expected()], { phase: "P2", layers: ["A", "B"], p2_enabled: true }), coverage(4, 4));
+    render(
+      <ThemeProvider theme={m3Theme}>
+        <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingsPanel deviceId={DEVICE} /></JobWindowContext.Provider>
+      </ThemeProvider>);
+    const reason = await screen.findByTestId("finding-expected-window");
+    expect(reason.textContent).toBe("expected: Overwatch ran a failover on this device in this window");
+    expect(screen.getByText("expected window")).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /Acknowledge/ })).toBeNull();
+  });
+
+  it("does not count an EXPECTED_WINDOW finding in the chip, and a counted finding next to it still is", () => {
+    const only = chipFromAnswers(DEVICE, findings([expected()]), coverage(4, 4));
+    expect(only.state).toBe("NO_FINDINGS");
+    expect(only.count).toBe(0);
+    const both = chipFromAnswers(DEVICE, findings([expected(), finding({ finding_id: "9".repeat(32) })]), coverage(4, 4));
+    expect(both.state).toBe("FINDINGS");
+    expect(both.count).toBe(1);
+  });
+});
+
 describe("LogFindingChip and chipFromAnswers", () => {
   const data = (over: Partial<LogFindingChipData>): LogFindingChipData => ({
     device_id: DEVICE, state: "FINDINGS", severity: "CRITICAL", count: 1, text: "hw.edac.ue", coverage: summary(4, 4), ...over,

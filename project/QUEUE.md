@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-29T01:50:26Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-29T14:20:30Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -14,11 +14,38 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-29T01:50:26Z
 - P1/in_progress script_execution_module — Script Execution: operator scripts (.sh/.py/.jar or...
 - P1/in_progress zone_matrix_delivery — Zone matrix: freeze contract, then deliver in steps
 - P1/in_progress zone_matrix_step_4b2 — Zone matrix step 4b-2: run lifecycle, triggers, routes and
+- P1/planned aci_segmentation_step1__bank_inputs
+- P1/planned aci_segmentation_step1__ipv6_blocks_po
+- P1/planned aci_segmentation_step1__real_env_segment
+- P1/planned aiview_masking_leak_audit__free_text_po
+- P1/planned aiview_masking_leak_audit__live_probe
+- P1/planned aiview_masking_leak_audit__read_model_po
+- P1/planned asa_fortigate_policy_model__fortios_read_po
+- P1/planned asa_fortigate_policy_model__hapol1_comment_po
+- P1/planned asa_fortigate_policy_model__real_env_checklist
 - P1/planned cyberark_archive_key_custody
 - P1/planned enterprise_phase0_logging_monitoring_scans
 - P1/planned policy_change_event_trigger
+- P1/planned policy_change_event_trigger__cp_pilot
+- P1/planned policy_change_event_trigger__fact_check
+- P1/planned policy_change_event_trigger__intake_pod
+- P1/planned policy_change_event_trigger__scheduling_safeguards
+- P1/planned policy_collection_gaps__pre12_counts
+- P1/planned policy_collection_gaps__pre12_widen_po
 - P1/planned recertification_council
+- P1/planned recertification_council__convene
+- P1/planned rule_recertification_campaigns__bank_q6_q16
+- P1/planned rule_recertification_campaigns__rev3_freeze
+- P1/planned script_execution_module__real_env_run
+- P1/planned script_execution_module__s35c_wording
 - P1/planned verify_first_scheduled_mds_export_and_asa_saved_state
+- P1/planned verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run
+- P1/planned zone_matrix_delivery__bank_inputs
+- P1/planned zone_matrix_delivery__exception_record
+- P1/planned zone_matrix_delivery__real_env_checklist
+- P1/planned zone_matrix_delivery__zm28_reading
+- P1/planned zone_matrix_step_4b2__observed_pins_po
+- P1/planned zone_matrix_step_4b2__scale_run
 - P2/in_progress aiview_masked_readonly_admin
 - P2/in_progress manifest_drift_service_worker_configuration_policy
 - P2/in_progress policy_insights_p2

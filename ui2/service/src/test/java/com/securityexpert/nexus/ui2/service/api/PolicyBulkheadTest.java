@@ -64,7 +64,7 @@ class PolicyBulkheadTest {
             assertTrue(inside.await(10, TimeUnit.SECONDS));
             var request = new MockHttpServletRequest();
             for (var refused : List.of(controller.hygiene("p1", 0, "", "", 90), controller.rule("p1", "r1", 90),
-                    controller.hygieneCsv("p1", "", "", 90, request), controller.filteredPage("p1", 0, "", "", 90, request),
+                    controller.hygieneCsv("p1", "", "", 90, request), controller.insightsCsv("p1", "", "", 90, request), controller.filteredPage("p1", 0, "", "", 90, request),
                     controller.objects("d", "s", 0, "", "", "", request), controller.usage("d", "u", "s", 0),
                     controller.duplicates("d", "s", 0, "", request), controller.installation("d", "s", 0, "", "", request),
                     controller.unused("d", "s", 0), controller.gateways("d", "s", 0), controller.hits("d", "s", 0))) {

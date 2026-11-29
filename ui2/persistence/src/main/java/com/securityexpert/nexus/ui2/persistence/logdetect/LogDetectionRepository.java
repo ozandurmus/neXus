@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.persistence.logdetect;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -284,4 +285,20 @@ public interface LogDetectionRepository {
 
     /** Distinct device ids of the evidence on a day, for the fleet counters of the budget view. */
     int devicesWithCoverage(LocalDate day);
+
+    /**
+     * One failover run of the Overwatch ledger ({@code failover_run}, {@code run_kind = 'FAILOVER'}) that a device took part
+     * in as a target member: the run id, its start and its end ({@code end} null while the run has no {@code finished_at}).
+     * Absolute instants; the device is named by its device id, never by a display name.
+     */
+    record FailoverWindow(String deviceId, String runId, Instant start, Instant end) {
+    }
+
+    /**
+     * The failover runs Overwatch ran ({@code run_kind = 'FAILOVER'}, started) whose target members include one of
+     * {@code deviceIds} and whose span overlaps {@code [from, to)} (design 4.6, expected windows). Read-only: nothing is
+     * written to the ledger. A run without member ids, a readiness run and a run that never started give no window.
+     * Ordered by device id, start, run id.
+     */
+    List<FailoverWindow> failoverWindows(Collection<String> deviceIds, Instant from, Instant to);
 }

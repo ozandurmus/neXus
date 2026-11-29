@@ -15,6 +15,8 @@ import java.util.function.Function;
  *       {@code JobLogQueryService.csvCell} (quotes only when needed).</li>
  *   <li>Policy hygiene export, {@code .../hygiene.csv}: {@code policy.PolicyQueryService.hygieneCsv} ->
  *       {@code PolicyQueryService.csvCell} (every field quoted).</li>
+ *   <li>Policy insight list export, {@code .../insights.csv}: {@code policy.PolicyQueryService.insightsCsv} ->
+ *       {@code PolicyQueryService.csvCell} (the same writer as the hygiene export).</li>
  *   <li>Policy changes export, {@code /api/v2/policy/changes.csv}: {@code policy.PolicyChangesService.csv} ->
  *       {@code PolicyChangesService.csvCell} (every field quoted).</li>
  *   <li>Reports (every template, including the zone matrix evidence report and its blocks appendix, which pass
