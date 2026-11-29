@@ -190,6 +190,28 @@ class LogFindingEvaluatorTest {
     }
 
     @Test
+    void aSeverityRiseOnASuppressedNeverReviewedFindingRecordsNoReopen() {
+        repo.baselines.put("cp_messages|kern.oops", new Baseline(20, 19, List.of(2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 0L)));
+        evidence("cp_messages", "kern.oops", "", 3, 0.8);
+        evaluator.evaluate(DEV, DAY);
+        String id = only().findingId();
+        repo.suppressions = new InMemoryLogSuppressionRepository() {
+            @Override
+            boolean holds(FindingRow f) {
+                return true;
+            }
+        };
+        assertEquals("SUPPRESSED", repo.finding(id).get().reviewState(), "the reader sees the derived state");
+
+        repo.events.clear();
+        evidence("cp_messages", "kern.oops", "", 200, 0.8); // INFO -> ATTENTION while suppressed
+        evaluator.evaluate(DEV, DAY);
+        assertEquals("ATTENTION", repo.findings.get(id).severity());
+        assertEquals("OPEN", repo.findings.get(id).reviewState(), "the stored state is untouched");
+        assertTrue(repo.reopens.isEmpty(), "the derived SUPPRESSED state is not a review: no REOPEN record");
+    }
+
+    @Test
     void anOpenFindingThatRisesIsNotAReopen() {
         repo.baselines.put("cp_messages|kern.oops", new Baseline(20, 19, List.of(2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 3L, 2L, 2L, 0L)));
         evidence("cp_messages", "kern.oops", "", 3, 0.8);
@@ -247,8 +269,8 @@ class LogFindingEvaluatorTest {
             boolean acknowledged;
 
             @Override
-            public Optional<FindingRow> finding(String findingId) {
-                Optional<FindingRow> read = super.finding(findingId);
+            public Optional<FindingRow> findingStored(String findingId) {
+                Optional<FindingRow> read = super.findingStored(findingId);
                 if (!acknowledged) {
                     acknowledged = true;
                     acknowledge("actor-synthetic", findingId, "known");

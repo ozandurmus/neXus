@@ -72,9 +72,11 @@ class SystemLogReadSecurityRouteTest {
                 .filter(e -> ActionRegistry.SYSTEM_LOG_READ.equals(e.getValue()) && !e.getKey().contains("/api/v2/log-templates")) // counted in LogTemplateSecurityRouteTest
                 .map(Map.Entry::getKey).sorted().toList();
         // Eight system-log read routes plus the five log detection engine reads (findings, chips, coverage, budget, one
-        // finding), which share the action so the aiview action set stays what the PO decided.
-        assertEquals(8 + 5, mapped.size(), mapped.toString());
+        // finding), which share the action so the aiview action set stays what the PO decided, and the one suppression list
+        // read (design section 7.3), whose writes are their own security_admin actions.
+        assertEquals(8 + 5 + 1, mapped.size(), mapped.toString());
         assertEquals(5, mapped.stream().filter(r -> r.contains("/api/v2/log-findings")).count(), mapped.toString());
+        assertEquals(1, mapped.stream().filter(r -> r.contains("/api/v2/log-suppressions")).count(), mapped.toString());
         assertTrue(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.values().stream()
                 .noneMatch(ActionRegistry.SYSTEM_LOG_READ_UNMASKED::equals));
     }

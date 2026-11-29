@@ -280,7 +280,11 @@ public interface LogDetectionRepository {
     /** Coverage rows in the {@code EVALUATION_FAILED} state, oldest attempt first: the windows the next pass evaluates again. */
     List<CoverageRow> failedEvaluations(int limit);
 
+    /** The finding as a reader sees it: the review state is SUPPRESSED while an active suppression holds it. */
     Optional<FindingRow> finding(String findingId);
+
+    /** The finding with its STORED review state, never the derived SUPPRESSED: what the evaluators decide a reopen on. */
+    Optional<FindingRow> findingStored(String findingId);
 
     /**
      * Inserts a finding, or updates the evidence part of an existing one. The review columns ({@code review_state},
