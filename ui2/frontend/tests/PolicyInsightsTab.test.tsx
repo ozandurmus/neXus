@@ -98,9 +98,9 @@ it("asks the service for the chosen type and grade and starts again from the fir
   fireEvent.click(screen.getByText(/I10 Zero or old hits: 1/));
   await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).includes("type=I10") && String(call[0]).includes("page=0"))).toBe(true));
 });
-it("says a package that is not Check Point is unsupported, not that nothing was found", async () => {
-  mount({ list: { vendor: "PAN", supported: false } });
-  expect(await screen.findByText(/not Check Point/)).toHaveAttribute("data-insights-supported", "false");
+it("says a package whose vendor is not covered is unsupported, not that nothing was found", async () => {
+  mount({ list: { vendor: "ASA", supported: false } });
+  expect(await screen.findByText(/vendor is not covered/)).toHaveAttribute("data-insights-supported", "false");
   expect(screen.queryByLabelText("Package counts")).toBeNull();
   expect(screen.queryByRole("table", { name: "Policy insights" })).toBeNull();
 });

@@ -2547,10 +2547,16 @@ export interface PolicyInsightCounts {
   waitingRules?: PolicyInsightWaiting[];
   hitsCollected: number; hitsMissing: number; disabledRules: number; outsideSecurityRules: number;
 }
+export interface PolicyInsightNotEvaluable {
+  insightType: InsightType; evidenceGrade: "NOT_EVALUABLE"; evidence: string[]; rules: number | null;
+  raiseTo: { evidenceGrade: InsightGrade; insightNeeds: string };
+}
 export interface PolicyInsightsPage {
   vendor: string;
-  /** False for a package that is not Check Point: phase P1 has no insights for it, which is not "nothing found". */
+  /** False for a package whose vendor has no insights (neither Check Point nor Palo Alto): that is not "nothing found". */
   supported: boolean;
+  /** Types or passes the service could not evaluate for this package, each with its reason: never a zero (design 3.1). `rules` null means the whole package. Absent from an older service. */
+  notEvaluable?: PolicyInsightNotEvaluable[];
   insights?: PolicyInsight[]; counts?: PolicyInsightCounts;
   byType?: Record<string, number>; byGrade?: Record<string, number>;
   /** Phase P2a: the I3 union-cover pass in numbers. Absent from an older service. */

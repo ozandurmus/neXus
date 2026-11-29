@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 import { getPolicyInsight, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
-import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, MERGE_CAVEAT, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, coverReasons,
-  insightGradeColor, insightHeadline, raiseText, suggestedActions,
+import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, coverReasons,
+  insightGradeColor, insightHeadline, mergeCaveat, profileNote, raiseText, suggestedActions,
   type ChangeItem, type SuggestedAction } from "./policyInsightActions";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
@@ -59,7 +59,7 @@ const roleLabel = (insight: PolicyInsight, role: InsightRuleRef["insightRole"]) 
   return ROLE_TAG[insight.insightType] || "Rule";
 };
 
-function RuleComparison({ insight, detail, days, openRule, openObject }: { insight: PolicyInsight; detail: PolicyInsightDetail; days: number;
+function RuleComparison({ insight, detail, vendor, days, openRule, openObject }: { insight: PolicyInsight; detail: PolicyInsightDetail; vendor?: string; days: number;
   openRule: (id: string, days: number) => void; openObject: (id: string) => void }) {
   const objects = useMemo(() => new Map<string, PolicyObject>((detail.ruleObjects ?? []).map(o => [o.id, o])), [detail.ruleObjects]);
   // Covering / overlapping rules come first, in policy order, followed by the subject rule.
@@ -85,7 +85,7 @@ function RuleComparison({ insight, detail, days, openRule, openObject }: { insig
     { key: "comment", label: "Comments", render: r => plain(r.comment || "—") },
   ];
   const fill = (kind: Cover | undefined) => kind === "holds" ? m3.primaryContainer : kind === "differs" ? m3.warningContainer : undefined;
-  const reasons = coverReasons(insight, detail);
+  const reasons = coverReasons(insight, detail, vendor);
   const moreOverlapping = insight.insightType === "I4" ? Number(insight.counter?.moreOverlapping ?? 0) : 0;
   const moreCrossed = insight.insightType === "I7" ? Number(insight.counter?.moreCrossed ?? 0) : 0;
   return <>
@@ -141,13 +141,15 @@ function ActionCard({ action, insight, chosen, add }: { action: SuggestedAction;
 
 export interface InsightDetailProps {
   policy: string; insightId: string; days: number;
+  /** The package's vendor from the list response; it picks the vendor words of the client-composed sentences. */
+  vendor?: string;
   openRule: (id: string, days: number) => void; openObject: (id: string) => void;
   /** The planned change of this insight, if any; choosing another action replaces it. */
   planned: ChangeItem | undefined; changeCount: number;
   addChange: (insight: PolicyInsight, action: SuggestedAction, snapshotAt: string | undefined) => void; removeChange: (insightId: string) => void;
   showChanges: () => void; close: () => void;
 }
-export function InsightDetail({ policy, insightId, days, openRule, openObject, planned, changeCount, addChange, removeChange, showChanges, close }: InsightDetailProps) {
+export function InsightDetail({ policy, vendor, insightId, days, openRule, openObject, planned, changeCount, addChange, removeChange, showChanges, close }: InsightDetailProps) {
   const [detail, setDetail] = useState<PolicyInsightDetail | null>(null), [error, setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -165,15 +167,15 @@ export function InsightDetail({ policy, insightId, days, openRule, openObject, p
   if (error) return <>{header("Insight")}<Typography role="alert" sx={{ mt: 2 }}>{error}</Typography></>;
   if (!detail) return <>{header("Insight")}<Typography role="status" sx={{ mt: 2 }}>Loading insight detail…</Typography></>;
   const insight = detail.insight, counter = insight.counter ?? {};
-  const actions = suggestedActions(insight, detail);
+  const actions = suggestedActions(insight, detail, vendor);
   return <>
     {header(`${insight.insightType} · ${TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}`,
       <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} title={GRADE_EXPLAIN[insight.evidenceGrade]} />)}
-    <Typography data-insight-headline sx={{ mt: 1.5, fontSize: 15, fontWeight: 600, lineHeight: 1.45 }}>{insightHeadline(insight, detail)}</Typography>
+    <Typography data-insight-headline sx={{ mt: 1.5, fontSize: 15, fontWeight: 600, lineHeight: 1.45 }}>{insightHeadline(insight, detail, vendor)}</Typography>
     <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>{insight.evidenceGrade}: {GRADE_EXPLAIN[insight.evidenceGrade] ?? "UNKNOWN"} Raise to: {raiseText(insight)}.</Typography>
     {insight.insightCaveats.includes("INSTALL_STATE_NOT_VERIFIED") && <Typography role="note" variant="caption" display="block" sx={{ mt: 0.5, color: m3.warningInk }}>{INSTALL_CAVEAT}</Typography>}
 
-    {insight.rules.length > 0 && <RuleComparison insight={insight} detail={detail} days={days} openRule={openRule} openObject={openObject} />}
+    {insight.rules.length > 0 && <RuleComparison insight={insight} detail={detail} vendor={vendor} days={days} openRule={openRule} openObject={openObject} />}
     {detail.objects.length > 0 && <>
       <Typography component="h3" sx={sectionTitle}>Objects (domain-wide)</Typography>
       <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Objects involved">
@@ -213,20 +215,20 @@ export function InsightDetail({ policy, insightId, days, openRule, openObject, p
         {" "}Overlapping earlier rules: {counter.overlappingRules}{Number(counter.moreOverlapping) > 0 ? ` (+${counter.moreOverlapping} more not listed)` : ""}.</Typography>}
       {counter.partialReason !== undefined && <Typography variant="body2">Not proven: {String(counter.partialReason)}. The rule may or may not overlap earlier rules; nothing is claimed.</Typography>}
     </Box>}
-    {insight.insightType === "I5" && <MergeEvidence insight={insight} />}
+    {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
   </>;
 }
 
 /** I5: the differing cell name, the profile caveat and the fixed merge notice. */
-function MergeEvidence({ insight }: { insight: PolicyInsight }) {
+function MergeEvidence({ insight, vendor }: { insight: PolicyInsight; vendor?: string }) {
   const counter = insight.counter ?? {};
   const cellLabel = DIFFERING_CELL_WORDS[String(counter.differingCell ?? "")] ?? "UNKNOWN";
   return <Box aria-label="Merge evidence" sx={{ mt: 1 }}>
     {counter.mergeReason !== undefined && <Typography variant="body2">Not proven: {String(counter.mergeReason)}. Whether these two adjacent rules can be merged is not proven; nothing is claimed.</Typography>}
     {counter.mergeResult === "MERGE_CANDIDATE" && <Typography variant="body2" data-differing-cell={String(counter.differingCell ?? "")} sx={{ fontWeight: 600 }}>
-      Differing cell: {cellLabel} (the merged cell is the union). No behaviour change for the verdict and the log setting of stored management intent (profile settings are not collected for Check Point).</Typography>}
-    <Typography role="note" variant="caption" display="block" sx={{ mt: 0.5, color: m3.warningInk }}>{MERGE_CAVEAT}</Typography>
+      Differing cell: {cellLabel} (the merged cell is the union). No behaviour change for the verdict and the log setting of stored management intent ({profileNote(vendor)}).</Typography>}
+    <Typography role="note" variant="caption" display="block" sx={{ mt: 0.5, color: m3.warningInk }}>{mergeCaveat(vendor)}</Typography>
   </Box>;
 }
 

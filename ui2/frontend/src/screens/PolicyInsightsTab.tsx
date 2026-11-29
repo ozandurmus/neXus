@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightsPage } from "../auth/adminApi";
+import { getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage } from "../auth/adminApi";
 import { downloadText } from "./DeviceShared";
 import { ChangeListPanel, InsightDetail } from "./PolicyInsightDetail";
 import { PolicyProposalPanel } from "./PolicyProposalPanel";
@@ -12,7 +12,7 @@ import { m3 } from "../theme/m3Theme";
 
 export { COVER_ACTION_WORDS, INSTALL_CAVEAT, TYPE_LABEL, TYPE_SUGGESTION, raiseText } from "./policyInsightActions";
 
-/** Policy Insights phases P1, P2a, P2b, P2c-1 and P2c-2a (POLICY_INSIGHTS_DESIGN_2026_11_24.md): the Check Point Insights tab. Read-only, stored evidence only. */
+/** Policy Insights phases P1, P2a, P2b, P2c-1 and P2c-2a (POLICY_INSIGHTS_DESIGN_2026_11_24.md): the Insights tab of a Check Point or Palo Alto package; a type the service could not evaluate is listed with its reason, never drawn as a zero. Read-only, stored evidence only. */
 const n = (value: number) => value.toLocaleString("en-US");
 export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I7", "I8", "I9", "I10", "I11", "I12"];
 export const INSIGHT_GRADES: readonly InsightGrade[] = ["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"];
@@ -80,6 +80,20 @@ function PackageOverview({ counts, complete, collectedAt }: { counts: PolicyInsi
   </Box>;
 }
 
+/** What the service could not evaluate for this package (design 3.1): one line per row, the reason in the service's own words. Server words and counts only. */
+function NotEvaluableBlock({ rows }: { rows: readonly PolicyInsightNotEvaluable[] }) {
+  if (rows.length === 0) return null;
+  return <Box role="region" aria-label="Not evaluated for this package" data-not-evaluable sx={{ my: 2, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2, bgcolor: m3.scLowest }}>
+    <Typography variant="body2" sx={{ fontWeight: 600 }}>Not evaluated for this package</Typography>
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>These are not results of "nothing found": the evidence needed to decide them is missing.</Typography>
+    <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5, display: "grid", gap: 0.5 }}>
+      {rows.map(r => <Box component="li" key={`${r.insightType}:${r.evidence.join("|")}`} data-not-evaluable-type={r.insightType} sx={{ fontSize: 13 }}>
+        <b>{r.insightType} {TYPE_LABEL[r.insightType] ?? "UNKNOWN"}</b>: {r.evidence.join(" ")} ·{" "}
+        {r.rules === null ? "the whole package" : `${n(r.rules)} ${r.rules === 1 ? "rule" : "rules"}`} · Raise to: {raiseText(r)}</Box>)}
+    </Box>
+  </Box>;
+}
+
 /** Which drawer is open: the detail of the highlighted insight, or the package's change list. */
 type Panel = null | "detail" | "changes";
 
@@ -118,13 +132,16 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     if (kind === "csv") downloadText(name, changeListCsv(changes));
     else downloadText(name, changeListText(changes, { packageName: policyName, masked: masked === true, exportedAt: at }), "text/plain;charset=utf-8");
   };
+  // A type with a null rule count was not evaluated for the whole package: its chip says so instead of a number.
+  const notEvaluable = data?.notEvaluable ?? [];
+  const wholePackage = new Set(notEvaluable.filter(r => r.rules === null).map(r => r.insightType));
   if (!policy) return <Typography role="status">Select a stored policy to view insights.</Typography>;
   return <Box role="tabpanel" aria-label="Insights">
     <Typography variant="body2">Insights read the stored policy and its stored hit counters. Each one carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> rests on evidence whose window is unknown, <b>NOT_EVALUABLE</b> could not be read. No device is contacted.</Typography>
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(r => r + 1)}>Retry insights</Button></Box>}
     {!data && !error && validDays && <Typography role="status">Loading insights…</Typography>}
     {data && !data.supported && <Typography role="status" data-insights-supported="false" sx={{ my: 2 }}>
-      Insights are available for Check Point packages in this phase. This package is not Check Point, so there is nothing to show; this is not a result of "nothing found".</Typography>}
+      Insights are available for Check Point and Palo Alto packages in this phase; this package's vendor is not covered, so there is nothing to show; this is not a result of "nothing found".</Typography>}
     {data && data.supported && data.counts && <>
       <PackageOverview counts={data.counts} complete={data.complete} collectedAt={data.collectedAt} />
       {data.unionCover && <Typography variant="caption" display="block" aria-label="Union cover analysis" sx={{ color: m3.onSurfaceVar }}>
@@ -148,8 +165,9 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
         · {n(data.safeReorder.anchorBlocked)} blocked by an anchor · {n(data.safeReorder.crossesSection)} would leave their section (counted, no insight)
         · {n(data.safeReorder.notProven)} not proven (work budget){data.safeReorder.notEvaluable.length > 0
           ? ` · not evaluated: ${data.safeReorder.notEvaluable.map(r => `${n(r.rules)} ${r.reorderReason}`).join(", ")}` : ""}</Typography>}
+      <NotEvaluableBlock rows={notEvaluable} />
       <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }} aria-label="Insights by type">
-        {INSIGHT_TYPES.map(t => <Chip key={t} label={`${t} ${TYPE_LABEL[t]}: ${data.byType?.[t] ?? 0}`} color={type === t ? "primary" : "default"} onClick={() => { setType(type === t ? "" : t); setPage(0); }} />)}
+        {INSIGHT_TYPES.map(t => <Chip key={t} label={`${t} ${TYPE_LABEL[t]}: ${wholePackage.has(t) ? "not evaluated" : data.byType?.[t] ?? 0}`} title={wholePackage.has(t) ? "Not evaluated for this package; see the list below. This is not a count of zero." : undefined} color={type === t ? "primary" : "default"} onClick={() => { setType(type === t ? "" : t); setPage(0); }} />)}
       </Stack>
       <Stack direction="row" gap={2} flexWrap="wrap" alignItems="flex-start" sx={{ mb: 2 }}>
         <TextField select size="small" label="Insight type" value={type} onChange={e => { setType(e.target.value); setPage(0); }} sx={{ minWidth: 260 }}>
@@ -192,7 +210,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
       <Drawer anchor="right" open={panel !== null} onClose={close} ModalProps={{ disableRestoreFocus: true }}
         PaperProps={{ sx: { width: { xs: "100%", md: 860 }, maxWidth: "100vw", bgcolor: m3.surface } }}>
         <Box role="dialog" aria-modal="true" aria-label={panel === "changes" ? "Change list" : "Insight detail"} sx={{ p: { xs: 2, md: 3 }, overflowWrap: "anywhere" }}>
-          {panel === "detail" && selected && <InsightDetail key={selected} policy={policy} insightId={selected} days={days} openRule={openRule} openObject={openObject}
+          {panel === "detail" && selected && <InsightDetail key={selected} policy={policy} vendor={data.vendor} insightId={selected} days={days} openRule={openRule} openObject={openObject}
             planned={changes.find(c => c.insightId === selected)} changeCount={changes.length} addChange={addChange} removeChange={removeChange}
             showChanges={() => setPanel("changes")} close={close} />}
           {panel === "changes" && <ChangeListPanel items={changes} remove={removeChange} exportText={() => exportList("txt")} exportCsv={() => exportList("csv")}
