@@ -404,6 +404,10 @@ class AuditRedactionPolicyTest {
             "advisory_fix_rule_decision.advisory_id", "advisory_fix_rule_decision.product_key", "advisory_fix_rule_decision.train",
             "advisory_fix_rule_decision.take", "advisory_fix_rule_decision.line_sha256", "advisory_fix_rule_decision.decision",
             "advisory_fix_rule_decision.decided_at",
+            // log_finding_suppression (V282): a rule key, opaque device ids, dates; reasons and actors are tier-2 redacted
+            "log_finding_suppression.suppression_id", "log_finding_suppression.rule_kind", "log_finding_suppression.rule_key",
+            "log_finding_suppression.device_ids", "log_finding_suppression.created_at", "log_finding_suppression.expires_at",
+            "log_finding_suppression.revoked_at",
             // local_credentials
             "local_credentials.algorithm_id", "local_credentials.created_at",
             "local_credentials.created_by_actor_fingerprint", "local_credentials.enabled",
@@ -890,6 +894,8 @@ class AuditRedactionPolicyTest {
             "device_crash_entry.process", 2, "device_crash_alert.process", 2, "system_log_run.detail", 2,
             "log_finding_action.note", 2, "log_finding_action.actor", 2,
             "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
+            "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
+            "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             // V161: keyed content identities are redacted like the anchors.
             "system_log_chunk.plaintext_hmac", 2, "system_log_file.content_hmac", 2,

@@ -62,7 +62,7 @@ public final class LogFindingEvaluator {
         built.sort(Comparator.comparing(FindingRow::windowStart).thenComparing(FindingRow::findingId));
         List<FindingRow> grouped = groupIncidents(deviceId, day, built);
         for (FindingRow f : grouped) {
-            Optional<FindingRow> existing = repository.finding(f.findingId());
+            Optional<FindingRow> existing = repository.findingStored(f.findingId());
             FindingRow carried = carryReview(f, existing);
             if (reopens(existing, carried)) {
                 repository.reopenFinding(SYSTEM_ACTOR, carried, "severity rose from " + existing.get().severity() + " to "

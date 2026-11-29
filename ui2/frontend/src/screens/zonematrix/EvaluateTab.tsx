@@ -16,6 +16,7 @@ import { useFetchOnMount } from "../../shell/useFetchOnMount";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
 import type { ZoneTabProps } from "./ZoneMatrixScreen";
+import { FlagChips } from "./zoneMatrixFlagChips";
 import { Hash, Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
 import {
   evaluateZoneMatrixPolicy, listZoneMatrixPolicies, severityWord, statementWord, zoneErrorLines,
@@ -248,7 +249,7 @@ export function EvaluateTab({ data, notify }: ZoneTabProps) {
       header: "Flags",
       width: 190,
       mono: true,
-      render: (r) => r.flags.length > 0 ? r.flags.join(", ") : "—",
+      render: (r) => r.flags.length > 0 ? <FlagChips flags={r.flags} /> : "—",
     },
   ], []);
 

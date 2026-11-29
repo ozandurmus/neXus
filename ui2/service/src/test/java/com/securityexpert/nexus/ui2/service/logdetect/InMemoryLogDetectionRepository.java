@@ -33,6 +33,14 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     Integer historyOverride;
     /** The failover windows the fake ledger holds (FAILOVER runs that started, one row per member device). */
     final List<FailoverWindow> failoverWindows = new ArrayList<>();
+    /** When set, a finding that an active suppression holds reads as SUPPRESSED, like the SQL of the Jooq repository. */
+    InMemoryLogSuppressionRepository suppressions;
+
+    /** The finding as a reader sees it: SUPPRESSED while an active suppression holds it, else its stored state. */
+    private FindingRow view(FindingRow f) {
+        if (suppressions == null || f == null || !suppressions.holds(f)) return f;
+        return f.withReviewOf(withReview(f, "SUPPRESSED", null, null));
+    }
 
     @Override
     public Settings settings() {
@@ -281,8 +289,13 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     }
 
     @Override
-    public Optional<FindingRow> finding(String findingId) {
+    public Optional<FindingRow> findingStored(String findingId) {
         return Optional.ofNullable(findings.get(findingId));
+    }
+
+    @Override
+    public Optional<FindingRow> finding(String findingId) {
+        return Optional.ofNullable(view(findings.get(findingId)));
     }
 
     /** Like the SQL: an existing row keeps its review columns; only a new row takes the review state of {@code row}. */
@@ -312,7 +325,7 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
 
     @Override
     public List<FindingRow> findings(FindingQuery q) {
-        return findings.values().stream().filter(f -> q.deviceId() == null || f.deviceId().equals(q.deviceId()))
+        return findings.values().stream().map(this::view).filter(f -> q.deviceId() == null || f.deviceId().equals(q.deviceId()))
                 .filter(f -> q.severity() == null || f.severity().equals(q.severity()))
                 .filter(f -> q.reviewState() == null || f.reviewState().equals(q.reviewState()))
                 .filter(f -> q.sinceDay() == null || !f.windowDay().isBefore(q.sinceDay()))
@@ -328,6 +341,15 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     }
 
     @Override
+    public List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay) {
+        List<LocalDateTime> newestFirst = events.stream().filter(e -> e.deviceId().equals(deviceId) && e.markerId().equals("kern.boot")
+                && !e.bucketStart().toLocalDate().isBefore(sinceDay)).map(EventRow::bucketStart).distinct()
+                .sorted(Comparator.reverseOrder()).limit(BOOT_ANCHOR_LIMIT).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        java.util.Collections.reverse(newestFirst);
+        return newestFirst;
+    }
+
+    @Override
     public List<FailoverWindow> failoverWindows(Collection<String> deviceIds, Instant from, Instant to) {
         return failoverWindows.stream().filter(w -> deviceIds.contains(w.deviceId()) && w.start() != null && w.start().isBefore(to)
                 && (w.end() == null || w.end().isAfter(from)))
@@ -340,6 +362,7 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
         Map<String, Integer> counts = new TreeMap<>();
         for (FindingRow f : findings.values()) {
             if (f.windowDay().isBefore(sinceDay) || LogSeverity.rank(f.severity()) < 2) continue;
+            if (suppressions != null && suppressions.holds(f)) continue;
             counts.merge(f.deviceId() + "|" + f.windowDay() + "|" + f.severity(), 1, Integer::sum);
         }
         List<BudgetRow> out = new ArrayList<>();

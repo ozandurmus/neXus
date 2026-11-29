@@ -146,6 +146,7 @@ final class NexusSessionCli {
         System.out.println("  log-findings [deviceId] [severity=..] [state=..] [days=..] [limit=..]   log detection findings (layer A), worst first; counts and pointers only");
         System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget   one finding (on a cluster member it carries the peer member's own count, never corroboration); coverage per source and window; the devices-list chip data; the alert-budget counters");
         System.out.println("  log-finding-ack <id> [note]                    operation_admin and above: acknowledge a finding (audited; raised again on a rise or later evidence)");
+        LogSuppressionCli.printUsage();
         System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
@@ -366,6 +367,7 @@ final class NexusSessionCli {
                     if (args.length > 2) body.put("note", String.join(" ", java.util.Arrays.copyOfRange(args, 2, args.length)));
                     yield print(call("POST", LOG_FINDINGS + "/" + opaque(args[1]) + "/acknowledge", json(body)));
                 }
+                case "log-suppress", "log-suppressions", "log-unsuppress" -> new LogSuppressionCli(this).run(args);
                 case "log-coverage" -> {
                     require(args, 2, "log-coverage <deviceId>");
                     yield print(call("GET", LOG_FINDINGS + "/coverage?device_id=" + java.net.URLEncoder.encode(opaque(args[1]), StandardCharsets.UTF_8), null));

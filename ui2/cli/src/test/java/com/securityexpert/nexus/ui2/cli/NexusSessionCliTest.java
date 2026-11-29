@@ -232,6 +232,51 @@ class NexusSessionCliTest {
     }
 
     @Test
+    void logSuppressionCommandsCallTheSuppressionRoutesAndWriteNeedsYes(@TempDir Path home) throws Exception {
+        java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> bodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] out = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            String id = "00000000-0000-0000-0000-000000000001";
+            assertEquals(0, cli.run(new String[] {"log-suppress", "hw.edac.ce", "FW-TANGO-04,FW-JULIET-06", "30", "known", "noise", "--yes"}));
+            assertEquals(0, cli.run(new String[] {"log-suppress", "hw.edac.ce", "cohort", "30", "known noise", "--yes"}));
+            assertEquals(0, cli.run(new String[] {"log-suppressions"}));
+            assertEquals(0, cli.run(new String[] {"log-suppressions", "--expired"}));
+            assertEquals(0, cli.run(new String[] {"log-unsuppress", id, "no longer noise", "--yes"}));
+            assertEquals(java.util.List.of("POST /api/v2/log-suppressions", "POST /api/v2/log-suppressions", "GET /api/v2/log-suppressions",
+                    "GET /api/v2/log-suppressions?include=expired", "POST /api/v2/log-suppressions/" + id + "/revoke"), calls);
+            assertEquals("{\"rule_key\":\"hw.edac.ce\",\"device_ids\":[\"FW-TANGO-04\",\"FW-JULIET-06\"],\"days\":30,\"reason\":\"known noise\"}",
+                    bodies.get(0));
+            assertEquals("{\"rule_key\":\"hw.edac.ce\",\"scope\":\"COHORT\",\"days\":30,\"reason\":\"known noise\"}", bodies.get(1));
+            assertEquals("{\"reason\":\"no longer noise\"}", bodies.get(4));
+            calls.clear();
+            // no --yes, a bad id, no reason, a bad day count, a bad flag: refused before any call
+            assertEquals(2, cli.run(new String[] {"log-suppress", "hw.edac.ce", "FW-TANGO-04", "30", "reason"}));
+            assertEquals(2, cli.run(new String[] {"log-suppress", "hw.edac.ce", "FW-TANGO-04", "many", "reason", "--yes"}));
+            assertEquals(2, cli.run(new String[] {"log-suppress", "hw.edac.ce", "FW/TANGO", "30", "reason", "--yes"}));
+            assertEquals(2, cli.run(new String[] {"log-suppress", "hw.edac.ce", "FW-TANGO-04", "30", "--yes"}));
+            assertEquals(2, cli.run(new String[] {"log-suppress", "bad key", "FW-TANGO-04", "30", "reason", "--yes"}));
+            assertEquals(2, cli.run(new String[] {"log-unsuppress", id, "reason"}));
+            assertEquals(2, cli.run(new String[] {"log-unsuppress", "../x", "reason", "--yes"}));
+            assertEquals(2, cli.run(new String[] {"log-suppressions", "--all"}));
+            assertTrue(calls.isEmpty(), calls.toString());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void logDetectionCommandsCallTheFindingRoutes(@TempDir Path home) throws Exception {
         java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.List<String> bodies = new java.util.concurrent.CopyOnWriteArrayList<>();

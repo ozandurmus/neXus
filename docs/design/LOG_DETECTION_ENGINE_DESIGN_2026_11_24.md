@@ -710,6 +710,18 @@ cluster pseudonym is illustrative. Each incident card shows:
 - the expected-window label;
 - actions (acknowledge, suppress) for the permitted roles.
 
+*Implementation status (timeline, P1).* The device panel draws one lane per device-local day of the last seven, newest first,
+from the two answers it already reads (no extra fetch). Each lane shows a 24-hour axis (00 06 12 18 24), the findings as
+bars clipped to the day (a window across midnight is drawn on both days; a bar scrolls to its card), the stored `kern.boot`
+anchors as markers (`boot_anchors` of `GET /api/v2/log-findings/coverage`: device-local `at` and `day` only, at most 200,
+newest kept, `boot_anchors_truncated` when the cap is reached; a boot that left no stored evidence is not shown, and the
+sentence `boot_anchors_counts` says so), and the day's coverage windows as cells, per source, in the order the answer gives
+them. A non-evaluated window is a hatched cell with its state word and `UNKNOWN`; a day with no coverage row is drawn as
+"no coverage (UNKNOWN)", never as an empty lane. What it does not show: a clock position for a collection window (the answer
+carries none, so a window is a cell of its day, not a stretch of the axis), an expected number of windows (only the counted
+number is printed), the peer member's state, and anything older than the seven drawn days (counted as "+N more"). The CLI
+`log-coverage` prints the answer as it comes, so the new keys need no CLI change.
+
 A coverage strip shows the states of §7.4 per source.
 
 ```
