@@ -135,4 +135,61 @@ class FortiGatePolicyEvaluationTest {
         assertEquals("REDUNDANT", result.rules().get(rules.get(1).id()).shadowStatus());
         assertEquals("CONFLICT", result.rules().get(rules.get(2).id()).shadowStatus());
     }
+
+    // ---- FGT_CONFIG_UNBALANCED: a damaged stored configuration answers UNKNOWN, never the implicit deny ----
+
+    private static PolicySnapshot fgtText(String text) {
+        var snapshots = FortiGatePolicyMapper.map("dev-fgt-1", "FortiGate dev-fgt-1", "2026-11-14T02:00:00Z", "artefact",
+            FortiGateConfigPolicyParser.parse(text));
+        assertEquals(1, snapshots.size());
+        return snapshots.get(0);
+    }
+    private static final String SSH_DENY = policy(1, with("srcintf \"port1\"", "dstintf \"port2\"", "service \"SSH\"", "action deny"));
+    private static final String HTTPS_ACCEPT = policy(2, with("srcintf \"port1\"", "dstintf \"port2\"", "service \"HTTPS\"", "action accept"));
+
+    @Test void aTruncatedConfigurationAnswersUnknownForAFlowALostAcceptPolicyWouldHaveAllowed() {
+        // The text stops after policy 1: policy 2 (accept HTTPS) and the closing end were lost.
+        var truncated = fgtText(HEAD + "config firewall policy\n" + SSH_DENY);
+        assertEquals(List.of("FGT_CONFIG_UNBALANCED"), truncated.failures().stream().map(f -> f.reason()).toList());
+        for (String flow : List.of("tcp/443", "tcp/22", "tcp/8080")) {
+            var r = run(truncated, "192.0.2.5", "198.51.100.20", flow, "port1", "port2");
+            assertEquals("UNKNOWN", r.get("verdict"), flow);
+            assertNotEquals(PolicyLookup.FGT_IMPLICIT_DENY, r.get("lookupReason"), flow);
+            assertTrue(String.valueOf(r.get("lookupReason")).contains("incomplete"), String.valueOf(r.get("lookupReason")));
+        }
+        // The same text, read whole, still answers as before.
+        var whole = fgtText(HEAD + "config firewall policy\n" + SSH_DENY + HTTPS_ACCEPT + "end\n");
+        assertTrue(whole.failures().isEmpty(), String.valueOf(whole.failures()));
+        assertEquals("ALLOWED", run(whole, "192.0.2.5", "198.51.100.20", "tcp/443", "port1", "port2").get("verdict"));
+        assertEquals("DENIED", run(whole, "192.0.2.5", "198.51.100.20", "tcp/22", "port1", "port2").get("verdict"));
+        var implicit = run(whole, "192.0.2.5", "198.51.100.20", "tcp/8080", "port1", "port2");
+        assertEquals("DENIED", implicit.get("verdict"));
+        assertEquals(PolicyLookup.FGT_IMPLICIT_DENY, implicit.get("lookupReason"));
+    }
+
+    @Test void aStrayEndAndALostNextAreUnknownToo() {
+        var stray = fgtText(HEAD + "config firewall policy\n" + SSH_DENY + "end\nend\n");
+        assertEquals("UNKNOWN", run(stray, "192.0.2.5", "198.51.100.20", "tcp/8080", "port1", "port2").get("verdict"));
+        var lostNext = fgtText(HEAD + "config firewall policy\n" + SSH_DENY.replace("    next\n", "") + HTTPS_ACCEPT + "end\n");
+        assertEquals("UNKNOWN", run(lostNext, "192.0.2.5", "198.51.100.20", "tcp/8080", "port1", "port2").get("verdict"));
+    }
+
+    @Test void hygieneNeverReportsNotShadowedOnADamagedConfiguration() {
+        Instant now = Instant.parse("2026-11-14T12:00:00Z");
+        var whole = fgtText(HEAD + "config firewall policy\n" + SSH_DENY + HTTPS_ACCEPT + "end\n");
+        var wholeResult = PolicyHygiene.analyze(whole, 90, now, 250000);
+        for (var rule : whole.sections().get(0).rules())
+            assertEquals("NOT_SHADOWED", wholeResult.rules().get(rule.id()).shadowStatus());
+
+        var damaged = fgtText(HEAD + "config firewall policy\n" + SSH_DENY + HTTPS_ACCEPT);
+        assertFalse(damaged.failures().isEmpty());
+        var damagedResult = PolicyHygiene.analyze(damaged, 90, now, 250000);
+        assertFalse(damaged.sections().get(0).rules().isEmpty());
+        for (var rule : damaged.sections().get(0).rules()) {
+            var a = damagedResult.rules().get(rule.id());
+            assertNotEquals("NOT_SHADOWED", a.shadowStatus());
+            assertEquals("UNKNOWN", a.shadowStatus());
+            assertEquals("snapshot collection incomplete", a.shadowReason());
+        }
+    }
 }
