@@ -60,11 +60,16 @@ const WORDS: Readonly<Record<string, string>> = {
   INGRESS_HINT_NOT_FOUND: "The ingress unit named in the query is not in the held topology.",
   INGRESS_INTERFACE_NOT_FOUND: "The ingress interface named in the query is not on that unit.",
   INGRESS_INFERRED: "The first hop was inferred from the source address, not given in the query.",
+  INGRESS_CANDIDATES_AGREE: "Several ingress candidates were traced and all gave the same decided verdict, so the verdict does not depend on which one the source sits behind; the ingress itself stays ambiguous.",
+  SOURCE_IS_UNIT_ADDRESS: "The source is an address an enrolled unit holds itself: the result traces a packet entering on that segment; the rules for traffic from the box itself are not modelled.",
+  DESTINATION_IS_UNIT_ADDRESS: "The destination is an address an enrolled unit holds itself: traffic to the box is not modelled as such.",
   // ---- terminations
   DELIVERED: "The packet reaches the destination segment.",
   EXITS_KNOWN_TOPOLOGY: "The path leaves the known topology (a cloud or an unmanaged next hop); nothing beyond is evaluated.",
   BLOCKED: "The packet is dropped at the marked hop.",
   NO_ROUTE: "No route for the destination on this unit.",
+  ROUTE_TABLE_EMPTY: "The unit's route table holds no route at all in this context: nothing was collected or attributed there. This is a collection gap, not proof that no route exists; the verdict stays UNKNOWN.",
+  DESTINATION_IN_KNOWN_TOPOLOGY: "The path left the known topology although the destination lies on a segment an enrolled unit is attached to: the unit in between is not enrolled (or not attached) and the path beyond the exit is not evaluated.",
   ROUTING_LOOP: "The route returns to a unit already on the path: a routing loop.",
   HOP_LIMIT: "The hop limit was reached before the destination.",
   ANALYSIS_BUDGET: "The analysis budget was exhausted before the destination.",
@@ -77,6 +82,8 @@ const WORDS: Readonly<Record<string, string>> = {
   // ---- hop reasons (routing, binding, policy)
   FIRST_MATCHING_RULE: "Decided by the first matching rule.",
   ALL_ORDERED_LAYERS_ALLOWED: "Every ordered layer allows it.",
+  EXIT_VIA_DEFAULT_ROUTE: "The path leaves the known topology through a default route (0.0.0.0/0).",
+  EXIT_VIA_VSX_WARP: "The route leaves through a VSX warp link; it is kept as a cloud segment until a measured fixture proves the far side.",
   ROUTE_DISCARD: "The forwarding route is a discard (blackhole) route: routing drops the packet before any rule.",
   ROUTE_ACTIVE_UNKNOWN: "The best route's active state is not recorded: whether it forwards is UNKNOWN.",
   ROUTE_SELECTION_AMBIGUOUS: "Several equally specific routes are neither all equal-cost nor separated by a known metric.",
@@ -154,6 +161,18 @@ const WORDS: Readonly<Record<string, string>> = {
 /** The one-line meaning of a code; a code the table does not know is written as it is. */
 export function explain(code: string): string {
   return WORDS[code] ?? code;
+}
+
+/**
+ * The code that says how a branch ended. A branch that ended without a route on an UNKNOWN verdict can carry a more
+ * specific reason than its termination (`ROUTE_TABLE_EMPTY`: nothing was collected; `ACTIVE_MEMBER_UNPROVEN`: the
+ * route table was withheld). The termination alone ("no route") would read as a proven absence of a route, so the
+ * specific reason is the one that is written.
+ */
+export function branchEndCode(branch: Pick<PathBranch, "termination" | "verdict" | "verdict_reason">): string {
+  const refined = branch.verdict === "UNKNOWN" && branch.termination === "NO_ROUTE"
+    && (branch.verdict_reason === "ROUTE_TABLE_EMPTY" || branch.verdict_reason === "ACTIVE_MEMBER_UNPROVEN");
+  return refined ? branch.verdict_reason : branch.termination;
 }
 
 /** The hops that must resolve favourably before this hop's own evaluation counts: every earlier UNKNOWN hop of the branch. */
