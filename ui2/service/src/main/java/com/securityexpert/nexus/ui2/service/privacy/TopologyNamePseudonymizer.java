@@ -460,31 +460,36 @@ public class TopologyNamePseudonymizer {
      * rebuilt only when the dictionary grew. Measured 2026-09-22: copying and sorting the whole dictionary and replacing name by name for every string field made an aiview /devices response
      * ~4x slower than the same response unmasked.
      */
-    private volatile java.util.regex.Pattern knownNames;
-    private volatile int knownNamesSize = -1;
+    private record KnownNames(int size, java.util.regex.Pattern pattern) {
+    }
+
+    /** Size and pattern are published together: a reader never pairs a new size with the previous pattern. */
+    private volatile KnownNames knownNames;
 
     private static final Pattern MINTED_PSEUDONYM = Pattern.compile(
             "^(?:FW|CLS|VS|DOM|MD|POL|RULE|ADDR|GRP|SVC|APP|TAG|ZONE|PROF|OBJ)-[A-Z]+-(?:\\d{2,4}|M\\d{1,2})(?:-(?:M\\d{1,2}|\\d{2,4}))?$");
 
     private java.util.regex.Pattern knownNamesPattern() {
         int size = rawNameToPseudonym.size();
-        java.util.regex.Pattern current = knownNames;
-        if (current != null && size == knownNamesSize) {
-            return current;
+        KnownNames current = knownNames;
+        if (current != null && size == current.size()) {
+            return current.pattern();
         }
         synchronized (this) {
-            if (knownNames != null && rawNameToPseudonym.size() == knownNamesSize) {
-                return knownNames;
+            current = knownNames;
+            if (current != null && rawNameToPseudonym.size() == current.size()) {
+                return current.pattern();
             }
             java.util.List<String> names = rawNameToPseudonym.keySet().stream()
                     .sorted((a, b) -> Integer.compare(b.length(), a.length())).toList();
-            knownNamesSize = rawNameToPseudonym.size();
-            knownNames = names.isEmpty() ? null
+            // The size is the snapshot's own: a name registered while this pattern is built makes the next call rebuild.
+            java.util.regex.Pattern compiled = names.isEmpty() ? null
                     : java.util.regex.Pattern.compile("(?<![A-Za-z0-9])(?:"
                             + names.stream().map(java.util.regex.Pattern::quote)
                                     .collect(java.util.stream.Collectors.joining("|"))
                             + ")(?![A-Za-z0-9])");
-            return knownNames;
+            knownNames = new KnownNames(names.size(), compiled);
+            return compiled;
         }
     }
 
@@ -572,7 +577,10 @@ public class TopologyNamePseudonymizer {
         if (rawNameToPseudonym.containsKey(enclosing)) {
             return mintedPseudonyms.contains(enclosing);
         }
-        return mintedPseudonyms.contains(enclosing) || MINTED_PSEUDONYM.matcher(enclosing).matches();
+        // The shape protects a pseudonym issued elsewhere (another process, before a restart), never a real name that
+        // itself has that shape: FW-DC-01 followed by -02 or -M1 is still the real name FW-DC-01.
+        return mintedPseudonyms.contains(enclosing) || (MINTED_PSEUDONYM.matcher(enclosing).matches()
+                && !MINTED_PSEUDONYM.matcher(text.substring(matchStart, matchEnd)).matches());
     }
 
     private static boolean isTokenOrHyphen(char c) {

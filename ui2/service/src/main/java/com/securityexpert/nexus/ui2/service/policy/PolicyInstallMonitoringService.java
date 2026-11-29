@@ -203,7 +203,8 @@ public final class PolicyInstallMonitoringService {
      * Council Fix (a) &amp; (c): Check Point state derivation is computed strictly PER PACKAGE
      * (comparing the package's own {@code packageLastChangeAt} and {@code packageName} against the
      * gateway's direct {@code cpstat} read), never from the MDS domain's last-published session.
-     * Non-VS0 virtual system contexts require candidate read {@code GI-1} and remain {@code UNKNOWN}
+     * Contract 3.1 step 1 names the VS0 contexts ("", "0", "VS0", "physical"); any other context token (a
+     * {@code vs_0} spelling included) needs candidate read {@code GI-1} and remains {@code UNKNOWN}
      * with {@link #REASON_NEEDS_UNAPPROVED_READ_GI1}.
      */
     public static DerivedStatus deriveCheckPointState(
@@ -256,7 +257,6 @@ public final class PolicyInstallMonitoringService {
         }
         return !("0".equals(normalized)
                 || "vs0".equalsIgnoreCase(normalized)
-                || "vs_0".equalsIgnoreCase(normalized)
                 || "physical".equalsIgnoreCase(normalized));
     }
 
@@ -281,7 +281,7 @@ public final class PolicyInstallMonitoringService {
             }
             if (directInstall.policyName().isPresent()) {
                 String reported = directInstall.policyName().get().trim();
-                if (!reported.isEmpty() && dgName != null && !dgName.isEmpty() && !reported.equals(dgName)) {
+                if (!reported.isEmpty() && !reported.equals(dgName)) {
                     return new DerivedStatus(STATE_NOT_INSTALLED, null, "Firewall reports a different policy container");
                 }
             }
