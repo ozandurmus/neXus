@@ -146,8 +146,7 @@ public final class LayerBEvaluator {
             boolean spike = rateEvaluable && z >= RATE_Z && t.peakHour() >= LogSeverity.RATE_MULTIPLE * Math.max(m, 1.0)
                     && t.peakHour() >= xMin;
             Prevalence p = in.prevalence().getOrDefault(t.templateId(), new Prevalence(0, 0));
-            boolean rare = p.cohort() >= LogSeverity.MIN_COHORT && (double) p.otherDevices() / p.cohort() <= FLEET_RARE_SHARE
-                    && (isNew || spike);
+            boolean rare = fleetRare(p.cohort(), p.otherDevices()) && (isNew || spike);
             List<String> kinds = new ArrayList<>();
             if (rare) kinds.add("FLEET_RARE");
             if (spike) kinds.add("RATE_SPIKE");
@@ -175,6 +174,15 @@ public final class LayerBEvaluator {
         List<FindingRow> grouped = groupIncidents(in.deviceId(), in.day(), out);
         grouped.sort(Comparator.comparingDouble((FindingRow f) -> -f.layerB().score()).thenComparing(f -> f.layerB().templateId()));
         return grouped;
+    }
+
+    /**
+     * The one definition of "rare in the fleet" (design 4.3, FLEET_RARE share): a cohort of at least
+     * {@value LogSeverity#MIN_COHORT} devices and at most {@value #FLEET_RARE_SHARE} of it carrying the template apart from the
+     * device itself. The fleet rare-events view uses this same function.
+     */
+    static boolean fleetRare(int cohort, int otherDevices) {
+        return cohort >= LogSeverity.MIN_COHORT && (double) otherDevices / cohort <= FLEET_RARE_SHARE;
     }
 
     /** S of a template; with the marker list switched off (the 4.5 information run) a marker template weighs 0.3. */

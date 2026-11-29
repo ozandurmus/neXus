@@ -1,0 +1,151 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+
+import type { LogRareAnswer, LogRareDetailAnswer, LogRareTemplate } from "../src/auth/adminApi";
+import { LogRareEventsPanel } from "../src/components/settings/LogRareEventsPanel";
+import { m3Theme } from "../src/theme/m3Theme";
+
+/**
+ * Administration > Notifications and logging > Rare log events (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9).
+ * Synthetic data only: opaque template ids, vocabulary forms and FW-TANGO-NN pseudonyms, never a log line.
+ */
+const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn() }));
+
+vi.mock("../src/auth/adminApi", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
+  return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked };
+});
+
+const T1 = `t${"1".padStart(31, "0")}`;
+const P1 = `p${"2".padStart(31, "0")}`;
+
+const row = (over: Partial<LogRareTemplate>): LogRareTemplate => ({
+  template_id: T1, template_text: "kernel: <*> link is down", source_key: "cp_messages", provenance: "PROVISIONAL", severity_weight: 0.3,
+  template_class: "UNCLASSED", devices: 2, cohort_devices: 20, fleet_first_seen: "2026-10-01", fleet_first_seen_basis: "CATALOG",
+  first_counted_day: "2026-11-13", lines: 14, trend: "RISING", max_score: 41.5, ...over,
+});
+
+const envelope = {
+  p2_enabled: true, catalog_version: "cat-3", window: { days: 7, from: "2026-11-13", to: "2026-11-19", basis: "closed device-local days; today is not indexed yet" },
+  time_basis: "DEVICE_LOCAL",
+  coverage: [{ source_key: "cp_messages", cohort_devices: 20, cohort_devices_needed: 10, device_days_needed: 7, indexed_days: 7, newest_indexed_day: "2026-11-19", judged: true }],
+  cohort_devices: 20, indexed_days: 7, newest_indexed_day: "2026-11-19",
+  counts: "devices = distinct devices with a count row of the template in the window; cohort = devices with at least 7 indexed days",
+} as const;
+
+const okAnswer: LogRareAnswer = {
+  ...envelope, state: "OK", summary: "2 rare templates; 20 devices over 7 indexed days", total: 5, shown: 2, more: 3, more_text: "+3 more",
+  templates: [row({}), row({ template_id: P1, template_text: "update service failed code <NUM>", provenance: "PROVISIONAL", fleet_first_seen: null,
+    fleet_first_seen_basis: "UNKNOWN", trend: "UNKNOWN", max_score: null, devices: 1 })],
+};
+
+const detail: LogRareDetailAnswer = {
+  ...envelope, state: "OK", summary: "2 devices over 7 indexed days",
+  template: {
+    ...row({}), rare: true, other_devices: 1, rare_reason: null,
+    daily: [{ day: "2026-11-13", lines: 4, devices: 2, indexed: true }, { day: "2026-11-14", lines: 0, devices: 0, indexed: false }],
+    device_list: [{ device_id: "dev-001", hostname: "FW-TANGO-04" }, { device_id: "dev-002", hostname: "FW-JULIET-06" }],
+    devices_total: 52, devices_more: 50, devices_more_text: "+50 more",
+    findings: [{ finding_id: "f".repeat(32), device_id: "dev-001", hostname: "FW-TANGO-04", severity: "ATTENTION", score: 41.5, review_state: "OPEN", window_day: "2026-11-18" }],
+    findings_total: 1, findings_total_is_lower_bound: false, findings_more: 0, findings_more_text: null,
+  },
+};
+
+function mount() {
+  return render(<ThemeProvider theme={m3Theme}><LogRareEventsPanel /></ThemeProvider>);
+}
+
+describe("LogRareEventsPanel", () => {
+  beforeEach(() => {
+    api.list.mockReset().mockResolvedValue(okAnswer);
+    api.one.mockReset().mockResolvedValue(detail);
+    api.masked.mockReset().mockReturnValue(false);
+  });
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("lists the rare templates with their columns, what the counts count and the age of the evidence", async () => {
+    mount();
+    const table = await screen.findByTestId("rare-table");
+    expect(within(table).getByText("kernel: <*> link is down")).toBeInTheDocument();
+    expect(within(screen.getByTestId(`rare-row-${T1}`)).getByText("2 of 20 devices")).toBeInTheDocument();
+    expect(screen.getByTestId(`rare-row-${T1}`)).toHaveTextContent("RISING");
+    expect(screen.getByTestId(`rare-row-${T1}`)).toHaveTextContent("41.5");
+    expect(screen.getByTestId(`rare-row-${T1}`)).toHaveTextContent("2026-10-01");
+    // a provisional template with no known fleet first-seen day says UNKNOWN and has no score
+    expect(screen.getByTestId(`rare-row-${P1}`)).toHaveTextContent("UNKNOWN");
+    expect(screen.getByTestId(`rare-row-${P1}`)).toHaveTextContent("no finding");
+    expect(screen.getByTestId("rare-evidence-age")).toHaveTextContent("catalog cat-3; newest indexed day 2026-11-19");
+    expect(screen.getByTestId("rare-counts")).toHaveTextContent("devices = distinct devices");
+    expect(screen.getByTestId("rare-more")).toHaveTextContent("+3 more (2 of 5 shown)");
+    expect(screen.getByTestId("rare-summary")).toHaveTextContent("20 devices over 7 indexed days");
+    expect(screen.queryByTestId("rare-state-word")).toBeNull();
+    // read-only: no button acts, only the expanders and Refresh
+    expect(screen.queryByRole("button", { name: /acknowledge|suppress|freeze|save/i })).toBeNull();
+  });
+
+  it("expands a row to its devices, per-day counts and findings from the detail route", async () => {
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: `Show devices of ${T1}` }));
+    const detailBox = await screen.findByTestId(`rare-detail-${T1}`);
+    expect(api.one).toHaveBeenCalledWith(T1, 7);
+    expect(within(screen.getByTestId("rare-devices")).getByText("FW-TANGO-04")).toBeInTheDocument();
+    expect(screen.getByTestId("rare-devices-more")).toHaveTextContent("+50 more");
+    expect(screen.getByTestId("rare-daily")).toHaveTextContent("11-13: 4 / 2");
+    // an unindexed day is UNKNOWN, never a zero
+    expect(screen.getByTestId("rare-daily")).toHaveTextContent("11-14: UNKNOWN");
+    expect(detailBox).toHaveTextContent("ATTENTION score 41.5 · OPEN · FW-TANGO-04 · 2026-11-18");
+    expect(detailBox).toHaveTextContent("Rare: 1 other device(s) of 20 carried it");
+    fireEvent.click(screen.getByRole("button", { name: `Hide devices of ${T1}` }));
+    expect(screen.queryByTestId(`rare-detail-${T1}`)).toBeNull();
+  });
+
+  it("re-reads the list when the window changes", async () => {
+    mount();
+    await screen.findByTestId("rare-table");
+    expect(api.list).toHaveBeenLastCalledWith(7, "");
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Window" }));
+    fireEvent.click(await screen.findByRole("option", { name: "last 14 days" }));
+    await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(14, ""));
+  });
+
+  it.each([
+    ["P2_OFF", "switched off"],
+    ["NO_FROZEN_CATALOG", "No template catalog is frozen"],
+    ["NOT_ENOUGH_COVERAGE", "UNKNOWN, not \"nothing rare\""],
+  ] as const)("%s says why nothing is shown and never reads as nothing rare", async (state, word) => {
+    api.list.mockResolvedValue({
+      ...okAnswer, state, total: 0, shown: 0, more: 0, more_text: null, templates: [], catalog_version: null, newest_indexed_day: null,
+      summary: state === "NOT_ENOUGH_COVERAGE" ? "Not enough coverage to judge rarity: 4 devices have at least 7 indexed days (at least 10 needed) and 7 days of the window are indexed." : "nothing",
+      coverage: [{ ...envelope.coverage[0], cohort_devices: 4, judged: false }],
+    });
+    mount();
+    expect(await screen.findByTestId("rare-state")).toHaveTextContent(state);
+    expect(screen.getByTestId("rare-state-word")).toHaveTextContent(word);
+    expect(screen.queryByTestId("rare-table")).toBeNull();
+    expect(screen.queryByText(/No rare templates/)).toBeNull();
+    expect(screen.getByTestId("rare-coverage")).toHaveTextContent("NOT judged");
+    expect(screen.getByTestId("rare-evidence-age")).toHaveTextContent("no indexed day in the window");
+  });
+
+  it("an OK answer with no rare template still carries the coverage counts", async () => {
+    api.list.mockResolvedValue({ ...okAnswer, total: 0, shown: 0, more: 0, more_text: null, templates: [], summary: "No rare templates; 20 devices over 7 indexed days" });
+    mount();
+    expect(await screen.findByTestId("rare-summary")).toHaveTextContent("No rare templates; 20 devices over 7 indexed days");
+    expect(screen.queryByTestId("rare-table")).toBeNull();
+    expect(screen.queryByTestId("rare-more")).toBeNull();
+  });
+
+  it("shows the masked flag when the server masked the answer", async () => {
+    api.masked.mockReturnValue(true);
+    mount();
+    expect(await screen.findByText("Masked view: device names are pseudonyms")).toBeInTheDocument();
+  });
+
+  it("says a refusal is a restriction, not a fault", async () => {
+    api.list.mockRejectedValue({ status: 403, body: { error: "ACTION_REFUSED" } });
+    mount();
+    expect(await screen.findByText(/Rare log events/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+});

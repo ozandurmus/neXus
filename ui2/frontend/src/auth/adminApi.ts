@@ -3535,6 +3535,110 @@ export const freezeLogCatalog = (version: string) =>
   call<LogCatalogFreezeAnswer>(`/api/v2/config/log-detection/catalogs/${encodeURIComponent(version)}/freeze`, "POST", {});
 
 // ---------------------------------------------------------------------------------------------------------------
+// Fleet rare log events (`GET /api/v2/log-templates`, `GET /api/v2/log-templates/{id}`; CLI `log-templates`, `log-template`;
+// LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9). Read-only: template ids, vocabulary forms, counts and closed words,
+// never a log line.
+
+export type LogRareState = "P2_OFF" | "NO_FROZEN_CATALOG" | "NOT_ENOUGH_COVERAGE" | "OK";
+export type LogRareTrend = "NEW" | "RISING" | "FALLING" | "FLAT" | "UNKNOWN";
+
+export interface LogRareCoverage {
+  readonly source_key: string;
+  readonly cohort_devices: number;
+  readonly cohort_devices_needed: number;
+  readonly device_days_needed: number;
+  readonly indexed_days: number;
+  readonly newest_indexed_day: string | null;
+  readonly judged: boolean;
+}
+
+export interface LogRareTemplate {
+  readonly template_id: string;
+  readonly template_text: string | null;
+  readonly source_key: string;
+  readonly provenance: string;
+  readonly severity_weight: number;
+  readonly template_class: string;
+  readonly devices: number;
+  readonly cohort_devices: number;
+  readonly fleet_first_seen: string | null;
+  readonly fleet_first_seen_basis: string;
+  readonly first_counted_day: string | null;
+  readonly lines: number;
+  readonly trend: LogRareTrend;
+  readonly max_score: number | null;
+}
+
+export interface LogRareEnvelope {
+  readonly state: LogRareState;
+  readonly p2_enabled: boolean;
+  readonly catalog_version: string | null;
+  readonly window: { readonly days: number; readonly from: string; readonly to: string; readonly basis: string };
+  readonly time_basis: string;
+  readonly coverage: readonly LogRareCoverage[];
+  readonly cohort_devices: number;
+  readonly indexed_days: number;
+  readonly newest_indexed_day: string | null;
+  readonly counts: string;
+  readonly summary: string;
+}
+
+export interface LogRareAnswer extends LogRareEnvelope {
+  readonly total: number;
+  readonly shown: number;
+  readonly more: number;
+  readonly more_text: string | null;
+  readonly templates: readonly LogRareTemplate[];
+}
+
+export interface LogRareDevice {
+  readonly device_id: string;
+  readonly hostname: string | null;
+}
+
+export interface LogRareDay {
+  readonly day: string;
+  readonly lines: number;
+  readonly devices: number;
+  readonly indexed: boolean;
+}
+
+export interface LogRareFinding extends LogRareDevice {
+  readonly finding_id: string;
+  readonly severity: string;
+  readonly score: number;
+  readonly review_state: string;
+  readonly window_day: string;
+}
+
+export interface LogRareTemplateDetail extends LogRareTemplate {
+  readonly rare: boolean | null;
+  readonly other_devices: number | null;
+  readonly rare_reason: string | null;
+  readonly daily: readonly LogRareDay[];
+  readonly device_list: readonly LogRareDevice[];
+  readonly devices_total: number;
+  readonly devices_more: number;
+  readonly devices_more_text: string | null;
+  readonly findings: readonly LogRareFinding[];
+  readonly findings_total: number;
+  readonly findings_total_is_lower_bound: boolean;
+  readonly findings_more: number;
+  readonly findings_more_text: string | null;
+}
+
+export interface LogRareDetailAnswer extends LogRareEnvelope {
+  readonly template: LogRareTemplateDetail | null;
+}
+
+export const getLogRareTemplates = (days = 7, source = "", limit = 50) =>
+  call<LogRareAnswer>(
+    `/api/v2/log-templates?rare=true&days=${days}&limit=${limit}${source ? `&source=${encodeURIComponent(source)}` : ""}`, "GET");
+
+export const getLogRareTemplate = (templateId: string, days = 7) =>
+  call<LogRareDetailAnswer>(`/api/v2/log-templates/${encodeURIComponent(templateId)}?days=${days}`, "GET");
+
+// ---------------------------------------------------------------------------------------------------------------
 // Operations › Device health (`GET /api/v2/system-logs/health`, `syslog-health`; docs/design/SYSTEM_HEALTH_SCREEN_2026_10_20.md).
 // Counters and state words over what the system-log programme already stores; the server computes a snapshot in the
 // background and says so (`computation.state`): COMPUTING until the first snapshot, REFRESHING while a stale one is served.

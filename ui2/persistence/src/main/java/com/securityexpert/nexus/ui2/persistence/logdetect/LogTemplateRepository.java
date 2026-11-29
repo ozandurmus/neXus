@@ -156,6 +156,49 @@ public interface LogTemplateRepository {
     /** Vocabulary forms of provisional ids. */
     Map<String, String> provisionalTexts(Collection<String> templateIds);
 
+    // ------------------------------------------------------------ fleet rare-events reads (design section 9; read-only)
+
+    /**
+     * What one template did across the fleet in a window: the distinct devices that have a count row of it, the lines, and
+     * the first and last device-local day counted. {@code severityWeight} and {@code markerId} are the strongest and the
+     * first marker of its count rows (the only S a provisional template has).
+     */
+    record TemplateWindowRow(String sourceKey, String templateId, boolean provisional, double severityWeight, String markerId,
+            int devices, long lines, LocalDate firstDay, LocalDate lastDay) {
+    }
+
+    /** One template on one device-local day: devices that counted it and their lines. */
+    record TemplateDayRow(String templateId, LocalDate day, int devices, long lines) {
+    }
+
+    /** A layer-B finding that cites a template: ids, closed words and numbers only, never a line. */
+    record TemplateFindingRow(String findingId, String deviceId, String severity, double score, String reviewState,
+            LocalDate windowDay) {
+    }
+
+    /**
+     * Per template of the source with a count row in {@code [from, toExclusive)} under the catalog version: the fleet
+     * figures, restricted to templates carried by at most {@code maxDevices} devices.
+     */
+    List<TemplateWindowRow> templateWindowStats(String catalogVersion, String sourceKey, LocalDate from, LocalDate toExclusive,
+            int maxDevices);
+
+    /** Per template and device-local day of {@code [from, toExclusive)}: devices and lines, in template and day order. */
+    List<TemplateDayRow> templateDayStats(String catalogVersion, String sourceKey, Collection<String> templateIds,
+            LocalDate from, LocalDate toExclusive);
+
+    /** Distinct device-local days of {@code [from, toExclusive)} with an INDEXED P2 chunk of any device for the source, ascending. */
+    List<LocalDate> fleetIndexedDays(String catalogVersion, String sourceKey, LocalDate from, LocalDate toExclusive);
+
+    /** Vocabulary form and first counted day of provisional ids. */
+    Map<String, ProvisionalTemplate> provisionalTemplates(Collection<String> templateIds);
+
+    /** The highest score of the layer-B findings that cite each template, window day in {@code [from, toExclusive)}; templates without one are absent. */
+    Map<String, Double> templateMaxScores(Collection<String> templateIds, LocalDate from, LocalDate toExclusive);
+
+    /** Layer-B findings that cite the template with window day in {@code [from, toExclusive)}, highest score first, at most {@code limit}. */
+    List<TemplateFindingRow> templateFindings(String templateId, LocalDate from, LocalDate toExclusive, int limit);
+
     // ------------------------------------------------------------ layer-B findings (design section 7.2)
 
     /**

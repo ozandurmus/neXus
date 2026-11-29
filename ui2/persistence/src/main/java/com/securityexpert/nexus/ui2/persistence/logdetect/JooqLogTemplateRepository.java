@@ -473,6 +473,109 @@ public final class JooqLogTemplateRepository implements LogTemplateRepository {
         return out;
     }
 
+    // ------------------------------------------------------------ fleet rare-events reads
+
+    @Override
+    public List<TemplateWindowRow> templateWindowStats(String catalogVersion, String sourceKey, LocalDate from, LocalDate toExclusive,
+            int maxDevices) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select template_id, bool_or(provisional) as provisional, "
+                + "cast(max(severity_weight) as double precision) as sw, min(marker_id) as marker, "
+                + "count(distinct device_id) as devices, sum(line_count) as lines, "
+                + "cast(min(bucket_start) as date) as first_day, cast(max(bucket_start) as date) as last_day "
+                + "from log_template_count where catalog_version = {0} and source_key = {1} "
+                + "and bucket_start >= cast({2} as date) and bucket_start < cast({3} as date) "
+                + "group by template_id having count(distinct device_id) <= {4} order by template_id",
+                catalogVersion, sourceKey, from.toString(), toExclusive.toString(), maxDevices)
+                .map(r -> new TemplateWindowRow(sourceKey, r.get("template_id", String.class), r.get("provisional", Boolean.class),
+                        r.get("sw", Double.class), r.get("marker", String.class), r.get("devices", Integer.class),
+                        r.get("lines", Long.class), r.get("first_day", LocalDate.class), r.get("last_day", LocalDate.class))));
+    }
+
+    @Override
+    public List<TemplateDayRow> templateDayStats(String catalogVersion, String sourceKey, Collection<String> templateIds,
+            LocalDate from, LocalDate toExclusive) {
+        if (templateIds.isEmpty()) return List.of();
+        List<TemplateDayRow> out = new ArrayList<>();
+        List<String> ids = new ArrayList<>(templateIds);
+        for (int i = 0; i < ids.size(); i += BATCH) {
+            List<String> part = ids.subList(i, Math.min(ids.size(), i + BATCH));
+            int n = part.size();
+            transactions.inTransaction(dsl -> {
+                dsl.fetch("select template_id, cast(bucket_start as date) as day, count(distinct device_id) as devices, "
+                        + "sum(line_count) as lines from log_template_count where template_id in (" + inList(part) + ") "
+                        + "and catalog_version = {" + n + "} and source_key = {" + (n + 1) + "} "
+                        + "and bucket_start >= cast({" + (n + 2) + "} as date) and bucket_start < cast({" + (n + 3) + "} as date) "
+                        + "group by template_id, cast(bucket_start as date)",
+                        binds(part, catalogVersion, sourceKey, from.toString(), toExclusive.toString()))
+                        .forEach(r -> out.add(new TemplateDayRow(r.get("template_id", String.class), r.get("day", LocalDate.class),
+                                r.get("devices", Integer.class), r.get("lines", Long.class))));
+                return null;
+            });
+        }
+        out.sort(java.util.Comparator.comparing(TemplateDayRow::templateId).thenComparing(TemplateDayRow::day));
+        return out;
+    }
+
+    @Override
+    public List<LocalDate> fleetIndexedDays(String catalogVersion, String sourceKey, LocalDate from, LocalDate toExclusive) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select distinct cast(log_day as text) as d from log_template_index_state "
+                + "where catalog_version = {0} and source_key = {1} and status = 'INDEXED' and log_day >= cast({2} as date) "
+                + "and log_day < cast({3} as date) order by d", catalogVersion, sourceKey, from.toString(), toExclusive.toString())
+                .map(r -> LocalDate.parse(r.get("d", String.class))));
+    }
+
+    @Override
+    public Map<String, ProvisionalTemplate> provisionalTemplates(Collection<String> templateIds) {
+        if (templateIds.isEmpty()) return Map.of();
+        Map<String, ProvisionalTemplate> out = new LinkedHashMap<>();
+        List<String> ids = new ArrayList<>(templateIds);
+        for (int i = 0; i < ids.size(); i += BATCH) {
+            List<String> part = ids.subList(i, Math.min(ids.size(), i + BATCH));
+            transactions.inTransaction(dsl -> {
+                dsl.fetch("select template_id, source_key, template_text, cast(first_seen_day as text) as d "
+                        + "from log_provisional_template where template_id in (" + inList(part) + ")", binds(part))
+                        .forEach(r -> out.put(r.get("template_id", String.class), new ProvisionalTemplate(
+                                r.get("template_id", String.class), r.get("source_key", String.class),
+                                r.get("template_text", String.class), LocalDate.parse(r.get("d", String.class)))));
+                return null;
+            });
+        }
+        return out;
+    }
+
+    @Override
+    public Map<String, Double> templateMaxScores(Collection<String> templateIds, LocalDate from, LocalDate toExclusive) {
+        if (templateIds.isEmpty()) return Map.of();
+        Map<String, Double> out = new TreeMap<>();
+        List<String> ids = new ArrayList<>(templateIds);
+        for (int i = 0; i < ids.size(); i += BATCH) {
+            List<String> part = ids.subList(i, Math.min(ids.size(), i + BATCH));
+            int n = part.size();
+            transactions.inTransaction(dsl -> {
+                dsl.fetch("select template_id, cast(max(score) as double precision) as s from log_finding where phase = 'P2' "
+                        + "and template_id in (" + inList(part) + ") and score is not null and window_day >= cast({" + n
+                        + "} as date) and window_day < cast({" + (n + 1) + "} as date) group by template_id",
+                        binds(part, from.toString(), toExclusive.toString()))
+                        .forEach(r -> out.put(r.get("template_id", String.class), r.get("s", Double.class)));
+                return null;
+            });
+        }
+        return out;
+    }
+
+    @Override
+    public List<TemplateFindingRow> templateFindings(String templateId, LocalDate from, LocalDate toExclusive, int limit) {
+        int bounded = Math.max(1, Math.min(limit, 500));
+        return transactions.inTransaction(dsl -> dsl.fetch("select finding_id, device_id, severity, "
+                + "cast(score as double precision) as s, review_state, cast(window_day as text) as d from log_finding "
+                + "where phase = 'P2' and template_id = {0} and window_day >= cast({1} as date) and window_day < cast({2} as date) "
+                + "order by score desc nulls last, window_day desc, finding_id limit {3}", templateId, from.toString(),
+                toExclusive.toString(), bounded)
+                .map(r -> new TemplateFindingRow(r.get("finding_id", String.class), r.get("device_id", String.class),
+                        r.get("severity", String.class), r.get("s", Double.class) == null ? 0.0 : r.get("s", Double.class),
+                        r.get("review_state", String.class), LocalDate.parse(r.get("d", String.class)))));
+    }
+
     // ------------------------------------------------------------ layer-B findings
 
     @Override
