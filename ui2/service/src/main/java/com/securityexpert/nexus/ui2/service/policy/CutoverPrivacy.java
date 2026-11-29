@@ -7,14 +7,27 @@ import java.util.regex.Pattern;
 
 /**
  * The aiview projection of cutover segments and assessments: an allowlist by field name. Addresses and blocks go
- * through the subnet-preserving masker, rule views through {@link PolicyPrivacy} (the rule viewer's pseudonyms),
- * closed vocabularies pass only when they are members, and every field not named here is withheld.
+ * through the subnet-preserving masker (only a well-formed IPv4 address, range end or block; anything else is withheld),
+ * rule views through {@link PolicyPrivacy} (the rule viewer's pseudonyms), closed vocabularies pass only when they are
+ * members, ids the service generates pass only in their generated shape, and every field not named here is withheld.
  */
 public final class CutoverPrivacy {
     private CutoverPrivacy() {}
     public static final String WITHHELD = "Withheld in AIView";
-    private static final Set<String> OPAQUE = Set.of("segmentId", "assessmentId", "targetDeviceId", "targetPolicyId", "oldPolicyId",
-        "oldDeviceId", "engineVersion", "deviceId", "topologySnapshotId");
+    /** Operator-supplied ids of stored devices and policies: the code fixes no shape for them, so they pass as they are. */
+    private static final Set<String> OPAQUE = Set.of("targetDeviceId", "targetPolicyId", "oldPolicyId", "oldDeviceId", "deviceId");
+    /** Ids the service generates itself (a random UUID; {@code tps-} + UUID; the engine constant): another shape is withheld. */
+    private static final Pattern UUID_SHAPE = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    private static final Pattern SNAPSHOT_SHAPE = Pattern.compile("tps-" + UUID_SHAPE.pattern());
+    private static final Pattern ENGINE_SHAPE = Pattern.compile("cutover-[0-9]{1,3}");
+    private static final String OCTET = "(?:25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])";
+    /** A dotted IPv4 address with every octet in 0..255 and no leading zero; anything else is not an address. */
+    private static final Pattern IPV4 = Pattern.compile("(?:" + OCTET + "\\.){3}" + OCTET);
+    private static final Pattern IPV4_BLOCK = Pattern.compile(IPV4.pattern() + "/(?:3[0-2]|[12]?[0-9])");
+    /** A CSV protocol cell is any 1..20 lowercase letters, digits and hyphens, so a lowercase hostname fits: only these pass. */
+    private static final Set<String> PROTOCOLS = Set.of("tcp", "udp", "icmp", "icmp6", "ipv6-icmp", "gre", "esp", "ah", "sctp", "ospf",
+        "eigrp", "igmp", "pim", "vrrp");
+    private static final Pattern PROTOCOL_NUMBER = Pattern.compile("0|[1-9][0-9]?|1[0-9]{2}|2[0-4][0-9]|25[0-5]");
     private static final Set<String> RULES = Set.of("decidingRule", "oldPathRule", "conditionalRule");
     private static final Set<String> TIMES = Set.of("firstSeen", "lastSeen", "periodStart", "periodEnd", "createdAt", "updatedAt",
         "targetCollectedAt", "oldCollectedAt", "currentCollectedAt");
@@ -60,16 +73,19 @@ public final class CutoverPrivacy {
         if (!(value instanceof String text)) return WITHHELD;
         if (text.isEmpty()) return text;
         if (OPAQUE.contains(key)) return text;
+        if (key.equals("segmentId") || key.equals("assessmentId")) return UUID_SHAPE.matcher(text).matches() ? text : WITHHELD;
+        if (key.equals("topologySnapshotId")) return SNAPSHOT_SHAPE.matcher(text).matches() ? text : WITHHELD;
+        if (key.equals("engineVersion")) return ENGINE_SHAPE.matcher(text).matches() ? text : WITHHELD;
         if (TIMES.contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return ""; }
         }
-        if (ADDRESSES.contains(key)) return text.matches("[0-9.]{7,15}") ? ips.maskText(text) : WITHHELD;
+        if (ADDRESSES.contains(key)) return IPV4.matcher(text).matches() ? ips.maskText(text) : WITHHELD;
         if (key.equals("sourceRange")) {
             String[] ends = text.split("-");
-            return ends.length == 2 && ends[0].matches("[0-9.]{7,15}") && ends[1].matches("[0-9.]{7,15}")
+            return ends.length == 2 && IPV4.matcher(ends[0]).matches() && IPV4.matcher(ends[1]).matches()
                 ? ips.maskText(ends[0]) + "-" + ips.maskText(ends[1]) : WITHHELD;
         }
-        if (BLOCKS.contains(key)) return text.matches("[0-9.]{7,15}/[0-9]{1,2}") ? ips.mask(text) : WITHHELD;
+        if (BLOCKS.contains(key)) return IPV4_BLOCK.matcher(text).matches() ? ips.mask(text) : WITHHELD;
         if (ZONES.contains(key)) return PolicyPrivacy.mask(text, "from", names, ips);
         if (ACTORS.contains(key)) return names.maskPolicyName("last-modifier", text);
         if (key.equals("name")) return names.maskPolicyName("segment", text);
@@ -88,7 +104,7 @@ public final class CutoverPrivacy {
         if (key.equals("staleReasons")) return STALE_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("statReason")) return PARSE_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("actionVocabulary")) return CutoverAssessment.DROP_ACTIONS.contains(text) ? text : "UNKNOWN";
-        if (key.equals("protocol")) return text.matches("[a-z0-9-]{1,20}") ? text : "UNKNOWN";
+        if (key.equals("protocol")) return PROTOCOLS.contains(text) || PROTOCOL_NUMBER.matcher(text).matches() ? text : "UNKNOWN";
         if (key.equals("vendor") || key.equals("targetVendor")) return VENDORS.contains(text) ? text : "UNKNOWN";
         if (key.equals("kind")) return Set.of("FLOW", "MISSING_RULE").contains(text) ? text : "UNKNOWN";
         if (key.equals("headline")) return HEADLINES.stream().anyMatch(p -> p.matcher(text).matches()) ? text : WITHHELD;
