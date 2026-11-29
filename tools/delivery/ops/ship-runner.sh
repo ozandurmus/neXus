@@ -224,11 +224,20 @@ self_update_if_idle() {
   local co; co=$(runner_checkout) || return 0
   [ -n "$co" ] || return 0
   if git -C "$co" fetch -q origin main 2>/dev/null; then :; fi
+  # main may change files in any read-only directory under tools/: unlock exactly those, then lock them again.
+  local ro=() d err line
+  while IFS= read -r d; do ro+=("$d"); done < <(find "$co/tools" -type d ! -perm -u+w 2>/dev/null)
+  for d in ${ro[@]+"${ro[@]}"}; do chmod -R u+w "$d" 2>/dev/null; done
   chmod -R u+w "$co/tools/delivery/ops" 2>/dev/null
-  if git -C "$co" checkout -q --detach origin/main 2>/dev/null; then
-    chmod -R a-w "$co/tools/delivery/ops" 2>/dev/null; SELF_UPDATE=0; log "runner checkout updated to origin/main -> re-executing"; runner_reexec
+  err=$(git -C "$co" checkout -q --detach origin/main 2>&1 >/dev/null); local rc=$?
+  if [ "$rc" -ne 0 ] && [ -n "$(git -C "$co" status --porcelain --untracked-files=no 2>/dev/null)" ]; then err="local edits present"; fi
+  for d in ${ro[@]+"${ro[@]}"}; do [ -d "$d" ] && chmod -R a-w "$d" 2>/dev/null; done
+  chmod -R a-w "$co/tools/delivery/ops" 2>/dev/null
+  if [ "$rc" -eq 0 ]; then
+    SELF_UPDATE=0; log "runner checkout updated to origin/main -> re-executing"; runner_reexec
   else
-    chmod -R a-w "$co/tools/delivery/ops" 2>/dev/null; log "ALERT runner checkout update failed; keeping the running scripts"; SELF_UPDATE=0
+    line=$(printf '%s' "$err" | head -n 1 | sed -E -e "s#$co/##g" -e "s#(^|[ (\"'])/[^ )\"']+#\\1<path>#g" | cut -c1-300)
+    log "ALERT runner checkout update failed ($line); keeping the running scripts"; SELF_UPDATE=0
   fi
 }
 ship_main() {

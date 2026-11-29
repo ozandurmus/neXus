@@ -22,10 +22,14 @@ import java.util.Set;
  *
  * <p>For each injected value (secret, username, session cookie, CSRF value) these forms are replaced: the exact value,
  * its stripped value, each line of a multi-line value, Base64 of the value with and without a trailing newline (standard
- * and URL-safe alphabets, with and without padding), URL-encoding, lower- and upper-case hex, and the JSON-escaped form.
- * Values shorter than {@link #MIN_MASKED_LENGTH} characters are not masked (masking a two-letter value would destroy the
- * output and protect nothing). Honest limit: a script that transforms a value any other way (reversed, split, encrypted,
- * printed character by character with separators) can still print it; masking is a safety net, not a boundary.</p>
+ * and URL-safe alphabets, with and without padding), URL-encoding, lower- and upper-case hex, and the JSON-escaped form
+ * (non-ASCII characters both as they are and as {@code \\u} escapes). Values shorter than {@link #MIN_MASKED_LENGTH}
+ * characters are not masked (masking a two-letter value would destroy the output and protect nothing). Occurrences are
+ * found on the unchanged text and overlapping ones become one placeholder, so a form that overlaps another leaves no
+ * readable remainder. A value that is part of the placeholder text itself (for example {@code RED}) is replaced again
+ * inside the placeholder ({@code [[REDACTED]ACTED]}); the original occurrence stays masked. Honest limit: a script
+ * that transforms a value any other way (reversed, split, encrypted, printed character by character with separators)
+ * can still print it; masking is a safety net, not a boundary.</p>
  */
 public final class ScriptOutputMasking {
 
@@ -94,22 +98,53 @@ public final class ScriptOutputMasking {
         if (text.isEmpty()) {
             return "";
         }
-        String scrubbed = text;
-        for (String variant : variants) {
-            if (scrubbed.contains(variant)) {
-                scrubbed = scrubbed.replace(variant, REDACTED_PLACEHOLDER);
-            }
-        }
-        scrubbed = DiagnosticText.scrubSecrets(scrubbed);
-        for (String variant : variants) {
-            if (scrubbed.contains(variant)) {
-                scrubbed = scrubbed.replace(variant, REDACTED_PLACEHOLDER);
-            }
-        }
-        return scrubbed;
+        String scrubbed = replaceForms(text, variants);
+        scrubbed = scrubKeepingLeadingLines(scrubbed);
+        return replaceForms(scrubbed, variants);
     }
 
-    /** Every masked form of every value, longest first so a full form is replaced before any shorter one. */
+    /**
+     * Replaces every occurrence of every form with the placeholder. Occurrences are found on the unchanged text and
+     * overlapping ones (two forms sharing characters, a form repeated so that a longer form spans the joint) become one
+     * placeholder, so no part of either stays readable; replacing one form after another used to cut the overlapped one
+     * and leave its remainder. Occurrences that only touch stay separate placeholders.
+     */
+    private static String replaceForms(String text, List<String> variants) {
+        List<int[]> hits = new ArrayList<>();
+        for (String variant : variants) {
+            for (int at = text.indexOf(variant); at >= 0; at = text.indexOf(variant, at + 1)) {
+                hits.add(new int[] {at, at + variant.length()});
+            }
+        }
+        if (hits.isEmpty()) {
+            return text;
+        }
+        hits.sort(Comparator.comparingInt(hit -> hit[0]));
+        StringBuilder sb = new StringBuilder(text.length());
+        int copied = 0;
+        int i = 0;
+        while (i < hits.size()) {
+            int start = hits.get(i)[0];
+            int end = hits.get(i)[1];
+            for (i++; i < hits.size() && hits.get(i)[0] < end; i++) {
+                end = Math.max(end, hits.get(i)[1]);
+            }
+            sb.append(text, copied, start).append(REDACTED_PLACEHOLDER);
+            copied = end;
+        }
+        return sb.append(text, copied, text.length()).toString();
+    }
+
+    /**
+     * {@link DiagnosticText#scrubSecrets} drops the empty lines at the start of a text (its join adds a separator only
+     * once the result is non-empty), so output that began with blank lines lost them. A one-character first line that
+     * no secret pattern matches keeps them; it is removed again with its separator.
+     */
+    private static String scrubKeepingLeadingLines(String text) {
+        return DiagnosticText.scrubSecrets(".\n" + text).substring(2);
+    }
+
+    /** Every masked form of every value, longest first. */
     public static List<String> variants(List<String> rawValues) {
         if (rawValues == null || rawValues.isEmpty()) {
             return List.of();
@@ -166,6 +201,7 @@ public final class ScriptOutputMasking {
         out.add(hex);
         out.add(hex.toUpperCase(Locale.ROOT));
         out.add(jsonEscape(value));
+        out.add(jsonEscapeAscii(value));
     }
 
     private static String stripPadding(String base64) {
@@ -176,8 +212,20 @@ public final class ScriptOutputMasking {
         return base64.substring(0, end);
     }
 
-    /** JSON string escaping (without the quotes), as {@code json.dumps} and Jackson write it. */
+    /** JSON string escaping (without the quotes), as Jackson and {@code json.dumps(.., ensure_ascii=False)} write it. */
     public static String jsonEscape(String value) {
+        return jsonEscape(value, false);
+    }
+
+    /**
+     * JSON string escaping with every non-ASCII UTF-16 unit written as a lower-case {@code \\u} escape, as
+     * {@code json.dumps} writes it by default ({@code ensure_ascii}); equal to {@link #jsonEscape} for ASCII values.
+     */
+    static String jsonEscapeAscii(String value) {
+        return jsonEscape(value, true);
+    }
+
+    private static String jsonEscape(String value, boolean asciiOnly) {
         StringBuilder sb = new StringBuilder(value.length() + 8);
         for (int i = 0; i < value.length(); i++) {
             char c = value.charAt(i);
@@ -190,7 +238,7 @@ public final class ScriptOutputMasking {
                 case '\b' -> sb.append("\\b");
                 case '\f' -> sb.append("\\f");
                 default -> {
-                    if (c < 0x20) {
+                    if (c < 0x20 || (asciiOnly && c > 0x7e)) {
                         sb.append(String.format("\\u%04x", (int) c));
                     } else {
                         sb.append(c);

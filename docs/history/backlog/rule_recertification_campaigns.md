@@ -11,3 +11,5 @@ Next step: the PO session convenes the external decision council (PO answer 2026
 Q6 (where the bank records rule owners) and Q16 (decision-evidence retention) are bank inputs; the packet keeps them open as named input fields in the freeze (as in the zone matrix contract).
 
 2026-11-26: contract revision 2.2, factual only, council still the PO session's next step (checked against origin/main e53301d5; RULE_RECERTIFICATION_CONTRACT.md stays DRAFT, packet section 3 items 1, 2, 3, 4, 5, 7, 11 applied; items 6, 8, 9, 10 left open).
+
+2026-11-29 queue truth: waits for the PO session's external council on the DRAFT contract (revision 2.2) and the bank input fields for rule owners (Q6) and decision-evidence retention (Q16); no engineering step; source docs/design/RULE_RECERTIFICATION_CONTRACT.md

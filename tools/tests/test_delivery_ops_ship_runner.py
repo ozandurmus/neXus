@@ -412,6 +412,59 @@ def test_the_self_update_checks_out_origin_main_read_only_and_re_executes_when_i
     os.chmod(co / "tools/delivery/ops", 0o755); os.chmod(co / "tools/delivery/ops/x.sh", 0o644)   # let pytest clean up
 
 
+def lock_tree(co):
+    for rel in ("tools/delivery/ops", "tools/delivery"):
+        for f in (co / rel).rglob("*"):
+            if f.is_file():
+                os.chmod(f, 0o444)
+    for rel in ("tools/delivery/ops", "tools/delivery"):
+        os.chmod(co / rel, 0o555)
+
+
+def unlock_tree(co):
+    for rel in ("tools/delivery", "tools/delivery/ops"):
+        os.chmod(co / rel, 0o755)
+    for f in (co / "tools").rglob("*"):
+        if f.is_file():
+            os.chmod(f, 0o644)
+
+
+def test_the_self_update_unlocks_every_read_only_directory_it_checks_out_and_locks_them_again(ops):
+    co = ops.tmp / "runner-checkout"
+    ops.git_repo(co, {"tools/delivery/ops/x.sh": "a\n", "tools/delivery/other.py": "a\n"})
+    (co / "tools/delivery/other.py").write_text("b\n")
+    ops.git(co, "add", "-A"); ops.git(co, "commit", "-q", "-m", "main moves")
+    ops.git(co, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(co, "checkout", "-q", "--detach", "HEAD~1")
+    lock_tree(co)
+    try:
+        r = ops.source("ship-runner.sh", f'runner_checkout() {{ echo "{co}"; }}; runner_reexec() {{ echo REEXEC; }}\n'
+                                         'SELF_UPDATE=1; self_update_if_idle; echo "SU=$SELF_UPDATE"')
+        assert r.returncode == 0, r.stderr
+        assert "REEXEC" in r.stdout and "ALERT" not in r.stdout + r.stderr
+        assert (co / "tools/delivery/other.py").read_text() == "b\n"
+        for rel in ("tools/delivery", "tools/delivery/ops", "tools/delivery/ops/x.sh"):
+            assert not os.access(co / rel, os.W_OK), rel
+    finally:
+        unlock_tree(co)
+
+
+def test_the_self_update_alert_names_local_edits_and_keeps_them(ops):
+    co = ops.tmp / "runner-checkout"
+    ops.git_repo(co, {"tools/delivery/ops/x.sh": "a\n", "tools/delivery/other.py": "a\n"})
+    (co / "tools/delivery/other.py").write_text("b\n")
+    ops.git(co, "add", "-A"); ops.git(co, "commit", "-q", "-m", "main moves")
+    ops.git(co, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(co, "checkout", "-q", "--detach", "HEAD~1")
+    (co / "tools/delivery/other.py").write_text("local\n")
+    r = ops.source("ship-runner.sh", f'runner_checkout() {{ echo "{co}"; }}; runner_reexec() {{ echo REEXEC; }}\n'
+                                     'SELF_UPDATE=1; self_update_if_idle; echo "SU=$SELF_UPDATE"')
+    out = r.stdout + r.stderr
+    assert "REEXEC" not in out and "ALERT" in out and "local edits present" in out
+    assert (co / "tools/delivery/other.py").read_text() == "local\n"
+    unlock_tree(co)
+
+
 # ---- b-review.sh under AGY_ONLY ----------------------------------------------------------------------------------------
 
 def review_run(ops, agy_only, agy_reply):
