@@ -42,13 +42,19 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
                 return timezoneKnown || now.toInstant().isAfter(at(end).toInstant().plus(Duration.ofHours(26))) ? "expired" : "unknown";
             }
             if (kind.equals("one-time")) {
-                if (!windows.isEmpty()) return windows.stream().anyMatch(w -> !now.isBefore(at(w.start())) && !now.isAfter(at(w.end()))) ? "active" : "upcoming";
+                if (!windows.isEmpty()) {
+                    // Every window is read first: one that does not read, or that starts after it ends, makes the shape unknown
+                    // whatever the probe instant or any other window says (a probe before a window never reached its end text).
+                    for (Window w : windows) if (at(w.start()).isAfter(at(w.end()))) return "unknown";
+                    return windows.stream().anyMatch(w -> !now.isBefore(at(w.start())) && !now.isAfter(at(w.end()))) ? "active" : "upcoming";
+                }
                 return start == null && end == null ? "always" : "active";
             }
             if (windows.isEmpty()) return "unknown";
+            // Same rule as one-time: a window that does not read or crosses midnight (from after to) is checked before any window decides.
+            for (Window w : windows) if (LocalTime.parse(w.start()).isAfter(LocalTime.parse(w.end()))) return "unknown";
             for (Window w : windows) {
                 var from = LocalTime.parse(w.start()); var to = LocalTime.parse(w.end());
-                if (from.isAfter(to)) return "unknown";
                 if ((w.days().isEmpty() || w.days().contains(now.getDayOfWeek().getValue()))
                         && (w.months().isEmpty() || w.months().contains(now.getMonthValue()))
                         && (w.monthDays().isEmpty() || w.monthDays().contains(now.getDayOfMonth()))
@@ -58,7 +64,13 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
         } catch (RuntimeException invalid) { return "unknown"; }
     }
     public boolean expiring(Instant now) {
-        try { return end != null && !at(end).toInstant().isBefore(now) && !at(end).toInstant().isAfter(now.plus(Duration.ofDays(14))); }
+        try {
+            // An unsupported kind, an unreadable start or a start after the end leaves the stored bounds contradictory: no expiry is claimed.
+            if (end == null || !Set.of("one-time", "recurring").contains(kind)) return false;
+            Instant closes = at(end).toInstant();
+            if (start != null && at(start).toInstant().isAfter(closes)) return false;
+            return !closes.isBefore(now) && !closes.isAfter(now.plus(Duration.ofDays(14)));
+        }
         catch (RuntimeException invalid) { return false; }
     }
     public static PolicySchedule panorama(Element entry) {
