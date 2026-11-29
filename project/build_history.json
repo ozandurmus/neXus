@@ -3,6 +3,39 @@
   "record_contract": "One structured record per build, newest first. Required: build, status, title, summary (<= 2 sentences). Optional: started, completed, track, movement, supersedes, evidence, risks_forward, docs{agreement,validation,handover} (repo-relative paths under docs/history/). Full detail lives in the linked doc; do not restate it here. Status vocabulary must stay within utils/project_plan.py STATUS_VALUES.",
   "builds": [
     {
+      "build": "NXS-LOCAL-0427",
+      "status": "automated_validated",
+      "title": "Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980",
+      "summary": "The read-only Policy Insights list and detail now answer Palo Alto packages with ASA and FortiGate still unsupported (94e11e87), Check Point rule time status joins stored time objects (012c3cd1), and Reports R1 has named nexus-cli commands",
+      "started": "2026-11-29",
+      "completed": "2026-11-29",
+      "movement": "IMPLEMENTATION",
+      "docs": {},
+      "detail": "docs/history/builds/NXS-LOCAL-0427.md"
+    },
+    {
+      "build": "NXS-LOCAL-0426",
+      "status": "automated_validated",
+      "title": "Root local-admin identity no longer treated as the masked persona (G996), Check Point show-changes cursor bound, I5 merges in policy proposals, zone matrix service-object ports, aiview sweep rounds 10 and 12, CVE acceptances to 2026-12-12, runner fixes",
+      "summary": "The root local-admin identity is no longer classified as the masked replay-viewer persona, with HTTP surface goldens re-recorded (a86d476c); the Check Point show-changes cursor is bounded to one collection slot so out-of-window runs never d",
+      "started": "2026-11-28",
+      "completed": "2026-11-28",
+      "movement": "IMPLEMENTATION",
+      "docs": {},
+      "detail": "docs/history/builds/NXS-LOCAL-0426.md"
+    },
+    {
+      "build": "NXS-LOCAL-0425",
+      "status": "automated_validated",
+      "title": "Zone matrix zone definition gaps (V276), ZM-01 evidence report in Reports R1 (V277), ZM-39 heap ceiling (V278), Check Point ICMP services, event trigger status panel and internal submit authenticator (not wired), Policy Insights reorder proposal panel, log detection UI, aiview sign-out masking reset, CVE acceptance review",
+      "summary": "Zone matrix gained stored zone definition gaps reported as UNKNOWN when a policy is not evaluated (9b014152, V276), the ZM-01 evidence report in Reports R1 with an opt-in blocks appendix (b24e3910, V277), the ZM-39 additional-heap ceiling w",
+      "started": "2026-11-27",
+      "completed": "2026-11-28",
+      "movement": "IMPLEMENTATION",
+      "docs": {},
+      "detail": "docs/history/builds/NXS-LOCAL-0425.md"
+    },
+    {
       "build": "NXS-LOCAL-0424",
       "status": "automated_validated",
       "title": "Policy change event trigger pure components (not wired), aiview sweep advisories, hygiene.csv and zone matrix refusal planes, zone matrix zone CIDR decomposition, runner fixes",

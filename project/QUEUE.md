@@ -1,8 +1,8 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-28T23:12:16Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-29T01:50:26Z
 
 ## Now
-- NXS-LOCAL-0424 — Policy change event trigger pure components (not wired), aiview sweep advisories, hygiene.csv and zone matrix refusal planes, zone matrix zone CIDR decomposition, runner fixes (automated_validated)
+- NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
 ## Next
 - recovery_offhost_key_custody — Off-host copy of the platform backups and recorded custody of the decryption key (planned)
 ## Open backlog (P1 first, then P2, then P3; in_progress before planned)
@@ -25,13 +25,14 @@ Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-28T23:12:16Z
 - P2/in_progress static_route_add_delete
 - P2/in_progress topology_sources_apic_citrix_f5
 - P2/in_progress ui2_database_roles_and_data_ownership
+- P2/planned aiview_packet_compare_topology_masking_defects
 - P2/planned analysis_container
 - P2/planned asa_failover_execution
 - P2/planned asa_fortinet_cluster_view
 - P2/planned backup_plane_separate_service
 - P2/planned change_ticket_matching
 - P2/planned cp_spark_backup_settings_sftp
-- P2/planned cve_acceptances_review_2026_11_28
+- P2/planned cve_acceptances_review_2026_12_12
 - P2/planned cyberark_device_credentials
 - P2/planned deploy1_evidence_egress_policy
 - P2/planned fortigate_a0_fg_18_20_defects
@@ -164,8 +165,8 @@ Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-28T23:12:16Z
 - D-V9b — sk165432 applicability to this estate's version. Does NOT block OP.0b.0
 - pcp_server_enrollment_exposure — May console enrollment (manual or candidate-based) be exposed in non-loo
 ## Recent builds
+- NXS-LOCAL-0427 (automated_validated)
+- NXS-LOCAL-0426 (automated_validated)
+- NXS-LOCAL-0425 (automated_validated)
 - NXS-LOCAL-0424 (automated_validated)
 - NXS-LOCAL-0423 (automated_validated)
-- NXS-LOCAL-0422 (automated_validated)
-- NXS-LOCAL-0421 (automated_validated)
-- NXS-LOCAL-0420 (automated_validated)

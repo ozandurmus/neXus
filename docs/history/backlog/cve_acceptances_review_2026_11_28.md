@@ -103,3 +103,5 @@ Layer source: the service image carries `gpgme-1.15.1-6.el9` and `libzstd-1.5.5-
 | CVE-2026-82049 | python3.12-libs | Our own install, `ui2/Containerfile.script-exec` | Accepted to 2026-12-12 — same RPM source and state as python3.12 (the `tarfile` module is in the libs package) | same as python3.12 | [CVE API](https://access.redhat.com/hydra/rest/securitydata/cve/CVE-2026-82049.json) | 2026-11-28 |
 
 Follow-ups (not done here): (1) at the next review, if Red Hat ships fixed `python3.12`, the script-exec build's microdnf install picks it up with no file change; the row is then removed. (2) Removing microdnf/libdnf/gpgme from the service image would clear the gpgme row there but needs `Containerfile.script-exec`, `.packet-analysis` and `.restamp` to stop depending on microdnf from the base; that is a separate build change and was not attempted without a build to verify it.
+
+2026-11-29: marked done on evidence c4bb540e and 7b0d204e; the next review is cve_acceptances_review_2026_12_12 (all extensions end 2026-12-12). Automated review of public RPM manifests only, not a scan of product images.
