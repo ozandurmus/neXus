@@ -23,11 +23,29 @@ import java.util.*;
  *
  * <p>Every PROVEN insight carries {@link #INSTALL_STATE_NOT_VERIFIED}: it is proven for stored management intent, not
  * for what is installed on a gateway.
+ *
+ * <p>Phase P2 "Check Point, then Palo Alto" (design section 9) opens the same catalogue for Palo Alto device-group
+ * packages ({@link #VENDORS}). The engines answer Palo Alto unchanged (section 7: phase order, zone supersets, application
+ * and targeted rules as anchors, profile group and log setting in the effect signature; I5 and I7 never leave a section,
+ * so nothing moves between pre and post or between device groups). What differs is fixed here, fail closed:
+ * <ul>
+ * <li>A snapshot with collection failures gives no PROVEN I1/I2: the shadow is NOT_EVALUABLE ({@link #SHADOW_INCOMPLETE}).
+ * The engines already evaluate no I3/I4/I5/I7 subject there.</li>
+ * <li>The I5/I7 "no behaviour change" evidence names the profile group, which Palo Alto collects and the engines compare
+ * ({@link #I5_MERGE_PAN}, {@link #I7_SAFE_PAN}).</li>
+ * <li>I10 is the hygiene {@code unused} finding, whose Palo Alto counter is the sum over every target of the device group
+ * (section 3.3 "every target answered"); a rule whose counter misses a target has no I10 and is counted, by named reason,
+ * in {@link Report#notEvaluable()}.</li>
+ * <li>I11 and I12 need the object inventory, which is not collected for Palo Alto: both are NOT_EVALUABLE for the
+ * package, with a named reason, never an empty result.</li>
+ * </ul>
  */
 public final class PolicyInsights {
     private PolicyInsights() {}
 
     static final String PROVEN = "PROVEN", SUPPORTED = "SUPPORTED", INDICATED = "INDICATED", NOT_ESTABLISHED = "NOT_ESTABLISHED", NOT_EVALUABLE = "NOT_EVALUABLE";
+    /** The vendors whose packages the Insights read path answers (P1 Check Point, P2 Palo Alto); any other is {@code supported=false}. */
+    public static final Set<String> VENDORS = Set.of("CP", "PAN");
     /** The closed grade vocabulary of design section 3.1, strongest first. */
     public static final List<String> GRADES = List.of(PROVEN, SUPPORTED, INDICATED, NOT_ESTABLISHED, NOT_EVALUABLE);
     /** The insight types of phases P1, P2a, P2b, P2c-1 and P2c-2a (design section 4), in display order. */
@@ -57,8 +75,22 @@ public final class PolicyInsights {
     static final String I7_SAFE = "Moving this rule above the broad rule it overlaps is proven to change no verdict or log setting: no behaviour change for the verdict and the log setting of stored management intent (profile settings are not collected for Check Point).",
         I7_INSPECTION = "Moving this rule above the broad rule it overlaps is proven to change no verdict; a crossed rule differs in profile or log setting, or it was not collected: verdict-safe, inspection changes.",
         I7_BUDGET = "Reorder analysis ran out of its work budget; whether this rule can move above the broad rule it overlaps is not proven.";
+    /**
+     * The Palo Alto wording of {@link #I5_MERGE} and {@link #I7_SAFE}: the engines compare the collected profile group, the
+     * log type and the log-forwarding profile ({@link PolicyEffectSignature}), and an uncollected part is never "the same".
+     */
+    static final String I5_MERGE_PAN = "Merging these two adjacent rules by taking the union in their one differing cell is proven to change no verdict, profile group or log setting: no behaviour change for the verdict, the profile group and the log setting of stored management intent.",
+        I7_SAFE_PAN = "Moving this rule above the broad rule it overlaps is proven to change no verdict, profile group or log setting: no behaviour change for the verdict, the profile group and the log setting of stored management intent.";
+    /** A Palo Alto full shadow found in a snapshot with collection failures (design 3.1: PROVEN needs a rule-complete snapshot). */
+    static final String SHADOW_INCOMPLETE = "The snapshot collection is incomplete; a full shadow found in the collected rules is not proven for the package.";
+    /** Why I11 and I12 are not evaluable for a Palo Alto package (object inventory, plan step 2c, is not collected). */
+    static final String I11_NOT_COLLECTED = "The Palo Alto object inventory is not collected; the snapshot holds only the objects its rules reference, so an unused object cannot be established.",
+        I12_NOT_COMPARABLE = "The Palo Alto object inventory is not collected; stored object values hold only what rule evaluation reads, so equal stored values do not prove duplicate objects.";
+    /** The I10 named reason for a Palo Alto counter that some target of the device group did not answer; the hygiene evidence word. */
+    static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
-    public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET);
+    public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
+        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE);
     /**
      * An I4 insight lists at most this many overlapping earlier rules (the rest is the {@code moreOverlapping} counter), and
      * an I7 insight at most this many crossed rules (the rest is {@code moreCrossed}).
@@ -136,8 +168,15 @@ public final class PolicyInsights {
      */
     record SafeReorder(int evaluated, int safe, int safeInspectionChanges, int unsafeDifferentEffect, int anchorBlocked, int crossesSection,
             int notProven, List<Map<String, Object>> notEvaluable) {}
+    /**
+     * An insight type that cannot be evaluated for some or all of the package, with its named reason (design 3.1
+     * NOT_EVALUABLE): {@code rules} is the number of enabled security rules it applies to, or null when it applies to the
+     * package as a whole (I11, I12). Closed words and a count only.
+     */
+    record NotEvaluable(String insightType, String evidence, Integer rules, String raiseGrade, String needs) {}
+    /** {@code notEvaluable} is empty for Check Point (P1 behaviour unchanged) and lists the Palo Alto gaps above. */
     record Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
-            UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder) {}
+            UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable) {}
 
     /**
      * @param index        the package's domain index (objects, where-used, duplicates), or null when not available:
@@ -181,6 +220,8 @@ public final class PolicyInsights {
             hitsCollected = 0, hitsMissing = 0, disabled = 0, outside = 0;
         Map<String, int[]> blocked = new LinkedHashMap<>();
         Map<WaitingKey, int[]> waitingByBlocker = new LinkedHashMap<>();
+        boolean pan = "PAN".equals(meta.vendor());
+        Map<String, int[]> hitsMissingByReason = new LinkedHashMap<>();
         for (var section : snapshot.sections()) {
             if (PolicySnapshot.outsideSecurityEvaluation(meta, section)) { outside += section.rules().size(); continue; }
             for (var rule : section.rules()) {
@@ -191,7 +232,11 @@ public final class PolicyInsights {
                     continue;
                 }
                 rules++;
-                if (a.findings().stream().anyMatch(f -> f.findingClass().equals("unknown") && PolicyQueryService.HITS_MISSING_EVIDENCE.contains(f.evidence()))) hitsMissing++;
+                var missing = a.findings().stream().filter(f -> f.findingClass().equals("unknown") && PolicyQueryService.HITS_MISSING_EVIDENCE.contains(f.evidence())).findFirst();
+                if (missing.isPresent()) {
+                    hitsMissing++;
+                    if (pan) hitsMissingByReason.computeIfAbsent(answeredInPart(snapshot, rule.hitCounts()) ? HITS_TARGET_MISSING : missing.get().evidence(), k -> new int[1])[0]++;
+                }
                 else hitsCollected++;
                 var cover = union.rules().get(rule.id());
                 boolean i3Proven = cover != null && PolicyUnionCover.COVERED.equals(cover.status());
@@ -209,7 +254,7 @@ public final class PolicyInsights {
                     blocked.computeIfAbsent(reason + "\u0000" + cls, k -> new int[1])[0]++;
                     switch (cls) { case LOGS -> logs++; case COLLECTION -> collection++; default -> notResolvable++; }
                 }
-                shadow(meta, rule, a, hygiene, section, insights);
+                shadow(meta, rule, a, hygiene, section, pan && !snapshot.failures().isEmpty(), insights);
                 unionCover(meta, rule, cover, insights);
                 partialShadow(meta, rule, partial.rules().get(rule.id()), insights);
                 merge(meta, merge.pairs().get(rule.id()), insights);
@@ -219,7 +264,7 @@ public final class PolicyInsights {
                     else if (f.findingClass().equals("unknown") && f.evidence().equals("Schedule evidence is incomplete."))
                         insights.add(insight(meta, "I9", NOT_EVALUABLE, rule, List.of(), NEW_COLLECTION, PROVEN, List.of(f.evidence()), Map.of()));
                 }
-                unused(meta, rule, a, windowDays, thresholdDays, insights);
+                unused(snapshot, rule, a, windowDays, thresholdDays, insights);
             }
         }
         if (index != null) objects(meta, index, insights);
@@ -250,7 +295,14 @@ public final class PolicyInsights {
         var safeReorder = new SafeReorder(reorder.evaluated(), reorder.safe(), reorder.safeInspectionChanges(), reorder.unsafeDifferentEffect(),
             reorder.anchorBlocked(), reorder.crossesSection(), reorder.notProven(), reorder.notEvaluable().entrySet().stream()
             .map(e -> Map.<String, Object>of("reorderReason", e.getKey(), "rules", e.getValue())).toList());
-        return new Report(counts, List.copyOf(insights), byType, byGrade, snapshot.failures().isEmpty(), meta.collectedAt(), unionCover, partialShadow, mergeReport, safeReorder);
+        List<NotEvaluable> notEvaluable = new ArrayList<>();
+        if (pan) {
+            hitsMissingByReason.forEach((reason, n) -> notEvaluable.add(new NotEvaluable("I10", reason, n[0], SUPPORTED, NEW_COLLECTION)));
+            notEvaluable.add(new NotEvaluable("I11", I11_NOT_COLLECTED, null, INDICATED, NEW_COLLECTION));
+            notEvaluable.add(new NotEvaluable("I12", I12_NOT_COMPARABLE, null, PROVEN, NEW_COLLECTION));
+        }
+        return new Report(counts, List.copyOf(insights), byType, byGrade, snapshot.failures().isEmpty(), meta.collectedAt(), unionCover, partialShadow, mergeReport, safeReorder,
+            List.copyOf(notEvaluable));
     }
 
     private static String ownReason(PolicyHygiene.Assessment a) {
@@ -268,8 +320,12 @@ public final class PolicyInsights {
         return reason;
     }
 
-    /** I1 (same action) and I2 (different action): the engine's own REDUNDANT / CONFLICT verdict, one earlier rule covering all four selectors. */
-    private static void shadow(Metadata meta, Rule rule, PolicyHygiene.Assessment a, PolicyHygiene.Result hygiene, Section section, List<Insight> out) {
+    /**
+     * I1 (same action) and I2 (different action): the engine's own REDUNDANT / CONFLICT verdict, one earlier rule covering
+     * all four selectors. {@code incomplete} (a Palo Alto snapshot with collection failures) makes it NOT_EVALUABLE with
+     * {@link #SHADOW_INCOMPLETE}: a new complete collection raises it to PROVEN.
+     */
+    private static void shadow(Metadata meta, Rule rule, PolicyHygiene.Assessment a, PolicyHygiene.Result hygiene, Section section, boolean incomplete, List<Insight> out) {
         if (a.coveringRuleId() == null || !Set.of("REDUNDANT", "CONFLICT").contains(a.shadowStatus())) return;
         String type = a.shadowStatus().equals("CONFLICT") ? "I2" : "I1";
         var evidence = a.findings().stream().filter(f -> Set.of("shadowed", "conflict").contains(f.findingClass())).map(PolicyHygiene.Finding::evidence).toList();
@@ -278,6 +334,11 @@ public final class PolicyInsights {
         var refs = new ArrayList<RuleRef>();
         refs.add(new RuleRef(rule.id(), rule.number(), rule.name(), "subject"));
         refs.add(covering.map(c -> new RuleRef(c.id(), c.number(), c.name(), "covering")).orElseGet(() -> new RuleRef(a.coveringRuleId(), 0, "UNKNOWN", "covering")));
+        if (incomplete) {
+            out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), type, rule.id()), type, NOT_EVALUABLE, "package", List.copyOf(refs), List.of(),
+                PROVEN, NEW_COLLECTION, List.of(), List.of(SHADOW_INCOMPLETE), Map.of()));
+            return;
+        }
         out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), type, rule.id()), type, PROVEN, "package", List.copyOf(refs), List.of(),
             PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED), evidence, Map.of()));
     }
@@ -358,7 +419,7 @@ public final class PolicyInsights {
         counter.put("mergeResult", pair.result());
         counter.put("differingCell", pair.differingCell());
         out.add(new Insight(id, "I5", PROVEN, "package", refs, List.of(), PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED),
-            List.of(I5_MERGE), Collections.unmodifiableMap(counter)));
+            List.of("PAN".equals(meta.vendor()) ? I5_MERGE_PAN : I5_MERGE), Collections.unmodifiableMap(counter)));
     }
 
     /**
@@ -395,7 +456,7 @@ public final class PolicyInsights {
         counter.put("decidingRules", move.deciding().size()); counter.put("changedRules", move.changedRules()); counter.put("changedBoxes", move.changedBoxes());
         counter.put("crossedProof", List.copyOf(proof));
         out.add(new Insight(id, "I7", PROVEN, "package", List.copyOf(refs), List.of(), PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED),
-            List.of(move.result().equals(PolicyReorder.SAFE) ? I7_SAFE : I7_INSPECTION), Collections.unmodifiableMap(counter)));
+            List.of(move.result().equals(PolicyReorder.SAFE) ? ("PAN".equals(meta.vendor()) ? I7_SAFE_PAN : I7_SAFE) : I7_INSPECTION), Collections.unmodifiableMap(counter)));
     }
     private static Map<String, Object> proof(PolicyReorder.Crossed c) {
         return Map.of("ruleId", c.rule().id(), "crossedReason", c.reason(), "inspectionChanges", c.inspectionChanges());
@@ -405,13 +466,18 @@ public final class PolicyInsights {
      * I10. The stored counters carry no window start (design F9) and Check Point's aggregation of cluster members is not
      * established (design section 3.3), so a zero or an old last hit is INDICATED. It is SUPPORTED only when a measured
      * window of at least the threshold is supplied and no gap (missing target counters, invalid timestamp) was found:
-     * those gaps are UNKNOWN findings in the hygiene result, which produce no I10 at all.
+     * those gaps are UNKNOWN findings in the hygiene result, which produce no I10 at all. Palo Alto (design 3.3): the
+     * counter is the device-group sum over every target, and SUPPORTED additionally needs that every target answered
+     * ({@link PolicyHygiene#targetMissing}); the hygiene result already gives no {@code unused} finding otherwise.
      */
-    private static void unused(Metadata meta, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays, List<Insight> out) {
+    private static void unused(PolicySnapshot snapshot, Rule rule, PolicyHygiene.Assessment a, Map<String, Integer> windowDays, int thresholdDays, List<Insight> out) {
+        var meta = snapshot.metadata();
         var finding = a.findings().stream().filter(f -> f.findingClass().equals("unused")).findFirst();
         if (finding.isEmpty()) return;
         Integer window = windowDays.get(rule.id());
-        boolean known = window != null && window >= thresholdDays;
+        boolean everyTarget = !"PAN".equals(meta.vendor()) || rule.hitCounts() != null && "device".equals(rule.hitCounts().source())
+            && !PolicyHygiene.targetMissing(snapshot, rule.hitCounts());
+        boolean known = window != null && window >= thresholdDays && everyTarget;
         var h = rule.hitCounts();
         Map<String, Object> counter = new LinkedHashMap<>();
         counter.put("hits", h == null ? null : h.hits()); counter.put("firstHit", h == null ? null : h.firstHit());
@@ -448,6 +514,10 @@ public final class PolicyInsights {
         }
     }
 
+    /** Some target answered and some did not: the rule's counter misses a target (an empty breakdown is "not collected"). */
+    private static boolean answeredInPart(PolicySnapshot snapshot, HitCounts h) {
+        return h != null && !h.firewalls().isEmpty() && PolicyHygiene.targetMissing(snapshot, h);
+    }
     private static int number(Object value) { return value instanceof Number n ? n.intValue() : 0; }
 
     private static Insight insight(Metadata meta, String type, String grade, Rule rule, List<String> objectIds, String needs, String raise,

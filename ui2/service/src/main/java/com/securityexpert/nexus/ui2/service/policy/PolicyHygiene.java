@@ -776,8 +776,7 @@ public final class PolicyHygiene {
         if (h == null || h.hits() == null || h.hits() < 0 || parse(h.collectedAt()) == null) {
             findings.add(unknown("Hit counts were not collected or are invalid.")); return window;
         }
-        if (h.firewalls().stream().anyMatch(f -> f.hits() == null) || ("device".equals(h.source()) && snapshot.metadata().targets().stream()
-                .anyMatch(t -> h.firewalls().stream().noneMatch(f -> f.deviceId().equals(t.deviceId()) && Objects.equals(f.context(), t.context()))))) {
+        if (targetMissing(snapshot, h)) {
             findings.add(unknown("Hit counts are missing for a target.")); return window;
         }
         Instant at = parse(h.collectedAt()), last = parse(h.lastHit());
@@ -796,6 +795,16 @@ public final class PolicyHygiene {
         else if (last == null) findings.add(unknown("Last-hit time was not collected."));
         else if (!last.isAfter(at.minus(Duration.ofDays(days)))) findings.add(finding("unused", "LOW", "Last hit predates the threshold at counter collection time."));
         return window;
+    }
+    /**
+     * A per-target counter breakdown that some target did not answer: a member breakdown with a null counter, or (device
+     * counters) a snapshot target with no breakdown row of the same opaque device id and context (design 3.3, "every
+     * target answered"). The Palo Alto aggregate leaves the sum null when a target is missing.
+     */
+    static boolean targetMissing(PolicySnapshot snapshot, HitCounts h) {
+        if (h == null) return false;
+        return h.firewalls().stream().anyMatch(f -> f.hits() == null) || "device".equals(h.source()) && snapshot.metadata().targets().stream()
+            .anyMatch(t -> h.firewalls().stream().noneMatch(f -> f.deviceId().equals(t.deviceId()) && Objects.equals(f.context(), t.context())));
     }
     private static Instant parse(String value) { try { return Instant.parse(value); } catch (RuntimeException invalid) { return null; } }
 

@@ -11,7 +11,7 @@ import static org.mockito.Mockito.*;
 import org.junit.jupiter.api.Test;
 import java.util.*;
 
-/** The Insights read path: response shape, paging, filters, the detail view, a non-Check-Point package and the AIView projection. */
+/** The Insights read path: response shape, paging, filters, the detail view, an unsupported (ASA, FortiGate) package and the AIView projection. */
 class PolicyInsightsQueryTest {
     final ObjectMapper mapper = new ObjectMapper();
     final TopologyNamePseudonymizer names = new TopologyNamePseudonymizer(new byte[32]);
@@ -57,13 +57,18 @@ class PolicyInsightsQueryTest {
         assertTrue(query.insightDetail(snapshot, "not-an-insight", 90).isEmpty());
     }
     @Test void aPackageOfAnotherVendorIsUnsupportedNotEmpty() {
+        // Phase P2 opened Palo Alto (PolicyInsightsPanTest); ASA and FortiGate stay unsupported.
+        for (String vendor : List.of("ASA", "FGT")) {
+            var other = PolicyUnionCoverTest.unsupportedVendorSnapshot(vendor);
+            var body = json(query.insights(other, 0, "", "", 90).body());
+            assertFalse(body.path("supported").asBoolean(), vendor);
+            assertFalse(body.has("insights")); assertFalse(body.has("counts"));
+            assertTrue(query.insightDetail(other, "x", 90).isEmpty());
+        }
         var pan = PolicyHygieneTest.snapshot(List.of(PolicyHygieneTest.rule("r1", "any", "any", "allow", true)), PolicyHygieneTest.objects());
-        var body = json(query.insights(pan, 0, "", "", 90).body());
-        assertFalse(body.path("supported").asBoolean());
-        assertFalse(body.has("insights")); assertFalse(body.has("counts"));
-        assertTrue(query.insightDetail(pan, "x", 90).isEmpty());
+        assertTrue(json(query.insights(pan, 0, "", "", 90).body()).path("supported").asBoolean(), "Palo Alto answers /insights");
         var proposal = json(query.proposal(pan, 90).body());
-        assertFalse(proposal.path("supported").asBoolean());
+        assertFalse(proposal.path("supported").asBoolean(), "the reorder proposal route is unchanged by this step");
         assertFalse(proposal.has("steps"));
     }
     @Test void proposalControllerValidatesDaysUsesHeavyGuardAndProjectsForAiview() {

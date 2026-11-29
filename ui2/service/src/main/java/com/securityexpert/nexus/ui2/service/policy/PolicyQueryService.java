@@ -918,14 +918,16 @@ public final class PolicyQueryService {
     }
     /**
      * Policy Insights phase P1 (POLICY_INSIGHTS_DESIGN_2026_11_24.md): the package overview (section 3.2 counts, grade and
-     * type totals) and one page of the insight list, Check Point only. Another vendor answers {@code supported=false}, never
-     * an empty list that reads as "nothing found". Built from the same cached hygiene analysis and the domain index the
-     * Hygiene and Objects tabs read; nothing is stored and no device is contacted.
+     * type totals) and one page of the insight list, for Check Point and (phase P2) Palo Alto packages
+     * ({@link PolicyInsights#VENDORS}). Another vendor answers {@code supported=false}, never an empty list that reads as
+     * "nothing found". {@code notEvaluable} names the insight types (or the rules of a type) the package cannot answer and
+     * why; it is empty for Check Point. Built from the same cached hygiene analysis and the domain index the Hygiene and
+     * Objects tabs read; nothing is stored and no device is contacted.
      */
     public PolicyResponse insights(PolicySnapshot snapshot, int page, String type, String grade, int days) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("vendor", snapshot.metadata().vendor());
-        if (!"CP".equals(snapshot.metadata().vendor())) { body.put("supported", false); return new PolicyResponse(body); }
+        if (!PolicyInsights.VENDORS.contains(snapshot.metadata().vendor())) { body.put("supported", false); return new PolicyResponse(body); }
         var report = insightReport(snapshot, days);
         var rows = report.insights().stream().filter(i -> type.isEmpty() || i.type().equals(type)).filter(i -> grade.isEmpty() || i.grade().equals(grade)).toList();
         body.put("supported", true); body.put("days", days); body.put("page", page); body.put("pageSize", 200); body.put("total", rows.size());
@@ -933,6 +935,7 @@ public final class PolicyQueryService {
         body.put("counts", map(report.counts())); body.put("byType", report.byType()); body.put("byGrade", report.byGrade());
         body.put("unionCover", map(report.unionCover())); body.put("partialShadow", map(report.partialShadow()));
         body.put("merge", map(report.merge())); body.put("safeReorder", map(report.safeReorder()));
+        body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
         body.put("insights", rows.stream().skip((long) page * 200).limit(200).map(this::insightRow).toList());
         return new PolicyResponse(body);
     }
@@ -942,7 +945,7 @@ public final class PolicyQueryService {
      * rules' cells name, so the view can compare the rules cell by cell.
      */
     public Optional<PolicyResponse> insightDetail(PolicySnapshot snapshot, String insightId, int days) {
-        if (!"CP".equals(snapshot.metadata().vendor())) return Optional.empty();
+        if (!PolicyInsights.VENDORS.contains(snapshot.metadata().vendor())) return Optional.empty();
         var report = insightReport(snapshot, days);
         var found = report.insights().stream().filter(i -> i.id().equals(insightId)).findFirst();
         if (found.isEmpty()) return Optional.empty();
@@ -1054,6 +1057,12 @@ public final class PolicyQueryService {
             if (unionCoverCache.size() > 4) unionCoverCache.remove(unionCoverCache.keySet().iterator().next());
         }
         return result;
+    }
+    private Map<String, Object> notEvaluableRow(PolicyInsights.NotEvaluable n) {
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("insightType", n.insightType()); row.put("evidenceGrade", "NOT_EVALUABLE"); row.put("evidence", List.of(n.evidence()));
+        row.put("rules", n.rules()); row.put("raiseTo", Map.of("evidenceGrade", n.raiseGrade(), "insightNeeds", n.needs()));
+        return row;
     }
     private Map<String, Object> insightRow(PolicyInsights.Insight i) {
         Map<String, Object> row = new LinkedHashMap<>();
