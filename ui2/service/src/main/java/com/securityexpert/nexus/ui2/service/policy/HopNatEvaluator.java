@@ -414,6 +414,9 @@ public final class HopNatEvaluator {
     /** {@code null} when the rule provably cannot touch the tuple, else the row reason. */
     private static String asaTouches(Rule rule, Tuple tuple, Resolver resolver) {
         if (rule.extras().containsKey("asa-unparsed")) return NAT_RULE_SELECTOR_UNRESOLVED;
+        // A negated cell covers the complement of its objects: reading only the objects would prove the opposite set.
+        if (rule.source().negated() || rule.extras().containsKey("translated-destination") && rule.destination().negated())
+            return NAT_RULE_SELECTOR_UNRESOLVED;
         List<List<String>> cells = new ArrayList<>();
         cells.add(rule.source().refs());
         cells.add(rule.extras().get("translated-source"));
@@ -441,6 +444,8 @@ public final class HopNatEvaluator {
         var resolver = new Resolver(snapshot.objects(), budget);
         List<Map<String, Object>> touching = new ArrayList<>();
         boolean touched = false;
+        // An earlier policy that might match and is not clean keeps the walk open for every later policy, in any section.
+        boolean earlierUnresolved = false;
         for (Section section : snapshot.sections()) {
             if ("FGT NAT".equals(section.source())) {
                 if (section.rules().isEmpty()) {
@@ -458,7 +463,6 @@ public final class HopNatEvaluator {
                     if (touching.size() < ASA_NAT_ROWS) touching.add(row(new Candidate(section, rule), reason));
                 }
             } else if ("FGT firewall policy".equals(section.source())) {
-                boolean earlierUnresolved = false;
                 for (Rule rule : section.rules()) {
                     budget.spend();
                     if (Boolean.FALSE.equals(rule.enabled())) continue;
@@ -481,6 +485,7 @@ public final class HopNatEvaluator {
     }
 
     private static String fgtVipTouches(PolicySnapshot snapshot, Rule rule, Tuple tuple, Resolver resolver) {
+        if (rule.destination().negated()) return NAT_RULE_SELECTOR_UNRESOLVED;   // the complement of the external object is not read
         Boolean ext = fgtVipExternalTouches(snapshot, rule.destination().refs(), tuple, resolver.budget);
         if (ext == null) return NAT_RULE_SELECTOR_UNRESOLVED;
         List<String> mapped = rule.extras().get("translated-destination");

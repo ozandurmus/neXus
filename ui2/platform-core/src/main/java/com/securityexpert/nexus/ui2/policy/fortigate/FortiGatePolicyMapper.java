@@ -57,18 +57,32 @@ public final class FortiGatePolicyMapper {
             String collectedAt,
             String artefactRef,
             FortiGatePolicyConfig config) {
+        // The parser counts block-structure damage (a stray next/end, an unclosed quote, a block still open at the
+        // end of the text) for the whole configuration only. Everything after the damage may be lost or
+        // misattributed, so the policy list cannot be proven complete and the implicit deny is not a fact. Per-VDOM
+        // attribution of the damage is not provable from a whole-configuration counter, so every VDOM snapshot of
+        // this configuration carries the failure. A well-formed configuration maps exactly as before.
+        boolean damaged = config.counters() != null && config.counters().unbalancedBlocks() > 0;
         List<PolicySnapshot> snapshots = new ArrayList<>(config.vdoms().size());
         for (VdomConfig vdom : config.vdoms().values()) {
-            snapshots.add(mapVdom(
+            PolicySnapshot snapshot = mapVdom(
                     deviceId,
                     deviceName,
                     collectedAt,
                     artefactRef,
                     config.minorVersion(),
                     vdom,
-                    config.globalInterfaces()));
+                    config.globalInterfaces());
+            snapshots.add(damaged ? withConfigUnbalanced(snapshot) : snapshot);
         }
         return List.copyOf(snapshots);
+    }
+
+    /** Appends the fixed-token {@code FGT_CONFIG_UNBALANCED} failure; it carries no configuration text. */
+    private static PolicySnapshot withConfigUnbalanced(PolicySnapshot snapshot) {
+        List<CollectionFailure> failures = new ArrayList<>(snapshot.failures());
+        failures.add(new CollectionFailure(snapshot.metadata().id(), "FGT_CONFIG_UNBALANCED", "config-structure", 0));
+        return new PolicySnapshot(snapshot.metadata(), snapshot.sections(), snapshot.objects(), List.copyOf(failures));
     }
 
     /**

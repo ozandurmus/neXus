@@ -782,4 +782,176 @@ class FortiGatePolicyParserAndMapperTest {
         assertEquals(1, mainSection.rules().get(0).number());
         assertTrue(elapsedMillis < 5_000, "Expected linear-time parse+map < 5000ms, took " + elapsedMillis + "ms");
     }
+
+    // ---- FGT_CONFIG_UNBALANCED: block-structure damage must leave a collection failure on every VDOM snapshot ----
+
+    private static String vdomBody(String intf, String zoneIn, String zoneOut) {
+        return """
+                config firewall address
+                    edit "all"
+                    next
+                end
+                config firewall service custom
+                    edit "ALL"
+                        set protocol ALL
+                    next
+                end
+                config firewall policy
+                    edit 1
+                        set name "ALLOW-OUT"
+                        set srcintf "%s"
+                        set dstintf "%s"
+                        set action accept
+                        set srcaddr "all"
+                        set dstaddr "all"
+                        set schedule "always"
+                        set service "ALL"
+                    next
+                    edit 2
+                        set name "ALLOW-BACK"
+                        set srcintf "%s"
+                        set dstintf "%s"
+                        set action accept
+                        set srcaddr "all"
+                        set dstaddr "all"
+                        set schedule "always"
+                        set service "ALL"
+                    next
+                end
+                """.formatted(intf, zoneIn, zoneOut, intf);
+    }
+
+    private static String wellFormedSingleVdom() {
+        return """
+                #config-version=FGVM64-7.4.8-FW-build2795-250521:opmode=0:vdom=0:user=admin
+                config system interface
+                    edit "port1"
+                        set vdom "root"
+                        set ip 192.0.2.1 255.255.255.0
+                    next
+                    edit "port2"
+                        set vdom "root"
+                        set ip 198.51.100.1 255.255.255.0
+                    next
+                end
+                """ + vdomBody("port1", "port2", "port2");
+    }
+
+    private static String wellFormedTwoVdoms() {
+        return """
+                #config-version=FGT80F-7.4.8-FW-build2795-250521:opmode=0:vdom=1:user=admin
+                config vdom
+                edit VDOM-ALPHA
+                next
+                edit VDOM-BETA
+                next
+                end
+                config global
+                config system interface
+                    edit "lan1"
+                        set vdom "VDOM-ALPHA"
+                        set ip 192.0.2.1 255.255.255.0
+                    next
+                    edit "lan2"
+                        set vdom "VDOM-BETA"
+                        set ip 198.51.100.1 255.255.255.0
+                    next
+                end
+                end
+                config vdom
+                edit VDOM-ALPHA
+                """ + vdomBody("lan1", "lan1", "lan1") + """
+                end
+                config vdom
+                edit VDOM-BETA
+                """ + vdomBody("lan2", "lan2", "lan2") + """
+                end
+                """;
+    }
+
+    private static List<PolicySnapshot> mapText(String text) {
+        return FortiGatePolicyMapper.map(DEVICE_ID, DEVICE_NAME, COLLECTED_AT, ARTEFACT_REF,
+                FortiGateConfigPolicyParser.parse(text));
+    }
+
+    private static Map<String, String> damagedVariants(String wellFormed) {
+        String lostNext = wellFormed.replaceFirst("(edit 1\n(?:\\s+set [^\n]*\n)+)\\s+next\n", "$1");
+        int lastEnd = wellFormed.lastIndexOf("end\n");
+        Map<String, String> out = new LinkedHashMap<>();
+        out.put("lost next", lostNext);
+        out.put("truncated before the final end", wellFormed.substring(0, lastEnd));
+        out.put("stray end", wellFormed + "end\n");
+        out.put("unclosed quote", wellFormed.replaceFirst("set name \"ALLOW-OUT\"",
+                "set comments \"never closed\n                        set name \"ALLOW-OUT\""));
+        return out;
+    }
+
+    @Test
+    void damagedBlockStructureLeavesOneConfigUnbalancedFailureOnTheSnapshot() {
+        String good = wellFormedSingleVdom();
+        FortiGatePolicyConfig goodConfig = FortiGateConfigPolicyParser.parse(good);
+        assertEquals(0, goodConfig.counters().unbalancedBlocks(), "precondition: the intact text is balanced");
+        PolicySnapshot goodSnap = mapText(good).get(0);
+        assertTrue(goodSnap.failures().isEmpty(), "a well-formed configuration carries no failure");
+        assertTrue(goodSnap.ruleComplete());
+
+        for (var variant : damagedVariants(good).entrySet()) {
+            String label = variant.getKey();
+            assertNotNull(variant.getValue(), label);
+            assertTrue(FortiGateConfigPolicyParser.parse(variant.getValue()).counters().unbalancedBlocks() > 0,
+                    label + ": precondition, the parser counts the damage");
+            List<PolicySnapshot> snapshots = mapText(variant.getValue());
+            assertEquals(1, snapshots.size(), label);
+            PolicySnapshot snapshot = snapshots.get(0);
+            assertEquals(1, snapshot.failures().size(), label);
+            CollectionFailure failure = snapshot.failures().get(0);
+            assertEquals("FGT_CONFIG_UNBALANCED", failure.reason(), label);
+            assertEquals("config-structure", failure.layerName(), label);
+            assertEquals(0, failure.offset(), label);
+            assertEquals(snapshot.metadata().id(), failure.layerRef(), label);
+            assertFalse(snapshot.ruleComplete(), label);
+            // The failure is a fixed token set: no configuration text, name or address is carried.
+            String serialized = failure.toString();
+            for (String leak : List.of("never closed", "ALLOW-OUT", "port1", "192.0.2", "198.51.100", "FGVM64")) {
+                assertFalse(serialized.contains(leak), label + " leaked " + leak);
+            }
+        }
+    }
+
+    @Test
+    void damagedTwoVdomConfigurationMarksEveryVdomSnapshot() {
+        String good = wellFormedTwoVdoms();
+        assertEquals(0, FortiGateConfigPolicyParser.parse(good).counters().unbalancedBlocks(),
+                "precondition: the intact text is balanced");
+        List<PolicySnapshot> goodSnaps = mapText(good);
+        assertEquals(List.of("VDOM-ALPHA", "VDOM-BETA"),
+                goodSnaps.stream().map(s -> s.metadata().containerName()).toList());
+        for (PolicySnapshot s : goodSnaps) assertTrue(s.failures().isEmpty());
+
+        for (var variant : damagedVariants(good).entrySet()) {
+            String label = variant.getKey();
+            assertNotNull(variant.getValue(), label);
+            List<PolicySnapshot> snapshots = mapText(variant.getValue());
+            assertFalse(snapshots.isEmpty(), label);
+            for (PolicySnapshot snapshot : snapshots) {
+                assertEquals(1, snapshot.failures().stream()
+                        .filter(f -> "FGT_CONFIG_UNBALANCED".equals(f.reason())).count(),
+                        label + " " + snapshot.metadata().containerName());
+                assertFalse(snapshot.ruleComplete(), label);
+            }
+        }
+    }
+
+    @Test
+    void theUnbalancedFailureAddsToAnExistingFailureAndLeavesTheRestOfTheSnapshotUntouched() {
+        String older = wellFormedSingleVdom().replace("FGVM64-7.4.8-FW-build2795", "FGVM64-7.2.9-FW-build1517");
+        PolicySnapshot defaultsOnly = mapText(older).get(0);
+        PolicySnapshot both = mapText(older + "end\n").get(0);
+        assertEquals(List.of("FGT_DEFAULTS_UNPROVEN"), defaultsOnly.failures().stream().map(CollectionFailure::reason).toList());
+        assertEquals(List.of("FGT_DEFAULTS_UNPROVEN", "FGT_CONFIG_UNBALANCED"),
+                both.failures().stream().map(CollectionFailure::reason).toList());
+        assertEquals(defaultsOnly.sections(), both.sections());
+        assertEquals(defaultsOnly.objects(), both.objects());
+        assertEquals(defaultsOnly.metadata(), both.metadata());
+    }
 }
