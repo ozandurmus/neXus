@@ -48,7 +48,13 @@ export function insightSuggestion(insight: PolicyInsight): string {
 export const DIFFERING_CELL_WORDS: Readonly<Record<string, string>> = {
   source: "Source", destination: "Destination", service: "Service", application: "Application",
 };
-export const MERGE_CAVEAT = "Proven for the verdict and the log setting of stored management intent (profile settings are not collected for Check Point). The merged rule keeps the first rule's identity; names and comments are not concatenated. No command is generated: apply it in your own change window.";
+/**
+ * What the engines compare beyond the verdict, in the words of the package's vendor: Check Point's profile settings are not
+ * collected; a Palo Alto package's profile group and log setting are. Any vendor other than PAN keeps the Check Point words.
+ */
+export const profileNote = (vendor?: string) => vendor === "PAN" ? "the profile group and the log setting are compared" : "profile settings are not collected for Check Point";
+export const mergeCaveat = (vendor?: string) => `Proven for the verdict and the log setting of stored management intent (${profileNote(vendor)}). The merged rule keeps the first rule's identity; names and comments are not concatenated. No command is generated: apply it in your own change window.`;
+export const MERGE_CAVEAT = mergeCaveat();
 /** I7 results in words: "no behaviour change" only for SAFE; never a bare "safe". */
 export const REORDER_RESULT_WORDS: Readonly<Record<string, string>> = {
   SAFE: "No behaviour change", SAFE_INSPECTION_CHANGES: "Verdict-safe, inspection changes",
@@ -75,9 +81,10 @@ const NEEDS_WORDS: Readonly<Record<InsightNeeds, string>> = {
   NONE: "nothing", TRAFFIC_LOGS: "traffic logs", COUNTER_SAMPLES: "hit-counter samples over time", NEW_COLLECTION: "a new collection",
   VENDOR_REPORT: "the management's unused-object report", NOT_RESOLVABLE: "nothing in this design",
 };
-export const raiseText = (insight: PolicyInsight) => {
+/** What would raise a grade: an insight or a not-evaluated row, both carry the grade and its `raiseTo`. */
+export const raiseText = (insight: { evidenceGrade: InsightGrade; raiseTo: { evidenceGrade: InsightGrade; insightNeeds: string } }) => {
   const { evidenceGrade: to, insightNeeds } = insight.raiseTo;
-  return insightNeeds === "NONE" || to === insight.evidenceGrade ? "Nothing raises this" : `${to} with ${NEEDS_WORDS[insightNeeds] ?? "UNKNOWN"}`;
+  return insightNeeds === "NONE" || to === insight.evidenceGrade ? "Nothing raises this" : `${to} with ${NEEDS_WORDS[insightNeeds as InsightNeeds] ?? "UNKNOWN"}`;
 };
 export const gradeColor = (grade: InsightGrade): "success" | "info" | "warning" | "default" =>
   grade === "PROVEN" ? "success" : grade === "SUPPORTED" ? "info" : grade === "INDICATED" ? "warning" : "default";
@@ -115,7 +122,7 @@ const objectNames = (insight: PolicyInsight, detail?: PolicyInsightDetail | null
   (detail?.objects ?? []).filter(o => insight.objectIds.includes(o.uid)).map(o => o.name).filter(Boolean);
 
 /** One sentence saying what the insight is, in the words of its type; the engine's own evidence strings decide the I9 and I10 wording. */
-export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDetail | null): string {
+export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDetail | null, vendor?: string): string {
   const { subject, covering, coverings, overlapping } = insightParties(insight, detail);
   const s = position(subject), c = covering && covering.number > 0 ? position(covering) : "the earlier rule";
   const Subject = cap(ruleWords(subject));
@@ -154,7 +161,7 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
         return `Merging ${ruleWords(merged)} into ${ruleWords(subject)} could not be checked (${reason}): whether they can be merged is UNKNOWN.`;
       }
       const cellName = (DIFFERING_CELL_WORDS[String(insight.counter?.differingCell ?? "")] ?? "UNKNOWN").toLowerCase();
-      return `${Subject} and adjacent ${ruleWords(merged)} match the same packets in every cell except ${cellName} and can be merged into ${s} with no verdict or log setting change (profile settings are not collected for Check Point).`;
+      return `${Subject} and adjacent ${ruleWords(merged)} match the same packets in every cell except ${cellName} and can be merged into ${s} with no verdict or log setting change (${profileNote(vendor)}).`;
     }
     case "I7": {
       const { above } = insightParties(insight, detail);
@@ -165,7 +172,7 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
       const crossedCount = Number(insight.counter?.crossedRules ?? 0);
       const across = crossedCount > 0 ? `, across ${crossedCount} ${crossedCount === 1 ? "rule" : "rules"} in between,` : "";
       return insight.counter?.reorderResult === "SAFE"
-        ? `${Subject} can move above ${ruleWords(above)}${across} with no verdict or log setting change for any packet (profile settings are not collected for Check Point).`
+        ? `${Subject} can move above ${ruleWords(above)}${across} with no verdict or log setting change for any packet (${profileNote(vendor)}).`
         : `${Subject} can move above ${ruleWords(above)}${across} without changing a verdict. Verdict-safe, inspection changes: a crossed rule that overlaps its match has another profile or log setting, or that setting was not collected.`;
     }
     case "I8": return `${Subject} is disabled: it decides no packet while it stays disabled.`;
@@ -194,7 +201,7 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
 }
 
 /** Why the engine's verdict holds, cell by cell (I1, I2, I3, I4). */
-export function coverReasons(insight: PolicyInsight, detail?: PolicyInsightDetail | null): string[] {
+export function coverReasons(insight: PolicyInsight, detail?: PolicyInsightDetail | null, vendor?: string): string[] {
   const { subject, covering, coverings, overlapping } = insightParties(insight, detail);
   const s = position(subject);
   if (insight.insightType === "I1" || insight.insightType === "I2") {
@@ -234,7 +241,7 @@ export function coverReasons(insight: PolicyInsight, detail?: PolicyInsightDetai
     const cellLabel = DIFFERING_CELL_WORDS[String(insight.counter?.differingCell ?? "")] ?? "UNKNOWN";
     return [
       `${s} and ${m} are adjacent enabled rules in the same layer and section; ${s} keeps its identity.`,
-      `Both rules have the same install-on placement, action${withAction(subject)} and log setting (profile settings are not collected for Check Point).`,
+      `Both rules have the same install-on placement, action${withAction(subject)} and log setting (${profileNote(vendor)}).`,
       `Differing cell: ${cellLabel}. Every other cell matches the same values, so replacing ${s} and ${m} by their union in ${cellLabel.toLowerCase()} matches the union of the two rules.`,
     ];
   }
@@ -299,7 +306,7 @@ const HOLDING = "Remove it after your team's holding period.";
  * The actions an insight offers, by type; the grade decides the warning, never which actions exist. I2 and different-action
  * I3 have no remove (conflict is a question of intent, design section 6.3). I4 has narrow or reorder, never a one-click remove.
  */
-export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightDetail | null): SuggestedAction[] {
+export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightDetail | null, vendor?: string): SuggestedAction[] {
   const { subject, covering, coverings, overlapping } = insightParties(insight, detail);
   const rule = ruleWords(subject), over = ruleWords(covering);
   const s = position(subject), c = covering && covering.number > 0 ? position(covering) : "the earlier rule";
@@ -358,7 +365,7 @@ export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightD
       const { merged } = insightParties(insight, detail);
       const target = merged && merged.number > 0 ? `rule ${position(merged)}${named(merged)}` : `a rule${named(merged)}`;
       const effect: ChangeEffect = proven && insight.counter?.mergeResult === "MERGE_CANDIDATE" ? "No behaviour change" : "Behaviour may change";
-      return [action("MERGE_RULES", "Merge adjacent rules", true, `Merge ${target} into ${rule}.`, effect, MERGE_CAVEAT)];
+      return [action("MERGE_RULES", "Merge adjacent rules", true, `Merge ${target} into ${rule}.`, effect, mergeCaveat(vendor))];
     }
     case "I7": {
       const { above } = insightParties(insight, detail);
