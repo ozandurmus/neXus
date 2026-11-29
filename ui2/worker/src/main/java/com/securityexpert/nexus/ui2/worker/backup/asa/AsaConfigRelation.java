@@ -54,7 +54,9 @@ public record AsaConfigRelation(Result result, int linesCompared, int linesDiffe
      * Compares the two texts; either null or blank, or one that is not an ASA configuration, is NOT_EVALUABLE.
      * The lines are aligned with a Myers diff (a single inserted or removed line is one difference, not a cascade);
      * lines_differing is the number of inserted plus deleted lines, except that a deleted running line and an inserted
-     * startup line of the same change that are equal once the mask is applied count as one equal-by-mask pair.
+     * startup line of the same change that are equal once the mask is applied count as one equal-by-mask pair (the pairs of
+     * one change keep the order of the lines; a masked line that is out of order is a difference). When the check budget
+     * runs out the lines not yet paired are counted as differences, never as pairs.
      */
     public static AsaConfigRelation compare(String running, String startup) {
         List<String> r = normalize(running);
@@ -81,21 +83,21 @@ public record AsaConfigRelation(Result result, int linesCompared, int linesDiffe
         for (Map.Entry<Integer, List<Integer>> hunk : insertsByHunk.entrySet()) {
             List<Integer> dels = deletesByHunk.getOrDefault(hunk.getKey(), List.of());
             boolean[] used = new boolean[dels.size()];
-            // Deleted lines before this index are all paired already: a long run of masked lines is then not
-            // rescanned from its start for every line (that made the check budget run out on ~3000 masked lines,
-            // reading an otherwise identical pair of texts as MISMATCH purely because of the mask).
-            int firstFree = 0;
+            // The pairing keeps the order of the alignment: a masked startup line is paired with a deleted running line
+            // that lies after the one paired before it. A reordered block of secret lines is then not read as an
+            // equal-by-mask pairing (its lines are all unequal as raw text, so they share one hunk), and a long run of
+            // masked lines is not rescanned from its start for every line (that exhausted the check budget on ~3000
+            // masked lines, reading an otherwise identical pair of texts as MISMATCH purely because of the mask).
+            int from = 0;
             for (int j : hunk.getValue()) {
                 String startupLine = s.get(j);
                 boolean paired = false;
-                while (firstFree < used.length && used[firstFree]) {
-                    firstFree++;
-                }
                 if (startupLine.contains(MASK)) {
-                    for (int d = firstFree; d < dels.size() && budget > 0; d++, budget--) {
-                        if (!used[d] && matchesMasked(startupLine, r.get(dels.get(d)))) {
+                    for (int d = from; d < dels.size() && budget > 0; d++, budget--) {
+                        if (matchesMasked(startupLine, r.get(dels.get(d)))) {
                             used[d] = true;
                             paired = true;
+                            from = d + 1;
                             break;
                         }
                     }

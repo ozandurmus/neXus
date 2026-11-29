@@ -10,3 +10,5 @@ status: planned · target: Due 2026-11-19 morning; PR b86b93ae, 1fa4e9f1
 
 2026-11-29: run sheet section 4 aggregate SQL executed against the migrated schema in four seeded scenarios, one per row of its reading table (automated validation only; the PO run on live data remains open)
 2026-11-29 queue truth: waits for the PO's counts-only run of run sheet section 4 on the ASA saved-state relation (the MDS export half is verified); source docs/design/P1_COUNTS_ONLY_RUN_SHEET_2026_11_26.md
+
+2026-11-29: seeded oracle for AsaConfigRelation.compare added (it proved a reorder of secret lines inside one block read MATCH and a single real change among ~6000 masked lines read 347 differences; both fixed fail-closed by order-preserving mask pairing; beyond-exact-distance pure reorder pinned as OBSERVED); automated validation only, the PO live counts-only run of run sheet section 4 remains open
