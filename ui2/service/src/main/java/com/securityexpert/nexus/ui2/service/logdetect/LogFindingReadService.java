@@ -32,6 +32,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
  * screen only (design section 10). Evidence is pointers: the line itself is reached through the masked chunk read route.</p>
  */
 public final class LogFindingReadService {
+    private static final System.Logger LOG = System.getLogger(LogFindingReadService.class.getName());
     public static final int CHIP_WINDOW_DAYS = 7;
     public static final int BUDGET_WINDOW_DAYS = 28;
     /** Chips read the open findings page by page; the bound is reported, never silent. */
@@ -66,10 +67,17 @@ public final class LogFindingReadService {
 
     private final LogDetectionRepository repository;
     private final Clock clock;
+    /** The peer member's own count of the detail answer; null where no device registry is wired (the field is then absent). */
+    private final LogFindingPeer peer;
 
     public LogFindingReadService(LogDetectionRepository repository, Clock clock) {
+        this(repository, clock, null);
+    }
+
+    public LogFindingReadService(LogDetectionRepository repository, Clock clock, LogFindingPeer peer) {
         this.repository = Objects.requireNonNull(repository, "repository");
         this.clock = Objects.requireNonNull(clock, "clock");
+        this.peer = peer;
     }
 
     private LocalDate today() {
@@ -119,8 +127,34 @@ public final class LogFindingReadService {
         Optional<FindingRow> row = repository.finding(findingId);
         if (row.isEmpty()) return Answer.refused(404, "FINDING_NOT_FOUND", "No such finding.");
         Map<String, Object> body = envelope();
-        body.put("finding", finding(row.get()));
+        Map<String, Object> shaped = finding(row.get());
+        peerOf(row.get()).ifPresent(p -> shaped.put("peer", p));
+        body.put("finding", shaped);
         return Answer.ok(body);
+    }
+
+    /**
+     * The peer member's own count (design section 9); the detail route only, so the list stays one query. A failed peer
+     * read is an UNKNOWN answer, never a failed detail and never a count.
+     */
+    private Optional<Map<String, Object>> peerOf(FindingRow row) {
+        if (peer == null) return Optional.empty();
+        try {
+            return peer.of(row);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log finding peer read failed cause={0}", e.getClass().getSimpleName());
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("device_ref", null);
+            m.put("label", null);
+            m.put("cluster_member_ref", null);
+            m.put("source", row.sourceKey());
+            m.put("marker_id", row.markerId());
+            m.put("day", row.windowDay().toString());
+            m.put("state", LogFindingPeer.UNKNOWN);
+            m.put("reason", LogFindingPeer.PEER_READ_FAILED);
+            m.put("note", LogFindingPeer.NOTE);
+            return Optional.of(m);
+        }
     }
 
     /** One chip per device that has a finding in the window: the worst open finding, or only its coverage when none. */

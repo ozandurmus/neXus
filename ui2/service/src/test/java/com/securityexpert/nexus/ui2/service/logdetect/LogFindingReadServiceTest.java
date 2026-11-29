@@ -198,4 +198,78 @@ class LogFindingReadServiceTest {
         assertEquals(NOW.plusSeconds(14L * 86400).toString(), ok.body().get("shadow_until"));
         assertEquals(403, service.updateSettings(null, Map.of("enabled", true)).refusal().status());
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theDetailCarriesThePeerLineAndTheListDoesNot() {
+        String id = "a".repeat(32);
+        repo.findings.put(id, finding(id, "dev-self", "hw.edac.ce", "ATTENTION", "OPEN"));
+        var port = new LogFindingPeer.Port() {
+            @Override
+            public java.util.Optional<LogFindingPeer.Cluster> clusterOf(String deviceId) {
+                return deviceId.equals("dev-self") ? java.util.Optional.of(new LogFindingPeer.Cluster("CLS-ROMEO-01",
+                        List.of(new LogFindingPeer.Member("dev-peer", "FW-TANGO-04")))) : java.util.Optional.empty();
+            }
+
+            @Override
+            public com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay markerDay(String p, String s,
+                    String m, LocalDate d) {
+                return new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay(12, 2, true, List.of("EVALUATED"));
+            }
+
+            @Override
+            public com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay templateDay(String p, String s,
+                    String t, String c, LocalDate d) {
+                throw new IllegalStateException("not a layer B finding");
+            }
+        };
+        var withPeer = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC), new LogFindingPeer(port));
+        var detail = (Map<String, Object>) withPeer.finding(id).body().get("finding");
+        var peer = (Map<String, Object>) detail.get("peer");
+        assertEquals("COUNT", peer.get("state"));
+        assertEquals(12L, peer.get("lines"));
+        assertEquals("dev-peer", peer.get("device_ref"));
+        var listed = (List<Map<String, Object>>) withPeer.findings("dev-self", null, null, 7, 10).body().get("findings");
+        assertFalse(listed.get(0).containsKey("peer"), "the list route stays one query: the peer is the detail route only");
+
+        // A device that is no cluster member gets no peer field, not an UNKNOWN one.
+        String other = "b".repeat(32);
+        repo.findings.put(other, finding(other, "dev-solo", "hw.edac.ce", "ATTENTION", "OPEN"));
+        assertFalse(((Map<String, Object>) withPeer.finding(other).body().get("finding")).containsKey("peer"));
+        // Without a registry wired the field is absent too.
+        assertFalse(((Map<String, Object>) service.finding(id).body().get("finding")).containsKey("peer"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFailedPeerReadIsAnUnknownWithItsOwnReasonNotARegistryFact() {
+        String id = "c".repeat(32);
+        repo.findings.put(id, finding(id, "dev-self", "hw.edac.ce", "ATTENTION", "OPEN"));
+        var port = new LogFindingPeer.Port() {
+            @Override
+            public java.util.Optional<LogFindingPeer.Cluster> clusterOf(String deviceId) {
+                throw new IllegalStateException("registry read failed");
+            }
+
+            @Override
+            public com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay markerDay(String p, String s,
+                    String m, LocalDate d) {
+                throw new IllegalStateException("unused");
+            }
+
+            @Override
+            public com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay templateDay(String p, String s,
+                    String t, String c, LocalDate d) {
+                throw new IllegalStateException("unused");
+            }
+        };
+        var withPeer = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC), new LogFindingPeer(port));
+        var answer = withPeer.finding(id);
+        assertNull(answer.refusal());
+        var peer = (Map<String, Object>) ((Map<String, Object>) answer.body().get("finding")).get("peer");
+        assertEquals("UNKNOWN", peer.get("state"));
+        assertEquals("PEER_READ_FAILED", peer.get("reason"));
+        assertFalse(peer.containsKey("lines"));
+        assertTrue(LogFindingPeer.REASONS.contains("PEER_READ_FAILED"));
+    }
 }

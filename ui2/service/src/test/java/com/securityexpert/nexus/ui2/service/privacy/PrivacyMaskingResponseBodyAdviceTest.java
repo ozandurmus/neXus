@@ -918,4 +918,70 @@ class PrivacyMaskingResponseBodyAdviceTest {
                 null, null, null, serverRequest, null);
         assertThat((String) v4.get("client")).endsWith(":443").doesNotStartWith("192.0.2.1:");
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aLogFindingPeerLineShowsTheDevicePseudonymAndNeverThePlantedRegistryName() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(true);
+        Map<String, Object> peer = new LinkedHashMap<>();
+        peer.put("device_ref", "opaque-peer-device");
+        peer.put("label", "FW-PLANTED-EXAMPLEBANK-AA-2");
+        peer.put("cluster_member_ref", "FW-PLANTED-EXAMPLEBANK-AA-CLS");
+        peer.put("source", "cp_messages");
+        peer.put("marker_id", "hw.edac.ce");
+        peer.put("day", "2026-11-24");
+        peer.put("state", "COUNT");
+        peer.put("lines", 12L);
+        peer.put("note", "the peer's own log count; it is not corroboration of this finding");
+        Map<String, Object> finding = new LinkedHashMap<>();
+        finding.put("finding_id", "a".repeat(32));
+        finding.put("device_id", "opaque-self-device");
+        finding.put("peer", peer);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("finding", finding);
+
+        var masked = (Map<String, Object>) advice.beforeBodyWrite(body, null, null, null, serverRequest, null);
+        var maskedPeer = (Map<String, Object>) ((Map<String, Object>) masked.get("finding")).get("peer");
+        assertThat(maskedPeer.get("device_ref")).isEqualTo("opaque-peer-device");
+        assertThat((String) maskedPeer.get("label")).startsWith("FW-").doesNotContain("PLANTED", "EXAMPLEBANK");
+        assertThat((String) maskedPeer.get("cluster_member_ref")).startsWith("CLS-").doesNotContain("PLANTED", "EXAMPLEBANK");
+        assertThat(maskedPeer.get("state")).isEqualTo("COUNT");
+        assertThat(maskedPeer.get("lines")).isEqualTo(12L);
+        assertThat(maskedPeer.get("marker_id")).isEqualTo("hw.edac.ce");
+        assertThat(maskedPeer.get("note")).isEqualTo(peer.get("note"));
+        assertThat(masked.toString()).doesNotContain("PLANTED", "EXAMPLEBANK");
+
+        // The label is the one the devices list gives the same member.
+        Map<String, Object> row = new LinkedHashMap<>();
+        row.put("device_id", "opaque-peer-device");
+        row.put("hostname", "FW-PLANTED-EXAMPLEBANK-AA-2");
+        row.put("cluster_member_ref", "FW-PLANTED-EXAMPLEBANK-AA-CLS");
+        var listed = ((List<Map<String, Object>>) ((Map<String, Object>) advice.beforeBodyWrite(Map.of("devices", List.of(row)), null, null,
+                null, serverRequest, null)).get("devices")).get(0);
+        assertThat(maskedPeer.get("label")).isEqualTo(listed.get("hostname"));
+
+        // A word outside the closed state and reason vocabularies is masked as text, never passed.
+        peer.put("state", "UNKNOWN");
+        peer.put("reason", "PEER_AMBIGUOUS FW-PLANTED-EXAMPLEBANK-AA-2");
+        var oddBody = (Map<String, Object>) advice.beforeBodyWrite(body, null, null, null, serverRequest, null);
+        var odd = (Map<String, Object>) ((Map<String, Object>) oddBody.get("finding")).get("peer");
+        assertThat(odd.get("reason").toString()).doesNotContain("PLANTED");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void anOperatorSeesTheRegistryNameAndTheDeviceRefOfThePeer() {
+        when(httpRequest.getAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE)).thenReturn(false);
+        Map<String, Object> peer = new LinkedHashMap<>();
+        peer.put("device_ref", "opaque-peer-device");
+        peer.put("label", "synthetic-peer-name");
+        peer.put("source", "cp_messages");
+        peer.put("day", "2026-11-24");
+        peer.put("state", "COUNT");
+        peer.put("note", "n");
+        Map<String, Object> body = Map.of("finding", Map.of("peer", peer));
+        Object out = advice.beforeBodyWrite(body, null, null, null, serverRequest, null);
+        assertThat(((Map<String, Object>) ((Map<String, Object>) ((Map<String, Object>) out).get("finding")).get("peer")).get("label"))
+                .isEqualTo("synthetic-peer-name");
+    }
 }

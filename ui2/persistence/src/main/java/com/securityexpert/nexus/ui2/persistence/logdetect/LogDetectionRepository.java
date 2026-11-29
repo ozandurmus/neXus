@@ -227,6 +227,32 @@ public interface LogDetectionRepository {
         return List.of();
     }
 
+    /**
+     * What one device holds for one source on one device-local day, read for another member's finding (design section 9, the
+     * peer line): the total {@code lineCount} of the marker or template summed over every key (the key token is
+     * device-specific), the number of count rows behind it, whether any chunk of the source was indexed that day, and the
+     * state word of every coverage window of the day. Counters and state words only; the reader decides what they mean.
+     */
+    record PeerDay(long lines, int countRows, boolean indexed, List<String> coverageStates) {
+        public PeerDay {
+            coverageStates = List.copyOf(coverageStates);
+        }
+
+        /** Nothing recorded: not indexed, no coverage row. */
+        public static final PeerDay NOTHING = new PeerDay(0, 0, false, List.of());
+    }
+
+    /** The peer device's lines of one marker on its device-local day, summed over keys (layer A), with its coverage. */
+    default PeerDay peerDayCount(String peerDeviceId, String sourceKey, String markerId, LocalDate logDay) {
+        return PeerDay.NOTHING;
+    }
+
+    /** The peer device's lines of one template of one catalog version on its device-local day (layer B), with its coverage. */
+    default PeerDay peerTemplateDayCount(String peerDeviceId, String sourceKey, String templateId, String catalogVersion,
+            LocalDate logDay) {
+        return PeerDay.NOTHING;
+    }
+
     /** Devices with an evaluable coverage row for the source on the day. */
     int cohortSize(String sourceKey, LocalDate day);
 
