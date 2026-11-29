@@ -119,6 +119,9 @@ class AiviewInsightsOfflineTopologySweepTest {
     private static final String SANITIZE_DOWNLOAD = "GET /api/v2/sanitize/jobs/{jobId}/download";
     private static final String SANITIZE_REVERT = "GET /api/v2/sanitize/reverts/{revertId}";
 
+    /** The same route for the seeded Palo Alto package (a second response key, not a second route). */
+    private static final String PROPOSAL_PAN = PROPOSAL + " [Palo Alto package]";
+
     private static final List<String> COVERED = List.of(INSIGHTS, INSIGHT, PROPOSAL, OFFLINE_LIST, OFFLINE_ONE, VALIDATION, OVERRIDES,
             SOURCES, HCP, SPIKE, SANITIZE_JOBS);
     private static final List<String> REFUSED = List.of(SANITIZE_JOB, SANITIZE_DOWNLOAD, SANITIZE_REVERT);
@@ -225,7 +228,7 @@ class AiviewInsightsOfflineTopologySweepTest {
             String objectAddress, String netAddress, String wideAddress,
             String ruleOne, String ruleTwo, String ruleThree, String ruleFour, String ruleFive, String zoneA, String zoneB,
             String virtualRouter, String ifaceA, String ifaceB, String contextA, String contextB, String subnet,
-            String uploadName, String spikeDirectory, String note, Map<String, ValueClass> raw) {
+            String uploadName, String spikeDirectory, String note, PanPackage panPackage, Map<String, ValueClass> raw) {
 
         static Estate generate() {
             String cluster = "CLX-ROMEO-" + tag().toUpperCase(Locale.ROOT);
@@ -267,6 +270,7 @@ class AiviewInsightsOfflineTopologySweepTest {
             String contextA = "vs-" + tag() + "-dmz";
             String contextB = "vsys-" + tag();
             String subnet = "198.51.100." + (net + 40) + "/29";
+            PanPackage panPackage = PanPackage.generate(net);
             String upload = "traffic-" + a.hostname() + "-export.csv";
             String spike = "spike-" + b.hostname();
             String note = "cabling checked by " + principal + " between " + a.hostname() + " and " + pan.hostname() + " ("
@@ -298,14 +302,46 @@ class AiviewInsightsOfflineTopologySweepTest {
             }
             raw.put(upload, ValueClass.FILE_OR_DIRECTORY_NAME);
             raw.put(spike, ValueClass.FILE_OR_DIRECTORY_NAME);
+            raw.put(panPackage.policyName(), ValueClass.POLICY_NAME);
+            raw.put(panPackage.deviceGroup(), ValueClass.LAYER_OR_DOMAIN_NAME);
+            raw.put(panPackage.parentGroup(), ValueClass.LAYER_OR_DOMAIN_NAME);
+            raw.put(panPackage.zoneUntrust(), ValueClass.CONTEXT_OR_INTERFACE);
+            raw.put(panPackage.profileGroup(), ValueClass.OBJECT_NAME);
+            raw.put(panPackage.logSetting(), ValueClass.OBJECT_NAME);
+            raw.put(panPackage.objectLoName(), ValueClass.OBJECT_NAME);
+            raw.put(panPackage.objectNetName(), ValueClass.OBJECT_NAME);
+            raw.put(panPackage.addressLo(), ValueClass.ADDRESS);
+            raw.put(panPackage.addressNet(), ValueClass.ADDRESS);
+            for (String rule : List.of(panPackage.ruleBroad(), panPackage.ruleDeny(), panPackage.ruleSpecific(), panPackage.rulePost())) {
+                raw.put(rule, ValueClass.RULE_NAME);
+            }
             return new Estate(a, b, pan, mgmt, principal, v6, transit, policyName, "policy-" + UUID.randomUUID(),
                     "domain-" + UUID.randomUUID(), domainName, layer, section, objectA, objectB, objectNet, objectWide,
                     objectAddress, netAddress, wideAddress, r1, r2, r3, r4, r5, zoneA, zoneB, vr, ifaceA, ifaceB,
-                    contextA, contextB, subnet, upload, spike, note, Map.copyOf(raw));
+                    contextA, contextB, subnet, upload, spike, note, panPackage, Map.copyOf(raw));
         }
 
         List<Device> devices() {
             return List.of(cpA, cpB, pan, mgmt);
+        }
+    }
+
+    /**
+     * Planted raw values of the seeded Palo Alto package: device-group names (the section source), an untrust zone
+     * beside the estate's two zones, rule, address-object, profile-group and log-forwarding names, and the addresses.
+     */
+    record PanPackage(String policyId, String policyName, String deviceGroup, String parentGroup, String zoneUntrust,
+            String ruleBroad, String ruleDeny, String ruleSpecific, String rulePost, String objectLoName, String objectNetName,
+            String addressLo, String addressNet, String profileGroup, String logSetting) {
+
+        static PanPackage generate(int net) {
+            // A /29 block clear of the estate's other 198.51.100.x values (net, net + 2, net + 40/29).
+            int block = ((net + 48) / 8) * 8;
+            return new PanPackage("policy-" + UUID.randomUUID(), "pol-" + tag() + "-edge", "dg-" + tag() + "-cardholder",
+                    "dg-" + tag() + "-emea", "zn-" + tag() + "-untrust", "allow-" + tag() + "-branchnet",
+                    "deny-" + tag() + "-lateral", "allow-" + tag() + "-posnet", "allow-" + tag() + "-postrule",
+                    "h-" + tag() + "-poslane", "n-" + tag() + "-posnet", "198.51.100." + (block + 1),
+                    "198.51.100." + block, "prof-" + tag() + "-strict", "logfwd-" + tag() + "-siem");
         }
     }
 
@@ -338,6 +374,7 @@ class AiviewInsightsOfflineTopologySweepTest {
                         + "values (?, ?, 'https', ?, now() + interval '1 second')", Ui2Rows.opaqueId("ep"), e.mgmt().id(), e.v6());
             });
             seedPolicy(c, e);
+            seedPanPolicy(c, e);
             seedOfflineAnalysis(c, e);
             seedPathValidation(c, e);
             seedTopologyOverrides(c, e);
@@ -400,6 +437,57 @@ class AiviewInsightsOfflineTopologySweepTest {
                 e.policyId(), JSON.writeValueAsString(metadata), JSON.writeValueAsString(snapshot)));
         ids.put("ruleOneId", r1.id());
         ids.put("objectAId", objectA);
+    }
+
+    /**
+     * A Palo Alto package (policy_insights_p2: the proposal route answers Palo Alto). The device-group pre phase holds
+     * r1 (zones A+B to untrust, the /32 host), a zone-disjoint deny and r3 (zone A to untrust, the /29 holding the host)
+     * with the same readable profile group, log forwarding and log flags, so r3 is an accepted SAFE move above r1 inside
+     * its own device group and phase. A parent device group's post phase holds one more rule that must stay where it is.
+     * Section and rule ids are hashed references the way the Panorama mapper builds them; every name is raw.
+     */
+    private static void seedPanPolicy(Connection c, Estate e) throws Exception {
+        PanPackage p = e.panPackage();
+        String objectLo = PolicySnapshot.ref(p.policyId(), "address", p.objectLoName());
+        String objectNet = PolicySnapshot.ref(p.policyId(), "address", p.objectNetName());
+        String service = PolicySnapshot.ref(p.policyId(), "service", "svc-https");
+        Map<String, PolicySnapshot.PolicyObject> objects = new LinkedHashMap<>();
+        objects.put("any", new PolicySnapshot.PolicyObject("any", "any", "any", List.of(), List.of(), "RESOLVED"));
+        objects.put(objectLo, new PolicySnapshot.PolicyObject(objectLo, p.objectLoName(), "address", List.of(),
+                List.of("ip-netmask: " + p.addressLo() + "/32"), "RESOLVED"));
+        objects.put(objectNet, new PolicySnapshot.PolicyObject(objectNet, p.objectNetName(), "address", List.of(),
+                List.of("ip-netmask: " + p.addressNet() + "/29"), "RESOLVED"));
+        objects.put(service, new PolicySnapshot.PolicyObject(service, "svc-https", "service", List.of(),
+                List.of("protocol/tcp/port: 443"), "RESOLVED"));
+        String pre = PolicySnapshot.ref(p.policyId(), p.deviceGroup(), "pre-rulebase");
+        String post = PolicySnapshot.ref(p.policyId(), p.parentGroup(), "post-rulebase");
+        String comment = "opened by " + e.principal() + " for " + e.pan().hostname() + " (" + e.transit() + ")";
+        var r1 = panRule(pre, 1, p.ruleBroad(), "allow", List.of(e.zoneA(), e.zoneB()), List.of(p.zoneUntrust()), objectLo, service, p, comment);
+        var deny = panRule(pre, 2, p.ruleDeny(), "deny", List.of(p.zoneUntrust()), List.of(p.zoneUntrust()), "any", service, p, comment);
+        var r3 = panRule(pre, 3, p.ruleSpecific(), "allow", List.of(e.zoneA()), List.of(p.zoneUntrust()), objectNet, service, p, comment);
+        var r4 = panRule(post, 1, p.rulePost(), "allow", List.of(e.zoneB()), List.of(p.zoneUntrust()), objectNet, service, p, comment);
+        var metadata = new PolicySnapshot.Metadata(p.policyId(), e.pan().id(), e.pan().hostname(), "PAN",
+                "dg-" + UUID.randomUUID(), p.deviceGroup(), p.policyName(), Instant.now().toString(), null, List.of());
+        var snapshot = new PolicySnapshot(metadata, List.of(
+                new PolicySnapshot.Section(pre, "Pre rules", p.deviceGroup(), null, List.of(r1, deny, r3)),
+                new PolicySnapshot.Section(post, "Post rules", p.parentGroup(), null, List.of(r4))), objects);
+        audited(c, e.principal(), Ui2Rows.ACTION, () -> exec(c,
+                "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values (?, now(), ?::jsonb, ?::jsonb)",
+                p.policyId(), JSON.writeValueAsString(metadata), JSON.writeValueAsString(snapshot)));
+        ids.put("panMovedRuleId", r3.id());
+    }
+
+    private static PolicySnapshot.Rule panRule(String section, int number, String name, String action, List<String> from,
+            List<String> to, String source, String service, PanPackage p, String comment) {
+        String uuid = UUID.randomUUID().toString();
+        Map<String, List<String>> extras = new LinkedHashMap<>();
+        extras.put("from", from);
+        extras.put("to", to);
+        extras.put("profile-setting/group", List.of(p.profileGroup()));
+        extras.put("log-setting", List.of(p.logSetting()));
+        extras.put("target/negate", List.of("no"));
+        return new PolicySnapshot.Rule(PolicySnapshot.ref(section, uuid), uuid, number, name, true, cell(source), cell("any"),
+                cell(service), cell("any"), action, "start=no, end=yes", comment, extras);
     }
 
     /**
@@ -767,6 +855,27 @@ class AiviewInsightsOfflineTopologySweepTest {
         assertTrue(proposal.path("accepted").asInt() >= 1 && proposal.path("steps").size() >= 1,
                 "seeded Check Point package yields at least one accepted move");
         assertTrue(proposal.path("order").size() >= 1, "proposal order includes the moved section");
+
+        // policy_insights_p2: the same route answers a stored Palo Alto package, masked for aiview.
+        targets.put(PROPOSAL_PAN, "/api/v2/policy/policies/" + url(e.panPackage().policyId()) + "/proposal");
+        responses.put(PROPOSAL_PAN, get(targets.get(PROPOSAL_PAN), cookie));
+        assertEquals(200, responses.get(PROPOSAL_PAN).status(), PROPOSAL_PAN);
+        JsonNode panProposal = tree(responses.get(PROPOSAL_PAN));
+        assertEquals("PAN", panProposal.path("vendor").asText());
+        assertTrue(panProposal.path("supported").asBoolean(), "proposal route supports Palo Alto");
+        assertTrue(panProposal.path("accepted").asInt() >= 1, "seeded Palo Alto package yields at least one accepted move");
+        assertEquals(ids.get("panMovedRuleId"), panProposal.path("steps").get(0).path("subject").path("ruleId").asText());
+        assertEquals("SAFE", panProposal.path("steps").get(0).path("result").asText());
+        assertEquals(1, panProposal.path("order").size(), "only the device group's pre phase changed");
+        PanPackage pan = e.panPackage();
+        String panBody = responses.get(PROPOSAL_PAN).body();
+        for (String planted : List.of(pan.deviceGroup(), pan.parentGroup(), pan.zoneUntrust(), e.zoneA(), e.zoneB(),
+                pan.ruleBroad(), pan.ruleDeny(), pan.ruleSpecific(), pan.rulePost(), pan.objectLoName(), pan.objectNetName(),
+                pan.profileGroup(), pan.logSetting(), pan.policyName(), e.pan().hostname())) {
+            assertFalse(panBody.toLowerCase(Locale.ROOT).contains(planted.toLowerCase(Locale.ROOT)),
+                    "a planted Palo Alto name reached aiview through /proposal");
+        }
+        assertEquals(Map.of(), count(panBody, e.raw()), "no planted raw value (rule, device group, zone, address) survives");
 
         targets.put(OFFLINE_LIST, policy + "/offline-analyses");
         responses.put(OFFLINE_LIST, get(targets.get(OFFLINE_LIST), cookie));

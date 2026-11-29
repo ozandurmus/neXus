@@ -26,3 +26,5 @@ Open for the PO: may a cutover segment store IPv6 blocks? Today segment input re
 2026-11-26: real-environment acceptance checklist (DRAFT, not a contract) written at docs/design/ACI_STEP1_REAL_ENV_ACCEPTANCE_CHECKLIST_2026_11_26.md with CLI conformance pin at ui2/cli/src/test/java/com/securityexpert/nexus/ui2/cli/CutoverChecklistCliConformanceTest.java; open — the real-environment run on one segment is the PO's and no real-environment claim is made.
 
 2026-11-28: docs reconciliation, automated validation only, no status change. ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md now names main and V217 for step 1 (was branch feat/cutover-assessment-1114 and V212).
+
+2026-11-29 queue truth: no lane-sized code step left; waits for the PO decision on IPv6 segment blocks (today refused as SEGMENT_BLOCK_INVALID in CutoverAssessment) and the bank inputs for ACI-9..15 (APIC reads are a separate lane); source docs/design/ACI_STEP1_REAL_ENV_ACCEPTANCE_CHECKLIST_2026_11_26.md

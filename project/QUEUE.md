@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-28T09:20:34Z
+Build: NXS-LOCAL-0424 · Track: PCP.x · Generated: 2026-11-28T23:12:16Z
 
 ## Now
 - NXS-LOCAL-0424 — Policy change event trigger pure components (not wired), aiview sweep advisories, hygiene.csv and zone matrix refusal planes, zone matrix zone CIDR decomposition, runner fixes (automated_validated)
