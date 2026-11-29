@@ -527,7 +527,7 @@ public final class ScriptExecutionController {
         out.put("egress", masked ? maskEgressList(r.egressDeclared()) : r.egressDeclared());
         out.put("egress_device_targets", r.egressDeviceTargets());
         out.put("credential_refs_used", r.credentialRefsUsed());
-        out.put("failure_reason", r.failureReason().orElse(null));
+        out.put("failure_reason", maskFailureReason(r.failureReason().orElse(null), masked));
         out.put("notification", r.notification().map(n -> {
             Map<String, Object> nm = new LinkedHashMap<>();
             nm.put("syslog", n.syslog());
@@ -582,18 +582,45 @@ public final class ScriptExecutionController {
         for (String item : egress) {
             int colon = item.lastIndexOf(':');
             if (colon <= 0) {
-                out.add(item);
+                // No port: the whole entry is the host. A stored entry always has one, but an entry without it must
+                // not carry a hostname through (script oracle 2026-11-29).
+                out.add(maskEgressHost(item));
                 continue;
             }
-            String host = item.substring(0, colon);
-            String port = item.substring(colon + 1);
-            String maskedHost = ipMasker != null ? ipMasker.maskText(host) : "192.0.2.1";
-            if (maskedHost.equals(host) && names != null) {
-                maskedHost = names.maskDomainName(host);
-            }
-            out.add(maskedHost + ":" + port);
+            out.add(maskEgressHost(item.substring(0, colon)) + ":" + item.substring(colon + 1));
         }
         return List.copyOf(out);
+    }
+
+    private String maskEgressHost(String host) {
+        String maskedHost = ipMasker != null ? ipMasker.maskText(host) : "192.0.2.1";
+        if (maskedHost.equals(host) && names != null) {
+            maskedHost = names.maskDomainName(host);
+        }
+        return maskedHost;
+    }
+
+    /** Text an aiview caller sees in place of a failure reason that is not a closed machine token. */
+    static final String WITHHELD = "Withheld in AIView";
+
+    /**
+     * A closed machine token such as {@code TIMED_OUT}, {@code START_REFUSED:SCRIPT_RUN_NOT_FOUND} or
+     * {@code EXECUTION_ERROR:IOException}, optionally joined by {@code "; "} (the runner reports tokens; the stored value is
+     * text from another process).
+     */
+    private static final java.util.regex.Pattern FAILURE_TOKEN =
+            java.util.regex.Pattern.compile("[A-Z][A-Z0-9_]{0,63}(?::[A-Za-z0-9_]{1,64})?(?:; [A-Z][A-Z0-9_]{0,63}(?::[A-Za-z0-9_]{1,64})?){0,3}");
+
+    /**
+     * The run's failure reason is stored text from the runner process, scrubbed of credential values only. The aiview
+     * persona sees it only when it is a closed machine token; any other text (it may name a host the estate does not
+     * know) is withheld, never masked by guesswork. The ordinary answer is unchanged.
+     */
+    private static String maskFailureReason(String reason, boolean masked) {
+        if (!masked || reason == null || reason.isBlank() || FAILURE_TOKEN.matcher(reason).matches()) {
+            return reason;
+        }
+        return WITHHELD;
     }
 
     private static ResponseEntity<Map<String, Object>> refuseReplayViewerOrAnonymous(HttpServletRequest request) {
