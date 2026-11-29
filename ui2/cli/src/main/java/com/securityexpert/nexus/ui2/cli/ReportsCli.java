@@ -1,0 +1,73 @@
+package com.securityexpert.nexus.ui2.cli;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+
+/**
+ * CLI parity for the Reports screen (Reports R1, {@code REPORTS_R1_CONTRACT.md}; the ZM-01 evidence report is generated
+ * through the same routes; backlog {@code zone_matrix_delivery}, standing directive {@code cli_parity_for_every_ui_action}):
+ * one named command per route of {@code ReportsController}, same routes, session cookie, CSRF token and role gates as the
+ * screen. A request body is the controller's {@code ReportRequest} as one JSON argument or {@code @file}; the CLI never
+ * adds, renames or corrects a field and applies no default of its own. The output is the server's answer, so the server's
+ * refusals (including {@code BLOCKS_NOT_PERMITTED} and the aiview and RAW refusals) are the CLI's output. A download is
+ * written by the same helper as the other file-producing commands.
+ */
+final class ReportsCli {
+
+    static final String BASE = "/api/v2/reports";
+    private final NexusSessionCli cli;
+
+    ReportsCli(NexusSessionCli cli) {
+        this.cli = cli;
+    }
+
+    static void printUsage() {
+        System.out.println("  report-catalogue | report-runs [limit] | report-run <runId>   Reports: templates and permissions; history; one run (state, parameters)");
+        System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix");
+        System.out.println("  report-generate <jsonBody|@file>               same body; starts a run (202), prints the run id and state the server returns");
+        System.out.println("  report-download <runId> <dest>                 the finished report file of one run (replaces an existing dest)");
+    }
+
+    /** @return exit code, or -1 when {@code args[0]} is not a reports command */
+    int run(String[] args) throws IOException, InterruptedException {
+        return switch (args[0]) {
+            case "report-catalogue" -> {
+                requireExactly(args, 1, "report-catalogue");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/catalogue", null));
+            }
+            case "report-runs" -> {
+                if (args.length > 2) throw new IllegalArgumentException("usage: report-runs [limit]");
+                if (args.length == 2 && !args[1].matches("[0-9]{1,9}")) throw new IllegalArgumentException("usage: limit is a whole number");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/runs" + (args.length == 2 ? "?limit=" + args[1] : ""), null));
+            }
+            case "report-run" -> {
+                requireExactly(args, 2, "report-run <runId>");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/runs/" + NexusSessionCli.id(args[1]), null));
+            }
+            case "report-preview" -> {
+                requireExactly(args, 2, "report-preview <jsonBody|@file>");
+                yield NexusSessionCli.print(cli.call("POST", BASE + "/preview", body(args[1])));
+            }
+            case "report-generate" -> {
+                requireExactly(args, 2, "report-generate <jsonBody|@file>");
+                yield NexusSessionCli.print(cli.call("POST", BASE + "/runs", body(args[1])));
+            }
+            case "report-download" -> {
+                requireExactly(args, 3, "report-download <runId> <dest>");
+                String route = BASE + "/runs/" + NexusSessionCli.id(args[1]) + "/download";
+                yield NexusSessionCli.saveTo(cli.call("GET", route, null), Path.of(args[2]));
+            }
+            default -> -1;
+        };
+    }
+
+    /** A JSON argument, or {@code @file}; sent as given, the server validates it. */
+    private static String body(String argument) throws IOException {
+        return argument.startsWith("@") ? Files.readString(Path.of(argument.substring(1))) : argument;
+    }
+
+    private static void requireExactly(String[] args, int count, String usage) {
+        if (args.length != count) throw new IllegalArgumentException("usage: " + usage);
+    }
+}

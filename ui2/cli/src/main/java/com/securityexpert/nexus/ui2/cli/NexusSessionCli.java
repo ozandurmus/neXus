@@ -192,6 +192,7 @@ final class NexusSessionCli {
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         ZonesMatrixCli.printUsage();
+        ReportsCli.printUsage();
         PathTopologyCli.printUsage();
         PolicyCli.printUsage();
         PolicyOpsCli.printUsage();
@@ -494,6 +495,8 @@ final class NexusSessionCli {
                     if (staticRoute != -1) yield staticRoute;
                     int zoneMatrix = new ZonesMatrixCli(this).run(args);
                     if (zoneMatrix != -1) yield zoneMatrix;
+                    int reports = new ReportsCli(this).run(args);
+                    if (reports != -1) yield reports;
                     int pathTopology = new PathTopologyCli(this).run(args);
                     if (pathTopology != -1) yield pathTopology;
                     int policyScreens = new PolicyCli(this).run(args);
@@ -932,7 +935,7 @@ final class NexusSessionCli {
         return response.statusCode() == 401 || response.statusCode() == 403 ? 3 : 1;
     }
 
-    private static int saveTo(HttpResponse<byte[]> response, Path dest) throws IOException {
+    static int saveTo(HttpResponse<byte[]> response, Path dest) throws IOException {
         if (response.statusCode() / 100 != 2) {
             return print(response);
         }
