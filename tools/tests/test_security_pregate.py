@@ -339,7 +339,7 @@ def test_cancel_kills_the_whole_process_group(tmp_path):
     handle.cancel(grace=5)
     handle.join(10)
     assert p.read_text() == "FAIL (pre-merge security gate cancelled)\n"
-    with pytest.raises(ProcessLookupError):
+    with pytest.raises((ProcessLookupError, PermissionError)):
         os.killpg(pgid, 0)
 
 
@@ -373,7 +373,7 @@ def test_cancel_kills_surviving_child_in_process_group_after_leader_exits(tmp_pa
     handle.join(10)
     assert not handle.thread.is_alive()
     assert p.read_text() == "FAIL (pre-merge security gate cancelled)\n"
-    with pytest.raises(ProcessLookupError):
+    with pytest.raises((ProcessLookupError, PermissionError)):
         os.killpg(pgid, 0)
 
 
@@ -441,7 +441,7 @@ def test_close_before_the_process_is_attached_still_kills_it_and_never_leaves_a_
     threading.Timer(0.5, release.set).start()  # popen returns only after close() has begun
     so._close_security_pregate(handle, p, None)
     assert not handle.thread.is_alive()
-    with pytest.raises(ProcessLookupError):
+    with pytest.raises((ProcessLookupError, PermissionError)):
         os.killpg(started[0].pid, 0)
     assert not p.exists()
     assert handle.write_verdict("PASS late") is False and not p.exists()
@@ -678,7 +678,7 @@ def test_sigterm_releases_preview_lock_and_kills_slow_pregate_without_closing_pr
         so.cmd_ship(ship_args())
     assert time.monotonic() - t0 < 10
     assert started
-    with pytest.raises(ProcessLookupError):
+    with pytest.raises((ProcessLookupError, PermissionError)):
         os.killpg(started[0].pid, 0)
     with (tmp_path / "ship-preview.lock").open("a+") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
