@@ -8,6 +8,7 @@ import type {
 } from "../auth/adminApi";
 import { actorLabel } from "../shell/presenters";
 import { roleTokenLabel } from "../shell/roleLabel";
+import type { Tone } from "../shell/tone";
 
 export const SCRIPT_KINDS: readonly ScriptKind[] = [
   "sh",
@@ -279,4 +280,42 @@ export function formatRunAs(runAs: string): string {
   const actor = actorLabel(runAs);
   if (runAs.startsWith("USR-")) return actor.label;
   return label !== runAs ? `${label} (${runAs})` : actor.label;
+}
+
+/**
+ * The status pill of one script run: green only when the run row says state COMPLETED and outcome SUCCESS.
+ *
+ * A script run row has its own state set (script_run.state CHECK, V258): REQUESTED, RUNNING, COMPLETED, FAILED,
+ * TIMED_OUT, CANCELLED. The finish call writes COMPLETED+SUCCESS, FAILED+FAILURE or TIMED_OUT+TIMED_OUT together
+ * (ScriptRunDispatchService.finish), so a COMPLETED row without an outcome is a data fault or an unreadable field,
+ * and a state that disagrees with the outcome is shown with both words; neither is ever green. REJECTED,
+ * OUTCOME_UNKNOWN and RECONCILED are job states the script run row never holds today; they stay handled so a
+ * future row cannot read as OK. RECONCILED is deliberately neutral: it is never present on a script run row, so
+ * there is nothing to warn about, and it is still never mapped to ok. Unknown strings are shown upper-cased, neutral.
+ */
+export function runStatusPill(run: Pick<ScriptRunSummary, "state" | "outcome">): {
+  readonly tone: Tone;
+  readonly word: string;
+} {
+  const state = (run.state ?? "").trim().toUpperCase();
+  const outcome = (run.outcome ?? "").trim().toUpperCase() || null;
+  const both = outcome ? `${state} · ${outcome}` : state;
+  const disagree = { tone: "warn" as const, word: `${both} (state and outcome disagree)` };
+
+  if (state === "COMPLETED") {
+    if (outcome === null) return { tone: "warn", word: "COMPLETED · outcome not recorded" };
+    return outcome === "SUCCESS" ? { tone: "ok", word: "SUCCESS" } : disagree;
+  }
+  if (outcome === "SUCCESS") return disagree;
+  if (state === "FAILED" || state === "TIMED_OUT" || state === "REJECTED") {
+    if (outcome === null || outcome === "FAILURE" || outcome === "TIMED_OUT") {
+      return { tone: "bad", word: outcome ?? state };
+    }
+    return disagree;
+  }
+  if (state === "CANCELLED" || state === "OUTCOME_UNKNOWN") return { tone: "warn", word: both };
+  if (state === "REQUESTED" || state === "CLAIMED" || state === "EXECUTING" || state === "RUNNING") {
+    return outcome === null ? { tone: "neutral", word: state } : disagree;
+  }
+  return { tone: "neutral", word: both };
 }

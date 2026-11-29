@@ -129,6 +129,8 @@ public final class AsaConfigPolicyParser {
             if (rl != null && rl.indented()) {
                 List<String> w = rl.tokens();
                 if (currentBlock == null) {
+                    // an indented line under no block (e.g. under a parsed top-level command) is not read: an ACL named here may be in use
+                    if (!recognisedUse) unparsedLines.add(rl);
                     continue;
                 }
                 switch (currentBlock) {
