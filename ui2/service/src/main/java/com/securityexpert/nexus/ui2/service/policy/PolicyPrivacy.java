@@ -78,7 +78,8 @@ public final class PolicyPrivacy {
                 if (field.equals("name") && "UNKNOWN".equals(v) && map.containsKey("ruleId")) out.put(field, "UNKNOWN");
                 else if (field.equals("name") && "any".equals(map.get("type"))) out.put(field, "ANY");
                 else if (field.equals("name") && map.containsKey("rules") && FIXED_SECTION_NAMES.contains(v)) out.put(field, mask(v, "refs", names, ips));
-                else if (field.equals("name") && map.containsKey("deviceId")) out.put(field, names.maskDeviceName((String) v, null, map.get("deviceId") instanceof String id ? id : null));
+                // A name beside a deviceId that is not text (a list, a map) falls through to the generic projection below instead of failing the cast.
+                else if (field.equals("name") && map.containsKey("deviceId") && v instanceof String deviceName) out.put(field, names.maskDeviceName(deviceName, null, map.get("deviceId") instanceof String id ? id : null));
                 // One canonical field per source (UI review 2026-10-18, F-2): the tree and the container table both
                 // carry the source device's own hostname, masked with its device ID like the Devices screen does.
                 else if (field.equals("sourceName") && v instanceof String text && !text.isEmpty() && map.get("sourceId") instanceof String id)
