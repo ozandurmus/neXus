@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
-import { CHANGE_LIST_NOTICE, changeItem, changeListCsv, changeListKey, changeListText, coverReasons, gradeWarning, insightHeadline, loadChangeList, saveChangeList, suggestedActions,
+import { CHANGE_LIST_NOTICE, TYPE_LABEL, TYPE_SUGGESTION, changeItem, changeListCsv, changeListKey, changeListText, coverReasons, gradeWarning, insightHeadline, loadChangeList, saveChangeList, suggestedActions,
   withChange, withoutChange } from "../src/screens/policyInsightActions";
 import { downloadText } from "../src/screens/DeviceShared";
 import type { InsightGrade, InsightType, PolicyInsight, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
@@ -13,7 +13,7 @@ vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<t
 /** Policy Insights detail panel (PO 2026-11-25). Fixtures carry the AIView masked state only: pseudonyms and 192.0.2.x. */
 const ids: Record<InsightType, string> = {
   I1: "11111111-1111-1111-1111-111111111111", I2: "22222222-2222-2222-2222-222222222222",
-  I3: "33333333-3333-3333-3333-333333333333", I4: "44444444-4444-4444-4444-444444444444", I5: "55555555-5555-5555-5555-555555555555", I7: "77777777-7777-7777-7777-777777777777",
+  I3: "33333333-3333-3333-3333-333333333333", I4: "44444444-4444-4444-4444-444444444444", I5: "55555555-5555-5555-5555-555555555555", I6: "66666666-6666-6666-6666-666666666666", I7: "77777777-7777-7777-7777-777777777777",
   I8: "88888888-8888-8888-8888-888888888888", I9: "99999999-9999-9999-9999-999999999999",
   I10: "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", I11: "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb", I12: "cccccccc-cccc-cccc-cccc-cccccccccccc",
 };
@@ -463,4 +463,25 @@ it("says an I7 whose budget ran out is not proven, claims nothing and offers the
   expect(within(dialog).getByLabelText("Reorder evidence")).toHaveTextContent("Not proven: analysis budget. The move may or may not change a verdict; nothing is claimed.");
   expect((dialog.textContent ?? "").toLowerCase()).not.toContain("no behaviour change");
   expect(suggestedActions(i7Budget)[0]).toMatchObject({ effect: "Behaviour may change", warning: gradeWarning("NOT_EVALUABLE") });
+});
+
+const i6 = make("I6", "PROVEN", { raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "TRAFFIC_LOGS" },
+  evidence: ["Any source", "Any destination", "Any service"], counter: { permissivenessLevel: "High", permissivenessScore: 9 } });
+const d6 = detailOf(i6, [rule("r3", 3, "RULE-ALPHA-03", "Accept", "host")]);
+it("shows an I6 detail with the stored reasons, the raise-to wording, the review sentence and no remove or change action", async () => {
+  mount([i6], [d6]);
+  const dialog = await openPanel("I6");
+  expect(dialog).toHaveTextContent("I6 · Overly broad");
+  expect(dialog.querySelector("[data-insight-headline]")).toHaveTextContent(insightHeadline(i6, d6));
+  expect(dialog.querySelector("[data-insight-headline]")).toHaveTextContent("Rule #3 (RULE-ALPHA-03) is overly broad: its stored permissiveness level is High.");
+  expect(dialog).toHaveTextContent("Raise to: SUPPORTED with traffic logs.");
+  const evidence = within(dialog).getByLabelText("Insight evidence");
+  for (const reason of i6.evidence) expect(evidence).toHaveTextContent(reason);
+  expect(within(dialog).getByLabelText("Permissiveness evidence")).toHaveTextContent("Stored permissiveness: High, score 9");
+  expect(suggestedActions(i6, d6)).toEqual([]);
+  expect(dialog.querySelector("[data-insight-suggestion]")).toHaveTextContent(TYPE_SUGGESTION.I6);
+  expect(dialog.querySelectorAll("[data-action]")).toHaveLength(0);
+  expect(dialog.textContent ?? "").not.toMatch(/\bremove\b/i);
+  expect(TYPE_SUGGESTION.I6).toBe("Review: this rule allows a very wide range. Narrowing it needs the traffic it really carries; nothing here proves it can be narrowed or removed. No command is generated.");
+  expect(TYPE_LABEL.I6).toBe("Overly broad");
 });

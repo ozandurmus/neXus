@@ -56,6 +56,35 @@ class PolicyInsightsQueryTest {
         assertEquals(named.size(), detail.path("ruleObjects").size());
         assertTrue(query.insightDetail(snapshot, "not-an-insight", 90).isEmpty());
     }
+    @Test void typeI6IsAcceptedByTheRouteFiltersTheListAndAnUnsupportedPackageStillAnswersUnsupported() {
+        var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any"), cp("r2", 2, "Accept", "host", "any")));
+        var mocked = mock(PolicyQueryService.class);
+        when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
+        when(mocked.insights(snapshot, 0, "I6", "", 90)).thenAnswer(inv -> query.insights(snapshot, 0, "I6", "", 90));
+        var controller = new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked);
+        assertEquals(400, controller.insights("p1", 0, "I13", "", 90).getStatusCode().value(), "an unknown type is still refused");
+        var ok = controller.insights("p1", 0, "I6", "", 90);
+        assertEquals(200, ok.getStatusCode().value());
+        var body = json(((PolicyResponse) ok.getBody()).body());
+        assertEquals(2, body.path("total").asInt(), "both rules are High: any destination and any service");
+        for (JsonNode row : body.path("insights")) {
+            assertEquals("I6", row.path("insightType").asText()); assertEquals("PROVEN", row.path("evidenceGrade").asText());
+            assertEquals("TRAFFIC_LOGS", row.path("raiseTo").path("insightNeeds").asText()); assertEquals("SUPPORTED", row.path("raiseTo").path("evidenceGrade").asText());
+        }
+        assertEquals(2, json(query.insights(snapshot, 0, "", "", 90).body()).path("byType").path("I6").asInt());
+        assertEquals(0, json(query.insights(snapshot, 0, "I6", "INDICATED", 90).body()).path("total").asInt());
+        var masked = masked(query.insights(snapshot, 0, "I6", "", 90).body());
+        assertFalse(masked.toString().contains("OBJ-RULE-"));
+        assertEquals(json(query.insights(snapshot, 0, "I6", "", 90).body()).path("insights").get(0).path("evidence"), masked.path("insights").get(0).path("evidence"));
+        var maskedCounter = masked.path("insights").get(0).path("counter");
+        assertEquals("High", maskedCounter.path("permissivenessLevel").asText(), "the level is a closed word, never a pseudonym");
+        assertTrue(maskedCounter.path("permissivenessScore").isNumber());
+        for (String vendor : List.of("ASA", "FGT")) {
+            var other = json(query.insights(PolicyUnionCoverTest.unsupportedVendorSnapshot(vendor), 0, "I6", "", 90).body());
+            assertFalse(other.path("supported").asBoolean(), vendor);
+            assertFalse(other.has("insights"));
+        }
+    }
     @Test void aPackageOfAnotherVendorIsUnsupportedNotEmpty() {
         // Phase P2 opened Palo Alto (PolicyInsightsPanTest); ASA and FortiGate stay unsupported.
         for (String vendor : List.of("ASA", "FGT")) {
@@ -106,7 +135,7 @@ class PolicyInsightsQueryTest {
             assertTrue(PolicyInsights.TYPES.contains(row.path("insightType").asText()));
             assertTrue(PolicyInsights.GRADES.contains(row.path("evidenceGrade").asText()));
             assertTrue(PolicyInsights.NEEDS.contains(row.path("raiseTo").path("insightNeeds").asText()));
-            for (JsonNode e : row.path("evidence")) assertTrue(PolicyHygiene.EVIDENCE.contains(e.asText()) || PolicyInsights.EVIDENCE.contains(e.asText()), e.asText());
+            for (JsonNode e : row.path("evidence")) assertTrue(PolicyHygiene.EVIDENCE.contains(e.asText()) || PolicyInsights.EVIDENCE.contains(e.asText()) || PolicyPrivacy.permissivenessReason(e.asText()), e.asText());
             for (JsonNode rule : row.path("rules")) assertNotEquals(names.maskPolicyName("x", "y"), "", "projection ran");
         }
         // The synthetic rule names must not pass through unchanged.

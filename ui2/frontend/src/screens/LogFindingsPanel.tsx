@@ -14,6 +14,7 @@ import { StatePanel } from "../shell/States";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
 import { LogFindingChip } from "./LogFindingChip";
+import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
   layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote,
@@ -106,8 +107,9 @@ function FindingCard({ finding, onAcknowledged }: { readonly finding: LogFinding
       <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5, fontFamily: MONO }}>
         {finding.evidence_pointers.length === 0
           ? "evidence: none recorded"
-          : `evidence: ${finding.evidence_pointers.length} pointer${finding.evidence_pointers.length === 1 ? "" : "s"} (chunk ${finding.evidence_pointers[0].chunk_id}, offset ${finding.evidence_pointers[0].offset}); read the lines in the masked viewer`}
+          : `evidence: ${finding.evidence_pointers.length} pointer${finding.evidence_pointers.length === 1 ? "" : "s"} (chunk ${finding.evidence_pointers[0].chunk_id}, offset ${finding.evidence_pointers[0].offset})`}
       </Typography>
+      <LogFindingEvidenceLines pointers={finding.evidence_pointers} />
       {finding.review_state === "OPEN" && finding.severity !== "INFO" && (
         <Box sx={{ mt: 1 }}>
           <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} onClick={acknowledge} disabled={busy}>Acknowledge</M3Button>

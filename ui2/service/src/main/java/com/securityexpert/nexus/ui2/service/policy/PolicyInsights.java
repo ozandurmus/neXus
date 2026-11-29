@@ -49,7 +49,7 @@ public final class PolicyInsights {
     /** The closed grade vocabulary of design section 3.1, strongest first. */
     public static final List<String> GRADES = List.of(PROVEN, SUPPORTED, INDICATED, NOT_ESTABLISHED, NOT_EVALUABLE);
     /** The insight types of phases P1, P2a, P2b, P2c-1 and P2c-2a (design section 4), in display order. */
-    public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I7", "I8", "I9", "I10", "I11", "I12");
+    public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12");
     /** The fixed I3 evidence, one per {@link PolicyUnionCover} cover action and one for an exhausted budget. */
     static final String I3_SAME = "Earlier enabled rules together cover this match; each has the same action.",
         I3_DIFFERENT = "Earlier enabled rules together cover this match; at least one has a different action.",
@@ -103,6 +103,13 @@ public final class PolicyInsights {
      */
     static final String NONE = "NONE", TRAFFIC_LOGS = "TRAFFIC_LOGS", COUNTER_SAMPLES = "COUNTER_SAMPLES", NEW_COLLECTION = "NEW_COLLECTION",
         VENDOR_REPORT = "VENDOR_REPORT", NOT_RESOLVABLE_NEEDS = "NOT_RESOLVABLE";
+    /**
+     * I6 (design 4 row I6): the stored permissiveness verdict is exactly {@code High}. An Unknown verdict (an unassessable
+     * selector, a missing map or a level word outside the four known ones) is never "not broad": it is counted once per
+     * rule under this closed hygiene sentence.
+     */
+    static final String I6_UNKNOWN = "Permissiveness cannot be established from resolved selectors.";
+    private static final Set<String> PERMISSIVENESS_LEVELS = Set.of("Low", "Medium", "High", "Unknown");
     static final Set<String> NEEDS = Set.of(NONE, TRAFFIC_LOGS, COUNTER_SAMPLES, NEW_COLLECTION, VENDOR_REPORT, NOT_RESOLVABLE_NEEDS);
 
     /** The three blocking classes of design section 3.2. */
@@ -222,6 +229,7 @@ public final class PolicyInsights {
         Map<WaitingKey, int[]> waitingByBlocker = new LinkedHashMap<>();
         boolean pan = "PAN".equals(meta.vendor());
         Map<String, int[]> hitsMissingByReason = new LinkedHashMap<>();
+        int[] unknownBreadth = new int[1];
         for (var section : snapshot.sections()) {
             if (PolicySnapshot.outsideSecurityEvaluation(meta, section)) { outside += section.rules().size(); continue; }
             for (var rule : section.rules()) {
@@ -259,6 +267,9 @@ public final class PolicyInsights {
                 partialShadow(meta, rule, partial.rules().get(rule.id()), insights);
                 merge(meta, merge.pairs().get(rule.id()), insights);
                 reorder(meta, rule, reorder.moves().get(rule.id()), insights);
+                String level = permissivenessLevel(a.permissiveness());
+                if ("High".equals(level)) overlyBroad(meta, rule, a.permissiveness(), insights);
+                else if ("Unknown".equals(level)) unknownBreadth[0]++;
                 for (var f : a.findings()) {
                     if (f.findingClass().equals("expired")) insights.add(insight(meta, "I9", PROVEN, rule, List.of(), NONE, PROVEN, List.of(f.evidence()), Map.of()));
                     else if (f.findingClass().equals("unknown") && f.evidence().equals("Schedule evidence is incomplete."))
@@ -296,6 +307,7 @@ public final class PolicyInsights {
             reorder.anchorBlocked(), reorder.crossesSection(), reorder.notProven(), reorder.notEvaluable().entrySet().stream()
             .map(e -> Map.<String, Object>of("reorderReason", e.getKey(), "rules", e.getValue())).toList());
         List<NotEvaluable> notEvaluable = new ArrayList<>();
+        if (unknownBreadth[0] > 0) notEvaluable.add(new NotEvaluable("I6", I6_UNKNOWN, unknownBreadth[0], PROVEN, needsOf(reasonClass(I6_UNKNOWN))));
         if (pan) {
             hitsMissingByReason.forEach((reason, n) -> notEvaluable.add(new NotEvaluable("I10", reason, n[0], SUPPORTED, NEW_COLLECTION)));
             notEvaluable.add(new NotEvaluable("I11", I11_NOT_COLLECTED, null, INDICATED, NEW_COLLECTION));
@@ -303,6 +315,31 @@ public final class PolicyInsights {
         }
         return new Report(counts, List.copyOf(insights), byType, byGrade, snapshot.failures().isEmpty(), meta.collectedAt(), unionCover, partialShadow, mergeReport, safeReorder,
             List.copyOf(notEvaluable));
+    }
+
+    /** The need that belongs to a blocking class (design 3.2): logs, a new collection, or nothing in this design. */
+    private static String needsOf(String reasonClass) {
+        return switch (reasonClass) { case LOGS -> TRAFFIC_LOGS; case COLLECTION -> NEW_COLLECTION; default -> NOT_RESOLVABLE_NEEDS; };
+    }
+
+    /** The stored level word, or {@code Unknown} when the map is missing or the word is not one of the four known ones. */
+    private static String permissivenessLevel(Map<String, Object> permissiveness) {
+        Object level = permissiveness == null ? null : permissiveness.get("level");
+        return level instanceof String word && PERMISSIVENESS_LEVELS.contains(word) ? word : "Unknown";
+    }
+
+    /**
+     * I6: the rule's stored permissiveness level is High (score at least 4, PO decision 2026-10-20). PROVEN that the rule is
+     * broad, a statement about the stored management policy; nothing here shows that it can be narrowed or removed, which
+     * traffic logs would support (design 4 row I6). The evidence is the stored verdict's own closed reasons. The insight
+     * never enters a reorder proposal and the package numbers of section 3.2 do not count it.
+     */
+    private static void overlyBroad(Metadata meta, Rule rule, Map<String, Object> permissiveness, List<Insight> out) {
+        List<String> reasons = permissiveness.get("reasons") instanceof List<?> list ? list.stream().filter(String.class::isInstance).map(String.class::cast).toList() : List.of();
+        Map<String, Object> counter = new LinkedHashMap<>();
+        counter.put("permissivenessLevel", "High");
+        counter.put("permissivenessScore", permissiveness.get("score") instanceof Number n ? n.intValue() : null);
+        out.add(insight(meta, "I6", PROVEN, rule, List.of(), TRAFFIC_LOGS, SUPPORTED, reasons, Collections.unmodifiableMap(counter)));
     }
 
     private static String ownReason(PolicyHygiene.Assessment a) {

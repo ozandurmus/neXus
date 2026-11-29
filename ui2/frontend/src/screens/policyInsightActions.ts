@@ -15,7 +15,7 @@ export const INSTALL_CAVEAT = "Proven for the stored management policy, not for 
 
 export const TYPE_LABEL: Readonly<Record<InsightType, string>> = {
   I1: "Fully shadowed, same action", I2: "Fully shadowed, different action", I3: "Shadowed by several rules together", I4: "Partly shadowed",
-  I5: "Merge candidate (adjacent rules)", I7: "Promote (proven reorder)",
+  I5: "Merge candidate (adjacent rules)", I6: "Overly broad", I7: "Promote (proven reorder)",
   I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "Zero or old hits", I11: "Unused object", I12: "Duplicate objects",
 };
 /** What the user does, one sentence per type; a grade other than PROVEN adds its own limit below the sentence. */
@@ -25,6 +25,7 @@ export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
   I3: "Remove: earlier rules of this layer together decide every packet this rule matches; the covering set is listed. If one of them has another action, decide which rule is right first.",
   I4: "Review: earlier rules of this layer with the same action already decide part of this rule's match. Nothing here shows what changing the order would do.",
   I5: "Merge these two adjacent rules into one; the merged rule keeps the first rule's identity. No command is generated.",
+  I6: "Review: this rule allows a very wide range. Narrowing it needs the traffic it really carries; nothing here proves it can be narrowed or removed. No command is generated.",
   I7: "Promote this rule above the broad rule it overlaps. Stage 1 of the reorganisation; no command is generated.",
   I8: "Remove after your team's holding period.",
   I9: "Remove or renew the rule.",
@@ -175,6 +176,7 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
         ? `${Subject} can move above ${ruleWords(above)}${across} with no verdict or log setting change for any packet (${profileNote(vendor)}).`
         : `${Subject} can move above ${ruleWords(above)}${across} without changing a verdict. Verdict-safe, inspection changes: a crossed rule that overlaps its match has another profile or log setting, or that setting was not collected.`;
     }
+    case "I6": return `${Subject} is overly broad: its stored permissiveness level is High. This is proven for the stored management policy; whether it can be narrowed is not established.`;
     case "I8": return `${Subject} is disabled: it decides no packet while it stays disabled.`;
     case "I9":
       if (insight.evidenceGrade === "NOT_EVALUABLE") return `${Subject} has a time restriction the stored policy does not fully describe: whether its schedule has ended is UNKNOWN.`;

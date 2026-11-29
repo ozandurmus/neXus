@@ -216,7 +216,7 @@ const reorderPage: PolicyInsightsPage = { ...page, insights: [promote, promoteIn
     notEvaluable: [{ reorderReason: "rule not resolved", rules: 2 }] } };
 it("lists I7 after I4 with both wordings, offers it as a type filter, states the reorder numbers and shows no green chip", async () => {
   expect(INSIGHT_TYPES.indexOf("I5")).toBe(INSIGHT_TYPES.indexOf("I4") + 1);
-  expect(INSIGHT_TYPES.indexOf("I7")).toBe(INSIGHT_TYPES.indexOf("I5") + 1);
+  expect(INSIGHT_TYPES.indexOf("I7")).toBe(INSIGHT_TYPES.indexOf("I6") + 1);
   expect(TYPE_SUGGESTION.I7).toBe("Promote this rule above the broad rule it overlaps. Stage 1 of the reorganisation; no command is generated.");
   expect(I7_INSPECTION_SUGGESTION).toContain("verdict-safe, inspection changes: review the profile and log differences first".replace("verdict", "Verdict"));
   const { fetchMock } = mount({ list: reorderPage });
@@ -279,4 +279,30 @@ it("shows an error line when the export request fails, and keeps the list", asyn
   expect(click).not.toHaveBeenCalled();
   expect(screen.getByRole("table", { name: "Policy insights" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled();
+});
+
+const broad: PolicyInsight = { insightId: "66666666-6666-6666-6666-666666666666", insightType: "I6", evidenceGrade: "PROVEN", insightScope: "package",
+  rules: [{ ruleId: "r4", number: 4, name: "RULE-ALPHA-04", insightRole: "subject" }], objectIds: [],
+  raiseTo: { evidenceGrade: "SUPPORTED", insightNeeds: "TRAFFIC_LOGS" }, insightCaveats: ["INSTALL_STATE_NOT_VERIFIED"],
+  evidence: ["Any source", "Any destination", "Any service"], counter: { permissivenessLevel: "High", permissivenessScore: 9 } };
+const broadPage: PolicyInsightsPage = { ...page, insights: [broad], total: 1, byType: { ...page.byType, I6: 1 },
+  notEvaluable: [{ insightType: "I6", evidenceGrade: "NOT_EVALUABLE", evidence: ["Permissiveness cannot be established from resolved selectors."], rules: 2,
+    raiseTo: { evidenceGrade: "PROVEN", insightNeeds: "NOT_RESOLVABLE" } }] };
+it("lists I6 between I5 and I7 with its label, suggestion and raise-to words, offers the type filter and names the unassessable rules", async () => {
+  expect(INSIGHT_TYPES.indexOf("I6")).toBe(INSIGHT_TYPES.indexOf("I5") + 1);
+  expect(INSIGHT_TYPES.indexOf("I7")).toBe(INSIGHT_TYPES.indexOf("I6") + 1);
+  expect(TYPE_SUGGESTION.I6).toBe("Review: this rule allows a very wide range. Narrowing it needs the traffic it really carries; nothing here proves it can be narrowed or removed. No command is generated.");
+  const { fetchMock } = mount({ list: broadPage });
+  const table = await screen.findByRole("table", { name: "Policy insights" });
+  const row = within(table).getAllByRole("row")[1];
+  expect(row).toHaveTextContent("I6 · Overly broad");
+  expect(row).toHaveTextContent("#4 RULE-ALPHA-04");
+  expect(row).toHaveTextContent("PROVEN");
+  expect(row).toHaveTextContent("SUPPORTED with traffic logs");
+  expect(row).toHaveTextContent(TYPE_SUGGESTION.I6);
+  expect(screen.getByLabelText("Insights by type")).toHaveTextContent("I6 Overly broad: 1");
+  const line = document.querySelector('[data-not-evaluable-type="I6"]')!;
+  expect(line).toHaveTextContent("I6 Overly broad: Permissiveness cannot be established from resolved selectors. · 2 rules · Raise to: PROVEN with nothing in this design");
+  fireEvent.click(screen.getByText("I6 Overly broad: 1"));
+  await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).includes("type=I6") && String(call[0]).includes("page=0"))).toBe(true));
 });

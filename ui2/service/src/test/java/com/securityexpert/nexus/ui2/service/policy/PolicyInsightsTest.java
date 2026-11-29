@@ -191,7 +191,7 @@ class PolicyInsightsTest {
     @Test void everyEvidenceStringAnInsightCarriesPassesTheAiviewProjection() {
         var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any"), withHits(cp("r2", 2, "Accept", "host", "any"), 0L, null)));
         for (var insight : report(snapshot).insights()) for (String evidence : insight.evidence())
-            assertTrue(PolicyHygiene.EVIDENCE.contains(evidence), evidence);
+            assertTrue(PolicyHygiene.EVIDENCE.contains(evidence) || PolicyPrivacy.permissivenessReason(evidence), evidence);
     }
 
     // I11 and I12 read the domain index; the objects are synthetic documentation addresses.
@@ -223,12 +223,124 @@ class PolicyInsightsTest {
         var report = report(cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "host", "any"))));
         assertTrue(of(report, "I11").isEmpty()); assertTrue(of(report, "I12").isEmpty());
     }
+    // Insight I6 (overly broad): the stored permissiveness level is exactly High. Natural rules score High through Any source, Any
+    // destination and Any service; the other levels are put on the stored verdict, because the insight reads that verdict and nothing else.
+    static Map<String, Object> verdict(Object level, int score, String... reasons) { return PolicyRuleMetrics.permissiveness(level, List.of(reasons), score); }
+    /** The hygiene result of the snapshot with the stored permissiveness of the named rules replaced; a null value is a missing map. */
+    static PolicyHygiene.Result withVerdicts(PolicySnapshot snapshot, Map<String, Map<String, Object>> verdicts) {
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        var rules = new LinkedHashMap<>(hygiene.rules());
+        verdicts.forEach((id, verdict) -> {
+            var a = rules.get(id);
+            rules.put(id, new PolicyHygiene.Assessment(a.shadowStatus(), a.shadowReason(), a.coveringRuleId(), a.findings(), verdict, a.timeStatus(), a.expiring(),
+                a.counterWindow(), a.hitSource(), a.hitsCollectedAt(), a.blockingRuleId(), a.blockingRuleNumber()));
+        });
+        return new PolicyHygiene.Result(rules, hygiene.budgetReached(), hygiene.objects());
+    }
+    static PolicyInsights.Report reportWith(PolicySnapshot snapshot, Map<String, Map<String, Object>> verdicts) {
+        return PolicyInsights.analyze(snapshot, withVerdicts(snapshot, verdicts), null, Map.of(), 90);
+    }
+    static Map<String, Map<String, Object>> verdicts(Object... idAndVerdict) {
+        var out = new LinkedHashMap<String, Map<String, Object>>();
+        for (int k = 0; k < idAndVerdict.length; k += 2) {
+            @SuppressWarnings("unchecked") var verdict = (Map<String, Object>) idAndVerdict[k + 1];
+            out.put((String) idAndVerdict[k], verdict);
+        }
+        return out;
+    }
+    /** The five-rule fixture of the I6 tests: every level word the stored verdict can carry, and a missing map. */
+    static PolicySnapshot levelsPackage() {
+        return cpSnapshot(cpSection("s1", null, cp("high", 1, "Accept", "net", "any"), cp("medium", 2, "Accept", "net", "any"), cp("low", 3, "Accept", "net", "any"),
+            cp("unknown", 4, "Accept", "net", "any"), cp("odd", 5, "Accept", "net", "any"), cp("absent", 6, "Accept", "net", "any")));
+    }
+    static final Map<String, Map<String, Object>> LEVELS = verdicts("high", verdict("High", 7, "Any source", "Any destination", "Large CIDR in service"),
+        "medium", verdict("Medium", 3, "Any destination"), "low", verdict("Low", 0, PolicyRuleMetrics.NO_BROAD),
+        "unknown", verdict("Unknown", 3, "Any destination", PolicyRuleMetrics.NOT_COLLECTED), "odd", verdict("Severe", 9, "Any source"), "absent", null);
+
+    @Test void aHighStoredLevelIsOneProvenI6WithTheStoredReasonsAndNothingElseMakesOne() {
+        var report = reportWith(levelsPackage(), LEVELS);
+        var i6 = of(report, "I6");
+        assertEquals(1, i6.size());
+        var insight = i6.get(0);
+        assertEquals("PROVEN", insight.grade());
+        assertEquals(List.of("high"), insight.rules().stream().map(PolicyInsights.RuleRef::ruleId).toList());
+        assertEquals(List.of("subject"), insight.rules().stream().map(PolicyInsights.RuleRef::insightRole).toList());
+        assertEquals(List.of("Any source", "Any destination", "Large CIDR in service"), insight.evidence());
+        assertEquals("SUPPORTED", insight.raiseGrade()); assertEquals(PolicyInsights.TRAFFIC_LOGS, insight.needs());
+        assertEquals(List.of(PolicyInsights.INSTALL_STATE_NOT_VERIFIED), insight.caveats());
+        assertEquals("High", insight.counter().get("permissivenessLevel")); assertEquals(7, insight.counter().get("permissivenessScore"));
+        assertEquals(1, report.byType().get("I6"));
+    }
+    @Test void anUnassessableMissingOrOddLevelMakesNoI6AndIsCountedOncePerRuleWithANamedReason() {
+        var report = reportWith(levelsPackage(), LEVELS);
+        assertEquals(List.of("high"), of(report, "I6").stream().map(i -> i.rules().get(0).ruleId()).toList(), "Low and Medium make none, Unknown is never 'not broad'");
+        var rows = report.notEvaluable().stream().filter(n -> n.insightType().equals("I6")).toList();
+        assertEquals(1, rows.size());
+        assertEquals(PolicyInsights.I6_UNKNOWN, rows.get(0).evidence());
+        assertTrue(PolicyHygiene.EVIDENCE.contains(rows.get(0).evidence()));
+        assertEquals(3, rows.get(0).rules(), "the Unknown, the unknown level word and the missing map: one each");
+        assertEquals(PolicyInsights.PROVEN, rows.get(0).raiseGrade());
+        assertEquals(PolicyInsights.NOT_RESOLVABLE_NEEDS, rows.get(0).needs(), "the blocking class of an unclassified reason");
+        assertEquals(PolicyInsights.NOT_RESOLVABLE, PolicyInsights.reasonClass(rows.get(0).evidence()));
+        assertTrue(report.notEvaluable().stream().noneMatch(n -> !n.insightType().equals("I6")), "Check Point lists no other type");
+    }
+    @Test void aNaturalAnySourceDestinationServiceRuleIsHighAndMediumRulesAreNot() {
+        var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any")));
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        assertEquals("High", hygiene.rules().get("r1").permissiveness().get("level"));
+        var report = PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90);
+        var i6 = of(report, "I6");
+        assertEquals(1, i6.size());
+        assertEquals(hygiene.rules().get("r1").permissiveness().get("reasons"), i6.get(0).evidence(), "the reasons the Hygiene view shows, no new text");
+        assertTrue(report.notEvaluable().isEmpty());
+    }
+    @Test void aDisabledBroadRuleIsI8OnlyAndNeverI6() {
+        var base = cp("off", 2, "Accept", "any", "any");
+        var off = new Rule(base.id(), base.uuid(), base.number(), base.name(), false, base.source(), base.destination(), base.service(), base.application(),
+            base.action(), base.log(), base.comment(), base.extras(), base.hitCounts());
+        var snapshot = cpSnapshot(cpSection("s1", null, cp("on", 1, "Accept", "host", "any"), off));
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        assertEquals("High", hygiene.rules().get("off").permissiveness().get("level"), "the stored verdict of the disabled rule is High");
+        var report = PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90);
+        assertEquals(List.of("off"), of(report, "I8").stream().map(i -> i.rules().get(0).ruleId()).toList());
+        assertEquals(List.of("on"), of(report, "I6").stream().map(i -> i.rules().get(0).ruleId()).toList(), "only the enabled rule");
+        var unknownOff = reportWith(snapshot, verdicts("off", verdict("Unknown", 0)));
+        assertTrue(unknownOff.notEvaluable().isEmpty(), "a disabled rule is not counted as not evaluated either");
+    }
+    @Test void i6SitsBetweenI5AndI7AndTheInsightsAreSortedByThatOrder() {
+        assertEquals(PolicyInsights.TYPES.indexOf("I5") + 1, PolicyInsights.TYPES.indexOf("I6"));
+        assertEquals(PolicyInsights.TYPES.indexOf("I6") + 1, PolicyInsights.TYPES.indexOf("I7"));
+        var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any"), cp("r2", 2, "Accept", "host", "any")));
+        var report = report(snapshot);
+        var order = report.insights().stream().map(PolicyInsights.Insight::type).distinct().toList();
+        assertTrue(order.contains("I1") && order.contains("I6"), order.toString());
+        assertEquals(order.stream().sorted(Comparator.comparingInt(PolicyInsights.TYPES::indexOf)).toList(), order);
+        assertTrue(new ArrayList<>(report.byType().keySet()).indexOf("I5") < new ArrayList<>(report.byType().keySet()).indexOf("I6"));
+        assertTrue(report.byType().containsKey("I6"));
+    }
+    @Test void i6DoesNotChangeThePackageNumbersOfSection32AndEntersNoReorderProposal() {
+        var snapshot = levelsPackage();
+        var noBroad = reportWith(snapshot, verdicts("high", verdict("Low", 0), "medium", verdict("Low", 0), "low", verdict("Low", 0), "unknown", verdict("Low", 0), "odd", verdict("Low", 0), "absent", verdict("Low", 0)));
+        var broad = reportWith(snapshot, LEVELS);
+        assertEquals(0, of(noBroad, "I6").size()); assertEquals(1, of(broad, "I6").size());
+        assertEquals(noBroad.counts(), broad.counts(), "the decided / logs / collection / not resolvable numbers stay as they are");
+        assertEquals(noBroad.safeReorder(), broad.safeReorder());
+        assertEquals(noBroad.merge(), broad.merge());
+        var withoutI6 = broad.insights().stream().filter(i -> !i.type().equals("I6")).toList();
+        assertEquals(noBroad.insights(), withoutI6, "every other insight is the same");
+    }
+    @Test void everyI6EvidenceStringIsAClosedPermissivenessReasonTheAiviewProjectionKeeps() {
+        var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any")));
+        for (var insight : of(report(snapshot), "I6")) for (String evidence : insight.evidence())
+            assertTrue(evidence.matches("(?:Any |Large CIDR in |Negated )(source|destination|service|application)(?: needs analysis)?") || PolicyRuleMetrics.FIXED_REASONS.contains(evidence), evidence);
+    }
+
     @Test void typeAndGradeTotalsCoverEveryInsightAndTheClosedVocabulariesAreStable() {
         var snapshot = cpSnapshot(cpSection("s1", null, cp("r1", 1, "Accept", "any", "any"), cp("r2", 2, "Accept", "host", "any")));
         var report = report(snapshot);
         assertEquals(report.insights().size(), report.byType().values().stream().mapToInt(Integer::intValue).sum());
         assertEquals(report.insights().size(), report.byGrade().values().stream().mapToInt(Integer::intValue).sum());
-        assertEquals(List.of("I1", "I2", "I3", "I4", "I5", "I7", "I8", "I9", "I10", "I11", "I12"), PolicyInsights.TYPES);
+        assertEquals(List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12"), PolicyInsights.TYPES);
         assertEquals(List.of("PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"), PolicyInsights.GRADES);
     }
 }
