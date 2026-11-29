@@ -27,3 +27,5 @@ Open for the PO: whether the PAN-OS below 12 stored-document read is widened to 
 
 2026-11-29 queue truth: waits for the PO-run counts-only runs (run sheet sections 1 and 2), the PAN-OS below 12 zone-set decision that follows those counts, and D-1 plus the App-ID read literal (a device command, the PO's literal only); source docs/design/P1_COUNTS_ONLY_RUN_SHEET_2026_11_26.md
 2026-11-29: static drift guard for the counts-only run sheet and four real-environment checklists added (tools/tests/test_p1_run_sheet_and_checklist_guard.py; automated validation only, no run performed)
+
+2026-11-29: seeded oracle for the PAN zone universe and the lone-any zone decision added (ZoneUniverseDecisionOracleTest, seeds 20261129 and 7: universe construction incl. the 24 h boundary, every list of 64 subsets plus outside/empty/any lists against the per-target definition, hygiene REDUNDANT/CONFLICT/NOT_SHADOWED against every concrete zone pair; no defect found, two seeded mutants killed; empty list stays undecided, pinned OBSERVED_); automated validation only, the PAN-OS below 12 counts and the App-ID read literal remain the PO's

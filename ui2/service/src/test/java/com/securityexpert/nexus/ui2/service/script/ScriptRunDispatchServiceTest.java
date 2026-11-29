@@ -47,8 +47,8 @@ import com.securityexpert.nexus.ui2.platform.RoleToken;
  */
 class ScriptRunDispatchServiceTest {
 
-    private static final Instant NOW = Instant.parse("2026-11-18T10:00:00Z");
-    private static final String JOB = "job-0001-abcd";
+    static final Instant NOW = Instant.parse("2026-11-18T10:00:00Z");
+    static final String JOB = "job-0001-abcd";
 
     @TempDir
     Path temp;
@@ -57,6 +57,11 @@ class ScriptRunDispatchServiceTest {
         return "pa" + "ss" + "Word-" + Integer.toHexString(424242) + "-z";
     }
 
+    /**
+     * In-memory run repository shared with {@link ScriptRunDispatchSequenceOracleTest}. The guards of
+     * {@link #beginDispatch} and {@link #completeRun} mirror the {@code where} clauses of {@code JooqScriptRepository}
+     * (only an open run is dispatched or completed; dispatch only for a later epoch).
+     */
     static final class Repo implements ScriptRepository {
         ScriptRecord script;
         ScriptVersionRecord version;
@@ -70,16 +75,33 @@ class ScriptRunDispatchServiceTest {
         final List<String> completed = new ArrayList<>();
         Optional<String> storedRef = Optional.empty();
         byte[] storedKey;
+        /** Simulates a concurrent dispatch winning between the lease read and {@link #beginDispatch}. */
+        boolean loseNextDispatchRace;
+        long lastDurationMs = -1L;
+        Optional<String> lastFailure = Optional.empty();
+        Optional<String> lastTail = Optional.empty();
+
+        private boolean open() {
+            return "REQUESTED".equals(runState) || "RUNNING".equals(runState);
+        }
+
+        private boolean known(String jobId) {
+            return run != null && run.jobId().equals(jobId);
+        }
 
         @Override
         public Optional<RunLease> findRunLease(String jobId) {
-            return run == null ? Optional.empty()
+            return !known(jobId) ? Optional.empty()
                     : Optional.of(new RunLease(jobId, jobState, leaseEpoch, leaseWorker, runState, dispatchEpoch, sessionId));
         }
 
         @Override
         public boolean beginDispatch(String jobId, long epoch, String sid, List<String> refs, Instant at, String actor) {
-            if (dispatchEpoch.isPresent() && dispatchEpoch.get() >= epoch) {
+            if (loseNextDispatchRace) {
+                loseNextDispatchRace = false;
+                return false;
+            }
+            if (!known(jobId) || !open() || (dispatchEpoch.isPresent() && dispatchEpoch.get() >= epoch)) {
                 return false;
             }
             dispatchEpoch = Optional.of(epoch);
@@ -90,7 +112,7 @@ class ScriptRunDispatchServiceTest {
 
         @Override
         public Optional<ScriptRunRecord> findRunByJobId(String jobId) {
-            return Optional.ofNullable(run);
+            return known(jobId) ? Optional.of(run) : Optional.empty();
         }
 
         @Override
@@ -108,6 +130,12 @@ class ScriptRunDispatchServiceTest {
                 Integer exitCode, int stdoutBytes, int stderrBytes, boolean stdoutTruncated, boolean stderrTruncated,
                 Optional<String> ref, Optional<String> keyId, byte[] wrapped, Optional<String> sha, Optional<Long> size,
                 Optional<String> tail, List<String> targets, List<String> refs, Optional<String> failure, String actor) {
+            if (!known(jobId) || !open()) {
+                return false;
+            }
+            lastDurationMs = durationMs;
+            lastFailure = failure;
+            lastTail = tail;
             completed.add(state + "/" + outcome + "/" + exitCode + "/" + failure.orElse("-") + "/" + tail.orElse(""));
             storedRef = ref;
             storedKey = wrapped;
@@ -163,7 +191,7 @@ class ScriptRunDispatchServiceTest {
                 ArtefactStoreCipher.fromBase64Key(Base64.getEncoder().encodeToString(key)));
     }
 
-    private Repo repo(ArtefactStore store, List<String> versionRefs, List<String> scriptRefs, String runAs) throws Exception {
+    static Repo repo(ArtefactStore store, List<String> versionRefs, List<String> scriptRefs, String runAs) throws Exception {
         Repo repo = new Repo();
         ArtefactStore.ArtefactMetadata meta;
         try (ArtefactStore.ArtefactHandle h = store.open("script-1", "script-1@v2", ArtefactClass.SCRIPT_BODY, false)) {
@@ -174,14 +202,19 @@ class ScriptRunDispatchServiceTest {
                 List.of("192.0.2.10:443"), List.of(), scriptRefs, "none", runAs, "admin", NOW, NOW);
         repo.version = new ScriptVersionRecord("script-1", 2, meta.plaintextSha256(), meta.plaintextBytes(),
                 meta.ref().value(), meta.keyId(), meta.wrappedDataKey(), List.of(), versionRefs, List.of(), "admin", NOW);
-        repo.run = new ScriptRunRecord(JOB, "script-1", 2, "REQUESTED", Optional.empty(), "MANUAL", Optional.empty(),
-                runAs, "op", NOW, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 0, 0, false,
-                false, Optional.empty(), Optional.empty(), null, Optional.empty(), Optional.empty(), Optional.empty(),
-                List.of("192.0.2.10:443"), List.of(), List.of(), Optional.empty(), Optional.empty());
+        repo.run = run(runAs);
         return repo;
     }
 
-    private static ScriptCredentialSource credentials(Map<String, ScriptCredentialSource.Resolved> values) {
+    /** The run row of {@link #JOB} for {@code runAs}, as the dispatch service reads it. */
+    static ScriptRunRecord run(String runAs) {
+        return new ScriptRunRecord(JOB, "script-1", 2, "REQUESTED", Optional.empty(), "MANUAL", Optional.empty(),
+                runAs, "op", NOW, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 0, 0, false,
+                false, Optional.empty(), Optional.empty(), null, Optional.empty(), Optional.empty(), Optional.empty(),
+                List.of("192.0.2.10:443"), List.of(), List.of(), Optional.empty(), Optional.empty());
+    }
+
+    static ScriptCredentialSource credentials(Map<String, ScriptCredentialSource.Resolved> values) {
         return new ScriptCredentialSource() {
             @Override
             public Optional<String> displayName(String refId) {

@@ -38,7 +38,8 @@ import com.securityexpert.nexus.ui2.service.security.SessionHasher;
  *       epoch, and a run that was not yet dispatched for that epoch: decrypts the version's body, resolves exactly the
  *       version's declared credential references, mints the per-run session for the run's allowlisted role, and marks
  *       the run {@code RUNNING}. Once per epoch.</li>
- *   <li>{@link #finish}: masks the output again (second layer), stores it encrypted as {@code script_output}, closes
+ *   <li>{@link #finish}: for the job's current lease holder (also when its own start was refused after an earlier
+ *       epoch dispatched), masks the output again (second layer), stores it encrypted as {@code script_output}, closes
  *       the run and revokes the session.</li>
  *   <li>{@link #abort}: revokes the session of a run whose lease the broker lost; the run stays open for the next
  *       epoch.</li>
@@ -134,7 +135,7 @@ public final class ScriptRunDispatchService {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
-    private Optional<Refusal> leaseRefusal(String jobId, long epoch, boolean requireDispatched) {
+    private Optional<Refusal> leaseRefusal(String jobId, long epoch, boolean finishing) {
         Optional<ScriptRepository.RunLease> leaseOpt = repository.findRunLease(jobId);
         if (leaseOpt.isEmpty()) {
             return Optional.of(new Refusal(404, "SCRIPT_RUN_NOT_FOUND"));
@@ -147,7 +148,10 @@ public final class ScriptRunDispatchService {
         if (!"REQUESTED".equals(lease.runState()) && !"RUNNING".equals(lease.runState())) {
             return Optional.of(new Refusal(409, "SCRIPT_RUN_ALREADY_CLOSED"));
         }
-        if (requireDispatched && lease.dispatchEpoch().isPresent() && lease.dispatchEpoch().get() != epoch) {
+        // Never under an epoch older than the one that dispatched. The current lease holder may close a run an earlier
+        // epoch dispatched: its own start was refused and the broker reports START_REFUSED through finish; refusing it
+        // left the run open behind a failed job and the lost epoch's session unrevoked (sequence oracle finding 1).
+        if (finishing && lease.dispatchEpoch().isPresent() && lease.dispatchEpoch().get() > epoch) {
             return Optional.of(new Refusal(409, "SCRIPT_RUN_LEASE_MISMATCH"));
         }
         return Optional.empty();
@@ -162,6 +166,9 @@ public final class ScriptRunDispatchService {
         if (lease.dispatchEpoch().isPresent() && lease.dispatchEpoch().get() >= epoch) {
             return new StartOutcome.Refused(409, "SCRIPT_RUN_ALREADY_DISPATCHED");
         }
+        // The caller holds the lease at a newer epoch: a session left by an earlier epoch of this run lost its lease and
+        // is revoked before any further check, so no refusal below leaves it live (sequence oracle finding 2).
+        lease.sessionId().ifPresent(this::revokeQuietly);
         Optional<ScriptRunRecord> runOpt = repository.findRunByJobId(jobId);
         if (runOpt.isEmpty()) {
             return new StartOutcome.Refused(404, "SCRIPT_RUN_NOT_FOUND");
@@ -180,8 +187,6 @@ public final class ScriptRunDispatchService {
         }
         ScriptRecord script = scriptOpt.get();
         ScriptVersionRecord version = versionOpt.get();
-        // A session left by an earlier epoch of this run is revoked before a new one exists.
-        lease.sessionId().ifPresent(this::revokeQuietly);
 
         byte[] body;
         try (InputStream in = artefactStore.retrieve(new ArtefactRef(version.artefactRef()), version.wrappedDataKey(), false)) {
