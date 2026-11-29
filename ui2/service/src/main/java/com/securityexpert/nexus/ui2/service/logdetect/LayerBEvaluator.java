@@ -37,6 +37,12 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
  * <p><b>Severity</b> (7.1): ATTENTION for FLEET_RARE or RATE_SPIKE with S at least 0.3; INFO otherwise (NEW_ON_DEVICE of a
  * fleet-common template, SILENCE of a template not classed as periodic health output, any S below 0.3). A statistical
  * finding is <b>never CRITICAL</b>: there is no rule that returns it, and {@link #floor} caps whatever reaches it.</p>
+ *
+ * <p><b>Expected windows</b> (design 4.6, the failover run ledger only): a finding whose whole observed span lies inside a
+ * failover run Overwatch ran on this device (a member of the run, by device id) is labelled {@code EXPECTED_WINDOW} and
+ * capped at INFO with the rule {@value #EXPECTED_WINDOW_RULE}. Anything else, and a marker template of S at least 0.8
+ * (a DIMM does not fail because of a failover), is left as it is. The upgrade, policy-install and HA-role-change
+ * windows are not read here.</p>
  */
 public final class LayerBEvaluator {
     public static final String RULE_ID = "layer-b-statistics";
@@ -53,6 +59,13 @@ public final class LayerBEvaluator {
     static final double ATTENTION_MIN_WEIGHT = 0.3;
     static final int MAX_POINTERS = 40;
     static final Duration INCIDENT_GAP = Duration.ofMinutes(10);
+    /** The severity rule (and the reason shown) of a finding inside a failover run Overwatch ran (design 4.6). */
+    public static final String EXPECTED_WINDOW_RULE = "B_EXPECTED_WINDOW_FAILOVER_RUN";
+    public static final String EXPECTED_WINDOW_LABEL = "EXPECTED_WINDOW";
+    /** The design names no margin around a window: none, in one place, so a later decision changes one line. */
+    static final Duration EXPECTED_WINDOW_MARGIN = Duration.ZERO;
+    /** A marker template of at least this S is never capped by a window (design 4.6). */
+    static final double EXPECTED_WINDOW_UNCAPPED_WEIGHT = 0.8;
 
     /** A template counted on the day: lines, peak hour, times, the strongest S and marker of its rows, pointers. */
     public record TemplateDay(String templateId, boolean provisional, String text, double weight, String markerId, long lines,
@@ -72,6 +85,13 @@ public final class LayerBEvaluator {
     }
 
     /**
+     * One failover run Overwatch ran on a member device, in the device-local wall-clock basis of the findings
+     * ({@code end} is the run's end, or the evaluation time while the run has no end). Joined by device id, never by name.
+     */
+    public record ExpectedWindow(String deviceId, String runId, LocalDateTime start, LocalDateTime end) {
+    }
+
+    /**
      * Everything one device-day evaluation reads. {@code baselineDays} is 0 when no baseline is usable; a template absent
      * from {@code baselines} then has median 0, MAD 0 and periodicity 0 over those days.
      */
@@ -79,8 +99,21 @@ public final class LayerBEvaluator {
             List<TemplateDay> templates, Set<String> knownOnDevice, int baselineDays, boolean baselineFromCatalog,
             Map<String, Baseline> baselines, Map<String, Prevalence> prevalence, boolean prevalenceFromCatalog,
             Map<String, LocalDate> deviceFirstSeen, Map<String, LocalDate> fleetFirstSeen, boolean dayFullyEvaluated,
-            String coverageState, LocalDateTime spanStart, LocalDateTime spanEnd, boolean markersOff) {
+            String coverageState, LocalDateTime spanStart, LocalDateTime spanEnd, boolean markersOff,
+            List<ExpectedWindow> expectedWindows) {
+        /** No expected window: nothing is labelled. */
+        public DayInput(String deviceId, String sourceKey, LocalDate day, String catalogVersion, int historyDays,
+                List<TemplateDay> templates, Set<String> knownOnDevice, int baselineDays, boolean baselineFromCatalog,
+                Map<String, Baseline> baselines, Map<String, Prevalence> prevalence, boolean prevalenceFromCatalog,
+                Map<String, LocalDate> deviceFirstSeen, Map<String, LocalDate> fleetFirstSeen, boolean dayFullyEvaluated,
+                String coverageState, LocalDateTime spanStart, LocalDateTime spanEnd, boolean markersOff) {
+            this(deviceId, sourceKey, day, catalogVersion, historyDays, templates, knownOnDevice, baselineDays,
+                    baselineFromCatalog, baselines, prevalence, prevalenceFromCatalog, deviceFirstSeen, fleetFirstSeen,
+                    dayFullyEvaluated, coverageState, spanStart, spanEnd, markersOff, List.of());
+        }
+
         public DayInput {
+            expectedWindows = List.copyOf(expectedWindows);
             templates = List.copyOf(templates);
             knownOnDevice = Set.copyOf(knownOnDevice);
             baselines = Map.copyOf(baselines);
@@ -122,7 +155,7 @@ public final class LayerBEvaluator {
             if (kinds.isEmpty()) continue; // present and unchanged: no finding (its C would be the 0.1 floor)
             double r = LayerBScore.rarity(p.cohort(), p.otherDevices());
             double c = LayerBScore.change(isNew, cRate, false, false);
-            out.add(row(in, t.templateId(), t.provisional(), t.text(), s, kinds, r, c,
+            out.add(row(in, t.templateId(), t.markerId(), t.provisional(), t.text(), s, kinds, r, c,
                     rateEvaluable ? z : null, rateEvaluable ? m : null, rateEvaluable ? mad : null, t.lines(), t.peakHour(),
                     t.first(), t.last(), t.pointers(), p, b == null ? 0 : b.presenceDays(), learning));
         }
@@ -134,7 +167,7 @@ public final class LayerBEvaluator {
                 Prevalence p = in.prevalence().getOrDefault(b.templateId(), new Prevalence(0, 0));
                 double r = LayerBScore.rarity(p.cohort(), p.otherDevices());
                 double c = LayerBScore.change(false, 0.0, false, true);
-                out.add(row(in, b.templateId(), b.templateId().startsWith("p"), b.text(), s, List.of("SILENCE"), r, c,
+                out.add(row(in, b.templateId(), b.markerId(), b.templateId().startsWith("p"), b.text(), s, List.of("SILENCE"), r, c,
                         LayerBScore.z(0, b.median(), b.mad()), b.median(), b.mad(), 0, 0, in.spanStart(), in.spanEnd(),
                         List.of(), p, b.presenceDays(), learning));
             }
@@ -165,10 +198,11 @@ public final class LayerBEvaluator {
         return decided;
     }
 
-    private static FindingRow row(DayInput in, String templateId, boolean provisional, String text, double s, List<String> kinds,
+    private static FindingRow row(DayInput in, String templateId, String markerId, boolean provisional, String text, double s, List<String> kinds,
             double r, double c, Double z, Double m, Double mad, long lines, int peak, LocalDateTime start, LocalDateTime end,
             List<Pointer> pointers, Prevalence p, int presenceDays, boolean learning) {
         String[] sev = floor(severity(kinds, s));
+        boolean expected = inExpectedWindow(in, markerId, s, start, end);
         List<String> labels = new ArrayList<>();
         if (learning) labels.add("BASELINE_LEARNING");
         if (provisional) labels.add("PROVISIONAL_TEMPLATE");
@@ -176,6 +210,10 @@ public final class LayerBEvaluator {
         if (in.prevalenceFromCatalog()) labels.add("CATALOG_PREVALENCE");
         if (kinds.contains("RATE_SPIKE") || kinds.contains("SILENCE")) labels.add("HA_ROLE_UNKNOWN"); // pooled baseline (6.4)
         if ("B_STATISTICAL_FLOOR".equals(sev[1])) labels.add("STATISTICAL_FLOOR");
+        if (expected) { // design 4.6: capped at INFO, the window is the reason shown
+            labels.add(EXPECTED_WINDOW_LABEL);
+            sev = new String[] {LogSeverity.FINDING_INFO, EXPECTED_WINDOW_RULE};
+        }
         String marker = MARKER_PREFIX + in.sourceKey();
         List<Pointer> bounded = pointers.size() > MAX_POINTERS ? pointers.subList(0, MAX_POINTERS) : pointers;
         LayerB layerB = new LayerB(templateId, text, in.catalogVersion(), LogTemplateNormaliser.VERSION, kinds, r, c,
@@ -185,6 +223,23 @@ public final class LayerBEvaluator {
                 LogProvenance.PROVISIONAL.name(), lines, peak, in.historyDays(), in.baselineDays(), presenceDays, p.cohort(),
                 p.otherDevices(), false, false, labels, "0000000000000000", in.coverageState(), bounded, LogMasking.RULE_SET,
                 HardwareMarkers.LIST_VERSION, CONFIG_VERSION, "OPEN", null, null, null, null, layerB);
+    }
+
+    /**
+     * Whether the finding's whole observed span {@code start .. end} lies inside a failover run of this very device (by
+     * device id). Fail closed: no window, another device, a span that sticks out on either side, a missing time, or a marker
+     * template of S at least {@value #EXPECTED_WINDOW_UNCAPPED_WEIGHT} gives false.
+     */
+    static boolean inExpectedWindow(DayInput in, String markerId, double s, LocalDateTime start, LocalDateTime end) {
+        if (start == null || end == null || end.isBefore(start)) return false;
+        if (markerId != null && s >= EXPECTED_WINDOW_UNCAPPED_WEIGHT) return false;
+        for (ExpectedWindow w : in.expectedWindows()) {
+            if (w.deviceId() == null || !w.deviceId().equals(in.deviceId()) || w.start() == null || w.end() == null) continue;
+            if (!start.isBefore(w.start().minus(EXPECTED_WINDOW_MARGIN)) && !end.isAfter(w.end().plus(EXPECTED_WINDOW_MARGIN))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     static String findingId(String deviceId, String marker, String templateId, LocalDate day) {

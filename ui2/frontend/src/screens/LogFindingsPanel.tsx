@@ -15,8 +15,8 @@ import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
 import { LogFindingChip } from "./LogFindingChip";
 import {
-  countedFindings, coverageEvaluated, coverageLine, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  layerBStatsLine, scoreLine, severityTone, shadowNote,
+  countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
+  layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote,
 } from "./logFindingsModel";
 import { sourceLabel } from "./DeviceLogsPanel";
 
@@ -65,7 +65,7 @@ function FindingCard({ finding, onAcknowledged }: { readonly finding: LogFinding
   return (
     <Box data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <StatusChip tone={severityTone(finding.severity)} label={finding.severity} dense title={`Severity by rule ${finding.severity_rule}`} />
+        <StatusChip tone={severityTone(finding.severity)} label={finding.severity} dense title={severityRuleWord(finding.severity_rule)} />
         {kinds.map((k) => <StatusChip key={k} tone="neutral" label={k} dense title={layerBKindWord(k)} />)}
         <Typography sx={{ fontFamily: MONO, fontWeight: 650, fontSize: 13.5 }}>{findingTitle(finding)}</Typography>
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{sourceLabel(finding.source_key)}</Typography>
@@ -85,6 +85,11 @@ function FindingCard({ finding, onAcknowledged }: { readonly finding: LogFinding
         </Box>
       )}
       <Typography variant="body2" sx={{ mt: 0.75 }}>{findingCounts(finding)}</Typography>
+      {expectedWindowReason(finding) && (
+        <Typography data-testid="finding-expected-window" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
+          {expectedWindowReason(finding)}
+        </Typography>
+      )}
       {stats && (
         <Typography data-testid="finding-layer-b-stats" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
           {stats}

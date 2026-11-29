@@ -233,3 +233,50 @@ it("lists I7 after I4 with both wordings, offers it as a type filter, states the
   fireEvent.click(screen.getByText("I7 Promote (proven reorder): 2"));
   await waitFor(() => expect(fetchMock.mock.calls.some(call => String(call[0]).includes("type=I7") && String(call[0]).includes("page=0"))).toBe(true));
 });
+
+// ---- CSV export of the insight list (design section 8 item 2) ----
+function stubDownload() {
+  const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+  Object.defineProperty(URL, "createObjectURL", { configurable: true, value: vi.fn(() => "blob:synthetic") });
+  Object.defineProperty(URL, "revokeObjectURL", { configurable: true, value: vi.fn() });
+  return click;
+}
+it("exports the whole filtered list as policy-insights.csv for the current type, grade and days", async () => {
+  const click = stubDownload();
+  const { fetchMock } = mount();
+  await screen.findByLabelText("Package counts");
+  const anchorClick = click.mock.contexts;
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v2/policy/policies/p1/insights.csv?type=&grade=&days=90"), { credentials: "include" });
+  expect((anchorClick[0] as unknown as HTMLAnchorElement).download).toBe("policy-insights.csv");
+  // A chip filter and a grade filter travel with the export; there is no page parameter.
+  fireEvent.click(screen.getByText(/^I1 .*: 1$/));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/insights?page=0&type=I1&grade=&days=90"), expect.anything()));
+  fireEvent.mouseDown(screen.getByLabelText("Grade"));
+  fireEvent.click(await screen.findByRole("option", { name: /^PROVEN/ }));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("type=I1&grade=PROVEN&days=90"), expect.anything()));
+  await screen.findByRole("button", { name: "Export CSV" });
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
+  expect(fetchMock).toHaveBeenLastCalledWith("/api/v2/policy/policies/p1/insights.csv?type=I1&grade=PROVEN&days=90", { credentials: "include" });
+  expect(String(fetchMock.mock.calls.at(-1)![0])).not.toContain("page=");
+});
+it("shows no export button for an unsupported package", async () => {
+  mount({ list: { vendor: "ASA", supported: false } });
+  await screen.findByText(/this package's vendor is not covered/);
+  expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+});
+it("shows an error line when the export request fails, and keeps the list", async () => {
+  const click = stubDownload();
+  const fetchMock = vi.fn(async (url: string) => String(url).includes(".csv") ? new Response(JSON.stringify({ error: "POLICY_BUSY" }), { status: 503, headers: { "Retry-After": "5" } }) : new Response(JSON.stringify(page), { status: 200 }));
+  vi.stubGlobal("fetch", fetchMock);
+  render(<ThemeProvider theme={m3Theme}><PolicyInsightsTab policy="p1" openRule={vi.fn()} /></ThemeProvider>);
+  await screen.findByLabelText("Package counts");
+  fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
+  const alert = await screen.findByText(/busy|could not be exported/i);
+  expect(alert).toBeInTheDocument();
+  expect(click).not.toHaveBeenCalled();
+  expect(screen.getByRole("table", { name: "Policy insights" })).toBeInTheDocument();
+  expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled();
+});

@@ -1106,6 +1106,43 @@ public final class PolicyQueryService {
         }
         return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
     }
+    /** Header of {@link #insightsCsv}: fixed order, one row per insight, the rule cells joined with "; " in the insight's own rule order. */
+    static final String INSIGHTS_CSV_HEADER = "Insight id,Type,Evidence grade,Can be raised to,Needs,Scope,Rule numbers,Rule names,Rule ids,Rule roles,Object ids,Caveats,Evidence\r\n";
+    /**
+     * Policy Insights: the insight list of {@link #insights} as CSV (design section 8 item 2), every insight that matches the
+     * filters in the list's order, unpaged. The columns are the closed-vocabulary and name fields the list already returns for
+     * one insight; a masked caller gets the AIView projection of the same rows (the one the JSON list receives), so no column
+     * carries more than the list. An unsupported package answers the header row only, never invented rows.
+     */
+    public byte[] insightsCsv(PolicySnapshot snapshot, String type, String grade, int days, boolean masked) {
+        StringBuilder csv = new StringBuilder(INSIGHTS_CSV_HEADER);
+        if (PolicyInsights.VENDORS.contains(snapshot.metadata().vendor())) {
+            var rows = insightReport(snapshot, days).insights().stream().filter(i -> type.isEmpty() || i.type().equals(type))
+                .filter(i -> grade.isEmpty() || i.grade().equals(grade)).map(this::insightRow).toList();
+            // The same projection the JSON list gets: the rows masked in the context of the list body.
+            List<?> safeRows = rows;
+            if (masked) {
+                Map<String, Object> wrapper = new LinkedHashMap<>(); wrapper.put("insights", rows);
+                safeRows = (List<?>) ((Map<?, ?>) PolicyPrivacy.mask(wrapper, "", names, ips)).get("insights");
+            }
+            for (Object item : safeRows) {
+                Map<?, ?> row = (Map<?, ?>) item;
+                List<?> rules = row.get("rules") instanceof List<?> l ? l : List.of();
+                Map<?, ?> raise = row.get("raiseTo") instanceof Map<?, ?> m ? m : Map.of();
+                var fields = Arrays.asList(row.get("insightId"), row.get("insightType"), row.get("evidenceGrade"), raise.get("evidenceGrade"), raise.get("insightNeeds"),
+                    row.get("insightScope"), joinField(rules, "number"), joinField(rules, "name"), joinField(rules, "ruleId"), joinField(rules, "insightRole"),
+                    joinList(row.get("objectIds")), joinList(row.get("insightCaveats")), joinList(row.get("evidence")));
+                csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(java.util.stream.Collectors.joining(","))).append("\r\n");
+            }
+        }
+        return csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+    }
+    private static String joinField(List<?> maps, String key) {
+        return maps.stream().map(m -> m instanceof Map<?, ?> row && row.get(key) != null ? String.valueOf(row.get(key)) : "").collect(java.util.stream.Collectors.joining("; "));
+    }
+    private static String joinList(Object value) {
+        return value instanceof List<?> list ? list.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining("; ")) : "";
+    }
     static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);
         if (text.matches("(?s)^[\\s\\p{Cc}]*[=+@-].*") || text.startsWith("\t") || text.startsWith("\r") || text.startsWith("\n")) text = "'" + text;

@@ -3,11 +3,13 @@ package com.securityexpert.nexus.ui2.integration.schema;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
@@ -333,6 +335,81 @@ class LogDetectionRepositoryTest {
             repository.upsertCoverage(coverage); // the next pass writes the window again and evaluates the day
             assertEquals(List.of("job-f2"), repository.failedEvaluations(10).stream().map(c -> c.jobId()).toList());
         }
+    }
+
+    @Test
+    void theExpectedWindowLabelIsAcceptedAndAnUnknownLabelIsStillRefused() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_expected_window_label")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            String id = "00000000000000000000000000000e01";
+            repository.upsertFinding(withLabels(finding(id, "hw.edac.ce", "INFO"), List.of("HA_ROLE_UNKNOWN", "EXPECTED_WINDOW")));
+            assertEquals(List.of("HA_ROLE_UNKNOWN", "EXPECTED_WINDOW"), repository.finding(id).orElseThrow().labels());
+            assertThrows(RuntimeException.class, () -> repository.upsertFinding(
+                    withLabels(finding("00000000000000000000000000000e02", "hw.edac.ce", "INFO"), List.of("EXPECTED_WINDOW_X"))));
+            assertThrows(RuntimeException.class, () -> repository.upsertFinding(
+                    withLabels(finding("00000000000000000000000000000e03", "hw.edac.ce", "INFO"), List.of("UPGRADE_NOVELTY"))));
+        }
+    }
+
+    @Test
+    void failoverWindowsAreTheFailoverRunsOfTheAskedDevicesOnly() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_failover_windows")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            try (var db = fixture.migrateConnection()) {
+                for (String a : List.of("ap-1", "ap-2", "ap-3", "ap-4", "ap-5")) {
+                    audited(db, "insert into failover_approval(approval_id, cluster_ref, vs_id, window_from, window_until, reason, "
+                            + "approved_by, vendor) values ('" + a + "', 'cl-" + a + "', null, timestamptz '2026-11-23 00:00:00+03', "
+                            + "timestamptz '2026-11-30 00:00:00+03', 'synthetic', 'actor-synthetic', 'check_point')");
+                }
+                // a finished failover of the pair a/b, inside the asked range
+                run(db, "r-done", "cl-ap-1", "ap-1", "FAILOVER", "DONE", "[\"dev-a\", \"dev-b\"]", "2026-11-24 10:00:00+03", "2026-11-24 10:20:00+03");
+                // a failover of another pair, a failover whose members are not recorded, and one that never started
+                run(db, "r-other", "cl-ap-2", "ap-2", "FAILOVER", "DONE", "[\"dev-c\", \"dev-d\"]", "2026-11-24 11:00:00+03", "2026-11-24 11:20:00+03");
+                run(db, "r-nomem", "cl-ap-3", "ap-3", "FAILOVER", "DONE", "[]", "2026-11-24 12:00:00+03", "2026-11-24 12:20:00+03");
+                run(db, "r-nostart", "cl-ap-4", "ap-4", "FAILOVER", "STOPPED", "[\"dev-a\", \"dev-b\"]", null, null);
+                // a readiness run of the same pair is not a failover
+                run(db, "r-ready", "cl-ap-1", null, "READINESS", "DONE", "[\"dev-a\", \"dev-b\"]", "2026-11-24 13:00:00+03", "2026-11-24 13:05:00+03");
+                // the previous day: outside the asked range
+                run(db, "r-old", "cl-ap-1", "ap-1", "FAILOVER", "DONE", "[\"dev-a\", \"dev-b\"]", "2026-11-23 10:00:00+03", "2026-11-23 10:20:00+03");
+                // a run still going: no end yet
+                run(db, "r-open", "cl-ap-5", "ap-5", "FAILOVER", "FAILING_OVER", "[\"dev-e\", \"dev-f\"]", "2026-11-24 15:00:00+03", null);
+            }
+            Instant from = Instant.parse("2026-11-23T21:00:00Z"); // 2026-11-24 00:00 at +03:00
+            Instant to = Instant.parse("2026-11-24T21:00:00Z");
+            var windows = repository.failoverWindows(List.of("dev-a", "dev-b", "dev-x", "dev-e"), from, to);
+            assertEquals(List.of("dev-a|r-done", "dev-b|r-done", "dev-e|r-open"),
+                    windows.stream().map(w -> w.deviceId() + "|" + w.runId()).toList());
+            assertEquals(Instant.parse("2026-11-24T07:00:00Z"), windows.get(0).start());
+            assertEquals(Instant.parse("2026-11-24T07:20:00Z"), windows.get(0).end());
+            assertEquals(Instant.parse("2026-11-24T12:00:00Z"), windows.get(2).start());
+            assertEquals(null, windows.get(2).end(), "a run without finished_at has no end");
+            assertEquals(List.of("dev-a|r-old", "dev-a|r-done"), repository.failoverWindows(List.of("dev-a"), from.minusSeconds(86400), to)
+                    .stream().map(w -> w.deviceId() + "|" + w.runId()).toList());
+            assertEquals(List.of(), repository.failoverWindows(List.of(), from, to));
+            assertEquals(List.of(), repository.failoverWindows(List.of("dev-x"), from, to));
+            assertEquals(List.of(), repository.failoverWindows(List.of("dev-a"), Instant.parse("2026-11-24T07:20:00Z"), Instant.parse("2026-11-24T09:00:00Z")),
+                    "a window that ended exactly at the start of the range does not overlap it");
+        }
+    }
+
+    private static void run(Connection db, String runId, String cluster, String approval, String kind, String state, String members,
+            String startedAt, String finishedAt) throws SQLException {
+        audited(db, "insert into failover_run(run_id, cluster_ref, vs_id, approval_id, requested_by, scheduled_for, state, step, "
+                + "started_at, finished_at, run_kind, target_member_ids) values ('" + runId + "', '" + cluster + "', null, "
+                + (approval == null ? "null" : "'" + approval + "'") + ", 'actor-synthetic', timestamptz '2026-11-23 09:00:00+03', '"
+                + state + "', 'DONE', " + (startedAt == null ? "null" : "timestamptz '" + startedAt + "'") + ", "
+                + (finishedAt == null ? "null" : "timestamptz '" + finishedAt + "'") + ", '" + kind + "', '" + members + "'::jsonb)");
+    }
+
+    private static FindingRow withLabels(FindingRow f, List<String> labels) {
+        return new FindingRow(f.findingId(), f.deviceId(), f.sourceKey(), f.ruleId(), f.ruleVersion(), f.kind(), f.markerId(),
+                f.keyToken(), f.windowDay(), f.windowStart(), f.windowEnd(), f.severity(), f.severityRule(), f.severityWeight(),
+                f.provenance(), f.eventCount(), f.peakBucketCount(), f.historyDays(), f.baselineDays(), f.presenceDays(),
+                f.cohortDevices(), f.prevalenceDevices(), f.chronic(), f.fleetBackground(), labels, f.incidentGroup(),
+                f.coverageState(), f.pointers(), f.maskingRuleSet(), f.markerListVersion(), f.configVersion(), f.reviewState(),
+                f.reviewBy(), f.reviewAt(), f.firstRaisedAt(), f.updatedAt());
     }
 
     private static FindingRow withEventCount(FindingRow f, long count) {

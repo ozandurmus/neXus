@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage } from "../auth/adminApi";
+import { downloadPolicyInsights, getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage } from "../auth/adminApi";
 import { downloadText } from "./DeviceShared";
 import { ChangeListPanel, InsightDetail } from "./PolicyInsightDetail";
 import { PolicyProposalPanel } from "./PolicyProposalPanel";
@@ -105,11 +105,13 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const [selected, setSelected] = useState<string | null>(null), [panel, setPanel] = useState<Panel>(null);
   // The change list of this package in this browser; `masked` is known only once a response has come back.
   const [changes, setChanges] = useState<ChangeItem[]>([]), [masked, setMasked] = useState<boolean | null>(null);
+  // The CSV export of the list (design section 8 item 2): its own busy flag and error line, so a failed export never replaces the list.
+  const [exporting, setExporting] = useState(false), [exportError, setExportError] = useState("");
   const rows = useRef(new Map<string, HTMLTableRowElement>()), changesButton = useRef<HTMLButtonElement | null>(null);
   const returnFocus = useRef<HTMLElement | null>(null);
   const validDays = Number.isInteger(days) && days >= 1 && days <= 36500;
   useEffect(() => {
-    let active = true; setData(null); setError(""); setSelected(null); setPanel(null);
+    let active = true; setData(null); setError(""); setExportError(""); setSelected(null); setPanel(null);
     if (!policy || !validDays) return;
     getPolicyInsights(policy, page, type, grade, days).then(result => {
       if (typeof result?.supported !== "boolean") throw new Error("Invalid insights response");
@@ -131,6 +133,15 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     const at = new Date(), name = `policy-change-list-${at.toISOString().slice(0, 16).replace(/[:T]/g, "-")}Z.${kind}`;
     if (kind === "csv") downloadText(name, changeListCsv(changes));
     else downloadText(name, changeListText(changes, { packageName: policyName, masked: masked === true, exportedAt: at }), "text/plain;charset=utf-8");
+  };
+  const exportInsightsCsv = async () => {
+    setExporting(true); setExportError("");
+    try {
+      const blob = await downloadPolicyInsights(policy, type, grade, days);
+      const url = URL.createObjectURL(blob), a = document.createElement("a");
+      a.href = url; a.download = "policy-insights.csv"; a.click(); URL.revokeObjectURL(url);
+    } catch (failure) { setExportError(policyFailureText(failure, "Insights CSV could not be exported.")); }
+    finally { setExporting(false); }
   };
   // A type with a null rule count was not evaluated for the whole package: its chip says so instead of a number.
   const notEvaluable = data?.notEvaluable ?? [];
@@ -182,6 +193,12 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
           aria-label={`Change list, ${changes.length} planned ${changes.length === 1 ? "change" : "changes"}`} title="Planned changes for this package. Nothing is sent to the firewall.">
           Change list<Box component="span" data-change-count sx={{ minWidth: 22, px: 0.75, borderRadius: 999, fontSize: 12, fontWeight: 700, lineHeight: "22px", textAlign: "center",
             bgcolor: changes.length ? m3.primary : m3.scHigh, color: changes.length ? m3.onPrimary : m3.onSurfaceVar }}>{changes.length}</Box></Button>
+      </Stack>
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mb: 1 }}>
+        <Button variant="outlined" size="small" disabled={exporting || !validDays} onClick={() => void exportInsightsCsv()}
+          title="Every insight that matches the type and grade filter, not only this page. Free text is left out; the file carries the same names this list shows.">
+          {exporting ? "Exporting…" : "Export CSV"}</Button>
+        {exportError && <Typography role="alert" variant="body2" data-export-error sx={{ color: m3.error }}>{exportError}</Typography>}
       </Stack>
       {data.total === 0 && <Typography role="status">No insight matches these filters.</Typography>}
       {(data.total ?? 0) > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy insights">

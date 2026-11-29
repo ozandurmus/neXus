@@ -1,8 +1,11 @@
 package com.securityexpert.nexus.ui2.service.logdetect;
 
+import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -61,6 +64,11 @@ public final class LogDetectionP2Service {
     static final int MAX_COUNT_POINTERS = 3;
     static final int BASELINE_WINDOW_DAYS = 28;
     static final int HISTORY_LOOKBACK_DAYS = 365;
+    /**
+     * Device wall-clock times carry no zone; the product reads them as Europe/Istanbul wherever it compares them with an
+     * absolute instant (design 1.2: "read as Istanbul wall time match the known events"). Used for the failover windows.
+     */
+    static final ZoneId DEVICE_ZONE = ZoneId.of("Europe/Istanbul");
 
     /** What one pass did (counts only). */
     public record PassSummary(boolean ran, String reason, String catalogVersion, int chunksIndexed, int chunksRefused,
@@ -78,6 +86,7 @@ public final class LogDetectionP2Service {
     private final LogTemplateIds ids;
     private final Function<String, String> keyedToken;
     private final Supplier<Long> nanoClock;
+    private final Clock clock;
     private final AtomicBoolean running = new AtomicBoolean();
     private final AtomicReference<LogTemplateMatcher> matcher = new AtomicReference<>();
 
@@ -89,6 +98,13 @@ public final class LogDetectionP2Service {
     LogDetectionP2Service(LogDetectionRepository findings, LogTemplateRepository repository, SystemLogReadService reader,
             HardwareMarkers markers, LogTemplateNormaliser normaliser, LogTemplateIds ids, Function<String, String> keyedToken,
             Supplier<Long> nanoClock) {
+        this(findings, repository, reader, markers, normaliser, ids, keyedToken, nanoClock, Clock.systemUTC());
+    }
+
+    LogDetectionP2Service(LogDetectionRepository findings, LogTemplateRepository repository, SystemLogReadService reader,
+            HardwareMarkers markers, LogTemplateNormaliser normaliser, LogTemplateIds ids, Function<String, String> keyedToken,
+            Supplier<Long> nanoClock, Clock clock) {
+        this.clock = Objects.requireNonNull(clock, "clock");
         this.findings = Objects.requireNonNull(findings, "findings");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.reader = Objects.requireNonNull(reader, "reader");
@@ -488,7 +504,33 @@ public final class LogDetectionP2Service {
         String coverageState = LogFindingEvaluator.coverageState(source, coverage);
         return new LayerBEvaluator.DayInput(deviceId, source, day, version, history, templates, known, baselineDays, fromCatalog,
                 baselines, prevalence, prevalenceFromCatalog, deviceFirstSeen, fleetFirstSeen, fullyEvaluated, coverageState,
-                spanStart, spanEnd, markersOff);
+                spanStart, spanEnd, markersOff, expectedWindows(deviceId, day));
+    }
+
+    /**
+     * The failover runs Overwatch ran on {@code deviceId} that touch the device-local {@code day} (design 4.6): read from the
+     * ledger by device id, converted to the device wall-clock basis of the findings; a run still without an end ends now.
+     * A ledger read that fails gives no window (nothing is labelled), never a guessed one.
+     */
+    private List<LayerBEvaluator.ExpectedWindow> expectedWindows(String deviceId, LocalDate day) {
+        Instant now = clock.instant();
+        List<LogDetectionRepository.FailoverWindow> runs;
+        try {
+            runs = findings.failoverWindows(List.of(deviceId), day.atStartOfDay(DEVICE_ZONE).toInstant(),
+                    day.plusDays(1).atStartOfDay(DEVICE_ZONE).toInstant());
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: failover windows not read cause={0}", e.getClass().getSimpleName());
+            return List.of();
+        }
+        List<LayerBEvaluator.ExpectedWindow> out = new ArrayList<>();
+        for (LogDetectionRepository.FailoverWindow w : runs) {
+            if (w.start() == null || !deviceId.equals(w.deviceId())) continue;
+            Instant end = w.end() == null ? now : w.end();
+            if (end.isBefore(w.start())) continue;
+            out.add(new LayerBEvaluator.ExpectedWindow(w.deviceId(), w.runId(), LocalDateTime.ofInstant(w.start(), DEVICE_ZONE),
+                    LocalDateTime.ofInstant(end, DEVICE_ZONE)));
+        }
+        return out;
     }
 
     private static String text(LogTemplateMatcher m, String templateId, Map<String, String> provisionalTexts) {

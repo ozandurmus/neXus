@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Test;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.Baseline;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.DayInput;
+import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.ExpectedWindow;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.Prevalence;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.TemplateDay;
 
@@ -123,5 +125,103 @@ class LayerBEvaluatorTest {
         assertEquals(0.8, LayerBEvaluator.weight(0.8, "hw.edac.ce", false), 1e-9);
         assertEquals(0.5, LayerBEvaluator.weight(0.5, null, true), 1e-9);
         assertFalse(LayerBEvaluator.weight(0.0, null, false) < 0.05);
+    }
+
+    // ------------------------------------------------------------ expected windows (design 4.6, failover run ledger)
+
+    private static DayInput withWindows(DayInput in, List<ExpectedWindow> windows) {
+        return new DayInput(in.deviceId(), in.sourceKey(), in.day(), in.catalogVersion(), in.historyDays(), in.templates(),
+                in.knownOnDevice(), in.baselineDays(), in.baselineFromCatalog(), in.baselines(), in.prevalence(),
+                in.prevalenceFromCatalog(), in.deviceFirstSeen(), in.fleetFirstSeen(), in.dayFullyEvaluated(), in.coverageState(),
+                in.spanStart(), in.spanEnd(), in.markersOff(), windows);
+    }
+
+    private static ExpectedWindow window(String device, String run, int fromHour, int toHour) {
+        return new ExpectedWindow(device, run, DAY.atTime(fromHour, 0), DAY.atTime(toHour, 0));
+    }
+
+    /** The day-templates of these tests span 02:00 to 06:00. */
+    private static List<FindingRow> run(List<TemplateDay> templates, List<ExpectedWindow> windows) {
+        return LayerBEvaluator.evaluate(withWindows(input(30, true, templates, Set.of(), Map.of()), windows));
+    }
+
+    @Test
+    void aFindingInsideTheFailoverRunOfAMemberIsLabelledAndCappedAtInfoWithTheRuleAsTheReason() {
+        var rows = run(List.of(day(RARE, 0.8, null, 45, 12)), List.of(window("dev-tango", "run-g2", 1, 7)));
+        FindingRow f = only(rows, RARE);
+        assertEquals("INFO", f.severity());
+        assertEquals("B_EXPECTED_WINDOW_FAILOVER_RUN", f.severityRule());
+        assertEquals(LayerBEvaluator.EXPECTED_WINDOW_RULE, f.severityRule());
+        assertTrue(f.labels().contains("EXPECTED_WINDOW"), f.labels().toString());
+        // the same input without the ledger row: ATTENTION and no label
+        FindingRow plain = only(run(List.of(day(RARE, 0.8, null, 45, 12)), List.of()), RARE);
+        assertEquals(plain.layerB().kinds(), f.layerB().kinds(), "the statistics are not touched, only the severity");
+        assertTrue(f.layerB().kinds().contains("FLEET_RARE"));
+        assertEquals("ATTENTION", plain.severity());
+        assertEquals("B_FLEET_RARE_S_AT_LEAST_0_3", plain.severityRule());
+        assertFalse(plain.labels().contains("EXPECTED_WINDOW"));
+        assertEquals(plain.layerB().score(), f.layerB().score(), 1e-12, "ordering score is unchanged");
+    }
+
+    @Test
+    void theWholeObservedSpanMustLieInsideTheWindowAndTheBoundsCount() {
+        List<TemplateDay> templates = List.of(day(RARE, 0.8, null, 45, 12)); // 02:00 .. 06:00
+        for (var w : List.of(window("dev-tango", "r", 3, 7), window("dev-tango", "r", 1, 5), window("dev-tango", "r", 3, 5))) {
+            FindingRow f = only(run(templates, List.of(w)), RARE);
+            assertEquals("ATTENTION", f.severity(), "a finding that sticks out of the window on either side is not labelled");
+            assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+        }
+        FindingRow exact = only(run(templates, List.of(window("dev-tango", "r", 2, 6))), RARE);
+        assertEquals("INFO", exact.severity(), "start and end on the window bounds are inside (no margin)");
+        assertEquals(Duration.ZERO, LayerBEvaluator.EXPECTED_WINDOW_MARGIN);
+        // one second outside is outside: no margin
+        var in = withWindows(input(30, true, templates, Set.of(), Map.of()),
+                List.of(new ExpectedWindow("dev-tango", "r", DAY.atTime(2, 0).plusSeconds(1), DAY.atTime(6, 0))));
+        assertEquals("ATTENTION", only(LayerBEvaluator.evaluate(in), RARE).severity());
+    }
+
+    @Test
+    void anotherDeviceOrAnUnnamedMemberOrNoLedgerRowGivesNoLabel() {
+        List<TemplateDay> templates = List.of(day(RARE, 0.8, null, 45, 12));
+        for (var windows : List.of(
+                List.of(window("dev-partner", "run-g3", 0, 23)),
+                List.of(new ExpectedWindow(null, "run-g3", DAY.atTime(0, 0), DAY.atTime(23, 0))),
+                List.of(new ExpectedWindow("DEV-TANGO", "run-g3", DAY.atTime(0, 0), DAY.atTime(23, 0))),
+                List.<ExpectedWindow>of())) {
+            FindingRow f = only(run(templates, windows), RARE);
+            assertEquals("ATTENTION", f.severity(), windows.toString());
+            assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+        }
+    }
+
+    @Test
+    void anAlreadyInfoFindingStaysInfoAndGetsTheLabelWhileAHardwareMarkerOfSAtLeast0Point8IsNeverCapped() {
+        var windows = List.of(window("dev-tango", "run-g4", 0, 23));
+        FindingRow low = only(run(List.of(day(COMMON, 0.15, null, 1, 1)), windows), COMMON);
+        assertEquals("INFO", low.severity());
+        assertEquals("B_EXPECTED_WINDOW_FAILOVER_RUN", low.severityRule());
+        assertTrue(low.labels().contains("EXPECTED_WINDOW"));
+        // a hardware marker template of S 0.8 or more keeps its severity: a DIMM does not fail because of a failover
+        FindingRow marker = only(run(List.of(day(RARE, 0.8, "hw.edac.ce", 45, 12)), windows), RARE);
+        assertEquals("ATTENTION", marker.severity());
+        assertFalse(marker.labels().contains("EXPECTED_WINDOW"));
+        FindingRow panic = only(run(List.of(day(PANIC, 1.0, "kern.panic", 400, 300)), windows), PANIC);
+        assertEquals("ATTENTION", panic.severity());
+        assertFalse(panic.labels().contains("EXPECTED_WINDOW"));
+        // a marker template below 0.8 is a statistical finding like any other
+        FindingRow mild = only(run(List.of(day(RARE, 0.5, "hw.some", 45, 12)), windows), RARE);
+        assertEquals("INFO", mild.severity());
+        assertTrue(mild.labels().contains("EXPECTED_WINDOW"));
+    }
+
+    @Test
+    void aSilenceFindingSpansTheWholeObservedDayAndIsOnlyLabelledByAWindowThatCoversIt() {
+        Baseline periodic = new Baseline(PERIODIC, 1, 0, 1.0, 20, "crond: job <NUM> started", 0.3, null);
+        DayInput base = input(30, true, List.of(day(COMMON, 0.5, null, 3, 1)), Set.of(COMMON, PERIODIC), Map.of(PERIODIC, periodic));
+        assertEquals("INFO", only(LayerBEvaluator.evaluate(base), PERIODIC).severity());
+        FindingRow shortWindow = only(LayerBEvaluator.evaluate(withWindows(base, List.of(window("dev-tango", "r", 1, 7)))), PERIODIC);
+        assertFalse(shortWindow.labels().contains("EXPECTED_WINDOW"), "00:00 to 23:00 does not lie inside 01:00 to 07:00");
+        FindingRow wide = only(LayerBEvaluator.evaluate(withWindows(base, List.of(window("dev-tango", "r", 0, 23)))), PERIODIC);
+        assertTrue(wide.labels().contains("EXPECTED_WINDOW"));
     }
 }

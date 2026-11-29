@@ -12,7 +12,7 @@ import java.util.List;
  * routes, session cookie and role gates as the screens. Arguments are the controller's own parameter names, in the order of
  * the usage text; an optional argument given as {@code -} is "not given" and the server's own default applies. The CLI never
  * adds, renames or corrects a parameter. The output is the server's answer, so the server's aiview projection is the CLI's
- * output; {@code policy-hygiene-csv} prints the CSV body as it came.
+ * output; {@code policy-hygiene-csv} and {@code policy-insights-csv} print the CSV body as it came.
  *
  * <p>Out of scope here (they have their own controllers): policy changes, policy collection, install monitoring and policy
  * lookup. The existing {@code policy}, {@code policy-set} and {@code policy-collect} (backups, collection) keep their names.</p>
@@ -49,6 +49,7 @@ final class PolicyCli {
             new Command("policy-hygiene-summary", "/hygiene-summary", null, 0, NONE, "the cached fleet hygiene summary"),
             new Command("policy-hygiene", "/policies/{id}/hygiene", "policyId", 0, new String[] {"page", "findingClass", "severity", "days"}, "one page of hygiene findings of a policy"),
             new Command("policy-insights", "/policies/{id}/insights", "policyId", 0, new String[] {"page", "type", "grade", "days"}, "package overview and one page of the insight list"),
+            new Command("policy-insights-csv", "/policies/{id}/insights.csv", "policyId", 0, new String[] {"type", "grade", "days"}, "the insight list as CSV, all pages (printed as received)"),
             new Command("policy-insight", "/policies/{id}/insight", "policyId", 1, new String[] {"insightId", "days"}, "one insight"),
             new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy"),
             new Command("policy-rule", "/policies/{id}/rules", "policyId", 1, new String[] {"ruleId", "days"}, "one rule with its findings and hits"),
