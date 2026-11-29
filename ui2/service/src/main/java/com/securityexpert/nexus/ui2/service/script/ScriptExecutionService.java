@@ -726,7 +726,9 @@ public final class ScriptExecutionService {
                 run.outputWrappedDataKey(),
                 false)) {
             return new OutputOutcome.OutputReady(run, in.readAllBytes());
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException e) {
+            // Fail closed on every read failure after the audit row, including a wrapped data key that cannot be
+            // unwrapped (ArtefactStoreCipher throws unchecked): no byte is served and the audit row stays.
             return new OutputOutcome.Refused(500, "SCRIPT_OUTPUT_READ_FAILED", "Could not read encrypted script output");
         }
     }
