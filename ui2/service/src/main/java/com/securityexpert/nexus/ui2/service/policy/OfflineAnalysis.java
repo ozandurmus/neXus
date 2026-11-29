@@ -54,7 +54,7 @@ public final class OfflineAnalysis {
             }
         }
         String chosen = ruleId == null ? null : resolveRule(snapshot, traffic, ruleId);
-        long otherRuleRows = 0, logNamed = 0, logNamedAttributed = 0;
+        long otherRuleRows = 0, logGap = 0;
         Map<String, Long> parse = new TreeMap<>(), unknown = new TreeMap<>(), verdicts = new TreeMap<>();
         long rows = 0, invalid = 0, flows = 0, attributed = 0, agreements = 0, disagreements = 0, comparisonUnknown = 0;
         int distinct = 0; Instant first = null, last = null;
@@ -77,13 +77,18 @@ public final class OfflineAnalysis {
                 sourceZone = zone(rawValue(row, columns, "sourceZone")); destinationZone = zone(rawValue(row, columns, "destinationZone"));
             } catch (RowProblem bad) { invalid++; parse.merge(bad.getMessage(), 1L, Long::sum); continue; }
             flows += count;
-            // Flows the log gives to the chosen rule (it resolves to exactly that rule): if the lookup engine does not attribute them, no member may read NOT_SEEN.
-            boolean logNamesChosen = chosen != null && columns.containsKey("rule") && Set.of(chosen).equals(names.get(rawValue(row, columns, "rule")));
-            if (logNamesChosen) logNamed += count;
+            // ROU-2 (contract section 4): with a rule identity column that resolves to exactly one rule of the snapshot, the log's own answer
+            // decides which rule a row belongs to. An empty, unknown or ambiguous value gives no answer and the lookup engine's attribution applies.
+            Set<String> logRule = chosen != null && columns.containsKey("rule") ? names.get(rawValue(row, columns, "rule")) : null;
+            boolean logChosen = logRule != null && logRule.size() == 1 && logRule.contains(chosen);
+            boolean logOther = logRule != null && logRule.size() == 1 && !logChosen;
             if (time != null) { if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
             if (source.contains(":") || destination.contains(":") || !Set.of("tcp", "udp").contains(protocol)) {
                 unknown.merge(source.contains(":") || destination.contains(":") ? "IPv6 unsupported" : "protocol unsupported", count, Long::sum);
-                verdicts.merge("UNKNOWN", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count; continue;
+                verdicts.merge("UNKNOWN", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count;
+                // No interval can be added for a value that is not IPv4 tcp/udp: a flow the log gives to the chosen rule stays unattributed, so no member may read NOT_SEEN.
+                if (logChosen) logGap += count; else if (logOther) otherRuleRows += count;
+                continue;
             }
             var result = engine.evaluate(new PolicyLookup.Query(source, destination, protocol + "/" + port, sourceZone, destinationZone, null, null)).body();
             String verdict = (String) result.get("verdict"); verdicts.merge(verdict, count, Long::sum);
@@ -92,6 +97,9 @@ public final class OfflineAnalysis {
                 for (String reason : reasons) unknown.merge(reason, count, Long::sum);
                 // Preserve detailed uncertainty without attributing a first proven match after an uncertain rule.
                 if (columns.containsKey("rule")) comparisonUnknown += count;
+                // The engine could not decide: only the log can give this row to the chosen rule.
+                if (logChosen) { attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
+                else if (logOther) otherRuleRows += count;
                 continue;
             }
             Set<String> decided = new LinkedHashSet<>();
@@ -100,19 +108,13 @@ public final class OfflineAnalysis {
                 var decision = (Map<?, ?>) layer;
                 if (Set.of("ALLOWED", "DENIED").contains(decision.get("verdict"))) addDecision(decision, decided);
             }
-            if (decided.isEmpty()) { unknown.merge("no deciding rule", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count; continue; }
-            if (chosen != null && !decided.contains(chosen)) { otherRuleRows += count; continue; }
-            attributed += count; if (logNamesChosen) logNamedAttributed += count;
-            for (String id : decided) {
-                var rule = traffic.get(id);
-                if (rule == null) throw new IllegalArgumentException("SNAPSHOT_IDENTITY: deciding rule missing");
-                if (chosen != null && !id.equals(chosen)) continue;
-                rule.flows += count; rule.time(time);
-                distinct += add(rule.source, PolicyRuleQuery.interval(source)[0], count);
-                distinct += add(rule.destination, PolicyRuleQuery.interval(destination)[0], count);
-                distinct += add(rule.service, (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port), count);
-                if (distinct > MAX_DISTINCT) throw new IllegalArgumentException("AGGREGATE_LIMIT: maximum 500000 distinct rule/value aggregates; split the sample");
+            if (decided.isEmpty()) {
+                unknown.merge("no deciding rule", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count;
+                if (logChosen) { attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
+                else if (logOther) otherRuleRows += count;
+                continue;
             }
+            // Agreement is counted for every decided row, whoever it is attributed to, and never changes the attribution.
             if (columns.containsKey("rule")) {
                 String reported = rawValue(row, columns, "rule"); Set<String> matches = names.get(reported);
                 // There is no single deciding rule for an all-allow ordered-layer result.
@@ -120,6 +122,18 @@ public final class OfflineAnalysis {
                 if (reported.isEmpty() || finalRule == null || matches != null && matches.size() != 1) comparisonUnknown += count;
                 else if (matches != null && matches.contains(((Map<?, ?>) finalRule).get("ruleId"))) agreements += count;
                 else disagreements += count;
+            }
+            if (chosen != null) {
+                if (logChosen || !logOther && decided.contains(chosen)) {
+                    attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct);
+                } else otherRuleRows += count;
+                continue;
+            }
+            attributed += count;
+            for (String id : decided) {
+                var rule = traffic.get(id);
+                if (rule == null) throw new IllegalArgumentException("SNAPSHOT_IDENTITY: deciding rule missing");
+                distinct += feed(rule, count, time, source, destination, protocol, port); checkDistinct(distinct);
             }
         }
         if (rows == 0) throw new IllegalArgumentException("CSV_EMPTY: at least one data row is required");
@@ -134,7 +148,7 @@ public final class OfflineAnalysis {
         out.put("comparisonEnabled", columns.containsKey("rule")); out.put("comparisonNote", COMPARISON); out.put("attributionNote", ATTRIBUTION);
         out.put("limitations", PolicyLookup.LIMITATIONS); out.put("caution", CAUTION);
         var results = new ArrayList<Map<String, Object>>();
-        for (Traffic rule : traffic.values()) if (chosen == null || rule.rule.id().equals(chosen)) results.add(finish(snapshot, rule, rows, first, last, chosen != null, logNamed - logNamedAttributed));
+        for (Traffic rule : traffic.values()) if (chosen == null || rule.rule.id().equals(chosen)) results.add(finish(snapshot, rule, rows, first, last, chosen != null, logGap));
         results.sort(Comparator.comparingLong((Map<String, Object> r) -> (Long) r.get("flowCount")).reversed());
         out.put("rules", results); return out;
     }
@@ -157,6 +171,15 @@ public final class OfflineAnalysis {
     }
     private static void addDecision(Map<?, ?> result, Set<String> out) {
         if (result.get("decidingRule") instanceof Map<?, ?> rule) out.add((String) rule.get("ruleId"));
+    }
+    /** Adds one attributed row to a rule's observed values; returns the number of new distinct values. */
+    private static int feed(Traffic rule, long count, Instant time, String source, String destination, String protocol, String port) {
+        rule.flows += count; rule.time(time);
+        return add(rule.source, PolicyRuleQuery.interval(source)[0], count) + add(rule.destination, PolicyRuleQuery.interval(destination)[0], count)
+            + add(rule.service, (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port), count);
+    }
+    private static void checkDistinct(int distinct) {
+        if (distinct > MAX_DISTINCT) throw new IllegalArgumentException("AGGREGATE_LIMIT: maximum 500000 distinct rule/value aggregates; split the sample");
     }
     private static int add(Map<Long, Long> values, long value, long count) { boolean fresh = !values.containsKey(value); values.merge(value, count, Long::sum); return fresh ? 1 : 0; }
     static String rawValue(List<String> row, Map<String, Integer> columns, String field) { return columns.containsKey(field) ? row.get(columns.get(field)) : ""; }
@@ -265,7 +288,7 @@ public final class OfflineAnalysis {
         static final int MAX = 2000;
         static final Set<String> GROUPS = Set.of("group", "address-group", "service-group");
         static final String INCOMPLETE = "snapshot collection incomplete";
-        static final String LOG_GAP = "the log names this rule for flows the lookup did not attribute to it";
+        static final String LOG_GAP = "the log names this rule for flows that could not be attributed (IPv6 or a protocol other than TCP or UDP)";
         final PolicySnapshot snapshot; final Resolver resolver; final Budget budget = new Budget(WORK);
         final List<Map<String, Object>> out = new ArrayList<>(); boolean full;
         String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed; long logGap;
