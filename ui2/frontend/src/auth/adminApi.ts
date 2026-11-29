@@ -3325,6 +3325,15 @@ export interface LogFindingPeer {
   readonly note: string;
 }
 
+export interface LogFindingSuppressionRef {
+  readonly suppression_id: string;
+  /** Operator free text (masked for aiview by the server). */
+  readonly reason: string;
+  readonly expires_at: string;
+  /** The finding was also acknowledged on its own; revoking the suppression leaves that as it was. */
+  readonly acknowledged: boolean;
+}
+
 export interface LogFinding {
   readonly finding_id: string;
   readonly device_id: string;
@@ -3363,6 +3372,8 @@ export interface LogFinding {
     readonly normaliser?: string | null;
   };
   readonly review_state: "OPEN" | "ACKNOWLEDGED" | "SUPPRESSED" | "CLOSED";
+  /** The suppression that holds a SUPPRESSED finding (design section 7.3); null on every other finding. */
+  readonly suppression?: LogFindingSuppressionRef | null;
   readonly review_at: string | null;
   readonly first_raised_at: string | null;
   readonly updated_at: string | null;
@@ -3434,6 +3445,37 @@ export const getLogFindingChips = () =>
 export const acknowledgeLogFinding = (findingId: string, note?: string) =>
   call<LogFindingEnvelope & { readonly finding: LogFinding }>(
     `/api/v2/log-findings/${encodeURIComponent(findingId)}/acknowledge`, "POST", note ? { note } : {});
+
+// Suppression of a finding rule on chosen devices (`/api/v2/log-suppressions`, design section 7.3).
+export interface LogSuppression {
+  readonly suppression_id: string;
+  readonly rule_kind: "MARKER" | "TEMPLATE";
+  readonly rule_key: string;
+  readonly device_ids: readonly string[];
+  readonly state: "ACTIVE" | "EXPIRED" | "REVOKED";
+  readonly reason: string;
+  readonly created_at: string;
+  readonly expires_at: string;
+  readonly revoked_at: string | null;
+  readonly revoke_reason: string | null;
+}
+
+export interface LogSuppressionsAnswer {
+  readonly suppressions: readonly LogSuppression[];
+  readonly include: "active" | "expired";
+  readonly counts: string;
+  /** Whether this session may create and revoke; decided by the server, so no role is read here. */
+  readonly may_write: boolean;
+}
+
+export const getLogSuppressions = (includeExpired = false) =>
+  call<LogSuppressionsAnswer>(`/api/v2/log-suppressions${includeExpired ? "?include=expired" : ""}`, "GET");
+
+export const createLogSuppression = (body: { readonly rule_key: string; readonly device_ids: readonly string[]; readonly days: number; readonly reason: string }) =>
+  call<{ readonly suppression: LogSuppression }>("/api/v2/log-suppressions", "POST", body);
+
+export const revokeLogSuppression = (suppressionId: string, reason: string) =>
+  call<{ readonly suppression: LogSuppression }>(`/api/v2/log-suppressions/${encodeURIComponent(suppressionId)}/revoke`, "POST", { reason });
 
 export interface LogDetectionSettings {
   readonly enabled: boolean;

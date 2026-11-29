@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../src/auth/adminApi";
 import {
   chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
-  layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote,
+  layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
+  suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
 } from "../src/screens/logFindingsModel";
 
 const summary = (total: number, evaluated: number) => ({ windows_total: total, windows_evaluated: evaluated, by_state: {}, counts: "recorded windows" });
@@ -221,5 +222,63 @@ describe("log findings model", () => {
     ]);
     expect(clusterLogChip(members, oneUnknown)?.state).toBe("UNKNOWN");
     expect(clusterLogChip(members, new Map())).toBeUndefined();
+  });
+});
+
+describe("log finding suppression model", () => {
+  const held = (over: Partial<LogFinding> = {}) => finding({
+    review_state: "SUPPRESSED",
+    suppression: { suppression_id: "00000000-0000-0000-0000-000000000001", reason: "known noise", expires_at: "2026-12-13T12:00:00Z", acknowledged: false },
+    ...over,
+  });
+
+  it("names the marker for a layer-A finding and the template for a layer-B finding", () => {
+    expect(suppressionRuleKey(finding())).toBe("hw.edac.ce");
+    const b = finding({
+      layer: "B", marker_id: "tpl.synthetic",
+      layer_b: { template_id: "t0123456789abcdef0123456789abcde", template_text: "x", kinds: ["NEW_ON_DEVICE"], z: null, baseline_median: null,
+        baseline_mad: null, device_first_seen: null, fleet_first_seen: null, prevalence: "" },
+    });
+    expect(suppressionRuleKey(b)).toBe("t0123456789abcdef0123456789abcde");
+  });
+
+  it("does not offer suppress on a weight-1.0 marker or on a finding that is already suppressed, and says why", () => {
+    expect(suppressionNotOffered(finding())).toBeNull();
+    expect(suppressionNotOffered(finding({ score: { s: 1, r: null, c: null, score: null, note: "" } }))).toContain("severity weight 1.0");
+    expect(suppressionNotOffered(held())).toContain("already suppressed");
+  });
+
+  it("checks days (1 to 90, whole) and reason (1 to 500) before anything is sent", () => {
+    expect(suppressionInputError("14", "known noise")).toBeNull();
+    expect(suppressionInputError("90", "r")).toBeNull();
+    expect(suppressionInputError("1", "r")).toBeNull();
+    for (const days of ["0", "91", "-1", "1.5", "", "abc"]) expect(suppressionInputError(days, "r")).toContain("1 to 90");
+    expect(suppressionInputError("5", "   ")).toBe("A reason is required.");
+    expect(suppressionInputError("5", "x".repeat(501))).toContain("at most 500");
+    expect(suppressionInputError("5", "x".repeat(500))).toBeNull();
+  });
+
+  it("words the confirmation with what is kept and what changes", () => {
+    const text = suppressionConfirmText(finding(), 1);
+    expect(text).toContain("hw.edac.ce on this device for 1 day?");
+    expect(text).toContain("stays created and counted");
+    expect(text).toContain("leaves the chip and the open counts");
+    expect(suppressionConfirmText(finding(), 30)).toContain("30 days");
+  });
+
+  it("reads a suppressed finding as text with reason and expiry, and never invents one for another state", () => {
+    expect(suppressionLine(held())).toBe("Suppressed until 2026-12-13: known noise");
+    expect(suppressionLine(held({ suppression: { suppression_id: "x", reason: "r", expires_at: "2026-12-13T00:00:00Z", acknowledged: true } })))
+      .toBe("Suppressed until 2026-12-13: r (also acknowledged)");
+    expect(suppressionLine(held({ suppression: null }))).toContain("could not be read");
+    expect(suppressionLine(finding())).toBeNull();
+  });
+
+  it("splits suppressed from the others and says what the count counts", () => {
+    const parts = splitSuppressed([finding(), held({ finding_id: "b".repeat(32) })]);
+    expect(parts.open).toHaveLength(1);
+    expect(parts.suppressed).toHaveLength(1);
+    expect(suppressedCountLine(1, 7)).toContain("1 suppressed finding in the last 7 days: still created and counted");
+    expect(suppressedCountLine(3, 7)).toContain("3 suppressed findings");
   });
 });

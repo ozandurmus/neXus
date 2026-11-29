@@ -113,11 +113,71 @@ class LogFindingSecurityRouteTest {
     }
 
     private static MockHttpServletRequest request(String path) {
-        var request = new MockHttpServletRequest("GET", path);
+        return request("GET", path);
+    }
+
+    private static MockHttpServletRequest request(String method, String path) {
+        var request = new MockHttpServletRequest(method, path);
         request.setServletPath(path);
         request.setCookies(new jakarta.servlet.http.Cookie("ui2_session", "synthetic-cookie"));
         request.addHeader("Origin", "https://example.invalid");
+        if (!method.equals("GET")) request.addHeader("X-CSRF-Token", "synthetic-csrf");
         return request;
+    }
+
+    // ------------------------------------------------------------ suppression of a finding rule (design section 7.3)
+
+    private static final String SUPPRESSIONS = "/api/v2/log-suppressions";
+    private static final String REVOKE = SUPPRESSIONS + "/00000000-0000-0000-0000-000000000001/revoke";
+
+    @Test
+    void suppressionActionsAreSecurityAdminOnlyAndTheListIsAPlainRead() throws Exception {
+        var registry = new ActionRegistry();
+        for (String action : new String[] {ActionRegistry.LOG_FINDING_SUPPRESS, ActionRegistry.LOG_FINDING_UNSUPPRESS}) {
+            assertEquals(Set.of(RoleToken.SECURITY_ADMIN), registry.find(action).orElseThrow().requiredRoleTokens(), action);
+        }
+        var interceptor = new GateChainInterceptor(null, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE);
+        var method = GateChainInterceptor.class.getDeclaredMethod("actionIdFor", String.class, String.class);
+        method.setAccessible(true);
+        assertEquals(ActionRegistry.SYSTEM_LOG_READ, method.invoke(interceptor, "GET", SUPPRESSIONS));
+        assertEquals(ActionRegistry.LOG_FINDING_SUPPRESS, method.invoke(interceptor, "POST", SUPPRESSIONS));
+        assertEquals(ActionRegistry.LOG_FINDING_UNSUPPRESS, method.invoke(interceptor, "POST", REVOKE));
+        assertNull(method.invoke(interceptor, "DELETE", SUPPRESSIONS));
+        assertNull(method.invoke(interceptor, "PUT", SUPPRESSIONS + "/x"));
+        assertNull(method.invoke(interceptor, "DELETE", SUPPRESSIONS + "/00000000-0000-0000-0000-000000000001"));
+    }
+
+    @Test
+    void onlySecurityAdminMayCreateOrRevokeAndNoOtherRoleNorAiviewNorAMachineSession() throws Exception {
+        for (String path : new String[] {SUPPRESSIONS, REVOKE}) {
+            assertTrue(interceptor(RoleToken.SECURITY_ADMIN, false).preHandle(request("POST", path), new MockHttpServletResponse(), new Object()), path);
+            for (String role : new String[] {RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN,
+                    RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN}) {
+                var response = new MockHttpServletResponse();
+                assertFalse(interceptor(role, false).preHandle(request("POST", path), response, new Object()), role + " " + path);
+                assertEquals(403, response.getStatus(), role + " " + path);
+            }
+            // aiview: the replay_viewer role is not in the action's role set
+            var aiview = new MockHttpServletResponse();
+            assertFalse(interceptor(RoleToken.REPLAY_VIEWER, true).preHandle(request("POST", path), aiview, new Object()), "aiview " + path);
+            assertEquals(403, aiview.getStatus());
+            // a machine session is read-only, even with the security_admin role behind it
+            var machine = new MockHttpServletResponse();
+            assertFalse(interceptor(RoleToken.SECURITY_ADMIN, true).preHandle(request("POST", path), machine, new Object()), "machine " + path);
+            assertEquals(403, machine.getStatus());
+            assertTrue(machine.getContentAsString().contains("MACHINE_SESSION_READ_ONLY"), machine.getContentAsString());
+        }
+    }
+
+    @Test
+    void theSuppressionListIsReadableByOperatorAndAboveAndAiview() throws Exception {
+        for (String role : new String[] {RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER}) {
+            assertTrue(interceptor(role, role.equals(RoleToken.REPLAY_VIEWER)).preHandle(request(SUPPRESSIONS), new MockHttpServletResponse(),
+                    new Object()), role);
+        }
+        var response = new MockHttpServletResponse();
+        assertFalse(interceptor(RoleToken.VIEWER, false).preHandle(request(SUPPRESSIONS), response, new Object()));
+        assertEquals(403, response.getStatus());
     }
 
     private static GateChainInterceptor interceptor(String role, boolean machine) {
