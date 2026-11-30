@@ -177,6 +177,11 @@ final class ScriptRunNotifier {
                 mailOutcome = Channel.sent();
             } catch (Exception e) {
                 NexusMetrics.recordNotificationSend("script_run_mail", "failure");
+                if (e instanceof SmtpRelaySender.RelayCredentialException) {
+                    // The run record's code set is closed (send_failed); the named reason goes to the log, never the secret.
+                    LOG.log(System.Logger.Level.WARNING, "[NOTIFY_SCRIPT_RUN_MAIL_FAILED] run={0} reason={1}",
+                            run.jobId(), e.getMessage());
+                }
                 mailOutcome = Channel.failed(ScriptRunNotification.CODE_SEND_FAILED);
             }
         }

@@ -18,6 +18,35 @@ const NEW_CODES = [
   "INGRESS_CANDIDATES_AGREE",
 ] as const;
 
+/**
+ * Every reason `HopNatEvaluator.java` can return (declared at lines 50-72, plus the three it takes from
+ * `HopPolicyEvaluator`), minus the ones that had words before this list. A code added to the evaluator without a
+ * sentence here is a visible diff on review; vitest cannot read the Java constants, so there is no cross-language guard.
+ */
+const HOP_NAT_CODES = [
+  "NAT_NOT_COLLECTED",
+  "NAT_COLLECTION_INCOMPLETE",
+  "NAT_ORDER_UNPROVEN",
+  "NAT_EARLIER_RULE_UNRESOLVED",
+  "NAT_AUTOMATIC_PAIR",
+  "NAT_ANALYSIS_BUDGET",
+  "NAT_UNSUPPORTED_VENDOR",
+  "NAT_RULE_SELECTOR_UNRESOLVED",
+  "NAT_RULE_ENABLED_UNKNOWN",
+  "NAT_RULE_ZONE_UNKNOWN",
+  "NAT_RULE_INTERFACE_UNKNOWN",
+  "NAT_RULE_TYPE_UNSUPPORTED",
+  "NAT_TRANSLATION_NOT_EXPRESSIBLE",
+  "CP_NAT_MANUAL_AUTOMATIC_COMBINATION_UNKNOWN",
+  "CP_HIDE_NAT_SOURCE_PORT_NOT_MODELED",
+  "PAN_NAT_BIDIRECTIONAL_REVERSE",
+] as const;
+/** Returned by the evaluator and already worded before this list. */
+const HOP_NAT_CODES_ALREADY_WORDED = [
+  "NAT_FIRST_MATCH", "NAT_NO_RULE_MATCHED", "NAT_UNKNOWN", "ASA_NAT_NOT_EVALUATED", "FGT_NAT_NOT_EVALUATED",
+  "TARGET_CONTEXT_UNPROVEN", "INSTALL_ON_UNPROVEN", "PAN_TARGET_UNPROVEN",
+] as const;
+
 function renderResult(result: PathResult) {
   return render(<ThemeProvider theme={m3Theme}><PathResultView result={result} now={new Date("2026-11-04T08:30:00Z")} /></ThemeProvider>);
 }
@@ -145,5 +174,34 @@ describe("where the new codes render in the diagram", () => {
     const stop = buildPathDiagramModel(PATH_ALLOWED_TO_EDGE).nodes.find((n) => n.data.kind === "unknown")!;
     expect(stop.data.reasons).toEqual(["EXITS_KNOWN_TOPOLOGY"]);
     void bravoHop;
+  });
+});
+
+describe("words for the hop NAT reason codes", () => {
+  it("pins the list: sixteen codes, each with its own sentence and no address or name", () => {
+    expect(HOP_NAT_CODES).toHaveLength(16);
+    expect(new Set(HOP_NAT_CODES).size).toBe(16);
+    for (const code of [...HOP_NAT_CODES, ...HOP_NAT_CODES_ALREADY_WORDED]) {
+      const words = explain(code);
+      expect(words, code).not.toBe(code);
+      if ((HOP_NAT_CODES as readonly string[]).includes(code)) expect(words.length, code).toBeGreaterThan(40);
+      expect(words, code).not.toMatch(/\d+\.\d+\.\d+\.\d+/);
+      expect(words, code).not.toMatch(/FW-|CLS-|SEGMENT-|ATTACHMENT-/);
+    }
+  });
+
+  it("an UNKNOWN code never reads as 'no NAT' or as safe", () => {
+    for (const code of HOP_NAT_CODES) {
+      if (code === "NAT_AUTOMATIC_PAIR" || code === "CP_HIDE_NAT_SOURCE_PORT_NOT_MODELED") continue; // decided / note, not UNKNOWN
+      expect(explain(code), code).not.toMatch(/\bno NAT\b|\bsafe\b|no translation\b/i);
+    }
+  });
+
+  it("a hop with NAT UNKNOWN and NAT_ORDER_UNPROVEN prints the sentence, not the bare token", () => {
+    const hop = { ...tangoHop(), nat: { nat_status: "UNKNOWN", nat_reason: "NAT_ORDER_UNPROVEN", applied: false, nat_rules: [], nat_undecidable_rules: [] } };
+    renderResult({ ...PATH_ALLOWED, branches: [{ ...PATH_ALLOWED.branches[0], hops: [hop] }] });
+    const card = screen.getByTestId("path-hop-1");
+    expect(card).toHaveTextContent(explain("NAT_ORDER_UNPROVEN"));
+    expect(card).not.toHaveTextContent(/UNKNOWN · NAT_ORDER_UNPROVEN/);
   });
 });

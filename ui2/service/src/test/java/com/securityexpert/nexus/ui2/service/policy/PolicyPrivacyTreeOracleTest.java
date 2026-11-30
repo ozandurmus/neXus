@@ -885,7 +885,8 @@ class PolicyPrivacyTreeOracleTest {
         c.put("natUidProbe", in(com.securityexpert.nexus.ui2.policy.PolicySnapshot.NAT_UID_PROBE_OUTCOMES, "UNKNOWN"));
         // "reason" answers a code, "COLLECTION_FAILED" or "COLLECTION_FAILED: code" and a few step shapes, never free text
         c.put("reason", s -> s.equals("COLLECTION_SKIPPED") || s.equals(PolicyProposal.BUDGET)
-                || s.matches("(?:INLINE_LAYER_NAME_MISSING|COLLECTION_PENDING|THROTTLED|VENDOR_NAME_NOT_UNIQUE|COLLECTION_FAILED)")
+                || s.matches("(?:INLINE_LAYER_NAME_MISSING|COLLECTION_PENDING|THROTTLED|VENDOR_NAME_NOT_UNIQUE|COLLECTION_FAILED"
+                    + "|FGT_CONFIG_UNBALANCED|FGT_DEFAULTS_UNPROVEN|FGT_UNSUPPORTED_MODE|ASA_UNSUPPORTED_MODE|ASA_NAT_SECTION2_ORDER_UNPROVEN)")
                 || s.startsWith("COLLECTION_FAILED: ") || s.contains(" target="));
         c.put("unitFailureCodes", s -> s.matches("[A-Z][A-Z0-9_]{2,60}") || s.startsWith("COLLECTION_FAILED"));
         c.put("kind", in(Set.of("one-time", "recurring", "unknown")));

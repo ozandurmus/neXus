@@ -371,6 +371,15 @@ it("clearly badges a partial snapshot and its safe layer failure", async () => {
   expect(screen.getByRole("alert")).toHaveTextContent("the time limit was reached");
   expect(screen.queryByText(/access target=/)).toBeNull();
 });
+it("words a mapper snapshot failure with its sentence and token, not as an unanswered source", async () => {
+  mockFetch({ ...page, failures: [{ layerRef: "snap-1", layerName: "config-structure", offset: 0, reason: "FGT_CONFIG_UNBALANCED" }] }); mount(); await navigate();
+  expect(await screen.findByText("Partial snapshot · incomplete")).toBeInTheDocument();
+  const alert = screen.getByRole("alert");
+  expect(alert).toHaveTextContent("config-structure · offset 0: The configuration was read, but its block structure is damaged");
+  expect(alert).toHaveTextContent("(FGT_CONFIG_UNBALANCED)");
+  expect(screen.queryByText(/the source did not answer/)).toBeNull();
+  expect(screen.queryByText(/Last collection failed/)).toBeNull();
+});
 it("states a NAT part the vendor cannot address uniquely as unknown, not as a failed or missing snapshot", async () => {
   mockFetch({ ...page, failures: [{ layerRef: "nat-1", layerName: "NAT", offset: 0, reason: "VENDOR_NAME_NOT_UNIQUE" }] }); mount(); await navigate();
   expect(await screen.findByText("Complete · some parts unknown")).toBeInTheDocument();

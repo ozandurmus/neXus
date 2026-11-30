@@ -1,15 +1,16 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NotificationSettingsPanel } from "../src/components/settings/NotificationSettingsPanel";
-import type { NotificationRouteView, NotificationSettingsView } from "../src/auth/adminApi";
+import type { CredentialView, NotificationRouteView, NotificationSettingsView } from "../src/auth/adminApi";
 
 const api = vi.hoisted(() => ({
-  get: vi.fn(), save: vi.fn(), test: vi.fn(),
+  get: vi.fn(), save: vi.fn(), test: vi.fn(), credentials: vi.fn(),
 }));
 vi.mock("../src/auth/adminApi", () => ({
   getNotificationSettings: api.get,
   saveNotificationSettings: api.save,
   testNotification: api.test,
+  listCredentials: api.credentials,
 }));
 
 const types: NotificationRouteView["type"][] = ["admin_event", "login_security", "backup_failure",
@@ -28,6 +29,7 @@ describe("NotificationSettingsPanel", () => {
     api.get.mockReset().mockResolvedValue(settings);
     api.save.mockReset().mockImplementation(async (value: NotificationSettingsView) => value);
     api.test.mockReset().mockResolvedValue({ sent: true, detail: "accepted" });
+    api.credentials.mockReset().mockResolvedValue({ credentials: [] });
   });
 
   it("lists ten types with separate recipients and tests the current form values", async () => {
@@ -61,5 +63,64 @@ describe("NotificationSettingsPanel", () => {
     expect(await screen.findByRole("radio", { name: "Masked (recommended)" })).toBeDisabled();
     expect(screen.getByRole("radio", { name: "Raw" })).toBeDisabled();
     expect(screen.getByText("Only a Security Admin can change this setting.")).toBeInTheDocument();
+  });
+
+  describe("relay credential", () => {
+    // Built at runtime: a secret-shaped value must never be a literal in the tree.
+    const planted = ["pw", Math.random().toString(36).slice(2), Date.now().toString(36)].join("-");
+    const credential = (id: string, kind: CredentialView["kind"], name: string, username: string): CredentialView => ({
+      credential_id: `c-${id}`, credential_reference_id: id, display_name: name, kind, username,
+      allows_check_point: false, allows_palo_alto: false, created_at: "2026-11-01T00:00:00Z", secret_set_at: "2026-11-01T00:00:00Z",
+    });
+    const list = [
+      credential("ref-mail", "api_password", "Mail relay login", "relay-user"),
+      credential("ref-key", "ssh_private_key", "Jump key", "keyuser"),
+    ];
+
+    it("is empty by default, offers only user name and password credentials, and sends no login when empty", async () => {
+      api.credentials.mockResolvedValue({ credentials: list });
+      render(<NotificationSettingsPanel />);
+      const field = await screen.findByLabelText("Relay credential");
+      expect(within(screen.getByTestId("relay-credential")).getByText("None (no login)")).toBeInTheDocument();
+      fireEvent.mouseDown(field);
+      expect(await screen.findByRole("option", { name: /Mail relay login \(ref-mail · relay-user\)/ })).toBeInTheDocument();
+      expect(screen.queryByRole("option", { name: /Jump key/ })).toBeNull();
+      fireEvent.click(screen.getByRole("option", { name: "None (no login)" }));
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.save).toHaveBeenCalled());
+      expect(api.save.mock.calls[0][0].smtp_credential_ref ?? null).toBeNull();
+    });
+
+    it("saves the selected reference id and never renders a secret", async () => {
+      api.credentials.mockResolvedValue({ credentials: list.map((c) => ({ ...c, secret: planted })) });
+      api.get.mockResolvedValue({ ...settings, smtp_starttls: true });
+      const { container } = render(<NotificationSettingsPanel />);
+      fireEvent.mouseDown(await screen.findByLabelText("Relay credential"));
+      fireEvent.click(await screen.findByRole("option", { name: /Mail relay login/ }));
+      expect(screen.queryByTestId("relay-credential-starttls-warning")).toBeNull();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ smtp_credential_ref: "ref-mail" })));
+      await screen.findByText("Notification settings saved.");
+      expect(container.innerHTML).not.toContain(planted);
+      expect(JSON.stringify(api.save.mock.calls)).not.toContain(planted);
+    });
+
+    it("shows a saved reference, warns when STARTTLS is off, and names a refusal", async () => {
+      api.credentials.mockResolvedValue({ credentials: list });
+      api.get.mockResolvedValue({ ...settings, smtp_starttls: false, smtp_credential_ref: "ref-mail" });
+      api.save.mockRejectedValue({ status: 400, body: { error: "INVALID_SETTINGS", problems: ["relay credential does not exist in the credential store"] } });
+      render(<NotificationSettingsPanel />);
+      expect(await screen.findByTestId("relay-credential-starttls-warning")).toHaveTextContent("Relay credential needs STARTTLS");
+      expect(screen.getByText(/Mail relay login \(ref-mail/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      expect(await screen.findByText(/relay credential does not exist in the credential store/, { selector: ".MuiFormHelperText-root" })).toBeInTheDocument();
+    });
+
+    it("keeps a reference that is no longer listed visible instead of hiding it", async () => {
+      api.credentials.mockResolvedValue({ credentials: [] });
+      api.get.mockResolvedValue({ ...settings, smtp_starttls: true, smtp_credential_ref: "ref-gone" });
+      render(<NotificationSettingsPanel />);
+      expect(await screen.findByText("ref-gone (not in the credential list)")).toBeInTheDocument();
+    });
   });
 });

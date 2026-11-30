@@ -379,6 +379,26 @@ class AsaFortiGatePolicyMaskingTest {
 
     // ---- the fixtures are planted where the brief says ----------------------------------------------------------------
 
+    /** The five fixed-token failures the ASA / FortiGate mappers record on a snapshot pass the aiview projection unchanged. */
+    @Test void mapperSnapshotFailureTokensReachTheAiviewProjectionAndLookalikesStayWithheld() throws Exception {
+        List<String> tokens = List.of("FGT_CONFIG_UNBALANCED", "FGT_DEFAULTS_UNPROVEN", "FGT_UNSUPPORTED_MODE", "ASA_UNSUPPORTED_MODE",
+            "ASA_NAT_SECTION2_ORDER_UNPROVEN");
+        List<String> lookalikes = List.of("FGT_CONFIG_UNBALANCEDX", "FGT_CONFIG_UNBALANCED_" + p("HOST"), "fgt_config_unbalanced",
+            "FGT_CONFIG_UNBALANCED target=source-1", "config: FGT_CONFIG_UNBALANCED " + PLANTED_ADDRESS, "FGT_CONFIG_UNBALANCED\n");
+        List<Map<String, Object>> failures = new java.util.ArrayList<>();
+        for (String t : tokens) failures.add(Map.of("layerRef", "layer-1", "layerName", "config-structure", "offset", 0, "reason", t));
+        for (String t : lookalikes) failures.add(Map.of("layerRef", "layer-1", "layerName", "config-structure", "offset", 0, "reason", t));
+        var masked = mapper.valueToTree(aiview(Map.of("failures", failures))).path("failures");
+        for (int i = 0; i < tokens.size(); i++) assertEquals(tokens.get(i), masked.get(i).path("reason").asText(), tokens.get(i));
+        for (int i = 0; i < lookalikes.size(); i++) {
+            String reason = masked.get(tokens.size() + i).path("reason").asText();
+            assertTrue(reason.equals("COLLECTION_FAILED") || reason.startsWith("COLLECTION_FAILED: "), lookalikes.get(i) + " -> " + reason);
+            assertFalse(reason.contains("FGT_CONFIG_UNBALANCED"), lookalikes.get(i) + " -> " + reason);
+        }
+        for (String t : tokens) assertEquals(t, PolicyPrivacy.failureCode(t), t);
+        assertEquals("COLLECTION_FAILED", PolicyPrivacy.failureCode("FGT_CONFIG_UNBALANCEDX"));
+    }
+
     @Test void fixturesCarryTheEvidenceTheMaskingMustKeep() {
         var asaHygiene = json(service.hygiene(asaA, 0, "", "", 90).body());
         assertTrue(asaHygiene.contains(PolicyHygiene.ASA_ACL_NOT_REFERENCED), "unbound ACL (ACL_NOT_BOUND) evidence");

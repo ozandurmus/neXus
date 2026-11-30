@@ -27,6 +27,16 @@ it("has a non-empty sentence for every allowlisted code", () => {
   UNDEFINED_MEANING.forEach(code => expect(failureWords(code).sentence).toBe(NO_DESCRIPTION));
 });
 
+it("words the five mapper snapshot failures without a retry hint", () => {
+  for (const code of ["FGT_CONFIG_UNBALANCED", "FGT_DEFAULTS_UNPROVEN", "FGT_UNSUPPORTED_MODE", "ASA_UNSUPPORTED_MODE", "ASA_NAT_SECTION2_ORDER_UNPROVEN"]) {
+    const { sentence, retry } = failureWords(code);
+    expect(sentence, code).not.toBe(NO_DESCRIPTION);
+    expect(sentence, code).toContain("UNKNOWN");
+    expect(retry, code).toBeUndefined();
+  }
+  expect(failureWords("FGT_CONFIG_UNBALANCEDX").sentence).toBe(NO_DESCRIPTION);
+});
+
 it("sets a retry hint only for the temporary codes", () => {
   const withRetry = ALLOWLIST.filter(code => failureWords(code).retry !== undefined).sort();
   expect(withRetry).toEqual(["STREAMING_TIMEOUT", "THROTTLED", "TIMEOUT", "TimedOut"]);

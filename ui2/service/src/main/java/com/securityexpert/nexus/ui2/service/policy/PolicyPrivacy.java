@@ -320,7 +320,8 @@ public final class PolicyPrivacy {
 
     public static String failureCode(String text) {
         String code = text.contains(": ") ? text.substring(text.lastIndexOf(": ") + 2) : text;
-        if (Set.of("INLINE_LAYER_NAME_MISSING", "COLLECTION_PENDING", "THROTTLED", "VENDOR_NAME_NOT_UNIQUE").contains(code)) return code;
+        if (Set.of("INLINE_LAYER_NAME_MISSING", "COLLECTION_PENDING", "THROTTLED", "VENDOR_NAME_NOT_UNIQUE",
+            "FGT_CONFIG_UNBALANCED", "FGT_DEFAULTS_UNPROVEN", "FGT_UNSUPPORTED_MODE", "ASA_UNSUPPORTED_MODE", "ASA_NAT_SECTION2_ORDER_UNPROVEN").contains(code)) return code;
         // Reuse the reason allowlist; unrecognized text remains withheld.
         String safe = safeReason("policy: " + code);
         return safe.startsWith("COLLECTION_FAILED: ") ? safe.substring("COLLECTION_FAILED: ".length())
@@ -337,7 +338,8 @@ public final class PolicyPrivacy {
         return "UNKNOWN";
     }
     private static String safeReason(String text) {
-        if (Set.of("INLINE_LAYER_NAME_MISSING", "COLLECTION_PENDING", "THROTTLED", "VENDOR_NAME_NOT_UNIQUE").contains(text)) return text;
+        if (Set.of("INLINE_LAYER_NAME_MISSING", "COLLECTION_PENDING", "THROTTLED", "VENDOR_NAME_NOT_UNIQUE",
+            "FGT_CONFIG_UNBALANCED", "FGT_DEFAULTS_UNPROVEN", "FGT_UNSUPPORTED_MODE", "ASA_UNSUPPORTED_MODE", "ASA_NAT_SECTION2_ORDER_UNPROVEN").contains(text)) return text;
         int delimiter = text.lastIndexOf(": ");
         if (delimiter < 0) return "COLLECTION_FAILED";
         String code = text.substring(delimiter + 2);

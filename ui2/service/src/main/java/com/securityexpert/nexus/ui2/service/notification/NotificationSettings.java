@@ -5,7 +5,10 @@ import java.util.List;
 
 import com.fasterxml.jackson.annotation.JsonProperty;
 
-/** V51 {@code notification_settings}: syslog target, SMTP relay, and which triggers are on. */
+/**
+ * V51 {@code notification_settings}: syslog target, SMTP relay, and which triggers are on. {@code smtpCredentialRef} is the
+ * relay login as a credential-store reference id (contract 3.5; audited by V284): never a secret.
+ */
 public record NotificationSettings(
         @JsonProperty("syslog_enabled") boolean syslogEnabled,
         @JsonProperty("syslog_host") String syslogHost,
@@ -22,7 +25,8 @@ public record NotificationSettings(
         @JsonProperty("notify_job_failure") boolean notifyJobFailure,
         @JsonProperty("updated_at") Instant updatedAt,
         List<NotificationRoute> routes,
-        @JsonProperty("notification_identity") String notificationIdentity) {
+        @JsonProperty("notification_identity") String notificationIdentity,
+        @JsonProperty("smtp_credential_ref") String smtpCredentialRef) {
 
     /** V193 values: device identities in outbound mail and syslog are pseudonyms, or today's raw values. */
     public static final String IDENTITY_MASKED = "masked";
@@ -33,6 +37,17 @@ public record NotificationSettings(
         if (notificationIdentity == null) {
             notificationIdentity = IDENTITY_MASKED;
         }
+        smtpCredentialRef = smtpCredentialRef == null || smtpCredentialRef.isBlank() ? null : smtpCredentialRef.strip();
+    }
+
+    /** The shape before the relay credential: none (an older client, a caller that sends no login). */
+    public NotificationSettings(boolean syslogEnabled, String syslogHost, int syslogPort, String syslogProtocol,
+            int syslogFacility, boolean smtpEnabled, String smtpHost, int smtpPort, boolean smtpStarttls,
+            String smtpFrom, String smtpTo, boolean forwardAuditToSyslog, boolean notifyJobFailure, Instant updatedAt,
+            List<NotificationRoute> routes, String notificationIdentity) {
+        this(syslogEnabled, syslogHost, syslogPort, syslogProtocol, syslogFacility, smtpEnabled, smtpHost,
+                smtpPort, smtpStarttls, smtpFrom, smtpTo, forwardAuditToSyslog, notifyJobFailure, updatedAt, routes,
+                notificationIdentity, null);
     }
 
     public NotificationSettings(boolean syslogEnabled, String syslogHost, int syslogPort, String syslogProtocol,
@@ -58,7 +73,12 @@ public record NotificationSettings(
     public NotificationSettings withNotificationIdentity(String value) {
         return new NotificationSettings(syslogEnabled, syslogHost, syslogPort, syslogProtocol, syslogFacility,
                 smtpEnabled, smtpHost, smtpPort, smtpStarttls, smtpFrom, smtpTo, forwardAuditToSyslog,
-                notifyJobFailure, updatedAt, routes, value);
+                notifyJobFailure, updatedAt, routes, value, smtpCredentialRef);
+    }
+
+    /** True when a relay login is configured: the sender must then use STARTTLS and AUTH. */
+    public boolean hasRelayCredential() {
+        return smtpCredentialRef != null;
     }
 
     public List<String> recipients() {
@@ -89,6 +109,9 @@ public record NotificationSettings(
         if (smtpEnabled && (smtpHost == null || smtpHost.isBlank() || smtpFrom == null || smtpFrom.isBlank()
                 || ((routes == null || routes.isEmpty()) && recipients().isEmpty()))) {
             problems.add("SMTP is enabled but host, from or recipients are missing");
+        }
+        if (smtpCredentialRef != null && smtpCredentialRef.length() > 200) {
+            problems.add("the relay credential reference is too long");
         }
         for (String address : recipients()) {
             if (!address.matches("[^@\\s<>\"]+@[^@\\s<>\"]+")) {

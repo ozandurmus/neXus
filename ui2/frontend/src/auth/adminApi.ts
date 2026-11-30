@@ -2081,6 +2081,8 @@ export interface NotificationSettingsView {
   notify_job_failure: boolean;
   /** V193: "masked" (default) sends the AIView pseudonyms in mail and syslog; "raw" sends real device names. */
   notification_identity: "masked" | "raw";
+  /** Contract 3.5: the credential-store reference id of the relay login, or null for no login. Never a secret. */
+  smtp_credential_ref?: string | null;
   updated_at?: string | null;
   routes: NotificationRouteView[];
 }

@@ -20,6 +20,7 @@ import com.securityexpert.nexus.ui2.service.notification.NotificationMailTemplat
 import com.securityexpert.nexus.ui2.service.notification.NotificationSettings;
 import com.securityexpert.nexus.ui2.service.notification.NotificationRoute;
 import com.securityexpert.nexus.ui2.service.notification.NotificationSettingsStore;
+import com.securityexpert.nexus.ui2.service.notification.SmtpRelayCredentials;
 import com.securityexpert.nexus.ui2.service.notification.SmtpRelaySender;
 import com.securityexpert.nexus.ui2.service.notification.SyslogSender;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -33,16 +34,24 @@ public final class NotificationSettingsController {
 
     private final NotificationSettingsStore store;
     private final org.springframework.beans.factory.ObjectProvider<NotificationForwarder> forwarder;
+    private final org.springframework.beans.factory.ObjectProvider<SmtpRelayCredentials> credentials;
 
     public NotificationSettingsController(NotificationSettingsStore store) {
-        this(store, null);
+        this(store, null, null);
+    }
+
+    public NotificationSettingsController(NotificationSettingsStore store,
+            org.springframework.beans.factory.ObjectProvider<NotificationForwarder> forwarder) {
+        this(store, forwarder, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public NotificationSettingsController(NotificationSettingsStore store,
-            org.springframework.beans.factory.ObjectProvider<NotificationForwarder> forwarder) {
+            org.springframework.beans.factory.ObjectProvider<NotificationForwarder> forwarder,
+            org.springframework.beans.factory.ObjectProvider<SmtpRelayCredentials> credentials) {
         this.store = store;
         this.forwarder = forwarder;
+        this.credentials = credentials;
     }
 
     @GetMapping("/api/v2/config/notifications")
@@ -79,9 +88,18 @@ public final class NotificationSettingsController {
 
     public record TestMailRequest(String type, NotificationSettings settings) {}
 
-    private static List<String> problems(NotificationSettings settings) {
+    private List<String> problems(NotificationSettings settings) {
         if (settings == null) return List.of("notification settings are missing");
         List<String> problems = new ArrayList<>(settings.problems());
+        if (settings.hasRelayCredential()) {
+            // A dangling reference cannot work, so it is refused (the one input that is not warn-only): named reason.
+            SmtpRelayCredentials source = credentials == null ? null : credentials.getIfAvailable();
+            if (source == null) {
+                problems.add("relay credential cannot be checked: the credential store is not available");
+            } else {
+                source.problemWith(settings.smtpCredentialRef()).ifPresent(reason -> problems.add("relay credential " + reason));
+            }
+        }
         if (settings.routes() == null || settings.routes().isEmpty()) {
             problems.add("all notification types must be provided once");
         }
