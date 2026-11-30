@@ -263,11 +263,17 @@ Record each as `<name>_ok=true` when its count is `1`, e.g. `nexus_env_names_ok=
 with `O|` or `E|` only inside the pod log; the stored, masked output you download is the script's own text. If the
 download shows the prefix, match on the suffix and note `output_prefix_visible=true`.)
 
-**Audit row.** Take the count of audit rows for action `script_output_download` on table `script_run` **immediately
-before** the download and immediately after, using whichever audit view the PO already uses. Do not open the run detail
-with its output tail between the two counts: that read writes the same audit row (`ScriptExecutionService.auditOutputRead`).
-If no screen or route can show that count, record `R09 | NOT_RUN | audit_read_surface=none` and open a backlog item for
-"no read surface for the script output-download audit row"; do not query the database by hand into a chat or record.
+**Audit row.** `nexus-cli script-run-show <runId>` prints, as its last line, `output audit reads before this one: N
+(last <time or none>)`: N is the number of audit rows of action `script_output_download` on table `script_run` for that
+run that existed **before** that call (the answer's `output_audit_reads: {count, last_at}`; `UNKNOWN` when the server
+could not read the count, which is never recorded as `0`). A run-detail read of a run that still has an output tail
+writes one such row itself, after the count is taken, so the count between two `script-run-show` calls rises by 1 for
+the earlier call's own row plus 1 for each download in between. Procedure for R09: run `script-run-show <runId>` and
+take N1; run the download (R07); run `script-run-show <runId>` again and take N2. Expected: `N2 - N1 = 2` (the first
+`script-run-show`'s own row and the download's row), so `output_download_audit_rows` is `N2 - N1 - 1 = 1`. If a run has
+no output tail the detail read writes no row and the expected difference is 1. The count is for an operator or
+administrator who may read output; the replay viewer's answer has no such line. Do not query the database by hand into
+a chat or record.
 
 ### T — timeout (slice 2)
 
@@ -409,3 +415,11 @@ Changed:
 - Added N06 and N07 (the per-script "mail on failure only" switch, `ScriptCli` `--mail-on-failure-only`, on main since `39073b04`) and the create-dialog check for the switch and the five-field cron guard (on main since `77fcb654`). The result-block row for N now reads `N01-N07`.
 
 Verified and left as it was: the V, R, T, E, M, L, S and X steps and every CLI form (`script-add`, `script-version-add`, `script-get`, `script-set`, `script-enable`, `script-disable`, `script-run`, `script-runs`, `script-list`, `script-output`, `notifications`, `notifications-test`) still dispatch to the routes the steps name (`ScriptChecklistCliConformanceTest`, 2 tests, 46 commands, green at `f90a8056`); `V266__script_execution_slice3_notifications.sql`, `ScriptRunNotifier` and `ui2/Containerfile.script-exec` exist on `origin/main`. `script-run-show` (added in `39073b04`) is not used by any step: the conformance pin has no entry for it, so N06 reads the notification record through `script-runs`.
+
+## Change 2026-11-30
+
+Decides nothing; the DRAFT status line is unchanged.
+
+Changed:
+
+- R09: the "if no screen or route can show that count" fallback is replaced by the real procedure. `GET /api/v2/scripts/runs/{runId}` now answers `output_audit_reads: {count, last_at}` (the count before that read's own audit row; `null` when it cannot be read; absent for the replay viewer), and `nexus-cli script-run-show <runId>` prints it. `R09 | NOT_RUN | audit_read_surface=none` no longer applies; the matching clause of the "Rule" paragraph stays only as history for a server without the key.

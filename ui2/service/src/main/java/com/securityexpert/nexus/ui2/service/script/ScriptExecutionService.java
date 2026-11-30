@@ -751,6 +751,21 @@ public final class ScriptExecutionService {
     }
 
     /**
+     * The count of {@code script_output_download} audit rows already written for one run and the time of the newest
+     * (R09 of the real-environment checklist). Empty means UNKNOWN (the count could not be read), never zero.
+     */
+    public Optional<ScriptRepository.OutputAuditReads> outputAuditReads(String runId) {
+        if (runId == null || runId.isBlank()) {
+            return Optional.empty();
+        }
+        try {
+            return Optional.ofNullable(scriptRepository.outputAuditReads(runId.strip()));
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
+    }
+
+    /**
      * Prunes {@code script_output} artefacts and clears {@code output_artefact_ref}, {@code output_key_id},
      * {@code output_wrapped_data_key} and {@code output_tail} on terminal {@code script_run} rows older than
      * {@link #OUTPUT_RETENTION} (30 days, contract sections 2 and 4.3).
