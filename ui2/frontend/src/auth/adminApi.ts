@@ -2826,7 +2826,10 @@ export interface OfflineAnalysisResult extends OfflineAnalysisSummary {
   parseStats: { statReason: string; count: number }[]; unknownStats: { statReason: string; count: number }[];
   verdictStats: { statReason: string; count: number }[]; rules: OfflineRule[];
   /** One-rule mode: rows that belong to other rules, counted and set aside. */
-  otherRuleRows?: number;  /** Whole-policy mode with a rule column: reasons every evaluated flow carries, said once; policyLimitedFlows is the number of evaluated flows they apply to. */
+  otherRuleRows?: number;
+  /** One-rule mode: of otherRuleRows, the rows the log gives to another rule while the lookup engine decides this rule (ROU-10); absent when there are none. */
+  otherRuleRowsEngineThisRule?: number;
+  /** Whole-policy mode with a rule column: reasons every evaluated flow carries, said once; policyLimitedFlows is the number of evaluated flows they apply to. */
   policyLimitations?: { statReason: string }[]; policyLimitedFlows?: number;
   /** Whole-policy mode with a rule column: of attributedFlows, the flows whose rule the log itself named; the rest were attributed by the lookup engine. Absent from an older analysis. */
   attributedByLogRule?: number;

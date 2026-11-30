@@ -436,6 +436,11 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
             if (run == null) {
                 return new Expect(404, "SCRIPT_RUN_NOT_FOUND");
             }
+            // Contract 2 and 4.3 (PO 2026-11-30): output older than 30 days is refused before the pruner clears it.
+            // A run without a finish time is not expired by this rule.
+            if (run.finishedAt != null && run.finishedAt.isBefore(clock.minus(RETENTION))) {
+                return new Expect(404, "SCRIPT_OUTPUT_EXPIRED");
+            }
             if (run.ref == null || !run.wrapped) {
                 return new Expect(404, "SCRIPT_OUTPUT_NOT_AVAILABLE");
             }
@@ -557,6 +562,7 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
         int notAvailableNoArtefact;
         int storeUnavailable;
         int unknownRun;
+        int expiredRefused;
         int blankActor;
         int blankRun;
         int paddedOk;
@@ -886,6 +892,7 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
                         }
                         case "STORE_UNAVAILABLE" -> reach.storeUnavailable++;
                         case "SCRIPT_RUN_NOT_FOUND" -> reach.unknownRun++;
+                        case "SCRIPT_OUTPUT_EXPIRED" -> reach.expiredRefused++;
                         case "AUTHENTICATION_REQUIRED" -> reach.blankActor++;
                         case "INVALID_RUN_ID" -> reach.blankRun++;
                         default -> fail(why("unexpected refusal code " + refused.code()));
@@ -1544,17 +1551,20 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
     }
 
     /**
-     * OBSERVED (PO question 3): retention is enforced only by the pruner (hourly by default). A run whose output is past
-     * 30 days but not yet pruned is still downloaded and its tail still read; the download path does not check the age.
+     * PO 2026-11-30 (B2): a run whose output is past 30 days but not yet pruned is refused on download with
+     * {@code 404 SCRIPT_OUTPUT_EXPIRED}, before the audit row and before any store read; the pruner is no longer the only
+     * enforcement point.
      */
     @Test
-    void OBSERVED_outputPastThirtyDaysIsServedUntilThePrunerClearsIt() throws Exception {
-        Rig rig = new Rig("observed-3");
+    void outputPastThirtyDaysIsRefusedBeforeThePrunerClearsIt() throws Exception {
+        Rig rig = new Rig("expired-3");
         rig.finish("job-o3", START);
         rig.clock.now = START.plus(Duration.ofDays(90));
-        var ready = assertInstanceOf(OutputOutcome.OutputReady.class, rig.service.downloadRunOutput("job-o3", "actor-op-1"));
-        assertArrayEquals(rig.bytes.get("job-o3"), ready.plaintextBytes(), "observed: served at day 90");
-        assertTrue(rig.service.auditOutputRead("job-o3", "actor-op-1"));
+        int mark = rig.calls.size();
+        var refused = assertInstanceOf(OutputOutcome.Refused.class, rig.service.downloadRunOutput("job-o3", "actor-op-1"));
+        assertEquals(new Expect(404, "SCRIPT_OUTPUT_EXPIRED"), new Expect(refused.status(), refused.code()));
+        assertTrue(rig.repo.auditRows.isEmpty(), "no audit row for a refused expired download");
+        assertEquals(mark, rig.calls.size(), "the store is never read");
     }
 
     /**

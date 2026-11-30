@@ -71,6 +71,21 @@ class JooqEstateNameRepositoryTest {
             assertTrue(reads(capture, column[0], column[1]), column[0] + "." + column[1] + " is a principal column");
         }
         assertEquals(15, names.stream().filter(n -> n.category() == JooqEstateNameRepository.Category.USER).count());
+        assertEquals(15, JooqEstateNameRepository.userColumns().size());
+    }
+
+    /** {@code userColumns()} (read by the schema test) is exactly what {@code flatNames()} queries as USER. */
+    @Test
+    void userColumnsAreExactlyTheStatementsIssuedForUserNames() {
+        Capture capture = new Capture(null);
+        new JooqEstateNameRepository(capture).flatNames();
+        java.util.Set<String> issued = new java.util.TreeSet<>();
+        for (String column : JooqEstateNameRepository.userColumns()) {
+            String[] parts = column.split("\\.");
+            assertTrue(reads(capture, parts[0], parts[1]), column);
+            issued.add(column);
+        }
+        assertEquals(issued, JooqEstateNameRepository.userColumns());
     }
 
     @Test
@@ -78,7 +93,11 @@ class JooqEstateNameRepositoryTest {
         Capture capture = new Capture(null);
         new JooqEstateNameRepository(capture).flatNames();
         for (String excluded : List.of("actor_fingerprint", "business_hours_ack_by", "approval_ack_by", "execution_nonce",
-                "approval_id", "grant_id", "envelope_signature", "job_id")) {
+                "approval_id", "grant_id", "envelope_signature", "job_id", "uploaded_by", "created_by", "updated_by",
+                "published_by", "confirmed_by", "uploader", "remote_user", "owner",
+                "owner_instance", "effective_owner", "recorded_by", "authorized_by", "superseded_by", "built_by",
+                "submitted_by", "review_by", "imported_by", "downloaded_by", "deleted_by",
+                "cleanup_requested_by", "aligned_by", "frozen_by", "resolved_by", "diagnostic_viewed_by")) {
             assertFalse(capture.statements.stream().anyMatch(s -> s.contains("select distinct " + excluded + " ")), excluded);
         }
     }

@@ -43,6 +43,22 @@ class FreeTextEstateMaskingTest {
         }
     }
 
+    /**
+     * Two principals from different stored columns (the dictionary source does not care which table held them) are both
+     * masked in one sentence, while {@code admin} stays visible (the documented residual). The principal-shaped columns
+     * that are NOT read (they hold the actor fingerprint, see {@code JooqEstateNameRepository}) are pinned by
+     * {@code EstatePrincipalColumnSchemaTest}.
+     */
+    @Test
+    void severalStoredPrincipalsInOneSentenceAreMaskedWhileAdminStaysVisible() {
+        String other = "adm" + Long.toHexString(random.nextLong() >>> 24) + ".ops";
+        var names = new TopologyNamePseudonymizer(KEY);
+        names.useFreeTextEstate(estate(List.of(user, other, "admin")));
+        String masked = names.maskText("capture uploaded by " + user + ", version published by " + other + " and admin");
+        assertThat(masked).doesNotContain(user, other).contains("USR-").endsWith("and admin");
+        assertThat(masked.split("USR-", -1)).hasSize(3);
+    }
+
     @Test
     void sameValuesGetTheTokensTheKeyRulesGive() {
         var names = new TopologyNamePseudonymizer(KEY);

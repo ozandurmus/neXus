@@ -226,6 +226,22 @@ describe("Rule object usage: the one-rule result", () => {
     fireEvent.click(screen.getByRole("button", { name: "Open rule in Policy" })); expect(openRule).toHaveBeenCalledWith("r1");
   });
 
+  it("says how many set-aside rows the lookup engine would give to this rule, and why those objects read UNKNOWN (ROU-10)", () => {
+    const reason = "the log gives 4 rows to another rule while the lookup engine decides this rule";
+    const withOwn: OfflineAnalysisResult = { ...oneRule, otherRuleRowsEngineThisRule: 4,
+      rules: [{ ...oneRule.rules[0], objectUsage: [{ dimension: "source", objectId: "h2", name: "HOST-BRAVO", parentId: null, depth: 0, state: "UNKNOWN", flowCount: 0, reason }] }] };
+    show(withOwn);
+    expect(document.querySelector('[data-fact="set-aside"] dd')).toHaveTextContent("800");
+    expect(document.querySelector('[data-fact="set-aside-engine-own"]')).toHaveTextContent("of which 4 the lookup engine would give to this rule");
+    expect(rowOf("HOST-BRAVO")).toHaveAttribute("data-state", "UNKNOWN"); expect(rowOf("HOST-BRAVO")).not.toHaveTextContent("Not seen");
+    expect(rowOf("HOST-BRAVO")).toHaveTextContent("The log gives 4 rows to another rule while the lookup engine decides this rule");
+  });
+
+  it("adds no such sentence when the engine would give none of the set-aside rows to this rule", () => {
+    show(oneRule);
+    expect(document.querySelector('[data-fact="set-aside-engine-own"]')).toBeNull();
+  });
+
   it("gives every object one state with its flow count, and NOT_AUDITABLE and UNKNOWN always their reason", () => {
     show();
     expect(within(screen.getByRole("table", { name: "Source objects" })).getAllByRole("row")).toHaveLength(5);

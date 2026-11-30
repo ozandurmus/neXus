@@ -51,6 +51,7 @@ class ScriptExecutionControllerOutputAuditReadsTest {
     private final AtomicLong lastEpoch = new AtomicLong();
     private boolean countFails;
     private Optional<String> tail = Optional.of("synthetic tail");
+    private Instant finishedAt = T0.plusSeconds(5);
 
     private ScriptRepository repository() {
         ScriptRepository repo = mock(ScriptRepository.class);
@@ -72,7 +73,7 @@ class ScriptExecutionControllerOutputAuditReadsTest {
 
     private ScriptRunRecord run() {
         return new ScriptRunRecord(RUN_ID, "scr-oar-0001", 1, "COMPLETED", Optional.of("SUCCESS"), "MANUAL",
-                Optional.empty(), "role:operator", "system:scheduler", T0, Optional.of(T0), Optional.of(T0.plusSeconds(5)),
+                Optional.empty(), "role:operator", "system:scheduler", T0, Optional.of(T0), Optional.of(finishedAt),
                 Optional.of(5000L), Optional.of(0), 1, 1, false, false, Optional.empty(), Optional.empty(), null,
                 Optional.empty(), Optional.empty(), tail, List.of(), List.of(), List.of(), Optional.empty(),
                 Optional.empty());
@@ -156,5 +157,27 @@ class ScriptExecutionControllerOutputAuditReadsTest {
         assertThat(answer.getBody()).containsKey("output_audit_reads");
         assertThat(answer.getBody().get("output_audit_reads")).isNull();
         assertThat(answer.getBody().get("output_tail")).isEqualTo("synthetic tail");
+    }
+
+    @Test
+    void anExpiredOutputIsNotServedAsTailAndItsReadWritesNoRow() {
+        finishedAt = T0.minus(java.time.Duration.ofDays(31));
+        ScriptExecutionController controller = controller();
+
+        ResponseEntity<Map<String, Object>> answer = controller.getRun(RUN_ID, request(false));
+        assertThat(answer.getStatusCode().value()).isEqualTo(200);
+        assertThat(answer.getBody()).containsEntry("output_tail", null);
+        assertThat(answer.getBody().toString()).doesNotContain("synthetic tail");
+        assertThat(rows.get()).as("an expired output's read is not audited").isZero();
+    }
+
+    @Test
+    void aFreshOutputKeepsItsTail() {
+        finishedAt = T0.minus(java.time.Duration.ofDays(29));
+        ScriptExecutionController controller = controller();
+
+        ResponseEntity<Map<String, Object>> answer = controller.getRun(RUN_ID, request(false));
+        assertThat(answer.getBody()).containsEntry("output_tail", "synthetic tail");
+        assertThat(rows.get()).isEqualTo(1);
     }
 }
