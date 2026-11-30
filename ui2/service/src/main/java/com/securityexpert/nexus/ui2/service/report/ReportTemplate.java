@@ -9,7 +9,8 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
  * The closed catalogue (Reports R1 contract "Scope"): RPT-01, RPT-02, RPT-03 and RPT-05, RPT-17 (V270) and the zone
- * matrix evidence report ZM-01 (V277; ZONE_MATRIX_CONTRACT.md 7.3). Nothing else is generatable
+ * matrix evidence report ZM-01 (V277; ZONE_MATRIX_CONTRACT.md 7.3) and the pre-cutover impact assessment export ACI-01 (ACI segmentation
+ * design 4.7; PO decision record 2026-11-14). Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads).
  */
@@ -38,7 +39,12 @@ public enum ReportTemplate {
     ZM_01("ZM-01", "Zone matrix segmentation evidence", "Compliance / Auditor",
             "Which firewall rules conflict with the published zone matrix in the period, which policies were evaluated and "
                     + "how current they are, and how many referenced matrix cells compliance has confirmed?",
-            List.of(ActionRegistry.ZONE_MATRIX_READ), false);
+            List.of(ActionRegistry.ZONE_MATRIX_READ), false),
+    ACI_01("ACI-01", "Pre-cutover impact assessment", "Network / Change",
+            "What would the target firewall's stored policy decide for the logged flows of one stored cutover assessment, "
+                    + "which flows would be dropped or are not decided, which rules are missing, and what does the "
+                    + "assessment not cover?",
+            List.of(ActionRegistry.CUTOVER_ASSESSMENT_READ), false);
 
     private final String id;
     private final String title;
@@ -83,10 +89,12 @@ public enum ReportTemplate {
 
     /**
      * The file formats this template generates; the on-screen JSON preview is not a file. ZM-01 is CSV and PDF only
-     * (ZONE_MATRIX_CONTRACT.md 7.3); an XLSX request for it is refused with {@code INVALID_FORMAT}.
+     * (ZONE_MATRIX_CONTRACT.md 7.3); an XLSX request for it is refused with {@code INVALID_FORMAT}. ACI-01 is CSV
+     * only in step 1 (PDF and XLSX are refused with {@code INVALID_FORMAT} and the catalogue does not list them).
      */
     public Set<ReportFormat> fileFormats() {
         if (this == ZM_01) return Set.of(ReportFormat.PDF, ReportFormat.CSV);
+        if (this == ACI_01) return Set.of(ReportFormat.CSV);
         return Set.of(ReportFormat.PDF, ReportFormat.XLSX, ReportFormat.CSV);
     }
 
@@ -102,6 +110,11 @@ public enum ReportTemplate {
     /** True for the template that takes the zone matrix parameters (policy, outcome, blocks appendix opt-in). */
     public boolean zoneMatrixParameters() {
         return this == ZM_01;
+    }
+
+    /** True for the template that takes one stored cutover assessment id and no date range or framework. */
+    public boolean assessmentParameter() {
+        return this == ACI_01;
     }
 
     /** Fail-closed lookup by the persisted id; an unknown id is empty, never a default template. */

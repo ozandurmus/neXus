@@ -247,7 +247,8 @@ class ZoneMatrixEvidenceReportWiringTest {
                 .code());
         assertTrue(runs.rows.isEmpty(), "a refused format stores no run");
         for (ReportTemplate t : ReportTemplate.values()) {
-            if (t != ReportTemplate.ZM_01) {
+            // ACI-01 is CSV only (CutoverImpactReportTest).
+            if (t != ReportTemplate.ZM_01 && t != ReportTemplate.ACI_01) {
                 assertEquals(List.of(ReportFormat.PDF, ReportFormat.XLSX, ReportFormat.CSV), t.fileFormatsOrdered(), t.id());
             }
         }
@@ -268,7 +269,8 @@ class ZoneMatrixEvidenceReportWiringTest {
         assertEquals("INVALID_POLICY_ID", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
                 ReportTemplate.ZM_01, null, null, null, " ", null, null, NOW)).code());
         for (ReportTemplate t : ReportTemplate.values()) {
-            if (t == ReportTemplate.ZM_01) continue;
+            // ACI-01 takes an assessment id, not a date range: CutoverImpactReportTest pins its parameters.
+            if (t == ReportTemplate.ZM_01 || t == ReportTemplate.ACI_01) continue;
             assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
                     t, null, null, null, "P-CUR", null, null, NOW)).code(), t.id());
             assertEquals("INVALID_PARAMETER", assertThrows(ReportParameters.Invalid.class, () -> ReportParameters.parse(
@@ -290,6 +292,8 @@ class ZoneMatrixEvidenceReportWiringTest {
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
+            // ACI-01 joined the CHECK in V285 (CutoverImpactReportTest).
+            if (t == ReportTemplate.ACI_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

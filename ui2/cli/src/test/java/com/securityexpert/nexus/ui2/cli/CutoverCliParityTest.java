@@ -165,4 +165,122 @@ class CutoverCliParityTest {
             System.setErr(err);
         }
     }
+
+    // ---- ACI step 1 CSV export (design 4.7): cutover-assessment-export --------------------------------------------------
+
+    private static final String RUN = "99999999-8888-4777-8666-555555555555";
+
+    /** A server that records method, route and body and answers the report routes the export verb uses. */
+    private static HttpServer reportServer(List<String> seen, List<String> bodies, String state) throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            String route = exchange.getRequestURI().getPath();
+            seen.add(exchange.getRequestMethod() + " " + route.replace(RUN, "{run}"));
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            int status = 200;
+            String answer;
+            if (route.endsWith("/download")) answer = "\"Section\",\"Assessment\"\r\n";
+            else if (exchange.getRequestMethod().equals("POST")) { status = 202; answer = "{\"run_id\":\"" + RUN + "\",\"state\":\"QUEUED\"}"; }
+            else answer = "{\"run_id\":\"" + RUN + "\",\"state\":\"" + state + "\",\"error_code\":" + (state.equals("FAILED") ? "\"BUILD_FAILED\"" : "null") + "}";
+            byte[] out = answer.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(status, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        return server;
+    }
+
+    private static int capture(NexusSessionCli cli, ByteArrayOutputStream stdout, ByteArrayOutputStream stderr, String... args) throws Exception {
+        PrintStream out = System.out;
+        PrintStream err = System.err;
+        try {
+            System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+            System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+            return cli.run(args);
+        } finally {
+            System.setOut(out);
+            System.setErr(err);
+        }
+    }
+
+    @Test
+    @DisplayName("cutover-assessment-export starts the ACI-01 run for this assessment, masked by default, and prints the run id")
+    void exportStartsTheReportRunAndPrintsTheRunId(@TempDir Path home) throws Exception {
+        List<String> seen = new ArrayList<>();
+        List<String> bodies = new ArrayList<>();
+        HttpServer server = reportServer(seen, bodies, "SUCCEEDED");
+        try {
+            new NexusSessionCli(home).saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            assertEquals(0, capture(new NexusSessionCli(home), stdout, stderr, "cutover-assessment-export", ASSESSMENT));
+            assertEquals(List.of("POST /api/v2/reports/runs"), seen, "one request: the run is started, nothing is polled without --out");
+            assertEquals("{\"template_id\":\"ACI-01\",\"assessment_id\":\"" + ASSESSMENT + "\",\"projection\":\"MASKED\",\"format\":\"CSV\"}", bodies.get(0));
+            assertEquals(RUN, stdout.toString(StandardCharsets.UTF_8).strip());
+
+            seen.clear();
+            bodies.clear();
+            assertEquals(0, capture(new NexusSessionCli(home), new ByteArrayOutputStream(), stderr, "cutover-assessment-export", ASSESSMENT, "--raw"));
+            assertTrue(bodies.get(0).contains("\"projection\":\"RAW\""), "--raw asks for the RAW projection; the server decides");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("cutover-assessment-export --out waits for the run and writes the stored file like report-download")
+    void exportOutWritesTheStoredFile(@TempDir Path home) throws Exception {
+        List<String> seen = new ArrayList<>();
+        List<String> bodies = new ArrayList<>();
+        HttpServer server = reportServer(seen, bodies, "SUCCEEDED");
+        try {
+            new NexusSessionCli(home).saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            Path dest = home.resolve("assessment.csv");
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+            assertEquals(0, capture(new NexusSessionCli(home), stdout, new ByteArrayOutputStream(), "cutover-assessment-export", ASSESSMENT, "--out", dest.toString()));
+            assertEquals(List.of("POST /api/v2/reports/runs", "GET /api/v2/reports/runs/{run}", "GET /api/v2/reports/runs/{run}/download"), seen);
+            assertEquals("\"Section\",\"Assessment\"\r\n", Files.readString(dest, StandardCharsets.UTF_8));
+            assertTrue(stdout.toString(StandardCharsets.UTF_8).contains(RUN));
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("cutover-assessment-export --out reports a failed run by its code and writes no file")
+    void exportOutNamesAFailedRun(@TempDir Path home) throws Exception {
+        List<String> seen = new ArrayList<>();
+        HttpServer server = reportServer(seen, new ArrayList<>(), "FAILED");
+        try {
+            new NexusSessionCli(home).saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            Path dest = home.resolve("assessment.csv");
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            assertEquals(1, capture(new NexusSessionCli(home), new ByteArrayOutputStream(), stderr, "cutover-assessment-export", ASSESSMENT, "--out", dest.toString()));
+            assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("BUILD_FAILED"));
+            assertFalse(Files.exists(dest));
+            assertFalse(seen.stream().anyMatch(s -> s.endsWith("/download")), "a failed run is never downloaded");
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
+    @DisplayName("cutover-assessment-export refuses a malformed id, an unknown flag and a missing --out file before any request")
+    void exportRefusesBadUsage(@TempDir Path home) throws Exception {
+        List<String> seen = new ArrayList<>();
+        HttpServer server = reportServer(seen, new ArrayList<>(), "SUCCEEDED");
+        try {
+            new NexusSessionCli(home).saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            for (String[] args : List.of(new String[] {"cutover-assessment-export"}, new String[] {"cutover-assessment-export", "not-an-id"},
+                    new String[] {"cutover-assessment-export", ASSESSMENT, "--pdf"}, new String[] {"cutover-assessment-export", ASSESSMENT, "--out"})) {
+                ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+                int code = capture(new NexusSessionCli(home), new ByteArrayOutputStream(), stderr, args);
+                assertNotEquals(0, code, String.join(" ", args));
+            }
+            assertTrue(seen.isEmpty(), "no request for a refused command line: " + seen);
+        } finally {
+            server.stop(0);
+        }
+    }
 }

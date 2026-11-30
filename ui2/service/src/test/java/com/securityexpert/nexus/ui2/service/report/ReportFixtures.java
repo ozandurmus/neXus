@@ -107,6 +107,8 @@ final class ReportFixtures {
         List<HaUnit> ha = new ArrayList<>(List.of(
                 new HaUnit(CLUSTER_1, "check_point", null, false, "READY", FRESH, null, null)));
         LifecycleService.FleetSnapshot lifecycle = defaultLifecycle(devices);
+        /** One stored synthetic cutover assessment for ACI-01 (id {@link CutoverImpactFixture#ASSESSMENT_ID}). */
+        CutoverImpactFixture cutover = new CutoverImpactFixture();
 
         @Override
         public List<DeviceSummaryRecord> devices() {
@@ -146,6 +148,11 @@ final class ReportFixtures {
         @Override
         public LifecycleService.FleetSnapshot lifecycleSnapshot(LocalDate today, Instant now) {
             return lifecycle;
+        }
+
+        @Override
+        public CutoverImpactReportBuilder.Source cutoverImpact() {
+            return cutover;
         }
     }
 

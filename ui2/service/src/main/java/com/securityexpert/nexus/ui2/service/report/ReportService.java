@@ -124,9 +124,14 @@ public final class ReportService {
         return access.mayRaw(actor, replayViewer);
     }
 
-    /** The caller's authorised view for a build; only ZM-01 reads the rights, so only ZM-01 evaluates them. */
+    /**
+     * The caller's authorised view for a build; only ZM-01 and ACI-01 read the rights (ACI-01 needs {@code policy_read}
+     * for the rule identity), so only they evaluate them.
+     */
     ReportBuilder.Caller caller(String actor, boolean replayViewer, ReportTemplate template, ProjectionMode mode) {
-        if (!template.zoneMatrixParameters()) return new ReportBuilder.Caller(mode, replayViewer, false, false, false);
+        if (!template.zoneMatrixParameters() && !template.assessmentParameter()) {
+            return new ReportBuilder.Caller(mode, replayViewer, false, false, false);
+        }
         return new ReportBuilder.Caller(mode, replayViewer, access.holds(actor, ActionRegistry.POLICY_READ),
                 access.holds(actor, ActionRegistry.ZONE_MATRIX_ZONES_READ), access.mayRaw(actor, replayViewer));
     }
@@ -161,6 +166,7 @@ public final class ReportService {
         }
         ProjectionMode mode = authorize(actor, replayViewer, template, parameters, requested);
         ReportBuilder.Caller caller = caller(actor, replayViewer, template, mode);
+        requireStoredAssessment(template, parameters);
         if (!writer.available()) {
             throw new Refusal(503, "STORE_UNAVAILABLE", "The service has no artefact store mounted");
         }
@@ -175,6 +181,18 @@ public final class ReportService {
             throw new Refusal(503, "REPORTS_BUSY", busy.getMessage());
         }
         return runs.find(row.runId()).orElse(row);
+    }
+
+    /** ACI-01 only: an unknown assessment id is refused with its named reason before a run row exists. */
+    private void requireStoredAssessment(ReportTemplate template, ReportParameters parameters) {
+        if (!template.assessmentParameter()) return;
+        boolean stored;
+        try {
+            stored = data.cutoverImpact().exists(parameters.assessmentId());
+        } catch (IllegalStateException e) {
+            throw new Refusal(503, "ASSESSMENTS_UNAVAILABLE", "The cutover assessment service is unavailable");
+        }
+        if (!stored) throw CutoverImpactReportBuilder.notFound();
     }
 
     /** One file build; every failure ends the run FAILED with a code (the terminal transition is the audit row). */

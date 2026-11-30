@@ -19,6 +19,10 @@ import com.securityexpert.nexus.ui2.service.lifecycle.LifecycleService;
 import com.securityexpert.nexus.ui2.service.privacy.ReportProjectionMasker;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import com.securityexpert.nexus.ui2.service.pathanalysis.query.CutoverPathTargets;
+import com.securityexpert.nexus.ui2.service.policy.CutoverAssessmentService;
+import com.securityexpert.nexus.ui2.service.policy.CutoverFlowRetention;
+import com.securityexpert.nexus.ui2.service.report.CutoverImpactReportBuilder;
 import com.securityexpert.nexus.ui2.service.report.JooqReportData;
 import com.securityexpert.nexus.ui2.service.report.ReportAccess;
 import com.securityexpert.nexus.ui2.service.report.ReportDocumentMasker;
@@ -34,7 +38,8 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService;
  * Reports R1 composition (docs/design/REPORTS_R1_CONTRACT.md): the bounded executor, the read-only report queries, the
  * one masking pass over the existing pseudonymizer and address masker, and the service's own artefact store (absent
  * when the pod has no store mounted: generation then answers STORE_UNAVAILABLE, the preview still works). ZM-01 reads
- * the stored zone matrix read models through the zone matrix beans; without them a ZM-01 build fails closed.
+ * the stored zone matrix read models through the zone matrix beans; without them a ZM-01 build fails closed. ACI-01
+ * reads the stored cutover assessments through the cutover beans, with the same fail-closed rule.
  */
 @Configuration
 public class ReportConfiguration {
@@ -50,7 +55,9 @@ public class ReportConfiguration {
     public ReportService reportService(TransactionBoundary transactionBoundary, DeviceRepository deviceRepository,
             ObjectProvider<CpFailoverService> failover, ObjectProvider<LifecycleService> lifecycle,
             ObjectProvider<ZoneMatrixService> zoneMatrix, ObjectProvider<ZoneMatrixRunService> zoneMatrixRuns,
-            ObjectProvider<ZoneMatrixRepository> zoneMatrixVersions, TopologyNamePseudonymizer names,
+            ObjectProvider<ZoneMatrixRepository> zoneMatrixVersions, ObjectProvider<CutoverAssessmentService> cutover,
+            ObjectProvider<CutoverPathTargets> cutoverPaths, ObjectProvider<CutoverFlowRetention> cutoverRetention,
+            TopologyNamePseudonymizer names,
             SubnetPreservingIpMasker addresses,
             DeviceCompositionConfiguration.ArtefactStoreAccess artefactStoreAccess, RbacEvaluator rbac,
             ActionRegistry registry, ReportExecutor executor) {
@@ -58,7 +65,9 @@ public class ReportConfiguration {
                 new JooqReportData(new JooqReportReadRepository(transactionBoundary), deviceRepository,
                         failover.getIfAvailable(), lifecycle.getIfAvailable(),
                         zoneMatrixSource(zoneMatrix.getIfAvailable(), zoneMatrixRuns.getIfAvailable(),
-                                zoneMatrixVersions.getIfAvailable())),
+                                zoneMatrixVersions.getIfAvailable()),
+                        cutoverSource(cutover.getIfAvailable(), cutoverPaths.getIfAvailable(),
+                                cutoverRetention.getIfAvailable(), names, addresses)),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC());
@@ -76,6 +85,13 @@ public class ReportConfiguration {
             ZoneMatrixRepository versions) {
         if (matrix == null || runs == null || versions == null) return null;
         return ZoneMatrixEvidenceReportBuilder.Source.of(matrix, runs, versions);
+    }
+
+    /** The ACI-01 source when every cutover bean is present; {@code null} otherwise (the build then fails closed). */
+    static CutoverImpactReportBuilder.Source cutoverSource(CutoverAssessmentService service, CutoverPathTargets paths,
+            CutoverFlowRetention retention, TopologyNamePseudonymizer names, SubnetPreservingIpMasker addresses) {
+        if (service == null || paths == null || retention == null) return null;
+        return CutoverImpactReportBuilder.Source.of(service, paths, retention, names, addresses);
     }
 
     /**

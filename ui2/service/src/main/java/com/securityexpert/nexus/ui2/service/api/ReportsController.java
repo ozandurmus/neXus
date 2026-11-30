@@ -43,6 +43,9 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
  * opt-in {@code include_blocks_appendix}; {@link ReportParameters} refuses them on every other template and
  * {@link ReportService} refuses the appendix (403 {@code BLOCKS_NOT_PERMITTED}) unless RAW, {@code report_raw_view}
  * and {@code zone_matrix_zones_read}, never for a replay viewer.</p>
+ *
+ * <p>ACI-01 (pre-cutover impact assessment, CSV only) takes the one {@code assessment_id}; {@link ReportParameters}
+ * refuses it on every other template and an unknown id is refused with 404 {@code ASSESSMENT_NOT_FOUND}.</p>
  */
 @RestController
 public final class ReportsController {
@@ -50,7 +53,7 @@ public final class ReportsController {
     private static final String BASE = "/api/v2/reports";
 
     public record ReportRequest(String template_id, String from, String to, String framework, String projection,
-            String format, String policy_id, String outcome, Boolean include_blocks_appendix) {
+            String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -75,6 +78,7 @@ public final class ReportsController {
             m.put("formats", t.fileFormatsOrdered().stream().map(Enum::name).toList());
             m.put("framework_parameter", t.frameworkParameter());
             m.put("zone_matrix_parameters", t.zoneMatrixParameters());
+            m.put("assessment_parameter", t.assessmentParameter());
             m.put("missing_reads", service.missingDomainReads(actor, t));
             templates.add(m);
         }
@@ -214,7 +218,7 @@ public final class ReportsController {
 
     private ReportParameters parameters(ReportTemplate template, ReportRequest body) {
         return ReportParameters.parse(template, body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
-                body.include_blocks_appendix(), service.now());
+                body.include_blocks_appendix(), body.assessment_id(), service.now());
     }
 
     private static ProjectionMode projection(ReportRequest body) {

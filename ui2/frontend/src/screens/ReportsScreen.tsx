@@ -8,6 +8,7 @@ import {
 import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { formatStamp } from "../shell/time";
+import { urlParam } from "../shell/urlParams";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, planeLine, toneOf } from "./ReportDocumentPanel";
@@ -69,9 +70,19 @@ function daysAgo(days: number): string {
   return new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
 }
 
+const RUN_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const ASSESSMENT_ID = RUN_ID;
+
+/** `?run=<runId>` (the Cutover assessment export opens its run here): the History tab, with that run marked. */
+function runFromUrl(): string | null {
+  const run = urlParam("run");
+  return run !== null && RUN_ID.test(run) ? run : null;
+}
+
 export function ReportsScreen() {
   const catalogue = useFetchOnMount(getReportCatalogue, reportError);
-  const [tab, setTab] = useState(0);
+  const focusRun = runFromUrl();
+  const [tab, setTab] = useState(focusRun ? 2 : 0);
   const [template, setTemplate] = useState("RPT-01");
   const [historyKey, setHistoryKey] = useState(0);
   const masked = catalogue.data?.permissions.masked ?? true;
@@ -86,7 +97,7 @@ export function ReportsScreen() {
         { label: "Catalogue", panel: <CataloguePanel catalogue={catalogue.data} error={catalogue.error} onRetry={catalogue.refresh} onOpen={open} /> },
         { label: "Run & preview", panel: <RunPanel catalogue={catalogue.data} error={catalogue.error} template={template} onTemplate={setTemplate}
           onGenerated={() => setHistoryKey(k => k + 1)} /> },
-        { label: "History", panel: <HistoryPanel key={historyKey} /> },
+        { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} /> },
       ]} />
     </ScreenRoot>
   );
@@ -127,6 +138,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const [to, setTo] = useState(today());
   const [framework, setFramework] = useState("ALL");
   const [projection, setProjection] = useState<ReportProjection>("MASKED");
+  const [assessmentId, setAssessmentId] = useState(() => urlParam("assessment_id") ?? "");
   const [policyId, setPolicyId] = useState("");
   const [outcome, setOutcome] = useState("");
   const [appendix, setAppendix] = useState(false);
@@ -152,8 +164,12 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
     ...(policyId ? { policy_id: policyId } : {}), ...(outcome ? { outcome } : {}),
     ...(appendixAllowed && appendix ? { include_blocks_appendix: true } : {}),
   };
+  // ACI-01 only: one stored assessment id instead of a date range; the server refuses either on the other kind of template.
+  const byAssessment = card.assessment_parameter === true;
+  const assessmentValid = ASSESSMENT_ID.test(assessmentId.trim());
   const request = (format?: ReportFormat): ReportRequest => ({
-    template_id: card.template_id, from, to, projection: effectiveProjection,
+    template_id: card.template_id, ...(byAssessment ? { assessment_id: assessmentId.trim() } : { from, to }),
+    projection: effectiveProjection,
     ...(card.framework_parameter ? { framework } : {}), ...zoneMatrixKeys(), ...(format ? { format } : {}),
   });
   const runPreview = async () => {
@@ -186,8 +202,15 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
           sx={{ minWidth: 320 }}>
           {catalogue.templates.map(t => <MenuItem key={t.template_id} value={t.template_id}>{t.template_id} · {t.title}</MenuItem>)}
         </TextField>
-        <TextField label="From" type="date" size="small" value={from} onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
-        <TextField label="To" type="date" size="small" value={to} onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+        {byAssessment
+          ? <TextField label="Assessment id" size="small" value={assessmentId} onChange={e => setAssessmentId(e.target.value)}
+              error={assessmentId.trim() !== "" && !assessmentValid} sx={{ minWidth: 340 }}
+              helperText="The id of one stored cutover assessment (Cutover screen, or cutover-assessment in the CLI)."
+              inputProps={{ "data-assessment-id": true }} />
+          : <>
+              <TextField label="From" type="date" size="small" value={from} onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
+              <TextField label="To" type="date" size="small" value={to} onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
+            </>}
         {card.framework_parameter && <TextField label="Framework" select size="small" value={framework} onChange={e => setFramework(e.target.value)}>
           {["ALL", ...catalogue.frameworks].map(f => <MenuItem key={f} value={f}>{FRAMEWORK_LABELS[f] ?? f}</MenuItem>)}
         </TextField>}
@@ -202,8 +225,9 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
         outcome={outcome} onOutcome={setOutcome} appendix={appendix && appendixAllowed} onAppendix={setAppendix}
         appendixAllowed={appendixAllowed} rawAllowed={rawAllowed} />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0} onClick={runPreview}>Preview</M3Button>
-        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0}
+        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid)}
+          onClick={runPreview}>Preview</M3Button>
+        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid)}
           onClick={() => runGenerate(f)}>Generate {f}</M3Button>)}
       </Stack>
       {card.missing_reads.length > 0 && <Alert severity="warning">This report needs read access to: {card.missing_reads.join(", ")}</Alert>}
@@ -280,8 +304,17 @@ function RunLine({ run }: { readonly run: ReportRunView }) {
   );
 }
 
-function HistoryPanel() {
+function HistoryPanel({ focusRun }: { readonly focusRun?: string | null }) {
   const runs = useFetchOnMount(listReportRuns, reportError);
+  const focused = focusRun ? runs.data?.runs.find(r => r.run_id === focusRun) : undefined;
+  const open = focused !== undefined && (focused.state === "QUEUED" || focused.state === "RUNNING");
+  const refresh = runs.refresh;
+  // A run opened from elsewhere (the Cutover assessment export) may still be building: look again until it ends.
+  useEffect(() => {
+    if (!open) return;
+    const timer = setTimeout(refresh, 2000);
+    return () => clearTimeout(timer);
+  }, [open, refresh, runs.data]);
   if (runs.error) return <Alert severity="error" action={<M3Button emphasis="text" onClick={runs.refresh}>Retry</M3Button>}>
     The report history could not be read: {runs.error}</Alert>;
   if (!runs.data) return <Typography>Reading the report history…</Typography>;
@@ -295,7 +328,8 @@ function HistoryPanel() {
       </Stack>
       <TableContainer><Table size="small" aria-label="Report history"><TableHead><TableRow>
         {headings.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
-        {rows.map(r => <TableRow key={r.run_id} data-history-run={r.run_id}>
+        {rows.map(r => <TableRow key={r.run_id} data-history-run={r.run_id} data-history-focus={r.run_id === focusRun ? "true" : undefined}
+          selected={r.run_id === focusRun}>
           <TableCell>{formatStamp(r.requested_at)}</TableCell>
           <TableCell>{r.template_id} · {r.title}<Typography variant="caption" display="block">
             {Object.entries(r.parameters).map(([k, v]) => parameterLabel(k, v)).join(" · ")}</Typography></TableCell>

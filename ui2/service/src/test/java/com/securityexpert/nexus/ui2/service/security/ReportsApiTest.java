@@ -163,14 +163,82 @@ class ReportsApiTest {
         JsonNode aiview = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-aiview")).andReturn());
         assertTrue(aiview.path("permissions").path("masked").asBoolean());
         assertFalse(aiview.path("permissions").path("raw_view").asBoolean());
-        assertEquals(6, aiview.path("templates").size());
+        assertEquals(7, aiview.path("templates").size());
         JsonNode zm01 = aiview.path("templates").get(5);
         assertEquals("ZM-01", zm01.path("template_id").asText());
         assertEquals("[\"PDF\",\"CSV\"]", zm01.path("formats").toString(), "ZM-01 is CSV and PDF only (contract 7.3)");
         assertTrue(zm01.path("zone_matrix_parameters").asBoolean());
         assertEquals(0, zm01.path("missing_reads").size(), "aiview holds zone_matrix_read (masked)");
+        JsonNode aci01 = aiview.path("templates").get(6);
+        assertEquals("ACI-01", aci01.path("template_id").asText());
+        assertEquals("[\"CSV\"]", aci01.path("formats").toString(), "ACI-01 is CSV only in step 1: PDF is not offered");
+        assertTrue(aci01.path("assessment_parameter").asBoolean());
+        assertFalse(zm01.path("assessment_parameter").asBoolean());
+        assertEquals(0, aci01.path("missing_reads").size(), "aiview holds cutover_assessment_read (masked)");
         JsonNode admin = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-secadmin")).andReturn());
         assertTrue(admin.path("permissions").path("raw_view").asBoolean());
+    }
+
+    private static String aciBody(String assessmentId, String projection, String format) {
+        return "{\"template_id\":\"ACI-01\"" + (assessmentId == null ? "" : ",\"assessment_id\":\"" + assessmentId + "\"")
+                + ",\"projection\":\"" + projection + "\"" + (format == null ? "" : ",\"format\":\"" + format + "\"") + "}";
+    }
+
+    private static final String STORED_ASSESSMENT = "33333333-3333-4333-8333-333333333333";
+    private static final String UNKNOWN_ASSESSMENT = "99999999-9999-4999-8999-999999999999";
+
+    @Test
+    void aci01RefusesAnUnknownAssessmentAPdfRequestAMalformedIdAndACallerWithoutTheAssessmentRead() throws Exception {
+        // An unknown id: 404 with its named reason, and no run is queued.
+        var unknown = mvc.perform(post(BASE + "/runs", "synthetic-secadmin", aciBody(UNKNOWN_ASSESSMENT, "MASKED", "CSV"))).andReturn();
+        assertEquals(404, unknown.getResponse().getStatus());
+        JsonNode refusal = jsonOf(unknown);
+        assertEquals("ASSESSMENT_NOT_FOUND", refusal.path("error").asText());
+        assertFalse(refusal.path("reason").asText().isBlank());
+        assertEquals(0, jsonOf(mvc.perform(read(BASE + "/runs", "synthetic-secadmin")).andReturn()).path("runs").size(),
+                "an unknown assessment leaves no run row");
+        var preview = mvc.perform(post(BASE + "/preview", "synthetic-secadmin", aciBody(UNKNOWN_ASSESSMENT, "MASKED", null))).andReturn();
+        assertEquals(404, preview.getResponse().getStatus());
+        assertEquals("ASSESSMENT_NOT_FOUND", jsonOf(preview).path("error").asText());
+
+        // PDF and XLSX are not generated for ACI-01 in step 1.
+        for (String format : List.of("PDF", "XLSX")) {
+            var refused = mvc.perform(post(BASE + "/runs", "synthetic-secadmin", aciBody(STORED_ASSESSMENT, "MASKED", format))).andReturn();
+            assertEquals(400, refused.getResponse().getStatus(), format);
+            assertEquals("INVALID_FORMAT", jsonOf(refused).path("error").asText());
+            assertTrue(jsonOf(refused).path("reason").asText().contains("CSV"));
+        }
+
+        // A malformed or missing id, and an id on another template, are refused by name.
+        assertEquals("INVALID_ASSESSMENT_ID", jsonOf(mvc.perform(post(BASE + "/runs", "synthetic-secadmin",
+                aciBody("not-an-id", "MASKED", "CSV"))).andReturn()).path("error").asText());
+        assertEquals("ASSESSMENT_ID_REQUIRED", jsonOf(mvc.perform(post(BASE + "/runs", "synthetic-secadmin",
+                aciBody(null, "MASKED", "CSV"))).andReturn()).path("error").asText());
+        var onOther = mvc.perform(post(BASE + "/runs", "synthetic-secadmin",
+                "{\"template_id\":\"RPT-03\",\"assessment_id\":\"" + STORED_ASSESSMENT + "\",\"projection\":\"MASKED\",\"format\":\"CSV\"}")).andReturn();
+        assertEquals(400, onOther.getResponse().getStatus());
+        assertEquals("INVALID_PARAMETER", jsonOf(onOther).path("error").asText());
+
+        // A caller without cutover_assessment_read (the operator holds the report actions only) is refused by name.
+        var noRead = mvc.perform(post(BASE + "/runs", "synthetic-operator", aciBody(STORED_ASSESSMENT, "MASKED", "CSV"))).andReturn();
+        assertEquals(403, noRead.getResponse().getStatus());
+        assertEquals("DOMAIN_READ_REQUIRED", jsonOf(noRead).path("error").asText());
+        assertTrue(jsonOf(noRead).path("reason").asText().contains("cutover_assessment_read"));
+        JsonNode card = null;
+        for (JsonNode c : jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-operator")).andReturn()).path("templates")) {
+            if ("ACI-01".equals(c.path("template_id").asText())) card = c;
+        }
+        org.junit.jupiter.api.Assertions.assertNotNull(card);
+        assertEquals("[\"cutover_assessment_read\"]", card.path("missing_reads").toString());
+
+        // A stored assessment is accepted for the security admin and for aiview (masked); aiview never gets RAW.
+        assertEquals(202, mvc.perform(post(BASE + "/runs", "synthetic-secadmin", aciBody(STORED_ASSESSMENT, "RAW", "CSV"))).andReturn()
+                .getResponse().getStatus());
+        assertEquals(202, mvc.perform(post(BASE + "/runs", "synthetic-aiview", aciBody(STORED_ASSESSMENT, "MASKED", "CSV"))).andReturn()
+                .getResponse().getStatus());
+        var aiviewRaw = mvc.perform(post(BASE + "/runs", "synthetic-aiview", aciBody(STORED_ASSESSMENT, "RAW", "CSV"))).andReturn();
+        assertEquals(403, aiviewRaw.getResponse().getStatus());
+        assertEquals("RAW_VIEW_REFUSED", jsonOf(aiviewRaw).path("error").asText());
     }
 
     @Test
