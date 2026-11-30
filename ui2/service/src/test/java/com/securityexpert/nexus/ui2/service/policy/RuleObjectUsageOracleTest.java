@@ -5,6 +5,7 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static org.junit.jupiter.api.Assertions.*;
 import org.junit.jupiter.api.Test;
+import java.util.regex.Pattern;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -58,7 +59,7 @@ import java.util.*;
  *   <tr><td>ROU-7</td><td>{@code LegacyRoutes.test.ts} ("Offline analysis is Rule object usage in Whole policy mode, its parameters kept")</td><td>PROVEN</td></tr>
  *   <tr><td>ROU-8</td><td>{@code RuleObjectUsageOracleTest#wholePolicyResultOnAFixedFixtureIsPinned};
  *       {@code OfflineAnalysisTest#wholePolicyOutputIsUnchangedExceptModeAndStoredAggregatesKeepForbiddenKeysOut}</td><td>PINNED</td></tr>
- *   <tr><td>ROU-9</td><td>{@code RuleObjectUsageOracleTest#noVendorPresetExistsInTheMappingCode}</td><td>PROVEN (no preset exists in the code)</td></tr>
+ *   <tr><td>ROU-9</td><td>{@code RuleObjectUsageOracleTest#eachVendorPresetCitesItsMeasurementRecord}</td><td>PROVEN (each preset in the mapping code cites an existing measurement record)</td></tr>
  * </table>
  * The wording rule: the contract sentence "Not seen in the uploaded period. This is not proof ..." is a frontend constant
  * ({@code NOT_SEEN_WORDING}, {@code RuleUsageResult.tsx}, pinned by {@code RuleUsage.test.tsx}); the result document carries
@@ -722,21 +723,32 @@ class RuleObjectUsageOracleTest {
     }
 
     // ---------------------------------------------------------------- 6. ROU-9
-    @Test void noVendorPresetExistsInTheMappingCode() throws IOException {
-        Path root = Path.of("").toAbsolutePath(); Path java = null, frontend = null;
+    /** ROU-9: a vendor preset may exist only with its measurement record; each file that names a preset cites an existing record. */
+    @Test void eachVendorPresetCitesItsMeasurementRecord() throws IOException {
+        Path root = Path.of("").toAbsolutePath(); Path java = null, frontend = null, design = null;
         for (Path dir = root; dir != null; dir = dir.getParent()) {
             var j = dir.resolve("src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineCsv.java");
             if (java == null && Files.exists(j)) java = j;
             var f = dir.resolve("frontend/src/screens/offlineCsv.ts");
             if (frontend == null && Files.exists(f)) frontend = f;
+            var d = dir.resolve("docs/design");
+            if (design == null && Files.isDirectory(d)) design = d;
         }
         assertNotNull(java, "the mapping code (OfflineCsv.java) is the test's evidence");
+        assertNotNull(design, "docs/design holds the measurement records");
         var files = new ArrayList<Path>(List.of(java, java.resolveSibling("OfflineAnalysis.java"), java.resolveSibling("OfflineAnalysisService.java")));
         if (frontend != null) { files.add(frontend); var tab = frontend.resolveSibling("PolicyOfflineTab.tsx"); if (Files.exists(tab)) files.add(tab); }
+        var citation = Pattern.compile("docs/design/(ROU_[A-Z0-9_]+_MEASUREMENT_\\d{4}_\\d{2}_\\d{2}\\.md)");
+        boolean presetNamed = false; var cited = new ArrayList<String>();
         for (Path file : files) {
-            String text = Files.readString(file).toLowerCase(Locale.ROOT);
-            for (String word : List.of("preset", "logs & monitor", "traffic csv export")) assertFalse(text.contains(word), file.getFileName() + " mentions a vendor preset: " + word);
+            String raw = Files.readString(file), text = raw.toLowerCase(Locale.ROOT);
+            // No preset without a record: the Check Point Logs & Monitor and Palo Alto traffic exports have none yet.
+            for (String word : List.of("logs & monitor", "traffic csv export")) assertFalse(text.contains(word), file.getFileName() + " mentions an unmeasured vendor preset: " + word);
+            presetNamed |= text.contains("preset");
+            citation.matcher(raw).results().map(m -> m.group(1)).forEach(cited::add);
         }
+        if (presetNamed) assertFalse(cited.isEmpty(), "the mapping code names a vendor preset without citing its measurement record");
+        for (String record : cited) assertTrue(Files.exists(design.resolve(record)), "the mapping code cites a missing measurement record: " + record);
     }
 
     // ---------------------------------------------------------------- 7. ROU-2: the log names the rule

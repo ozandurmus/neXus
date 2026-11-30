@@ -96,6 +96,26 @@ export const csvCell = (cell: unknown) => {
   return `"${(/^[\s]*[=+@-]/.test(text) ? "'" : "") + text.replace(/"/g, '""')}"`;
 };
 export const csvText = (rows: readonly (readonly string[])[]) => rows.map(row => row.map(csvCell).join(",")).join("\r\n");
+/**
+ * The Check Point export read through Splunk (`sourcetype=cp_log`): the columns the analyzer reads, by exact header. Measured in
+ * docs/design/ROU_CHECK_POINT_SPLUNK_EXPORT_MEASUREMENT_2026_11_30.md (contract section 3, ROU-9). The preset applies only when ALL of
+ * `presetKeys` are present; `action` stays on the header aliases and the application column is not mapped (contract step 4).
+ */
+export const CHECK_POINT_SPLUNK_PRESET: Readonly<Partial<Record<CsvField, string>>> = {
+  source: "src_ip", destination: "dest_ip", port: "dest_port", protocol: "proto", time: "_time", rule: "rule_uid",
+  sourceZone: "src_zone", destinationZone: "dest_zone",
+};
+const presetKeys = ["rule_uid", "layer_uuid", "src_ip", "dest_ip", "dest_port", "_time", "proto"] as const;
+export const CHECK_POINT_SPLUNK_PRESET_NAME = "Check Point export (Splunk)";
+/** The one header of this name; `normalized()` drops the underscore, so `_time` and `time` stay apart by the raw spelling. Two matches mean none. */
+const presetHeader = (headers: readonly string[], key: string): string | undefined => {
+  const matches = headers.filter(h => normalized(h) === normalized(key) && (!key.startsWith("_") || h.trim().toLowerCase() === key));
+  return matches.length === 1 ? matches[0] : undefined;
+};
+/** The preset's name when the header carries every key of the Check Point (Splunk) export, otherwise null. */
+export function presetName(headers: readonly string[]): string | null {
+  return presetKeys.every(key => presetHeader(headers, key) !== undefined) ? CHECK_POINT_SPLUNK_PRESET_NAME : null;
+}
 export function detectMapping(headers: string[]): Partial<Record<CsvField, string>> {
   const mapping: Partial<Record<CsvField, string>> = {};
   for (const field of fields) {
@@ -105,6 +125,12 @@ export function detectMapping(headers: string[]): Partial<Record<CsvField, strin
   // A rule uuid column (Check Point "rule_uid", Palo Alto "Rule UUID") is the identity the binding needs; it wins over a rule-name column next to it.
   const identity = headers.filter(h => ["ruleuuid", "ruleuid"].includes(normalized(h)));
   if (identity.length === 1) mapping.rule = identity[0];
+  if (presetName(headers)) {
+    for (const [field, key] of Object.entries(CHECK_POINT_SPLUNK_PRESET) as [CsvField, string][]) {
+      const header = presetHeader(headers, key);
+      if (header !== undefined) mapping[field] = header;
+    }
+  }
   return mapping;
 }
 /** Read a bounded prefix only; raw preview remains in this component's memory. */

@@ -518,7 +518,8 @@
     "script_execution_module__retention_prune_no_starvation": "java_feature",
     "policy_collection_gaps__pan_object_inventory_contract": "java_feature",
     "policy_collection_gaps__pan_inventory_storage": "java_feature",
-    "policy_collection_gaps__pan_insights_i11_i12": "java_feature"
+    "policy_collection_gaps__pan_insights_i11_i12": "java_feature",
+    "rule_object_usage__check_point_splunk_preset": "java_feature"
   },
   "converted_lessons": [
     {
