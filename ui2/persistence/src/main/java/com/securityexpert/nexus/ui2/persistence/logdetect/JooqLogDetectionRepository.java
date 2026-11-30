@@ -521,6 +521,19 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     @Override
+    public List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay) {
+        // The newest BOOT_ANCHOR_LIMIT distinct times, returned oldest first.
+        List<LocalDateTime> newestFirst = transactions.inTransaction(dsl -> dsl.fetch(
+                "select distinct bucket_start from log_event_count where device_id = {0} and marker_id = 'kern.boot' "
+                        + "and bucket_start >= cast({1} as date) order by bucket_start desc limit {2}",
+                deviceId, sinceDay.toString(), BOOT_ANCHOR_LIMIT)
+                .map(r -> r.get("bucket_start", LocalDateTime.class)));
+        List<LocalDateTime> ascending = new ArrayList<>(newestFirst);
+        java.util.Collections.reverse(ascending);
+        return ascending;
+    }
+
+    @Override
     public List<BudgetRow> attentionCounts(LocalDate sinceDay) {
         return transactions.inTransaction(dsl -> dsl.fetch(
                 "select device_id, cast(window_day as text) as day, severity, count(*) as n from log_finding f "
