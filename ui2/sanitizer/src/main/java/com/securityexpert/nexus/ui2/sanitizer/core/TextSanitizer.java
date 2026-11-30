@@ -37,8 +37,8 @@ public final class TextSanitizer {
     public static final String SERIAL = SerialRule.SERIAL;
 
     private enum Type {
-        URL(90), EMAIL(80), DOMAIN_USER(78), HOME_USER(76), DN(77), USER_AT_HOST(75), MAC(70), IPV6(65), IPV4(60), KNOWN(55), FQDN(50),
-        LEARNED(45), CONTEXT_HOST(40), SYSLOG_HOST(40), BARE_HOST(10);
+        KEYED(92), URL(90), NAME(88), EMAIL(80), DOMAIN_USER(78), HOME_USER(76), DN(77), USER_AT_HOST(75), MAC(70), IPV6(65), IPV4(60), KNOWN(55), FQDN(50),
+        LEARNED(45), LEARNED_PHRASE(44), CONTEXT_HOST(40), SYSLOG_HOST(40), BARE_HOST(10);
 
         final int priority;
 
@@ -65,6 +65,9 @@ public final class TextSanitizer {
     /** Host names this job has seen in a host context; their bare mentions elsewhere in the file follow. */
     private final java.util.Set<String> learned = new java.util.HashSet<>();
     static final int MAX_LEARNED = 200_000;
+    /** Multi-word / dotted organisation names (a layer, a policy) seen in a name context; found again as phrases. */
+    private final java.util.Set<String> learnedPhrases = new java.util.LinkedHashSet<>();
+    static final int MAX_PHRASES = 512;
 
     public TextSanitizer(Mappers mappers, TokenSink sink, Counts counts) {
         this(mappers, sink, counts, true);
@@ -92,6 +95,22 @@ public final class TextSanitizer {
         learned.add(name);
     }
 
+    /**
+     * Remembers an organisation name (a policy, layer, package or rule name, a SIC name, a user) seen in a name
+     * context: a single word like a host name, anything longer as a phrase found again in free text of the same job.
+     */
+    public void learnName(String value) {
+        if (value == null) return;
+        String v = value.strip();
+        if (!isName(v)) return;
+        if (looksLikeDn(v)) return;
+        if (Patterns.BARE_HOST.matcher(v).matches()) {
+            learn(v);
+        } else if (v.length() >= 4 && learnedPhrases.size() < MAX_PHRASES) {
+            learnedPhrases.add(v);
+        }
+    }
+
     /** Free text (a log line, a cell, a JSON string). */
     public String sanitize(String text) {
         return sanitize(text, false);
@@ -102,10 +121,18 @@ public final class TextSanitizer {
      *                    is a host name even without a keyword in front of it
      */
     public String sanitize(String text, boolean hostContext) {
+        return sanitize(text, hostContext, false);
+    }
+
+    /**
+     * @param nameContext the value sits under a name-like column header or JSON key ({@link HostHeaders#isNameHeader}):
+     *                    the whole value is an organisation name (a SIC name is a distinguished name)
+     */
+    public String sanitize(String text, boolean hostContext, boolean nameContext) {
         if (text == null || text.isEmpty()) return text;
         if (mappers.identity() != null) text = SerialRule.mask(text, mappers.identity(), counts);
         List<Candidate> candidates = new ArrayList<>();
-        collect(text, hostContext, candidates);
+        collect(text, hostContext, nameContext, candidates);
         if (candidates.isEmpty()) return text;
         candidates.sort(ORDER);
         StringBuilder out = null;
@@ -136,7 +163,7 @@ public final class TextSanitizer {
 
     // ---- detection -----------------------------------------------------------------------------------------
 
-    private void collect(String text, boolean hostContext, List<Candidate> out) {
+    private void collect(String text, boolean hostContext, boolean nameContext, List<Candidate> out) {
         boolean dot = text.indexOf('.') >= 0;
         boolean colon = text.indexOf(':') >= 0;
         boolean at = text.indexOf('@') >= 0;
@@ -217,6 +244,16 @@ public final class TextSanitizer {
                 out.add(new Candidate(s.start(1), s.end(1), Type.SYSLOG_HOST, new String[] {s.group(1)}));
             }
         }
+        if (nameContext) {
+            String trimmed = text.strip();
+            if (isName(trimmed)) {
+                int start = text.indexOf(trimmed);
+                learnName(trimmed);
+                out.add(new Candidate(start, start + trimmed.length(), Type.NAME, new String[] {trimmed}));
+            }
+        }
+        if (text.indexOf('=') >= 0) keyedCandidates(text, out);
+        if (!learnedPhrases.isEmpty()) phraseCandidates(text, out);
         if (mappers.known() != KnownNames.NONE || !learned.isEmpty()) {
             Matcher w = Patterns.WORD.matcher(text);
             while (w.find()) {
@@ -242,6 +279,62 @@ public final class TextSanitizer {
             }
         }
     }
+
+    /** {@code layer_name="..."}, {@code originsicname=CN=...}, {@code fwd_host=...}: the value is the candidate. */
+    private void keyedCandidates(String text, List<Candidate> out) {
+        Matcher m = Patterns.KEYED.matcher(text);
+        while (m.find()) {
+            int g = m.group(2) != null ? 2 : (m.group(3) != null ? 3 : 4);
+            String key = m.group(1).toLowerCase(Locale.ROOT).replace("-", "_");
+            String value = m.group(g);
+            int start = m.start(g);
+            boolean dn = key.contains("sic");
+            if (g == 4 && !dn) {
+                int comma = value.indexOf(',');
+                if (comma >= 0) value = value.substring(0, comma);
+            }
+            if (g == 4) { // a bare value ends before sentence punctuation
+                while (!value.isEmpty() && ".,)".indexOf(value.charAt(value.length() - 1)) >= 0) value = value.substring(0, value.length() - 1);
+            }
+            if (!isName(value) || (!dn && Patterns.EMAIL.matcher(value).matches())) continue;
+            learnName(value);
+            boolean host = key.contains("machine") || key.equals("fwd_host") || key.startsWith("splunk_server");
+            String kind = host ? "host" : "name";
+            out.add(new Candidate(start, start + value.length(), Type.KEYED, new String[] {kind, value}));
+        }
+    }
+
+    private void phraseCandidates(String text, List<Candidate> out) {
+        for (String phrase : learnedPhrases) {
+            int from = 0;
+            int at;
+            while ((at = text.indexOf(phrase, from)) >= 0) {
+                int end = at + phrase.length();
+                from = end;
+                boolean before = at > 0 && isNameChar(text.charAt(at - 1));
+                boolean after = end < text.length() && isNameChar(text.charAt(end));
+                if (!before && !after) out.add(new Candidate(at, end, Type.LEARNED_PHRASE, new String[] {phrase}));
+            }
+        }
+    }
+
+    private static boolean isNameChar(char c) {
+        return Character.isLetterOrDigit(c) || c == '_' || c == '-';
+    }
+
+    /** A value worth replacing as a name: not a placeholder, number, identifier, token or pseudonym. */
+    private static boolean isName(String v) {
+        if (v.isEmpty() || Patterns.NAME_PLACEHOLDERS.contains(v.toLowerCase(Locale.ROOT))) return false;
+        if (v.chars().noneMatch(Character::isLetter)) return false; // rule numbers, ports, versions
+        if (Patterns.UID_VALUE.matcher(v).matches()) return false;
+        return !NameMapper.isLabelToken(v) && !IdentityTokens.isToken(v) && !Patterns.DEVICE_TOKEN.matcher(v).matches();
+    }
+
+    private static boolean looksLikeDn(String v) {
+        return DN_START.matcher(v).find();
+    }
+
+    private static final java.util.regex.Pattern DN_START = java.util.regex.Pattern.compile("(?i)^(?:cn|o|ou|dc|uid)\\s*=");
 
     private void ipv6Candidates(String text, List<Candidate> out) {
         Matcher m = Patterns.IPV6_RUN.matcher(text);
@@ -317,6 +410,9 @@ public final class TextSanitizer {
             case DOMAIN_USER -> domainUser(p[0], p[1], p[2]);
             case HOME_USER -> label(p[0], null);
             case DN -> distinguishedName(p[0]);
+            case NAME -> name(p[0]);
+            case KEYED -> keyed(p[0], p[1]);
+            case LEARNED_PHRASE -> name(p[0]);
             case CONTEXT_HOST, SYSLOG_HOST, LEARNED -> host(p[0], HOSTNAME);
             case BARE_HOST -> {
                 learn(p[0]);
@@ -526,9 +622,9 @@ public final class TextSanitizer {
             if (val.isEmpty() || NameMapper.isLabelToken(val) || IdentityTokens.isToken(val)) continue;
             out.append(dn, last, m.start()).append(m.group(1));
             if (val.length() >= 2 && val.startsWith("\"") && val.endsWith("\"")) {
-                out.append('"').append(label(val.substring(1, val.length() - 1), null)).append('"');
+                out.append('"').append(dnValue(m.group(1), val.substring(1, val.length() - 1))).append('"');
             } else {
-                out.append(label(val, null));
+                out.append(dnValue(m.group(1), val));
             }
             last = m.end();
             changed = true;
@@ -536,6 +632,48 @@ public final class TextSanitizer {
         if (!changed) return null;
         counts.add(HOSTNAME);
         return out.append(dn, last, dn.length()).toString();
+    }
+
+    /** A whole organisation name: the inventory pseudonym when it is a known device, a DN label by label, else one token. */
+    private String name(String value) {
+        if (looksLikeDn(value)) {
+            String dn = distinguishedName(value);
+            return dn == null ? null : dn;
+        }
+        if (mappers.known().pseudonymFor(value).isPresent()) return device(value);
+        counts.add(HOSTNAME);
+        return label(value, null);
+    }
+
+    private String keyed(String kind, String value) {
+        if (looksLikeDn(value)) return distinguishedName(value);
+        if (kind.equals("name")) return name(value);
+        // A server / machine name: an FQDN keeps its public suffix, a single label is a host name.
+        if (value.contains(".")) {
+            if (Addresses.parseV4(value) != null || !value.matches("(?:" + Patterns.LABEL + "\\.)+" + Patterns.LABEL)) return null;
+            return fqdn(value, HOSTNAME, true);
+        }
+        return host(value, HOSTNAME);
+    }
+
+    /**
+     * One DN attribute value. The {@code O=} of a Check Point SIC name is {@code <management>.<suffix>}: every label
+     * is replaced except a public suffix, so the DN keeps its shape; any other value is one token.
+     */
+    private String dnValue(String attribute, String value) {
+        String attr = attribute.replace("=", "").strip().toLowerCase(Locale.ROOT);
+        if (!(attr.equals("o") || attr.equals("cn")) || value.indexOf('.') <= 0 || value.indexOf(' ') >= 0) {
+            return label(value, null);
+        }
+        String[] labels = value.split("\\.", -1);
+        int suffix = suffixes.suffixLabels(labels);
+        StringBuilder out = new StringBuilder(value.length() + 16);
+        for (int i = 0; i < labels.length; i++) {
+            if (i > 0) out.append('.');
+            boolean keep = labels[i].isEmpty() || i >= labels.length - suffix || NameMapper.isLabelToken(labels[i]);
+            out.append(keep ? labels[i] : label(labels[i], null));
+        }
+        return out.toString();
     }
 
     private String device(String name) {

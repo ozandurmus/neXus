@@ -113,11 +113,32 @@ final class Patterns {
 
     /** Bare cell / JSON values under one of these headers or keys are host names even without a keyword. */
     static final Pattern HOST_HEADER = Pattern.compile(
-            "(?iu)^\\s*(?:(?:src|dst|source|dest|destination|peer|target|client|remote|local|mgmt|management|member|device|node|host)[ _-]?)?"
+            "(?iu)^\\s*(?:tag::)?(?:(?:src|dst|source|dest|destination|peer|target|client|remote|local|mgmt|management|member|device|node|host)[ _-]?)?"
                     + "(?:host|hostname|host[ _-]?name|device|device[ _-]?name|devname|node|node[ _-]?name|server"
                     + "|server[ _-]?name|fqdn|dns[ _-]?name|computer|computer[ _-]?name|asset|asset[ _-]?name|sysname"
                     + "|system[ _-]?name|cluster|cluster[ _-]?name|name|firewall|gateway|cihaz|cihaz[ _-]?ad[ıi]"
-                    + "|sunucu|sunucu[ _-]?ad[ıi]|makine|makine[ _-]?ad[ıi]|host[ _-]?ad[ıi]|ad)\\s*$");
+                    + "|sunucu|sunucu[ _-]?ad[ıi]|makine|makine[ _-]?ad[ıi]|host[ _-]?ad[ıi]|ad"
+                    // Splunk / Check Point log exports: forwarder and indexer server names, *_machine_name.
+                    + "|fwd[ _-]?host|splunk[ _-]?server(?:[ _-]?group)?|(?:[\\p{L}\\p{N}]+[ _-])?machine[ _-]?name)\\s*$");
+
+    /** Name-like (organisation identity, not host) headers and keys: policy/layer/package/rule names, SIC names, users. */
+    static final Pattern NAME_HEADER = Pattern.compile(
+            "(?iu)^\\s*(?:tag::)?(?:(?:layer|policy|package|rule)[ _-]?name|(?:(?:orig|origin|src|dst)[ _-]?)?sic[ _-]?name"
+                    + "|(?:(?:src|dst)[ _-])?user[ _-]?name|administrator)\\s*$");
+
+    /**
+     * {@code key=value} / {@code key="value"} pairs of a Check Point log line whose value is an identity. Group 1 the
+     * key, group 2 a double-quoted value, group 3 a single-quoted one, group 4 a bare one.
+     */
+    static final Pattern KEYED = Pattern.compile(
+            "(?i)(?<![A-Za-z0-9_.:-])(origin[_-]?sic[_-]?name|orig[_-]?sic[_-]?name|sic[_-]?name|[a-z]+_machine_name|layer_name|policy_name"
+                    + "|package_name|rule_name|fwd_host|splunk_server(?:_group)?|src_user_name|dst_user_name|user_name|user|administrator)"
+                    + "\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)'|([^\\s\"';]+))");
+
+    /** A name that is not an identity: numbers, identifiers and placeholders. */
+    static final Pattern UID_VALUE = Pattern.compile(
+            "(?i)\\{?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\\}?");
+    static final Set<String> NAME_PLACEHOLDERS = Set.of("", "-", "--", "n/a", "na", "none", "null", "unknown", "true", "false", "any");
 
     /** A bare value treated as a host name in a host column: one label-like word, not a number. */
     static final Pattern BARE_HOST = Pattern.compile("[\\p{L}\\p{N}][\\p{L}\\p{N}\\p{M}_-]{0,62}");

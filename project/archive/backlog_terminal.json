@@ -486,6 +486,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decisions 6 and 7",
       "note": ""
+    },
+    {
+      "id": "data_sanitizer__splunk_cp_csv_gaps",
+      "category": "ui2",
+      "title": "Data Sanitizer: Splunk/Check Point CSV gaps (server headers, SIC DN, policy/layer names, _raw key=value) - done when the fixture test is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "DATA_SANITIZER_CONTRACT",
+      "note": ""
     }
   ]
 }
