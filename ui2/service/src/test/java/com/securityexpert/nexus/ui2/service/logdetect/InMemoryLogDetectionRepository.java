@@ -33,6 +33,11 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     Integer historyOverride;
     /** The failover windows the fake ledger holds (FAILOVER runs that started, one row per member device). */
     final List<FailoverWindow> failoverWindows = new ArrayList<>();
+    /** The upgrade and policy-install events the fake holds (absolute instants), and the install events (device-local times). */
+    final List<EventWindow> eventWindows = new ArrayList<>();
+    final List<LocalEventWindow> installEventWindows = new ArrayList<>();
+    /** When set, the event reads fail with it (a failing source gives no window, never a guessed one). */
+    RuntimeException eventReadFailure;
     /** When set, a finding that an active suppression holds reads as SUPPRESSED, like the SQL of the Jooq repository. */
     InMemoryLogSuppressionRepository suppressions;
 
@@ -347,6 +352,24 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
                 .sorted(Comparator.reverseOrder()).limit(BOOT_ANCHOR_LIMIT).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
         java.util.Collections.reverse(newestFirst);
         return newestFirst;
+    }
+
+    @Override
+    public List<EventWindow> eventWindows(Collection<String> deviceIds, Instant from, Instant to) {
+        if (eventReadFailure != null) throw eventReadFailure;
+        return eventWindows.stream().filter(w -> deviceIds.contains(w.deviceId()) && w.event() != null && !w.event().isBefore(from)
+                && w.event().isBefore(to))
+                .sorted(Comparator.comparing(EventWindow::deviceId).thenComparing(EventWindow::event)
+                        .thenComparing(EventWindow::kind).thenComparing(EventWindow::eventRef)).toList();
+    }
+
+    @Override
+    public List<LocalEventWindow> installEventWindows(Collection<String> deviceIds, LocalDateTime from, LocalDateTime to) {
+        if (eventReadFailure != null) throw eventReadFailure;
+        return installEventWindows.stream().filter(w -> deviceIds.contains(w.deviceId()) && w.eventLocal() != null
+                && !w.eventLocal().isBefore(from) && w.eventLocal().isBefore(to))
+                .sorted(Comparator.comparing(LocalEventWindow::deviceId).thenComparing(LocalEventWindow::eventLocal)
+                        .thenComparing(LocalEventWindow::eventRef)).toList();
     }
 
     @Override

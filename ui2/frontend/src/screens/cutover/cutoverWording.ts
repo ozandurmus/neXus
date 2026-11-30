@@ -74,7 +74,7 @@ export function coverageText(item: CutoverCoverageItem): string {
     case "NON_TCP_UDP_FLOWS": return `${count(item)} flows are neither TCP nor UDP and stay not decided.`;
     case "APPLICATIONS_NOT_EVALUATED": return `${count(item)} flows meet a rule with an application constraint, which is not evaluated.`;
     case "ASSESSMENT_INCOMPLETE": return `The assessment reached its time limit: ${count(item)} flows were not decided.`;
-    case "ACTION_VALUES_UNRECOGNISED": return `${count(item)} rows carry an action value not read as a drop (read as a drop: drop, deny, reject, block).`;
+    case "ACTION_VALUES_UNRECOGNISED": return `${count(item)} rows carry an action value not read as a drop (read as a drop: block, blocked, denied, deny, drop, dropped, reject, rejected; read as an allow: accept, allow, allowed, permit).`;
     case "TARGET_FROM_OPERATOR_OVERRIDE": return "The target firewall was named by the operator (override); it was not computed from the path.";
     case "TARGET_FROM_ROUTED_PATH": return "Each flow's target firewall comes from its computed path over the held topology.";
     case "LOG_RULE_COMPARISON": return logRuleComparisonText(item);

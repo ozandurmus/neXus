@@ -415,6 +415,8 @@ capped at INFO. Layer A markers with S ≥ 0.8 and layer C cards are **not** cap
 because of a policy install. The window sources are existing Overwatch records. Joins use device ids and job ids,
 never display names.
 
+Duration: 30 minutes after the event (PO 2026-11-30); the HA role change window is not built until a role-history source exists.
+
 ## 5. Layer C — scenario cards
 
 A card is a versioned rule over layer A and B evidence. It adds a name, an action text, evidence fields and a severity

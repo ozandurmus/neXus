@@ -153,7 +153,12 @@ export function labelWord(label: string): string {
 /** Words of the severity rules whose reason the reader must see (design 4.6, 7.1); any other rule keeps the plain wording. */
 const SEVERITY_RULE_WORDS: Record<string, string> = {
   B_EXPECTED_WINDOW_FAILOVER_RUN: "expected: Overwatch ran a failover on this device in this window",
+  B_EXPECTED_WINDOW_UPGRADE: "expected: a software install was recorded on this device shortly before (within 30 minutes after)",
+  B_EXPECTED_WINDOW_POLICY_INSTALL: "expected: a policy was installed on this device shortly before (within 30 minutes after)",
 };
+
+/** The neutral sentence of an expected window whose rule id this build does not know (never the failover sentence). */
+const EXPECTED_WINDOW_NEUTRAL = "expected window";
 
 /** The reason a finding has its severity: a named sentence for a known rule, else "Severity by rule <code>". */
 export function severityRuleWord(rule: string): string {
@@ -162,7 +167,7 @@ export function severityRuleWord(rule: string): string {
 
 /** The sentence shown on a finding capped by an expected window, or null for any other finding. */
 export function expectedWindowReason(f: LogFinding): string | null {
-  return f.labels.includes("EXPECTED_WINDOW") ? (SEVERITY_RULE_WORDS[f.severity_rule] ?? SEVERITY_RULE_WORDS.B_EXPECTED_WINDOW_FAILOVER_RUN) : null;
+  return f.labels.includes("EXPECTED_WINDOW") ? (SEVERITY_RULE_WORDS[f.severity_rule] ?? EXPECTED_WINDOW_NEUTRAL) : null;
 }
 
 /** The shadow banner: findings are stored but shown on this admin screen only. */

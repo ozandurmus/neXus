@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T16:52:08Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T17:29:10Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -15,7 +15,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T16:52:08Z
 - P1/in_progress zone_matrix_delivery — Zone matrix: freeze contract, then deliver in steps
 - P1/in_progress zone_matrix_step_4b2 — Zone matrix step 4b-2: run lifecycle, triggers, routes and
 - P1/planned aci_segmentation_step1__bank_inputs
-- P1/planned aci_segmentation_step1__ipv6_blocks_po
 - P1/planned aci_segmentation_step1__real_env_segment
 - P1/planned aiview_masking_leak_audit__live_probe
 - P1/planned aiview_masking_leak_audit__read_model_po
@@ -29,6 +28,8 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T16:52:08Z
 - P1/planned policy_change_event_trigger__fact_check
 - P1/planned policy_change_event_trigger__intake_pod
 - P1/planned policy_change_event_trigger__scheduling_safeguards
+- P1/planned policy_collection_gaps__pan_insights_i11_i12
+- P1/planned policy_collection_gaps__pan_inventory_storage
 - P1/planned policy_collection_gaps__pre12_counts
 - P1/planned policy_collection_gaps__pre12_widen_po
 - P1/planned recertification_council
@@ -125,7 +126,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T16:52:08Z
 - P0 pan_serial_representation_identity_evidence_closure
 - P0 pan_tls_trust_rejects_corporate_ca
 - P0 private_replay_agent_operated_test_environment
-- P1 aci_segmentation_step1__log_rule_form_field
 - P1 cluster_member_model_needs_second_query
 - P1 cp_preflight_ccp_tablestat_evidence
 - P1 credential_profiles

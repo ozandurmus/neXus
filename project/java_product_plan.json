@@ -410,6 +410,7 @@
     "zone_matrix_bridge_size_debt": "java_debt",
     "mc_device_health_read_decision": "java_feature",
     "log_detection_engine_design_open_questions": "java_feature",
+    "log_detection_engine_design_open_questions__expected_windows_upgrade_install": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
     "log_detection_p1_shadow_validation__finding_time_lines": "java_feature",
     "sar_parser_nonnumeric_cpu_row_lost": "java_debt",
@@ -513,7 +514,10 @@
     "script_execution_module__output_read_count": "java_feature",
     "asa_fortigate_policy_model__duplicate_set_words": "java_feature",
     "data_sanitizer__splunk_cp_csv_gaps": "java_feature",
-    "script_execution_module__retention_prune_no_starvation": "java_feature"
+    "script_execution_module__retention_prune_no_starvation": "java_feature",
+    "policy_collection_gaps__pan_object_inventory_contract": "java_feature",
+    "policy_collection_gaps__pan_inventory_storage": "java_feature",
+    "policy_collection_gaps__pan_insights_i11_i12": "java_feature"
   },
   "converted_lessons": [
     {

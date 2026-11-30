@@ -35,7 +35,7 @@ session within step 1's scope:
 - Flags not implemented yet: `NAT_NOT_EVALUATED` is a policy-level coverage item (the target has a NAT rulebase), not a
   per-flow flag; `ASYMMETRY_RISK` and `LOG_RULE_DISAGREES` are deferred (the typed scope always covers both
   initiation directions, so the one-direction case cannot arise yet).
-- The `action` column is read with a closed generic vocabulary (`drop`, `deny`, `reject`, `block` = dropped today);
+- The `action` column is read with a closed generic vocabulary (`drop`, `deny`, `reject`, `block` and their past-tense forms `dropped`, `denied`, `rejected`, `blocked` = dropped; `accept`, `allow`, `permit`, `allowed` = passed; PO 2026-11-30);
   any other value keeps the flow in evaluation and is counted as `ACTION_VALUES_UNRECOGNISED`. Vendor presets replace
   this only after their measurement records.
 - Routed-path mode (the default) evaluates each tuple with `PathEngine.analyze`; path `ALLOWED` / `DENIED` become

@@ -341,4 +341,42 @@ public interface LogDetectionRepository {
      * Ordered by device id, start, run id.
      */
     List<FailoverWindow> failoverWindows(Collection<String> deviceIds, Instant from, Instant to);
+
+    /** {@link EventWindow#kind} of a software upgrade with an exact time; the service maps install log events to it. */
+    String EVENT_UPGRADE = "UPGRADE";
+    /** {@link EventWindow#kind} of a Check Point software install read from the device's install log. */
+    String EVENT_INSTALL = "INSTALL";
+    /** {@link EventWindow#kind} of the latest policy install recorded for a device. */
+    String EVENT_POLICY_INSTALL = "POLICY_INSTALL";
+
+    /**
+     * One event after which findings are expected (design 4.6): the device id, the kind ({@link #EVENT_UPGRADE},
+     * {@link #EVENT_INSTALL}, {@link #EVENT_POLICY_INSTALL}), an opaque row id of the event (never a file name or a version
+     * text) and the absolute instant of the event.
+     */
+    record EventWindow(String deviceId, String kind, String eventRef, Instant event) {
+    }
+
+    /**
+     * A {@link #EVENT_INSTALL} event on the device's own wall clock: {@code eventLocal} carries no zone and is never converted
+     * (the same basis as the finding windows).
+     */
+    record LocalEventWindow(String deviceId, String eventRef, java.time.LocalDateTime eventLocal) {
+    }
+
+    /**
+     * The events with an absolute instant that fall in {@code [from, to)}, of {@code deviceIds} only, read-only, by device id:
+     * {@link #EVENT_POLICY_INSTALL} from {@code device_policy_install.installed_at}. That table keeps one row per device, the
+     * latest install only. Software version history rows are not events: they only bound an upgrade between two observations, so
+     * they never open a window. An older install it no longer holds is not guessed. A null event time gives no event. The caller
+     * widens {@code from} by the window length so a window that starts before {@code from} still counts. Ordered by device
+     * id, event, kind, reference; an empty device list gives an empty list.
+     */
+    List<EventWindow> eventWindows(Collection<String> deviceIds, Instant from, Instant to);
+
+    /**
+     * The Check Point install events ({@code device_install_event}) of {@code deviceIds} whose device-local install time lies in
+     * {@code [from, to)}, in the device's own wall-clock basis (no zone, not converted). Ordered by device id, time, reference.
+     */
+    List<LocalEventWindow> installEventWindows(Collection<String> deviceIds, java.time.LocalDateTime from, java.time.LocalDateTime to);
 }

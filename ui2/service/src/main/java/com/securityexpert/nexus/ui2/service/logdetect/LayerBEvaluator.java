@@ -40,9 +40,12 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
  *
  * <p><b>Expected windows</b> (design 4.6, the failover run ledger only): a finding whose whole observed span lies inside a
  * failover run Overwatch ran on this device (a member of the run, by device id) is labelled {@code EXPECTED_WINDOW} and
- * capped at INFO with the rule {@value #EXPECTED_WINDOW_RULE}. Anything else, and a marker template of S at least 0.8
- * (a DIMM does not fail because of a failover), is left as it is. The upgrade, policy-install and HA-role-change
- * windows are not read here.</p>
+ * capped at INFO with the rule {@value #EXPECTED_WINDOW_RULE}. The same holds for a finding whose whole span lies within
+ * {@link #EXPECTED_WINDOW_AFTER_EVENT} (30 minutes, PO 2026-11-30) after a software version change
+ * ({@value #EXPECTED_WINDOW_UPGRADE_RULE}) or a policy install ({@value #EXPECTED_WINDOW_POLICY_INSTALL_RULE}) on this
+ * device; when two kinds cover one finding the failover window wins, then the upgrade, then the policy install. Anything
+ * else, and a marker template of S at least 0.8 (a DIMM does not fail because of a failover), is left as it is. The
+ * HA-role-change window is not built: no sourced role-change history exists.</p>
  */
 public final class LayerBEvaluator {
     public static final String RULE_ID = "layer-b-statistics";
@@ -61,9 +64,18 @@ public final class LayerBEvaluator {
     static final Duration INCIDENT_GAP = Duration.ofMinutes(10);
     /** The severity rule (and the reason shown) of a finding inside a failover run Overwatch ran (design 4.6). */
     public static final String EXPECTED_WINDOW_RULE = "B_EXPECTED_WINDOW_FAILOVER_RUN";
+    /** The severity rule of a finding inside the window after a software version change on the device (design 4.6). */
+    public static final String EXPECTED_WINDOW_UPGRADE_RULE = "B_EXPECTED_WINDOW_UPGRADE";
+    /** The severity rule of a finding inside the window after a policy install on the device (design 4.6). */
+    public static final String EXPECTED_WINDOW_POLICY_INSTALL_RULE = "B_EXPECTED_WINDOW_POLICY_INSTALL";
     public static final String EXPECTED_WINDOW_LABEL = "EXPECTED_WINDOW";
     /** The design names no margin around a window: none, in one place, so a later decision changes one line. */
     static final Duration EXPECTED_WINDOW_MARGIN = Duration.ZERO;
+    /**
+     * How long after a software version change or a policy install a finding is expected (PO 2026-11-30: 30 minutes, one
+     * duration for both events, tunable later here and nowhere else). The window is {@code [event, event + this]}.
+     */
+    public static final Duration EXPECTED_WINDOW_AFTER_EVENT = Duration.ofMinutes(30);
     /** A marker template of at least this S is never capped by a window (design 4.6). */
     static final double EXPECTED_WINDOW_UNCAPPED_WEIGHT = 0.8;
 
@@ -85,10 +97,46 @@ public final class LayerBEvaluator {
     }
 
     /**
-     * One failover run Overwatch ran on a member device, in the device-local wall-clock basis of the findings
-     * ({@code end} is the run's end, or the evaluation time while the run has no end). Joined by device id, never by name.
+     * One expected window of a device, in the device-local wall-clock basis of the findings, joined by device id, never by
+     * name: a failover run Overwatch ran on a member device ({@code end} is the run's end, or the evaluation time while the
+     * run has no end), or {@link LayerBEvaluator#EXPECTED_WINDOW_AFTER_EVENT} after a software version change or a policy
+     * install ({@code ref} is then an opaque row id of the event, never a file name or a version text).
      */
-    public record ExpectedWindow(String deviceId, String runId, LocalDateTime start, LocalDateTime end) {
+    public record ExpectedWindow(String deviceId, String runId, LocalDateTime start, LocalDateTime end, Kind kind) {
+        /**
+         * The kind of window. The declaration order is the precedence when two kinds cover one finding: the failover
+         * window wins, then the upgrade, then the policy install (one place, {@link #expectedWindowKind}).
+         */
+        public enum Kind {
+            FAILOVER_RUN(EXPECTED_WINDOW_RULE), UPGRADE(EXPECTED_WINDOW_UPGRADE_RULE),
+            POLICY_INSTALL(EXPECTED_WINDOW_POLICY_INSTALL_RULE);
+
+            private final String severityRule;
+
+            Kind(String severityRule) {
+                this.severityRule = severityRule;
+            }
+
+            /** The severity rule id a finding capped by this kind of window carries. */
+            public String severityRule() {
+                return severityRule;
+            }
+        }
+
+        public ExpectedWindow {
+            kind = kind == null ? Kind.FAILOVER_RUN : kind;
+        }
+
+        /** A failover run window. */
+        public ExpectedWindow(String deviceId, String runId, LocalDateTime start, LocalDateTime end) {
+            this(deviceId, runId, start, end, Kind.FAILOVER_RUN);
+        }
+
+        /** The window of {@link LayerBEvaluator#EXPECTED_WINDOW_AFTER_EVENT} after an event; no event time gives no window (null). */
+        public static ExpectedWindow afterEvent(String deviceId, String eventRef, LocalDateTime event, Kind kind) {
+            if (event == null || deviceId == null || kind == null || kind == Kind.FAILOVER_RUN) return null;
+            return new ExpectedWindow(deviceId, eventRef, event, event.plus(EXPECTED_WINDOW_AFTER_EVENT), kind);
+        }
     }
 
     /**
@@ -210,7 +258,7 @@ public final class LayerBEvaluator {
             double r, double c, Double z, Double m, Double mad, long lines, int peak, LocalDateTime start, LocalDateTime end,
             List<Pointer> pointers, Prevalence p, int presenceDays, boolean learning) {
         String[] sev = floor(severity(kinds, s));
-        boolean expected = inExpectedWindow(in, markerId, s, start, end);
+        ExpectedWindow.Kind expected = expectedWindowKind(in, markerId, s, start, end);
         List<String> labels = new ArrayList<>();
         if (learning) labels.add("BASELINE_LEARNING");
         if (provisional) labels.add("PROVISIONAL_TEMPLATE");
@@ -218,9 +266,9 @@ public final class LayerBEvaluator {
         if (in.prevalenceFromCatalog()) labels.add("CATALOG_PREVALENCE");
         if (kinds.contains("RATE_SPIKE") || kinds.contains("SILENCE")) labels.add("HA_ROLE_UNKNOWN"); // pooled baseline (6.4)
         if ("B_STATISTICAL_FLOOR".equals(sev[1])) labels.add("STATISTICAL_FLOOR");
-        if (expected) { // design 4.6: capped at INFO, the window is the reason shown
+        if (expected != null) { // design 4.6: capped at INFO, the window is the reason shown
             labels.add(EXPECTED_WINDOW_LABEL);
-            sev = new String[] {LogSeverity.FINDING_INFO, EXPECTED_WINDOW_RULE};
+            sev = new String[] {LogSeverity.FINDING_INFO, expected.severityRule()};
         }
         String marker = MARKER_PREFIX + in.sourceKey();
         List<Pointer> bounded = pointers.size() > MAX_POINTERS ? pointers.subList(0, MAX_POINTERS) : pointers;
@@ -234,20 +282,23 @@ public final class LayerBEvaluator {
     }
 
     /**
-     * Whether the finding's whole observed span {@code start .. end} lies inside a failover run of this very device (by
-     * device id). Fail closed: no window, another device, a span that sticks out on either side, a missing time, or a marker
-     * template of S at least {@value #EXPECTED_WINDOW_UNCAPPED_WEIGHT} gives false.
+     * The kind of expected window whose span holds the finding's whole observed span {@code start .. end} on this very device
+     * (by device id), or null. Fail closed: no window, another device, a span that sticks out on either side, a missing time,
+     * or a marker template of S at least {@value #EXPECTED_WINDOW_UNCAPPED_WEIGHT} gives null. When several kinds cover the
+     * span the first in the {@link ExpectedWindow.Kind} order wins (failover run, upgrade, policy install), deterministically.
      */
-    static boolean inExpectedWindow(DayInput in, String markerId, double s, LocalDateTime start, LocalDateTime end) {
-        if (start == null || end == null || end.isBefore(start)) return false;
-        if (markerId != null && s >= EXPECTED_WINDOW_UNCAPPED_WEIGHT) return false;
+    static ExpectedWindow.Kind expectedWindowKind(DayInput in, String markerId, double s, LocalDateTime start, LocalDateTime end) {
+        if (start == null || end == null || end.isBefore(start)) return null;
+        if (markerId != null && s >= EXPECTED_WINDOW_UNCAPPED_WEIGHT) return null;
+        ExpectedWindow.Kind found = null;
         for (ExpectedWindow w : in.expectedWindows()) {
             if (w.deviceId() == null || !w.deviceId().equals(in.deviceId()) || w.start() == null || w.end() == null) continue;
-            if (!start.isBefore(w.start().minus(EXPECTED_WINDOW_MARGIN)) && !end.isAfter(w.end().plus(EXPECTED_WINDOW_MARGIN))) {
-                return true;
+            if (!start.isBefore(w.start().minus(EXPECTED_WINDOW_MARGIN)) && !end.isAfter(w.end().plus(EXPECTED_WINDOW_MARGIN))
+                    && (found == null || w.kind().compareTo(found) < 0)) {
+                found = w.kind();
             }
         }
-        return false;
+        return found;
     }
 
     static String findingId(String deviceId, String marker, String templateId, LocalDate day) {

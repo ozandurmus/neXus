@@ -70,9 +70,9 @@ export function SegmentForm({ initial, onSaved, onCancel }: {
     {error && <Alert severity="error" data-fact="segment-error">{error}</Alert>}
     <TextField label="Name" value={name} required disabled={busy} inputProps={{ maxLength: 64 }} onChange={(e) => setName(e.target.value)} helperText="1 to 64 characters" />
     <TextField label="Segment blocks" value={blocks} required multiline minRows={3} disabled={busy} onChange={(e) => setBlocks(e.target.value)}
-      helperText="The addresses being moved behind the fabric: one canonical CIDR per line, for example 192.0.2.0/24" />
+      helperText="The addresses being moved behind the fabric: one canonical CIDR per line, for example 192.0.2.0/24. IPv4 only: IPv6 blocks are not assessed in this step and are refused." />
     <TextField label="Peer blocks" value={peers} required multiline minRows={3} disabled={busy} onChange={(e) => setPeers(e.target.value)}
-      helperText="The addresses the segment talks to that the redirect affects: one canonical CIDR per line" />
+      helperText="The addresses the segment talks to that the redirect affects: one canonical CIDR per line. IPv4 only: IPv6 blocks are not assessed in this step and are refused." />
     <Stack direction="row" gap={1}>
       <Button type="submit" variant="contained" disabled={busy || !name.trim() || lines(blocks).length === 0 || lines(peers).length === 0}>Save segment</Button>
       <Button disabled={busy} onClick={onCancel}>Cancel</Button>
