@@ -4,6 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { PRODUCT_NAME } from "../src/brand/product";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyDomainTab } from "../src/screens/PolicyDomainTabs";
+import { DUPLICATE_SET_SENTENCE } from "../src/screens/PolicyDuplicateSets";
 import type { PolicyInventoryObject, PolicyMetadata, PolicyObjectPage, PolicyTypeState } from "../src/auth/adminApi";
 import type { PolicyDuplicateSet, PolicyDuplicateSetPage } from "../src/auth/adminApiPolicyDuplicates";
 
@@ -28,7 +29,7 @@ function stub(objects: PolicyObjectPage, duplicates: (page: number) => Response 
   vi.stubGlobal("fetch", fetch);
   return { reads: () => fetch.mock.calls.filter(([u]) => String(u).includes("/objects/duplicates")).length };
 }
-function mount() { return render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={metadata} policies={[metadata]} /></ThemeProvider>); }
+function mount(meta: PolicyMetadata = metadata) { return render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={meta} policies={[meta]} /></ThemeProvider>); }
 const UNKNOWN_READ = "Duplicate set members: UNKNOWN (cannot be read)";
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
@@ -44,7 +45,7 @@ it("opens a duplicate set with one read, lists exactly its members, and reads on
   expect(list).toHaveTextContent("HOST-ALPHA-01"); expect(list).toHaveTextContent("HOST-ALPHA-ALIAS");
   expect(list).toHaveTextContent("host");
   expect(list).not.toHaveTextContent("HOST-BRAVO");
-  expect(dialog).toHaveTextContent(`These objects resolve to the same value under different names. Merging them is a change you make in the management server; ${PRODUCT_NAME} changes nothing.`);
+  expect(dialog).toHaveTextContent(`These objects resolve to the same value under different names. Merging them is a change you make on the firewall or in the system that manages it; ${PRODUCT_NAME} changes nothing.`);
   expect(reads()).toBe(1);
   fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Duplicate set" })).toBeNull());
@@ -134,3 +135,23 @@ it("prints no evidence-age line when no type state carries a time", async () => 
   expect(screen.queryByRole("note", { name: "Object evidence age" })).toBeNull();
   expect(screen.getByText(/Object inventory not collected/)).toBeInTheDocument();
 });
+
+const NEUTRAL_SENTENCE = `These objects resolve to the same value under different names. Merging them is a change you make on the firewall or in the system that manages it; ${PRODUCT_NAME} changes nothing.`;
+
+it("says one neutral sentence with the product name once, naming no management server", () => {
+  expect(DUPLICATE_SET_SENTENCE).toBe(NEUTRAL_SENTENCE);
+  expect(DUPLICATE_SET_SENTENCE.split(PRODUCT_NAME)).toHaveLength(2);
+  expect(DUPLICATE_SET_SENTENCE).toContain(`${PRODUCT_NAME} changes nothing.`);
+  expect(DUPLICATE_SET_SENTENCE.toLowerCase()).not.toContain("management server");
+});
+
+it.each([["CP", "DOM-TANGO-01"], ["PAN", "DG-TANGO-01"], ["ASA", "single"], ["FGT", "root"]])(
+  "opens the same neutral duplicate-set sentence for a %s object, with no management server in the drawer", async (vendor, container) => {
+    stub(objectPage([object("o1", "HOST-ALPHA-01", "d1")]), () => json(setPage([set("d1", ["HOST-ALPHA-01", "HOST-ALPHA-ALIAS"])], 0, 1)));
+    mount({ ...metadata, vendor, containerName: container });
+    fireEvent.click(await screen.findByRole("button", { name: "Duplicate set: HOST-ALPHA-01" }));
+    const dialog = await screen.findByRole("dialog", { name: "Duplicate set" });
+    await within(dialog).findByRole("list", { name: "Duplicate set members" });
+    expect(dialog).toHaveTextContent(NEUTRAL_SENTENCE);
+    expect(dialog.textContent?.toLowerCase()).not.toContain("management server");
+  });

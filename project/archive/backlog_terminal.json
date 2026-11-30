@@ -432,6 +432,15 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_CONTRACT",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__duplicate_set_words",
+      "category": "policy",
+      "title": "The duplicate-set drawer sentence names no management server as the place to merge, so it is true for ASA and FortiGate - done when PolicyDuplicateSets tests pin the neutral sentence",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 1",
+      "note": ""
     }
   ]
 }
