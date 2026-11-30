@@ -14,6 +14,7 @@ import {
   OVERALL_WORD, UDP_NOTICE, VERIFY_EXPLANATION, checkLabel, countValidation, explainValidation, resultTone, resultWord, summarise,
   verifiedBranchId, windowTime, type ValidationFailure, type ValidationHopView,
 } from "./pathValidationWords";
+import { TopologyRebuildAction } from "./TopologyRebuildAction";
 import type { PathVerification } from "./usePathValidation";
 
 /**
@@ -181,6 +182,7 @@ export function ValidationFailureState({ failure, afterSubmit, retry, checkAgain
     case "not_built":
       return (
         <StatePanel variant="not_evaluated" title="Topology not built" code={failure.code} announce="status"
+          action={<TopologyRebuildAction onBuilt={retry} />}
           body="The server computes the path again before asking any device, and no topology is held any more. A verification never builds one."
           nextStep="A Security Administrator can build it with a topology rebuild from the stored inventory; then evaluate and verify again." />
       );

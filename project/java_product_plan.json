@@ -465,6 +465,7 @@
     "aci_segmentation_step1__flow_retention": "java_feature",
     "aci_segmentation_step1__acceptance_pins": "java_feature",
     "aci_segmentation_step1__decision_reason_words": "java_feature",
+    "aci_segmentation_step1__topology_rebuild_control": "java_feature",
     "asa_fortigate_policy_model__parse_eval": "java_feature",
     "asa_fortigate_policy_model__trace": "java_feature",
     "asa_fortigate_policy_model__ui_cli_parity": "java_feature",
