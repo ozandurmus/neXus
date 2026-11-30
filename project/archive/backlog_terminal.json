@@ -603,6 +603,15 @@
       "priority": "P1",
       "target": "ACI step 1 checklist",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__usage_controls_words",
+      "category": "policy",
+      "title": "ASA and FortiGate: usage filter and Hygiene unused controls say hit counters are not read - done when the new vitest files pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
     }
   ]
 }

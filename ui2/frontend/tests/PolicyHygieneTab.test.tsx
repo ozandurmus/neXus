@@ -211,3 +211,30 @@ it("promises nothing about collecting hit counters when none are missing", async
   expect(within(coverage).queryByText(/full refresh/)).toBeNull();
   expect(within(coverage).queryByText(/not read in this phase/)).toBeNull();
 });
+
+const hitsReason = { evidence: "Hit counts were not collected or are invalid.", rules: 3 };
+function mountHygiene(vendor?: string) {
+  vi.stubGlobal("fetch", vi.fn(async () => response({ ...page, counts: { ...page.counts, unknown: 3 }, rows: [], total: 0, unknownReasons: [hitsReason] })));
+  mount(<PolicyHygieneTab openObject={vi.fn()} policy="p1" openRule={vi.fn()} vendor={vendor} />);
+}
+it.each([["ASA", "Cisco ASA"], ["FGT", "FortiGate"]])("says hit counters are not read for %s: reason row, disabled threshold and unused caption", async (vendor, name) => {
+  mountHygiene(vendor);
+  const row = (await screen.findByLabelText("Not provable reasons")).querySelector('[data-reason-group="hits"]') as HTMLElement;
+  expect(row.textContent).toContain("not read in this phase");
+  expect(row.textContent).not.toContain("A full refresh (incl. hit counts) collects them");
+  const threshold = screen.getByLabelText("Unused threshold (days)");
+  expect(threshold).toBeDisabled();
+  expect(screen.getByText(`Not used: hit counters are not read for ${name} in this phase`)).toBeInTheDocument();
+  expect(screen.queryByText(/so its rules are UNKNOWN, not unused/)).toBeNull();
+  fireEvent.click(screen.getByText(/^unused: /));
+  expect(await screen.findByText(`The unused class needs hit counters; none are read for ${name} in this phase, so its rules are UNKNOWN, not unused.`)).toBeInTheDocument();
+});
+it("keeps the old sentence, an enabled threshold and no unused caption for Check Point", async () => {
+  mountHygiene("CP");
+  const row = (await screen.findByLabelText("Not provable reasons")).querySelector('[data-reason-group="hits"]') as HTMLElement;
+  expect(row.textContent).toContain("A full refresh (incl. hit counts) collects them");
+  expect(row.textContent).not.toContain("not read in this phase");
+  expect(screen.getByLabelText("Unused threshold (days)")).toBeEnabled();
+  fireEvent.click(screen.getByText(/^unused: /));
+  expect(screen.queryByText(/so its rules are UNKNOWN, not unused/)).toBeNull();
+});
