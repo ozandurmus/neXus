@@ -468,6 +468,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decisions 6 and 7",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l4_storage",
+      "category": "policy",
+      "title": "ROU ledger L4: ledger tables, CHECKs, fold/retention - done when ROU-L1/L2 pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
     }
   ]
 }
