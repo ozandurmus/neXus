@@ -85,6 +85,8 @@ sweep_lane_wts() {
     [ -d "$d" ] || continue
     n=${d##*/nexus-q-}
     [ -e "$LQ/started/$n.brief" ] && continue
+    # A harness gate runs after the lane left started/ and can take 20+ minutes: never sweep under it.
+    pgrep -f "harness-gate.sh $n" >/dev/null 2>&1 && continue
     [ -n "$(find "$d" -maxdepth 0 -mmin -120 2>/dev/null)" ] && continue
     git -C "$REPO" worktree remove --force "$d" >/dev/null 2>&1 || rm -rf "$d"; c=$((c+1))
   done
