@@ -129,6 +129,20 @@ class OfflineAnalysisControllerTest {
         var leaked = (Map<?, ?>) ((List<?>) ((Map<?, ?>) PolicyPrivacy.mask(Map.of("objectUsage", List.of(entry)), "", names, ips)).get("objectUsage")).get(0);
         assertEquals("UNKNOWN", leaked.get("reason"));
     }
+    @Test void perCellObjectCountsAndTheAttributionSplitPassTheMaskedProjectionAsCounts() {
+        var names = new TopologyNamePseudonymizer(new byte[32]); var ips = new SubnetPreservingIpMasker(new byte[32]);
+        var cell = new LinkedHashMap<String, Object>();
+        cell.put("dimension", "source"); cell.put("used", 2L); cell.put("notSeen", 29L); cell.put("notAuditable", 0L); cell.put("unknown", 1L);
+        var rule = new LinkedHashMap<String, Object>(); rule.put("ruleId", "r1"); rule.put("number", 1); rule.put("objectStatesByCell", List.of(cell));
+        var sample = new LinkedHashMap<String, Object>(); sample.put("attributedByLogRule", 31L); sample.put("rules", List.of(rule));
+        var masked = (Map<?, ?>) PolicyPrivacy.mask(sample, "", names, ips);
+        assertEquals(31L, masked.get("attributedByLogRule"));
+        assertEquals(List.of(cell), ((Map<?, ?>) ((List<?>) masked.get("rules")).get(0)).get("objectStatesByCell"));
+        // The cell name is a closed word: anything else is not passed on.
+        cell.put("dimension", "SYNTHETIC-LEAK");
+        var other = (Map<?, ?>) ((List<?>) ((Map<?, ?>) ((List<?>) ((Map<?, ?>) PolicyPrivacy.mask(sample, "", names, ips)).get("rules")).get(0)).get("objectStatesByCell")).get(0);
+        assertEquals("UNKNOWN", other.get("dimension"));
+    }
     @Test void projectionMasksEveryObservedAddressNameFilenameAndUploader() {
         var names = new TopologyNamePseudonymizer(new byte[32]); var ips = new SubnetPreservingIpMasker(new byte[32]);
         var sample = new LinkedHashMap<String, Object>(); sample.put("fileName", "synthetic-private.csv"); sample.put("uploader", "synthetic-actor");

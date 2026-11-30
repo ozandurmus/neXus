@@ -2768,6 +2768,7 @@ export interface RuleObjectUsage {
   /** First and last time the object was seen in the file (ISO-8601 UTC text). Absent from an analysis stored before the field existed and for every state but USED; both or none. */
   firstSeen?: string | null; lastSeen?: string | null;
 }
+export interface RuleCellStates { dimension: RuleObjectDimension; used: number; notSeen: number; notAuditable: number; unknown: number }
 export interface OfflineRule {
   ruleId: string; name: string; number: number; action: string; sectionName: string; flowCount: number;
   firstTime: string; lastTime: string; distinctSources: number; distinctDestinations: number; distinctServices: number;
@@ -2781,6 +2782,8 @@ export interface OfflineRule {
   /** Whole-policy mode only (ROU ledger L7). */
   attributionChangedRows?: number;
   objectStates?: { used: number; notSeen: number; notAuditable: number; unknown: number };
+  /** The same counts per rule cell, over every entry (not only the capped list). Absent from an analysis stored before the field existed. */
+  objectStatesByCell?: RuleCellStates[];
   objectUsageTruncated?: boolean;
   /** Whole-policy mode with a rule column: flows the log gave to this rule while the lookup engine could not decide, per reason. */
   unknownStats?: { statReason: string; count: number }[];
@@ -2795,6 +2798,10 @@ export interface OfflineAnalysisResult extends OfflineAnalysisSummary {
   /** One-rule mode: rows that belong to other rules, counted and set aside. */
   otherRuleRows?: number;  /** Whole-policy mode with a rule column: reasons every evaluated flow carries, said once; policyLimitedFlows is the number of evaluated flows they apply to. */
   policyLimitations?: { statReason: string }[]; policyLimitedFlows?: number;
+  /** Whole-policy mode with a rule column: of attributedFlows, the flows whose rule the log itself named; the rest were attributed by the lookup engine. Absent from an older analysis. */
+  attributedByLogRule?: number;
+  /** An analysis made by an upload bound by rule identity (D17): where this policy's rows came from. Counters only. */
+  binding?: { uploadId?: string; policyRows?: number; policyFlows?: number; totalRows?: number; totalFlows?: number; policiesInUpload?: number };
 }
 export function listOfflineAnalyses(policy: string, page = 0): Promise<{ analyses: OfflineAnalysisSummary[]; canManage: boolean }> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/offline-analyses?page=${page}`, "GET");

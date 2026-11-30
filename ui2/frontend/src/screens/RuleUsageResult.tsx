@@ -1,12 +1,12 @@
 import { useMemo, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 
-import type { OfflineAnalysisResult, OfflineRule, RuleObjectDimension, RuleObjectState, RuleObjectUsage } from "../auth/adminApi";
+import type { OfflineAnalysisResult, OfflineRule, RuleObjectDimension, RuleObjectUsage } from "../auth/adminApi";
 import { StatusPill } from "../shell/StatusPill";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
-import type { StateRole } from "../theme/tokens";
 import { csvText } from "./offlineCsv";
+import { STATE_ORDER, flowReasonWords, objectReasonWords, stateWords } from "./ruleUsageWords";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
 
 /**
@@ -23,17 +23,54 @@ export const RULE_USAGE_DIMENSIONS: readonly { readonly id: RuleObjectDimension;
   { id: "source", label: "Source" }, { id: "destination", label: "Destination" }, { id: "service", label: "Service" },
 ];
 
-const STATE_PILL: Readonly<Record<RuleObjectState, { readonly tone: StateRole; readonly word: string }>> = {
-  USED: { tone: "ok", word: "Used" },
-  NOT_SEEN: { tone: "warn", word: "Not seen" },
-  NOT_AUDITABLE: { tone: "neutral", word: "Not auditable" },
-  UNKNOWN: { tone: "unknown", word: "UNKNOWN" },
-};
-const pillOf = (state: string) => STATE_PILL[state as RuleObjectState] ?? STATE_PILL.UNKNOWN;
+const pillOf = stateWords;
 /** A state that is a judgement about traffic; the other two say why no judgement was possible. */
 const judged = (state: string) => state === "USED" || state === "NOT_SEEN";
 /** NOT_AUDITABLE and UNKNOWN always say why (ROU-3); a missing reason is said, never left blank. */
 export const usageReason = (entry: RuleObjectUsage) => judged(entry.state) ? "" : (entry.reason?.trim() || "No reason was given by the server.");
+/** The same reason as the screen says it, in a sentence; the export keeps the server's own phrase. */
+export const usageReasonWords = (entry: RuleObjectUsage) => judged(entry.state) ? "" : objectReasonWords(entry.reason);
+
+/** Every state with the one line that explains it; shown beside every object list. */
+export function StateLegend() {
+  return <Box component="dl" aria-label="What the states mean" data-state-legend sx={{ m: 0, my: 1, display: "grid", gridTemplateColumns: "max-content 1fr", columnGap: 1.5, rowGap: 0.5, alignItems: "center" }}>
+    {STATE_ORDER.map((state) => {
+      const words = stateWords(state);
+      return <Box key={state} sx={{ display: "contents" }} data-legend={state}>
+        <Box component="dt"><StatusPill dense tone={words.tone} word={words.word} /></Box>
+        <Typography component="dd" variant="body2" sx={{ m: 0, color: m3.onSurfaceVar }}>{words.explain}</Typography>
+      </Box>;
+    })}
+  </Box>;
+}
+
+/**
+ * A list that is not in tree order (the capped list of a whole-policy rule is ordered by state) put back into tree order
+ * by its parent links, depth recounted from what the list holds. A member whose group is not in the list starts at the
+ * left edge and keeps its parent link, so the tree can say it sits inside a group.
+ */
+export function treeOrder(entries: readonly RuleObjectUsage[]): RuleObjectUsage[] {
+  const out: RuleObjectUsage[] = [];
+  const placed = new Set<number>();
+  const ids = new Set(entries.map((e) => e.objectId));
+  const visit = (index: number, depth: number, path: ReadonlySet<string>) => {
+    placed.add(index);
+    const entry = entries[index];
+    out.push({ ...entry, depth });
+    if (path.has(entry.objectId)) return;
+    const below = new Set(path).add(entry.objectId);
+    const seen = new Set<string>();
+    entries.forEach((child, at) => {
+      // One instance of a group takes one instance of each member; a second instance of the group takes the next.
+      if (placed.has(at) || child.parentId !== entry.objectId || seen.has(child.objectId)) return;
+      seen.add(child.objectId);
+      visit(at, depth + 1, below);
+    });
+  };
+  entries.forEach((entry, index) => { if (!placed.has(index) && (!entry.parentId || !ids.has(entry.parentId))) visit(index, 0, new Set()); });
+  entries.forEach((_entry, index) => { if (!placed.has(index)) visit(index, 0, new Set()); });
+  return out;
+}
 
 /** Both values or none: one without the other is treated as absent, and only a USED entry can carry them. */
 const seenTimes = (entry: RuleObjectUsage): { readonly first: string; readonly last: string } | null => {
@@ -94,7 +131,11 @@ function Count({ label, value, fact }: { readonly label: string; readonly value:
   </Box>;
 }
 
-function DimensionTree({ label, entries, notSeenOnly }: { readonly label: string; readonly entries: readonly RuleObjectUsage[]; readonly notSeenOnly: boolean }) {
+export function DimensionTree({ label, entries, notSeenOnly, summary }: {
+  readonly label: string; readonly entries: readonly RuleObjectUsage[]; readonly notSeenOnly: boolean;
+  /** The line after the label when the caller holds better counts than the list (a capped list). */
+  readonly summary?: string;
+}) {
   const rows = useMemo(() => treeOf(entries), [entries]);
   const [closed, setClosed] = useState<ReadonlySet<number>>(new Set());
   const [limit, setLimit] = useState(ROW_STEP);
@@ -103,7 +144,7 @@ function DimensionTree({ label, entries, notSeenOnly }: { readonly label: string
   const toggle = (index: number) => setClosed((current) => { const next = new Set(current); if (!next.delete(index)) next.add(index); return next; });
   return <Box component="details" open data-dimension={label.toLowerCase()} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 1, my: 1 }}>
     <Box component="summary" sx={{ px: 2, py: 1, cursor: "pointer", fontWeight: 600 }}>
-      {label} · {entries.length === 1 ? "1 object" : `${number(entries.length)} objects`} · {number(notSeen)} not seen
+      {label} · {summary ?? `${entries.length === 1 ? "1 object" : `${number(entries.length)} objects`} · ${number(notSeen)} not seen`}
     </Box>
     {entries.length === 0 ? <Typography sx={{ px: 2, pb: 1.5 }}>The analysis lists no {label.toLowerCase()} object for this rule.</Typography>
       : visible.length === 0 ? <Typography sx={{ px: 2, pb: 1.5 }}>No {label.toLowerCase()} object is marked not seen.</Typography>
@@ -124,12 +165,13 @@ function DimensionTree({ label, entries, notSeenOnly }: { readonly label: string
                           sx={{ border: 0, background: "none", cursor: "pointer", width: 20, p: 0, color: "inherit", font: "inherit" }}>{open ? "▾" : "▸"}</Box>
                       : <Box component="span" sx={{ width: 20 }} />}
                     <Box component="span" sx={{ overflowWrap: "anywhere" }}>{entry.name || entry.objectId}</Box>
+                    {(entry.depth ?? 0) === 0 && entry.parentId ? <Box component="span" data-in-group sx={{ color: m3.onSurfaceVar, fontSize: "0.75rem" }}>· member of a group</Box> : null}
                   </Stack>
                 </TableCell>
                 <TableCell><StatusPill dense tone={pill.tone} word={pill.word} /></TableCell>
                 <TableCell align="right" sx={{ fontVariantNumeric: "tabular-nums" }}>{judged(entry.state) ? number(entry.flowCount ?? 0) : "—"}</TableCell>
                 <TableCell data-cell="seen" sx={{ fontVariantNumeric: "tabular-nums", whiteSpace: "nowrap" }}>{seenText(entry)}</TableCell>
-                <TableCell>{usageReason(entry)}</TableCell>
+                <TableCell data-cell="why">{usageReasonWords(entry)}</TableCell>
               </TableRow>;
             })}
           </TableBody>
@@ -193,12 +235,13 @@ export function RuleUsageResult({ result, openRule, onExport, onDelete, busy = f
       <Box component="summary" sx={{ cursor: "pointer" }}>Why rows were unknown or invalid</Box>
       {([["Unknown (flows)", result.unknownStats], ["Invalid (rows)", result.parseStats]] as const).map(([label, stats]) => <Box key={label} sx={{ mt: 1 }}>
         <Typography variant="subtitle2">{label}</Typography>
-        {(stats ?? []).length ? stats.map((s) => <Typography key={s.statReason}>{s.statReason}: {number(s.count)}</Typography>) : <Typography>None</Typography>}
+        {(stats ?? []).length ? stats.map((s) => <Typography key={s.statReason} data-reason={s.statReason}>{flowReasonWords(s.statReason)} {number(s.count)}</Typography>) : <Typography>None</Typography>}
       </Box>)}
     </Box>}
     {result.comparisonEnabled && <Typography variant="body2">Log rule identity against the lookup engine: {number(result.agreementCount)} agree · {number(result.disagreementCount)} disagree · {number(result.comparisonUnknownCount)} UNKNOWN. {result.comparisonNote}</Typography>}
 
     <Alert severity="info" data-wording="not-seen" sx={{ my: 2 }}>{NOT_SEEN_WORDING}</Alert>
+    <StateLegend />
 
     <Box component="section" aria-label="Tightening summary" sx={{ my: 2 }}>
       <Typography variant="subtitle1" component="h3">Tightening summary</Typography>

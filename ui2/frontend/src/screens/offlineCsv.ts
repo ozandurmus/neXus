@@ -1,3 +1,5 @@
+import { readPreference, writePreference } from "../shell/preference";
+
 export const fields = ["source", "destination", "port", "protocol", "time", "action", "sourceZone", "destinationZone", "rule", "count"] as const;
 export type CsvField = typeof fields[number];
 export const required: CsvField[] = ["source", "destination", "port", "protocol"];
@@ -29,6 +31,64 @@ export function detectBindingMapping(headers: string[]): Partial<Record<BindingF
     if (matches.length === 1) mapping[field] = matches[0];
   }
   return mapping;
+}
+/** The whole suggestion for a file: the header aliases and the binding columns. A suggestion only; the operator confirms it. */
+export function suggestMapping(headers: string[]): Partial<Record<OfflineField, string>> {
+  return { ...detectMapping(headers), ...detectBindingMapping(headers) };
+}
+
+/**
+ * A mapping the operator confirmed is remembered in this browser for the next file with exactly the same header, so the
+ * same export is not mapped again on every upload. What is kept is a digest of the header line and, per field, the
+ * position of its column: no header text, no value and no file name of any upload is written anywhere. It knows no
+ * vendor and no export format; it only repeats what the operator confirmed. A browser without a digest function, or
+ * with a blocked store, remembers nothing and asks every time.
+ */
+const REMEMBERED_KEY = "nx.ruleUsage.mappings";
+const REMEMBERED_MAX = 20;
+type Remembered = Record<string, Partial<Record<OfflineField, number>>>;
+const allFields: readonly OfflineField[] = [...fields, ...bindingFields];
+function readRemembered(): Remembered {
+  try {
+    const parsed: unknown = JSON.parse(readPreference(REMEMBERED_KEY) ?? "{}");
+    return parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? parsed as Remembered : {};
+  } catch { return {}; }
+}
+/** SHA-256 of the header line, columns kept apart; null when this browser cannot compute one. */
+export async function headerDigest(headers: readonly string[]): Promise<string | null> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle || headers.length === 0) return null;
+  try {
+    const bytes = new Uint8Array(await subtle.digest("SHA-256", new TextEncoder().encode(headers.join("\u0000"))));
+    return Array.from(bytes, byte => byte.toString(16).padStart(2, "0")).join("");
+  } catch { return null; }
+}
+/** The mapping confirmed earlier for a file with this header, in this file's own header names; null when none fits. */
+export function rememberedMapping(digest: string | null, headers: readonly string[]): Partial<Record<OfflineField, string>> | null {
+  if (!digest) return null;
+  const positions = readRemembered()[digest];
+  if (positions === null || typeof positions !== "object") return null;
+  const mapping: Partial<Record<OfflineField, string>> = {};
+  for (const field of allFields) {
+    const at = positions[field];
+    if (at === undefined) continue;
+    if (!Number.isInteger(at) || at < 0 || at >= headers.length) return null;
+    mapping[field] = headers[at];
+  }
+  return required.every(field => mapping[field]) ? mapping : null;
+}
+export function rememberMapping(digest: string | null, headers: readonly string[], mapping: Partial<Record<OfflineField, string>>): void {
+  if (!digest) return;
+  const positions: Partial<Record<OfflineField, number>> = {};
+  for (const field of allFields) {
+    const header = mapping[field];
+    if (!header) continue;
+    const at = headers.indexOf(header);
+    if (at < 0) return;
+    positions[field] = at;
+  }
+  const kept = Object.entries(readRemembered()).filter(([key]) => key !== digest).slice(-(REMEMBERED_MAX - 1));
+  writePreference(REMEMBERED_KEY, JSON.stringify(Object.fromEntries([...kept, [digest, positions]])));
 }
 /** One quoted CSV cell; a value a spreadsheet would read as a formula is prefixed so it stays text. */
 export const csvCell = (cell: unknown) => {

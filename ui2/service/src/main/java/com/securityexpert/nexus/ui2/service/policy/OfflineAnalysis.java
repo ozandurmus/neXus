@@ -68,7 +68,7 @@ public final class OfflineAnalysis {
             }
         }
         String chosen = ruleId == null ? null : resolveRule(snapshot, traffic, ruleId);
-        long otherRuleRows = 0, logGap = 0, engineFlows = 0;
+        long otherRuleRows = 0, logGap = 0, engineFlows = 0, byLogRule = 0;
         boolean wholeLog = chosen == null && columns.containsKey("rule");
         Map<String, Long> gapByRule = new HashMap<>(), engineReasons = new TreeMap<>(), looseReasons = new TreeMap<>();
         Map<String, Long> parse = new TreeMap<>(), unknown = new TreeMap<>(), verdicts = new TreeMap<>();
@@ -119,7 +119,7 @@ public final class OfflineAnalysis {
                 // The engine could not decide: only the log can give this row to the chosen rule.
                 if (logChosen) { attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
                 else if (logOther) otherRuleRows += count;
-                else if (logWhole != null) { attributed += count; distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, Set.of()); checkDistinct(distinct); }
+                else if (logWhole != null) { attributed += count; byLogRule += count; distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, Set.of()); checkDistinct(distinct); }
                 continue;
             }
             Set<String> decided = new LinkedHashSet<>();
@@ -133,7 +133,7 @@ public final class OfflineAnalysis {
                 if (columns.containsKey("rule")) comparisonUnknown += count;
                 if (logChosen) { attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
                 else if (logOther) otherRuleRows += count;
-                else if (logWhole != null) { attributed += count; distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, Set.of()); checkDistinct(distinct); }
+                else if (logWhole != null) { attributed += count; byLogRule += count; distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, Set.of()); checkDistinct(distinct); }
                 continue;
             }
             // Agreement is counted for every decided row, whoever it is attributed to, and never changes the attribution.
@@ -154,6 +154,7 @@ public final class OfflineAnalysis {
             attributed += count;
             if (logWhole != null) {
                 // The log's rule decides; every rule the engine alone would have credited, other than that one, loses the row.
+                byLogRule += count;
                 distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, decided); checkDistinct(distinct);
                 for (String id : decided) if (!id.equals(logWhole)) { var other = traffic.get(id); if (other == null) throw new IllegalArgumentException("SNAPSHOT_IDENTITY: deciding rule missing"); other.changedRows += count; }
                 continue;
@@ -184,6 +185,8 @@ public final class OfflineAnalysis {
         if (wholeLog) {
             out.put("policyLimitations", policyWide.stream().map(r -> Map.<String, Object>of("statReason", r)).toList());
             out.put("policyLimitedFlows", policyWide.isEmpty() ? 0L : engineFlows);
+            // Of attributedFlows, the flows whose rule was named by the log's own rule identity; the rest were attributed by the lookup engine.
+            out.put("attributedByLogRule", byLogRule);
         }
         var results = new ArrayList<Map<String, Object>>();
         long[] memberBudget = {TOTAL_MEMBER_CAP};
@@ -295,6 +298,18 @@ public final class OfflineAnalysis {
         var states = new LinkedHashMap<String, Object>();
         states.put("used", used); states.put("notSeen", notSeen); states.put("notAuditable", notAuditable); states.put("unknown", unknown);
         out.put("objectStates", states);
+        // The same counts per rule cell, so a screen can say which cell holds the objects that were never seen without the member list (counts only, ROU-5).
+        var cells = new ArrayList<Map<String, Object>>();
+        for (String dimension : List.of("source", "destination", "service")) {
+            long cellUsed = 0, cellNotSeen = 0, cellNotAuditable = 0, cellUnknown = 0;
+            for (var entry : usage) if (dimension.equals(entry.get("dimension"))) switch ((String) entry.get("state")) {
+                case "USED" -> cellUsed++; case "NOT_SEEN" -> cellNotSeen++; case "NOT_AUDITABLE" -> cellNotAuditable++; default -> cellUnknown++;
+            }
+            var cell = new LinkedHashMap<String, Object>();
+            cell.put("dimension", dimension); cell.put("used", cellUsed); cell.put("notSeen", cellNotSeen); cell.put("notAuditable", cellNotAuditable); cell.put("unknown", cellUnknown);
+            cells.add(cell);
+        }
+        out.put("objectStatesByCell", cells);
         var kept = new ArrayList<Map<String, Object>>();
         for (String state : STATE_ORDER) for (var entry : usage) if (state.equals(entry.get("state")) && kept.size() < MEMBER_CAP && memberBudget[0] > 0) { kept.add(entry); memberBudget[0]--; }
         out.put("objectUsage", kept); out.put("objectUsageTruncated", kept.size() < usage.size());

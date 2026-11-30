@@ -37,6 +37,8 @@ class OfflineAnalysisWholePolicyIdentityTest {
             + "2001:db8::5,198.51.100.8,80,tcp,u2,4\n");                       // identity, but no interval can be built
         assertEquals("WHOLE_POLICY", result.get("mode"));
         assertEquals(10L, result.get("attributedFlows"));
+        // All ten attributed flows were named by the log's rule identity; the engine decided none of them.
+        assertEquals(10L, result.get("attributedByLogRule"));
         assertEquals(5L, rule(result, "r2").get("flowCount")); assertEquals(3L, rule(result, "r3").get("flowCount")); assertEquals(2L, rule(result, "r1").get("flowCount"));
         // Rows the engine could not decide and the log named: changed for the rule they went to, weighted by the count column. No-identity rows change nothing.
         assertEquals(5L, rule(result, "r2").get("attributionChangedRows")); assertEquals(3L, rule(result, "r3").get("attributionChangedRows"));
@@ -87,8 +89,8 @@ class OfflineAnalysisWholePolicyIdentityTest {
         var blank = run(snapshot, String.format(rows, "", ""));
         var unresolved = run(snapshot, String.format(rows, "nope", "nope"));
         // Today's result exactly: none of the L7 fields is added to an input without a rule column.
-        assertFalse(plain.containsKey("policyLimitations") || plain.containsKey("policyLimitedFlows"));
-        for (var r : rules(plain)) for (String key : List.of("attributionChangedRows", "objectStates", "objectUsage", "objectUsageTruncated", "unknownStats")) assertFalse(r.containsKey(key), key);
+        assertFalse(plain.containsKey("policyLimitations") || plain.containsKey("policyLimitedFlows") || plain.containsKey("attributedByLogRule"));
+        for (var r : rules(plain)) for (String key : List.of("attributionChangedRows", "objectStates", "objectStatesByCell", "objectUsage", "objectUsageTruncated", "unknownStats")) assertFalse(r.containsKey(key), key);
         for (var other : List.of(blank, unresolved)) {
             assertEquals(plain.get("attributedFlows"), other.get("attributedFlows")); assertEquals(plain.get("verdictStats"), other.get("verdictStats"));
             for (var r : rules(plain)) {
@@ -110,6 +112,11 @@ class OfflineAnalysisWholePolicyIdentityTest {
         // 31 entries (the group and 30 members); m0 is used by the logged flow, the rest are not seen. Only 20 are kept, counts cover all.
         var states = (Map<?, ?>) r1.get("objectStates");
         assertEquals(2L, states.get("used")); assertEquals(29L, states.get("notSeen")); assertEquals(2L, states.get("notAuditable"), "destination and service are any"); assertEquals(0L, states.get("unknown"));
+        // The same counts per cell cover every entry, kept or not: the source cell holds the group and its 30 members, the other two cells are any.
+        assertEquals(List.of(
+            Map.of("dimension", "source", "used", 2L, "notSeen", 29L, "notAuditable", 0L, "unknown", 0L),
+            Map.of("dimension", "destination", "used", 0L, "notSeen", 0L, "notAuditable", 1L, "unknown", 0L),
+            Map.of("dimension", "service", "used", 0L, "notSeen", 0L, "notAuditable", 1L, "unknown", 0L)), r1.get("objectStatesByCell"));
         assertEquals(OfflineAnalysis.MEMBER_CAP, list(r1.get("objectUsage")).size()); assertEquals(Boolean.TRUE, r1.get("objectUsageTruncated"));
         assertTrue(list(r1.get("objectUsage")).stream().allMatch(e -> e.get("state").equals("NOT_SEEN")), "the kept entries are the ones that matter first");
         // unseenMembers: the NOT_SEEN members, unchanged in meaning.

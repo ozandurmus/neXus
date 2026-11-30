@@ -29,7 +29,7 @@ beforeEach(() => {
   vi.mocked(uploadBoundOfflineAnalysis).mockResolvedValue(bound);
   vi.mocked(uploadOfflineAnalysis).mockResolvedValue({ id: "a9" });
 });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); });
 
 function csvFile(text: string) {
   const f = new File([text], "synthetic.csv", { type: "text/csv" });
@@ -90,12 +90,24 @@ describe("upload without a policy", () => {
     expect(uploadBoundOfflineAnalysis).not.toHaveBeenCalled();
   });
 
-  it("keeps the chosen policy when one is chosen: the old route, no binding", async () => {
+  it("binds by rule identity even when a policy is open for its stored analyses: the upload names none", async () => {
     render(<PolicyOfflineTab policy="p1" mode="policy" openRule={vi.fn()} />);
     await choose(CP_CSV);
+    expect(within(screen.getByRole("group", { name: "Where the rows go" })).getByRole("button", { name: "Each row to the policy that holds its rule" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+    await waitFor(() => expect(uploadBoundOfflineAnalysis).toHaveBeenCalledTimes(1));
+    expect(uploadOfflineAnalysis).not.toHaveBeenCalled();
+  });
+
+  it("sends the whole file to one policy only when the operator says so: the old route, no binding", async () => {
+    render(<PolicyOfflineTab policy="p1" mode="policy" openRule={vi.fn()} />);
+    await choose(CP_CSV);
+    fireEvent.click(screen.getByRole("button", { name: "One policy I choose" }));
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenCalledTimes(1));
+    expect(vi.mocked(uploadOfflineAnalysis).mock.calls[0][0]).toBe("p1");
     expect(uploadBoundOfflineAnalysis).not.toHaveBeenCalled();
   });
 

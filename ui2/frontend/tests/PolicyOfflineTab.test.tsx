@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { PolicyOfflineTab, offlineResultsCsv } from "../src/screens/PolicyOfflineTab";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
@@ -21,10 +21,10 @@ beforeEach(() => {
   vi.mocked(getOfflineAnalysis).mockResolvedValue(result); vi.mocked(uploadOfflineAnalysis).mockResolvedValue({ id: "a1" });
   vi.mocked(deleteOfflineAnalysis).mockResolvedValue({ deleted: true });
 });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); });
 async function chooseAnalysis() {
   const select = await screen.findByLabelText("Stored analysis"); fireEvent.mouseDown(select); fireEvent.click(await screen.findByRole("option", { name: /FILE-ALPHA/ }));
-  await screen.findByText("Sample summary");
+  await screen.findByRole("region", { name: "Whole policy result" });
 }
 function file(text: string) {
   const f = new File([text], "synthetic.csv", { type: "text/csv" });
@@ -109,10 +109,19 @@ it("says which snapshot the sample was evaluated against, with its freshness, an
 it("viewer sees stored masked results, uncertainty and export but no upload or delete", async () => {
   const openRule = vi.fn(); render(<PolicyOfflineTab policy="p1" openRule={openRule} />); await chooseAnalysis();
   expect(screen.queryByLabelText("SIEM CSV file")).not.toBeInTheDocument(); expect(screen.queryByRole("button", { name: "Delete stored analysis" })).not.toBeInTheDocument();
-  expect(screen.getByText(/invalid IP address: 1/)).toBeInTheDocument(); expect(screen.getByText(/protocol unsupported: 1/)).toBeInTheDocument();
-  expect(screen.getByText(/Coverage: 100%/)).toBeInTheDocument(); expect(screen.getByText(/No traffic in this sample/)).toHaveTextContent("LOW");
-  expect(screen.getByText(/OBJECT-BRAVO/)).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Export results CSV" })).toBeEnabled();
-  fireEvent.click(screen.getByRole("button", { name: "1 · RULE-ALPHA" })); expect(openRule).toHaveBeenCalledWith("r1");
+  // why a row could not be read and why a flow was not attributed, each once, in words
+  expect(document.querySelector('[data-fact="invalid-reasons"] [data-reason="invalid IP address"]')).toHaveTextContent("The source or destination is not an IP address. 1 row.");
+  expect(document.querySelector('[data-fact="unattributed-reasons"] [data-reason="protocol unsupported"]')).toHaveTextContent("Protocols other than TCP and UDP are not analysed. 1 flow.");
+  // the rule without traffic is listed apart, never among the rules with traffic
+  const idle = document.querySelector<HTMLElement>("[data-no-traffic]")!;
+  expect(idle).toHaveTextContent("No traffic in this sample · 1 rule"); expect(idle).toHaveTextContent("RULE-BRAVO");
+  expect(screen.getByRole("table", { name: "Rules with traffic" })).not.toHaveTextContent("RULE-BRAVO");
+  expect(screen.getByRole("button", { name: "Export rule table CSV" })).toBeEnabled();
+  // a rule's objects open beside the table; the rule itself opens in Policy with the policy of the analysis
+  fireEvent.click(screen.getByRole("button", { name: "Objects of rule 1 RULE-ALPHA" }));
+  const detail = await screen.findByRole("dialog", { name: /Rule 1 · RULE-ALPHA/ });
+  expect(detail).toHaveTextContent("OBJECT-BRAVO"); expect(detail).toHaveTextContent(/Coverage: 100%/);
+  fireEvent.click(screen.getByRole("button", { name: "Open rule in Policy" })); expect(openRule).toHaveBeenCalledWith("r1", "p1");
   const csv = offlineResultsCsv({ ...result, fileName: "=synthetic-formula", uploader: " +synthetic-formula" });
   expect(csv).toContain("'=synthetic-formula"); expect(csv).toContain("' +synthetic-formula"); expect(csv).toContain("rules.0.narrowing.coveragePercent"); expect(csv).toContain("parseStats.0.statReason");
 });
@@ -127,10 +136,10 @@ it("admin confirms mapping, sees progress, uploads once and deletes the stored a
   fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
   expect(await screen.findByText(/Processing/)).toBeInTheDocument(); expect(uploadOfflineAnalysis).toHaveBeenCalledTimes(1);
   expect(uploadOfflineAnalysis).toHaveBeenCalledWith("p1", expect.any(File), { source: "src", destination: "dst", port: "dstport", protocol: "proto" });
-  resolve({ id: "a1" }); await screen.findByText("Sample summary");
+  resolve({ id: "a1" }); await screen.findByRole("region", { name: "Whole policy result" });
   expect(screen.queryByRole("table", { name: "CSV preview, first 20 rows" })).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Delete stored analysis" })); await waitFor(() => expect(deleteOfflineAnalysis).toHaveBeenCalledWith("a1"));
-  await waitFor(() => expect(screen.queryByText("Sample summary")).not.toBeInTheDocument());
+  await waitFor(() => expect(screen.queryByRole("region", { name: "Whole policy result" })).not.toBeInTheDocument());
 });
 it("invalid mapping stays disabled and failed uploads never show a fabricated result", async () => {
   vi.mocked(listOfflineAnalyses).mockResolvedValue({ analyses: [], canManage: true });
@@ -142,7 +151,7 @@ it("invalid mapping stays disabled and failed uploads never show a fabricated re
   fireEvent.change(input, { target: { files: [file("src,dst,dstport,proto\n192.0.2.8,198.51.100.8,443,tcp\n")] } });
   await waitFor(() => expect(screen.getByLabelText(/I confirm the mapping/)).toBeEnabled());
   fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
-  expect(await screen.findByRole("alert")).toHaveTextContent("CSV_ROW_LIMIT"); expect(screen.queryByText("Sample summary")).not.toBeInTheDocument();
+  expect(await screen.findByRole("alert")).toHaveTextContent("CSV_ROW_LIMIT"); expect(screen.queryByRole("region", { name: "Whole policy result" })).not.toBeInTheDocument();
 });
 it("reads the bulkhead's 503 POLICY_BUSY as a wait on upload and on the stored list, never as a rejected CSV", async () => {
   const busy = { status: 503, body: { error: "POLICY_BUSY" } };
@@ -187,9 +196,11 @@ it("shows the locked dropzone before a policy is chosen -- Role: not permitted f
   expect(zone).toHaveTextContent("0 stored analyses · select a stored policy to list its analyses.");
   expect(listOfflineAnalyses).not.toHaveBeenCalled();
   unmount();
-  // One rule still needs a policy: a role that may upload is told so (Whole policy needs none when the rule column is mapped, D17)
+  // One rule still needs a policy: a role that may upload gets the upload line and is told so (Whole policy needs none when the rule column is mapped, D17)
   const second = render(<PolicyOfflineTab policy="" mode="rule" openRule={vi.fn()} />);
-  expect(screen.getByRole("group", { name: "SIEM CSV upload" })).toHaveTextContent("Drop a SIEM CSV here · Select a stored policy first");
+  expect(screen.queryByRole("group", { name: "SIEM CSV upload" })).not.toBeInTheDocument();
+  expect(within(screen.getByRole("group", { name: "New analysis" })).getByRole("note")).toHaveTextContent("select a stored policy first");
+  expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeDisabled();
   second.unmount();
   vi.mocked(listOfflineAnalyses).mockReturnValue(new Promise(() => undefined));
   render(<PolicyOfflineTab policy="p1" openRule={vi.fn()} />);
