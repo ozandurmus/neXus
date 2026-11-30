@@ -998,6 +998,78 @@
       "priority": "P1",
       "target": "PO record 2026-11-26",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l0_po",
+      "category": "policy",
+      "title": "[PO] ROU ledger draft: answer Q1-Q8a - done when status FROZEN",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l1_l3_measure",
+      "category": "policy",
+      "title": "ROU ledger L1-L3: sizing, vendor sample, G1169 limits - done when records cited",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l4_storage",
+      "category": "policy",
+      "title": "ROU ledger L4: ledger tables, CHECKs, fold/retention - done when ROU-L1/L2 pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l5_l6_intake",
+      "category": "policy",
+      "title": "ROU ledger L5-L6: day intake, coverage words - done when ROU-L2..L9 pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l7_l8_ui",
+      "category": "policy",
+      "title": "ROU ledger L7-L8: whole-policy objects, UI columns - done when ROU-L10/L11 + harness pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l9_insights",
+      "category": "policy",
+      "title": "ROU ledger L9: Insights I13 and I14 - done when D1 gating tests pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l10_real_env",
+      "category": "policy",
+      "title": "ROU ledger L10: backfill + 14 daily uploads - done when MATCH/MISMATCH recorded",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l11_counters",
+      "category": "policy",
+      "title": "ROU ledger L11: counter-covered days - done when ROU-L13 passes",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
     }
   ]
 }

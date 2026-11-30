@@ -478,7 +478,15 @@
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_mask_pins": "agent_operations",
     "policy_change_event_trigger__intake_security": "java_feature",
     "policy_change_event_trigger__killswitch_panel": "java_feature",
-    "policy_change_event_trigger__collector_bounds": "java_feature"
+    "policy_change_event_trigger__collector_bounds": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l0_po": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l1_l3_measure": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l4_storage": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l5_l6_intake": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature"
   },
   "converted_lessons": [
     {
