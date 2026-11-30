@@ -32,7 +32,8 @@ final class CutoverCli {
         System.out.println("  cutover-segment-delete <segmentId>");
         System.out.println("  cutover-assess <segmentId> <spec.json> <file.csv> [file.csv ...]   one mapping per file in the spec");
         System.out.println("  cutover-assessment <assessmentId> | cutover-assessment-delete <assessmentId>");
-        System.out.println("  cutover-flows <assessmentId> [FLOW|MISSING_RULE] [decision|-] [page]");
+        System.out.println("  cutover-flows <assessmentId> [FLOW|MISSING_RULE] [decision|-] [page] [reason]");
+        System.out.println("      reason: one decision reason exactly as printed (kind FLOW; quote it when it has spaces); the NOT_DECIDED answer counts every reason across the whole assessment");
         System.out.println("  cutover-assessment-export <assessmentId> [--raw] [--out <file.csv>]   stored CSV (Reports ACI-01), masked unless --raw (needs report_raw_view); prints the run id; --out waits and writes the file");
     }
 
@@ -67,7 +68,7 @@ final class CutoverCli {
                 yield NexusSessionCli.print(cli.call("DELETE", BASE + "/assessments/" + SanitizerCli.id(args[1]), null));
             }
             case "cutover-flows" -> {
-                require(args, 2, "cutover-flows <assessmentId> [FLOW|MISSING_RULE] [decision|-] [page]");
+                require(args, 2, "cutover-flows <assessmentId> [FLOW|MISSING_RULE] [decision|-] [page] [reason]");
                 String kind = args.length > 2 ? args[2] : "FLOW";
                 if (!Set.of("FLOW", "MISSING_RULE").contains(kind)) throw new IllegalArgumentException("usage: kind is FLOW or MISSING_RULE");
                 String decision = args.length > 3 && !args[3].equals("-") ? args[3] : null;
@@ -75,8 +76,11 @@ final class CutoverCli {
                     throw new IllegalArgumentException("usage: decision is WOULD_ALLOW, WOULD_DROP, NOT_DECIDED, NOT_EVALUABLE or -");
                 String page = args.length > 4 ? args[4] : "0";
                 if (!page.matches("[0-9]{1,5}")) throw new IllegalArgumentException("usage: page is a number");
+                String reason = args.length > 5 && !args[5].equals("-") ? args[5] : null;
+                if (reason != null && (!kind.equals("FLOW") || !reason.matches("[A-Za-z0-9 _.,;:()/-]{1,200}")))
+                    throw new IllegalArgumentException("usage: reason is one decision reason as the assessment prints it (letters, digits, space, _ . , ; : ( ) / -, at most 200) or UNKNOWN, with kind FLOW");
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/assessments/" + SanitizerCli.id(args[1]) + "/flows?kind=" + kind
-                        + (decision == null ? "" : "&decision=" + decision) + "&page=" + page, null));
+                        + (decision == null ? "" : "&decision=" + decision) + "&page=" + page + (reason == null ? "" : "&reason=" + java.net.URLEncoder.encode(reason, java.nio.charset.StandardCharsets.UTF_8)), null));
             }
             case "cutover-assessment-export" -> export(args);
             default -> -1;

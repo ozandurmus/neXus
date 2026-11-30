@@ -4326,7 +4326,14 @@ export interface CutoverMissingRuleItem {
   flowCount: number; firstSeen?: string; lastSeen?: string; decisionCounts?: { decision: string; count: number }[]; oldPathRule?: CutoverRule | null;
 }
 /** {@code flowsExpired}: the assessment is past retention (Q7) and its flow rows were removed; the verdict and counts are kept. */
-export interface CutoverFlowPage<T> { total: number; page: number; items: T[]; flowsExpired?: boolean; retentionDays?: number }
+export interface CutoverFlowPage<T> {
+  total: number; page: number; items: T[]; flowsExpired?: boolean; retentionDays?: number;
+  /** Only the Not decided FLOW answer: every decision reason and its flow count over the whole decision (never the reason filter). */
+  reasonCounts?: CutoverReasonCount[];
+  /** How many further reasons the capped list left out. */
+  reasonCountsMore?: number;
+}
+export interface CutoverReasonCount { decisionReason: string; count: number }
 export interface CutoverTargetOverride { deviceId: string; policyId?: string; context?: string; segmentZone?: string; peerZone?: string }
 export interface CutoverSpec {
   targetOverride?: CutoverTargetOverride; oldPolicyId?: string; oldDeviceId?: string; oldContext?: string;
@@ -4349,11 +4356,12 @@ export function runCutoverAssessment(segmentId: string, spec: CutoverSpec, files
   return offlineMutation<{ assessmentId: string; readiness: string; status: string }>(`${CUTOVER}/segments/${encodeURIComponent(segmentId)}/assessments`, "POST", body);
 }
 export const getCutoverAssessment = (id: string) => call<CutoverAssessmentView>(`${CUTOVER}/assessments/${encodeURIComponent(id)}`, "GET");
-export function getCutoverFlows(id: string, kind: "FLOW", decision: CutoverDecision | null, page: number): Promise<CutoverFlowPage<CutoverFlowItem>>;
+export function getCutoverFlows(id: string, kind: "FLOW", decision: CutoverDecision | null, page: number, reason?: string | null): Promise<CutoverFlowPage<CutoverFlowItem>>;
 export function getCutoverFlows(id: string, kind: "MISSING_RULE", decision: null, page: number): Promise<CutoverFlowPage<CutoverMissingRuleItem>>;
-export function getCutoverFlows(id: string, kind: "FLOW" | "MISSING_RULE", decision: CutoverDecision | null, page: number) {
+export function getCutoverFlows(id: string, kind: "FLOW" | "MISSING_RULE", decision: CutoverDecision | null, page: number, reason?: string | null) {
   const query = new URLSearchParams({ kind, page: String(page) });
   if (decision) query.set("decision", decision);
+  if (reason) query.set("reason", reason);
   return call(`${CUTOVER}/assessments/${encodeURIComponent(id)}/flows?${query}`, "GET");
 }
 export const deleteCutoverAssessment = (id: string) => offlineMutation<{ deleted: boolean }>(`${CUTOVER}/assessments/${encodeURIComponent(id)}`, "DELETE");

@@ -55,6 +55,15 @@ class CutoverCliTest {
             assertEquals(0, cli.run(new String[] {"cutover-assessment", ASSESSMENT}));
             assertEquals(0, cli.run(new String[] {"cutover-flows", ASSESSMENT, "MISSING_RULE"}));
             assertEquals(0, cli.run(new String[] {"cutover-flows", ASSESSMENT, "FLOW", "WOULD_DROP", "3"}));
+            assertEquals(0, cli.run(new String[] {"cutover-flows", ASSESSMENT, "FLOW", "NOT_DECIDED", "1", "first matching rule"}));
+            assertEquals(0, cli.run(new String[] {"cutover-flows", ASSESSMENT, "FLOW", "-", "0", "UNKNOWN"}));
+            assertEquals(0, cli.run(new String[] {"cutover-flows", ASSESSMENT, "FLOW", "NOT_DECIDED", "0", "-"}));
+            // A malformed reason, or a reason with the missing-rule kind, is refused before any request.
+            for (String[] bad : new String[][] {
+                    {"cutover-flows", ASSESSMENT, "FLOW", "NOT_DECIDED", "0", "bad<reason>"},
+                    {"cutover-flows", ASSESSMENT, "FLOW", "NOT_DECIDED", "0", "x".repeat(201)},
+                    {"cutover-flows", ASSESSMENT, "MISSING_RULE", "-", "0", "UNKNOWN"}})
+                assertEquals(2, cli.run(bad), "usage error, nothing sent");
             assertEquals(0, cli.run(new String[] {"cutover-assessment-delete", ASSESSMENT}));
 
             assertEquals(List.of(
@@ -67,6 +76,9 @@ class CutoverCliTest {
                     "GET /api/v2/cutover/assessments/" + ASSESSMENT,
                     "GET /api/v2/cutover/assessments/" + ASSESSMENT + "/flows?kind=MISSING_RULE&page=0",
                     "GET /api/v2/cutover/assessments/" + ASSESSMENT + "/flows?kind=FLOW&decision=WOULD_DROP&page=3",
+                    "GET /api/v2/cutover/assessments/" + ASSESSMENT + "/flows?kind=FLOW&decision=NOT_DECIDED&page=1&reason=first+matching+rule",
+                    "GET /api/v2/cutover/assessments/" + ASSESSMENT + "/flows?kind=FLOW&page=0&reason=UNKNOWN",
+                    "GET /api/v2/cutover/assessments/" + ASSESSMENT + "/flows?kind=FLOW&decision=NOT_DECIDED&page=0",
                     "DELETE /api/v2/cutover/assessments/" + ASSESSMENT),
                     seen.stream().map(s -> s.method() + " " + s.path()).toList());
             assertEquals("{\"name\":\"SEG \\\"ALPHA\\\"\",\"blocks\":[\"192.0.2.0/24\",\"203.0.113.0/28\"],\"peerBlocks\":[\"198.51.100.0/24\"]}", seen.get(2).body());
@@ -83,7 +95,7 @@ class CutoverCliTest {
             assertEquals(2, cli.run(new String[] {"cutover-flows", ASSESSMENT, "EVERYTHING"}));
             assertEquals(2, cli.run(new String[] {"cutover-segment-update", SEGMENT, "zero", "SEG", "192.0.2.0/24", "198.51.100.0/24"}));
             assertEquals(2, cli.run(new String[] {"cutover-assess", SEGMENT, home.resolve("absent.json").toString(), first.toString()}));
-            assertEquals(10, seen.size());
+            assertEquals(13, seen.size());
         } finally {
             server.stop(0);
         }

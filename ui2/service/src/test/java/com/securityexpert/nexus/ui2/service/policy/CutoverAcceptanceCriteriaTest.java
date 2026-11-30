@@ -523,8 +523,8 @@ class CutoverAcceptanceCriteriaTest {
         var listed = new LinkedHashMap<>(head); listed.put("headline", assessment.get("headline")); listed.put("counts", assessment.get("counts"));
         when(repository.listAssessments(SEGMENT)).thenReturn(List.of(JSON.writeValueAsString(listed)));
         when(repository.findAssessment(ASSESSMENT)).thenReturn(Optional.of(JSON.writeValueAsString(assessment)));
-        when(repository.flowCount(ASSESSMENT, "FLOW", null)).thenReturn((long) flowJson.size());
-        when(repository.flows(ASSESSMENT, "FLOW", null, 0)).thenReturn(flowJson);
+        when(repository.flowCount(ASSESSMENT, "FLOW", null, null)).thenReturn((long) flowJson.size());
+        when(repository.flows(ASSESSMENT, "FLOW", null, null, 0)).thenReturn(flowJson);
         when(paths.currentSnapshotId()).thenReturn(Optional.empty());
 
         var surfaces = new LinkedHashMap<String, org.springframework.http.ResponseEntity<?>>();
@@ -532,7 +532,7 @@ class CutoverAcceptanceCriteriaTest {
             surfaces.put("segments", controller.segments(request("GET", "/api/v2/cutover/segments", masked)));
             surfaces.put("segment", controller.segment(SEGMENT, request("GET", "/api/v2/cutover/segments/" + SEGMENT, masked)));
             surfaces.put("assessment", controller.assessment(ASSESSMENT, request("GET", "/api/v2/cutover/assessments/" + ASSESSMENT, masked)));
-            surfaces.put("flows", controller.flows(ASSESSMENT, "FLOW", null, 0, request("GET", "/api/v2/cutover/assessments/" + ASSESSMENT + "/flows", masked)));
+            surfaces.put("flows", controller.flows(ASSESSMENT, "FLOW", null, null, 0, request("GET", "/api/v2/cutover/assessments/" + ASSESSMENT + "/flows", masked)));
             for (var surface : surfaces.entrySet()) {
                 var response = (CutoverResponse) surface.getValue().getBody();
                 assertEquals(masked, response.masked(), surface.getKey());
@@ -590,11 +590,11 @@ class CutoverAcceptanceCriteriaTest {
         var tooManyBlocks = controller.create(segmentBody, request("POST", "/api/v2/cutover/segments", false));
         assertEquals(400, tooManyBlocks.getStatusCode().value()); assertTrue(String.valueOf(tooManyBlocks.getBody()).contains("SEGMENT_BLOCKS"));
         // Pages: a page beyond the cap is refused; the total is the full count, never the page's.
-        assertEquals(400, controller.flows(ASSESSMENT, "FLOW", null, 10_001, request("GET", "/x", false)).getStatusCode().value());
+        assertEquals(400, controller.flows(ASSESSMENT, "FLOW", null, null, 10_001, request("GET", "/x", false)).getStatusCode().value());
         when(repository.findAssessment(ASSESSMENT)).thenReturn(Optional.of("{\"assessmentId\":\"" + ASSESSMENT + "\"}"));
-        when(repository.flowCount(ASSESSMENT, "FLOW", null)).thenReturn(250L);
-        when(repository.flows(ASSESSMENT, "FLOW", null, 0)).thenReturn(Collections.nCopies(CutoverRepository.FLOW_PAGE, "{\"decision\":\"WOULD_DROP\"}"));
-        var page = (CutoverResponse) controller.flows(ASSESSMENT, "FLOW", null, 0, request("GET", "/x", false)).getBody();
+        when(repository.flowCount(ASSESSMENT, "FLOW", null, null)).thenReturn(250L);
+        when(repository.flows(ASSESSMENT, "FLOW", null, null, 0)).thenReturn(Collections.nCopies(CutoverRepository.FLOW_PAGE, "{\"decision\":\"WOULD_DROP\"}"));
+        var page = (CutoverResponse) controller.flows(ASSESSMENT, "FLOW", null, null, 0, request("GET", "/x", false)).getBody();
         assertEquals(250L, page.body().get("total")); assertEquals(CutoverRepository.FLOW_PAGE, list(page.body().get("items")).size());
         verify(repository, never()).saveAssessment(any());
     }

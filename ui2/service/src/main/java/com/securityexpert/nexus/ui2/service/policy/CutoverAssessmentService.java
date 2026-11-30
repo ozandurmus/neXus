@@ -225,11 +225,32 @@ public class CutoverAssessmentService {
     /** Existence only; never loads a policy snapshot (flow pages are read often). */
     public boolean assessmentExists(String id) { return repository.findAssessment(id).isPresent(); }
 
-    public Map<String, Object> flows(String id, String kind, String decision, int page) {
+    /** The most reasons one answer lists; further ones are counted in {@code reasonCountsMore}. */
+    static final int REASON_COUNTS_CAP = 50;
+
+    public Map<String, Object> flows(String id, String kind, String decision, int page) { return flows(id, kind, decision, null, page); }
+
+    /**
+     * One page of rows. {@code reason} (null = every reason) narrows {@code total} and {@code items}. For FLOW rows of the
+     * NOT_DECIDED decision the answer also carries {@code reasonCounts}, {@code [{decisionReason, count}]} over the whole
+     * decision (never the reason filter, so the counts sum to the unfiltered total), capped with {@code reasonCountsMore}.
+     */
+    public Map<String, Object> flows(String id, String kind, String decision, String reason, int page) {
         var out = new LinkedHashMap<String, Object>();
         out.put("assessmentId", id); out.put("kind", kind); out.put("page", page);
-        out.put("total", repository.flowCount(id, kind, decision));
-        out.put("items", repository.flows(id, kind, decision, page).stream().map(this::read).toList());
+        out.put("total", repository.flowCount(id, kind, decision, reason));
+        out.put("items", repository.flows(id, kind, decision, reason, page).stream().map(this::read).toList());
+        if ("FLOW".equals(kind) && "NOT_DECIDED".equals(decision)) {
+            var counts = repository.flowReasonCounts(id, decision);
+            var listed = new ArrayList<Map<String, Object>>();
+            for (var entry : counts.subList(0, Math.min(counts.size(), REASON_COUNTS_CAP))) {
+                var row = new LinkedHashMap<String, Object>();
+                row.put("decisionReason", entry.reason()); row.put("count", entry.count());
+                listed.add(row);
+            }
+            out.put("reasonCounts", listed);
+            if (counts.size() > REASON_COUNTS_CAP) out.put("reasonCountsMore", counts.size() - REASON_COUNTS_CAP);
+        }
         return out;
     }
     public boolean deleteAssessment(String id, String actor) { return repository.deleteAssessment(id, actor); }
