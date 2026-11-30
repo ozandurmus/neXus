@@ -1,0 +1,172 @@
+package com.securityexpert.nexus.ui2.persistence.rouledger;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+
+/**
+ * Storage of the rule object usage ledger (docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md, FROZEN,
+ * sections 6.3, 10, 11; step L4). Aggregates only (ROU-5): this port has no method that accepts or returns a raw log row,
+ * a file, a header or a column mapping. Keys ({@code scope} = the policy id, rule keys, object ids, device ids, gateway log
+ * values) are opaque text: they are stored and compared exactly as given and never parsed, trimmed or case-folded
+ * (identity law). Every write runs under the one existing action {@code policy_offline_write}, one upload at a time per
+ * scope.
+ *
+ * <p>The day clock is the caller's: {@code today} is the ledger day (installation time zone, D8), never read from the
+ * system clock here, so every rule below is testable at its boundary.</p>
+ */
+public interface RouLedgerRepository {
+    /** A day older than this many days is sealed: no re-upload, its daily rows fold into the cumulative rows (6.3). */
+    int CORRECTION_WINDOW_DAYS = 35;
+    /** Observed value sets are tuple-derived traffic metadata: kept 90 days (PO Q6, D15). */
+    int VALUE_SET_RETENTION_DAYS = 90;
+    /** Cumulative and coverage rows of a removed rule or member, and the registry rows that proved them, outlive removal by this many days (D15). */
+    int REMOVAL_RETENTION_DAYS = 400;
+
+    /** True when {@code day} is sealed on ledger day {@code today}: older than the correction window. */
+    static boolean isSealed(LocalDate day, LocalDate today) {
+        return day.isBefore(today.minusDays(CORRECTION_WINDOW_DAYS));
+    }
+
+    /** Closed dimension words of a ledger row; {@code RULE} is the rule's own row and has an empty object id. */
+    enum Dimension { RULE, SOURCE, DESTINATION, SERVICE, APPLICATION }
+
+    /** The four cells that carry an observed value set. */
+    enum Cell { SOURCE, DESTINATION, SERVICE, APPLICATION }
+
+    /** The closed coverage words of amendment section 6.4. */
+    enum CoverageWord {
+        COVERED, COUNTER_COVERED, PARTIAL_GATEWAYS, NOT_LOGGED, LOG_UNKNOWN, RULE_CHANGED, LOG_COUNTER_MISMATCH, DEGRADED
+    }
+
+    /** D11: the snapshot a rule-day was attributed against. */
+    enum SnapshotBasis { SNAPSHOT_IN_FORCE, SNAPSHOT_NEAREST }
+
+    /** Closed result words of {@link #putUpload} (6.3). */
+    enum UploadOutcome { ACCEPTED, SUPERSEDED, ALREADY_INGESTED, DAY_OVERLAP, DAY_SEALED }
+
+    /**
+     * One upload's registry entry. {@code gatewaySet} is the manifest's device ids (the repository sorts them by UTF-8 byte
+     * order and removes duplicates: a set has no order; the ids themselves are untouched). {@code digestSha256} is 64
+     * lower-case hex characters of the decompressed bytes. {@code invalidByReason} maps a closed reason word to a count.
+     * {@code createdAt} null means "now" in the database.
+     */
+    record Upload(String uploadId, String scope, LocalDate day, List<String> gatewaySet, String variant, String collapsePrefix,
+            String queryVersion, String ledgerTimeZone, String digestSha256, Instant createdAt, long rowCount, long attributedCount,
+            long unattributableCount, long notInSnapshotCount, Map<String, Long> invalidByReason) {}
+
+    /** One day's aggregate of a rule ({@link Dimension#RULE}, empty object id) or of one object of a rule. */
+    record DailyRow(String ruleKey, Dimension dimension, String objectId, long flowCount, Instant firstSeen, Instant lastSeen) {}
+
+    /** The observed value set of one rule cell for one upload, as ciphertext only; {@code sealed} is null exactly when {@code tooDiverse}. */
+    record ValueSetRow(String ruleKey, Cell cell, int entryCount, boolean tooDiverse, ObservedValueSetSealer.Sealed sealed) {}
+
+    /** What {@link #putUpload} did. */
+    record UploadResult(UploadOutcome outcome, String uploadId) {}
+
+    /** A registry row as stored. */
+    record StoredUpload(String uploadId, String scope, LocalDate day, List<String> gatewaySet, String variant, String digestSha256,
+            String status, long rowCount, long attributedCount, long unattributableCount, long notInSnapshotCount) {}
+
+    /** One rule or rule-object row of the ledger: folded cumulative rows plus the live daily rows. */
+    record UsageRow(String ruleKey, Dimension dimension, String objectId, Instant firstSeen, Instant lastSeen, long flowCount,
+            int daysSeen, LocalDate memberSince, LocalDate removedOn, boolean memberRemoved) {}
+
+    /** One rule-day coverage word. */
+    record CoverageRow(String ruleKey, LocalDate day, CoverageWord word, int missingGateways, SnapshotBasis basis) {}
+
+    /** A stored value set row (ciphertext); opened only by {@link ObservedValueSetSealer}. */
+    record StoredValueSet(String uploadId, String ruleKey, Cell cell, int entryCount, boolean tooDiverse,
+            ObservedValueSetSealer.Sealed sealed, Instant createdAt) {}
+
+    /** A confirmed gateway alias (D7). */
+    record GatewayAlias(String aliasId, String scope, String logValue, String deviceId, String confirmedBy, Instant confirmedAt) {}
+
+    /** What one fold pass did. */
+    record FoldResult(int scopes, int uploadsSealed, long usageRowsFolded, long dailyRowsDeleted) {}
+
+    /** What one retention pass deleted. */
+    record RetentionResult(long valueSets, long cumulativeRows, long coverageRows, long ruleRows, long uploads) {}
+
+    // ---- uploads (6.3)
+
+    /**
+     * Records one accepted upload with its daily rows and value sets in one transaction, serialized per scope.
+     * Same day, same gateway set and variant: an identical digest is {@link UploadOutcome#ALREADY_INGESTED} (nothing
+     * changes); another digest replaces the old upload exactly (its registry row, daily rows and value sets go, the new
+     * ones come: {@link UploadOutcome#SUPERSEDED}), so a re-upload never double counts (D2). Same day with an overlapping
+     * but different gateway set (or the same set under the other variant): {@link UploadOutcome#DAY_OVERLAP}, nothing
+     * written. A sealed day: {@link UploadOutcome#DAY_SEALED}, nothing written. The uploader of the registry row is
+     * {@code actor}.
+     */
+    UploadResult putUpload(String actor, Upload upload, List<DailyRow> daily, List<ValueSetRow> valueSets, LocalDate today);
+
+    /** The registry rows of one scope and day (several when disjoint gateway sets were uploaded). */
+    List<StoredUpload> uploadsOfDay(String scope, LocalDate day);
+
+    // ---- rule and member identity (7.4)
+
+    /** Records a rule key as part of the ledger (idempotent; a removed rule that reappears under the same key is reopened). */
+    void recordRule(String actor, String scope, String ruleKey, boolean identityFallback, LocalDate addedOn);
+
+    /** Marks a rule removed from the policy on {@code removedOn}; its history stays read-only and starts the 400-day retention. */
+    void markRuleRemoved(String actor, String scope, String ruleKey, LocalDate removedOn);
+
+    /** A member (rule x object) entered the rule on {@code since}; a re-added member restarts memberSince and keeps its last seen (ROU-L7). */
+    void recordMember(String actor, String scope, String ruleKey, Dimension dimension, String objectId, LocalDate since);
+
+    /** A member left the rule on {@code removedOn}; the row and its history are kept (7.4). */
+    void markMemberRemoved(String actor, String scope, String ruleKey, Dimension dimension, String objectId, LocalDate removedOn);
+
+    // ---- coverage (6.4)
+
+    /** Replaces every coverage row of one scope and day exactly with {@code rows}. */
+    void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows);
+
+    List<CoverageRow> coverage(String scope, String ruleKey);
+
+    // ---- reads
+
+    /** Cumulative = folded rows + live daily rows, merged per (rule, dimension, object); {@code ruleKey} null reads the whole scope. */
+    List<UsageRow> usage(String scope, String ruleKey);
+
+    List<StoredValueSet> valueSets(String scope, String ruleKey);
+
+    // ---- fold and retention (10, 11)
+
+    /** Folds the daily rows of every sealed live upload into the cumulative rows and deletes them; idempotent. */
+    default FoldResult fold(String actor, LocalDate today) {
+        return fold(actor, today, null);
+    }
+
+    /** As {@link #fold(String, LocalDate)}, limited to one scope when {@code onlyScope} is not null. */
+    FoldResult fold(String actor, LocalDate today, String onlyScope);
+
+    /** Deletes what section 11 lets go: value sets 90 days after creation; cumulative, coverage, rule and registry rows 400 days after removal. */
+    default RetentionResult retain(String actor, Instant now, LocalDate today) {
+        return retain(actor, now, today, null);
+    }
+
+    /** As {@link #retain(String, Instant, LocalDate)}, limited to one scope when {@code onlyScope} is not null. */
+    RetentionResult retain(String actor, Instant now, LocalDate today, String onlyScope);
+
+    /** Deletes the observed value sets of one scope on demand (PO Q6). Returns the rows deleted. */
+    long deleteValueSets(String actor, String scope);
+
+    /** Deletes everything the ledger holds for a scope (the policy was deleted). */
+    void deleteScope(String actor, String scope);
+
+    // ---- gateway aliases (D7)
+
+    /** Stores one confirmation; {@code logValue} exactly as the log writes it. A second confirmation of the same value in a scope is refused by the database. */
+    void putAlias(String actor, GatewayAlias alias);
+
+    boolean deleteAlias(String actor, String aliasId);
+
+    /** Exact-equality lookup of a stored log value: no trim, no case fold, no other normalization. */
+    Optional<String> resolveAlias(String scope, String logValue);
+
+    List<GatewayAlias> aliases(String scope);
+}

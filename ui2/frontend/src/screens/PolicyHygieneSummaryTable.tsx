@@ -30,7 +30,8 @@ function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
   if (row.haOutcome === "SAME") {
     return (
       <Box sx={{ mt: 0.25 }}>
-        <Chip size="small" variant="outlined" label="HA pair · content counted once, hit counters per member"
+        <Chip size="small" variant="outlined" label="HA pair · identical content counted once; hit-derived per member"
+          title="Both members' policy-relevant content is identical, so content findings are counted once. Unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read; Cisco ASA and FortiGate hit counters are not read in this phase."
           sx={{ height: 20, fontSize: "0.7rem", color: m3.onSurfaceVar, borderColor: m3.outlineVar }} />
       </Box>
     );
@@ -39,6 +40,7 @@ function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
     return (
       <Box sx={{ mt: 0.25 }}>
         <Chip size="small" color="warning" label="HA_POLICY_DIVERGENT · members differ"
+          title="The two members differ in policy-relevant content, so each member is counted on its own; this is not merged."
           sx={{ height: 20, fontSize: "0.7rem", bgcolor: m3.warningContainer, color: m3.onWarningContainer, fontWeight: 600 }} />
       </Box>
     );
@@ -48,6 +50,7 @@ function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
     return (
       <Box sx={{ mt: 0.25 }}>
         <Chip size="small" variant="outlined" label={label}
+          title="The comparison could not be decided from the stored evidence; the members are counted separately, not as a pair."
           sx={{ height: 20, fontSize: "0.7rem", color: m3.warningInk, borderColor: m3.outlineVar }} />
       </Box>
     );

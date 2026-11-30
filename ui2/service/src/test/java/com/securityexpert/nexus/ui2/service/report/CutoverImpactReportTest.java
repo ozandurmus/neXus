@@ -279,6 +279,19 @@ class CutoverImpactReportTest {
         String source = Files.readString(ts, StandardCharsets.UTF_8);
         for (String sentence : CutoverImpactWording.REASON_SENTENCE.values()) assertTrue(source.contains(sentence), sentence);
         for (String code : CutoverAssessment.COVERAGE) {
+            if (code.equals("LOG_RULE_COMPARISON")) {
+                // The screen builds this sentence in a helper around three counts; the fixed words must be the same on both sides.
+                Map<String, Object> compared = Map.of("code", code, "agreeRows", 1, "disagreeRows", 2, "unknownRows", 3);
+                assertEquals("Log rule column compared with the old-path policy: 1 rows agree, 2 disagree, 3 cannot be compared. "
+                        + "This assumes the export comes from the old-path firewall.", CutoverImpactWording.coverage(compared));
+                for (String fixed : List.of("Log rule column compared with the old-path policy: ", " rows agree, ", " disagree, ",
+                        " cannot be compared. This assumes the export comes from the old-path firewall.")) {
+                    assertTrue(source.contains(fixed), "coverage " + code + ": " + fixed);
+                }
+                String unmatched = CutoverImpactWording.coverage(Map.of("code", code, "oldPath", false));
+                assertTrue(source.contains(unmatched), "coverage " + code + ": " + unmatched);
+                continue;
+            }
             Map<String, Object> item = new java.util.LinkedHashMap<>(Map.of("code", code, "count", 1234, "periodStart", "P1", "periodEnd", "P2"));
             String sentence = CutoverImpactWording.coverage(item).replace("1,234", "${count(item)}")
                     .replace("P1", "${stamp(item.periodStart)}").replace("P2", "${stamp(item.periodEnd)}");
