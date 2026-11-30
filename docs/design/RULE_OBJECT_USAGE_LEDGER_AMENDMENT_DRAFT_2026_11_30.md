@@ -1,10 +1,10 @@
 # Rule object usage - amendment: the accumulated usage ledger
 
-**Status: DRAFT - PO answers to every open question recorded 2026-11-30 (D6-D15, section 1); freeze pending PO approval of the whole text.** 2026-11-30. Proposed amendment to
-[RULE_OBJECT_USAGE_CONTRACT.md](RULE_OBJECT_USAGE_CONTRACT.md) (FROZEN 2026-11-13). Until the Product Owner approves it
-this draft is **not implementation authority** (AGENTS.md, Contract-status law): no code, no migration, no route and no
-device command follows from it. The PO decisions D1-D3 below are recorded as decided; everything else is a proposal
-with a recommendation, or an open question. Examples are synthetic (`FW-TANGO-04`, `192.0.2.x`).
+**Status: FROZEN** 2026-11-30 (PO session approval, D16). Amends
+[RULE_OBJECT_USAGE_CONTRACT.md](RULE_OBJECT_USAGE_CONTRACT.md) (FROZEN 2026-11-13) as written below. The PO decisions
+D1-D16 in section 1 are binding and override any recommendation or alternative in sections 4-16 that differs from them
+(notably D9 tolerance and D11 backfill). No new device command follows from this amendment. Examples are synthetic
+(`FW-TANGO-04`, `192.0.2.x`).
 
 Controlling texts read for this draft: the ROU contract (FROZEN), `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN) and
 `PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md`, `POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md`
@@ -48,6 +48,7 @@ UNKNOWN/fail-closed, identity, sensitive-identity laws).
 | D13 | (Q5a) Engine comparison cost: **measure first** (G1169 memory record and the first real export), then choose full or sampled comparison. |
 | D14 | (Q7) Two separate columns: **"Last hit (counter)"** and **"Last seen in logs"**. |
 | D15 | (Q8a) PO Q6 (90 days) covers **tuple-derived observed value sets only**; per-object aggregates (first/last seen, counts) and rule-day coverage are kept while the policy exists and 400 days after a rule or member is removed (section 11). |
+| D16 | (PO 2026-11-30 morning) **Freeze approved**; implementation proceeds slice by slice: measurement and storage slices first (L1-L4), intake slices (L5-L6) after a sanitized Check Point log sample has a measurement record. |
 
 ## 2. Verified repository facts
 
