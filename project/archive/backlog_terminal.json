@@ -495,6 +495,33 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_CONTRACT",
       "note": ""
+    },
+    {
+      "id": "data_sanitizer__splunk_cp_csv_gaps",
+      "category": "ui2",
+      "title": "Data Sanitizer: Splunk/Check Point CSV gaps (server headers, SIC DN, policy/layer names, _raw key=value) - done when the fixture test is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "DATA_SANITIZER_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__usage_controls_words",
+      "category": "policy",
+      "title": "ASA and FortiGate: usage filter and Hygiene unused controls say hit counters are not read - done when the new vitest files pass",
+      "status": "done",
+      "priority": "P1",
+      "target": "ASA/FGT checklist",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__retention_prune_no_starvation",
+      "category": "ui2",
+      "title": "Script output retention: a failing delete no longer blocks later expired runs - done when the starvation regression test passes",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
     }
   ]
 }

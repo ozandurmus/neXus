@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "script_execution_module__retention_prune_no_starvation": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
     "rule_object_usage__object_states_ignore_rule_selection_reasons": "java_feature",
     "policy_insights_p1_checkpoint": "java_feature",
@@ -440,6 +441,7 @@
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
     "aci_segmentation_step1__bank_inputs": "java_feature",
     "aci_segmentation_step1__real_env_segment": "java_feature",
+    "asa_fortigate_policy_model__usage_controls_words": "java_feature",
     "asa_fortigate_policy_model__hit_words": "java_feature",
     "asa_fortigate_policy_model__fortios_read_po": "java_feature",
     "asa_fortigate_policy_model__hapol1_comment_po": "java_feature",
@@ -508,7 +510,8 @@
     "asa_fortigate_policy_model__objects_unused_words": "java_feature",
     "asa_fortigate_policy_model__insights_words": "java_feature",
     "script_execution_module__output_read_count": "java_feature",
-    "asa_fortigate_policy_model__duplicate_set_words": "java_feature"
+    "asa_fortigate_policy_model__duplicate_set_words": "java_feature",
+    "data_sanitizer__splunk_cp_csv_gaps": "java_feature"
   },
   "converted_lessons": [
     {
