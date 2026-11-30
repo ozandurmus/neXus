@@ -606,7 +606,9 @@ public final class AsaPolicyMapper {
             return ensureUnresolvedObject(snapshotId, "literal", "missing-address", objects);
         }
         return switch (spec.kind()) {
-            case "any", "any4" -> ensureAnyObject(snapshotId, objects);
+            case "any" -> ensureAnyObject(snapshotId, objects);
+            // A0-ASA-11: any4 is the IPv4 universe only; unlike any it never names IPv6 (zone matrix AF-14).
+            case "any4" -> ensureAny4Object(snapshotId, objects);
             case "object" -> {
                 if (c.networkObjects().containsKey(spec.value1())) {
                     yield ensureNetworkObject(snapshotId, spec.value1(), c, objects);
@@ -1129,6 +1131,14 @@ public final class AsaPolicyMapper {
     private static String ensureAnyObject(String snapshotId, Map<String, PolicyObject> objects) {
         String id = ref(snapshotId, "any", "any");
         objects.putIfAbsent(id, new PolicyObject(id, "ANY", "any", List.of(), List.of(), "RESOLVED"));
+        return id;
+    }
+
+    /** {@code any4}: the IPv4 universe as one static network, so a consumer cannot read it as "any, both families". */
+    private static String ensureAny4Object(String snapshotId, Map<String, PolicyObject> objects) {
+        String id = ref(snapshotId, "any4", "any4");
+        objects.putIfAbsent(id, new PolicyObject(
+                id, "any4", "network", List.of(), List.of("ip-netmask: 0.0.0.0/0"), "RESOLVED"));
         return id;
     }
 

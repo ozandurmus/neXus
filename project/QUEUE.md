@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T18:29:43Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T18:50:23Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -16,6 +16,8 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T18:29:43Z
 - P1/in_progress zone_matrix_step_4b2 — Zone matrix step 4b-2: run lifecycle, triggers, routes and
 - P1/planned aci_segmentation_step1__bank_inputs
 - P1/planned aci_segmentation_step1__real_env_segment
+- P1/planned aci_segmentation_step1__step2a_marker_attribution
+- P1/planned aci_segmentation_step1__step2a_watch_storage
 - P1/planned aiview_masking_leak_audit__live_probe
 - P1/planned aiview_masking_leak_audit__read_model_po
 - P1/planned asa_fortigate_policy_model__fortios_read_po
@@ -91,7 +93,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T18:29:43Z
 - P2/planned zone_matrix_step_7_remaining
 - P2/planned zone_matrix_steps_3_plus
 - P3/planned CP-SHELL-M2-LAB-READ
-- P3/planned advisory_fetch_cisa_kev_ingest_refused_during_deploy_overlap
 - P3/planned aiview_job_transcript_masked_read_decision
 - P3/planned aiview_sweep_test_hosta_cause
 - P3/planned asa_mask_token_real_unit_check
@@ -126,6 +127,8 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T18:29:43Z
 - P0 pan_serial_representation_identity_evidence_closure
 - P0 pan_tls_trust_rejects_corporate_ca
 - P0 private_replay_agent_operated_test_environment
+- P1 aci_segmentation_step1__step2a_pa_link
+- P1 aci_segmentation_step1__step2a_watch_view
 - P1 cluster_member_model_needs_second_query
 - P1 cp_preflight_ccp_tablestat_evidence
 - P1 credential_profiles
@@ -147,6 +150,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T18:29:43Z
 - P1 ui2_inventory_and_configuration_design_language
 - P1 ui2_private_play_and_mockup_view
 - P1 ui2_reproducible_in_cluster_image_build
+- P2 aci_segmentation_step1__step2a_pan_state_setting
 - P2 antigravity_provider_adapter
 - P2 auth_radius_mechanism
 - P2 auth_tacacs_mechanism

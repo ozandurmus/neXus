@@ -32,7 +32,21 @@ public final class ZoneMatrixEvaluator {
     public static final String VENDOR_NOT_EVALUATED_IN_PHASE_REASON =
             "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet";
 
-    /** True for the vendors whose policy is collected and stored but not yet evaluated by the zone matrix. */
+    /**
+     * Coverage codes of a stored Cisco ASA policy (Amendment 2026-11-30, A.1 Q8, A.4, delivery step AFD-1). Each is a
+     * coverage item, never a verdict: a policy that carries one never reads as "no violations".
+     */
+    public static final String COVERAGE_ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED =
+            "ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED";
+    public static final String COVERAGE_ASA_ACL_NOT_ANALYSED = "ASA_ACL_NOT_ANALYSED";
+    public static final String COVERAGE_ASA_ACL_NOT_BOUND = "ASA_ACL_NOT_BOUND";
+    public static final String COVERAGE_ASA_ACL_USE_UNKNOWN = "ASA_ACL_USE_UNKNOWN";
+    public static final String COVERAGE_ASA_NAT_UNPARSED = "ASA_NAT_UNPARSED";
+
+    /**
+     * True for the vendors whose policy is collected and stored but not (yet) listed as evaluable by the zone matrix.
+     * Cisco ASA is evaluated on demand since delivery step AFD-1, but its listing wording stays until AFD-3 (A.2).
+     */
     public static boolean isStoredNotYetEvaluatedVendor(String vendor) {
         return "ASA".equals(vendor) || "FGT".equals(vendor);
     }
@@ -375,7 +389,7 @@ public final class ZoneMatrixEvaluator {
 
         PolicySnapshot.Metadata meta = snapshot.metadata();
         String vendor = meta == null || meta.vendor() == null ? "" : meta.vendor();
-        if (!"CP".equals(vendor) && !"PAN".equals(vendor)) {
+        if (!"CP".equals(vendor) && !"PAN".equals(vendor) && !ZoneMatrixPolicyBridge.ASA.equals(vendor)) {
             Headline emptyHeadline = buildHeadline(compiled.citation.versionNumber(), List.of(), "INCOMPLETE", 0, 0, 1);
             return new EvaluationResult(
                     ENGINE_VERSION,
@@ -404,6 +418,8 @@ public final class ZoneMatrixEvaluator {
                     0L);
         }
 
+        // Q3: an ASA finding is identified by ACL name + digest of the ACE's resolved content + occurrence index.
+        if (ZoneMatrixPolicyBridge.ASA.equals(vendor)) snapshot = ZoneMatrixAsaRuleKey.withKeys(snapshot);
         PreparedPolicy prepared = ZoneMatrixPolicyBridge.prepare(snapshot, now);
         List<IpRange> portSplitVipRanges = computePortSplitVipRanges(compiled, prepared.natRules());
 
@@ -1026,6 +1042,13 @@ public final class ZoneMatrixEvaluator {
                     flags.add("OTHER_ORDERED_LAYERS_UNKNOWN");
                 }
             }
+            // §5.5, A.4: an ASA in / global ACE is followed by the out ACLs, which are not modelled (Q11).
+            if (ZoneMatrixPolicyBridge.ASA.equals(prepared.vendor()) && prepared.asaHasOutAccessGroup()) {
+                List<String> direction = rule.extras().getOrDefault("asa-direction", List.of());
+                if (direction.equals(List.of("in")) || direction.equals(List.of("global"))) {
+                    flags.add("OTHER_ORDERED_LAYERS_UNKNOWN");
+                }
+            }
         }
 
         List<String> violatedPairs = combined.violations.stream()
@@ -1225,6 +1248,8 @@ public final class ZoneMatrixEvaluator {
                 items.add(new CoverageItem("PAN_DEFAULT_RULE_LEVELS_NOT_COLLECTED",
                         "firewall-level default rule overrides not collected"));
             }
+        } else if (ZoneMatrixPolicyBridge.ASA.equals(prepared.vendor())) {
+            addAsaCoverageItems(snapshot, items);
         } else if ("CP".equals(prepared.vendor())) {
             items.add(new CoverageItem("CP_GLOBAL_IMPLIED_RULES_NOT_COLLECTED",
                     "Global Properties implied rules not collected"));
@@ -1236,6 +1261,74 @@ public final class ZoneMatrixEvaluator {
             }
         }
         return List.copyOf(items);
+    }
+
+    /**
+     * Cisco ASA coverage items (A.1 Q8, A.4, AF-9, AF-10): counts only, no interface or ACL names. The security-level
+     * default (traffic between interfaces that no ACL governs) is never evaluated; ACLs that are control-plane, bound
+     * to another feature or not bound are counted as not analysed; an ACL named by a configuration line the parser does
+     * not read has use UNKNOWN, never "unused".
+     */
+    private static void addAsaCoverageItems(PolicySnapshot snapshot, List<CoverageItem> items) {
+        Set<String> inbound = new HashSet<>();
+        boolean global = false;
+        for (PolicySnapshot.Section section : snapshot.sections()) {
+            if (!ZoneMatrixPolicyBridge.ASA_ACCESS_GROUP_SOURCE.equals(section.source()) || section.name() == null) continue;
+            if ("global".equals(section.name())) global = true;
+            else if (section.name().endsWith(" in")) inbound.add(section.name().substring(0, section.name().length() - 3));
+        }
+        List<String> nameifs = new ArrayList<>();
+        for (PolicySnapshot.PolicyObject o : snapshot.objects().values()) {
+            if (!"asa-interfaces".equals(o.type())) continue;
+            for (String v : o.values()) if (v.startsWith("nameif: ")) nameifs.add(v.substring("nameif: ".length()));
+        }
+        if (!global) {
+            long uncovered = nameifs.stream().filter(n -> !inbound.contains(n)).count();
+            if (nameifs.isEmpty()) {
+                items.add(new CoverageItem(COVERAGE_ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED,
+                        "ASA security-level default allow not evaluated: the interface list is not available"));
+            } else if (uncovered > 0) {
+                items.add(new CoverageItem(COVERAGE_ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED,
+                        "ASA security-level default allow not evaluated: " + uncovered
+                                + " interface(s) have neither an inbound nor a global access list"));
+            }
+        }
+        int notAnalysed = 0, notBound = 0, useUnknown = 0, natUnparsed = 0;
+        for (PolicySnapshot.Section section : snapshot.sections()) {
+            if ("ASA not evaluated".equals(section.source())) {
+                for (PolicySnapshot.Rule r : section.rules()) {
+                    List<String> uses = r.extras().getOrDefault("asa-acl-use", List.of());
+                    boolean unknown = uses.contains("unknown") || uses.contains("unparsed_reference");
+                    boolean none = uses.equals(List.of("none"));
+                    boolean recognised = uses.stream().anyMatch(u ->
+                            !Set.of("none", "unknown", "unparsed_reference").contains(u));
+                    if (unknown) useUnknown++;
+                    if (none) notBound++;
+                    if (recognised) notAnalysed++;
+                    if (!unknown && !none && !recognised) useUnknown++; // no readable use: unknown, never unused
+                }
+            } else if ("ASA NAT".equals(section.source())) {
+                for (PolicySnapshot.Rule r : section.rules()) {
+                    if (r.extras().containsKey("asa-unparsed")) natUnparsed++;
+                }
+            }
+        }
+        if (notAnalysed > 0) {
+            items.add(new CoverageItem(COVERAGE_ASA_ACL_NOT_ANALYSED, "ASA access lists not analysed: " + notAnalysed
+                    + " (control-plane or used by another feature than a transit access-group)"));
+        }
+        if (notBound > 0) {
+            items.add(new CoverageItem(COVERAGE_ASA_ACL_NOT_BOUND, "ASA access lists not bound to any interface and "
+                    + "not used by any feature found: " + notBound + " (not analysed)"));
+        }
+        if (useUnknown > 0) {
+            items.add(new CoverageItem(COVERAGE_ASA_ACL_USE_UNKNOWN, "ASA access lists named by a configuration line "
+                    + "that is not read: " + useUnknown + " (use UNKNOWN, not analysed)"));
+        }
+        if (natUnparsed > 0) {
+            items.add(new CoverageItem(COVERAGE_ASA_NAT_UNPARSED, "ASA NAT rules that are not read: " + natUnparsed
+                    + " (NAT is not analysed)"));
+        }
     }
 
     // ---- Headline (§7.2, ZM-21, ZM-26, ZM-30) --------------------------------------------------------------------------

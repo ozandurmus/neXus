@@ -406,15 +406,6 @@
       "note": ""
     },
     {
-      "id": "advisory_fetch_cisa_kev_ingest_refused_during_deploy_overlap",
-      "category": "advisories",
-      "title": "Advisory fetch cisa_kev ends INGEST_REFUSED when it overlaps a deploy",
-      "status": "planned",
-      "priority": "P3",
-      "target": "advisory intake",
-      "note": ""
-    },
-    {
       "id": "trivy_cache_pvc_enable_attended",
       "category": "ci",
       "title": "Enable the persistent Trivy cache claim (attended)",
@@ -1024,6 +1015,24 @@
       "status": "planned",
       "priority": "P1",
       "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_watch_storage",
+      "category": "ui2",
+      "title": "ACI 2a watch storage+routes - done when ACIW-1..8 pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACIW amendment s7",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_marker_attribution",
+      "category": "ui2",
+      "title": "ACI 2a marker attribution - done when ACIW-9..14 pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACIW amendment s7",
       "note": ""
     }
   ]

@@ -965,7 +965,8 @@ public final class ZoneMatrixService {
     // ---------------------------------------------------------------- step 3: stored-policy evaluation
 
     /**
-     * Lists stored policies eligible for evaluation ({@code CP}, {@code PAN}) and explicitly lists non-evaluated
+     * Lists stored policies eligible for an on-demand evaluation ({@code CP}, {@code PAN}, and {@code ASA} since delivery
+     * step AFD-1, which stays in the next list too until AFD-3) and explicitly lists non-evaluated
      * {@code ASA} / {@code FGT} snapshots (stored but not read yet, Amendment 2026-11-30) and enrolled ASA / FGT devices
      * with no listed snapshot ({@code not evaluated: policy not collected}).
      */
@@ -987,7 +988,9 @@ public final class ZoneMatrixService {
             String containerName = maskPolicy ? maskDomainName(rawContainerName) : rawContainerName;
             String policyName = maskPolicy ? maskPolicyLabel("policy", rawPolicyName) : rawPolicyName;
 
-            if ("CP".equals(vendor) || "PAN".equals(vendor)) {
+            // Delivery step AFD-1 (Amendment 2026-11-30): a stored Cisco ASA policy can be picked for an on-demand
+            // evaluation; the "not evaluated" list below and its wording are unchanged until AFD-3 (A.2).
+            if ("CP".equals(vendor) || "PAN".equals(vendor) || ZoneMatrixPolicyBridge.ASA.equals(vendor)) {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("id", id);
                 row.put("name", policyName);
@@ -1000,7 +1003,8 @@ public final class ZoneMatrixService {
                 row.put("rule_count", item.get("ruleCount") instanceof Number n ? n.intValue() : 0);
                 row.put("target_count", item.get("targets") instanceof List<?> t ? t.size() : 0);
                 evaluable.add(row);
-            } else {
+            }
+            if (!"CP".equals(vendor) && !"PAN".equals(vendor)) {
                 if (sourceId != null && !sourceId.isBlank()) seenNonEvaluatedSources.add(sourceId);
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("id", id);

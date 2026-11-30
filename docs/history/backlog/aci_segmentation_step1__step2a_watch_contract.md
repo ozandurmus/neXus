@@ -1,0 +1,5 @@
+# ACI step 2a cutover watch amendment drafted - done when the DRAFT exists with its build children planned
+
+status: done · target: docs/design/ACI_CUTOVER_WATCH_AMENDMENT_2026_11_30.md
+
+2026-11-30: DRAFT docs/design/ACI_CUTOVER_WATCH_AMENDMENT_2026_11_30.md written for PO freeze (lane G1275, PO B18 2026-11-30 15:10). Eight sections: verified facts F1-F22 with file and line, watch record and storage shape (migration number at build time), attribution by operator-named marker (unmapped = UNKNOWN, no preset without a measurement record), Packet Analysis link (case id only, no FK: cases expire after 7 days), PAN state setting deferred as its own child, rights reused (cutover_assessment_read/write), ACIW-1..21, open questions Q-W1..Q-W5. Build children: step2a_watch_storage and step2a_marker_attribution planned; step2a_watch_view and step2a_pa_link deferred only because the active-set budget (40 KiB) had no room for four open rows - re-plan each once a sibling closes; step2a_pan_state_setting deferred until its measurement record. No code, migration, gate row or device command.

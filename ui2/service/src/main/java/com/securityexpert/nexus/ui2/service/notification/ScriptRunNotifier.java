@@ -24,8 +24,9 @@ import com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics;
  * <li>syslog: one RFC 5424 line per finished run with script name, version, outcome, exit code, duration and run id --
  * never output;</li>
  * <li>SMTP: one mail per finished run (or only for a run that did not succeed, when the script says "mail on failure
- * only") with the same fields and at most {@value #MAX_MAIL_OUTPUT_BYTES} bytes of {@code script_run.output_tail}, which
- * the runner already masked and capped; the encrypted full output is never read.</li>
+ * only") with the same fields and the last {@value #MAX_MAIL_OUTPUT_BYTES} bytes of {@code script_run.output_tail}
+ * (the tail, where the failure message usually is), which the runner already masked and capped; the encrypted full
+ * output is never read.</li>
  * </ul>
  *
  * <p>Best-effort: a send failure is recorded on the run ({@code script_run_notification}, append-only) and never touches
@@ -215,22 +216,27 @@ final class ScriptRunNotifier {
     }
 
     /**
-     * The already-masked output tail, masked again for the notification identity mode (names and addresses), then clamped
-     * to {@value #MAX_MAIL_OUTPUT_BYTES} UTF-8 bytes. Mask first, then clamp: clamping first could cut a name in half.
+     * The already-masked output tail, masked again for the notification identity mode (names and addresses), then cut to
+     * its last {@value #MAX_MAIL_OUTPUT_BYTES} UTF-8 bytes (contract 3.5 amendment 2026-11-30). Mask first, then clamp:
+     * clamping first could cut a name in half.
      */
     static String mailOutput(FinishedRun run, NotificationIdentity identity) {
         String tail = run.outputTail();
         if (tail == null || tail.isEmpty()) return null;
         String masked = identity.text(tail);
-        return masked == null ? null : clampUtf8(masked, MAX_MAIL_OUTPUT_BYTES);
+        return masked == null ? null : clampUtf8Tail(masked, MAX_MAIL_OUTPUT_BYTES);
     }
 
-    static String clampUtf8(String text, int maxBytes) {
+    /**
+     * Keeps the last {@code maxBytes} UTF-8 bytes of {@code text}. The cut never splits a character: the start moves
+     * forward past any continuation bytes. Returns {@code text} unchanged when it already fits.
+     */
+    static String clampUtf8Tail(String text, int maxBytes) {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         if (bytes.length <= maxBytes) return text;
-        int end = maxBytes;
-        while (end > 0 && (bytes[end] & 0xC0) == 0x80) end--;
-        return new String(bytes, 0, end, StandardCharsets.UTF_8);
+        int start = bytes.length - maxBytes;
+        while (start < bytes.length && (bytes[start] & 0xC0) == 0x80) start++;
+        return new String(bytes, start, bytes.length - start, StandardCharsets.UTF_8);
     }
 
     private static Optional<Instant> state(DSLContext dsl, String key) {

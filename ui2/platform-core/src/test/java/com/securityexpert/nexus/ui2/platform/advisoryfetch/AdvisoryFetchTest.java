@@ -505,10 +505,10 @@ class AdvisoryFetchTest {
 
     @Test
     void transientIngestRefusalDuringDeployOverlapRetriesWithBoundedBackoffAndSucceeds() throws IOException {
-        assertEquals(5, AdvisoryFetchRun.DEFAULT_INGEST_MAX_ATTEMPTS);
-        assertEquals(Duration.ofMinutes(5),
+        assertEquals(7, AdvisoryFetchRun.DEFAULT_INGEST_MAX_ATTEMPTS);
+        assertEquals(Duration.ofMinutes(21),
                 AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF.stream().reduce(Duration.ZERO, Duration::plus),
-                "5 tries over 5 minutes total backoff");
+                "7 tries over 21 minutes total backoff");
 
         List<String> seen = new ArrayList<>();
         List<Integer> ingestStatuses = new ArrayList<>(List.of(503, 429, 204));
@@ -554,6 +554,71 @@ class AdvisoryFetchTest {
     }
 
     @Test
+    void ingestRefusedSixTimesThenAcceptedOnSeventhTryHandsOverWithinTheTwentyOneMinuteWindow() throws IOException {
+        List<Integer> ingestStatuses = new ArrayList<>(List.of(503, 503, 503, 503, 503, 503, 204));
+        List<Duration> waits = new ArrayList<>();
+        List<String> log = new ArrayList<>();
+        List<String> seen = new ArrayList<>();
+
+        AdvisoryFetchRun.SourceResult result = runCisaKevAgainstIngest(ingestStatuses, waits, log, seen, "run-00000005");
+
+        assertTrue(result.ok());
+        assertNull(result.reason());
+        assertEquals(1, result.handedOver());
+        assertEquals(7, result.attempts());
+        assertEquals(7, result.ingestAttempts());
+        assertEquals(AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF, waits, "six waits, 20s through 640s");
+        assertEquals(8, seen.size(), "7 document attempts + 1 complete call");
+        assertEquals(List.of("[ADVISORY_FETCH] source=cisa_kev fetched=1 failed=0 handed_over=1 dropped=0 reason=none attempts=7"), log);
+    }
+
+    @Test
+    void ingestRefusedOnAllSevenTriesEndsWithIngestRefusedAndFollowsTheFullBackoffSequence() throws IOException {
+        List<Integer> ingestStatuses = new ArrayList<>(List.of(503, 503, 503, 503, 503, 503, 503));
+        List<Duration> waits = new ArrayList<>();
+        List<String> log = new ArrayList<>();
+        List<String> seen = new ArrayList<>();
+
+        AdvisoryFetchRun.SourceResult result = runCisaKevAgainstIngest(ingestStatuses, waits, log, seen, "run-00000006");
+
+        assertFalse(result.ok());
+        assertEquals("INGEST_REFUSED", result.reason());
+        assertEquals(0, result.handedOver());
+        assertEquals(7, result.attempts());
+        assertEquals(AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF, waits, "sleep sequence equals DEFAULT_INGEST_BACKOFF");
+        assertEquals(8, seen.size(), "7 document attempts + 1 best-effort complete call");
+        assertEquals(List.of("[ADVISORY_FETCH] source=cisa_kev fetched=1 failed=0 handed_over=0 dropped=0 reason=INGEST_REFUSED attempts=7"), log);
+    }
+
+    /** Runs one cisa_kev fetch against a local fake ingest endpoint that answers the given statuses in order. */
+    private static AdvisoryFetchRun.SourceResult runCisaKevAgainstIngest(List<Integer> ingestStatuses, List<Duration> waits,
+            List<String> log, List<String> seen, String runId) throws IOException {
+        HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] body = exchange.getRequestBody().readAllBytes();
+            String path = exchange.getRequestURI().getPath();
+            seen.add(exchange.getRequestMethod() + " " + path + " body=" + new String(body, StandardCharsets.UTF_8));
+            int status = path.endsWith("/complete") ? 204 : ingestStatuses.remove(0);
+            exchange.sendResponseHeaders(status, -1);
+            exchange.close();
+        });
+        server.start();
+        try {
+            String token = "synthetic-" + "ingest-" + "value-" + "4".repeat(12);
+            HttpTransport transport = new HttpTransport("localhost", 1,
+                    URI.create("http://localhost:" + server.getAddress().getPort()), token,
+                    AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF, waits::add);
+            Ports outbound = new Ports();
+            outbound.bodies.put(AdvisorySources.CISA_KEV.startUri().toString(), bytes("{\"vulnerabilities\":[]}"));
+            return new AdvisoryFetchRun(outbound, transport, log::add, NOW, 7,
+                    AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF, waits::add)
+                    .run(AdvisorySources.CISA_KEV, runId);
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void transientIngestRefusalExhaustsBoundedRetriesAndRecordsAttemptsAndReason() throws IOException {
         List<String> seen = new ArrayList<>();
         HttpServer server = HttpServer.create(new InetSocketAddress("localhost", 0), 0);
@@ -587,14 +652,16 @@ class AdvisoryFetchTest {
             assertEquals("INGEST_REFUSED", result.reason());
             assertEquals(1, result.fetched());
             assertEquals(0, result.handedOver());
-            assertEquals(5, result.attempts());
+            int maxAttempts = AdvisoryFetchRun.DEFAULT_INGEST_MAX_ATTEMPTS;
+            assertEquals(maxAttempts, result.attempts());
             assertEquals(AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF, waits);
-            assertEquals(6, seen.size(), "5 document attempts + 1 best-effort complete call");
+            assertEquals(maxAttempts + 1, seen.size(), maxAttempts + " document attempts + 1 best-effort complete call");
             assertEquals("POST /internal/advisories/cisa_kev/complete body={\"documents_fetched\":1,\"documents_failed\":0,\"reason\":\"INGEST_REFUSED\"}",
-                    seen.get(5));
-            assertEquals(List.of("[ADVISORY_FETCH] source=cisa_kev fetched=1 failed=0 handed_over=0 dropped=0 reason=INGEST_REFUSED attempts=5"), log);
+                    seen.get(maxAttempts));
+            assertEquals(List.of("[ADVISORY_FETCH] source=cisa_kev fetched=1 failed=0 handed_over=0 dropped=0 reason=INGEST_REFUSED attempts="
+                    + maxAttempts), log);
 
-            // Connection refused (service down/restarting on closed port) also retries all 5 attempts with bounded backoff.
+            // Connection refused (service down/restarting on closed port) also retries all attempts with bounded backoff.
             List<Duration> refusedWaits = new ArrayList<>();
             HttpTransport refusedTransport = new HttpTransport("localhost", 1,
                     URI.create("http://localhost:" + closedPort), token,
@@ -605,10 +672,10 @@ class AdvisoryFetchTest {
                     .run(AdvisorySources.CISA_KEV, "run-00000004");
             assertFalse(refusedResult.ok());
             assertEquals("INGEST_REFUSED", refusedResult.reason());
-            assertEquals(5, refusedResult.attempts());
+            assertEquals(maxAttempts, refusedResult.attempts());
             assertEquals(AdvisoryFetchRun.DEFAULT_INGEST_BACKOFF, refusedWaits);
-            assertEquals(List.of("[ADVISORY_FETCH] source=cisa_kev fetched=1 failed=0 handed_over=0 dropped=0 reason=INGEST_REFUSED attempts=5"),
-                    refusedLog);
+            assertEquals(List.of("[ADVISORY_FETCH] source=cisa_kev fetched=1 failed=0 handed_over=0 dropped=0 reason=INGEST_REFUSED attempts="
+                    + maxAttempts), refusedLog);
         } finally {
             server.stop(0);
         }

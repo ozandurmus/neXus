@@ -607,6 +607,10 @@ public final class ScriptExecutionService {
             return new RunOutcome.Refused(404, "SCRIPT_NOT_FOUND", "No script with id '" + trimmedId + "'");
         }
         ScriptRecord script = scriptOpt.get();
+        if (!script.enabled()) {
+            return new RunOutcome.Refused(409, "SCRIPT_DISABLED",
+                    "Script '" + script.scriptId() + "' is disabled: enable it in its settings before starting a manual run");
+        }
         if (ScriptExecutionJob.isForbiddenRunAs(script.runAs())) {
             return new RunOutcome.Refused(400, "INVALID_RUN_AS", RUN_AS_MESSAGE);
         }

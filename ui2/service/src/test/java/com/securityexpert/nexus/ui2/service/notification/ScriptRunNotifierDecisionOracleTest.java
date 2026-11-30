@@ -337,18 +337,18 @@ class ScriptRunNotifierDecisionOracleTest {
         return codePoint < 0x80 ? 1 : codePoint < 0x800 ? 2 : codePoint < 0x10000 ? 3 : 4;
     }
 
-    /** The longest whole-code-point prefix within the byte budget. */
+    /** The longest whole-code-point suffix within the byte budget (the last bytes of the tail). */
     private static String modelClamp(String text, int maxBytes) {
         int used = 0;
-        int i = 0;
-        while (i < text.length()) {
-            int cp = text.codePointAt(i);
+        int i = text.length();
+        while (i > 0) {
+            int cp = text.codePointBefore(i);
             int b = utf8Length(cp);
             if (used + b > maxBytes) break;
             used += b;
-            i += Character.charCount(cp);
+            i -= Character.charCount(cp);
         }
-        return text.substring(0, i);
+        return text.substring(i);
     }
 
     private static String expectedOutput(Kind kind, String tail) {
@@ -582,7 +582,7 @@ class ScriptRunNotifierDecisionOracleTest {
 
     @ParameterizedTest
     @ValueSource(longs = {0x5C21A07L, 0xD0C0FFEEL, 20261129L})
-    void mailOutputIsAMaskedWellFormedPrefixOfAtMost4096Bytes(long seed) {
+    void mailOutputIsAMaskedWellFormedSuffixOfAtMost4096Bytes(long seed) {
         Random r = new Random(seed ^ 0x99);
         for (int i = 0; i < 400; i++) {
             String tail = genTail(r, i);
@@ -598,19 +598,21 @@ class ScriptRunNotifierDecisionOracleTest {
                 }
                 String masked = identityText(kind, tail);
                 assertTrue(out.getBytes(StandardCharsets.UTF_8).length <= MAX_BYTES, "too long: " + where);
-                assertTrue(masked.startsWith(out), "not a prefix of the masked tail: " + where);
+                assertTrue(masked.endsWith(out), "not a suffix of the masked tail: " + where);
                 assertEquals(expectedOutput(kind, tail), out, where);
                 assertFalse(out.contains("�") && !masked.contains("�"), "a cut character: " + where);
                 if (!out.isEmpty()) {
-                    assertFalse(Character.isHighSurrogate(out.charAt(out.length() - 1)), "ends inside a pair: " + where);
+                    assertFalse(Character.isLowSurrogate(out.charAt(0)), "starts inside a pair: " + where);
+                    assertFalse(((out.getBytes(StandardCharsets.UTF_8)[0]) & 0xC0) == 0x80,
+                            "starts with a continuation byte: " + where);
                 }
                 if (masked.getBytes(StandardCharsets.UTF_8).length <= MAX_BYTES) {
                     assertEquals(masked, out, "a short tail is sent whole: " + where);
                 } else {
-                    // Maximal: one more code point would not fit.
-                    String rest = masked.substring(out.length());
-                    int next = rest.codePointAt(0);
-                    assertTrue(out.getBytes(StandardCharsets.UTF_8).length + utf8Length(next) > MAX_BYTES, where);
+                    // Maximal: one more code point before the cut would not fit.
+                    String rest = masked.substring(0, masked.length() - out.length());
+                    int prev = rest.codePointBefore(rest.length());
+                    assertTrue(out.getBytes(StandardCharsets.UTF_8).length + utf8Length(prev) > MAX_BYTES, where);
                 }
                 if (kind != Kind.RAW) {
                     assertFalse(out.contains(DEVICE), where);
@@ -634,7 +636,7 @@ class ScriptRunNotifierDecisionOracleTest {
 
     @ParameterizedTest
     @ValueSource(longs = {0x5C21A07L, 0xD0C0FFEEL, 20261129L})
-    void clampUtf8KeepsAWholePrefixOnRandomStrings(long seed) {
+    void clampUtf8TailKeepsAWholeSuffixOnRandomStrings(long seed) {
         Random r = new Random(seed ^ 0x1234);
         for (int i = 0; i < 1500; i++) {
             StringBuilder sb = new StringBuilder();
@@ -642,12 +644,12 @@ class ScriptRunNotifierDecisionOracleTest {
             for (int k = 0; k < n; k++) sb.append(ATOMS[r.nextInt(ATOMS.length)]);
             String text = sb.toString();
             int max = r.nextInt(80);
-            String clamped = ScriptRunNotifier.clampUtf8(text, max);
+            String clamped = ScriptRunNotifier.clampUtf8Tail(text, max);
             String where = "#" + i + " max=" + max;
             assertEquals(modelClamp(text, max), clamped, where);
-            assertTrue(text.startsWith(clamped), where);
+            assertTrue(text.endsWith(clamped), where);
             assertTrue(clamped.getBytes(StandardCharsets.UTF_8).length <= max, where);
-            if (!clamped.isEmpty()) assertFalse(Character.isHighSurrogate(clamped.charAt(clamped.length() - 1)), where);
+            if (!clamped.isEmpty()) assertFalse(Character.isLowSurrogate(clamped.charAt(0)), where);
             if (text.getBytes(StandardCharsets.UTF_8).length <= max) assertEquals(text, clamped, where);
         }
     }
@@ -659,20 +661,20 @@ class ScriptRunNotifierDecisionOracleTest {
             for (int pad = MAX_BYTES - 2 * width - 2; pad <= MAX_BYTES + 2; pad++) {
                 if (pad < 0) continue;
                 String text = "a".repeat(pad) + ch.repeat(3) + "z";
-                String clamped = ScriptRunNotifier.clampUtf8(text, MAX_BYTES);
+                String clamped = ScriptRunNotifier.clampUtf8Tail(text, MAX_BYTES);
                 String where = "width " + width + " pad " + pad;
                 assertEquals(modelClamp(text, MAX_BYTES), clamped, where);
                 assertTrue(clamped.getBytes(StandardCharsets.UTF_8).length <= MAX_BYTES, where);
-                assertTrue(text.startsWith(clamped), where);
+                assertTrue(text.endsWith(clamped), where);
                 if (!clamped.isEmpty()) {
-                    assertFalse(Character.isHighSurrogate(clamped.charAt(clamped.length() - 1)), where);
+                    assertFalse(Character.isLowSurrogate(clamped.charAt(0)), where);
                     assertFalse(clamped.contains("�"), where);
                 }
             }
         }
-        assertEquals("", ScriptRunNotifier.clampUtf8("é", 1));
-        assertEquals("", ScriptRunNotifier.clampUtf8("😀", 3));
-        assertEquals("😀", ScriptRunNotifier.clampUtf8("😀", 4));
+        assertEquals("", ScriptRunNotifier.clampUtf8Tail("é", 1));
+        assertEquals("", ScriptRunNotifier.clampUtf8Tail("😀", 3));
+        assertEquals("😀", ScriptRunNotifier.clampUtf8Tail("😀", 4));
     }
 
     // ------------------------------------------------------------------------------------------------ 4. severity and label
