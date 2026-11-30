@@ -6,7 +6,7 @@ import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "../src/auth/adminApi";
 import { CreateScriptDialog } from "../src/screens/ScriptCreateDialog";
 import { ScriptExecutionPanel } from "../src/screens/ScriptExecutionPanel";
-import { describeRunNotification, notifySendsMail } from "../src/screens/ScriptFormHelpers";
+import { SCRIPT_MAIL_CONTENT_NOTE, describeRunNotification, notifySendsMail } from "../src/screens/ScriptFormHelpers";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution slice 3 (V266): the per-script "mail on failure only" option and the run-end notification outcome
@@ -204,12 +204,17 @@ describe("ScriptExecutionPanel notification option and run history outcome", () 
     await waitFor(() => expect(patchBody).not.toBeNull());
     expect(patchBody).toMatchObject({ notify: "smtp", notify_mail_on_failure_only: true });
 
+    // A mail channel says what the mail carries: the last 4 KiB of the masked output (contract 3.5 amendment 2026-11-30).
+    expect(within(editor).getByTestId("script-mail-content-note")).toHaveTextContent(SCRIPT_MAIL_CONTENT_NOTE);
+    expect(SCRIPT_MAIL_CONTENT_NOTE).toMatch(/last 4 KiB of the masked output/);
+
     // Without a mail channel the option does not apply.
     fireEvent.mouseDown(within(editor).getByRole("combobox", { name: "Notify" }));
     const notifyMenu = await screen.findByRole("listbox");
     fireEvent.click(within(notifyMenu).getByRole("option", { name: "Syslog" }));
     expect(within(editor).getByRole("checkbox", { name: "Mail on failure only" })).toBeDisabled();
     expect(within(editor).getByText("Mail on failure only (needs SMTP or Both)")).toBeInTheDocument();
+    expect(within(editor).queryByTestId("script-mail-content-note")).toBeNull();
   });
 
   it("wires Mail on failure only in CreateScriptDialog across Notify modes and resets after save or cancel", async () => {
@@ -264,6 +269,7 @@ describe("ScriptExecutionPanel notification option and run history outcome", () 
     expect(mailSwitch).toBeDisabled();
     expect(mailSwitch).not.toBeChecked();
     expect(within(dialog).getByText("Mail on failure only (needs SMTP or Both)")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("script-mail-content-note")).toBeNull();
 
     fireEvent.change(within(dialog).getByLabelText(/Script name/i), { target: { value: "check-none" } });
     fireEvent.change(within(dialog).getByLabelText("Script code"), { target: { value: "#!/bin/sh\necho ok\n" } });
@@ -275,6 +281,7 @@ describe("ScriptExecutionPanel notification option and run history outcome", () 
     await selectNotifyOption("Syslog");
     expect(mailSwitch).toBeDisabled();
     expect(within(dialog).getByText("Mail on failure only (needs SMTP or Both)")).toBeInTheDocument();
+    expect(within(dialog).queryByTestId("script-mail-content-note")).toBeNull();
     fireEvent.change(within(dialog).getByLabelText("Script code"), { target: { value: "#!/bin/sh\necho syslog\n" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Save script" }));
     await waitFor(() => expect(createBodies).toHaveLength(2));
@@ -284,6 +291,7 @@ describe("ScriptExecutionPanel notification option and run history outcome", () 
     await selectNotifyOption("SMTP mail relay");
     expect(mailSwitch).not.toBeDisabled();
     expect(within(dialog).getByText("Mail on failure only")).toBeInTheDocument();
+    expect(within(dialog).getByTestId("script-mail-content-note")).toHaveTextContent(SCRIPT_MAIL_CONTENT_NOTE);
     fireEvent.click(mailSwitch);
     expect(mailSwitch).toBeChecked();
     fireEvent.change(within(dialog).getByLabelText("Script code"), { target: { value: "#!/bin/sh\necho smtp\n" } });

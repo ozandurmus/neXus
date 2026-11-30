@@ -260,8 +260,7 @@ public final class OfflineAnalysis {
     static Instant time(String value, boolean present) {
         if (!present) return null;
         try {
-            Instant time = EPOCH_SECONDS.matcher(value).matches() ? Instant.ofEpochSecond(Long.parseLong(value))
-                : EPOCH_MILLIS.matcher(value).matches() ? Instant.ofEpochMilli(Long.parseLong(value)) : Instant.parse(value);
+            Instant time = OfflineTimeValue.parse(value);
             if (time.isBefore(EARLIEST) || time.isAfter(LATEST)) throw new IllegalArgumentException();
             return time;
         } catch (RuntimeException invalid) { throw new RowProblem("invalid time (use ISO-8601 UTC or epoch seconds/milliseconds)"); }

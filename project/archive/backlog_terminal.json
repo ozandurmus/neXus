@@ -504,6 +504,33 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "data_sanitizer__splunk_cp_csv_gaps",
+      "category": "ui2",
+      "title": "Data Sanitizer: Splunk/Check Point CSV gaps (server headers, SIC DN, policy/layer names, _raw key=value) - done when the fixture test is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "DATA_SANITIZER_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__s35c_wording",
+      "category": "ui2",
+      "title": "[PO] S3.5c mail body: last 4 KiB or a stored head - done when the S3.5c pin of ScriptExecutionContractPinsTest is green",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "rule_object_usage__log_time_zone_offsets",
+      "category": "ui2",
+      "title": "Rule object usage and Cutover upload: read a log time with a zone offset and a Splunk multivalue epoch - done when OfflineTimeValueTest is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT",
+      "note": ""
     }
   ]
 }

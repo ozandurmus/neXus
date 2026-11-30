@@ -164,9 +164,10 @@ public final class JsonFormat {
                     values++;
                     boolean host = lastKey != null && HostHeaders.isHostHeader(lastKey);
                     boolean serial = lastKey != null && SerialRule.isSerialKey(lastKey);
+                    boolean name = lastKey != null && !serial && HostHeaders.isNameHeader(lastKey);
                     if (out != null) {
                         pending.add(new Pend(d, batch.size(), false));
-                        batch.add(new Value(d.value(), host, serial));
+                        batch.add(new Value(d.value(), host, serial, name));
                         batchChars += d.value().length();
                         if (batch.size() >= ValueRewriter.BATCH_VALUES || batchChars >= ValueRewriter.BATCH_CHARS) flush();
                     }

@@ -1,0 +1,5 @@
+# Script Execution mail: the last 4 KiB of the masked output (S3.5c wording)
+
+status: done (automated validation only) · decided: PO 2026-11-30 15:10, acceptance of refill recommendation B1 (option A of `docs/design/OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md` Q1)
+
+2026-11-30: `docs/design/SCRIPT_EXECUTION_CONTRACT.md` is amended (append-only, "Amendment 2026-11-30 (3.5 mail body: the last 4 KiB)"): the run mail carries the run fields and at most the last 4096 bytes of the masked output, as `script_run.output_tail` already stores it; no column, no migration, the stored size and the syslog line are unchanged. The mail output heading now reads "Output tail (masked, the last 4096 bytes at most; the full output is on the Jobs screen):", and the create dialog and the script settings editor show one sentence where the notify mode sends mail (`SCRIPT_MAIL_CONTENT_NOTE`). The S3.5c pin of `ScriptExecutionContractPinsTest` is enabled as `s3_5c_smtpMailCarriesLast4KibOfMaskedOutputWhenOutputExceeds4Kib` (row PROVEN, counts 46 PROVEN, 0 DEFECT). Automated validation only; no real-environment mail check.

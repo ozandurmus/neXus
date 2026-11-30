@@ -56,7 +56,6 @@ import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.jooq.tools.jdbc.MockConnection;
 import org.jooq.tools.jdbc.MockResult;
-import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import org.springframework.mock.web.MockHttpServletRequest;
@@ -148,7 +147,7 @@ import com.securityexpert.nexus.ui2.service.security.SessionHasher;
  * S3.4c  | Live wall-clock scheduled firing and single-run slot fencing             | REAL_ENV_ONLY Live Spring scheduler tick against PostgreSQL in Europe/Istanbul (checklist S01-S05)
  * S3.5a  | RFC 5424 syslog over UDP/TCP with run metadata and never output content  | PROVEN ScriptRunNotificationTest#theSyslogLineCarriesTheRunFieldsAndNeverTheOutput and #aSuccessfulRunIsAnInformationalLine mocked SyslogSink -&gt; real RFC 5424 UDP and octet-counted TCP wire frames via NotificationForwarder#tick now proven by ScriptExecutionContractPinsTest#s3_5a_syslogSendsRfc5424OverUdpAndTcpWithFieldsAndNeverOutputContent
  * S3.5b  | SMTP relay mail per run end (or failure-only) with fields + &lt;=4 KiB text | PROVEN ScriptRunNotificationTest#theMailCarriesTheFieldsAndAtMost4096BytesOfTheMaskedTail and #mailOnFailureOnlySendsNoMailForASuccessButStillTheSyslogLine mocked Mailer -&gt; real SmtpRelaySender MIME wire mail via NotificationForwarder#tick now proven by ScriptExecutionContractPinsTest#s3_5b_smtpRelayDeliversRunMailAndRespectsMailOnFailureOnly
- * S3.5c  | SMTP mail includes the FIRST 4 KiB of masked output when output &gt; 4 KiB  | DEFECT ScriptExecutionContractPinsTest#s3_5c_smtpMailCarriesFirst4KibOfMaskedOutputWhenOutputExceeds4Kib (@Disabled: ScriptRunNotifier mails script_run.output_tail, which holds the LAST 4 KiB from tailUtf8Bytes, omitting the first 4 KiB when output &gt; 4 KiB)
+ * S3.5c  | SMTP mail includes the LAST 4 KiB of masked output when output &gt; 4 KiB (contract amendment 2026-11-30)  | PROVEN ScriptExecutionContractPinsTest#s3_5c_smtpMailCarriesLast4KibOfMaskedOutputWhenOutputExceeds4Kib (the mail carries script_run.output_tail, the last 4 KiB from tailUtf8Bytes; the section 3.5 words "the first 4 KiB" were amended by PO 2026-11-30 15:10)
  * S3.5d  | Notification failure recorded on run; never fails or mutates completed   | PROVEN ScriptRunNotificationTest#aSendFailureIsRecordedFailedAndTheRunRowIsNeverTouched tested a FAILED run only -&gt; COMPLETED/SUCCESS run preserving outcome while joining FAILED notification row now proven by ScriptExecutionContractPinsTest#s3_5_notificationFailureRecordedWithoutFailingCompletedRun
  * S3.5e  | External syslog receiver and corporate SMTP / STARTTLS delivery          | REAL_ENV_ONLY Live syslog collector and SMTP relay / TLS handshake (checklist P1, P4, N01-N05)
  * S3.6a  | Screen editor/upload, 5-fire preview, egress, notify, Run now, history   | PROVEN ScriptExecutionServiceTest#appendOnlyMonotonicVersioningAndScheduleNextFiveFiresAndDeviceEgressWarning (plus frontend Vitest suites ScriptExecutionPanel.test.tsx and ScriptRunNotifications.test.tsx)
@@ -188,7 +187,7 @@ import com.securityexpert.nexus.ui2.service.security.SessionHasher;
  * B-10   | Versioned credential_refs; save-time &amp; run-time _2/_3 alias warnings     | PROVEN ScriptExecutionServiceTest#changingCredentialRefsInSettingsRecordsANewVersionWithTheSameBody and ScriptRunDispatchServiceTest#startReleasesBodyOnlyTheVersionRefsAndASessionOncePerEpoch never wired useCredentialSource on ScriptExecutionService -&gt; now proven by ScriptExecutionContractPinsTest#b10_credentialRefAliasCollisionWarnsAtSaveAndRunUsesExecutedVersionRefs (checklist M01)
  * B-11   | Output download operator+ writes audit_script_output_download pre-stream | PROVEN ScriptExecutionSecurityRouteTest#outputDownloadIsOperatorAndAboveOnly and ScriptSchedulerAndRunServiceTest#runNowControllerAndOutputDownloadWorkAndRefuseReplayViewer checked post-hoc count only -&gt; strict before-first-byte ordering and fail-closed audit refusal now proven by ScriptExecutionContractPinsTest#b11_outputDownloadWritesAuditBeforeStreaming (checklist R09)
  * B-12   | Five-field cron read in Europe/Istanbul by default (env zone override)   | PROVEN ScriptSchedulerAndRunServiceTest#scheduleIsReadInEuropeIstanbulByDefault passed ZoneOffset.UTC to ScriptScheduler -&gt; default Europe/Istanbul firing, UI2_SCRIPT_SCHEDULE_ZONE override/fallback, and 1h catch-up now proven by ScriptExecutionContractPinsTest#b12_schedulerUsesEuropeIstanbulAndOneHourCatchUp (checklist S01)
- * Rows: 45 PROVEN, 0 PARTIAL, 1 DEFECT, 5 REAL_ENV_ONLY, 8 SUPERSEDED_BY (59 clauses; reconciled 2026-11-26: every row whose closing test exists and passes is PROVEN; the S3.5c DEFECT waits for the PO's wording choice; REAL_ENV_ONLY rows wait for the PO's real-environment run)
+ * Rows: 46 PROVEN, 0 PARTIAL, 0 DEFECT, 5 REAL_ENV_ONLY, 8 SUPERSEDED_BY (59 clauses; reconciled 2026-11-30: every row whose closing test exists and passes is PROVEN; the former S3.5c DEFECT closed by the contract amendment 2026-11-30 (the mail carries the last 4 KiB); REAL_ENV_ONLY rows wait for the PO's real-environment run)
  * </pre>
  */
 class ScriptExecutionContractPinsTest {
@@ -909,17 +908,16 @@ class ScriptExecutionContractPinsTest {
     }
 
     /**
-     * Clause S3.5c (FROZEN contract section 3.5): "one mail per run end (or 'on failure only' per script) with the same
-     * fields and the first 4 KiB of masked output."
+     * Clause S3.5c (FROZEN contract section 3.5, amended 2026-11-30, PO 15:10): "one mail per run end (or 'on failure
+     * only' per script) with the same fields and the last 4 KiB of masked output." The original words "the first 4 KiB"
+     * are overridden by the amendment "3.5 mail body: the last 4 KiB".
      *
-     * <p>Contradiction found: {@code ScriptOutputMasking#maskThenTruncate} populates {@code script_run.output_tail} with
-     * {@code tailUtf8Bytes(..., 4096)} (the LAST 4 KiB, for section 3.3's inline Jobs-screen preview), and
-     * {@code ScriptRunNotifier} mails {@code script_run.output_tail} without storing or reading the first 4 KiB of
-     * masked output.</p>
+     * <p>{@code ScriptOutputMasking#maskThenTruncate} populates {@code script_run.output_tail} with
+     * {@code tailUtf8Bytes(..., 4096)} and {@code ScriptRunNotifier} mails it: the tail that holds a failure message.
+     * The full output stays on the Jobs screen and in the download.</p>
      */
-    @Disabled("S3.5c: ScriptRunNotifier mails script_run.output_tail (last 4 KiB from tailUtf8Bytes) instead of the first 4 KiB of masked output when output exceeds 4 KiB")
     @Test
-    void s3_5c_smtpMailCarriesFirst4KibOfMaskedOutputWhenOutputExceeds4Kib() throws Exception {
+    void s3_5c_smtpMailCarriesLast4KibOfMaskedOutputWhenOutputExceeds4Kib() throws Exception {
         FileArtefactStore store = newArtefactStore(tempDir.resolve("s3-5c-store"));
         InMemoryScriptRepo repo = new InMemoryScriptRepo();
         ScriptExecutionService service = new ScriptExecutionService(repo, credRefs(), null, store, FIXED_CLOCK, 65536);
@@ -954,8 +952,19 @@ class ScriptExecutionContractPinsTest {
 
             new NotificationForwarder(settingsStore, db.directBoundary(), null, null).tick();
             assertEquals(1, smtp.messages.size());
-            assertTrue(smtp.messages.get(0).contains(first4KibBanner),
-                    "Contract section 3.5 requires the mail to include the first 4 KiB of masked output");
+            String mail = smtp.messages.get(0);
+            assertTrue(mail.contains(last4KibTrailer),
+                    "Contract section 3.5 (amended 2026-11-30) requires the mail to include the last 4 KiB of masked output");
+            assertFalse(mail.contains(first4KibBanner),
+                    "The mail carries the tail only; the head of an output above 4 KiB is not mailed");
+            String marker = "the full output is on the Jobs screen):\n";
+            int at = mail.indexOf(marker);
+            assertTrue(at >= 0, mail);
+            String outputPart = mail.substring(at + marker.length());
+            int footer = outputPart.indexOf("\n\n");
+            if (footer >= 0) outputPart = outputPart.substring(0, footer + 1);
+            assertTrue(outputPart.getBytes(StandardCharsets.UTF_8).length <= 4096,
+                    "The output part of the mail is at most 4096 bytes");
         }
     }
 

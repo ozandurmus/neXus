@@ -63,6 +63,7 @@ import {
   notifySendsMail,
   parseEgressInput,
   readFileAsBase64,
+  SCRIPT_MAIL_CONTENT_NOTE,
   resolveRunAsOptions,
   resolveScheduleZone,
   validateFiveFieldCronShape,
@@ -733,6 +734,11 @@ function ScriptSettingsAndDetailCard({
                   </Typography>
                 }
               />
+              {notifySendsMail(notify) && (
+                <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="script-mail-content-note">
+                  {SCRIPT_MAIL_CONTENT_NOTE}
+                </Typography>
+              )}
               <TextField
                 select
                 size="small"
