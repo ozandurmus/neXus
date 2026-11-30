@@ -74,4 +74,15 @@ class PolicyHygienePrivacyTest {
         assertTrue(assessment.findings().stream().anyMatch(f -> f.evidence().equals("Shadowing: earlier sections not analysed.")));
         for (var f : assessment.findings()) assertEquals(f.evidence(), mask(f.evidence(), "evidence"), f.evidence());
     }
+
+    @Test void theGatewayAddressesReasonPassesTheMaskedProjectionAndAnUnlistedReasonDoesNot() {
+        String reason = PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE;
+        for (String key : List.of("shadowReason", "lookupReason", "statReason")) {
+            assertEquals(reason, mask(reason, key), key);
+            assertEquals(key.equals("statReason") ? "UNKNOWN" : "unsupported rule constraint", mask("gateway object address list is a secret", key), key);
+        }
+        assertEquals("Shadowing: " + reason + ".", mask("Shadowing: " + reason + ".", "evidence"));
+        assertEquals(reason, mask(reason, "objectReason"));
+        assertEquals("UNKNOWN", mask("gateway object address list is a secret", "objectReason"));
+    }
 }

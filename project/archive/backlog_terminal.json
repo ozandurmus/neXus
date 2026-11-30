@@ -738,6 +738,24 @@
       "priority": "P2",
       "target": "docs/design/POLICY_INSIGHTS_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__cp_gateway_incomplete_reason",
+      "category": "policy",
+      "title": "Hygiene and lookup: a Check Point gateway object without a complete address list gets its own UNKNOWN reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30 22:10, D-1 follow-up",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd2_fortigate_engine",
+      "category": "policy",
+      "title": "Zone matrix AFD-2: FortiGate policy evaluated on demand (engine, automated validation)",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT Amendment 2026-11-30 A.5 AFD-2",
+      "note": ""
     }
   ]
 }

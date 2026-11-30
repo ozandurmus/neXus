@@ -748,15 +748,13 @@ class ZoneMatrixEvaluatorTest {
         assertEquals(List.of("10.250.0.0-10.250.0.255"), res.zoneDefinitionGaps().get(0).unassignedPrivateRanges());
         assertFalse(res.zoneDefinitionGaps().get(1).unassignedPrivateRanges().isEmpty());
 
-        // Amendment 2026-11-30: stored FortiGate snapshots are not evaluated in this phase and say so (ASA is evaluated
-        // since delivery step AFD-1: ZoneMatrixAsaEvaluatorTest); any other vendor keeps section 5.8's
+        // Amendment 2026-11-30: ASA is evaluated since delivery step AFD-1 and FortiGate since AFD-2
+        // (ZoneMatrixAsaEvaluatorTest, ZoneMatrixFortiGateEvaluatorTest); any other vendor keeps section 5.8's
         // "not evaluated: policy not collected". Nothing else of the result depends on the text.
         Map<String, List<String>> expected = Map.of(
-                "FGT", List.of("VENDOR_NOT_EVALUATED_IN_PHASE",
-                        "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet"),
                 "X", List.of("POLICY_NOT_COLLECTED", "not evaluated: policy not collected"));
         EvaluationResult reference = null;
-        for (String vendor : List.of("FGT", "X")) {
+        for (String vendor : List.of("X")) {
             PolicySnapshot nonEval = new PolicySnapshot(meta("pol-" + vendor, vendor, vendor + "-Policy"), List.of(), Map.of());
             EvaluationResult nr = ZoneMatrixEvaluator.evaluate(nonEval, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
             assertFalse(nr.evaluated());
@@ -855,8 +853,9 @@ class ZoneMatrixEvaluatorTest {
         }
         for (View view : List.of(View.MASKED, View.NAMES)) {
             Map<String, Object> list = fx.service().policies(view, true);
-            // Delivery step AFD-1: the stored ASA policy is listed for an on-demand evaluation too (PAN and ASA).
-            assertEquals(2, ((List<?>) list.get("policies")).size(), view.name());
+            // Delivery steps AFD-1 / AFD-2: the stored ASA and FortiGate policies are listed for an on-demand
+            // evaluation too (PAN, ASA, FGT); the not-evaluated list below is unchanged until AFD-3.
+            assertEquals(3, ((List<?>) list.get("policies")).size(), view.name());
             Map<String, String> reasonByVendor = new TreeMap<>();
             for (Map<String, Object> row : (List<Map<String, Object>>) list.get("not_evaluated")) {
                 reasonByVendor.put((String) row.get("vendor"), (String) row.get("reason"));
