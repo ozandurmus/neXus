@@ -4,11 +4,32 @@ export const required: CsvField[] = ["source", "destination", "port", "protocol"
 const aliases: Record<CsvField, string[]> = {
   source: ["src", "srcip", "sourceip", "sourceaddress", "source"],
   destination: ["dst", "dstip", "destip", "destinationip", "destinationaddress", "destination", "dest"],
-  port: ["dstport", "destport", "destinationport", "dport"], protocol: ["proto", "protocol", "ipproto", "transport"],
+  port: ["dstport", "destport", "destinationport", "dport"], protocol: ["proto", "protocol", "ipproto", "ipprotocol", "transport"],
   time: ["time", "timestamp", "starttime", "eventtime", "devicetime"], action: ["action", "act", "deviceaction"],
   sourceZone: ["srczone", "sourcezone", "srcintf", "sourceinterface"], destinationZone: ["dstzone", "destinationzone", "dstintf", "destinationinterface"],
-  rule: ["rule", "ruleid", "rulename", "policyid", "policyname", "policy", "ruleuid"], count: ["count", "eventcount", "flowcount", "logcount"],
+  rule: ["rule", "ruleid", "rulename", "policyid", "policyname", "policy", "ruleuid"], count: ["count", "eventcount", "flowcount", "logcount", "repeatcount"],
 };
+/**
+ * Columns that only the rule-identity binding reads (ROU ledger amendment D17): a Check Point layer uuid narrows a rule uuid, and a Palo Alto
+ * firewall serial tells which device-group snapshot a shared rule belongs to. Never a hostname, an address or a name.
+ */
+export const bindingFields = ["layer", "device"] as const;
+export type BindingField = typeof bindingFields[number];
+export type OfflineField = CsvField | BindingField;
+const bindingAliases: Record<BindingField, string[]> = {
+  layer: ["layeruuid", "layeruid"],
+  device: ["serialnumber", "serial", "serialno", "deviceserial", "firewallserial"],
+};
+const normalized = (header: string) => header.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Layer and serial columns by exact header alias; a header that two columns share maps nothing. */
+export function detectBindingMapping(headers: string[]): Partial<Record<BindingField, string>> {
+  const mapping: Partial<Record<BindingField, string>> = {};
+  for (const field of bindingFields) {
+    const matches = headers.filter(h => bindingAliases[field].includes(normalized(h)));
+    if (matches.length === 1) mapping[field] = matches[0];
+  }
+  return mapping;
+}
 /** One quoted CSV cell; a value a spreadsheet would read as a formula is prefixed so it stays text. */
 export const csvCell = (cell: unknown) => {
   const text = String(cell ?? "");
@@ -18,9 +39,12 @@ export const csvText = (rows: readonly (readonly string[])[]) => rows.map(row =>
 export function detectMapping(headers: string[]): Partial<Record<CsvField, string>> {
   const mapping: Partial<Record<CsvField, string>> = {};
   for (const field of fields) {
-    const matches = headers.filter(h => aliases[field].includes(h.toLowerCase().replace(/[^a-z0-9]/g, "")));
+    const matches = headers.filter(h => aliases[field].includes(normalized(h)));
     if (matches.length === 1) mapping[field] = matches[0];
   }
+  // A rule uuid column (Check Point "rule_uid", Palo Alto "Rule UUID") is the identity the binding needs; it wins over a rule-name column next to it.
+  const identity = headers.filter(h => ["ruleuuid", "ruleuid"].includes(normalized(h)));
+  if (identity.length === 1) mapping.rule = identity[0];
   return mapping;
 }
 /** Read a bounded prefix only; raw preview remains in this component's memory. */

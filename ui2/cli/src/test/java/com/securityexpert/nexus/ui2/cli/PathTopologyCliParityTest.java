@@ -79,6 +79,10 @@ class PathTopologyCliParityTest {
                 Row.noBody("policy-offline-analysis", ANALYSIS));
         table.put("POST /api/v2/policy/policies/{id}/offline-analyses",
                 Row.multipartUpload("policy-offline-analysis-upload", POLICY, MAPPING_JSON, csvFile.toString()));
+        table.put("POST /api/v2/policy/offline-analyses",
+                Row.multipartUpload("policy-offline-analysis-upload-by-rule", MAPPING_JSON, csvFile.toString()));
+        table.put("GET /api/v2/policy/offline-analyses",
+                Row.noBody("policy-offline-upload-analyses", "00000000-0000-4000-8000-000000000000"));
         table.put("DELETE /api/v2/policy/offline-analyses/{id}",
                 Row.noBody("policy-offline-analysis-delete", ANALYSIS));
         table.put("POST /api/v2/path-analysis/query",
@@ -192,7 +196,7 @@ class PathTopologyCliParityTest {
         Files.writeString(csv, csvBody, StandardCharsets.UTF_8);
         Map<String, Row> table = commands(csv);
         List<String> routes = controllerRoutes();
-        assertEquals(12, routes.size(),
+        assertEquals(14, routes.size(),
                 "a controller's mapping count changed; extend PathTopologyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         assertRouteTableParity(routes, table);
@@ -261,6 +265,11 @@ class PathTopologyCliParityTest {
             assertEquals(PATH_VALIDATE_JSON, one(cli, seen, "path-validate", "@" + validateFile).body());
             assertEquals(OVERRIDE_JSON, one(cli, seen, "topology-override-add", "@" + overrideFile).body());
 
+            assertEquals("upload=00000000-0000-4000-8000-000000000000", one(cli, seen, "policy-offline-upload-analyses", "00000000-0000-4000-8000-000000000000").query());
+            Seen byRule = one(cli, seen, "policy-offline-analysis-upload-by-rule", "@" + mappingFile, csvFile.toString());
+            assertEquals("POST /api/v2/policy/offline-analyses", byRule.route(), "no policy in the address: the service binds by rule identity");
+            assertTrue(byRule.body().contains("name=\"mapping\"\r\n\r\n" + MAPPING_JSON));
+
             Seen upload = one(cli, seen, "policy-offline-analysis-upload", POLICY, "@" + mappingFile, csvFile.toString());
             assertTrue(upload.body().contains("name=\"mapping\"\r\n\r\n" + MAPPING_JSON));
             assertTrue(upload.body().contains("name=\"file\"; filename=\"flows.csv\""));
@@ -286,6 +295,10 @@ class PathTopologyCliParityTest {
                 new String[] {"policy-offline-analysis", ANALYSIS, "extra"},
                 new String[] {"policy-offline-analysis-upload", POLICY, MAPPING_JSON},
                 new String[] {"policy-offline-analysis-upload", POLICY, MAPPING_JSON, missing.toString()},
+                new String[] {"policy-offline-analysis-upload-by-rule"},
+                new String[] {"policy-offline-analysis-upload-by-rule", MAPPING_JSON},
+                new String[] {"policy-offline-analysis-upload-by-rule", MAPPING_JSON, missing.toString()},
+                new String[] {"policy-offline-analysis-upload-by-rule", POLICY, MAPPING_JSON, missing.toString()},
                 new String[] {"policy-offline-analysis-delete"},
                 new String[] {"policy-offline-analysis-delete", ".."},
                 new String[] {"policy-offline-analysis-delete", ANALYSIS, "extra"},

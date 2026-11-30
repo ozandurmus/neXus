@@ -187,8 +187,8 @@ it("shows the locked dropzone before a policy is chosen -- Role: not permitted f
   expect(zone).toHaveTextContent("0 stored analyses · select a stored policy to list its analyses.");
   expect(listOfflineAnalyses).not.toHaveBeenCalled();
   unmount();
-  // a role that may upload is told what it still needs: a policy
-  const second = render(<PolicyOfflineTab policy="" openRule={vi.fn()} />);
+  // One rule still needs a policy: a role that may upload is told so (Whole policy needs none when the rule column is mapped, D17)
+  const second = render(<PolicyOfflineTab policy="" mode="rule" openRule={vi.fn()} />);
   expect(screen.getByRole("group", { name: "SIEM CSV upload" })).toHaveTextContent("Drop a SIEM CSV here · Select a stored policy first");
   second.unmount();
   vi.mocked(listOfflineAnalyses).mockReturnValue(new Promise(() => undefined));

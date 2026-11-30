@@ -40,7 +40,7 @@ export function RuleUsageScreen() {
   return (
     <ScreenRoot screenType="tool">
       <ScreenHeader title="Rule object usage"
-        subtitle="Check a log export against one stored policy: which of a rule's objects carried traffic in that period, and which never did." />
+        subtitle="Check a log export against the stored policies: which of a rule's objects carried traffic in that period, and which never did. A log with a rule column finds its own policy." />
       {catalog === null ? <StatePanel variant="empty" title="Reading the stored policies…" announce="status" />
         : failure ? (isRestricted(failure)
           ? <RestrictedPanel area="Rule object usage" />
@@ -55,12 +55,13 @@ export function RuleUsageScreen() {
               <ToggleButton value="policy">Whole policy</ToggleButton>
             </ToggleButtonGroup>
             <TextField select size="small" label="Policy snapshot" value={catalog.some((p) => p.id === policy) ? policy : ""} sx={{ minWidth: 280, maxWidth: 420, flex: 1 }}
-              helperText="The stored snapshot the export is checked against"
+              helperText="Optional: leave empty and map the rule column, and each row goes to the stored policy that holds its rule"
               onChange={(e) => { setPolicy(e.target.value); writeUrlParams({ policy_id: e.target.value }); }}>
+              <MenuItem value="">Find the policy from the rule column</MenuItem>
               {catalog.map((p) => <MenuItem key={p.id} value={p.id}>{policyOptionLabel(p, catalog)}</MenuItem>)}
             </TextField>
           </Stack>
-          <PolicyOfflineTab key={policy} policy={policy} mode={mode}
+          <PolicyOfflineTab key={policy} policy={policy} mode={mode} policyLabel={(id) => { const found = catalog.find((p) => p.id === id); return found ? policyOptionLabel(found, catalog) : id; }}
             openRule={(ruleId) => navigateTo(`?screen=policy&policy_id=${encodeURIComponent(policy)}&rule=${encodeURIComponent(ruleId)}`)} />
         </>}
     </ScreenRoot>

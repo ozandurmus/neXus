@@ -2776,8 +2776,14 @@ export interface OfflineRule {
   unseenMembers: { memberId: string; name: string; dimension: string }[];
   narrowing: { memberStatus?: string; suggestionNote?: string; observedSource?: string[]; observedDestination?: string[];
     observedService?: string[]; coveragePercent?: number; coveredFlows?: number; caution?: string };
-  /** One-rule mode only: every object and nested member of the rule's source, destination and service cells. */
+  /** One-rule mode: every object and nested member of the rule's source, destination and service cells. Whole-policy mode: a capped list (NOT_SEEN first), see objectUsageTruncated. */
   objectUsage?: RuleObjectUsage[];
+  /** Whole-policy mode only (ROU ledger L7). */
+  attributionChangedRows?: number;
+  objectStates?: { used: number; notSeen: number; notAuditable: number; unknown: number };
+  objectUsageTruncated?: boolean;
+  /** Whole-policy mode with a rule column: flows the log gave to this rule while the lookup engine could not decide, per reason. */
+  unknownStats?: { statReason: string; count: number }[];
 }
 export interface OfflineAnalysisResult extends OfflineAnalysisSummary {
   /** Collection time of the stored policy snapshot the sample was evaluated against; absent from an analysis stored before it was recorded. */
@@ -2787,7 +2793,8 @@ export interface OfflineAnalysisResult extends OfflineAnalysisSummary {
   parseStats: { statReason: string; count: number }[]; unknownStats: { statReason: string; count: number }[];
   verdictStats: { statReason: string; count: number }[]; rules: OfflineRule[];
   /** One-rule mode: rows that belong to other rules, counted and set aside. */
-  otherRuleRows?: number;
+  otherRuleRows?: number;  /** Whole-policy mode with a rule column: reasons every evaluated flow carries, said once; policyLimitedFlows is the number of evaluated flows they apply to. */
+  policyLimitations?: { statReason: string }[]; policyLimitedFlows?: number;
 }
 export function listOfflineAnalyses(policy: string, page = 0): Promise<{ analyses: OfflineAnalysisSummary[]; canManage: boolean }> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/offline-analyses?page=${page}`, "GET");
@@ -2809,6 +2816,18 @@ async function offlineMutation<T>(path: string, method: "POST" | "DELETE", body?
 export function uploadOfflineAnalysis(policy: string, file: File, mapping: Record<string, string>): Promise<{ id: string }> {
   const body = new FormData(); body.append("mapping", JSON.stringify(mapping)); body.append("file", file);
   return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/offline-analyses`, "POST", body);
+}
+/** What became of the rows of one upload bound by rule identity (ROU ledger amendment D17); counters only, never an identity value. */
+export interface OfflineBinding {
+  totalRows: number; totalFlows: number; storedPolicies: number; otherRuleRows: number;
+  rows: Record<string, number>; flows: Record<string, number>;
+}
+export interface OfflineBoundAnalysis { id: string; policyId: string; rowCount: number; flowCount: number; attributedFlows: number }
+export interface OfflineBoundUpload { id: string; uploadId: string; analyses: OfflineBoundAnalysis[]; binding: OfflineBinding }
+/** An upload with no policy: the service gives each row to the stored policy that holds its rule identity. Needs the `rule` column in the mapping. */
+export function uploadBoundOfflineAnalysis(file: File, mapping: Record<string, string>): Promise<OfflineBoundUpload> {
+  const body = new FormData(); body.append("mapping", JSON.stringify(mapping)); body.append("file", file);
+  return offlineMutation("/api/v2/policy/offline-analyses", "POST", body);
 }
 export function deleteOfflineAnalysis(id: string): Promise<{ deleted: boolean }> {
   return offlineMutation(`/api/v2/policy/offline-analyses/${encodeURIComponent(id)}`, "DELETE");

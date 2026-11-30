@@ -22,6 +22,15 @@ public final class OfflineAnalysisRepository {
             + "from policy_offline_analysis where policy_id = {0} order by created_at desc, analysis_id limit 50 offset {1}", policy, (long) page * 50)
             .map(row -> row.get("result", String.class)));
     }
+    /** The analyses one upload was split into (ROU ledger amendment D17): they share the upload id kept in their aggregates. */
+    public List<String> listByUpload(String uploadId) {
+        return transactions.inTransaction(db -> db.fetch("select jsonb_build_object('id', analysis_id, 'policyId', policy_id, "
+            + "'createdAt', created_at, 'fileName', file_name, 'uploader', uploader, 'rowCount', aggregates->'rowCount', "
+            + "'attributedFlows', aggregates->'attributedFlows', 'periodStart', aggregates->'periodStart', 'periodEnd', aggregates->'periodEnd', "
+            + "'binding', aggregates->'binding')::text as result "
+            + "from policy_offline_analysis where aggregates->'binding'->>'uploadId' = {0} order by created_at, analysis_id limit 200", uploadId)
+            .map(row -> row.get("result", String.class)));
+    }
     public Optional<String> find(String id) {
         return transactions.inTransaction(db -> db.fetch("select (aggregates || jsonb_build_object('id', analysis_id, "
             + "'policyId', policy_id, 'createdAt', created_at, 'fileName', file_name, 'uploader', uploader))::text as result "

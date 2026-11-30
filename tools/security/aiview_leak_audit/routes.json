@@ -110,6 +110,7 @@
   "/api/v2/policy/ha-pairs",
   "/api/v2/policy/hygiene-summary",
   "/api/v2/policy/objects/synthetic-ref",
+  "/api/v2/policy/offline-analyses",
   "/api/v2/policy/offline-analyses/synthetic-ref",
   "/api/v2/policy/policies/synthetic-ref",
   "/api/v2/policy/policies/synthetic-ref/history",

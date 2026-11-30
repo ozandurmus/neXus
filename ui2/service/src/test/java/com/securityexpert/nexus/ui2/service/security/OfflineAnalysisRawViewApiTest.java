@@ -216,9 +216,11 @@ class OfflineAnalysisRawViewApiTest {
             }
         }
         assertEquals(new TreeSet<>(List.of("[GET] /api/v2/policy/policies/{id}/offline-analyses", "[GET] /api/v2/policy/offline-analyses/{id}",
-            "[DELETE] /api/v2/policy/offline-analyses/{id}", "[POST] /api/v2/policy/policies/{id}/offline-analyses")), routes);
+            "[DELETE] /api/v2/policy/offline-analyses/{id}", "[POST] /api/v2/policy/policies/{id}/offline-analyses",
+            "[POST] /api/v2/policy/offline-analyses", "[GET] /api/v2/policy/offline-analyses")), routes);
         assertEquals(Set.of("GET /api/v2/policy/policies/*/offline-analyses", "GET /api/v2/policy/offline-analyses/*",
-            "DELETE /api/v2/policy/offline-analyses/*", "POST /api/v2/policy/policies/*/offline-analyses"),
+            "DELETE /api/v2/policy/offline-analyses/*", "POST /api/v2/policy/policies/*/offline-analyses",
+            "POST /api/v2/policy/offline-analyses", "GET /api/v2/policy/offline-analyses"),
             SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream().filter(r -> r.contains("offline")).collect(java.util.stream.Collectors.toSet()));
         for (Method method : offlineMethods) {
             assertEquals(ResponseEntity.class, method.getReturnType(), method.getName());

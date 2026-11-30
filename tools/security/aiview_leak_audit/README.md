@@ -17,7 +17,7 @@ Files:
   column of each settings, Packet Analysis, report, support-bundle, path-analysis, log-detection and SNMP-polling table).
 - `probe.mjs` + `core.mjs` -- zero-dependency Node probe; opens a machine session as aiview, walks `routes.json`,
   hashes every token of every response body and header with the same salt and normalization, counts matches.
-- `routes.json` -- the 157 GET routes the golden decision table lets replay_viewer call (PERMIT), static/health/SAML
+- `routes.json` -- the 158 GET routes the golden decision table lets replay_viewer call (PERMIT), static/health/SAML
   routes removed. Regenerate: `python3 tools/security/aiview_leak_audit/gen_routes.py` (a test fails when stale).
 - `probe-pod.yaml` -- one-shot pod (e2e image, same labels and machine-token secret as the `ui2-e2e` job).
 

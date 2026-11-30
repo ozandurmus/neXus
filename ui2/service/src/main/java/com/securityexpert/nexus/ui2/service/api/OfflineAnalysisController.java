@@ -24,12 +24,16 @@ public final class OfflineAnalysisController {
     private final ObjectMapper json = new ObjectMapper();
     private final Semaphore uploads = new Semaphore(1);
     private final PolicyBulkhead heavy;
+    private final OfflineRuleBinder binder;
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac) {
         this(policies, analyses, rbac, new PolicyBulkhead());
     }
-    @org.springframework.beans.factory.annotation.Autowired
     public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy) {
-        this.policies = policies; this.analyses = analyses; this.rbac = rbac; this.heavy = heavy;
+        this(policies, analyses, rbac, heavy, new OfflineRuleBinder(policies));
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public OfflineAnalysisController(PolicyQueryService policies, OfflineAnalysisService analyses, RbacEvaluator rbac, PolicyBulkhead heavy, OfflineRuleBinder binder) {
+        this.policies = policies; this.analyses = analyses; this.rbac = rbac; this.heavy = heavy; this.binder = binder;
     }
     @GetMapping("/api/v2/policy/policies/{id}/offline-analyses")
     public ResponseEntity<?> list(@PathVariable String id, @RequestParam(defaultValue = "0") int page, HttpServletRequest request) {
@@ -47,12 +51,92 @@ public final class OfflineAnalysisController {
     }
     @PostMapping(path = "/api/v2/policy/policies/{id}/offline-analyses", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<?> upload(@PathVariable String id, HttpServletRequest request) {
+        record Analysed(String filename, Map<String, Object> result) {}
+        var snapshot = new java.util.concurrent.atomic.AtomicReference<com.securityexpert.nexus.ui2.policy.PolicySnapshot>();
+        return guardedUpload(request, () -> {
+            var found = policies.find(id);
+            if (found.isEmpty()) return error(404, "POLICY_NOT_FOUND");
+            snapshot.set(found.get()); return null;
+        }, (mapping, filename, csv) -> {
+            String ruleId = mapping.remove("ruleId");
+            return new Analysed(filename, OfflineAnalysis.analyze(snapshot.get(), csv, mapping, ruleId));
+        }, done -> {
+            String analysis = analyses.save(id, actor(request), done.filename(), done.result());
+            return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(Map.of("id", analysis)));
+        });
+    }
+    /** Most policies one upload may be split into; each analysis is held until all are computed, then stored. */
+    static final int MAX_POLICIES_PER_UPLOAD = 50;
+    private static final java.util.regex.Pattern UPLOAD_ID = java.util.regex.Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
+    /**
+     * An upload that names its policy by rule identity (ROU ledger amendment D17): the mapping carries a {@code rule} column and the
+     * service gives each row to the stored policy that holds that rule. One upload may become several analyses that share an upload id.
+     * Without a rule column there is nothing to bind by and the request is refused with {@code POLICY_REQUIRED}: that case keeps the
+     * policy-bound route above.
+     */
+    @PostMapping(path = "/api/v2/policy/offline-analyses", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> uploadBound(HttpServletRequest request) {
+        record Bound(String filename, String uploadId, OfflineRuleBinder.Result result, List<Map<String, Object>> results, long otherRuleRows) {}
+        return guardedUpload(request, () -> null, (mapping, filename, csv) -> {
+            String ruleId = mapping.remove("ruleId");
+            var bound = binder.bind(csv, mapping);
+            if (bound.buckets().size() > MAX_POLICIES_PER_UPLOAD)
+                throw new IllegalArgumentException("BIND_POLICY_LIMIT: more than " + MAX_POLICIES_PER_UPLOAD + " policies in one upload; split the file");
+            String uploadId = UUID.randomUUID().toString();
+            var results = new ArrayList<Map<String, Object>>(); long otherRuleRows = 0;
+            var ordered = new ArrayList<>(bound.buckets().values());
+            ordered.sort(Comparator.comparingLong((OfflineRuleBinder.Bucket b) -> b.flows).reversed().thenComparing(b -> b.policyId));
+            for (var bucket : ordered) {
+                var snapshot = policies.find(bucket.policyId);
+                if (snapshot.isEmpty() || ruleId != null && !holds(snapshot.get(), ruleId)) { otherRuleRows += bucket.rows; bucket.take(); continue; }
+                var result = new LinkedHashMap<>(OfflineAnalysis.analyze(snapshot.get(), new ByteArrayInputStream(bucket.take()), mapping, ruleId));
+                var binding = new LinkedHashMap<String, Object>();
+                binding.put("uploadId", uploadId); binding.put("policyRows", bucket.rows); binding.put("policyFlows", bucket.flows);
+                binding.put("totalRows", bound.totalRows()); binding.put("totalFlows", bound.totalFlows());
+                binding.put("rows", bound.rows()); binding.put("flows", bound.flows()); binding.put("storedPolicies", bound.storedPolicies());
+                binding.put("policiesInUpload", bound.buckets().size());
+                result.put("binding", binding);
+                results.add(result);
+            }
+            return new Bound(filename, uploadId, bound, results, otherRuleRows);
+        }, done -> {
+            var saved = new ArrayList<Map<String, Object>>();
+            for (var result : done.results()) {
+                String analysis = analyses.save((String) result.get("policyId"), actor(request), done.filename(), result);
+                saved.add(Map.of("id", analysis, "policyId", result.get("policyId"), "rowCount", result.get("rowCount"),
+                    "flowCount", result.get("flowCount"), "attributedFlows", result.get("attributedFlows")));
+            }
+            var binding = new LinkedHashMap<String, Object>();
+            binding.put("totalRows", done.result().totalRows()); binding.put("totalFlows", done.result().totalFlows());
+            binding.put("rows", done.result().rows()); binding.put("flows", done.result().flows());
+            binding.put("storedPolicies", done.result().storedPolicies()); binding.put("otherRuleRows", done.otherRuleRows());
+            var body = new LinkedHashMap<String, Object>();
+            body.put("id", saved.isEmpty() ? "" : saved.get(0).get("id")); body.put("uploadId", done.uploadId());
+            body.put("analyses", saved); body.put("binding", binding);
+            return ResponseEntity.status(saved.isEmpty() ? 200 : 201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(body));
+        });
+    }
+    /** The analyses one upload was split into. */
+    @GetMapping("/api/v2/policy/offline-analyses")
+    public ResponseEntity<?> listUpload(@RequestParam("upload") String upload) {
+        if (!UPLOAD_ID.matcher(upload).matches()) return error(400, "INVALID_UPLOAD");
+        return ok(Map.of("analyses", analyses.listByUpload(upload)));
+    }
+    private static boolean holds(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot, String ruleId) {
+        for (var section : snapshot.sections()) for (var rule : section.rules()) if (ruleId.equals(rule.id()) || ruleId.equals(rule.uuid())) return true;
+        return false;
+    }
+
+    /** Reads the mapping, then the file, of one multipart upload; runs {@code compute} on the CSV stream and {@code finish} on its result. */
+    private interface Compute<T> { T run(Map<String, String> mapping, String filename, InputStream csv) throws IOException; }
+    private <T> ResponseEntity<?> guardedUpload(HttpServletRequest request, java.util.function.Supplier<ResponseEntity<?>> precheck,
+            Compute<T> compute, java.util.function.Function<T, ResponseEntity<?>> finish) {
         if (!canManage(request)) return error(403, "ADMIN_REQUIRED");
         if (!uploads.tryAcquire()) return error(429, "ANALYSIS_BUSY: retry after the current upload completes");
         var permit = heavy.tryEnter();
         if (permit == null) { uploads.release(); return PolicyBulkhead.busy(); }
         try {
-            var snapshot = policies.find(id); if (snapshot.isEmpty()) return error(404, "POLICY_NOT_FOUND");
+            var refused = precheck.get(); if (refused != null) return refused;
             var upload = new FileUpload(); upload.setSizeMax(OfflineCsv.MAX_BYTES + 65536); upload.setFileSizeMax(OfflineCsv.MAX_BYTES);
             upload.setFileCountMax(2); upload.setHeaderEncoding("UTF-8");
             var parts = upload.getItemIterator(new UploadContext() {
@@ -70,7 +154,6 @@ public final class OfflineAnalysisController {
             Map<String, String> mapping;
             try { mapping = json.readValue(new String(mappingBytes, StandardCharsets.UTF_8), new TypeReference<Map<String, String>>() {}); }
             catch (IOException invalid) { return error(400, "CSV_MAPPING: mapping must be a JSON object of field/header names"); }
-            String ruleId = mapping.remove("ruleId");
             if (!parts.hasNext()) return error(400, "CSV_FILE_REQUIRED");
             var file = parts.next();
             if (file.isFormField() || !file.getFieldName().equals("file")) return error(400, "CSV_FILE_REQUIRED");
@@ -80,17 +163,16 @@ public final class OfflineAnalysisController {
             String lowerName = filename.toLowerCase(Locale.ROOT); boolean gzip = lowerName.endsWith(".csv.gz");
             if (filename.isBlank() || filename.length() > 200 || filename.chars().anyMatch(Character::isISOControl)
                     || !(gzip || lowerName.endsWith(".csv"))) return error(400, "CSV_FILENAME: upload a .csv or .csv.gz file with a name of at most 200 characters");
-            Map<String, Object> result;
+            T result;
             // A .csv.gz body is inflated while it streams, before the analysis: the 100 MB limit then counts decompressed bytes
             // and the multipart caps above keep bounding the compressed upload.
-            try (var stream = file.openStream(); var csv = gzip ? OfflineCsv.gzip(stream) : stream) { result = OfflineAnalysis.analyze(snapshot.get(), csv, mapping, ruleId); }
+            try (var stream = file.openStream(); var csv = gzip ? OfflineCsv.gzip(stream) : stream) { result = compute.run(mapping, filename, csv); }
             if (parts.hasNext()) return error(400, "MULTIPART_PARTS: exactly mapping and one file are allowed");
-            String analysis = analyses.save(id, actor(request), filename, result);
-            return ResponseEntity.status(201).cacheControl(CacheControl.noStore()).body(new PolicyResponse(Map.of("id", analysis)));
+            return finish.apply(result);
         } catch (IllegalArgumentException invalid) {
             String message = invalid.getMessage();
             return error(message != null && message.startsWith("CSV_SIZE_LIMIT") ? 413 : 400,
-                message != null && message.matches("(?:CSV_[A-Z_]+|RULE_NOT_FOUND|RULE_AMBIGUOUS|SNAPSHOT_IDENTITY|AGGREGATE_LIMIT): [A-Za-z0-9 ,;./()-]+") ? message : "CSV_INVALID");
+                message != null && message.matches("(?:CSV_[A-Z_]+|RULE_NOT_FOUND|RULE_AMBIGUOUS|SNAPSHOT_IDENTITY|AGGREGATE_LIMIT|POLICY_REQUIRED|BIND_[A-Z_]+): [A-Za-z0-9 ,;./()-]+") ? message : "CSV_INVALID");
         } catch (IOException invalid) {
             // Multipart exceptions may contain filenames or raw data: never echo or log them.
             return error(400, "CSV_UPLOAD_INVALID: UTF-8 CSV only, maximum 100 MB, valid multipart required");

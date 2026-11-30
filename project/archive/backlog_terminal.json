@@ -423,6 +423,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 7",
       "note": ""
+    },
+    {
+      "id": "rule_object_usage__bind_rows_by_rule_identity",
+      "category": "ui2",
+      "title": "Rule object usage: attribute every uploaded row to its stored policy by rule identity, no policy selection (ledger amendment D17)",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT",
+      "note": ""
     }
   ]
 }
