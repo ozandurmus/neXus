@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Box, Button, Chip, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { downloadPolicyHygiene, getPolicyHygiene, getPolicyRule, type PolicyHygieneCoverage, type PolicyHygienePage, type PolicyRuleDetail } from "../auth/adminApi";
-import { RuleFields, blockedByLabel, policyFailureText, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
+import { RuleFields, blockedByLabel, hitsNotReadVendorName, policyFailureText, reasonGroupFor, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
 
@@ -72,7 +72,8 @@ export function hygieneReasonBreakdown(rows: PolicyHygienePage["rows"], policyWi
   return [...byGroup.values()].sort((a, b) => b.rules - a.rules);
 }
 
-export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = "" }: { policy: string; openRule: (id: string, days: number) => void; openObject: (id: string) => void; initialClass?: string }) {
+export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = "", vendor }: { policy: string; openRule: (id: string, days: number) => void; openObject: (id: string) => void; initialClass?: string; vendor?: string }) {
+  const hitsNotReadName = hitsNotReadVendorName(vendor);
   const [data, setData] = useState<PolicyHygienePage | null>(null), [error, setError] = useState("");
   const [findingClass, setClass] = useState(classes.includes(initialClass) ? initialClass : ""), [severity, setSeverity] = useState(""), [days, setDays] = useState(90), [page, setPage] = useState(0);
   const [revision, setRevision] = useState(0), [exporting, setExporting] = useState(false);
@@ -122,7 +123,7 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
           {breakdown.map(row => <Box component="li" key={row.group.key} data-reason-group={row.group.key} title={row.reasons.join("\n")} sx={{ fontSize: 12, display: "flex", gap: 1, alignItems: "baseline", minWidth: 0 }}>
             <Box component="span" sx={{ fontVariantNumeric: "tabular-nums", fontWeight: 700, minWidth: 36, textAlign: "right" }}>{n(row.rules)}</Box>
             <Box sx={{ minWidth: 0 }}><Box component="span" sx={{ fontWeight: 600 }}>{row.group.label}</Box>
-              <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, lineHeight: 1.25 }}>{row.group.explain}</Typography></Box>
+              <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, lineHeight: 1.25 }}>{reasonGroupFor(row.group, vendor).explain}</Typography></Box>
           </Box>)}
         </Box>
       </>}
@@ -149,10 +150,13 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
       <TextField select size="small" label="Severity" value={severity} onChange={e => { setSeverity(e.target.value); setPage(0); }} sx={{ minWidth: 140 }}>
         <MenuItem value="">All severities</MenuItem>{["HIGH", "MEDIUM", "LOW"].map(s => <MenuItem key={s} value={s}>{s}</MenuItem>)}
       </TextField>
-      <TextField size="small" type="number" label="Unused threshold (days)" value={days} error={!validDays} helperText={!validDays ? "Enter 1–36500 whole days" : undefined}
+      <TextField size="small" type="number" label="Unused threshold (days)" value={days} disabled={!!hitsNotReadName} error={!validDays}
+        helperText={hitsNotReadName ? `Not used: hit counters are not read for ${hitsNotReadName} in this phase` : !validDays ? "Enter 1–36500 whole days" : undefined}
         onChange={e => { setDays(Number(e.target.value)); setPage(0); }} inputProps={{ min: 1, max: 36500 }} />
       <Button disabled={!data || exporting || !validDays} onClick={() => void exportCsv()}>{exporting ? "Exporting…" : "Export hygiene CSV"}</Button>
     </Stack>
+    {hitsNotReadName && findingClass === "unused" && <Typography role="status" variant="caption" display="block" sx={{ mb: 1, color: m3.warningInk }}>
+      The unused class needs hit counters; none are read for {hitsNotReadName} in this phase, so its rules are UNKNOWN, not unused.</Typography>}
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(n => n + 1)}>Retry hygiene</Button></Box>}
     {!data && !error && validDays && <Typography role="status">Loading hygiene…</Typography>}
     {data && data.total === 0 && <Typography role="status">No hygiene findings match these filters.</Typography>}

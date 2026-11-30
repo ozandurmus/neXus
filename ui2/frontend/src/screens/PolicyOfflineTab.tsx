@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 import { deleteOfflineAnalysis, getOfflineAnalysis, listOfflineAnalyses, uploadBoundOfflineAnalysis, uploadOfflineAnalysis, type OfflineAnalysisResult, type OfflineAnalysisSummary, type OfflineBoundUpload } from "../auth/adminApi";
-import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, bindingFields, csvText, fields, gzipPreviewText, isCsvName, isGzipName, parsePreview, headerDigest, rememberMapping, rememberedMapping, required, suggestMapping, type OfflineField } from "./offlineCsv";
+import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, bindingFields, csvText, fields, gzipPreviewText, isCsvName, isGzipName, parsePreview, presetName, headerDigest, rememberMapping, rememberedMapping, required, suggestMapping, type OfflineField } from "./offlineCsv";
 import { RuleUsagePicker, type RuleChoice } from "./RuleUsagePicker";
 import { RuleUsagePolicyResult } from "./RuleUsagePolicyResult";
 import { RuleUsageResult, ruleUsageCsv } from "./RuleUsageResult";
@@ -230,6 +230,7 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
               {preview.headers.map(header => <MenuItem key={header} value={header}>{header}</MenuItem>)}
             </TextField>)}
         </Stack>
+        {!previewNote && presetName(preview.headers) && <Typography variant="body2" role="note" data-mapping-preset>Mapped as a {presetName(preview.headers)} - check the columns before you start</Typography>}
         <Typography variant="caption">The columns are a suggestion read from the header. Action is informational; the stored policy decides. A rule value must equal the stored rule id, UID or unambiguous name.{digest ? " A confirmed mapping is remembered in this browser for the next file with the same header; nothing of the file is kept." : ""}</Typography>
         {!previewNote && <Box sx={{ overflow: "auto", maxHeight: 300 }}><Table size="small" aria-label="CSV preview, first 20 rows"><TableHead><TableRow>{preview.headers.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead>
           <TableBody>{preview.rows.map((row, i) => <TableRow key={i}>{row.map((value, j) => <TableCell key={j}>{value}</TableCell>)}</TableRow>)}</TableBody></Table></Box>}

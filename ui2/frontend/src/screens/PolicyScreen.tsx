@@ -12,7 +12,7 @@ import { JobTranscriptDrawer } from "./JobTranscriptDrawer";
 import { m3 } from "../theme/m3Theme";
 import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../auth/adminApi";
 
-import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, type FreshnessState } from "./PolicyRuleViewer";
+import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
 import { PaginationFooter } from "../shell/DataTable";
@@ -366,7 +366,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   // The tab is part of the address (a shared link opens on it); replaced, never pushed.
   const setTab = useCallback((next: PolicyTab) => { setTabState(next); writeUrlParams({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next] }); }, []);
   const [installationOpen, setInstallationOpen] = useState(false);
-  const [usage, setUsage] = useState<UsagePreset>("");
+  const [usageChoice, setUsage] = useState<UsagePreset>("");
   const [hitDays, setHitDays] = useState(90);
   const [hygieneClass, setHygieneClass] = useState("");
   const [page, setPage] = useState(0);
@@ -377,6 +377,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<PolicyPage | null>(null);
+  // Cisco ASA and FortiGate hit counters are not read in this phase (PO 2026-11-14 decision 7): no usage preset can match, so none is ever sent for them.
+  const usageVendor = selected ? (data?.metadata.id === selected ? data.metadata : catalog.find(policy => policy.id === selected))?.vendor : undefined;
+  const hitsNotReadName = hitsNotReadVendorName(usageVendor);
+  const usage: UsagePreset = hitsNotReadName ? "" : usageChoice;
+  useEffect(() => { if (hitsNotReadName && usageChoice) setUsage(""); }, [hitsNotReadName, usageChoice]);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState("");
   const [revision, setRevision] = useState(0);
@@ -818,7 +823,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
           <PolicyChangesTab key={revision} policies={catalog} devices={targets} openRule={(policy, rule) => void openRuleId(rule, 90, policy)} />
         </>}
         {tab === "Hygiene" && (selected || loadingTree || error
-          ? <PolicyHygieneTab key={`${selected}:${revision}:${hygieneClass}`} policy={selected} initialClass={hygieneClass} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
+          ? <PolicyHygieneTab key={`${selected}:${revision}:${hygieneClass}`} policy={selected} vendor={headerMetadata?.vendor} initialClass={hygieneClass} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
           : <>
             {/* No container open: the fleet first (C2), then the containers to open. */}
             {!loadingTree && !error && <PolicyHygieneFleet rows={policyRows} now={now}
@@ -860,7 +865,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   ? <Box key={f.layerRef} role="status"><Typography variant="body2">{UNKNOWN_PART_SENTENCE}</Typography></Box>
                   : <Box key={f.layerRef} role="alert"><Typography variant="body2">{f.layerName || f.layerRef}{f.offset !== undefined ? ` · offset ${f.offset}` : ""}: {isMapperFailure(f.reason) ? `${failureText(f.reason)} (${f.reason})` : failureSentence(f.reason)}</Typography><FailureDetails reason={f.reason} allowed={canCollect} /></Box>)}</Box>}
             {selected && <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
-              <TextField select label="Usage filter" size="small" value={usage} sx={{ minWidth: 200, flex: "none" }} onChange={e => { setUsage(e.target.value as UsagePreset); setPage(0); }}>
+              <TextField select label="Usage filter" size="small" value={usage} disabled={!!hitsNotReadName} sx={{ minWidth: 200, flex: "none" }}
+                helperText={hitsNotReadName ? `Hit counters are not read for ${hitsNotReadName} in this phase, so usage filters cannot match` : undefined}
+                onChange={e => { setUsage(e.target.value as UsagePreset); setPage(0); }}>
                 <MenuItem value="">All usage evidence</MenuItem><MenuItem value="unused90">Unused 90 d</MenuItem><MenuItem value="inactive">Unused N days</MenuItem>
                 {/* The same words as the table cell: zero counted hits say nothing about before the counters' window, so never "never". */}
                 <MenuItem value="never">No hits recorded (0 hits)</MenuItem><MenuItem value="recent30">Hit in last 30 d</MenuItem>
