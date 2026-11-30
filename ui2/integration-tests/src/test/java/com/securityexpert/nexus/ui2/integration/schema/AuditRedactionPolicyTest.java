@@ -408,6 +408,31 @@ class AuditRedactionPolicyTest {
             "log_finding_suppression.suppression_id", "log_finding_suppression.rule_kind", "log_finding_suppression.rule_key",
             "log_finding_suppression.device_ids", "log_finding_suppression.created_at", "log_finding_suppression.expires_at",
             "log_finding_suppression.revoked_at",
+            // rou_ledger_upload and rou_ledger_gateway_alias (V286): ids, scope, dates, closed words, counts and opaque device ids;
+            // the query label, digest, actors and the gateway log value are tier-2 redacted
+            "rou_ledger_upload.upload_id", "rou_ledger_upload.scope", "rou_ledger_upload.day", "rou_ledger_upload.gateway_set",
+            "rou_ledger_upload.variant", "rou_ledger_upload.collapse_prefix", "rou_ledger_upload.ledger_time_zone",
+            "rou_ledger_upload.created_at", "rou_ledger_upload.status", "rou_ledger_upload.row_count",
+            "rou_ledger_upload.attributed_count", "rou_ledger_upload.unattributable_count",
+            "rou_ledger_upload.not_in_snapshot_count", "rou_ledger_upload.invalid_by_reason",
+            "rou_ledger_gateway_alias.alias_id", "rou_ledger_gateway_alias.scope", "rou_ledger_gateway_alias.device_id",
+            "rou_ledger_gateway_alias.confirmed_at",
+            // the five V286 data tables (audited on DELETE only): closed words, dates, counts and scope; rule_key, object_id and the
+            // cryptographic columns are redacted by policy
+            "rou_ledger_daily.upload_id", "rou_ledger_daily.dimension", "rou_ledger_daily.flow_count",
+            "rou_ledger_daily.first_seen", "rou_ledger_daily.last_seen",
+            "rou_ledger_cumulative.scope", "rou_ledger_cumulative.dimension", "rou_ledger_cumulative.first_seen",
+            "rou_ledger_cumulative.last_seen", "rou_ledger_cumulative.flow_count", "rou_ledger_cumulative.days_seen",
+            "rou_ledger_cumulative.member_since", "rou_ledger_cumulative.removed_on", "rou_ledger_cumulative.state",
+            "rou_ledger_coverage.scope", "rou_ledger_coverage.day", "rou_ledger_coverage.coverage_word",
+            "rou_ledger_coverage.missing_gateways", "rou_ledger_coverage.snapshot_basis",
+            "rou_ledger_rule.scope", "rou_ledger_rule.identity_fallback", "rou_ledger_rule.added_on", "rou_ledger_rule.removed_on",
+            "rou_ledger_value_set.upload_id", "rou_ledger_value_set.scope", "rou_ledger_value_set.cell",
+            "rou_ledger_value_set.entry_count", "rou_ledger_value_set.too_diverse", "rou_ledger_value_set.key_id",
+            "rou_ledger_value_set.created_at",
+            // primary-key parts, opaque PolicySnapshot.ref keys: audited in full, never redacted (RedactedColumnIsNeverAPrimaryKeyTest)
+            "rou_ledger_daily.rule_key", "rou_ledger_daily.object_id", "rou_ledger_cumulative.rule_key",
+            "rou_ledger_cumulative.object_id", "rou_ledger_coverage.rule_key", "rou_ledger_rule.rule_key", "rou_ledger_value_set.rule_key",
             // local_credentials
             "local_credentials.algorithm_id", "local_credentials.created_at",
             "local_credentials.created_by_actor_fingerprint", "local_credentials.enabled",
@@ -896,6 +921,9 @@ class AuditRedactionPolicyTest {
             "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
+            "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,
+            "rou_ledger_gateway_alias.log_value", 2, "rou_ledger_gateway_alias.confirmed_by", 2,
+            "rou_ledger_value_set.sealed_payload", 1, "rou_ledger_value_set.wrapped_data_key", 1,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             // V161: keyed content identities are redacted like the anchors.
