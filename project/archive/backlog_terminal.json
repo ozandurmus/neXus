@@ -387,6 +387,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 5",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__output_read_count",
+      "category": "engineering",
+      "title": "Script run detail: count of output audit reads for the R09 check",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

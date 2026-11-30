@@ -83,6 +83,7 @@ class ScriptChecklistCliConformanceTest {
         EXPECTED.put("script-disable", Expect.of("POST", "/api/v2/scripts/[^/]+/disable"));
         EXPECTED.put("script-run", Expect.of("POST", "/api/v2/scripts/[^/]+/run"));
         EXPECTED.put("script-runs", Expect.of("GET", "/api/v2/scripts/[^/]+/runs"));
+        EXPECTED.put("script-run-show", Expect.of("GET", "/api/v2/scripts/runs/[^/]+"));
         EXPECTED.put("script-output", Expect.of("GET", "/api/v2/scripts/runs/[^/]+/output"));
         EXPECTED.put("notifications", Expect.of("GET", "/api/v2/config/notifications"));
         EXPECTED.put("notifications-test", Expect.of("POST", "/api/v2/config/notifications/test-(syslog|mail)"));
