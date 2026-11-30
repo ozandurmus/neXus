@@ -74,6 +74,24 @@ in_hold() { [ "${NEXUS_SHIP_WINDOWS:-1}" = 1 ] || return 1; local h m hn; h=$(TZ
   case $h in 00|06|12|18|02) return 0;; esac
   case $hn in 0|6|12|18) [ $((10#$m)) -ge 20 ] && return 0;; esac; return 1; }
 rm_lane_wt() { local n=$1; [ -d "$OPS_CODO/nexus-q-$n" ] && git -C "$REPO" worktree remove --force "$OPS_CODO/nexus-q-$n" 2>/dev/null; return 0; }
+# Sweep (2026-11-30: 142 worktrees, ~70 GB, filled the Mac disk): rm_lane_wt runs only on SHIPPED, port and no-op, so failed,
+# superseded, held and fix lanes kept their worktrees. Every 30 minutes remove a lane worktree older than 2 hours whose lane is
+# not running (no lane-queue/started/<name>.brief). The ship uses the lane branch, never the worktree, so nothing queued is lost.
+sweep_lane_wts() {
+  local stamp="$J/.lane-wt-sweep" d n c=0
+  [ -n "$(find "$stamp" -mmin -30 2>/dev/null)" ] && return 0
+  touch "$stamp"
+  for d in "$OPS_CODO"/nexus-q-*; do
+    [ -d "$d" ] || continue
+    n=${d##*/nexus-q-}
+    [ -e "$LQ/started/$n.brief" ] && continue
+    [ -n "$(find "$d" -maxdepth 0 -mmin -120 2>/dev/null)" ] && continue
+    git -C "$REPO" worktree remove --force "$d" >/dev/null 2>&1 || rm -rf "$d"; c=$((c+1))
+  done
+  git -C "$REPO" worktree prune >/dev/null 2>&1
+  [ "$c" -gt 0 ] && log "SWEEP removed $c lane worktree(s) of lanes not running"
+  return 0
+}
 # strip_worktree_paths: rewrite file:// or absolute/relative worktree prefixes down to repo-relative paths.
 strip_worktree_paths() {
   sed -E 's#file://[^[:space:])>"'\''`]*((nexus-q-|pretest-wt-ship-)[^/]+|nexus-shiprun)/##g; s#[^[:space:]("'\''`<>]*((nexus-q-|pretest-wt-ship-)[^/]+|nexus-shiprun)/##g'
@@ -250,6 +268,7 @@ ship_main() {
   while true; do
     for d in "$SQ"/inflight/*/; do [ -d "$d" ] && finish_batch "$(basename "$d")"; done
     self_update_if_idle
+    sweep_lane_wts
     [ -e "$SQ/PAUSED" ] && { sleep 60; continue; }
     # Pipelined ships (PO 2026-11-22): at most two batches in flight; a new one starts only once the one in flight has
     # merged, so its preview and unit tests run during that batch's deploy and prod e2e, and it merges after it ends.
