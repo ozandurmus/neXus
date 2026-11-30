@@ -153,6 +153,14 @@ _KNOWN_DRAFT_AUTHORITY_CITATIONS: dict[tuple[str, str, str], str] = {
     # authority chain changes what that contract requires.
 
     # --- DETECTOR FALSE POSITIVES. No authority is claimed in these. ---
+    ("RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+     "POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md",
+     "c2eead9925fa566df176174afeedc8f8bc630a1e47034c77cc00aca641a5ec2b"):
+        "DETECTOR FALSE POSITIVE — the paragraph itself states the draft is cited as a dependency only, never as authority (PO-frozen 2026-11-30)",
+    ("RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+     "POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md",
+     "d3ff1f817b4c67c775ebc97ae21a5dcf59b26f582e14d17590bb9b9e3c0360f2"):
+        "DETECTOR FALSE POSITIVE — the paragraph itself states the draft is cited as a dependency only, never as authority (PO-frozen 2026-11-30)",
     ("UI2_0_C3_IDENTITY_SESSIONS_RBAC_CONTRACT.md",
      "UI2_0_ARCHITECTURE_DESIGN.md",
      # PR3 changes only the cited test path in this exact paragraph.
