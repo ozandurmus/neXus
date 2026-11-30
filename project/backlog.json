@@ -1009,15 +1009,6 @@
       "note": ""
     },
     {
-      "id": "rule_recertification_campaigns__rou_ledger_l4_storage",
-      "category": "policy",
-      "title": "ROU ledger L4: ledger tables, CHECKs, fold/retention - done when ROU-L1/L2 pass",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ROU_LEDGER_DRAFT",
-      "note": ""
-    },
-    {
       "id": "rule_recertification_campaigns__rou_ledger_l5_l6_intake",
       "category": "policy",
       "title": "ROU ledger L5-L6: day intake, coverage words - done when ROU-L2..L9 pass",
