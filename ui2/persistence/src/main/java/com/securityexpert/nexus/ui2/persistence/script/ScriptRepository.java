@@ -136,6 +136,21 @@ public interface ScriptRepository {
         return false;
     }
 
+    /**
+     * How many {@code script_output_download} audit rows exist for one run and when the newest was written. Counts and
+     * one time only: never the actor, never a row body.
+     */
+    record OutputAuditReads(long count, Optional<Instant> lastAt) {
+        public OutputAuditReads {
+            lastAt = lastAt == null ? Optional.empty() : lastAt;
+        }
+    }
+
+    /** The output-download audit rows of one run, read-only ({@code audit_log}, action {@code script_output_download}). */
+    default OutputAuditReads outputAuditReads(String jobId) {
+        throw new UnsupportedOperationException("outputAuditReads");
+    }
+
     /** One audit row for an output download, before the first byte ({@code audit_script_output_download}). */
     default void auditOutputDownload(String jobId, String actorFingerprint) {
         throw new UnsupportedOperationException("auditOutputDownload");

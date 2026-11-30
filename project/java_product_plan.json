@@ -498,7 +498,8 @@
     "asa_fortigate_policy_model__trace_nat_reason_words": "java_feature",
     "asa_fortigate_policy_model__picker_labels": "java_feature",
     "asa_fortigate_policy_model__sync_words": "java_feature",
-    "asa_fortigate_policy_model__objects_unused_words": "java_feature"
+    "asa_fortigate_policy_model__objects_unused_words": "java_feature",
+    "script_execution_module__output_read_count": "java_feature"
   },
   "converted_lessons": [
     {
