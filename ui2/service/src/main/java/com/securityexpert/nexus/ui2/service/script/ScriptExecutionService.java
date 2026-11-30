@@ -717,6 +717,12 @@ public final class ScriptExecutionService {
             return new OutputOutcome.Refused(404, "SCRIPT_RUN_NOT_FOUND", "No script run with id '" + runId + "'");
         }
         ScriptRunRecord run = runOpt.get();
+        // Fail closed before the pruner runs: an output older than the retention is refused even when the artefact is
+        // still stored (contract sections 2 and 4.3). No audit row is written, because no bytes are served.
+        if (expiredByRetention(run, clock.instant())) {
+            return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_EXPIRED",
+                    "Output of run '" + run.jobId() + "' is older than the 30-day retention");
+        }
         if (run.outputArtefactRef().isEmpty() || run.outputWrappedDataKey() == null) {
             return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_NOT_AVAILABLE",
                     "Run '" + run.jobId() + "' has no stored output artefact");
@@ -740,6 +746,23 @@ public final class ScriptExecutionService {
             // unwrapped (ArtefactStoreCipher throws unchecked): no byte is served and the audit row stays.
             return new OutputOutcome.Refused(500, "SCRIPT_OUTPUT_READ_FAILED", "Could not read encrypted script output");
         }
+    }
+
+    /**
+     * True when the run's output is older than {@link #OUTPUT_RETENTION} at {@code now}: {@code finishedAt} is present and
+     * strictly before {@code now - 30 days}. A run without {@code finishedAt} is NOT treated as expired by this rule; it
+     * keeps the behaviour it had before (the pruner still clears it when it is terminal and old enough).
+     */
+    public boolean expiredByRetention(ScriptRunRecord run, Instant now) {
+        if (run == null || now == null || run.finishedAt().isEmpty()) {
+            return false;
+        }
+        return run.finishedAt().get().isBefore(now.minus(OUTPUT_RETENTION));
+    }
+
+    /** Whether the run's output is expired by the retention rule at the service clock's current instant. */
+    public boolean outputExpired(ScriptRunRecord run) {
+        return expiredByRetention(run, clock.instant());
     }
 
     /**

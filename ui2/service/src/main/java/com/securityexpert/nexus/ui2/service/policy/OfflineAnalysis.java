@@ -40,6 +40,8 @@ public final class OfflineAnalysis {
         long changedRows; Map<String, Long> reasons;
         /** Flows (weighted by count) the log's own rule identity gave to this rule: the vendor already decided that this rule matched them, whatever the lookup engine can evaluate. */
         long logFlows;
+        /** One-rule mode: rows (weighted by count) the log gives to another rule while the lookup engine decides this rule. Never USED: they only mark which objects could have been hit. */
+        long engineOwnRows; final NavigableMap<Long, Long> otherSource = new TreeMap<>(), otherDestination = new TreeMap<>(), otherService = new TreeMap<>();
         Traffic(Section section, Rule rule) { this.section = section; this.rule = rule; }
         void time(Instant time) {
             if (time != null) { if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
@@ -150,7 +152,11 @@ public final class OfflineAnalysis {
             if (chosen != null) {
                 if (logChosen || !logOther && decided.contains(chosen)) {
                     attributed += count; if (logChosen) traffic.get(chosen).logFlows += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct);
-                } else otherRuleRows += count;
+                } else {
+                    otherRuleRows += count;
+                    // The log and the engine disagree about this rule: the row stays set aside, but it may have been a flow of this rule, so no object it could fall in may read NOT_SEEN.
+                    if (logOther && decided.contains(chosen)) { traffic.get(chosen).engineOwnRows += count; distinct += feedOther(traffic.get(chosen), count, source, destination, protocol, port); checkDistinct(distinct); }
+                }
                 continue;
             }
             attributed += count;
@@ -170,7 +176,11 @@ public final class OfflineAnalysis {
         if (rows == 0) throw new IllegalArgumentException("CSV_EMPTY: at least one data row is required");
         var out = new LinkedHashMap<String, Object>();
         out.put("mode", chosen == null ? "WHOLE_POLICY" : "ONE_RULE");
-        if (chosen != null) { out.put("ruleId", chosen); out.put("otherRuleRows", otherRuleRows); }
+        if (chosen != null) {
+            out.put("ruleId", chosen); out.put("otherRuleRows", otherRuleRows);
+            // Of the set-aside rows, those the lookup engine would give to this rule; absent when there are none.
+            long engineOwn = traffic.get(chosen).engineOwnRows; if (engineOwn > 0) out.put("otherRuleRowsEngineThisRule", engineOwn);
+        }
         out.put("policyId", snapshot.metadata().id()); out.put("collectedAt", snapshot.metadata().collectedAt());
         out.put("rowCount", rows); out.put("invalidRows", invalid); out.put("flowCount", flows); out.put("attributedFlows", attributed);
         out.put("periodStart", text(first)); out.put("periodEnd", text(last));
@@ -240,6 +250,12 @@ public final class OfflineAnalysis {
         stamp(rule.sourceTimes, sourceKey, time); stamp(rule.destinationTimes, destinationKey, time); stamp(rule.serviceTimes, serviceKey, time);
         return add(rule.source, sourceKey, count) + add(rule.destination, destinationKey, count) + add(rule.service, serviceKey, count);
     }
+    /** A row the log gives to another rule while the engine decides this one: its values are kept apart from the observed ones, so they never make an object USED. */
+    private static int feedOther(Traffic rule, long count, String source, String destination, String protocol, String port) {
+        long sourceKey = PolicyRuleQuery.interval(source)[0], destinationKey = PolicyRuleQuery.interval(destination)[0];
+        long serviceKey = (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port);
+        return add(rule.otherSource, sourceKey, count) + add(rule.otherDestination, destinationKey, count) + add(rule.otherService, serviceKey, count);
+    }
     private static void stamp(Map<Long, Instant[]> times, long value, Instant time) {
         if (time == null) return;
         Instant[] span = times.get(value);
@@ -289,7 +305,7 @@ public final class OfflineAnalysis {
         // A rule the log's own identity gave flows to was matched by the vendor, so what the lookup engine cannot say about the rule itself (install-on, an earlier rule, an ordered layer,
         // an identity constraint on another cell, a dynamic object in another cell) says nothing about which of its objects contain those flows: each object is judged on its own.
         // A rule the log gave no flow to keeps the rule-level reason: the engine could not attribute flows to it either.
-        var usage = Usage.list(snapshot, traffic, traffic.logFlows > 0 ? null : problem[0], logGap);
+        var usage = Usage.list(snapshot, traffic, traffic.logFlows > 0 ? null : problem[0], logGap, oneRule ? traffic.engineOwnRows : 0);
         out.put("objectUnknownReasons", unknownObjectReasons(usage));
         if (oneRule) { out.put("objectUsage", usage); return out; }
         // Whole-policy mode (ROU-8, L7): with a rule column every rule gets the same states one-rule mode computes. The stored aggregate keeps only counts and a capped list
@@ -395,6 +411,7 @@ public final class OfflineAnalysis {
         static final int MAX = 2000;
         static final Set<String> GROUPS = Set.of("group", "address-group", "service-group");
         static final String INCOMPLETE = "snapshot collection incomplete";
+        static final String ENGINE_OWN_PREFIX = "the log gives ", ENGINE_OWN_SUFFIX = " rows to another rule while the lookup engine decides this rule";
         static final String LOG_GAP = "the log names this rule for flows that could not be attributed (IPv6 or a protocol other than TCP or UDP)";
         // Reasons of the per-member judgement (G1271). A member is judged on its own object; what it sits in only says which reason its group carries.
         static final String NOT_IN_SNAPSHOT = "object not in snapshot", MEMBER_NOT_IN_SNAPSHOT = "member object not in snapshot";
@@ -407,10 +424,12 @@ public final class OfflineAnalysis {
         final PolicySnapshot snapshot; final Resolver resolver; final Budget budget = new Budget(WORK);
         final Map<String, Selector> memo = new HashMap<>();
         final List<Map<String, Object>> out = new ArrayList<>(); boolean full;
-        String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed; long logGap;
+        String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed, otherObserved; long logGap, engineOwnRows; String engineOwnReason;
         Usage(PolicySnapshot snapshot) { this.snapshot = snapshot; resolver = new Resolver(snapshot.objects(), budget); }
-        static List<Map<String, Object>> list(PolicySnapshot snapshot, Traffic traffic, String ruleProblem, long logGap) {
-            var usage = new Usage(snapshot); Rule rule = traffic.rule; usage.logGap = logGap;
+        static List<Map<String, Object>> list(PolicySnapshot snapshot, Traffic traffic, String ruleProblem, long logGap, long engineOwnRows) {
+            var usage = new Usage(snapshot); Rule rule = traffic.rule; usage.logGap = logGap; usage.engineOwnRows = engineOwnRows;
+            usage.engineOwnReason = ENGINE_OWN_PREFIX + engineOwnRows + ENGINE_OWN_SUFFIX;
+            List<NavigableMap<Long, Long>> other = List.of(traffic.otherSource, traffic.otherDestination, traffic.otherService);
             List<Cell> cells = List.of(rule.source(), rule.destination(), rule.service());
             List<NavigableMap<Long, Long>> values = List.of(traffic.source, traffic.destination, traffic.service);
             List<NavigableMap<Long, Instant[]>> times = List.of(traffic.sourceTimes, traffic.destinationTimes, traffic.serviceTimes);
@@ -418,6 +437,7 @@ public final class OfflineAnalysis {
                 Cell cell = cells.get(i);
                 usage.dimension = List.of("source", "destination", "service").get(i); usage.service = i == 2; usage.family = i == 2 ? "service" : "address";
                 usage.negated = cell.negated(); usage.observed = new Observed(values.get(i), times.get(i));
+                usage.otherObserved = engineOwnRows > 0 ? new Observed(other.get(i), new TreeMap<>()) : null;
                 usage.blanket = !snapshot.failures().isEmpty() ? INCOMPLETE : null;
                 // A rule the lookup engine cannot evaluate gets no attributed flows, so nothing in it may be called unseen.
                 usage.ruleProblem = ruleProblem == null ? null : "rule cannot be evaluated: " + ruleProblem;
@@ -569,16 +589,19 @@ public final class OfflineAnalysis {
                 // Everything this object holds lies inside the except operand of a group above it: it matches nothing of that group.
                 if (intervals.isEmpty()) { state(e, "NOT_AUDITABLE", 0, subtracted ? FULLY_EXCLUDED : "not matchable"); return; }
                 intervals.sort(Comparator.comparingLong((long[] r) -> r[0]));
-                long total = 0, start = intervals.get(0)[0], end = intervals.get(0)[1];
+                long total = 0, own = 0, start = intervals.get(0)[0], end = intervals.get(0)[1];
                 Instant[] seen = null;
                 for (int i = 1; i < intervals.size(); i++) {
                     var r = intervals.get(i);
                     if (r[0] <= end + 1) end = Math.max(end, r[1]);
-                    else { total += observed.between(start, end); seen = merge(seen, observed.times(start, end)); start = r[0]; end = r[1]; }
+                    else { total += observed.between(start, end); if (otherObserved != null) own += otherObserved.between(start, end); seen = merge(seen, observed.times(start, end)); start = r[0]; end = r[1]; }
                 }
                 total += observed.between(start, end); seen = merge(seen, observed.times(start, end));
+                if (otherObserved != null) own += otherObserved.between(start, end);
                 if (ruleProblem != null) state(e, "UNKNOWN", 0, ruleProblem);
                 else if (total == 0 && logGap > 0) state(e, "UNKNOWN", 0, LOG_GAP);
+                // Rows the log gives to another rule while the engine decides this one (ROU-10): an object they could have hit is not called not seen.
+                else if (total == 0 && own > 0) state(e, "UNKNOWN", 0, engineOwnReason);
                 // The set below a group with an except operand that could not be computed only shrinks: no flow in the whole object is still no flow in it, but a flow may be one the group excludes.
                 else if (total > 0 && blocked != null) state(e, "UNKNOWN", 0, blocked);
                 else {

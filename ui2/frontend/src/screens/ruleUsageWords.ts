@@ -88,11 +88,15 @@ const OBJECT_REASONS: Readonly<Record<string, string>> = {
   [RULE_PROBLEM]: "The lookup engine could not evaluate this rule, so none of its objects is called not seen.",
   "UNKNOWN": "The server gave no reason it could name.",
 };
+/** ROU-10: the log gives N rows to another rule while the lookup engine decides this rule; the objects those rows could have hit are UNKNOWN. */
+const ENGINE_OWN_ROWS = /^the log gives (\d+) rows to another rule while the lookup engine decides this rule$/;
 /** An object reason in words; `rule cannot be evaluated: <why>` keeps its why. */
 export function objectReasonWords(reason: string | null | undefined): string {
   const text = (reason ?? "").trim();
   if (!text) return "No reason was given by the server.";
   if (OBJECT_REASONS[text]) return OBJECT_REASONS[text];
+  const engineOwn = ENGINE_OWN_ROWS.exec(text);
+  if (engineOwn) return `The log gives ${countText(Number(engineOwn[1]))} ${Number(engineOwn[1]) === 1 ? "row" : "rows"} to another rule while the lookup engine decides this rule, so an object those rows could have hit is not called not seen.`;
   if (text.startsWith(`${RULE_PROBLEM}: `)) {
     const why = flowReasonWords(text.slice(RULE_PROBLEM.length + 2));
     return `The lookup engine could not evaluate this rule, so none of its objects is called not seen. ${why}`;

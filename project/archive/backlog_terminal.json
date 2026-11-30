@@ -693,6 +693,33 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "rule_object_usage__other_rule_rows_unknown",
+      "category": "policy",
+      "title": "Rule object usage: objects an other-rule row could have hit read UNKNOWN, never NOT_SEEN",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30 15:10 B9; RULE_OBJECT_USAGE_CONTRACT section 4",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__principal_columns_rest",
+      "category": "ui2",
+      "title": "aiview free text masks every stored principal column - done when every *_by principal column is read or excluded with a reason and the schema test is green",
+      "status": "done",
+      "priority": "P1",
+      "target": "JooqEstateNameRepository.FLAT",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__output_expired_refused",
+      "category": "ui2",
+      "title": "Script output older than 30 days is refused on download and run detail, before the pruner clears it",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

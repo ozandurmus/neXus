@@ -273,6 +273,8 @@ class RuleObjectUsageOracleTest {
         final long[] gapByRule = new long[3], changedRows = new long[3];
         final List<Row> attributedRows = new ArrayList<>(); final List<List<Row>> byRule = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
         final List<Row> setAsideByLog = new ArrayList<>();
+        /** One-rule mode (ROU-10): rows the log gives to another rule while the engine decides the chosen rule; they set aside, never attribute, and make the objects they fall in UNKNOWN. */
+        final List<Row> engineOwn = new ArrayList<>(); long engineOwnWeight;
         final Map<Kind, Integer> kinds = new EnumMap<>(Kind.class); final Map<String, Long> tags = new TreeMap<>();
         void tag(String key) { tags.merge(key, 1L, Long::sum); }
     }
@@ -325,7 +327,7 @@ class RuleObjectUsageOracleTest {
             if (logWhole && log != decider) { e.changedRows[log] += row.weight; e.changedRows[decider] += row.weight; }
             if (oneRule && owner != c.chosen) {
                 e.other += row.weight; if (logOther) e.setAsideByLog.add(row);
-                if (logOther && decider == c.chosen) e.tag("engineChosen:setAsideByLog");
+                if (logOther && decider == c.chosen) { e.tag("engineChosen:setAsideByLog"); e.engineOwn.add(row); e.engineOwnWeight += row.weight; }
                 continue;
             }
             if (oneRule && logChosen && decider != c.chosen) e.tag("engineOther:attributedByLog");
@@ -345,6 +347,7 @@ class RuleObjectUsageOracleTest {
     }
     /** The log names the chosen rule for flows nobody attributed (the engine decided another rule, or could not decide): a member without an attributed flow is then UNKNOWN, never NOT_SEEN. */
     static final String LOG_GAP = "the log names this rule for flows that could not be attributed (IPv6 or a protocol other than TCP or UDP)";
+    static String engineOwnReason(long rows) { return "the log gives " + rows + " rows to another rule while the lookup engine decides this rule"; }
     static List<Map<String, Object>> expectUsage(Case c, Exp exp) {
         var out = new ArrayList<Map<String, Object>>();
         for (int d = 0; d < 3; d++) for (String ref : c.refs.get(c.chosen).get(d)) walk(c, out, d, ref, null, 0, exp);
@@ -357,8 +360,11 @@ class RuleObjectUsageOracleTest {
         for (String child : m.members()) walk(c, out, d, child, id, depth + 1, exp);
         var s = c.set(id); long total = 0;
         for (Row row : exp.attributedRows) if (s.contains(row.value(d))) total += row.weight;
-        e.put("state", total > 0 ? "USED" : exp.logGap > 0 ? "UNKNOWN" : "NOT_SEEN"); e.put("flowCount", total);
+        boolean hitByEngineOwn = false;
+        for (Row row : exp.engineOwn) if (s.contains(row.value(d))) hitByEngineOwn = true;
+        e.put("state", total > 0 ? "USED" : exp.logGap > 0 || hitByEngineOwn ? "UNKNOWN" : "NOT_SEEN"); e.put("flowCount", total);
         if (total == 0 && exp.logGap > 0) e.put("reason", LOG_GAP);
+        else if (total == 0 && hitByEngineOwn) e.put("reason", engineOwnReason(exp.engineOwnWeight));
     }
 
     // ---------------------------------------------------------------- tallies
@@ -383,6 +389,7 @@ class RuleObjectUsageOracleTest {
         assertEquals(e.rows, result.get("rowCount")); assertEquals(e.invalid, result.get("invalidRows"));
         assertEquals(e.flows, result.get("flowCount")); assertEquals(e.attributed, result.get("attributedFlows"));
         if (oneRule) assertEquals(e.other, result.get("otherRuleRows"));
+        if (oneRule) assertEquals(e.engineOwnWeight, result.getOrDefault("otherRuleRowsEngineThisRule", 0L));
         assertEquals(c.rows.stream().filter(r -> !r.invalid()).count(), (Long) result.get("rowCount") - (Long) result.get("invalidRows"), "rowCount = invalidRows + rows counted valid");
         assertEquals(e.flows, e.attributed + e.other + e.unknownOnly, "flows conserve across attributed + otherRuleRows + flows nobody could give to a rule (an UNKNOWN row the log also attributes or sets aside is counted once, here)");
         assertEquals(e.invalid, sum(result.get("parseStats")), "every invalid row has exactly one parse reason");
@@ -454,12 +461,27 @@ class RuleObjectUsageOracleTest {
                     for (Row row : e.attributedRows) assertFalse(members.contains(row.value(d)), "NOT_SEEN member holds an attributed flow: " + entry);
                     assertTrue(e.logGap == 0 && c.failures.isEmpty(), "NOT_SEEN although a flow the log gave to this rule was left unattributed: " + entry);
                 }
-                // A row the log gave to another rule never moves a member of the chosen rule: the same log without those rows gives the same states.
+                // A row the log gave to another rule never moves a member of the chosen rule, unless the engine decides the chosen rule for it (ROU-10): the same log without
+                // the other rows gives the same states, and without the engine-own ones too, no state differs except an UNKNOWN that carried that reason (never a USED).
                 if (c.identity && !e.setAsideByLog.isEmpty()) {
-                    var saved = new ArrayList<>(c.rows); c.rows.removeAll(e.setAsideByLog);
+                    var saved = new ArrayList<>(c.rows); var plain = new ArrayList<>(e.setAsideByLog); plain.removeAll(e.engineOwn); c.rows.removeAll(plain);
                     try { if (c.rows.stream().anyMatch(x -> !x.invalid())) assertEquals(usage, usageOf(c.run(true)), "rows the log gave to another rule changed a member state"); }
                     finally { c.rows.clear(); c.rows.addAll(saved); }
                     t.add("metamorphic:setAsideRowsRemoved");
+                    if (!e.engineOwn.isEmpty()) {
+                        c.rows.removeAll(e.setAsideByLog);
+                        try {
+                            if (c.rows.stream().anyMatch(x -> !x.invalid())) {
+                                var without = usageOf(c.run(true));
+                                for (int k = 0; k < usage.size(); k++) if (!usage.get(k).equals(without.get(k))) {
+                                    assertEquals("UNKNOWN", usage.get(k).get("state"), "an engine-own other-rule row changed a member to " + usage.get(k));
+                                    assertEquals(engineOwnReason(e.engineOwnWeight), usage.get(k).get("reason"));
+                                    assertEquals("NOT_SEEN", without.get(k).get("state"));
+                                }
+                            }
+                        } finally { c.rows.clear(); c.rows.addAll(saved); }
+                        t.add("metamorphic:engineOwnRowsRemoved");
+                    }
                 }
                 for (var tag : e.tags.entrySet()) t.counts.merge("tag:" + tag.getKey(), tag.getValue(), Long::sum);
                 for (var entry : usage) {
@@ -810,7 +832,9 @@ class RuleObjectUsageOracleTest {
         var c = logCase("rb"); c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "rb", 8, -1, 443, 4));
         var result = c.run(true);
         assertEquals(0L, result.get("attributedFlows")); assertEquals(4L, result.get("otherRuleRows")); assertEquals(4L, result.get("disagreementCount")); assertEquals(0L, result.get("agreementCount"));
-        assertEquals("NOT_SEEN", usageEntry(result, "src").get("state")); assertEquals("NOT_SEEN", usageEntry(result, "port").get("state"));
+        // ROU-10: the objects the row could have hit are UNKNOWN with a reason, never NOT_SEEN and never USED.
+        for (String id : List.of("src", "port")) { assertEquals("UNKNOWN", usageEntry(result, id).get("state")); assertEquals(engineOwnReason(4), usageEntry(result, id).get("reason")); assertEquals(0L, usageEntry(result, id).get("flowCount")); }
+        assertEquals(4L, result.get("otherRuleRowsEngineThisRule"));
         // An unknown name does not answer: the engine attributes (ra here) and the value counts as a disagreement, as before.
         var unknownName = logCase("zz-no-such-rule"); unknownName.rows.clear(); unknownName.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "zz-no-such-rule", 8, -1, 443, 4));
         var u = unknownName.run(true); assertEquals(4L, u.get("attributedFlows")); assertEquals(4L, u.get("disagreementCount"));
@@ -862,6 +886,7 @@ class RuleObjectUsageOracleTest {
         c.rows.clear(); c.rows.add(new Row(Kind.FLOW, "192.0.2.8", "198.51.100.8", "443", "tcp", "4", "rb", 8, -1, 443, 4));
         var result = c.run(true);
         assertEquals(0L, result.get("attributedFlows")); assertEquals(4L, result.get("otherRuleRows"));
-        assertEquals("NOT_SEEN", usageOf(result).stream().filter(e -> e.get("objectId").equals("src")).findFirst().orElseThrow().get("state"));
+        var src = usageOf(result).stream().filter(e -> e.get("objectId").equals("src")).findFirst().orElseThrow();
+        assertEquals("UNKNOWN", src.get("state")); assertEquals(engineOwnReason(4), src.get("reason"));
     }
 }

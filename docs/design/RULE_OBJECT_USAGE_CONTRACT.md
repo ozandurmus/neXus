@@ -44,7 +44,10 @@ rule change. "Not seen" is evidence about one uploaded period, never a deletion 
   still evaluates the row; agreement / disagreement / unknown counts are reported as today and never override the log.
 - Without a rule identity column, a row belongs to the rule when the lookup engine's deciding rule is the chosen rule
   (today's behaviour). Rows the engine cannot decide are counted as UNKNOWN with their reason, never attributed.
-- Rows that belong to other rules are counted and set aside (`otherRuleRows`), not analysed further in One-rule mode.
+- Rows that belong to other rules are counted and set aside (`otherRuleRows`), not analysed further in One-rule mode. A row the
+  log gives to another rule while the lookup engine decides the chosen rule is set aside too (and counted in
+  `otherRuleRowsEngineThisRule`), but the objects it could have hit are `UNKNOWN`, never `NOT_SEEN` (`ROU-10`;
+  `OfflineAnalysisOtherRuleRowsTest`).
 - Rows that are malformed are counted by reason (`parseStats`), as today.
 
 ## 5. Output per object
@@ -129,3 +132,7 @@ Rules:
   every rule gets the section 5 object states (stored as counts and a capped member list, never rows), and the number of rows whose
   attribution differs from the engine-only result is reported per rule (`attributionChangedRows`). Delivered by ROU ledger L7.
 - `ROU-9` Each vendor preset cites its measurement record; no preset exists without one.
+- `ROU-10` (PO 2026-11-30) In One-rule mode a row the log gives to another rule while the lookup engine decides the chosen rule
+  stays in `otherRuleRows`, never makes an object `USED`, and makes every object of the chosen rule its tuple falls in `UNKNOWN`
+  ("the log gives N rows to another rule while the lookup engine decides this rule"), never `NOT_SEEN`. Whole-policy mode is
+  unchanged. Test: `OfflineAnalysisOtherRuleRowsTest`, `RuleObjectUsageOracleTest`.

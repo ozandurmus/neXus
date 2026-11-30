@@ -365,12 +365,14 @@ public final class ScriptExecutionController {
         // Counted before this request writes its own audit row: "audit rows that existed before this read".
         Optional<ScriptRepository.OutputAuditReads> auditReads =
                 canReadOutput ? service.outputAuditReads(run.jobId()) : Optional.empty();
-        if (canReadOutput && run.outputTail().isPresent()) {
+        // An output older than the retention is never served as output_tail, and its read is not audited (no bytes).
+        boolean tailAllowed = canReadOutput && !service.outputExpired(run);
+        if (tailAllowed && run.outputTail().isPresent()) {
             if (!service.auditOutputRead(run.jobId(), actor(request))) {
                 return error(500, "SCRIPT_OUTPUT_AUDIT_FAILED", "Could not record the output read audit row");
             }
         }
-        Map<String, Object> body = toRunMap(run, masked, canReadOutput);
+        Map<String, Object> body = toRunMap(run, masked, tailAllowed);
         if (canReadOutput) {
             // Only for a caller that may read output; the replay viewer's answer never carries the key. A count that
             // could not be read is null (UNKNOWN), never 0.

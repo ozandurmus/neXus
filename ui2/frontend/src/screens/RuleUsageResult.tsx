@@ -231,6 +231,10 @@ export function RuleUsageResult({ result, openRule, onExport, onDelete, busy = f
       <Count fact="unknown" label="Unknown flows" value={number(unknownFlows)} />
       <Count fact="invalid" label="Invalid rows" value={number(result.invalidRows)} />
     </Stack>
+    {/* ROU-10: only when the lookup engine would have given some of the set-aside rows to this rule. */}
+    {typeof result.otherRuleRowsEngineThisRule === "number" && result.otherRuleRowsEngineThisRule > 0 && <Typography data-fact="set-aside-engine-own" variant="body2" sx={{ mb: 2 }}>
+      Rows set aside for other rules, of which {number(result.otherRuleRowsEngineThisRule)} the lookup engine would give to this rule: the objects those rows could have hit read UNKNOWN, not Not seen.
+    </Typography>}
     {(unknownFlows > 0 || result.invalidRows > 0) && <Box component="details" sx={{ mb: 2 }}>
       <Box component="summary" sx={{ cursor: "pointer" }}>Why rows were unknown or invalid</Box>
       {([["Unknown (flows)", result.unknownStats], ["Invalid (rows)", result.parseStats]] as const).map(([label, stats]) => <Box key={label} sx={{ mt: 1 }}>

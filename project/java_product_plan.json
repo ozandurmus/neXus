@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "rule_object_usage__other_rule_rows_unknown": "java_feature",
     "rule_object_usage__log_time_zone_offsets": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
     "rule_object_usage__object_states_ignore_rule_selection_reasons": "java_feature",
@@ -434,6 +435,7 @@
     "script_execution_module__mail_output_tail_last_4k": "java_feature",
     "script_execution_module__run_output_integrity_lines": "java_feature",
     "aiview_masking_leak_audit__free_text_po": "java_debt",
+    "aiview_masking_leak_audit__principal_columns_rest": "java_debt",
     "aiview_masking_leak_audit__live_probe": "java_debt",
     "aiview_masking_leak_audit__read_model_po": "java_debt",
     "zone_matrix_delivery__bank_inputs": "java_feature",
@@ -516,6 +518,7 @@
     "asa_fortigate_policy_model__objects_unused_words": "java_feature",
     "asa_fortigate_policy_model__insights_words": "java_feature",
     "script_execution_module__output_read_count": "java_feature",
+    "script_execution_module__output_expired_refused": "java_feature",
     "asa_fortigate_policy_model__duplicate_set_words": "java_feature",
     "data_sanitizer__splunk_cp_csv_gaps": "java_feature",
     "script_execution_module__retention_prune_no_starvation": "java_feature",

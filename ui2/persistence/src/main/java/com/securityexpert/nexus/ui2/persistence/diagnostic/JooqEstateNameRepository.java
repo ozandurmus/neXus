@@ -68,14 +68,54 @@ public final class JooqEstateNameRepository {
      * scheduled maintenance window (V31); the request body types them.</li>
      * </ul>
      *
-     * <p>Excluded: {@code failover_resume.business_hours_ack_by} and {@code approval_ack_by} (a CHECK constraint makes them
-     * equal to {@code initiated_by} and {@code approved_by}, which are read); {@code failover_approval.request_revision},
-     * {@code execution_nonce}, {@code approval_id}, {@code run_id}, {@code job_id}, {@code cluster_ref}, {@code unit_ref}
-     * (opaque ids and device references, not people); {@code failover_schedules.grant_id} and
-     * {@code envelope_signature} (grant ids and signatures); {@code audit_log.actor_fingerprint} and every
-     * {@code *_actor_fingerprint} column (fingerprints, not names). Any other {@code *_by} column of the product
-     * (packet analysis, reports, support bundles, zone matrix, settings) is outside this source: a name only those hold
-     * stays unrecognised in free text.</p>
+     * <p><b>Audit of every other principal-shaped column (2026-11-30, backlog
+     * {@code aiview_masking_leak_audit__principal_columns_rest}).</b> The remaining {@code *_by}, {@code uploader},
+     * {@code remote_user} and {@code owner} columns of the product are deliberately <em>not</em> read, because the
+     * service that writes each one does not store a person's typed login name. The reasons, by class (the full list,
+     * one reason per column, is the {@code EXCLUDED_WITH_REASON} map of {@code EstatePrincipalColumnSchemaTest}, which
+     * fails when a new principal-shaped column of the live schema is neither read here nor excluded there):</p>
+     * <ul>
+     * <li><b>Gate actor fingerprint.</b> Every HTTP writer takes the actor from the request attribute
+     * {@code GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE}, a 12-hex-character unkeyed SHA-256 prefix of the
+     * principal ({@code PrincipalFingerprint}), never the name. Columns: {@code cutover_segment.created_by/updated_by},
+     * {@code zone_matrix_version.created_by/published_by/updated_by}, {@code zone_matrix_reference_confirmation.confirmed_by},
+     * {@code packet_analysis_case.created_by}, {@code packet_analysis_capture.uploaded_by},
+     * {@code packet_analysis_run.requested_by}, {@code packet_analysis_host_telemetry.uploaded_by/aligned_by},
+     * {@code report_run.requested_by}, {@code support_bundle_request.requested_by/downloaded_by/deleted_by/cleanup_requested_by},
+     * {@code support_bundle_upload.requested_by}, {@code script_run.requested_by}, {@code script_version.created_by},
+     * {@code policy_offline_analysis.uploader}, {@code lifecycle_catalog.imported_by}, {@code lifecycle_catalog_upload.uploaded_by},
+     * {@code log_finding_suppression.created_by/revoked_by}, {@code log_finding.review_by},
+     * {@code log_template_catalog.created_by/frozen_by}, {@code static_route_preview.requested_by},
+     * {@code path_validation.submitted_by}, {@code sanitize_job.created_by}, {@code sanitize_revert_job.created_by},
+     * {@code topology_link_override.created_by/revoked_by}, {@code topology_snapshot.built_by},
+     * {@code scheduled_job_family.changed_by}, {@code job_reconciliation.recorded_by}, {@code ha_pair_identity.recorded_by},
+     * the {@code updated_by} column of every settings table, and {@code https_endpoint_cert_trust},
+     * {@code management_endpoint_pan_cert_trust} and {@code management_endpoint_ssh_trust} {@code authorized_by}. A
+     * fingerprint is an opaque id, not a name an operator types into free text, so reading it would add queries and
+     * dictionary entries that match nothing.</li>
+     * <li><b>No live writer.</b> {@code rou_ledger_upload.uploader} and {@code rou_ledger_gateway_alias.confirmed_by}:
+     * only the repository stores them, no controller calls it yet; the caller passes the gate actor when one lands.</li>
+     * <li><b>Not an Overwatch principal.</b> {@code support_bundle_upload.remote_user} is the vendor-side account name the
+     * operator types for the transfer destination (V240: "Vendor case number or remote account name"), and the
+     * controller scrubs it itself; {@code support_bundle_upload.owner} is the worker instance that holds the upload
+     * lease; {@code management_endpoint_*.superseded_by} is a trust entry id.</li>
+     * <li><b>Same principal as a column already read.</b> {@code failover_resume.business_hours_ack_by} and
+     * {@code approval_ack_by} (a CHECK constraint makes them equal to {@code initiated_by} and {@code approved_by});
+     * {@code jobs.business_hours_ack_by} stays out as before.</li>
+     * <li><b>Opaque ids, signatures and device references:</b> {@code failover_approval.request_revision},
+     * {@code execution_nonce}, {@code approval_id}, {@code run_id}, {@code job_id}, {@code cluster_ref},
+     * {@code unit_ref}; {@code failover_schedules.grant_id} and {@code envelope_signature};
+     * {@code audit_log.actor_fingerprint} and every {@code *_actor_fingerprint} column; {@code owner_instance},
+     * {@code effective_owner}, {@code superseded_by_session_id}, {@code endpoint_admission.owner_role}.</li>
+     * </ul>
+     *
+     * <p>Consequence: the names this source reliably recognises are the typed strings Overwatch stores: the local login
+     * name ({@code local_credentials.local_identity_name}), the device-reported policy change author, and the principals
+     * a request body types ({@code failover_schedules}). The failover columns above that the HTTP controllers fill from
+     * the gate actor hold the same fingerprint as the excluded columns; they stay read because the 2026-11-30 decision
+     * included them and a typed name may reach them through another writer. A directory or SAML user is otherwise stored
+     * only as a fingerprint, so a name only that person's session holds stays unrecognised in free text: the accepted
+     * residual of PO 2026-11-30.</p>
      *
      * <p><b>What the eligibility filter lets through.</b> The rows are filtered by {@code EstateNameCatalog.Collector}
      * and the calendar stop list of the free-text configuration, not here. A principal is matched in free text only when,
@@ -110,6 +150,21 @@ public final class JooqEstateNameRepository {
         {"HOST", "select distinct server_name as v from cp_domain_server_placement where server_name is not null"},
         {"HOST", "select distinct multi_domain_server as v from cp_domain_server_placement where multi_domain_server is not null"},
     };
+
+    private static final java.util.regex.Pattern FLAT_COLUMN = java.util.regex.Pattern.compile(
+            "^select distinct (\\w+) as v from (\\w+) where \\1 is not null$");
+
+    /** The {@code table.column} of every USER query of {@code FLAT} (the principal columns read; used by the schema test). */
+    public static java.util.Set<String> userColumns() {
+        java.util.Set<String> out = new java.util.TreeSet<>();
+        for (String[] q : FLAT) {
+            if (!"USER".equals(q[0])) continue;
+            java.util.regex.Matcher m = FLAT_COLUMN.matcher(q[1]);
+            if (!m.matches()) throw new IllegalStateException("FLAT row has an unexpected shape");
+            out.add(m.group(2) + "." + m.group(1));
+        }
+        return java.util.Collections.unmodifiableSet(out);
+    }
 
     private final TransactionBoundary transactions;
 
