@@ -73,6 +73,25 @@ export function coverageText(item: CutoverCoverageItem): string {
   }
 }
 
+/**
+ * The five decision reasons that are bare codes (CutoverAssessment.java and the FortiGate lookup); every other reason is
+ * already an English phrase from the policy lookup. The sentences repeat what the producing code and `coverageText` say.
+ */
+export const REASON_SENTENCE: Readonly<Record<string, string>> = {
+  VENDOR_POLICY_NOT_COLLECTED: "No evaluable policy is stored for the target firewall (policy not collected for its vendor yet), so this flow cannot be assessed",
+  VENDOR_POLICY_NOT_EVALUABLE: "A policy is stored for the target firewall, but the lookup does not evaluate policies of its vendor, so this flow cannot be assessed",
+  ASSESSMENT_TIME_LIMIT: "The assessment reached its time limit before this flow was decided",
+  FGT_VIP_PRIORITY_UNPROVEN: "VIP priority unproven: a later VIP policy may take precedence over an earlier ordinary rule",
+  FGT_MATCH_VIP_UNPROVEN: "VIP destination match unproven: a deny rule with match-vip could match the mapped destination",
+};
+
+/** A coded reason reads as its sentence with the token kept; any other reason is returned verbatim, an empty one as UNKNOWN. */
+export function reasonWords(reason: string | null | undefined): { readonly sentence: string | null; readonly token: string; readonly text: string } {
+  const token = reason && reason.trim() ? reason : "UNKNOWN";
+  const sentence = Object.prototype.hasOwnProperty.call(REASON_SENTENCE, token) ? REASON_SENTENCE[token] : null;
+  return { sentence, token, text: sentence === null ? token : `${sentence} (${token})` };
+}
+
 export const ruleText = (rule: CutoverRule | null | undefined) => {
   if (!rule) return "";
   const number = rule.number === null || rule.number === undefined || rule.number === "" ? "" : `#${rule.number} `;

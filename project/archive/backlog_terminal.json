@@ -1620,6 +1620,15 @@
       "priority": "P1",
       "target": "PO record 2026-11-26",
       "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__decision_reason_words",
+      "category": "policy",
+      "title": "ACI step 1: cutover decision reasons read in words, not bare codes - done when the five reason codes carry sentences and a test pins them",
+      "status": "done",
+      "priority": "P1",
+      "target": "q-20261130-0258-G1174-D10-p1-cutover-reason-words",
+      "note": ""
     }
   ]
 }
