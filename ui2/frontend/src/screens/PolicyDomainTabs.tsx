@@ -3,6 +3,7 @@ import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell
 import { getPolicyObjects, getPolicyUsage, getPolicyInstallations, type PolicyInventoryObject, type PolicyMetadata, type PolicyObjectPage, type PolicyInstallationPage, type PolicyUsage } from "../auth/adminApi";
 import { scheduleLabel, reportPolicyLoadError, policyFailureText } from "./PolicyRuleViewer";
 import { statusWord } from "../shell/presenters";
+import { PolicyDuplicateSetButton, ObjectEvidenceAge } from "./PolicyDuplicateSets";
 import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
 
 const objectTypes = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone", "address", "schedule"];
@@ -95,7 +96,6 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
     setSeenTypes(previous => found.every(t => previous.includes(t)) ? previous : [...new Set([...previous, ...found])]);
   }, [data]);
   const typeOptions = [...new Set([...objectTypes, ...seenTypes])];
-  const duplicates = data && "objects" in data ? [...new Set(data.objects.map(o => o.duplicateId).filter(Boolean))] : [];
   return <Box role="tabpanel" aria-label={tab} sx={{ minWidth: 0 }}>
     <Typography variant="subtitle2">{containerCaption(metadata.vendor)}: {metadata.containerName}</Typography>
     <Stack direction="row" flexWrap="wrap" gap={1} sx={{ my: 2 }}>
@@ -115,6 +115,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
     {error ? <Typography role="alert">{error} <Button onClick={() => setRetry(r => r + 1)}>Retry</Button></Typography>
       : !data ? <Typography role="status">Loading {tab.toLowerCase()}…</Typography> : <>
         {!data.types.length && <Typography role="status">Object inventory not collected for this domain. Objects are listed from the stored policy.</Typography>}
+        <ObjectEvidenceAge types={data.types} />
         {data.types.filter(t => t.status !== "RESOLVED").map(t => <Chip key={t.type} size="small" color="warning" label={`${t.type}: ${statusWord(t.status)}`} sx={{ mr: 1, mb: 1 }} />)}
         {tab === "Objects" && <Typography variant="caption" display="block">Unused comes only from the management unused-object report. Where used counts references in collected rules and groups; when that evidence is incomplete it shows UNKNOWN or a lower bound (hover for reasons).</Typography>}
         {"objects" in data && !!data.usageGaps?.length && <Box role="note" aria-label="Where-used evidence gaps" sx={{ mt: 1 }}>
@@ -134,7 +135,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
               {object.unused == null ? <Tooltip describeChild title={reasonText(object.unusedReasons, "Unused evidence is not available.")}>
                 <Chip size="small" label="Unused: not proven" /></Tooltip> : object.unused && <Chip size="small" label="Unused" />}
               {object.emptyGroup && <Chip size="small" label="Empty group" />}{object.singleMember && <Chip size="small" label="Single member" />}
-              {object.duplicateId && <Chip size="small" label={`Duplicate set ${duplicates.indexOf(object.duplicateId) + 1}`} />}
+              {object.duplicateId && <PolicyDuplicateSetButton source={metadata.sourceId} domain={metadata.containerId} duplicateId={object.duplicateId} objectName={object.name} />}
             </TableCell><TableCell><Tooltip describeChild title={object.usageComplete === true ? "Proven by the management unused-object report."
               : reasonText(object.usageReasons, "Where-used evidence is incomplete.")}>
               <Button size="small" aria-label={`Where used: ${object.name}`} onClick={() => { setUid(object.uid); setUsagePage(0); }}>

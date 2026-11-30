@@ -65,7 +65,7 @@ it("loads and pages masked objects and sends type, hygiene and search to the ser
   const request = mock(); mount(<PolicyDomainTab tab="Objects" metadata={metadata} policies={[metadata]} />);
   expect(screen.getByRole("status")).toHaveTextContent("Loading objects");
   const table = await screen.findByRole("table", { name: "Policy objects" });
-  expect(within(table).getByText("Unused")).toBeInTheDocument(); expect(within(table).getByText("Duplicate set 1")).toBeInTheDocument();
+  expect(within(table).getByText("Unused")).toBeInTheDocument(); expect(within(table).getByText("Duplicate set")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toContain("page=1"));
   fireEvent.mouseDown(screen.getByLabelText("Object type")); fireEvent.click(await screen.findByRole("option", { name: "host" }));

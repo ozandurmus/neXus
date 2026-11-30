@@ -147,6 +147,38 @@ class CutoverRepositoryDatabaseTest {
         }
     }
 
+    /** The segment list's newest assessments: one read, the newest per segment, nothing for a segment never assessed. */
+    @Test
+    void latestAssessmentHeadsAreTheNewestPerSegmentFromOneRead() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("cutover_latest_heads")) {
+            fixture.runFlyway();
+            var repository = new CutoverRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            String second = "00000000-0000-4000-8000-0000000000a2", third = "00000000-0000-4000-8000-0000000000a3";
+            assertTrue(repository.createSegment(SEGMENT, "SEG-ALPHA", "[\"192.0.2.0/24\"]", "[\"198.51.100.0/24\"]", ACTOR));
+            assertTrue(repository.createSegment(second, "SEG-BRAVO", "[\"192.0.2.0/25\"]", "[\"198.51.100.0/24\"]", ACTOR));
+            assertTrue(repository.createSegment(third, "SEG-CHARLIE", "[\"192.0.2.128/25\"]", "[\"198.51.100.0/24\"]", ACTOR));
+            assertTrue(repository.latestAssessmentHeads().isEmpty());
+            try (Connection db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                Ui2Rows.setAuditContext(db, ACTOR, CutoverRepository.ACTION);
+                insertAged(db, "older", 10, 0); insertAged(db, "newer", 1, 2);
+                db.commit();
+            }
+            String summary = "{\"counts\":{\"tuples\":0},\"coverage\":[],\"uploads\":[],\"headline\":\"No evidence headline\"}";
+            repository.saveAssessment(new CutoverRepository.Assessment("other", second, 1, ACTOR, "PATH", null, "topology-synthetic-01", null, null,
+                null, null, "cutover-1", "INCOMPLETE", "NOT_DECIDED", summary, List.of()));
+
+            var heads = repository.latestAssessmentHeads();
+            assertEquals(java.util.Set.of(SEGMENT, second), heads.keySet());
+            assertTrue(heads.get(SEGMENT).contains("\"assessmentId\": \"newer\""));
+            assertTrue(heads.get(SEGMENT).contains("\"readiness\": \"BLOCKERS_FOUND\""));
+            assertTrue(heads.get(SEGMENT).contains("\"headline\": \"h\"") && heads.get(SEGMENT).contains("\"counts\""));
+            assertTrue(heads.get(second).contains("\"assessmentId\": \"other\"") && heads.get(second).contains("\"status\": \"INCOMPLETE\""));
+            assertFalse(heads.containsKey(third));
+            assertEquals(repository.listAssessments(SEGMENT).get(0), heads.get(SEGMENT));
+        }
+    }
+
     /** One assessment created {@code days} days ago with {@code flows} FLOW rows and, when any, one MISSING_RULE row. */
     private static void insertAged(Connection db, String id, int days, int flows) throws SQLException {
         String summary = "{\"counts\":{\"tuples\":" + flows + ",\"missingRuleGroups\":" + (flows > 0 ? 1 : 0)

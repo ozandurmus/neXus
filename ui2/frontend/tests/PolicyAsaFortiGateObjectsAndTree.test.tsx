@@ -34,7 +34,7 @@ it.each([["ASA", "single", "Context: single", "Policy", "Access-group", "ASA_OUT
     const table = await screen.findByRole("table", { name: "Policy objects" });
     expect(screen.getByText(caption)).toBeInTheDocument();
     expect(screen.getByText(`• ${gap}`)).toBeInTheDocument();
-    expect(within(table).getAllByText("Duplicate set 1")).toHaveLength(2);
+    expect(within(table).getAllByText("Duplicate set")).toHaveLength(2);
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Object type" }));
     const options = (await screen.findAllByRole("option")).map(o => o.textContent);
     expect(options).toEqual(expect.arrayContaining(["All types", "address", "schedule"]));

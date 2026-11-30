@@ -45,6 +45,34 @@ class CutoverPrivacyTest {
         assertEquals(CutoverPrivacy.mask(Map.of("flowSource", "192.0.2.8"), NAMES, IPS).get("flowSource"), item.get("flowSource"));
     }
 
+    @Test void theNestedLatestAssessmentOfASegmentListEntryIsMaskedLikeAnAssessmentEntry() {
+        String segment = "00000000-0000-4000-8000-000000000001";
+        var head = new LinkedHashMap<String, Object>();
+        head.put("assessmentId", "00000000-0000-4000-8000-0000000000b1"); head.put("segmentId", segment); head.put("segmentRevision", 1);
+        head.put("createdAt", "2026-11-14T10:00:00Z"); head.put("actor", "actor-fingerprint"); head.put("targetSource", "PATH");
+        head.put("status", "INCOMPLETE"); head.put("readiness", "BLOCKERS_FOUND");
+        head.put("headline", "1 of 2 evaluated flows would be dropped by the target policy."); head.put("counts", Map.of("tuples", 2));
+        head.put("planted", "free text with 192.0.2.8");
+        var entry = new LinkedHashMap<String, Object>();
+        entry.put("segmentId", segment); entry.put("name", "SEGMENT REAL NAME"); entry.put("revision", 2); entry.put("blocks", List.of("192.0.2.0/24"));
+        entry.put("latestAssessment", head); entry.put("latestAssessmentUnavailable", false);
+        var listAnswer = Map.<String, Object>of("segments", List.of(entry), "canManage", true);
+        var assessmentsAnswer = Map.<String, Object>of("assessments", List.of(head));
+
+        var nested = (Map<?, ?>) ((Map<?, ?>) ((List<?>) CutoverPrivacy.mask(listAnswer, NAMES, IPS).get("segments")).get(0)).get("latestAssessment");
+        var listed = (Map<?, ?>) ((List<?>) CutoverPrivacy.mask(assessmentsAnswer, NAMES, IPS).get("assessments")).get(0);
+        assertEquals(listed, nested);
+        assertNotEquals("actor-fingerprint", nested.get("actor")); assertEquals("INCOMPLETE", nested.get("status"));
+        assertEquals("BLOCKERS_FOUND", nested.get("readiness")); assertEquals(head.get("headline"), nested.get("headline"));
+        assertEquals(Map.of("tuples", 2), nested.get("counts")); assertEquals(segment, nested.get("segmentId"));
+        assertEquals(CutoverPrivacy.WITHHELD, nested.get("planted"));
+        assertNotEquals("SEGMENT REAL NAME", ((Map<?, ?>) ((List<?>) CutoverPrivacy.mask(listAnswer, NAMES, IPS).get("segments")).get(0)).get("name"));
+
+        head.put("headline", "Cutover is safe for 192.0.2.8");
+        var withheld = (Map<?, ?>) ((Map<?, ?>) ((List<?>) CutoverPrivacy.mask(listAnswer, NAMES, IPS).get("segments")).get(0)).get("latestAssessment");
+        assertEquals(CutoverPrivacy.WITHHELD, withheld.get("headline"));
+    }
+
     @Test void headlinesOutsideTheFixedTemplatesAreWithheld() {
         assertEquals(CutoverPrivacy.WITHHELD, CutoverPrivacy.mask(Map.of("headline", "Cutover is safe for 192.0.2.8"), NAMES, IPS).get("headline"));
         for (String headline : List.of(String.format(Locale.ROOT, CutoverAssessment.HEADLINE_NO_BLOCKERS, 7),

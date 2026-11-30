@@ -102,15 +102,38 @@ function SegmentList({ openSegment }: { readonly openSegment: (id: string) => vo
         body="A segment names the address blocks being moved behind the fabric and the peers they talk to. Each assessment replays that segment's uploaded logs."
         nextStep={data.canManage ? "Create a segment with New segment." : "Security and onboarding administrators create segments."} />
       : <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Cutover segments">
-        <TableHead><TableRow><TableCell>Segment</TableCell><TableCell align="right">Blocks</TableCell><TableCell align="right">Peer blocks</TableCell><TableCell>Updated</TableCell></TableRow></TableHead>
+        <TableHead><TableRow><TableCell>Segment</TableCell><TableCell align="right">Blocks</TableCell><TableCell align="right">Peer blocks</TableCell><TableCell>Latest assessment</TableCell><TableCell>Updated</TableCell></TableRow></TableHead>
         <TableBody>{data.segments.map((s) => <TableRow key={s.segmentId} hover data-segment={s.segmentId}>
           <TableCell><Button size="small" onClick={() => openSegment(s.segmentId)} sx={{ textTransform: "none" }}>{s.name}</Button></TableCell>
           <TableCell align="right">{s.blocks?.length ?? 0}</TableCell>
           <TableCell align="right">{s.peerBlocks?.length ?? 0}</TableCell>
+          <TableCell data-fact="latest-assessment"><LatestAssessmentCell segment={s} /></TableCell>
           <TableCell>{formatStamp(s.updatedAt ?? s.createdAt)}</TableCell>
         </TableRow>)}</TableBody>
       </Table></Box>}
   </Box>;
+}
+
+/**
+ * A segment's newest assessment on the list: the server's readiness chip and headline as they are, the age of the
+ * assessment itself, and a note when the segment has been edited since. A head the server could not read is said so,
+ * never worded as "no assessment".
+ */
+function LatestAssessmentCell({ segment }: { readonly segment: CutoverSegment }) {
+  const head = segment.latestAssessment;
+  if (!head) return <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+    {segment.latestAssessmentUnavailable ? "Latest assessment could not be read" : "No assessment yet"}</Typography>;
+  const readiness = readinessOf(head.readiness);
+  const older = typeof head.segmentRevision === "number" && typeof segment.revision === "number" && head.segmentRevision < segment.revision;
+  return <Stack gap={0.25}>
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+      <StatusPill dense tone={readiness.tone} word={readiness.word} fact="readiness" />
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>assessed {formatStamp(head.createdAt)}</Typography>
+    </Stack>
+    <Typography variant="body2">{head.headline ?? ""}{head.status === "INCOMPLETE" ? " Incomplete." : ""}</Typography>
+    {older && <Typography variant="caption" data-fact="older-revision" sx={{ color: m3.onSurfaceVar }}>
+      Assessed against revision {head.segmentRevision}; the segment is now at revision {segment.revision}, so this verdict describes an older definition.</Typography>}
+  </Stack>;
 }
 
 /** One assessment's line in a segment's history: its verdict chip, its target label and the server's headline. */
