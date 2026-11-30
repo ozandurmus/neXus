@@ -3,7 +3,7 @@ import { Accordion, AccordionDetails, AccordionSummary, Box, Button, Chip, Stack
 import { getPolicyProposal, responsesAreMasked, type PolicyProposalResponse, type ProposalSectionOrder } from "../auth/adminApi";
 import { policyFailureText } from "./PolicyRuleViewer";
 import { CHANGE_LIST_NOTICE, CROSSED_REASON_WORDS, INSTALL_CAVEAT, loadChangeList, saveChangeList, withChange, type ChangeItem } from "./policyInsightActions";
-import { ADD_LABEL, INCOMPLETE_TEXT, LOAD_FAILED_TEXT, SHOW_LABEL, UNSUPPORTED_TEXT, crossedCount, crossedRefs, equivalenceWord, mergeSentence, mergedAwayIds, namesById, orderRows,
+import { ADD_LABEL, INCOMPLETE_TEXT, LOAD_FAILED_TEXT, SHOW_LABEL, UNSUPPORTED_TEXT, crossedCount, crossedRefs, equivalenceWord, hasMergePass, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord, mergeSentence, mergedAwayIds, namesById, MERGE_BUDGET_WARNING, orderRows,
   proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord, stepSentence } from "./policyProposalModel";
 import { m3 } from "../theme/m3Theme";
 
@@ -39,6 +39,7 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
   };
   if (!resp.supported) return <Typography role="status" data-proposal-supported="false">{UNSUPPORTED_TEXT}</Typography>;
   const refusals = refusalItems(resp.refused);
+  const mergeRefusals = mergeRefusalItems(resp.mergesRefused), mergeEmpty = mergeEmptySentence(resp);
   return <Box>
     {resp.complete === false && <Typography role="status" color="warning.main">{INCOMPLETE_TEXT}</Typography>}
     <Typography variant="subtitle2" data-proposal-headline>{proposalHeadline(resp)}</Typography>
@@ -64,9 +65,17 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
       <TableHead><TableRow>{["Merge", "Change", "Result", "Equivalence"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
       <TableBody>{merges.slice(0, MAX_ROWS).map((m, i) => <TableRow key={i} data-merge={i + 1}>
         <TableCell>{i + 1}</TableCell><TableCell>{mergeSentence(m)}</TableCell>
-        <TableCell>{m.accepted ? "Accepted" : resultWord(m.result)}</TableCell><TableCell>{equivalenceWord(m.equivalence)}</TableCell>
+        <TableCell>{m.accepted ? "Accepted" : mergeResultWord(m.result)}</TableCell><TableCell>{equivalenceWord(m.equivalence)}</TableCell>
       </TableRow>)}</TableBody>
-    </Table>{merges.length > MAX_ROWS && <Typography variant="caption">+{merges.length - MAX_ROWS} more merges</Typography>}</Box>}
+    </Table>{(resp.mergesNote || merges.length > MAX_ROWS) && <Typography variant="caption" data-merges-more>{resp.mergesNote ? `${resp.mergesNote} merges` : `+${merges.length - MAX_ROWS} more merges`}</Typography>}</Box>}
+    {hasMergePass(resp) && <Box data-merge-pass sx={{ mt: 1 }}>
+      <Typography variant="subtitle2">Merge pass</Typography>
+      <Typography variant="body2" data-merge-counts>{mergeCountsLine(resp)}</Typography>
+      {mergeRefusals.length > 0 && <Box component="ul" aria-label="Refused merges by reason" sx={{ m: 0, pl: 2.5, fontSize: 12 }}>
+        {mergeRefusals.map(r => <li key={r.word}>{r.count} {r.count === 1 ? "pair" : "pairs"} refused: {r.text}</li>)}</Box>}
+      {resp.mergesBudgetStopped === true && <Typography role="status" color="warning.main" data-merge-budget-stopped>{MERGE_BUDGET_WARNING}</Typography>}
+      {mergeEmpty && <Typography variant="body2" role="status" data-merge-empty>{mergeEmpty}</Typography>}
+    </Box>}
     {order.slice(0, MAX_ROWS).map(o => <OrderView key={o.sectionId} section={o} names={names} merged={mergedAwayIds(resp)} />)}
     {order.length > MAX_ROWS && <Typography variant="caption">+{order.length - MAX_ROWS} more sections</Typography>}
     <Button variant="outlined" size="small" disabled={items.length === 0} onClick={addAll}>{ADD_LABEL}</Button>

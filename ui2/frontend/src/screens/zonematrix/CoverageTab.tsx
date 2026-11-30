@@ -10,6 +10,7 @@ import { StatePanel, Ts, Unknown } from "../../shell/States";
 import { m3 } from "../../theme/m3Theme";
 import { Hint, SectionTitle, panelSx } from "./zoneMatrixUi";
 import { stalenessHeadlineText } from "./ViolationsTab";
+import { runFailureWords } from "./zoneMatrixRunFailureWords";
 import {
   SummaryReadFailure, ThresholdNote, ageText, flagWords, stalenessReasonWords, summaryGate, useEnsureSummary,
   type ZoneSummaryHandle,
@@ -19,13 +20,27 @@ import {
   type SummaryNotEvaluated, type SummaryPolicy, type SummaryRun,
 } from "./zoneMatrixApi";
 
+/** A FAILED run says why: the sentence with the stored token beside it; text outside the closed list prints as stored. */
+function RunFailure({ run }: { readonly run: SummaryRun }) {
+  if (run.state === "FAILED" && !run.failure_reason) {
+    return <Box data-testid="run-failure" sx={{ color: m3.onSurfaceVar }}>Failure reason <Unknown /></Box>;
+  }
+  if (!run.failure_reason) return null;
+  const words = run.state === "FAILED" ? runFailureWords(run.failure_reason) : null;
+  return (
+    <Box data-testid="run-failure" sx={{ color: m3.onSurfaceVar }}>
+      {words !== null ? `${words.sentence} (${words.token})` : run.failure_reason}
+    </Box>
+  );
+}
+
 function RunCell({ run, label }: { readonly run: SummaryRun | null; readonly label: string }) {
   if (run === null) return <Box>{label}: <Unknown reason="No such run is stored" /></Box>;
   return (
     <Box data-testid="run-cell">
       {label}: {flagWords(run.state)} · version {run.version_number}
       {run.finished_at ? <> · finished <Ts at={run.finished_at} /></> : run.state === "RUNNING" ? " · running" : <> · finish time <Unknown /></>}
-      {run.failure_reason ? <Box sx={{ color: m3.onSurfaceVar }}>{run.failure_reason}</Box> : null}
+      <RunFailure run={run} />
     </Box>
   );
 }

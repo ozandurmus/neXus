@@ -87,3 +87,31 @@ it("omits HA pair warnings and row badges when HA fields are absent", async () =
   expect(section).not.toHaveTextContent("comparison UNKNOWN");
   expect(section).not.toHaveTextContent("Identical HA pairs");
 });
+type Missing = { noStoredConfiguration: number; notReadable: number };
+const covered = (cisco_asa: Missing, fortinet?: Missing): PolicyHygieneSummaryWithHa => ({ ...base,
+  localGateways: { cisco_asa: { enrolled: 9, listed: 5, ...cisco_asa }, ...(fortinet ? { fortinet: { enrolled: 4, listed: 4, ...fortinet } } : {}) } });
+it("says how many enrolled gateways are not in the counts and why, counts only", async () => {
+  mount(covered({ noStoredConfiguration: 3, notReadable: 1 }, { noStoredConfiguration: 0, notReadable: 0 }));
+  const section = await screen.findByLabelText("Hygiene fleet summary");
+  await waitFor(() => expect(section).toHaveTextContent("4 enrolled Cisco ASA gateways are not in these counts: 3 have no stored configuration yet, 1 has a stored configuration that could not be read. Their policy is UNKNOWN here, not 'no findings'."));
+});
+it("names both vendors, sums the reasons and uses the singular for one gateway", async () => {
+  const first = mount(covered({ noStoredConfiguration: 1, notReadable: 0 }, { noStoredConfiguration: 0, notReadable: 2 }));
+  let section = await screen.findByLabelText("Hygiene fleet summary");
+  await waitFor(() => expect(section).toHaveTextContent("3 enrolled Cisco ASA / FortiGate gateways are not in these counts: 1 has no stored configuration yet, 2 have a stored configuration that could not be read."));
+  first.unmount();
+  mount(covered({ noStoredConfiguration: 0, notReadable: 0 }, { noStoredConfiguration: 1, notReadable: 0 }));
+  section = await screen.findByLabelText("Hygiene fleet summary");
+  await waitFor(() => expect(section).toHaveTextContent("1 enrolled FortiGate gateway is not in these counts: 1 has no stored configuration yet. Their policy"));
+});
+it("prints nothing about missing gateways when the coverage is absent or every count is zero", async () => {
+  const first = mount(base);
+  let section = await screen.findByLabelText("Hygiene fleet summary");
+  await waitFor(() => expect(section).toHaveTextContent("rule findings across 1 analysed container"));
+  expect(section).not.toHaveTextContent("not in these counts");
+  first.unmount();
+  mount(covered({ noStoredConfiguration: 0, notReadable: 0 }, { noStoredConfiguration: 0, notReadable: 0 }));
+  section = await screen.findByLabelText("Hygiene fleet summary");
+  await waitFor(() => expect(section).toHaveTextContent("rule findings across 1 analysed container"));
+  expect(section).not.toHaveTextContent("not in these counts");
+});

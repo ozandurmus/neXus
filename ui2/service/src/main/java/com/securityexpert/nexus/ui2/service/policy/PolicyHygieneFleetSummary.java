@@ -39,6 +39,9 @@ public class PolicyHygieneFleetSummary {
     /** The pair index of the last tick that evaluated successfully; view() only reads it, never evaluates pairs itself. */
     private volatile PairIndex publishedPairs = PairIndex.UNAVAILABLE;
     private final Map<String, Entry> entries = new HashMap<>();
+    /** Enrolled ASA / FortiGate gateways missing from the counts, by vendor, counts only; empty until a tick read it (unknown, never zero). */
+    private volatile Map<String, LocalFirewallPolicyService.GatewayCoverage> publishedCoverage = Map.of();
+    private volatile java.util.function.Supplier<Map<String, LocalFirewallPolicyService.GatewayCoverage>> coverageSource = Map::of;
 
     @Autowired
     public PolicyHygieneFleetSummary(PolicyQueryService policies) { this(policies, null); }
@@ -51,6 +54,16 @@ public class PolicyHygieneFleetSummary {
     @Autowired(required = false)
     public void setHaPolicyPairService(HaPolicyPairService haPairs) {
         this.haPairs = haPairs;
+    }
+
+    @Autowired(required = false)
+    public void setLocalFirewallPolicyService(LocalFirewallPolicyService local) {
+        this.coverageSource = local::gatewayCoverage;
+    }
+
+    /** Test seam: the coverage a tick publishes. */
+    void setCoverageSource(java.util.function.Supplier<Map<String, LocalFirewallPolicyService.GatewayCoverage>> source) {
+        this.coverageSource = source;
     }
 
     private record PairSlot(String vendor, String sourceId, String context) {}
@@ -166,6 +179,13 @@ public class PolicyHygieneFleetSummary {
         // Once per tick and outside the lock: pair evaluation reads the database and re-parses configurations.
         var evaluated = pairIndex(all);
         if (evaluated != null) publishedPairs = evaluated; // a failed tick keeps the last good index; none yet fails closed
+        // The catalog read above ran the local lists, so their counts are current; a failed read keeps the last good coverage.
+        try {
+            var coverage = coverageSource.get();
+            if (coverage != null && !coverage.isEmpty()) publishedCoverage = Map.copyOf(coverage);
+        } catch (RuntimeException unavailable) {
+            LOG.log(System.Logger.Level.WARNING, "[HYGIENE_SUMMARY] gateway coverage unavailable: {0}", unavailable.getClass().getSimpleName());
+        }
         var pairs = publishedPairs;
         return refreshWith(all, pairs);
     }
@@ -276,6 +296,20 @@ public class PolicyHygieneFleetSummary {
             body.put("haPairsCountedOnce", pairs.countedOnce());
             body.put("haPairsDivergent", pairs.divergent());
             body.put("haPairsUnknown", pairs.unknown());
+        }
+        // Enrolled gateways that are not in the counts above (no stored configuration yet / not readable), integers only.
+        var coverage = publishedCoverage;
+        if (!coverage.isEmpty()) {
+            Map<String, Object> local = new LinkedHashMap<>();
+            for (String vendor : List.of("cisco_asa", "fortinet")) {
+                var c = coverage.get(vendor);
+                if (c == null) continue;
+                Map<String, Object> counts = new LinkedHashMap<>();
+                counts.put("enrolled", c.enrolled()); counts.put("listed", c.listed());
+                counts.put("noStoredConfiguration", c.noStoredConfiguration()); counts.put("notReadable", c.notReadable());
+                local.put(vendor, counts);
+            }
+            if (!local.isEmpty()) body.put("localGateways", local);
         }
         return body;
     }

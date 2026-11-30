@@ -79,3 +79,60 @@ it("renders a merge row with the struck merged rule", async () => {
   expect(await screen.findByText("Merge rule 2 RULE-ALPHA-02 into rule 1 RULE-ALPHA-01 (differs only in Source)")).toBeInTheDocument();
   expect(document.querySelector("[data-struck]")).not.toBeNull();
 });
+
+const refusedMerge = (result: string) => ({ surviving: ref("r1", 1, "RULE-ALPHA-01"), merged: ref("r2", 2, "RULE-ALPHA-02"), differingCell: null, result, accepted: false, equivalence: null });
+const blockText = () => (document.querySelector("[data-merge-pass]") as HTMLElement).textContent ?? "";
+it("a refused merge row reads its merge sentence, never UNKNOWN", async () => {
+  mount({ ...response, mergesAccepted: 0, mergesRefused: { DIFFERENT_INSTALL_ON: 1 }, mergesBudgetStopped: false, mergesEmptyReason: null, merges: [refusedMerge("DIFFERENT_INSTALL_ON")] }); open();
+  const row = await waitFor(() => { const r = document.querySelector("[data-merge='1']"); expect(r).not.toBeNull(); return r as HTMLElement; });
+  expect(row).toHaveTextContent("the two rules are installed on different targets");
+  const result = row.querySelectorAll("td")[2];
+  expect(result.textContent).toBe("the two rules are installed on different targets");
+});
+it("lists exactly the non-zero merge refusals with their counts", async () => {
+  mount({ ...response, mergesAccepted: 1, mergesBudgetStopped: false, mergesEmptyReason: null,
+    mergesRefused: { ALREADY_SHADOWED: 2, DIFFERS_IN_SEVERAL_CELLS: 1, DIFFERENT_EFFECT: 0, DIFFERENT_INSTALL_ON: 0, ANCHOR_BLOCKED: 0, NOT_PROVEN: 0, NO_LONGER_A_CANDIDATE: 0 } }); open();
+  const list = await screen.findByRole("list", { name: "Refused merges by reason" });
+  const items = Array.from(list.querySelectorAll("li")).map(li => li.textContent);
+  expect(items).toHaveLength(2);
+  expect(items[0]).toMatch(/^2 pairs refused: the later rule is already covered/);
+  expect(items[1]).toMatch(/^1 pair refused: the two rules differ in more than one of source, destination, service and application/);
+  expect(document.querySelector("[data-merge-counts]")).toHaveTextContent("1 merges accepted; 3 pairs refused");
+});
+it("a budget stop shows the warning and never the no adjacent pair sentence", async () => {
+  mount({ ...response, merges: [], mergesAccepted: 0, mergesRefused: { NOT_PROVEN: 1 }, mergesBudgetStopped: true, mergesEmptyReason: null }); open();
+  expect(await screen.findByText(/The merge pass stopped at the work budget: pairs after this point were not tried\. This is not a statement that no further merge exists\./)).toBeInTheDocument();
+  expect(screen.queryByText(/No adjacent pair of rules is offered as a merge/)).toBeNull();
+});
+it("an empty merge pass prints its reason sentence; a clean empty pass says no pair is offered", async () => {
+  mount({ ...response, merges: [], mergesAccepted: 0, mergesRefused: {}, mergesBudgetStopped: false, mergesEmptyReason: "snapshot collection incomplete" }); open();
+  expect(await screen.findByText("No merge is proposed: the snapshot collection is incomplete.")).toBeInTheDocument();
+  expect(blockText()).not.toContain("No adjacent pair");
+});
+it("a clean empty merge pass says no adjacent pair is offered", async () => {
+  mount({ ...response, merges: [], mergesAccepted: 0, mergesRefused: {}, mergesBudgetStopped: false, mergesEmptyReason: null }); open();
+  expect(await screen.findByText("No adjacent pair of rules is offered as a merge.")).toBeInTheDocument();
+});
+it("a merge pass with its counts missing reads UNKNOWN, not zero", async () => {
+  mount({ ...response, merges: [] }); open();
+  await waitFor(() => expect(document.querySelector("[data-merge-pass]")).not.toBeNull());
+  expect(document.querySelector("[data-merge-counts]")).toHaveTextContent("UNKNOWN merges accepted; UNKNOWN pairs refused");
+  expect(blockText()).not.toContain("No adjacent pair");
+  expect(blockText()).toContain("UNKNOWN");
+});
+it("a merge refusal word outside the list prints UNKNOWN", async () => {
+  mount({ ...response, mergesAccepted: 0, mergesRefused: { MADE_UP: 2 }, mergesBudgetStopped: false, mergesEmptyReason: null }); open();
+  const list = await screen.findByRole("list", { name: "Refused merges by reason" });
+  expect(list).toHaveTextContent("2 pairs refused: UNKNOWN");
+});
+it("the merge pass block never contains a rule name", async () => {
+  mount({ ...response, mergesAccepted: 0, mergesRefused: { ALREADY_SHADOWED: 1, ANCHOR_BLOCKED: 1 }, mergesBudgetStopped: true, mergesEmptyReason: null,
+    merges: [refusedMerge("ALREADY_SHADOWED")] }); open();
+  await waitFor(() => expect(document.querySelector("[data-merge-pass]")).not.toBeNull());
+  expect(blockText()).not.toMatch(/RULE-ALPHA/);
+});
+it("the merge pass block is absent when the response has no merge key", async () => {
+  mount(response); open();
+  await waitFor(() => expect(document.querySelector("[data-proposal-headline]")).not.toBeNull());
+  expect(document.querySelector("[data-merge-pass]")).toBeNull();
+});

@@ -2606,7 +2606,7 @@ export interface PolicyProposalResponse {
   budgetStopped?: boolean; emptyReason?: string | null; maxSubjects?: number; candidatesTotal?: number; tried?: number; notTried?: number;
   truncated?: boolean; notTriedNote?: string | null;
   steps?: ProposalStep[]; order?: ProposalSectionOrder[]; caveat?: string; insightCaveats?: string[];
-  merges?: ProposalMerge[]; mergesAccepted?: number; mergesRefused?: Record<string, number>; mergesBudgetStopped?: boolean; mergesEmptyReason?: string | null;
+  merges?: ProposalMerge[]; mergesAccepted?: number; mergesRefused?: Record<string, number>; mergesBudgetStopped?: boolean; mergesEmptyReason?: string | null; mergesNote?: string | null;
 }
 /** Read-only and can take seconds on a large package: call it only when the user asks. */
 export const getPolicyProposal = (id: string, days = 90) =>
@@ -2623,7 +2623,9 @@ export interface PolicyHygieneSummaryRow {
   snapshotAt: string; state: "READY" | "PENDING"; rules?: number; counts?: Record<string, number>;
   unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>;
 }
-export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number> }
+/** Counts only: enrolled gateways of one vendor, how many are in the policy list, and why the rest are not (absent coverage is unknown, not zero). */
+export interface PolicyLocalGatewayCoverage { enrolled: number; listed: number; noStoredConfiguration: number; notReadable: number }
+export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
 export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
 /** Outcome of comparing the two members' policy content in one context; a word this build does not know is shown as the word. */
 export type PolicyHaOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN" | (string & {});

@@ -51,6 +51,47 @@ public final class LocalFirewallPolicyService {
     long fgtParseCount() { return fgtParses.get(); }
 
     /**
+     * Counts-only coverage of one vendor's enrolled gateways in the policy list: how many are enrolled, how many are listed
+     * (at least one snapshot), how many have no readable stored configuration run, and how many have an artefact that could
+     * not be retrieved or parsed, or whose text is not that vendor's configuration. No device id, name or serial is kept.
+     */
+    public record GatewayCoverage(int enrolled, int listed, int noStoredConfiguration, int notReadable) {}
+    /** The device counts of the last list build of one vendor: {@code {rows, listed, notReadable}}; null until the list ran once. */
+    private final java.util.concurrent.atomic.AtomicReference<int[]> lastAsa = new java.util.concurrent.atomic.AtomicReference<>();
+    private final java.util.concurrent.atomic.AtomicReference<int[]> lastFgt = new java.util.concurrent.atomic.AtomicReference<>();
+    private static final String ENROLLED_FILTER = " and d.role in ('gateway', 'firewall') and not d.disabled "
+        + "and d.enrollment_state in ('ENROLLED', 'DEGRADED')";
+
+    /**
+     * Coverage per vendor key ({@code cisco_asa}, {@code fortinet}), from the last run of {@link #asaSnapshots()} /
+     * {@link #fgtSnapshots()} plus one cheap enrolled-count query. A vendor whose list has not run yet is absent from the
+     * map: an unread coverage is unknown, never zero. A failed count query leaves every vendor absent.
+     */
+    public Map<String, GatewayCoverage> gatewayCoverage() {
+        Map<String, GatewayCoverage> out = new LinkedHashMap<>();
+        try {
+            addCoverage(out, "cisco_asa", lastAsa.get());
+            addCoverage(out, "fortinet", lastFgt.get());
+        } catch (RuntimeException unavailable) {
+            LOG.log(System.Logger.Level.WARNING, "[POLICY] gateway coverage unavailable: {0}", unavailable.getClass().getSimpleName());
+            return Map.of();
+        }
+        return out;
+    }
+
+    private void addCoverage(Map<String, GatewayCoverage> out, String vendor, int[] last) {
+        if (last == null) return;
+        Long enrolled = tx.inTransaction(db -> {
+            var row = db.fetchOne("select count(*) from devices d where d.vendor_hint = '" + vendor + "'" + ENROLLED_FILTER);
+            return row == null ? null : row.get(0, Long.class);
+        });
+        if (enrolled == null) return;
+        // Devices enrolled now minus the ones this vendor's list already accounts for: no readable stored run left them out.
+        int accounted = last[1] + last[2];
+        out.put(vendor, new GatewayCoverage(enrolled.intValue(), last[1], Math.max(0, enrolled.intValue() - accounted), last[2]));
+    }
+
+    /**
      * The listing query is cheap and runs on every call; the decrypt and XML parse run only when a device's effective-running
      * artefact (reference and collection time) differs from the cached one, or the entry is older than the short TTL. A
      * newer artefact therefore replaces the entry on the next call, and a device that is no longer listed is dropped.
@@ -112,6 +153,8 @@ public final class LocalFirewallPolicyService {
             result.addAll(fresh);
         }
         asaParsed.retainOnly(listed);
+        // Counts only, for gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed.
+        lastAsa.set(new int[] {listed.size(), listed.size() - unreadable, unreadable});
         if (unreadable > 0) LOG.log(System.Logger.Level.WARNING, "[POLICY] ASA configurations not readable: {0}", unreadable);
         return result;
     }
@@ -168,6 +211,8 @@ public final class LocalFirewallPolicyService {
             result.addAll(fresh);
         }
         fgtParsed.retainOnly(listed);
+        // Counts only, for gatewayCoverage(): one per device with a stored run; one whose artefact failed is not listed.
+        lastFgt.set(new int[] {listed.size(), listed.size() - unreadable, unreadable});
         if (unreadable > 0) LOG.log(System.Logger.Level.WARNING, "[POLICY] FortiGate configurations not readable: {0}", unreadable);
         return result;
     }

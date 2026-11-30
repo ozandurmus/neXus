@@ -27,10 +27,31 @@ export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   NOT_PROVEN: "not proven (work budget)",
   NO_LONGER_A_CANDIDATE: "no longer a candidate after earlier moves",
 };
+/** Merge refusal words (PolicyMerge javadoc: anchors, placement and effect signature, boxes and union property, budget). */
+export const MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  ALREADY_SHADOWED: "the later rule is already covered by the earlier one with the same action, so it stays a plain removal, not a merge",
+  DIFFERS_IN_SEVERAL_CELLS: "the two rules differ in more than one of source, destination, service and application",
+  DIFFERENT_EFFECT: "the two rules do not have the same effect, or a part of the effect is UNKNOWN",
+  DIFFERENT_INSTALL_ON: "the two rules are installed on different targets",
+  ANCHOR_BLOCKED: "one of the two rules cannot be read by the engine and stays fixed",
+  NOT_PROVEN: "not proven within the work budget",
+  NO_LONGER_A_CANDIDATE: "no longer a candidate after earlier merges",
+};
+/** Why the merge pass produced no row (closed: PolicyPrivacy MERGE_EMPTY_REASONS). */
+export const MERGE_EMPTY_REASON_WORDS: Readonly<Record<string, string>> = {
+  "no merge candidate": "No adjacent pair of rules is offered as a merge.",
+  "snapshot collection incomplete": "No merge is proposed: the snapshot collection is incomplete.",
+  "unsupported rulebase": "No merge is proposed: this rulebase is not supported.",
+};
+export const MERGE_BUDGET_WARNING = "The merge pass stopped at the work budget: pairs after this point were not tried. This is not a statement that no further merge exists.";
+export const NO_MERGE_OFFERED = "No adjacent pair of rules is offered as a merge.";
 export const EQUIVALENCE_WORDS: Readonly<Record<string, string>> = { EQUIVALENT: "EQUIVALENT", CHANGES: "CHANGES", NOT_PROVEN: "NOT_PROVEN" };
 export const equivalenceWord = (value: string | null | undefined) => (value && EQUIVALENCE_WORDS[value]) || "UNKNOWN";
 export const resultWord = (value: string | null | undefined) =>
   (value && (REORDER_RESULT_WORDS[value] ?? REFUSAL_WORDS[value] ?? undefined)) || "UNKNOWN";
+
+/** Result cell of a refused merge row: a merge word, never a move word; a word outside the closed list reads UNKNOWN. */
+export const mergeResultWord = (value: string | null | undefined) => (value && MERGE_REFUSAL_WORDS[value]) || "UNKNOWN";
 
 const n = (value: number) => value.toLocaleString("en-US");
 const refText = (ref: ProposalRuleRef | null | undefined) => ref ? `rule ${ref.ruleNumber || "?"} ${ref.ruleName || "UNKNOWN"}` : "UNKNOWN";
@@ -61,6 +82,31 @@ export function proposalCountsLine(resp: PolicyProposalResponse): string {
 /** Refusals by reason word with their counts; a word outside the closed vocabulary reads UNKNOWN. */
 export function refusalItems(refused: Record<string, number> | undefined): { word: string; text: string; count: number }[] {
   return Object.entries(refused ?? {}).filter(([, c]) => c > 0).map(([word, count]) => ({ word, count, text: REFUSAL_WORDS[word] ?? "UNKNOWN" }));
+}
+
+/** Merge refusals by reason word with their counts (zero dropped); a word outside the closed vocabulary reads UNKNOWN. */
+export function mergeRefusalItems(mergesRefused: Record<string, number> | undefined): { word: string; text: string; count: number }[] {
+  return Object.entries(mergesRefused ?? {}).filter(([, c]) => typeof c === "number" && c > 0).map(([word, count]) => ({ word, count, text: MERGE_REFUSAL_WORDS[word] ?? "UNKNOWN" }));
+}
+/** True when the response carries any merge-pass key at all. */
+export const hasMergePass = (resp: PolicyProposalResponse) => Object.keys(resp).some(k => k === "merges" || k.startsWith("merges"));
+
+const isCount = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
+/** "N merges accepted; M pairs refused"; a missing or non-numeric count prints UNKNOWN, never 0. */
+export function mergeCountsLine(resp: PolicyProposalResponse): string {
+  const accepted = isCount(resp.mergesAccepted) ? n(resp.mergesAccepted) : "UNKNOWN";
+  const refused = resp.mergesRefused && typeof resp.mergesRefused === "object" && Object.values(resp.mergesRefused).every(isCount) ? n(refusedTotal(resp.mergesRefused)) : "UNKNOWN";
+  return `${accepted} merges accepted; ${refused} pairs refused`;
+}
+/**
+ * The one sentence for a merge pass that produced no row. A budget stop is never "nothing found": it returns null (the
+ * budget warning carries it). An empty pass is "no pair offered" only when it is proven: reason null, not budget-stopped
+ * and zero accepted; anything else reads UNKNOWN.
+ */
+export function mergeEmptySentence(resp: PolicyProposalResponse): string | null {
+  if ((resp.merges ?? []).length > 0 || resp.mergesBudgetStopped === true) return null;
+  if (resp.mergesEmptyReason) return MERGE_EMPTY_REASON_WORDS[resp.mergesEmptyReason] ?? "UNKNOWN";
+  return resp.mergesBudgetStopped === false && resp.mergesAccepted === 0 ? NO_MERGE_OFFERED : "UNKNOWN";
 }
 
 export const crossedRefs = (step: ProposalStep): ProposalRuleRef[] => Array.isArray(step.crossedRules) ? step.crossedRules : [];
