@@ -90,6 +90,12 @@ sweep_lane_wts() {
   done
   git -C "$REPO" worktree prune >/dev/null 2>&1
   [ "$c" -gt 0 ] && log "SWEEP removed $c lane worktree(s) of lanes not running"
+  # Orphaned vitest workers (parent gone, ppid 1) of killed lanes keep their heap: ~20 GB compressed memory on 2026-11-30.
+  local p k=0
+  for p in $(ps -axo pid=,ppid=,etime=,command= 2>/dev/null | awk '$2==1 && $3 ~ /[0-9]+:[0-9]+:|^[1-9][0-9]:/ && /node \(vitest/ {print $1}'); do
+    kill "$p" 2>/dev/null && k=$((k+1))
+  done
+  [ "$k" -gt 0 ] && log "SWEEP stopped $k orphaned vitest worker(s)"
   return 0
 }
 # strip_worktree_paths: rewrite file:// or absolute/relative worktree prefixes down to repo-relative paths.
