@@ -214,7 +214,11 @@ final class CpInventoryObjects {
         List<String> values = new ArrayList<>();
         for (String value : item.values() == null ? List.<String>of() : item.values()) {
             int colon = value.indexOf(": ");
-            if (colon > 0 && CheckPointPolicyMapper.VALUE_FIELDS.contains(value.substring(0, colon))) values.add(value);
+            if (colon <= 0) continue;
+            String field = value.substring(0, colon);
+            // A group with exclusion keeps its two operand uids (the inventory parse labels them), nothing else of the type.
+            if (CheckPointPolicyMapper.VALUE_FIELDS.contains(field)
+                    || "group-with-exclusion".equals(item.type()) && (field.equals("include") || field.equals("except"))) values.add(value);
         }
         return new Entry(item.uid(), item.name() == null ? "" : item.name(), item.type(),
             item.members() == null ? List.of() : List.copyOf(item.members()), List.copyOf(values),

@@ -10,7 +10,8 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 /**
  * The closed catalogue (Reports R1 contract "Scope"): RPT-01, RPT-02, RPT-03 and RPT-05, RPT-17 (V270) and the zone
  * matrix evidence report ZM-01 (V277; ZONE_MATRIX_CONTRACT.md 7.3) and the pre-cutover impact assessment export ACI-01 (ACI segmentation
- * design 4.7; PO decision record 2026-11-14). Nothing else is generatable
+ * design 4.7; PO decision record 2026-11-14) and the administrator accounts report ADM-01 (V287; PO 2026-11-30,
+ * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md). Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads).
  */
@@ -44,7 +45,12 @@ public enum ReportTemplate {
             "What would the target firewall's stored policy decide for the logged flows of one stored cutover assessment, "
                     + "which flows would be dropped or are not decided, which rules are missing, and what does the "
                     + "assessment not cover?",
-            List.of(ActionRegistry.CUTOVER_ASSESSMENT_READ), false);
+            List.of(ActionRegistry.CUTOVER_ASSESSMENT_READ), false),
+    ADM_01("ADM-01", "Administrator accounts", "Security / Auditor",
+            "Which administrator accounts do the stored configurations of the firewalls and management servers list, "
+                    + "with which role and authentication source, which devices have no account data and why, and which "
+                    + "accounts are known to have no second factor?",
+            List.of(ActionRegistry.DEVICE_READ), false);
 
     private final String id;
     private final String title;
@@ -90,10 +96,11 @@ public enum ReportTemplate {
     /**
      * The file formats this template generates; the on-screen JSON preview is not a file. ZM-01 is CSV and PDF only
      * (ZONE_MATRIX_CONTRACT.md 7.3); an XLSX request for it is refused with {@code INVALID_FORMAT}. ACI-01 is CSV
-     * only in step 1 (PDF and XLSX are refused with {@code INVALID_FORMAT} and the catalogue does not list them).
+     * only in step 1 (PDF and XLSX are refused with {@code INVALID_FORMAT} and the catalogue does not list them). ADM-01
+     * is CSV and PDF (PO 2026-11-30); XLSX is refused with {@code INVALID_FORMAT}.
      */
     public Set<ReportFormat> fileFormats() {
-        if (this == ZM_01) return Set.of(ReportFormat.PDF, ReportFormat.CSV);
+        if (this == ZM_01 || this == ADM_01) return Set.of(ReportFormat.PDF, ReportFormat.CSV);
         if (this == ACI_01) return Set.of(ReportFormat.CSV);
         return Set.of(ReportFormat.PDF, ReportFormat.XLSX, ReportFormat.CSV);
     }

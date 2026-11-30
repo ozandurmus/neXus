@@ -582,6 +582,49 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
         assertEquals(1, polls.get());
     }
 
+    // ------------------------------------------------------------------ Amendment 2026-11-30 (AF-19 interim wording)
+
+    @Test
+    void storedAsaAndFortiGatePoliciesSayNotReadYetWhileAnyOtherVendorKeepsPolicyNotCollectedAndNoCountChanges() {
+        String inPhase = "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet";
+        String notCollected = "not evaluated: policy not collected";
+
+        var env = new Env(services);
+        env.catalog.putSnapshot(completeLocalPanSnapshot("pol-a", T0, List.of()));
+        env.catalog.putCatalogOnly("pol-asa", "ASA", "ASA-01", "dev-asa", "FW-BRAVO-02", T0.toString());
+        env.catalog.putCatalogOnly("pol-fgt", "FGT", "FGT-01", "dev-fgt", "FW-JULIET-06", T0.toString());
+        env.catalog.putCatalogOnly("pol-x", "X", "X-01", "dev-x", "FW-TANGO-04", T0.toString());
+        env.publishV1AllowHttpsOnly();
+        StoredSummary withNew = env.runService.storedSummary();
+
+        Map<String, String> reasonByVendor = new TreeMap<>();
+        for (var n : withNew.notEvaluated()) reasonByVendor.put(n.vendor(), n.reason());
+        assertEquals(Map.of("ASA", inPhase, "FGT", inPhase, "X", notCollected), reasonByVendor);
+        assertEquals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON, inPhase);
+        assertEquals(ZoneMatrixRunService.NOT_EVALUATED_REASON, notCollected);
+
+        // The same estate with every non-evaluated source on an unknown vendor (the old wording everywhere): the
+        // evaluated policies, the headline, the findings and the not-evaluated list size are identical; only the text moves.
+        var oldWording = new Env(services);
+        oldWording.catalog.putSnapshot(completeLocalPanSnapshot("pol-a", T0, List.of()));
+        oldWording.catalog.putCatalogOnly("pol-asa", "X", "ASA-01", "dev-asa", "FW-BRAVO-02", T0.toString());
+        oldWording.catalog.putCatalogOnly("pol-fgt", "X", "FGT-01", "dev-fgt", "FW-JULIET-06", T0.toString());
+        oldWording.catalog.putCatalogOnly("pol-x", "X", "X-01", "dev-x", "FW-TANGO-04", T0.toString());
+        oldWording.publishV1AllowHttpsOnly();
+        StoredSummary withOld = oldWording.runService.storedSummary();
+
+        assertTrue(withOld.notEvaluated().stream().allMatch(n -> notCollected.equals(n.reason())));
+        assertEquals(withOld.notEvaluated().size(), withNew.notEvaluated().size());
+        assertEquals(withOld.policies().size(), withNew.policies().size());
+        assertEquals(withOld.policies().get(0).staleness().verdict(), withNew.policies().get(0).staleness().verdict());
+        assertEquals(withOld.policies().get(0).coverage(), withNew.policies().get(0).coverage());
+        assertEquals(withOld.findings().size(), withNew.findings().size());
+        assertEquals(withOld.headline().countText(), withNew.headline().countText());
+        assertEquals(withOld.headline().text(), withNew.headline().text());
+        assertEquals(withOld.headline().exact(), withNew.headline().exact());
+        assertEquals(withOld.headline().distinctViolatingRules(), withNew.headline().distinctViolatingRules());
+    }
+
     // ------------------------------------------------------------------ ZM-26 & ZM-35
 
     @Test
@@ -596,7 +639,8 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
         StoredSummary beforePublish = env.runService.storedSummary();
         assertNull(beforePublish.headline());
         assertEquals(1, beforePublish.notEvaluated().size());
-        assertEquals("not evaluated: policy not collected", beforePublish.notEvaluated().get(0).reason());
+        assertEquals("not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet",
+                beforePublish.notEvaluated().get(0).reason());
         assertEquals(Verdict.STALE, beforePublish.policies().get(0).staleness().verdict());
         assertTrue(beforePublish.policies().get(0).staleness().reasons().contains(Reason.VERSION_NOT_ACTIVE));
 

@@ -748,14 +748,34 @@ class ZoneMatrixEvaluatorTest {
         assertEquals(List.of("10.250.0.0-10.250.0.255"), res.zoneDefinitionGaps().get(0).unassignedPrivateRanges());
         assertFalse(res.zoneDefinitionGaps().get(1).unassignedPrivateRanges().isEmpty());
 
-        // Section 5.8: ASA and FortiGate snapshots are not evaluated and carry "not evaluated: policy not collected"
-        for (String vendor : List.of("ASA", "FGT")) {
+        // Amendment 2026-11-30: stored ASA and FortiGate snapshots are not evaluated in this phase and say so; any other
+        // vendor keeps section 5.8's "not evaluated: policy not collected". Nothing else of the result depends on the text.
+        Map<String, List<String>> expected = Map.of(
+                "ASA", List.of("VENDOR_NOT_EVALUATED_IN_PHASE",
+                        "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet"),
+                "FGT", List.of("VENDOR_NOT_EVALUATED_IN_PHASE",
+                        "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet"),
+                "X", List.of("POLICY_NOT_COLLECTED", "not evaluated: policy not collected"));
+        EvaluationResult reference = null;
+        for (String vendor : List.of("ASA", "FGT", "X")) {
             PolicySnapshot nonEval = new PolicySnapshot(meta("pol-" + vendor, vendor, vendor + "-Policy"), List.of(), Map.of());
             EvaluationResult nr = ZoneMatrixEvaluator.evaluate(nonEval, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
             assertFalse(nr.evaluated());
-            assertEquals("not evaluated: policy not collected", nr.notEvaluatedReason());
+            assertEquals(expected.get(vendor).get(1), nr.notEvaluatedReason(), vendor);
+            assertEquals(List.of(new ZoneMatrixEvaluator.CoverageItem(expected.get(vendor).get(0), expected.get(vendor).get(1))),
+                    nr.coverageItems(), vendor);
+            assertEquals("INCOMPLETE", nr.coverage(), vendor);
             assertEquals(1, nr.headline().notEvaluatedPolicies());
+            assertTrue(nr.rules().isEmpty(), vendor);
+            if (reference == null) {
+                reference = nr;
+            } else {
+                assertEquals(reference.outcomeCounts(), nr.outcomeCounts(), vendor);
+                assertEquals(reference.headline(), nr.headline(), vendor);
+                assertEquals(reference.notApplicable(), nr.notApplicable(), vendor);
+            }
         }
+        assertEquals(Map.of("VIOLATION", 0, "COMPLIANT", 0, "NOT_EVALUABLE", 0, "UNKNOWN", 0), reference.outcomeCounts());
     }
 
     @Test
@@ -824,6 +844,28 @@ class ZoneMatrixEvaluatorTest {
         assertEquals("depends on user identity", cpRes.rules().get(3).reason());
         assertEquals(OUTCOME_VIOLATION, cpRes.rules().get(4).outcome());
         assertTrue(cpRes.rules().get(4).flags().contains("IDENTITY_IGNORED"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void policyListSaysStoredAsaAndFortiGatePoliciesAreNotReadYetAndKeepsPolicyNotCollectedForOtherVendors() {
+        var fx = buildStandardMatrix(null);
+        fx.snapshots().put("pol-pan", new PolicySnapshot(meta("pol-pan", "PAN", "PAN-Policy"), List.of(), Map.of()));
+        for (String vendor : List.of("ASA", "FGT", "X")) {
+            fx.snapshots().put("pol-" + vendor, new PolicySnapshot(meta("pol-" + vendor, vendor, vendor + "-Policy"), List.of(), Map.of()));
+        }
+        for (View view : List.of(View.MASKED, View.NAMES)) {
+            Map<String, Object> list = fx.service().policies(view, true);
+            assertEquals(1, ((List<?>) list.get("policies")).size(), view.name());
+            Map<String, String> reasonByVendor = new TreeMap<>();
+            for (Map<String, Object> row : (List<Map<String, Object>>) list.get("not_evaluated")) {
+                reasonByVendor.put((String) row.get("vendor"), (String) row.get("reason"));
+            }
+            assertEquals(Map.of(
+                    "ASA", ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON,
+                    "FGT", ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON,
+                    "X", "not evaluated: policy not collected"), reasonByVendor, view.name());
+        }
     }
 
     @Test

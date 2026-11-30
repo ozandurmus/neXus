@@ -857,7 +857,7 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
                     where() + " covered policies");
             assertEquals(1, s.notEvaluated().size(), where());
             assertEquals(FGT_POLICY, s.notEvaluated().get(0).id(), where());
-            assertEquals(ZoneMatrixRunService.NOT_EVALUATED_REASON, s.notEvaluated().get(0).reason(), where());
+            assertEquals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON, s.notEvaluated().get(0).reason(), where());
 
             boolean anyStale = false;
             Map<String, List<String>> expectedByPolicy = new TreeMap<>();

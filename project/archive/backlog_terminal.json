@@ -549,6 +549,33 @@
       "priority": "P1",
       "target": "P1 run sheet s5",
       "note": ""
+    },
+    {
+      "id": "admin_accounts_report__stored_config",
+      "category": "ui2",
+      "title": "Administrator accounts report ADM-01 from stored configurations",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "REPORTS_R1_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_asa_fortigate_amendment_decision",
+      "category": "policy",
+      "title": "Zone matrix ASA/FortiGate coverage: PO to answer the questions of the DRAFT amendment proposal (stale contract 5.8 sentence reported, not reconciled)",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/ZONE_MATRIX_ASA_FORTIGATE_AMENDMENT_PROPOSAL_2026_11_25.md (62093641)",
+      "note": ""
+    },
+    {
+      "id": "rule_object_usage__cp_enclosing_group_resolution",
+      "category": "ui2",
+      "title": "Rule object usage: Check Point group members judged one by one (group with exclusion, nested groups, members missing from the snapshot)",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT",
+      "note": ""
     }
   ]
 }

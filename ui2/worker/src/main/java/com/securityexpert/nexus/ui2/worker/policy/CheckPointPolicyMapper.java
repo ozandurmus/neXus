@@ -279,6 +279,7 @@ public final class CheckPointPolicyMapper {
         for (String field : VALUE_FIELDS)
             if (node.has(field)) values.add(field + ": " + node.path(field).asText());
         if (nativeType.equals("access-role")) values.addAll(accessRoleNetworks(meta, node.path("networks"), dict, objects, depth));
+        if (nativeType.equals("group-with-exclusion")) values.addAll(exclusionOperands(meta, node, dict, objects, depth));
         if (type.equals("gateway")) values.addAll(gatewayAddresses(uid, nativeType, inventory != null ? inventory : dict.inventory(uid), dict));
         String status = com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType);
         // Keep the vendor class of an unmodelled object so the remaining gap can be counted by type (no names, no values).
@@ -301,6 +302,20 @@ public final class CheckPointPolicyMapper {
                 || stored.schedule().kind().equals("unknown")) return own;
         dict.used(stored);
         return stored.schedule();
+    }
+    /**
+     * The two operands of a group with exclusion, as {@code include: <object reference>} and {@code except: <object reference>}.
+     * Check Point Management API, object type {@code group-with-exclusion} (show-group-with-exclusion reply fields
+     * "include" and "except", https://sc1.checkpoint.com/documents/latest/APIs/index.html#web/show-group-with-exclusion):
+     * the group matches the include operand's addresses except those of the except operand. The object stays UNSUPPORTED
+     * (lookup, hygiene and path analysis do not evaluate it); the references only let the offline rule-object-usage analysis
+     * compute include minus except from the stored dictionary. Fail-closed: both operands must be present, each exactly one
+     * reference with a uid; otherwise nothing is stored and the analysis reports the operands as not in the snapshot.
+     */
+    private List<String> exclusionOperands(Metadata meta, JsonNode node, Sources dict, Map<String, PolicyObject> objects, int depth) {
+        List<String> include = texts(node.path("include")), except = texts(node.path("except"));
+        if (include.size() != 1 || except.size() != 1 || include.get(0).isBlank() || except.get(0).isBlank()) return List.of();
+        return List.of("include: " + object(meta, include.get(0), dict, objects, depth + 1), "except: " + object(meta, except.get(0), dict, objects, depth + 1));
     }
     /**
      * The networks component of an access role, one {@code networks: <object reference>} value per network, or

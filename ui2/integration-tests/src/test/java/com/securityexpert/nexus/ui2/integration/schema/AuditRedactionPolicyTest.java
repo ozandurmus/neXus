@@ -433,6 +433,11 @@ class AuditRedactionPolicyTest {
             // primary-key parts, opaque PolicySnapshot.ref keys: audited in full, never redacted (RedactedColumnIsNeverAPrimaryKeyTest)
             "rou_ledger_daily.rule_key", "rou_ledger_daily.object_id", "rou_ledger_cumulative.rule_key",
             "rou_ledger_cumulative.object_id", "rou_ledger_coverage.rule_key", "rou_ledger_rule.rule_key", "rou_ledger_value_set.rule_key",
+            // device_admin_account (V287): opaque ids, the source token, closed vocabularies and the collection time; the
+            // account name, role or profile name and detail text are tier-2 redacted
+            "device_admin_account.account_id", "device_admin_account.device_id", "device_admin_account.vendor",
+            "device_admin_account.source", "device_admin_account.auth_source", "device_admin_account.two_factor",
+            "device_admin_account.public_key", "device_admin_account.password_set", "device_admin_account.collected_at",
             // local_credentials
             "local_credentials.algorithm_id", "local_credentials.created_at",
             "local_credentials.created_by_actor_fingerprint", "local_credentials.enabled",
@@ -691,6 +696,8 @@ class AuditRedactionPolicyTest {
             "credentials.secret_set_at",
             "local_credentials.password_set_at",
             "local_credentials.must_change_password",
+            // V287: a closed YES/NO/UNKNOWN flag about whether a hash line exists, never the hash.
+            "device_admin_account.password_set",
             // The identifier of an address row, never the address (which is redacted).
             "device_interface_address.address_id",
             // A closed status enum (V90: UP/DOWN/OTHER/ABSENT), not a bearer token.
@@ -924,6 +931,7 @@ class AuditRedactionPolicyTest {
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,
             "rou_ledger_gateway_alias.log_value", 2, "rou_ledger_gateway_alias.confirmed_by", 2,
             "rou_ledger_value_set.sealed_payload", 1, "rou_ledger_value_set.wrapped_data_key", 1,
+            "device_admin_account.account_name", 2, "device_admin_account.role_profile", 2, "device_admin_account.detail", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             // V161: keyed content identities are redacted like the anchors.

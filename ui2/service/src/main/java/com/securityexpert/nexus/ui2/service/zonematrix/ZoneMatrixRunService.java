@@ -108,8 +108,12 @@ public final class ZoneMatrixRunService implements AutoCloseable {
     public static final Duration DEFAULT_HEAP_SAMPLE_INTERVAL = Duration.ofMillis(25);
     /** Section 3.5 & 7.2: findings resolved by a version change are shown on the Overview for 7 days. */
     public static final Duration RESOLVED_BY_VERSION_OVERVIEW_WINDOW = Duration.ofDays(7);
-    /** Section 5.8: fixed reason for non-evaluated ASA / FGT entries. */
-    public static final String NOT_EVALUATED_REASON = "not evaluated: policy not collected";
+    /**
+     * Section 5.8: fixed reason for a non-evaluated policy source whose vendor has no policy collection. Stored ASA / FGT
+     * policies carry {@link ZoneMatrixEvaluator#VENDOR_NOT_EVALUATED_IN_PHASE_REASON} instead (Amendment 2026-11-30);
+     * {@link ZoneMatrixEvaluator#notEvaluatedReason(String)} picks one.
+     */
+    public static final String NOT_EVALUATED_REASON = ZoneMatrixEvaluator.POLICY_NOT_COLLECTED_REASON;
 
     private static final Set<String> STORED_OUTCOMES = Set.of(ZoneMatrixEvaluator.OUTCOME_VIOLATION,
             ZoneMatrixEvaluator.OUTCOME_UNKNOWN, ZoneMatrixEvaluator.OUTCOME_NOT_EVALUABLE);
@@ -638,7 +642,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                         vendor,
                         str(item.get("sourceId")),
                         str(item.get("sourceName")),
-                        NOT_EVALUATED_REASON));
+                        ZoneMatrixEvaluator.notEvaluatedReason(vendor)));
             }
         }
 

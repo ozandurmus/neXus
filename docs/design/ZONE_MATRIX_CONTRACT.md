@@ -690,3 +690,188 @@ PO answer, chat 2026-11-23 (authorization ref PO-2026-11-23-ayyas-midday), recor
 threshold (6.2 item 9), a policy snapshot older than 24 hours is `STALE` (5.9). The value is interim and set by the
 Product Owner, not the bank; the product labels it as interim and never presents it as the bank's value. It stays interim
 until the bank answers; 6.2 item 9 remains a bank input. No earlier text of this contract is changed.
+
+## Amendment 2026-11-30 (Cisco ASA and FortiGate coverage)
+
+Ratification source: Product Owner, 2026-11-30 15:10, acceptance of recommendation B6 of the P1 refill: the eleven
+questions Q1-Q11 on Cisco ASA and FortiGate coverage are answered as their recommended options, recorded below. This
+amendment carries its own ratification source; no separate decision record exists for it. No earlier text of this
+contract is changed; where a sentence below replaces an earlier one, the earlier one stays in place and is superseded
+for the named vendors only. The status line stays FROZEN, revision 2. Nothing in this amendment evaluates an ASA or
+FortiGate rule today: it fixes what the later delivery steps (below) build, one step at a time.
+
+Background context only, not authority: `ZONE_MATRIX_ASA_FORTIGATE_AMENDMENT_PROPOSAL_2026_11_25.md` stays a DRAFT text;
+it holds the reasoning, the code facts and the per-concept tables behind the answers. Where this amendment and that
+text differ, this amendment holds.
+
+### A.1 Answers (normative)
+
+- **Q1 placement.** A rule's addresses are placed into matrix zones by the bank's IP blocks only (3.1). ASA `nameif`,
+  FortiGate interface, zone, SD-WAN zone and VDOM names are context shown beside a finding and never place or narrow an
+  address. No typed interface-to-zone mapping record is built; revisiting this needs a measured count of broad `any`
+  rules (delivery step AFD-5) and a new Product Owner decision.
+- **Q2 HA pairs.** The members of an HA pair whose policy pairing outcome is `SAME` count once in the headline (7.2),
+  through the existing deterministic representative; the other member is shown as "same content". A pair counts once
+  only while both members are `CURRENT`. Pairs with `HA_POLICY_DIVERGENT` or `UNKNOWN` count each member, and each
+  finding carries the pair outcome. Pairs are never merged on a member's claim about its peer.
+- **Q3 ASA rule identity.** An ASA access-control entry (ACE) is identified by its ACL name, a canonical digest of the
+  ACE's resolved content and an occurrence index for identical ACEs in the same ACL. This is an engineering
+  fingerprint, never a vendor identity; it is compared exactly (identity law). Inserting or moving an ACE keeps the
+  identity and `firstObservedAt`; editing an ACE resolves the old finding as "rule changed" and opens a new one.
+  FortiGate keeps `uuid` when present, else the policy id, compared as an opaque string.
+- **Q4 ASA ACL on several interfaces.** One finding per (ACL, ACE); the bindings are listed as context. The headline
+  counts the ACE once (ZM-21).
+- **Q5 staleness.** Now: the 24-hour interim threshold of Amendment 2026-11-23 applies to ASA and FortiGate policies
+  unchanged; their snapshot time is the stored configuration artefact's collection time, and a stale policy is shown
+  `STALE`, never as resolved or green. After the snapshot-age measurement of delivery step AFD-5, the Product Owner may
+  set a per-vendor interim threshold, labelled interim like the 24-hour value. No collection frequency is changed by
+  this amendment (a frequency change needs its own gate).
+- **Q6 FortiGate VIP.** A violation proven only in the mapped view of a VIP destination counts in the headline with
+  `NAT_MAY_APPLY` (5.6 as written).
+- **Q7 FortiGate users, groups and FSSO groups.** Not decided by this amendment. Reading them like ASA identity
+  criteria (VIOLATION with `IDENTITY_IGNORED`, COMPLIANT only through the upper bound) needs a separate Product Owner
+  decision. Until it is given, a FortiGate policy with users or groups gives NOT_EVALUABLE "depends on user identity".
+- **Q8 ASA security-level default and `same-security-traffic`.** Coverage item only, never a verdict: an ASA interface
+  with neither an inbound nor a `global` ACL yields `ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED`, and the policy
+  never shows "no violations".
+- **Q9 order.** Cisco ASA first; FortiGate follows as its own delivery step and pull request.
+- **Q10 hygiene cover flags.** Later. Until a later Product Owner decision wires hygiene for these vendors,
+  `COVERED_BY_EARLIER_DENY` and `INLINE_LAYER_COVER` are never set on an ASA or FortiGate finding (ZM-25 holds).
+- **Q11 residual semantics.** Accepted as `UNKNOWN`, stated in the limitations text and never filled from general
+  knowledge: an ASA ACE written with a mapped (translated) address and the ASA NAT/ACL order; the security-level
+  checks that run before ASA ACLs; FortiGate VIP policy priority; whether a FortiGate VIP destination matches the
+  external address; FortiGate `interface-subnet` resolution, which may support a VIOLATION but never a COMPLIANT. Device
+  corroboration (ASA `packet-tracer` or a FortiGate equivalent) stays deferred; without it the new rows below stay at
+  most `AUTOMATED_VALIDATED`.
+
+Still open after this amendment (`UNKNOWN`, not decided here): whether ASA remark lines are policy-relevant for the HA
+pairing outcome of Q2 (the pairing code compares them today, so a pair differing only in remarks reads
+`HA_POLICY_DIVERGENT` until the owner of the 2026-11-14 policy-model decision confirms otherwise); Q7 above; whether a
+stable vendor identifier exists for an ASA ACE; the collection cadence of these vendors against the 24-hour threshold.
+
+### A.2 Section 5.8 rows for Cisco ASA and FortiGate (replacing the two "no" rows)
+
+The 5.8 sentence "No policy collection exists: 'not evaluated: policy not collected'" is superseded for Cisco ASA and
+FortiGate: their policy is collected and stored (derived from the stored running configuration of each enrolled
+unit). The rows below replace the two "no" rows; each becomes true for its vendor when the delivery step that
+evaluates it ships (ASA: AFD-1 and AFD-3; FortiGate: AFD-2 and AFD-3).
+
+| Vendor | Covered | Notes |
+| --- | --- | --- |
+| Cisco ASA (single context, routed mode) | yes, from the stored running configuration of each enrolled unit, by delivery step, first | One policy source per unit. ACLs bound by `access-group`; unbound ACLs, control-plane ACLs and NAT are "not analysed", counted. The security-level default and `same-security-traffic` are coverage items. HA pairs as Q2. |
+| FortiGate (FortiOS 7.4 with a cited defaults table) | yes, from the stored configuration of each enrolled unit, one policy source per VDOM, by delivery step, after Cisco ASA | Policy table only; VIP dual view; zones and NGFW policy-based mode are not evaluated. HA pairs as Q2. |
+
+**Until a delivery step ships**, Cisco ASA and FortiGate policy sources are not evaluated by the zone matrix and stay
+in the "not evaluated" list (7.1, 7.3), with an UNKNOWN wherever they did before and never a proven zero. Because their
+policy is collected and stored, the product states the reason as "not evaluated in this phase: stored ASA / FortiGate
+policy is not read by the zone matrix yet", coverage item code `VENDOR_NOT_EVALUATED_IN_PHASE` with the same text. An
+enrolled ASA or FortiGate unit with no readable stored configuration, and any other vendor, keeps "not evaluated:
+policy not collected" (`POLICY_NOT_COLLECTED`), which is true for them. No verdict, headline, count, staleness or
+finding depends on this wording. Runs, findings and reports stored before this amendment keep their stored text.
+
+### A.3 Additions to 7.3 (fixed limitations sentences)
+
+Once a delivery step for the vendor ships, the report's fixed limitations text gains:
+
+- "ASA and FortiGate results are read from the stored running configuration of the unit; they are configured intent,
+  not observed traffic or install state."
+- "ASA access rules match real addresses; an ACE written with a translated address is not modelled."
+- "Security-level and same-security checks that run before ACLs are not evaluated."
+- "FortiGate policy order and VIP semantics follow the cited sources; where a source does not state them the finding
+  says UNKNOWN."
+
+### A.4 Section readings the delivery steps follow
+
+- 5.1: for these vendors a run starts on a new stored configuration artefact (`collected_at`) of the unit, once per
+  artefact, never on a partial collection; the snapshot is derived on read, not overwritten.
+- 5.2: the evaluated rulebase is the ASA `access-group` sections and the FortiGate firewall policy table; NAT,
+  implicit and not-evaluated sections are "not analysed". Allow: ASA `permit`, FortiGate `accept`; disabled: ASA
+  `inactive`, FortiGate `status disable`.
+- 5.3: ASA `time-range` and FortiGate schedules other than `always` are dropped constraints flagged `TIME_IGNORED`; ASA
+  `user`, `user-group` and `security-group` are dropped constraints flagged `IDENTITY_IGNORED`; FQDN, dynamic,
+  geography, wildcard and MAC objects give "dynamic or unsupported object type".
+- 5.4: one fixed reason is added, "default setting unproven", for a FortiGate setting absent without a cited default.
+- 5.5: an ASA `in` or `global` ACE violation on a device with any `out` access-group carries
+  `OTHER_ORDERED_LAYERS_UNKNOWN` and stays outside the headline.
+- 5.6: ASA uses a single view (the address as written in the ACE); FortiGate uses the dual view for a VIP destination.
+- 5.7 step 2: ASA `any` is both families, `any4` IPv4 only, `any6` IPv6 only; FortiGate IPv4 and IPv6 are separate
+  cells and the IPv4 `all` object is `0.0.0.0/0`. The sentence "`any` includes IPv6 on both vendors" stays a Check
+  Point and Palo Alto sentence.
+- 8.1: no storage change; 8.2: interface, `nameif`, VDOM, zone, ACL and policy names are identity text, pseudonymised
+  in masked views and never logged.
+
+### A.5 Delivery steps (after 10.1; the order a later lane follows)
+
+Each step is its own pull request with targeted tests; a step marked "PO first" needs a Product Owner decision or go
+before code.
+
+1. **AFD-1** Engine, Cisco ASA only, pure: open the vendor gate for ASA in the evaluator and the policy bridge (allow
+   set, handling of the ASA-specific rule keys and identity keys, the schedule key fix, single NAT view), coverage items
+   for the security-level default, unbound and control-plane ACLs and unparsed NAT; synthetic ASA fixtures; Check Point
+   and Palo Alto golden test unchanged (ZM-9, AF-21).
+2. **AFD-2** Engine, FortiGate, pure: FortiGate rule keys, "default setting unproven", VIP dual view, port split, ISDB,
+   ipsec and negation reasons, zone intrazone and other-table coverage items; identity as Q7.
+3. **AFD-3** Triggers, listing and identity: ASA / FortiGate catalog rows become evaluable, runs on a new artefact
+   `collected_at`, publish trigger, HA counting (Q2), ASA ACE identity (Q3) and per-ACE dedupe (Q4); the device
+   fallback list stays for units with no stored snapshot; the "not evaluated" list shrinks.
+4. **AFD-4** Coverage and Violations tabs: vendor filter, ASA / FortiGate coverage item texts, masking of interface,
+   VDOM and ACL names (AF-18), through the standard view.
+5. **AFD-5** Measurement, counts only, on stored data, no device command (PO go): largest ASA and FortiGate snapshot
+   against a 500-zone version at the block cap (ZM-12, AF-20), snapshot-age distribution (Q5), counts of flags and
+   NOT_EVALUABLE reasons, count of broad `any` rules (Q1).
+6. **AFD-6** Evidence report scope and the limitations sentences of A.3, on top of 10.1 step 6.
+7. **AFD-7** Optional, PO first (Q10): hygiene cover flags for ASA / FortiGate and the `out` witness check beyond the
+   flag.
+
+AFD-1 and AFD-2 may ship in that order only (Q9). No step adds a device command, a gate row, a frequency or a
+migration; a step that finds it needs one stops and asks.
+
+### A.6 Acceptance rows (added after 10.2; all `PLANNED`)
+
+ZM-1 to ZM-42 stay true unchanged. Each row below is `PLANNED` until the delivery step that proves it ships.
+
+- `AF-1` `PLANNED` A run on an ASA or FortiGate policy issues no device command and reads only the stored
+  configuration artefact through the existing service (architecture test, like ZM-13).
+- `AF-2` `PLANNED` Interface, `nameif`, FortiGate zone and VDOM names never place an address in a matrix zone: a
+  fixture whose interface names equal zone names gives findings identical to one with unrelated names.
+- `AF-3` `PLANNED` An ASA `permit` ACE or FortiGate `accept` policy between a `DENY_ALL` pair is a VIOLATION; ASA
+  `deny`, `inactive` and FortiGate `deny` or `status disable` produce none and are counted.
+- `AF-4` `PLANNED` An ASA ACE with a `time-range`, or a FortiGate policy with a schedule other than `always`, in a
+  `DENY_ALL` pair is a VIOLATION with `TIME_IGNORED`; a fixture proves the schedule key is read.
+- `AF-5` `PLANNED` An ASA ACE with `user`, `user-group` or `security-group` gives `IDENTITY_IGNORED`; a FortiGate policy
+  with users or groups gives NOT_EVALUABLE "depends on user identity" until the Product Owner decides Q7 option A,
+  then `IDENTITY_IGNORED`.
+- `AF-6` `PLANNED` An ASA ACL bound to two interfaces yields one headline entry per ACE (Q4).
+- `AF-7` `PLANNED` Inserting an ACE above an existing violating ACE does not reset its `firstObservedAt` (Q3); editing
+  the ACE resolves it as "rule changed" and opens a new finding.
+- `AF-8` `PLANNED` An HA pair with outcome `SAME` counts once in the headline; `HA_POLICY_DIVERGENT` and `UNKNOWN`
+  pairs count each member and carry the pair outcome on the finding (Q2).
+- `AF-9` `PLANNED` An ASA interface with no inbound and no `global` ACL yields coverage item
+  `ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED`; the policy never shows "no violations".
+- `AF-10` `PLANNED` An ACL with an unparsed reference is counted as use `UNKNOWN`, never "unused" and never clean;
+  `ACL_NOT_BOUND` only when no recognised or unparsed use exists.
+- `AF-11` `PLANNED` A FortiGate policy whose destination is a VIP is evaluated in the original and the mapped view; a
+  mapped-view-only violation carries `NAT_MAY_APPLY`; an unresolved mapped address is never COMPLIANT.
+- `AF-12` `PLANNED` A FortiGate setting absent without a cited default gives NOT_EVALUABLE "default setting unproven"
+  and coverage `INCOMPLETE`.
+- `AF-13` `PLANNED` FortiGate `action ipsec`, ISDB and negated cells give their fixed-list reasons, never COMPLIANT.
+- `AF-14` `PLANNED` An ASA `any` gives "IPv6 not evaluated" for COMPLIANT while `any4` does not; a FortiGate rule with
+  an IPv6 address cell is never COMPLIANT while IPv6 is not evaluated.
+- `AF-15` `PLANNED` An `in` or `global` ASA violation on a device with an `out` access-group carries
+  `OTHER_ORDERED_LAYERS_UNKNOWN` and is outside the headline; without one it is a plain VIOLATION.
+- `AF-16` `PLANNED` Staleness of an ASA / FortiGate policy uses the artefact's `collected_at`, is labelled interim where
+  the 24-hour value applies, and a stale policy never counts as resolved.
+- `AF-17` `PLANNED` A run starts once per new artefact `collected_at` and never twice for the same one.
+- `AF-18` `PLANNED` Masked views and aiview show pseudonymised interface, VDOM and ACL names; a planted-name log test
+  finds none in logs.
+- `AF-19` `PLANNED` Until a delivery step ships, ASA / FortiGate policies stay in the "not evaluated" list with the
+  reason of A.2; after it, none is listed there while evaluable, and the 5.8 rows match the code (documentation
+  test). The interim reason wording of A.2 ships with this amendment (automated validation only); the row stays
+  `PLANNED` until its second half ships.
+- `AF-20` `PLANNED` The largest ASA and FortiGate snapshot against a 500-zone version at the block cap run within 30
+  seconds and 512 MB additional heap.
+- `AF-21` `PLANNED` A golden test: findings of a Check Point and a Palo Alto fixture are byte-identical before and
+  after each delivery step.
+
+Synthetic examples for the fixtures of these rows use names like `FW-TANGO-04` and addresses from `192.0.2.0/24` and
+`198.51.100.0/24` only.

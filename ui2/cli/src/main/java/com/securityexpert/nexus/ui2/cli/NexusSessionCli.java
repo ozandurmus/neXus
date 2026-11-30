@@ -200,6 +200,7 @@ final class NexusSessionCli {
         LogTemplateCli.printUsage();
         ZonesMatrixCli.printUsage();
         ReportsCli.printUsage();
+        AdminAccountsCli.printUsage();
         PathTopologyCli.printUsage();
         PolicyCli.printUsage();
         PolicyOpsCli.printUsage();
@@ -518,6 +519,8 @@ final class NexusSessionCli {
                     if (zoneMatrix != -1) yield zoneMatrix;
                     int reports = new ReportsCli(this).run(args);
                     if (reports != -1) yield reports;
+                    int adminAccounts = new AdminAccountsCli(this).run(args);
+                    if (adminAccounts != -1) yield adminAccounts;
                     int pathTopology = new PathTopologyCli(this).run(args);
                     if (pathTopology != -1) yield pathTopology;
                     int policyScreens = new PolicyCli(this).run(args);

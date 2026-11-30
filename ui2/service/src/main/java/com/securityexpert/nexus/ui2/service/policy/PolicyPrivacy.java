@@ -331,6 +331,7 @@ public final class PolicyPrivacy {
 
     private static final Set<String> OBJECT_USAGE_REASONS = Set.of("any", "negated cell", "not matchable", "unresolved object", "group cycle or depth limit",
         "snapshot collection incomplete", "work budget exceeded", "object limit", "a member is not matchable", "enclosing group not resolved",
+        "object not in snapshot", "member object not in snapshot", "a member is not resolved", "group with exclusion operands not in snapshot", "exclusion operand not resolved", "excluded by an except operand",
         "dynamic or unsupported object type", "empty or dynamic group", "missing address values", "missing service values",
         PolicyHygiene.ACCESS_ROLE_CONSTRAINT, "ambiguous object values", "unsupported object members");
     private static String objectUsageReason(String text) {

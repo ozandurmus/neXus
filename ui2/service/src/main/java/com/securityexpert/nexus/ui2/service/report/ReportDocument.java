@@ -13,7 +13,7 @@ import com.fasterxml.jackson.annotation.JsonIgnore;
  * the on-screen JSON, PDF, XLSX and CSV -- reads only the projected document.
  *
  * <p>Identity-bearing values are typed cells ({@link CellKind#DEVICE}, {@link CellKind#CLUSTER},
- * {@link CellKind#ADDRESS}, {@link CellKind#SERIAL}) with an optional {@link Ref} the masker needs (cluster reference,
+ * {@link CellKind#ADDRESS}, {@link CellKind#SERIAL}, {@link CellKind#PRINCIPAL}) with an optional {@link Ref} the masker needs (cluster reference,
  * device id). The ref is never rendered or serialized, and the projection drops it.</p>
  */
 public record ReportDocument(String templateId, String title, String audience, String question, Instant generatedAt,
@@ -48,7 +48,7 @@ public record ReportDocument(String templateId, String title, String audience, S
     public record Column(String key, String label) {
     }
 
-    public enum CellKind { TEXT, STATUS, NUMBER, PERCENT, TIMESTAMP, DEVICE, CLUSTER, ADDRESS, SERIAL }
+    public enum CellKind { TEXT, STATUS, NUMBER, PERCENT, TIMESTAMP, DEVICE, CLUSTER, ADDRESS, SERIAL, PRINCIPAL, ACCOUNT_DETAIL }
 
     /** What the masker needs beside a name: the device's cluster reference and its id. Never rendered. */
     public record Ref(String deviceId, String clusterRef) {
@@ -85,6 +85,16 @@ public record ReportDocument(String templateId, String title, String audience, S
 
         public static Cell cluster(String clusterRef) {
             return new Cell(clusterRef, CellKind.CLUSTER, null);
+        }
+
+        /** The detail text of an administrator account: its object names are pseudonymised in a MASKED projection. */
+        public static Cell accountDetail(String text) {
+            return new Cell(text, CellKind.ACCOUNT_DETAIL, null);
+        }
+
+        /** An administrator or account name: itself in a RAW projection, its keyed {@code USR-} token in a MASKED one. */
+        public static Cell principal(String name) {
+            return new Cell(name, CellKind.PRINCIPAL, null);
         }
     }
 

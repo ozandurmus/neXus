@@ -1641,6 +1641,34 @@ export function requestConfigurationCollect(deviceId: string, nonce?: string): P
   return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/configuration/collect`, "POST", nonce ? { nonce } : {}));
 }
 
+/** One stored administrator account (ADM-01): safe fields only, never a password, hash, key or real name. */
+export interface AdminAccountRow {
+  /** The account name; a keyed `USR-` token in the masked (AIView) view. */
+  readonly account_name: string;
+  readonly role: string;
+  readonly auth_source: string;
+  /** YES, NO or UNKNOWN: the configuration's own statement; UNKNOWN means it does not say. */
+  readonly two_factor: string;
+  readonly public_key: string;
+  readonly password_set: string;
+  readonly detail: string;
+  readonly source: string;
+  readonly collected_at: string;
+}
+
+export interface DeviceAdminAccounts {
+  readonly device_id: string;
+  readonly hostname?: string | null;
+  readonly vendor: string;
+  readonly device_kind: string;
+  readonly collected_at: string | null;
+  readonly accounts: AdminAccountRow[];
+}
+
+export function getDeviceAdminAccounts(deviceId: string): Promise<DeviceAdminAccounts> {
+  return call(`/devices/${encodeURIComponent(deviceId)}/configuration/admin-accounts`, "GET");
+}
+
 export function listConfigurations(): Promise<{ devices: ConfigurationDeviceListEntry[] }> {
   return call("/configuration", "GET");
 }
@@ -2785,6 +2813,8 @@ export interface OfflineRule {
   /** The same counts per rule cell, over every entry (not only the capped list). Absent from an analysis stored before the field existed. */
   objectStatesByCell?: RuleCellStates[];
   objectUsageTruncated?: boolean;
+  /** How many objects of this rule are UNKNOWN, per reason, over every entry (not only the capped list). Absent from an analysis stored before the field existed. */
+  objectUnknownReasons?: { objectReason: string; count: number }[];
   /** Whole-policy mode with a rule column: flows the log gave to this rule while the lookup engine could not decide, per reason. */
   unknownStats?: { statReason: string; count: number }[];
 }

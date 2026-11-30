@@ -676,15 +676,6 @@
       "note": ""
     },
     {
-      "id": "zone_matrix_asa_fortigate_amendment_decision",
-      "category": "policy",
-      "title": "Zone matrix ASA/FortiGate coverage: PO to answer the questions of the DRAFT amendment proposal (stale contract 5.8 sentence reported, not reconciled)",
-      "status": "planned",
-      "priority": "P2",
-      "target": "docs/design/ZONE_MATRIX_ASA_FORTIGATE_AMENDMENT_PROPOSAL_2026_11_25.md (62093641)",
-      "note": ""
-    },
-    {
       "id": "asa_mask_token_real_unit_check",
       "category": "engineering",
       "title": "ASA saved state: confirm the masked-secret token on a real unit (18 line shapes pinned, 7 assumed)",

@@ -571,7 +571,7 @@ class RuleObjectUsageOracleTest {
                     // The rule the lookup engine cannot evaluate receives no attributed flows: nothing in it is NOT_SEEN, in any cell.
                     assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), "a rule that cannot be evaluated has no NOT_SEEN member");
                     if (cause == Cause.INCOMPLETE) assertTrue(usage.stream().allMatch(e -> e.get("state").equals("UNKNOWN") && e.get("reason").equals("snapshot collection incomplete")));
-                    if (cause == Cause.UNRESOLVED) assertTrue(usage.stream().anyMatch(e -> e.get("state").equals("UNKNOWN") && e.get("reason").equals("unresolved object")));
+                    if (cause == Cause.UNRESOLVED) assertTrue(usage.stream().anyMatch(e -> e.get("state").equals("UNKNOWN") && (e.get("reason").equals("unresolved object") || e.get("reason").equals("member object not in snapshot"))));
                     if (cause == Cause.CYCLE || cause == Cause.DEEP) assertTrue(usage.stream().anyMatch(e -> "group cycle or depth limit".equals(e.get("reason"))));
                     if (cause == Cause.BUDGET) {
                         assertTrue(usage.size() <= 2001);
@@ -581,7 +581,7 @@ class RuleObjectUsageOracleTest {
             }
         }
         // Non-vacuity: every cause produced UNKNOWN entries carrying its own reason.
-        assertTrue(t.get("UNRESOLVED:unresolved object") >= 20, "unresolved " + t.counts);
+        assertTrue(t.get("UNRESOLVED:unresolved object") + t.get("UNRESOLVED:member object not in snapshot") >= 20, "unresolved " + t.counts);
         assertTrue(t.get("CYCLE:group cycle or depth limit") >= 20, "cycle " + t.counts);
         assertTrue(t.get("DEEP:group cycle or depth limit") >= 20, "deep " + t.counts);
         assertTrue(t.get("INCOMPLETE:snapshot collection incomplete") >= 20, "incomplete " + t.counts);

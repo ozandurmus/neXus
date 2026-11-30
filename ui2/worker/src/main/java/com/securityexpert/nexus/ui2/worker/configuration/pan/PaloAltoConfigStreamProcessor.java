@@ -13,8 +13,10 @@ import javax.xml.stream.XMLStreamConstants;
 import javax.xml.stream.XMLStreamException;
 import javax.xml.stream.XMLStreamReader;
 
+import com.securityexpert.nexus.ui2.persistence.device.configuration.AdminAccountSnapshot;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationIndexEntry;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationOverride;
+import com.securityexpert.nexus.ui2.worker.configuration.admin.PanAdminAccountCollector;
 
 /**
  * Turns one {@code effective-running} (or {@code merged}) response into the
@@ -51,8 +53,15 @@ public final class PaloAltoConfigStreamProcessor {
     private PaloAltoConfigStreamProcessor() {
     }
 
+    /**
+     * @param adminAccounts the {@code mgt-config/users} administrators (ADM-01, PO 2026-11-30); empty when the document has no
+     *                      such element, so the stored set is left alone
+     */
     public record Processed(List<ConfigurationIndexEntry> index, List<ConfigurationOverride> overrides,
-            boolean hasLocalOverride) {
+            boolean hasLocalOverride, Optional<AdminAccountSnapshot> adminAccounts) {
+        public Processed(List<ConfigurationIndexEntry> index, List<ConfigurationOverride> overrides, boolean hasLocalOverride) {
+            this(index, overrides, hasLocalOverride, Optional.empty());
+        }
     }
 
     private record CountKey(String context, String category, String source) {
@@ -67,6 +76,7 @@ public final class PaloAltoConfigStreamProcessor {
         Map<CountKey, Integer> counts = new LinkedHashMap<>();
         List<ConfigurationOverride> overrides = new ArrayList<>();
         List<String> path = new ArrayList<>();
+        PanAdminAccountCollector admins = new PanAdminAccountCollector();
 
         String currentVsys = null;
         int vsysEntryPathLen = -1;
@@ -81,6 +91,7 @@ public final class PaloAltoConfigStreamProcessor {
                 if (event == XMLStreamConstants.START_ELEMENT) {
                     String name = reader.getLocalName();
                     path.add(name);
+                    admins.start(path, name, attribute(reader, "name").orElse(null));
 
                     if (endsWith(path, "vsys", "entry")) {
                         currentVsys = attribute(reader, "name").orElse("vsys-unknown");
@@ -110,7 +121,10 @@ public final class PaloAltoConfigStreamProcessor {
                                     currentCategory + "/" + entryName, Optional.empty()));
                         }
                     }
+                } else if (event == XMLStreamConstants.CHARACTERS) {
+                    admins.characters(reader.getText());
                 } else if (event == XMLStreamConstants.END_ELEMENT) {
+                    admins.end(path);
                     path.remove(path.size() - 1);
                     if (categoryPathLen >= 0 && path.size() < categoryPathLen) {
                         currentCategory = null;
@@ -135,7 +149,7 @@ public final class PaloAltoConfigStreamProcessor {
                         Optional.of(e.getKey().source()), e.getValue()))
                 .toList();
 
-        return new Processed(index, List.copyOf(overrides), !overrides.isEmpty());
+        return new Processed(index, List.copyOf(overrides), !overrides.isEmpty(), admins.result());
     }
 
     private static Optional<String> attribute(XMLStreamReader reader, String localName) {

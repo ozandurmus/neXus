@@ -25,6 +25,7 @@ public final class JooqReportData implements ReportData {
     private final LifecycleService lifecycle;
     private final ZoneMatrixEvidenceReportBuilder.Source zoneMatrix;
     private final CutoverImpactReportBuilder.Source cutover;
+    private com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository adminAccounts;
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover) {
         this(reads, devices, failover, null);
@@ -49,6 +50,22 @@ public final class JooqReportData implements ReportData {
         this.lifecycle = lifecycle;
         this.zoneMatrix = zoneMatrix;
         this.cutover = cutover;
+    }
+
+    /** The ADM-01 source (V287); without it the accounts report fails closed. */
+    public JooqReportData withAdminAccounts(
+            com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository repository) {
+        this.adminAccounts = repository;
+        return this;
+    }
+
+    @Override
+    public List<com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount> adminAccounts() {
+        if (adminAccounts == null) {
+            // An absent source is not an empty set: fail the run instead of printing "no accounts".
+            throw new IllegalStateException("Administrator account storage is unavailable; the accounts cannot be read");
+        }
+        return adminAccounts.listAll();
     }
 
     @Override

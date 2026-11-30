@@ -687,8 +687,10 @@ public class DeviceCompositionConfiguration {
 
     @Bean
     public ConfigurationQueryService configurationQueryService(DeviceRepository deviceRepository,
-            DeviceConfigurationRepository deviceConfigurationRepository) {
-        return new ConfigurationQueryService(deviceRepository, deviceConfigurationRepository);
+            DeviceConfigurationRepository deviceConfigurationRepository, TransactionBoundary transactionBoundary) {
+        return new ConfigurationQueryService(deviceRepository, deviceConfigurationRepository)
+                .withAdminAccounts(new com.securityexpert.nexus.ui2.persistence.device.configuration
+                        .JooqDeviceAdminAccountRepository(transactionBoundary));
     }
 
     @Bean

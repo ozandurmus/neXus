@@ -966,7 +966,8 @@ public final class ZoneMatrixService {
 
     /**
      * Lists stored policies eligible for evaluation ({@code CP}, {@code PAN}) and explicitly lists non-evaluated
-     * {@code ASA} / {@code FGT} snapshots and enrolled devices (§5.8: {@code not evaluated: policy not collected}).
+     * {@code ASA} / {@code FGT} snapshots (stored but not read yet, Amendment 2026-11-30) and enrolled ASA / FGT devices
+     * with no listed snapshot ({@code not evaluated: policy not collected}).
      */
     public Map<String, Object> policies(View view, boolean hasPolicyRead) {
         boolean maskPolicy = view == View.MASKED || !hasPolicyRead;
@@ -1007,7 +1008,7 @@ public final class ZoneMatrixService {
                 row.put("vendor", vendor);
                 row.put("source_id", sourceId);
                 row.put("source_name", sourceName);
-                row.put("reason", "not evaluated: policy not collected");
+                row.put("reason", ZoneMatrixEvaluator.notEvaluatedReason(vendor));
                 notEvaluated.add(row);
             }
         }
@@ -1032,7 +1033,9 @@ public final class ZoneMatrixService {
                 row.put("vendor", vendor);
                 row.put("source_id", device.deviceId());
                 row.put("source_name", display);
-                row.put("reason", "not evaluated: policy not collected");
+                // No stored snapshot is listed for this enrolled unit (no readable stored configuration): for it
+                // "policy not collected" stays the true reason (Amendment 2026-11-30).
+                row.put("reason", ZoneMatrixEvaluator.POLICY_NOT_COLLECTED_REASON);
                 notEvaluated.add(row);
             }
         }

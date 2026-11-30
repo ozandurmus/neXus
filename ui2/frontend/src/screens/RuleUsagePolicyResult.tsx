@@ -10,7 +10,7 @@ import { downloadText } from "./DeviceShared";
 import { csvText } from "./offlineCsv";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import { DimensionTree, NOT_SEEN_WORDING, NarrowingSuggestion, RULE_USAGE_DIMENSIONS, StateLegend, treeOrder } from "./RuleUsageResult";
-import { countText, counted, flowReasonWords, shareText } from "./ruleUsageWords";
+import { countText, counted, flowReasonWords, objectReasonWords, shareText } from "./ruleUsageWords";
 
 /**
  * The whole-policy result of Rule object usage (ledger amendment sections 8 and 13, PO 2026-11-30). The operator's
@@ -178,6 +178,7 @@ function RuleDetail({ row, result, openRule, onClose }: { readonly row: PolicyRu
   const usage = Array.isArray(rule.objectUsage) ? rule.objectUsage : null;
   const total = rule.objectStates ? rule.objectStates.used + rule.objectStates.notSeen + rule.objectStates.notAuditable + rule.objectStates.unknown : null;
   const ruleReasons = (rule.unknownStats ?? []).filter((s) => (s.count ?? 0) > 0);
+  const objectReasons = (rule.objectUnknownReasons ?? []).filter((s) => (s.count ?? 0) > 0);
   const unseen = rule.unseenMembers ?? [];
   const title = `Rule ${rule.number} · ${rule.name || "Unnamed rule"}`;
   return <Box role="dialog" aria-label={`${title} objects`} data-rule-detail={rule.ruleId} sx={{ p: 2.5 }}>
@@ -200,6 +201,10 @@ function RuleDetail({ row, result, openRule, onClose }: { readonly row: PolicyRu
       {ruleReasons.map((s) => <Typography key={s.statReason} variant="body2" data-reason={s.statReason}>{flowReasonWords(s.statReason)} {counted(s.count, "flow")}.</Typography>)}
     </Box>}
     <Typography variant="subtitle1" component="h3" sx={{ mt: 2 }}>Objects of the rule</Typography>
+    {objectReasons.length > 0 && <Box data-fact="object-unknown-reasons" sx={{ mb: 1 }}>
+      <Typography variant="subtitle2" component="h4">Objects of this rule that are unknown, by reason (all of them, not only the list below)</Typography>
+      {objectReasons.map((s) => <Typography key={s.objectReason} variant="body2" data-object-reason={s.objectReason}>{objectReasonWords(s.objectReason)} {counted(s.count, "object")}.</Typography>)}
+    </Box>}
     <StateLegend />
     {usage ? <>
       <ToggleButtonGroup exclusive size="small" value={show} aria-label="Objects shown" onChange={(_e, value: "all" | "notSeen" | null) => { if (value) setShow(value); }}>
