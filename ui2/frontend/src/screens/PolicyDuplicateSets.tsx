@@ -7,7 +7,7 @@ import { formatStamp } from "../shell/time";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import { evidenceRange, findDuplicateSet } from "./policyDuplicateSetsModel";
 
-export const DUPLICATE_SET_SENTENCE = `These objects resolve to the same value under different names. Merging them is a change you make in the management server; ${PRODUCT_NAME} changes nothing.`;
+export const DUPLICATE_SET_SENTENCE = `These objects resolve to the same value under different names. Merging them is a change you make on the firewall or in the system that manages it; ${PRODUCT_NAME} changes nothing.`;
 export const DUPLICATE_SET_UNREADABLE = "Duplicate set members: UNKNOWN (cannot be read)";
 
 type Phase = { kind: "idle" } | { kind: "loading" } | { kind: "error" } | { kind: "missing"; pagesRead: number } | { kind: "found"; set: PolicyDuplicateSet };
