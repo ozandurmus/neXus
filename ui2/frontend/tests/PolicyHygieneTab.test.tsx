@@ -238,3 +238,18 @@ it("keeps the old sentence, an enabled threshold and no unused caption for Check
   fireEvent.click(screen.getByText(/^unused: /));
   expect(screen.queryByText(/so its rules are UNKNOWN, not unused/)).toBeNull();
 });
+it.each([["ASA", "Cisco ASA"], ["FGT", "FortiGate"]])("shows UNKNOWN, not 'No hygiene findings', for an empty unused class on %s", async (vendor, name) => {
+  mountHygiene(vendor);
+  await screen.findByLabelText("Not provable reasons");
+  fireEvent.click(screen.getByText(/^unused: /));
+  const status = await screen.findByText(`UNKNOWN: the unused class needs hit counters, which are not read for ${name} in this phase. No rule is shown as unused.`);
+  expect(status).toHaveAttribute("role", "status");
+  expect(screen.queryByText("No hygiene findings match these filters.")).toBeNull();
+});
+it("keeps the original empty sentence for the unused class on Check Point", async () => {
+  mountHygiene("CP");
+  await screen.findByLabelText("Not provable reasons");
+  fireEvent.click(screen.getByText(/^unused: /));
+  expect(await screen.findByText("No hygiene findings match these filters.")).toBeInTheDocument();
+  expect(screen.queryByText(/UNKNOWN: the unused class/)).toBeNull();
+});

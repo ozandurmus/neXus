@@ -159,7 +159,9 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
       The unused class needs hit counters; none are read for {hitsNotReadName} in this phase, so its rules are UNKNOWN, not unused.</Typography>}
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(n => n + 1)}>Retry hygiene</Button></Box>}
     {!data && !error && validDays && <Typography role="status">Loading hygiene…</Typography>}
-    {data && data.total === 0 && <Typography role="status">No hygiene findings match these filters.</Typography>}
+    {data && data.total === 0 && hitsNotReadName && findingClass === "unused"
+      ? <Typography role="status">UNKNOWN: the unused class needs hit counters, which are not read for {hitsNotReadName} in this phase. No rule is shown as unused.</Typography>
+      : data && data.total === 0 && <Typography role="status">No hygiene findings match these filters.</Typography>}
     {data && data.total > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Policy hygiene findings">
       <TableHead><TableRow>{["Rule", "Findings", "Counter evidence", "Shadow comparison"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
       <TableBody>{data.rows.map(row => <TableRow key={row.ruleId}>

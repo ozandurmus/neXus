@@ -5,7 +5,17 @@ import { DIFFERING_CELL_WORDS, REORDER_RESULT_WORDS, type ChangeEffect, type Cha
  * Policy Insights reorder proposal (design section 8 items 4 and 6, decision record Q2/Q3/Q7/Q9). Words only: the claim
  * a headline makes never exceeds `packageVerdict` + `label`, and nothing here is a device command.
  */
-export const UNSUPPORTED_TEXT = "The reorder proposal is available for Check Point packages only.";
+const EVALUATED_TEXT = "The reorder proposal is evaluated for Check Point and Palo Alto packages.";
+/** Stored policy vendor codes (PolicyUnionCover.SUPPORTED_VENDORS answers CP and PAN); a code outside this list is never guessed. */
+export const VENDOR_CP = "CP";
+export const VENDOR_PAN = "PAN";
+const NOT_EVALUATED_VENDORS: ReadonlySet<string> = new Set(["ASA", "FGT"]);
+/** Why an unsupported package gets no proposal; names Cisco ASA and FortiGate only for those codes, never for a missing or unknown one. */
+export function unsupportedText(vendor?: string | null): string {
+  return NOT_EVALUATED_VENDORS.has(vendor ?? "")
+    ? `${EVALUATED_TEXT} Cisco ASA and FortiGate packages are not evaluated in this phase.`
+    : `${EVALUATED_TEXT} This package is not evaluated in this phase.`;
+}
 export const INCOMPLETE_TEXT = "The stored snapshot is incomplete: this result is not a whole-package statement.";
 export const LOAD_FAILED_TEXT = "The reorder proposal could not be loaded.";
 export const SHOW_LABEL = "Show reorder proposal";
@@ -20,12 +30,25 @@ export const EMPTY_REASON_WORDS: Readonly<Record<string, string>> = {
   "snapshot collection incomplete": "No reorder is proposed: the snapshot collection is incomplete.",
   "unsupported rulebase": "No reorder is proposed: this rulebase is not supported.",
 };
+export const PAN_CAVEAT = "Profile group and log setting are compared; application and targeted rules stay where they are.";
+export const SCOPE_CAPTION_CP = "A rule stays inside its layer or section.";
+export const SCOPE_CAPTION_PAN = "A rule stays inside its phase and device group.";
+/** Caption under every changed-scope heading; Palo Alto words only for PAN, the Check Point words for any other vendor. */
+export const scopeCaption = (vendor?: string | null) => vendor === VENDOR_PAN ? SCOPE_CAPTION_PAN : SCOPE_CAPTION_CP;
+/** "Changed scope k of N" (1-based position in `resp.order`); never the opaque section reference. */
+export const scopeHeading = (index: number, total: number) => `Changed scope ${n(index + 1)} of ${n(total)}`;
 export const REFUSAL_WORDS: Readonly<Record<string, string>> = {
   UNSAFE_DIFFERENT_EFFECT: "crosses a rule with another verdict",
   ANCHOR_BLOCKED: "blocked by an anchor (unreadable rule)",
   CROSSES_SECTION: "would leave its section",
   NOT_PROVEN: "not proven (work budget)",
   NO_LONGER_A_CANDIDATE: "no longer a candidate after earlier moves",
+};
+/** Palo Alto: a rule never moves between pre, local and post or between device groups; application and targeted rules are anchors (design 6.1 item 3, section 7). */
+export const PAN_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  ...REFUSAL_WORDS,
+  ANCHOR_BLOCKED: "blocked by an anchor (an application rule, a targeted rule or a rule the engine cannot read)",
+  CROSSES_SECTION: "would leave its phase (pre, local or post) or its device group",
 };
 /** Merge refusal words (PolicyMerge javadoc: anchors, placement and effect signature, boxes and union property, budget). */
 export const MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
@@ -37,6 +60,14 @@ export const MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   NOT_PROVEN: "not proven within the work budget",
   NO_LONGER_A_CANDIDATE: "no longer a candidate after earlier merges",
 };
+/** Palo Alto merge words: install-on is the targeted-rule difference; every other merge word is unchanged. */
+export const PAN_MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
+  ...MERGE_REFUSAL_WORDS,
+  DIFFERENT_INSTALL_ON: "the two rules are installed on different targets",
+};
+/** Refusal words for the vendor; any vendor other than Palo Alto gets the Check Point-neutral map. */
+export const refusalWords = (vendor?: string | null): Readonly<Record<string, string>> => vendor === VENDOR_PAN ? PAN_REFUSAL_WORDS : REFUSAL_WORDS;
+export const mergeRefusalWords = (vendor?: string | null): Readonly<Record<string, string>> => vendor === VENDOR_PAN ? PAN_MERGE_REFUSAL_WORDS : MERGE_REFUSAL_WORDS;
 /** Why the merge pass produced no row (closed: PolicyPrivacy MERGE_EMPTY_REASONS). */
 export const MERGE_EMPTY_REASON_WORDS: Readonly<Record<string, string>> = {
   "no merge candidate": "No adjacent pair of rules is offered as a merge.",
@@ -47,11 +78,11 @@ export const MERGE_BUDGET_WARNING = "The merge pass stopped at the work budget: 
 export const NO_MERGE_OFFERED = "No adjacent pair of rules is offered as a merge.";
 export const EQUIVALENCE_WORDS: Readonly<Record<string, string>> = { EQUIVALENT: "EQUIVALENT", CHANGES: "CHANGES", NOT_PROVEN: "NOT_PROVEN" };
 export const equivalenceWord = (value: string | null | undefined) => (value && EQUIVALENCE_WORDS[value]) || "UNKNOWN";
-export const resultWord = (value: string | null | undefined) =>
-  (value && (REORDER_RESULT_WORDS[value] ?? REFUSAL_WORDS[value] ?? undefined)) || "UNKNOWN";
+export const resultWord = (value: string | null | undefined, vendor?: string | null) =>
+  (value && (REORDER_RESULT_WORDS[value] ?? refusalWords(vendor)[value] ?? undefined)) || "UNKNOWN";
 
 /** Result cell of a refused merge row: a merge word, never a move word; a word outside the closed list reads UNKNOWN. */
-export const mergeResultWord = (value: string | null | undefined) => (value && MERGE_REFUSAL_WORDS[value]) || "UNKNOWN";
+export const mergeResultWord = (value: string | null | undefined, vendor?: string | null) => (value && mergeRefusalWords(vendor)[value]) || "UNKNOWN";
 
 const n = (value: number) => value.toLocaleString("en-US");
 const refText = (ref: ProposalRuleRef | null | undefined) => ref ? `rule ${ref.ruleNumber || "?"} ${ref.ruleName || "UNKNOWN"}` : "UNKNOWN";
@@ -80,13 +111,13 @@ export function proposalCountsLine(resp: PolicyProposalResponse): string {
   return resp.truncated ? `${base} · ${resp.notTriedNote || `+${count(resp.notTried)} more not tried`}` : base;
 }
 /** Refusals by reason word with their counts; a word outside the closed vocabulary reads UNKNOWN. */
-export function refusalItems(refused: Record<string, number> | undefined): { word: string; text: string; count: number }[] {
-  return Object.entries(refused ?? {}).filter(([, c]) => c > 0).map(([word, count]) => ({ word, count, text: REFUSAL_WORDS[word] ?? "UNKNOWN" }));
+export function refusalItems(refused: Record<string, number> | undefined, vendor?: string | null): { word: string; text: string; count: number }[] {
+  return Object.entries(refused ?? {}).filter(([, c]) => c > 0).map(([word, count]) => ({ word, count, text: refusalWords(vendor)[word] ?? "UNKNOWN" }));
 }
 
 /** Merge refusals by reason word with their counts (zero dropped); a word outside the closed vocabulary reads UNKNOWN. */
-export function mergeRefusalItems(mergesRefused: Record<string, number> | undefined): { word: string; text: string; count: number }[] {
-  return Object.entries(mergesRefused ?? {}).filter(([, c]) => typeof c === "number" && c > 0).map(([word, count]) => ({ word, count, text: MERGE_REFUSAL_WORDS[word] ?? "UNKNOWN" }));
+export function mergeRefusalItems(mergesRefused: Record<string, number> | undefined, vendor?: string | null): { word: string; text: string; count: number }[] {
+  return Object.entries(mergesRefused ?? {}).filter(([, c]) => typeof c === "number" && c > 0).map(([word, count]) => ({ word, count, text: mergeRefusalWords(vendor)[word] ?? "UNKNOWN" }));
 }
 /** True when the response carries any merge-pass key at all. */
 export const hasMergePass = (resp: PolicyProposalResponse) => Object.keys(resp).some(k => k === "merges" || k.startsWith("merges"));

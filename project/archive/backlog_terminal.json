@@ -720,6 +720,24 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__hygiene_unused_unknown_empty_state",
+      "category": "policy",
+      "title": "Hygiene unused class empty state reads UNKNOWN (not No hygiene findings) for ASA and FortiGate",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__proposal_vendor_words",
+      "category": "engineering",
+      "title": "Reorder proposal panel: say which vendors are evaluated and use Palo Alto scope and refusal words",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/POLICY_INSIGHTS_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }
