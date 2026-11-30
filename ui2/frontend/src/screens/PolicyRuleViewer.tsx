@@ -146,6 +146,8 @@ export interface UsageWords { hits: string; lastHit: string; detail: string; sta
 export const COUNTER_WINDOW_UNKNOWN = "Counter window unknown";
 /** Cisco ASA and FortiGate hit counters are deferred (PO 2026-11-14 decision 7): no refresh collects them, so no text may promise one does. */
 const HITS_NOT_READ_VENDORS: Readonly<Record<string, string>> = { ASA: "Cisco ASA", FGT: "FortiGate" };
+/** The vendor's name when its hit counters are not read in this phase (Cisco ASA, FortiGate); undefined for every other vendor. */
+export const hitsNotReadVendorName = (vendor?: string): string | undefined => vendor ? HITS_NOT_READ_VENDORS[vendor] : undefined;
 const hitsCollectionSentence = (vendor?: string) => vendor && HITS_NOT_READ_VENDORS[vendor]
   ? `${HITS_NOT_READ_VENDORS[vendor]} hit counts are not read in this phase, so a refresh will not add them; usage findings stay UNKNOWN.`
   : "A full refresh (incl. hit counts) collects them.";

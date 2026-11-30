@@ -443,6 +443,7 @@
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
     "aci_segmentation_step1__bank_inputs": "java_feature",
     "aci_segmentation_step1__real_env_segment": "java_feature",
+    "asa_fortigate_policy_model__usage_controls_words": "java_feature",
     "asa_fortigate_policy_model__hit_words": "java_feature",
     "asa_fortigate_policy_model__fortios_read_po": "java_feature",
     "asa_fortigate_policy_model__hapol1_comment_po": "java_feature",
