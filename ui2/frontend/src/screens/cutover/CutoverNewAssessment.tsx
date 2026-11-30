@@ -10,12 +10,18 @@ import { policyOptionLabel } from "../PolicyLookupTab";
 import { TopologyRebuildAction } from "../pathanalysis/TopologyRebuildAction";
 import { cutoverFailureText, isTopologyNotBuilt } from "./cutoverErrors";
 
-/** The columns an assessment reads; the SIEM rule column of Rule object usage has no meaning here. */
-export const CUTOVER_FIELDS: readonly Exclude<CsvField, "rule">[] = ["source", "destination", "port", "protocol", "time", "count", "action", "sourceZone", "destinationZone"];
-const LABELS: Record<Exclude<CsvField, "rule">, string> = {
+/**
+ * The columns an assessment reads. The optional `rule` column here is the rule the OLD-PATH firewall logged for the flow:
+ * the assessment compares it with the rule the old-path policy picks (flag LOG_RULE_DISAGREES). It is an explicit opt-in,
+ * never auto-detected from the headers, because the comparison assumes the export comes from the old-path firewall.
+ */
+export const CUTOVER_FIELDS: readonly CsvField[] = ["source", "destination", "port", "protocol", "time", "count", "action", "sourceZone", "destinationZone", "rule"];
+const LABELS: Record<CsvField, string> = {
   source: "Source IP", destination: "Destination IP", port: "Destination port", protocol: "Protocol", time: "Time", count: "Count",
-  action: "Action", sourceZone: "Source zone", destinationZone: "Destination zone",
+  action: "Action", sourceZone: "Source zone", destinationZone: "Destination zone", rule: "Log rule (old-path firewall)",
 };
+export const LOG_RULE_CAPTION = "Optional. Compared with the rule the old-path policy picks for each flow; needs an old-path policy. The column's values are never stored.";
+export const LOG_RULE_NO_OLD_PATH_WARNING = "A log rule column is mapped but no old-path policy is chosen: nothing will be compared.";
 export const MAX_FILES = 8;
 const MAX_BYTES = 100_000_000;
 /** Vendors whose stored policy the lookup can evaluate; any other enrolled firewall is NOT_EVALUABLE. */
@@ -31,6 +37,13 @@ export const noTargetPolicyText = (vendorHint: string | undefined): string =>
     : "No stored policy names this firewall as a target. Collect its management source from Policy first.";
 
 interface Upload { readonly file: File; readonly headers: string[]; readonly rows: string[][]; mapping: Partial<Record<CsvField, string>> }
+
+/** Header detection never offers the log rule column: the operator opts in. */
+const withoutDetectedRule = (headers: string[]): Partial<Record<CsvField, string>> => {
+  const mapping = detectMapping(headers);
+  delete mapping.rule;
+  return mapping;
+};
 
 export const mappingValid = (mapping: Partial<Record<CsvField, string>>) => {
   const used = Object.values(mapping).filter(Boolean);
@@ -69,6 +82,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
 
   const overrideComplete = !override || (Boolean(deviceId) && (!evaluable || Boolean(policyId)) && (zoneName === undefined || (segmentZone.trim() !== "" && peerZone.trim() !== "")));
   const filesComplete = uploads.length > 0 && uploads.every((u) => mappingValid(u.mapping));
+  const ruleMapped = uploads.some((u) => Boolean(u.mapping.rule));
   const canRun = overrideComplete && filesComplete && confirmed && !busy;
 
   const addFiles = async (list: FileList | null) => {
@@ -81,7 +95,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
       try {
         const prefix = file.slice(0, 21 * 65536);
         const parsed = parsePreview(await prefix.text(), prefix.size === file.size);
-        added.push({ file, headers: parsed.headers, rows: parsed.rows, mapping: detectMapping(parsed.headers) });
+        added.push({ file, headers: parsed.headers, rows: parsed.rows, mapping: withoutDetectedRule(parsed.headers) });
       } catch { setError(`${file.name}: CSV preview failed. Use UTF-8, commas and valid quoting; records must not exceed 65536 characters.`); return; }
     }
     if (mounted.current) { setUploads((current) => [...current, ...added]); setConfirmed(false); }
@@ -94,7 +108,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
     if (!canRun) return;
     setBusy(true); setError(""); setNotice(""); setTopologyMissing(false);
     const spec: CutoverSpec = {
-      mappings: uploads.map((u) => Object.fromEntries(Object.entries(u.mapping).filter(([field, column]) => column && field !== "rule")) as Record<string, string>),
+      mappings: uploads.map((u) => Object.fromEntries(Object.entries(u.mapping).filter(([, column]) => column)) as Record<string, string>),
     };
     if (override) spec.targetOverride = { deviceId, ...(evaluable ? { policyId, context } : {}), segmentZone: segmentZone.trim(), peerZone: peerZone.trim() };
     if (oldPolicyId) {
@@ -181,11 +195,16 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
           {!mappingValid(u.mapping) && <Typography variant="caption" sx={{ color: m3.error }}>Map source, destination, port and protocol, each to a different column.</Typography>}
         </Stack>
         <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 1.5 }}>
-          {CUTOVER_FIELDS.map((field) => <TextField key={field} select size="small" label={LABELS[field]} value={u.mapping[field] ?? ""} required={required.includes(field)} disabled={busy}
-            sx={{ minWidth: 170 }} onChange={(e) => setMapping(index, field, e.target.value)}>
-            <MenuItem value="">{required.includes(field) ? "Select column" : "Not mapped"}</MenuItem>
-            {u.headers.map((h) => <MenuItem key={h} value={h}>{h}</MenuItem>)}
-          </TextField>)}
+          {CUTOVER_FIELDS.map((field) => {
+            const selector = <TextField key={field} select size="small" label={LABELS[field]} value={u.mapping[field] ?? ""} required={required.includes(field)} disabled={busy}
+              sx={{ minWidth: 170 }} onChange={(e) => setMapping(index, field, e.target.value)}>
+              <MenuItem value="">{required.includes(field) ? "Select column" : "Not mapped"}</MenuItem>
+              {u.headers.map((h) => <MenuItem key={h} value={h}>{h}</MenuItem>)}
+            </TextField>;
+            return field === "rule"
+              ? <Box key={field} data-fact="log-rule-field" sx={{ maxWidth: 360 }}>{selector}<Typography variant="caption" display="block">{LOG_RULE_CAPTION}</Typography></Box>
+              : selector;
+          })}
         </Stack>
         <Box component="details"><Box component="summary" sx={{ cursor: "pointer" }}>Preview, first {u.rows.length} rows</Box>
           <Box sx={{ overflow: "auto", maxHeight: 240 }}><Table size="small" aria-label={`Preview of file ${index + 1}`}>
@@ -194,6 +213,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
           </Table></Box>
         </Box>
       </Box>)}
+      {ruleMapped && !oldPolicyId && <Alert severity="warning" data-fact="log-rule-no-old-path" sx={{ mt: 1 }}>{LOG_RULE_NO_OLD_PATH_WARNING}</Alert>}
       <Typography variant="caption" display="block" sx={{ mt: 1 }}>Header detection is a suggestion. Action is read only to flag flows already dropped today; it never decides the target verdict.</Typography>
     </Box>
 

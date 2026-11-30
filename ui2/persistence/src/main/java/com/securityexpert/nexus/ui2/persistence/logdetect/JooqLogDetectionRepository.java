@@ -587,6 +587,54 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                 r.get("run_id", String.class), instant(r, "started_at"), instant(r, "finished_at"))));
     }
 
+    private static String inList(int n, int offset) {
+        StringBuilder in = new StringBuilder();
+        for (int i = 0; i < n; i++) in.append(i == 0 ? "" : ", ").append('{').append(offset + i).append('}');
+        return in.toString();
+    }
+
+    @Override
+    public List<EventWindow> eventWindows(java.util.Collection<String> deviceIds, Instant from, Instant to) {
+        if (deviceIds.isEmpty()) return List.of();
+        int n = deviceIds.size();
+        Object[] binds = new Object[n + 2];
+        int i = 0;
+        for (String id : deviceIds) binds[i++] = id;
+        binds[n] = OffsetDateTime.ofInstant(from, java.time.ZoneOffset.UTC);
+        binds[n + 1] = OffsetDateTime.ofInstant(to, java.time.ZoneOffset.UTC);
+        // device_software_version_history is not read: its first_seen_at is only the moment the new version was first observed,
+        // the upgrade itself lies somewhere in (previous_last_seen_at, first_seen_at]; the exact upgrade time is the install log
+        String range = " >= cast({" + n + "} as timestamptz) and %s < cast({" + (n + 1) + "} as timestamptz)";
+        // one row per device: the latest install only
+        String policies = "select device_id, device_id as ref, installed_at as event_at from device_policy_install "
+                + "where installed_at is not null and device_id in (" + inList(n, 0) + ") and installed_at"
+                + String.format(range, "installed_at");
+        return transactions.inTransaction(dsl -> {
+            List<EventWindow> out = new java.util.ArrayList<>();
+            dsl.fetch(policies, binds).forEach(r -> out.add(new EventWindow(r.get("device_id", String.class),
+                    EVENT_POLICY_INSTALL, r.get("ref", String.class), instant(r, "event_at"))));
+            out.sort(java.util.Comparator.comparing(EventWindow::deviceId).thenComparing(EventWindow::event)
+                    .thenComparing(EventWindow::kind).thenComparing(EventWindow::eventRef));
+            return List.copyOf(out);
+        });
+    }
+
+    @Override
+    public List<LocalEventWindow> installEventWindows(java.util.Collection<String> deviceIds, LocalDateTime from, LocalDateTime to) {
+        if (deviceIds.isEmpty()) return List.of();
+        int n = deviceIds.size();
+        Object[] binds = new Object[n + 2];
+        int i = 0;
+        for (String id : deviceIds) binds[i++] = id;
+        binds[n] = from;
+        binds[n + 1] = to;
+        String sql = "select device_id, cast(event_id as text) as ref, installed_at_local from device_install_event where device_id in ("
+                + inList(n, 0) + ") and installed_at_local >= cast({" + n + "} as timestamp) and installed_at_local < cast({"
+                + (n + 1) + "} as timestamp) order by device_id, installed_at_local, event_id";
+        return transactions.inTransaction(dsl -> dsl.fetch(sql, binds).map(r -> new LocalEventWindow(r.get("device_id", String.class),
+                r.get("ref", String.class), r.get("installed_at_local", LocalDateTime.class))));
+    }
+
     // ------------------------------------------------------------ mapping
 
     static FindingRow finding(Record r) {

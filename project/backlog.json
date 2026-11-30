@@ -829,15 +829,6 @@
       "note": ""
     },
     {
-      "id": "aci_segmentation_step1__ipv6_blocks_po",
-      "category": "policy",
-      "title": "[PO] IPv6 segment blocks - done when the PO answers and a CutoverAssessment test pins it",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ACI step 1 checklist",
-      "note": ""
-    },
-    {
       "id": "aci_segmentation_step1__bank_inputs",
       "category": "policy",
       "title": "[PO] Bank inputs: log export header sample, Phase 2 cutover date - done when in a PO record",
@@ -1015,6 +1006,24 @@
       "status": "planned",
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_inventory_storage",
+      "category": "policy",
+      "title": "PAN inventory storage (PANINV-1..13) - done when shipped with its dry-run",
+      "status": "planned",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_insights_i11_i12",
+      "category": "policy",
+      "title": "PAN Insights I11/I12 (PANINV-14..22) - done when computed and shown",
+      "status": "planned",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
       "note": ""
     }
   ]

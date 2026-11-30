@@ -356,7 +356,7 @@
       "id": "aci_segmentation_step1__log_rule_form_field",
       "category": "policy",
       "title": "[after CutoverNewAssessment.tsx is free] The new-assessment form offers the log rule column - done when CutoverNewAssessment tests pin the mapping field",
-      "status": "deferred",
+      "status": "done",
       "priority": "P1",
       "target": "docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md 4.4; RULE_OBJECT_USAGE_CONTRACT.md ROU-2",
       "note": ""
@@ -575,6 +575,33 @@
       "status": "done",
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__expected_windows_upgrade_install",
+      "category": "engineering",
+      "title": "Log findings: expected windows after a software upgrade and a policy install (30 minutes, PO 2026-11-30) - done when LayerBEvaluator caps a finding in either window at INFO with its own reason",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_object_inventory_contract",
+      "category": "policy",
+      "title": "PAN object inventory and scope contract drafted - done when the DRAFT exists with its two build children planned",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__ipv6_blocks_po",
+      "category": "policy",
+      "title": "[PO] IPv6 segment blocks - done when the PO answers and a CutoverAssessment test pins it",
+      "status": "done",
+      "priority": "P1",
+      "target": "ACI step 1 checklist",
       "note": ""
     }
   ]

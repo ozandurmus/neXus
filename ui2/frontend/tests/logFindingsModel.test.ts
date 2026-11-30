@@ -153,6 +153,17 @@ describe("log findings model", () => {
     expect(countedFindings([expected, finding()]).length).toBe(1);
   });
 
+  it("words the upgrade and policy-install windows, and never answers the failover sentence for an unknown rule", () => {
+    const upgrade = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_UPGRADE", labels: ["EXPECTED_WINDOW"] });
+    const policy = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_POLICY_INSTALL", labels: ["EXPECTED_WINDOW"] });
+    const unknown = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_SOMETHING_NEW", labels: ["EXPECTED_WINDOW"] });
+    expect(expectedWindowReason(upgrade)).toBe("expected: a software install was recorded on this device shortly before (within 30 minutes after)");
+    expect(expectedWindowReason(policy)).toBe("expected: a policy was installed on this device shortly before (within 30 minutes after)");
+    expect(severityRuleWord("B_EXPECTED_WINDOW_UPGRADE")).toBe(expectedWindowReason(upgrade));
+    expect(expectedWindowReason(unknown)).toBe("expected window");
+    expect(countedFindings([upgrade, policy, unknown])).toEqual([]);
+  });
+
   it("explains the shadow period only while it runs", () => {
     expect(shadowNote(false, null)).toBeNull();
     expect(shadowNote(true, "2026-12-08T10:00:00Z")).toMatch(/until 2026-12-08/);

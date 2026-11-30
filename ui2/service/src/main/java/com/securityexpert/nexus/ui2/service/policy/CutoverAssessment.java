@@ -60,7 +60,9 @@ public final class CutoverAssessment {
     /** Per flow tuple: at most this many distinct reported rule values, each at most this long; further values read UNKNOWN. */
     static final int MAX_REPORTED_RULES = 8, MAX_REPORTED_RULE_LENGTH = 200;
     /** Generic CSV action values read as "the logging firewall dropped this row". Anything else is not a drop. */
-    public static final Set<String> DROP_ACTIONS = Set.of("drop", "deny", "reject", "block");
+    public static final Set<String> DROP_ACTIONS = Set.of("drop", "deny", "reject", "block", "blocked", "dropped", "denied", "rejected");
+    /** Generic CSV action values read as "the logging firewall let this row pass". Anything in neither set is unrecognised. */
+    public static final Set<String> ALLOW_ACTIONS = Set.of("accept", "allow", "permit", "allowed");
     /** Lookup reasons of a rule left undecided only by a narrowing constraint: the cases the upper bound can explain. */
     static final Set<String> NARROWING_REASONS = Set.of("time or content constraint", "user or category constraint", "time evidence not collected");
     public static final Set<String> CONSTRAINT_KINDS = Set.of("time", "schedule", "vpn", "content", "category", "source-user", "time-uncollected");
@@ -223,6 +225,12 @@ public final class CutoverAssessment {
 
     // ---- segment and scope ------------------------------------------------------------------------------------
 
+    private static String invalidBlock(Object value, String field) {
+        if (value instanceof String text && text.contains(":"))
+            return "SEGMENT_BLOCK_INVALID: " + field + " takes IPv4 CIDR blocks such as 192.0.2.0/24; IPv6 blocks are not accepted in this step because it assesses IPv4 only";
+        return "SEGMENT_BLOCK_INVALID: " + field + " takes IPv4 CIDR blocks such as 192.0.2.0/24";
+    }
+
     /** Canonical IPv4 CIDR blocks: host bits zero, no leading zeroes, no duplicates; refused, never corrected. */
     public static List<String> blocks(List<?> values, String field) {
         if (values == null || values.isEmpty() || values.size() > MAX_BLOCKS)
@@ -230,12 +238,12 @@ public final class CutoverAssessment {
         Set<String> seen = new LinkedHashSet<>();
         for (Object value : values) {
             if (!(value instanceof String text) || !text.matches("(?:0|[1-9][0-9]{0,2})(?:\\.(?:0|[1-9][0-9]{0,2})){3}/(?:[0-9]|[12][0-9]|3[0-2])"))
-                throw new IllegalArgumentException("SEGMENT_BLOCK_INVALID: " + field + " takes IPv4 CIDR blocks such as 192.0.2.0/24");
+                throw new IllegalArgumentException(invalidBlock(value, field));
             String[] parts = text.split("/");
             long address = 0;
             for (String octet : parts[0].split("\\.")) {
                 int number = Integer.parseInt(octet);
-                if (number > 255) throw new IllegalArgumentException("SEGMENT_BLOCK_INVALID: " + field + " takes IPv4 CIDR blocks such as 192.0.2.0/24");
+                if (number > 255) throw new IllegalArgumentException(invalidBlock(value, field));
                 address = address << 8 | number;
             }
             int prefix = Integer.parseInt(parts[1]);
@@ -405,7 +413,7 @@ public final class CutoverAssessment {
                 if (actions && DROP_ACTIONS.contains(action)) tuple.dropRows += count;
                 else {
                     tuple.otherRows += count;
-                    if (actions && !Set.of("accept", "allow", "permit").contains(action)) unrecognisedActions += count;
+                    if (actions && !ALLOW_ACTIONS.contains(action)) unrecognisedActions += count;
                 }
             }
             if (rows == 0) throw new IllegalArgumentException("CSV_EMPTY: at least one data row is required");

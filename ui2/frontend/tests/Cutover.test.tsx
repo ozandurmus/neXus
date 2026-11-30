@@ -99,6 +99,13 @@ describe("segments", () => {
     expect(screen.getByText("Role: not permitted")).toBeInTheDocument();
   });
 
+  it("says before the operator types that blocks are IPv4 only", async () => {
+    vi.mocked(listCutoverSegments).mockResolvedValue({ segments: [segment], canManage: true });
+    render(<CutoverScreen />);
+    fireEvent.click(await screen.findByRole("button", { name: "New segment" }));
+    expect(screen.getAllByText(/IPv4 only: IPv6 blocks are not assessed in this step and are refused\./)).toHaveLength(2);
+  });
+
   it("sends one block per line and shows the server's refusal as it is", async () => {
     vi.mocked(createCutoverSegment).mockRejectedValueOnce({ status: 400, body: { error: "SEGMENT_BLOCKS: 192.0.2.1/24 is not canonical" } });
     render(<CutoverScreen />);
@@ -200,6 +207,11 @@ describe("assessment page (ACI-1, ACI-6)", () => {
     expect(container.querySelector("[data-fact='readiness']")!.textContent).toBe(READINESS[readiness].word);
     expect(container.querySelector("[data-pill='ok']")).toBeNull();
     expect(visibleText()).not.toMatch(FORBIDDEN_PATTERN);
+  });
+
+  it("the unrecognised action sentence lists every drop word and every allow word", () => {
+    expect(coverageText({ code: "ACTION_VALUES_UNRECOGNISED", count: 3 })).toBe(
+      "3 rows carry an action value not read as a drop (read as a drop: block, blocked, denied, deny, drop, dropped, reject, rejected; read as an allow: accept, allow, allowed, permit).");
   });
 
   it("no coverage sentence carries a forbidden word", () => {

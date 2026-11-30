@@ -443,6 +443,75 @@ class LogDetectionRepositoryTest {
         }
     }
 
+    @Test
+    void eventWindowsArePolicyInstallsOfTheAskedDevicesOnlyAndNeverVersionHistory() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_event_windows")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            try (var db = fixture.migrateConnection()) {
+                String cred = Ui2Rows.insertCredentialReference(db);
+                for (String d : List.of("dev-a", "dev-b", "dev-c")) Ui2Rows.insertDevice(db, d, cred, "ENROLLED");
+                // dev-a: the first observation (no previous version: not a change) and a real change at 08:00 UTC
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "source) values ('dev-a', 'check_point', 'v-one', timestamptz '2026-11-20 00:00:00+00', timestamptz '2026-11-24 07:00:00+00', 'inventory')");
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "previous_software_version, previous_last_seen_at, source) values ('dev-a', 'check_point', 'v-two', "
+                        + "timestamptz '2026-11-24 08:00:00+00', timestamptz '2026-11-24 09:00:00+00', 'v-one', timestamptz '2026-11-24 07:00:00+00', 'inventory')");
+                // dev-b: only a first observation inside the range; dev-c: a real change, but not asked for
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "source) values ('dev-b', 'check_point', 'v-one', timestamptz '2026-11-24 08:10:00+00', timestamptz '2026-11-24 08:10:00+00', 'inventory')");
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "previous_software_version, previous_last_seen_at, source) values ('dev-c', 'check_point', 'v-two', "
+                        + "timestamptz '2026-11-24 08:20:00+00', timestamptz '2026-11-24 08:20:00+00', 'v-one', timestamptz '2026-11-24 07:00:00+00', 'inventory')");
+                // policy installs (one row per device): dev-a inside the range, dev-b without an install time, dev-c not asked for
+                audited(db, "insert into device_policy_install(device_id, policy_name, installed_at, source_read) values "
+                        + "('dev-a', 'synthetic-policy', timestamptz '2026-11-24 08:00:00+00', 'synthetic')");
+                audited(db, "insert into device_policy_install(device_id, policy_name, installed_at, source_read) values "
+                        + "('dev-b', 'synthetic-policy', null, 'synthetic')");
+                audited(db, "insert into device_policy_install(device_id, policy_name, installed_at, source_read) values "
+                        + "('dev-c', 'synthetic-policy', timestamptz '2026-11-24 08:30:00+00', 'synthetic')");
+                // install events: the device's own wall clock, no zone
+                audited(db, "insert into device_install_event(device_id, kind, product_version, installed_at_local, file_name) values "
+                        + "('dev-a', 'JUMBO_INSTALL', 'v-two', timestamp '2026-11-24 11:05:07', 'synthetic-file-b')");
+                audited(db, "insert into device_install_event(device_id, kind, product_version, installed_at_local, file_name) values "
+                        + "('dev-a', 'BASE_INSTALL', 'v-two', timestamp '2026-11-24 11:00:00', 'synthetic-file-a')");
+                audited(db, "insert into device_install_event(device_id, kind, product_version, installed_at_local, file_name) values "
+                        + "('dev-b', 'BASE_INSTALL', 'v-two', timestamp '2026-11-24 11:30:00', 'synthetic-file-c')");
+                audited(db, "insert into device_install_event(device_id, kind, product_version, installed_at_local, file_name) values "
+                        + "('dev-a', 'BASE_INSTALL', 'v-one', timestamp '2026-11-20 11:00:00', 'synthetic-file-old')");
+            }
+            Instant from = Instant.parse("2026-11-24T00:00:00Z");
+            Instant to = Instant.parse("2026-11-25T00:00:00Z");
+            var events = repository.eventWindows(List.of("dev-a", "dev-b"), from, to);
+            // version history rows only bound an upgrade between two observations: they give no event, even a real change;
+            // dev-a gives its policy install only, dev-b nothing (a null install time)
+            assertEquals(1, events.size(), events.toString());
+            assertEquals(Instant.parse("2026-11-24T08:00:00Z"), events.get(0).event());
+            assertEquals("dev-a", events.get(0).deviceId());
+            assertEquals("POLICY_INSTALL", events.get(0).kind());
+            assertTrue(events.stream().noneMatch(w -> "dev-b".equals(w.deviceId())), "a null install time gives nothing");
+            assertEquals(events, repository.eventWindows(List.of("dev-b", "dev-a"), from, to), "the order does not depend on the asked order");
+            // dev-c is asked for only when named; the range is half open on both ends
+            assertEquals(List.of("dev-c|POLICY_INSTALL"), repository.eventWindows(List.of("dev-c"), from, to)
+                    .stream().map(w -> w.deviceId() + "|" + w.kind()).toList());
+            assertEquals(List.of(), repository.eventWindows(List.of("dev-a"), Instant.parse("2026-11-24T08:00:01Z"), to));
+            assertEquals(1, repository.eventWindows(List.of("dev-a"), Instant.parse("2026-11-24T08:00:00Z"), Instant.parse("2026-11-24T08:00:01Z")).size());
+            assertEquals(List.of(), repository.eventWindows(List.of("dev-a"), from, Instant.parse("2026-11-24T08:00:00Z")),
+                    "the end of the range is exclusive");
+            assertEquals(List.of(), repository.eventWindows(List.of(), from, to), "no device asked, nothing read");
+            assertEquals(List.of(), repository.eventWindows(List.of("dev-unknown"), from, to));
+
+            // the install log time is a local time without zone, returned unchanged and ordered by time
+            var local = repository.installEventWindows(List.of("dev-a", "dev-b"), LocalDateTime.of(2026, 11, 24, 0, 0), LocalDateTime.of(2026, 11, 25, 0, 0));
+            assertEquals(List.of("dev-a|2026-11-24T11:00", "dev-a|2026-11-24T11:05:07", "dev-b|2026-11-24T11:30"),
+                    local.stream().map(w -> w.deviceId() + "|" + w.eventLocal()).toList());
+            assertTrue(local.get(0).eventRef().matches("[0-9]+"), "an opaque row id, no file name");
+            assertEquals(List.of("dev-a|2026-11-24T11:00"), repository.installEventWindows(List.of("dev-a"),
+                    LocalDateTime.of(2026, 11, 24, 11, 0), LocalDateTime.of(2026, 11, 24, 11, 5)).stream().map(w -> w.deviceId() + "|" + w.eventLocal()).toList());
+            assertEquals(List.of(), repository.installEventWindows(List.of(), LocalDateTime.of(2026, 11, 24, 0, 0), LocalDateTime.of(2026, 11, 25, 0, 0)));
+        }
+    }
+
     private static void run(Connection db, String runId, String cluster, String approval, String kind, String state, String members,
             String startedAt, String finishedAt) throws SQLException {
         audited(db, "insert into failover_run(run_id, cluster_ref, vs_id, approval_id, requested_by, scheduled_for, state, step, "

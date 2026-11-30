@@ -19,7 +19,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FailoverWindow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.EventWindow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.LocalEventWindow;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBG1GoldenTest.Rig;
 
 /**
@@ -148,6 +150,83 @@ class LayerBExpectedWindowGoldenTest {
         assertTrue(service.runOnce(10, Duration.ofMinutes(5)).ran());
         FindingRow f = byStart(findings(rig, PARTNER), 4, 10).orElseThrow();
         assertEquals("ATTENTION", f.severity());
+        assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+    }
+
+    private Rig frozenRig(Path dir) throws Exception {
+        Rig rig = new Rig(dir);
+        rig.storeTraining();
+        assertTrue(rig.catalogs().build(LayerBG1GoldenTest.ACTOR, LayerBG1GoldenTest.TRAIN_FROM,
+                LayerBG1GoldenTest.TRAIN_FROM.plusDays(LayerBG1GoldenTest.TRAIN_DAYS - 1L), LogCatalogBuilder.Params.defaults()).stored());
+        assertTrue(rig.catalogs().freeze(LayerBG1GoldenTest.ACTOR, "cat-1").frozen());
+        return rig;
+    }
+
+    private static void pass(Rig rig) {
+        var service = new LogDetectionP2Service(rig.p1, rig.repo, rig.fixture.service(), rig.markers, rig.normaliser, rig.ids, rig.keyed,
+                System::nanoTime, Clock.fixed(at(23, 30), ZoneOffset.UTC));
+        assertTrue(service.runOnce(10, Duration.ofMinutes(5)).ran());
+    }
+
+    private static void seedEvents(Rig rig) {
+        // an upgrade at 02:00 and a policy install at 06:00 (instants), an install-log event at 10:00 (device-local, no zone)
+        rig.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "UPGRADE", "row-1", at(2, 0)));
+        rig.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "POLICY_INSTALL", LayerBTestPool.TANGO, at(6, 0)));
+        rig.p1.installEventWindows.add(new LocalEventWindow(LayerBTestPool.TANGO, "row-2", DAY.atTime(10, 0)));
+        // 31 minutes before the burst of 14:00 (it sticks out), and an event that comes after its burst (18:10 for 18:00)
+        rig.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "UPGRADE", "row-3", at(13, 29)));
+        rig.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "POLICY_INSTALL", "row-4", at(18, 10)));
+        // an event of another device
+        rig.p1.eventWindows.add(new EventWindow("dev-03", "UPGRADE", "row-5", at(2, 0)));
+    }
+
+    @Test
+    void upgradeAndPolicyInstallEventsCapTheFindingsWithin30MinutesAfterThemOfThatDeviceOnly(@TempDir Path dir) throws Exception {
+        Rig rig = frozenRig(dir);
+        seedEvents(rig);
+        List<Burst> bursts = List.of(burst(2, 5, ALPHA), burst(6, 5, BRAVO), burst(10, 5, CHARLIE), burst(14, 0, DELTA), burst(18, 0, ECHO));
+        rig.storeDay("day-tango", LayerBTestPool.TANGO, dayText(LayerBTestPool.TANGO, bursts), DAY);
+        rig.storeDay("day-partner", PARTNER, dayText(PARTNER, bursts), DAY);
+        pass(rig);
+
+        List<FindingRow> rows = findings(rig, LayerBTestPool.TANGO);
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", byStart(rows, 2, 5).orElseThrow().severityRule());
+        assertEquals("B_EXPECTED_WINDOW_POLICY_INSTALL", byStart(rows, 6, 5).orElseThrow().severityRule());
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", byStart(rows, 10, 5).orElseThrow().severityRule(), "the install-log time is a local time, not converted");
+        for (int[] outside : new int[][] {{14, 0}, {18, 0}}) {
+            FindingRow f = byStart(rows, outside[0], outside[1]).orElseThrow();
+            assertEquals("ATTENTION", f.severity(), "no window: " + outside[0]);
+            assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+        }
+        for (int[] inside : new int[][] {{2, 5}, {6, 5}, {10, 5}}) {
+            FindingRow f = byStart(rows, inside[0], inside[1]).orElseThrow();
+            assertEquals("INFO", f.severity());
+            assertTrue(f.labels().contains("EXPECTED_WINDOW"));
+        }
+        // the partner has no event of its own: nothing is capped there
+        assertTrue(findings(rig, PARTNER).stream().noneMatch(f -> f.labels().contains("EXPECTED_WINDOW")));
+    }
+
+    @Test
+    void anEventWindowThatStartsTheEveningBeforeStillCountsAndAFailingEventReadLabelsNothing(@TempDir Path dir) throws Exception {
+        Rig rig = frozenRig(dir);
+        // an upgrade at 23:50 of the previous day: its window runs to 00:20 of the day; the burst lies 00:05 to 00:21 (sticks out)
+        // and a second burst 00:00 to 00:16 (inside)
+        rig.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "UPGRADE", "row-7",
+                DAY.minusDays(1).atTime(23, 50).atZone(LogDetectionP2Service.DEVICE_ZONE).toInstant()));
+        rig.storeDay("day-tango", LayerBTestPool.TANGO, dayText(LayerBTestPool.TANGO, List.of(burst(0, 0, ALPHA), burst(0, 5, BRAVO))), DAY);
+        pass(rig);
+        List<FindingRow> rows = findings(rig, LayerBTestPool.TANGO);
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", byStart(rows, 0, 0).orElseThrow().severityRule());
+        assertEquals("ATTENTION", byStart(rows, 0, 5).orElseThrow().severity());
+
+        Rig failing = frozenRig(dir.resolve("failing"));
+        failing.p1.eventWindows.add(new EventWindow(LayerBTestPool.TANGO, "UPGRADE", "row-8", at(2, 0)));
+        failing.p1.eventReadFailure = new IllegalStateException("synthetic read failure");
+        failing.storeDay("day-tango", LayerBTestPool.TANGO, dayText(LayerBTestPool.TANGO, List.of(burst(2, 5, ALPHA))), DAY);
+        pass(failing);
+        FindingRow f = byStart(findings(failing, LayerBTestPool.TANGO), 2, 5).orElseThrow();
+        assertEquals("ATTENTION", f.severity(), "a failing read gives no window");
         assertFalse(f.labels().contains("EXPECTED_WINDOW"));
     }
 }

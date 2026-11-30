@@ -181,6 +181,35 @@ class CutoverAssessmentTest {
         assertEquals("NO_BLOCKERS_IN_EVALUATED_FLOWS", onlyDropped.readiness());
     }
 
+    @Test void pastTenseActionWordsAreReadAsDropsAndPasses() throws Exception {
+        var mapping = new HashMap<>(MAPPING); mapping.put("action", "act");
+        var deny = pan(rule("r1", "any", "any", "deny", true));
+        for (String word : List.of("blocked", "dropped", "denied", "rejected", "Blocked", " BLOCKED ")) {
+            var result = assess(target(deny, "Z-SEG", "Z-PEER"), null, mapping, "src,dst,port,proto,act\n192.0.2.8,198.51.100.8,443,tcp," + word + "\n");
+            assertEquals(1L, counts(result).get("alreadyDroppedTuples"), word);
+            assertFalse(codes(result).contains("ACTION_VALUES_UNRECOGNISED"), word);
+        }
+        for (String word : List.of("allowed", " ALLOWED ", "Allowed")) {
+            var result = assess(target(deny, "Z-SEG", "Z-PEER"), null, mapping, "src,dst,port,proto,act\n192.0.2.8,198.51.100.8,443,tcp," + word + "\n");
+            assertEquals(0L, counts(result).get("alreadyDroppedTuples"), word);
+            assertFalse(codes(result).contains("ACTION_VALUES_UNRECOGNISED"), word);
+        }
+        var monitored = assess(target(deny, "Z-SEG", "Z-PEER"), null, mapping, "src,dst,port,proto,act\n192.0.2.8,198.51.100.8,443,tcp,monitored\n");
+        assertEquals(0L, counts(monitored).get("alreadyDroppedTuples"));
+        assertTrue(codes(monitored).contains("ACTION_VALUES_UNRECOGNISED"));
+        assertEquals(List.of("block", "blocked", "denied", "deny", "drop", "dropped", "reject", "rejected"), List.copyOf(new java.util.TreeSet<>(CutoverAssessment.DROP_ACTIONS)));
+        assertEquals(List.of("accept", "allow", "allowed", "permit"), List.copyOf(new java.util.TreeSet<>(CutoverAssessment.ALLOW_ACTIONS)));
+    }
+
+    @Test void ipv6BlocksAreRefusedInWordsAndOtherInvalidBlocksKeepTheOldSentence() {
+        var ipv6 = assertThrows(IllegalArgumentException.class, () -> CutoverAssessment.blocks(List.of("2001:db8::/32"), "blocks"));
+        assertEquals("SEGMENT_BLOCK_INVALID: blocks takes IPv4 CIDR blocks such as 192.0.2.0/24; IPv6 blocks are not accepted in this step because it assesses IPv4 only", ipv6.getMessage());
+        var invalid = assertThrows(IllegalArgumentException.class, () -> CutoverAssessment.blocks(List.of("192.0.2.300/24"), "blocks"));
+        assertEquals("SEGMENT_BLOCK_INVALID: blocks takes IPv4 CIDR blocks such as 192.0.2.0/24", invalid.getMessage());
+        var invalidOctet = assertThrows(IllegalArgumentException.class, () -> CutoverAssessment.blocks(List.of("256.0.2.0/24"), "peerBlocks"));
+        assertEquals("SEGMENT_BLOCK_INVALID: peerBlocks takes IPv4 CIDR blocks such as 192.0.2.0/24", invalidOctet.getMessage());
+    }
+
     @Test void segmentBlocksAreCanonicalAndDisjointFromPeers() {
         for (var bad : List.of(List.of("192.0.2.7/24"), List.of("192.0.2.0"), List.of("192.0.2.0/24", "192.0.2.0/24"), List.of("192.0.02.0/24"),
                 List.of("256.0.2.0/24"), List.<String>of()))

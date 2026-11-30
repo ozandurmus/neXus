@@ -25,14 +25,14 @@ import java.util.*;
  * absence at zero, the missing-rule groups with an old-path reference, and the ordering of the listed flows. The target
  * policy is a test double that decides from a pure hash of the tuple and zones, never the stored-policy engine.</p>
  *
- * <p>Out of scope here: IPv6 segment blocks (open PO question, {@code SEGMENT_BLOCK_INVALID} is unchanged), the stored-policy
+ * <p>Out of scope here: IPv6 segment blocks (refused with {@code SEGMENT_BLOCK_INVALID}, PO 2026-11-30), the stored-policy
  * lookup (covered by the policy engine tests), time columns, and the HTTP and persistence layers.</p>
  */
 class CutoverAssessmentOracleTest {
     static final String[] BASES = {"192.0.2.", "198.51.100.", "203.0.113."};
     static final long[] BASE_ADDRESS = {192L << 24 | 2L << 8, 198L << 24 | 51L << 16 | 100L << 8, 203L << 24 | 113L << 8};
-    static final Set<String> DROPS = Set.of("drop", "deny", "reject", "block");
-    static final Set<String> ACCEPTS = Set.of("accept", "allow", "permit");
+    static final Set<String> DROPS = Set.of("drop", "deny", "reject", "block", "blocked", "dropped", "denied", "rejected");
+    static final Set<String> ACCEPTS = Set.of("accept", "allow", "permit", "allowed");
     static final List<String> ORDER = List.of("WOULD_DROP", "NOT_DECIDED", "NOT_EVALUABLE", "WOULD_ALLOW");
     static final String HEADER = "src,dst,port,proto";
 
@@ -165,7 +165,7 @@ class CutoverAssessmentOracleTest {
         {"icmp", "icmp"}, {"gre", "gre"}};
     static final int[] COMMON_PORTS = {0, 22, 53, 80, 443, 8080, 65535};
     static final int[] HOSTS = {0, 1, 2, 3, 64, 65, 127, 128, 129, 200, 255};
-    static final String[] ACTIONS = {"accept", "allow", "permit", "drop", "deny", "reject", "block", "DROP", " Deny ", "other", "", "log"};
+    static final String[] ACTIONS = {"accept", "allow", "permit", "drop", "deny", "reject", "block", "blocked", "dropped", "denied", "rejected", "allowed", "DROP", " Deny ", " ALLOWED ", "Blocked", "other", "", "log", "monitored"};
 
     static String ipv4(int index) { return BASES[index / 256] + index % 256; }
 

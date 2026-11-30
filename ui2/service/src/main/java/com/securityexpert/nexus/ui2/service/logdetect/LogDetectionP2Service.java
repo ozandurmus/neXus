@@ -508,27 +508,60 @@ public final class LogDetectionP2Service {
     }
 
     /**
-     * The failover runs Overwatch ran on {@code deviceId} that touch the device-local {@code day} (design 4.6): read from the
-     * ledger by device id, converted to the device wall-clock basis of the findings; a run still without an end ends now.
-     * A ledger read that fails gives no window (nothing is labelled), never a guessed one.
+     * The expected windows of {@code deviceId} that touch the device-local {@code day} (design 4.6): the failover runs
+     * Overwatch ran on it (a run still without an end ends now), and {@link LayerBEvaluator#EXPECTED_WINDOW_AFTER_EVENT} after
+     * a software version change, a Check Point software install or a policy install, all read by device id, in the device
+     * wall-clock basis of the findings. An event whose time is missing gives no window. The policy install is the latest one
+     * Overwatch holds for the device; an install the table no longer holds is not guessed, and no HA role change window is
+     * built (no role-history source). Each read that fails gives no window of its kind (nothing is labelled), never a guessed
+     * one, logged by cause class only.
      */
     private List<LayerBEvaluator.ExpectedWindow> expectedWindows(String deviceId, LocalDate day) {
         Instant now = clock.instant();
-        List<LogDetectionRepository.FailoverWindow> runs;
+        List<LayerBEvaluator.ExpectedWindow> out = new ArrayList<>();
+        List<LogDetectionRepository.FailoverWindow> runs = List.of();
         try {
             runs = findings.failoverWindows(List.of(deviceId), day.atStartOfDay(DEVICE_ZONE).toInstant(),
                     day.plusDays(1).atStartOfDay(DEVICE_ZONE).toInstant());
         } catch (RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "log detection P2: failover windows not read cause={0}", e.getClass().getSimpleName());
-            return List.of();
         }
-        List<LayerBEvaluator.ExpectedWindow> out = new ArrayList<>();
         for (LogDetectionRepository.FailoverWindow w : runs) {
             if (w.start() == null || !deviceId.equals(w.deviceId())) continue;
             Instant end = w.end() == null ? now : w.end();
             if (end.isBefore(w.start())) continue;
             out.add(new LayerBEvaluator.ExpectedWindow(w.deviceId(), w.runId(), LocalDateTime.ofInstant(w.start(), DEVICE_ZONE),
                     LocalDateTime.ofInstant(end, DEVICE_ZONE)));
+        }
+        Duration after = LayerBEvaluator.EXPECTED_WINDOW_AFTER_EVENT;
+        try { // an event up to one window length before the day still covers its start
+            List<LogDetectionRepository.EventWindow> events = findings.eventWindows(List.of(deviceId),
+                    day.atStartOfDay(DEVICE_ZONE).toInstant().minus(after), day.plusDays(1).atStartOfDay(DEVICE_ZONE).toInstant());
+            for (LogDetectionRepository.EventWindow e : events) {
+                LayerBEvaluator.ExpectedWindow.Kind kind = LogDetectionRepository.EVENT_UPGRADE.equals(e.kind())
+                        ? LayerBEvaluator.ExpectedWindow.Kind.UPGRADE
+                        : LogDetectionRepository.EVENT_POLICY_INSTALL.equals(e.kind())
+                                ? LayerBEvaluator.ExpectedWindow.Kind.POLICY_INSTALL : null;
+                LayerBEvaluator.ExpectedWindow w = e.event() == null ? null : LayerBEvaluator.ExpectedWindow.afterEvent(
+                        e.deviceId() == null || !e.deviceId().equals(deviceId) ? null : e.deviceId(), e.eventRef(),
+                        LocalDateTime.ofInstant(e.event(), DEVICE_ZONE), kind);
+                if (w != null) out.add(w);
+            }
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: upgrade and policy install windows not read cause={0}",
+                    e.getClass().getSimpleName());
+        }
+        try { // the install log's own wall-clock time is used as a local time, not converted
+            for (LogDetectionRepository.LocalEventWindow e : findings.installEventWindows(List.of(deviceId),
+                    day.atStartOfDay().minus(after), day.plusDays(1).atStartOfDay())) {
+                LayerBEvaluator.ExpectedWindow w = LayerBEvaluator.ExpectedWindow.afterEvent(
+                        e.deviceId() == null || !e.deviceId().equals(deviceId) ? null : e.deviceId(), e.eventRef(), e.eventLocal(),
+                        LayerBEvaluator.ExpectedWindow.Kind.UPGRADE);
+                if (w != null) out.add(w);
+            }
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: install event windows not read cause={0}",
+                    e.getClass().getSimpleName());
         }
         return out;
     }
