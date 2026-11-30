@@ -112,7 +112,7 @@ export function PolicyHygieneTab({ policy, openRule, openObject, initialClass = 
         {data?.budgetReached && <Chip size="small" color="warning" label="Analysis limit reached" title="The analysis stopped at its budget; the rules after that point were not compared and count as not provable." />}
       </Stack>
       {coverage && <Typography variant="body2" title={coverage.basis} data-hits-coverage={coverage.hits ? "true" : "unknown"} sx={{ color: coverage.hits?.missing ? m3.warningInk : m3.onSurfaceVar }}>
-        {coverage.hitsSentence}{coverage.hits?.missing ? " · a full refresh (incl. hit counts) collects them; the usage finding is UNKNOWN without them" : ""}</Typography>}
+        {coverage.hitsSentence}{coverage.hits?.missing ? " · hit counters are collected by a full refresh for Check Point and Palo Alto only; Cisco ASA and FortiGate hit counters are not read in this phase; the usage finding is UNKNOWN without them" : ""}</Typography>}
       {data?.budgetReached && <Typography role="status" variant="caption" display="block" sx={{ color: m3.warningInk }}>UNKNOWN because the analysis budget was reached. Remaining rules were not fully analyzed; their not-provable count is a limit of the analysis, not a finding.</Typography>}
       {data && breakdown.length > 0 && <>
         <Typography variant="caption" display="block" sx={{ mt: 1, color: m3.onSurfaceVar }}>Why not provable · {policyWide
