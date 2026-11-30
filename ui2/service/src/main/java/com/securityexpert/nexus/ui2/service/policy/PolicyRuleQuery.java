@@ -196,9 +196,11 @@ final class PolicyRuleQuery {
             return new long[]{start, start + size - 1};
         } catch (RuntimeException invalid) { throw invalid(); }
     }
+    /** Compiled once: this runs for every address of every row of an uploaded log. */
+    private static final Pattern OCTET = Pattern.compile("0|[1-9][0-9]{0,2}");
     private static long ipv4(String value) {
         String[] parts = value.split("\\.", -1); if (parts.length != 4) throw invalid(); long result = 0;
-        for (String p : parts) { if (!p.matches("0|[1-9][0-9]{0,2}")) throw invalid(); int n = Integer.parseInt(p); if (n > 255) throw invalid(); result = (result << 8) | n; }
+        for (String p : parts) { if (!OCTET.matcher(p).matches()) throw invalid(); int n = Integer.parseInt(p); if (n > 255) throw invalid(); result = (result << 8) | n; }
         return result;
     }
     private boolean take(String value) { if (pos < tokens.size() && tokens.get(pos).equalsIgnoreCase(value)) { pos++; return true; } return false; }

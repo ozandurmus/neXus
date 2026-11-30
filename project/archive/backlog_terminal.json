@@ -1628,6 +1628,15 @@
       "status": "done",
       "priority": "P1",
       "target": "q-20261130-0258-G1174-D10-p1-cutover-reason-words",
+        "note": ""
+      },
+      {
+      "id": "rule_object_usage__streaming_memory_record",
+      "category": "policy",
+      "title": "Rule object usage: streaming reader pinned by tests, memory and speed measurement record (ROU contract section 3); the row limit stays 2 000 000 / 100 MB",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "docs/design/ROU_MEMORY_MEASUREMENT_2026_11_30.md; done when this lane is on main",
       "note": ""
     },
     {
@@ -1691,6 +1700,24 @@
       "status": "done",
       "priority": "P1",
       "target": "q-20261130-0258-G1176-D12-p1-trace-nat-reason-words",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__csv_export",
+      "category": "policy",
+      "title": "ACI step 1: stored CSV export of one assessment through Reports R1 - done when ACI-01 is generatable masked and raw, with button and CLI, and the tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO_DECISION_RECORD_2026_11_14_ACI_SEGMENTATION_SUPPORT",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__run_output_integrity_lines",
+      "category": "ui2",
+      "title": "Script Execution: the run detail shows the trigger and slot, the stored output size and its recorded checksum - done when the three fields are read on the screen and a test pins each case",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md sections 3.3, 3.4, 3.6",
       "note": ""
     }
   ]

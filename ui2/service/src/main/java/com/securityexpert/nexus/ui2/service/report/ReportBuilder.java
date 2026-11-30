@@ -60,6 +60,7 @@ public interface ReportBuilder {
             case RPT_05 -> new HaReadinessBuilder();
             case RPT_17 -> new LifecycleLicensingBuilder();
             case ZM_01 -> new ZoneMatrixEvidenceReportBuilder();
+            case ACI_01 -> new CutoverImpactReportBuilder();
         };
     }
 

@@ -41,9 +41,10 @@ class ReportMaskingBytesTest {
      * ZM-01 is excluded here because the generic fixture ({@code ReportFixtures.Data}) has no zone matrix source and
      * its builder masks per caller (the screen view, ZONE_MATRIX_CONTRACT.md 7.3) before the generic masking step;
      * {@code ZoneMatrixEvidenceReportWiringTest} scans the MASKED PDF and CSV bytes of ZM-01 through the service.
+     * ACI-01 takes one assessment id and is CSV only: {@code CutoverImpactReportTest} scans its masked bytes.
      */
     @ParameterizedTest
-    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = "ZM_01")
+    @EnumSource(value = ReportTemplate.class, mode = EnumSource.Mode.EXCLUDE, names = {"ZM_01", "ACI_01"})
     void maskedFilesOfEveryReportCarryNoRawIdentity(ReportTemplate template) throws Exception {
         ReportDocument doc = ReportBuilder.forTemplate(template).build(ReportFixtures.context(template), new ReportFixtures.Data());
         ReportDocument masked = ReportFixtures.masker().project(doc, ProjectionMode.MASKED);

@@ -24,6 +24,7 @@ public final class JooqReportData implements ReportData {
     private final CpFailoverService failover;
     private final LifecycleService lifecycle;
     private final ZoneMatrixEvidenceReportBuilder.Source zoneMatrix;
+    private final CutoverImpactReportBuilder.Source cutover;
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover) {
         this(reads, devices, failover, null);
@@ -36,11 +37,18 @@ public final class JooqReportData implements ReportData {
 
     public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover,
             LifecycleService lifecycle, ZoneMatrixEvidenceReportBuilder.Source zoneMatrix) {
+        this(reads, devices, failover, lifecycle, zoneMatrix, null);
+    }
+
+    public JooqReportData(JooqReportReadRepository reads, DeviceRepository devices, CpFailoverService failover,
+            LifecycleService lifecycle, ZoneMatrixEvidenceReportBuilder.Source zoneMatrix,
+            CutoverImpactReportBuilder.Source cutover) {
         this.reads = Objects.requireNonNull(reads, "reads");
         this.devices = Objects.requireNonNull(devices, "devices");
         this.failover = failover;
         this.lifecycle = lifecycle;
         this.zoneMatrix = zoneMatrix;
+        this.cutover = cutover;
     }
 
     @Override
@@ -101,5 +109,14 @@ public final class JooqReportData implements ReportData {
             throw new IllegalStateException("Zone matrix service is unavailable; zone matrix evidence cannot be read");
         }
         return zoneMatrix;
+    }
+
+    @Override
+    public CutoverImpactReportBuilder.Source cutoverImpact() {
+        if (cutover == null) {
+            // An absent source is not an empty assessment: fail the run instead of printing "no flows".
+            throw new IllegalStateException("Cutover assessment service is unavailable; the assessment cannot be read");
+        }
+        return cutover;
     }
 }

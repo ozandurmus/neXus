@@ -186,3 +186,14 @@ The PO decided on 2026-11-13 that Reports is not the second most important entry
 from directly under Overview to directly below Operations (`NAVIGATION_REDESIGN_2026_11_12.md`, amendment "second
 amendment of F1 and F2; Reports position"). This replaces the first bullet of "UI" above. Nothing else in this contract
 changes: the address `?screen=reports`, the three tabs and every access rule stay as they are.
+
+## Amendment 2026-11-30 — ACI-01, the pre-cutover impact assessment export
+
+2026-11-30: the catalogue gains ACI-01 "Pre-cutover impact assessment" (audience Network / Change; one stored cutover
+assessment id as its only parameter; read action `cutover_assessment_read`; CSV only, PDF and XLSX are refused with
+`INVALID_FORMAT`), as `PO_DECISION_RECORD_2026_11_14_ACI_SEGMENTATION_SUPPORT.md` (RATIFIED) authorizes the CSV export
+of step 1 through Reports R1 (stored file, formula guard, following the caller's screen view, raw only with the R1 raw
+right); `report_run.template_id` admits it from migration V285 (expand-safe replacement of the named CHECK, no table or
+column). The file follows the caller's view (masked through `CutoverPrivacy`, rule identity only with `policy_read`, raw
+only with `report_raw_view`); the stored file, its sha256 audit row and the CSV formula guard are the R1 pipeline
+unchanged. Nothing else in this contract changes.

@@ -4,6 +4,7 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyNormalization.*;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Bounded management-intent lookup. Never represents observed reachability. */
 public final class PolicyLookup {
@@ -33,10 +34,13 @@ public final class PolicyLookup {
         "partial query coverage", "analysis budget", "snapshot collection incomplete", "unsupported evaluation scope",
         "inline layer evaluation unsupported", "zone or target required", "target context unproven", "application constraint",
         "service-wide query requires partitioning", "unsupported rule constraint");
+    /** Compiled once: a query is built for every row of an uploaded log. */
+    private static final Pattern QUERY_SERVICE = Pattern.compile("any|(?:tcp|udp)/(?:0|[1-9][0-9]{0,4})"),
+        QUERY_ADDRESS = Pattern.compile("[0-9.]+(?:/(?:[0-9]|[12][0-9]|3[0-2]))?");
     public record Query(String source, String destination, String service, String sourceZone, String destinationZone, String target, String context) {
         public Query {
             address(source); address(destination);
-            if (service == null || !service.matches("any|(?:tcp|udp)/(?:0|[1-9][0-9]{0,4})")) throw invalid();
+            if (service == null || !QUERY_SERVICE.matcher(service).matches()) throw invalid();
             if (!service.equals("any") && Integer.parseInt(service.substring(4)) > 65535) throw invalid();
             sourceZone = optional(sourceZone); destinationZone = optional(destinationZone);
             target = optional(target); context = optional(context);
@@ -80,7 +84,7 @@ public final class PolicyLookup {
         return value;
     }
     private static Range address(String value) {
-        if (value == null || value.length() > 18 || !value.matches("[0-9.]+(?:/(?:[0-9]|[12][0-9]|3[0-2]))?")) throw invalid();
+        if (value == null || value.length() > 18 || !QUERY_ADDRESS.matcher(value).matches()) throw invalid();
         long[] range = PolicyRuleQuery.interval(value); return new Range(range[0], range[1]);
     }
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit) {

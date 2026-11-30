@@ -52,4 +52,12 @@ public interface ReportData {
     default ZoneMatrixEvidenceReportBuilder.Source zoneMatrixEvidence() {
         throw new IllegalStateException("Zone matrix evidence is unavailable; the evidence report cannot be built");
     }
+
+    /**
+     * The stored cutover assessments for ACI-01. Without a source the build fails closed: an absent source is never
+     * printed as "no flows".
+     */
+    default CutoverImpactReportBuilder.Source cutoverImpact() {
+        throw new IllegalStateException("Cutover assessments are unavailable; the assessment report cannot be built");
+    }
 }

@@ -4156,6 +4156,8 @@ export interface ReportTemplateCard {
   readonly framework_parameter: boolean;
   /** ZM-01 only: the server takes `policy_id`, `outcome` and `include_blocks_appendix` for this template. */
   readonly zone_matrix_parameters: boolean;
+  /** ACI-01 only: the template takes one stored cutover assessment id (`assessment_id`) and no date range. */
+  readonly assessment_parameter?: boolean;
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
   readonly missing_reads: readonly string[];
 }
@@ -4244,6 +4246,8 @@ export interface ReportRequest {
   readonly policy_id?: string;
   readonly outcome?: string;
   readonly include_blocks_appendix?: boolean;
+  /** ACI-01 only: the opaque id of one stored cutover assessment (the server refuses it on every other template). */
+  readonly assessment_id?: string;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;
 }

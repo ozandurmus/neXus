@@ -2,14 +2,14 @@ import { useEffect, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Link, Stack, Tab, Table, TableBody, TableCell, TableHead, TableRow, Tabs, Typography } from "@mui/material";
 
 import {
-  deleteCutoverAssessment, getCutoverAssessment, getCutoverFlows, getCutoverSegment, listDevices,
+  deleteCutoverAssessment, generateReport, getCutoverAssessment, getCutoverFlows, getCutoverSegment, getReportCatalogue, listDevices,
   type CutoverAssessmentView, type CutoverFlowItem, type CutoverFlowPage, type CutoverMissingRuleItem, type DeviceSummary,
 } from "../../auth/adminApi";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
 import { StatusPill } from "../../shell/StatusPill";
 import { formatStamp } from "../../shell/time";
 import { parseTraceTuple, traceTupleHref } from "../../shell/traceTupleLink";
-import { urlParam, writeUrlParams } from "../../shell/urlParams";
+import { navigateTo, urlParam, writeUrlParams } from "../../shell/urlParams";
 import { m3 } from "../../theme/m3Theme";
 import { cutoverFailureText } from "./cutoverErrors";
 import {
@@ -17,6 +17,18 @@ import {
 } from "./cutoverWording";
 
 const PAGE = 100;
+/** The Reports R1 template of the stored CSV export of one assessment (ACI segmentation design 4.7). */
+const EXPORT_TEMPLATE = "ACI-01";
+
+/** What the page knows about the export right: still reading, offered (with the view the file will follow), or why not. */
+type ExportRight = { readonly state: "reading" } | { readonly state: "offered"; readonly raw: boolean } | { readonly state: "absent"; readonly why: string };
+
+/** The Reports route's refusal reads "CODE: reason" so the code is never hidden; anything else is the caller's sentence. */
+function exportFailureText(failure: unknown): string {
+  const body = (failure as { body?: { error?: unknown; reason?: unknown } } | null)?.body;
+  if (body && typeof body.reason === "string") return typeof body.error === "string" ? `${body.error}: ${body.reason}` : body.reason;
+  return cutoverFailureText(failure, "The export could not be started.");
+}
 const number = (value: number | null | undefined) => (typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN");
 
 function flowTraceHref(flow: CutoverFlowItem): string | null {
@@ -43,6 +55,34 @@ export function CutoverAssessmentPage({ assessmentId, back }: { readonly assessm
   const [canManage, setCanManage] = useState(false), [devices, setDevices] = useState<Map<string, DeviceSummary>>(new Map());
   const [tab, setTab] = useState<ResultTab>(() => resultTabOf(urlParam("tab")));
   const [busy, setBusy] = useState(false), [error, setError] = useState("");
+  const [exportRight, setExportRight] = useState<ExportRight>({ state: "reading" }), [exporting, setExporting] = useState(false);
+  useEffect(() => {
+    let active = true;
+    // The export is a Reports R1 run: offered only when the catalogue lists it and lists no missing read for this session.
+    setExportRight({ state: "reading" });
+    getReportCatalogue().then((catalogue) => {
+      if (!active) return;
+      const card = catalogue.templates.find((t) => t.template_id === EXPORT_TEMPLATE);
+      if (!card) setExportRight({ state: "absent", why: "this server does not offer the cutover assessment export (ACI-01)" });
+      else if (card.missing_reads.length > 0) setExportRight({ state: "absent", why: `this session lacks read access to ${card.missing_reads.join(", ")}` });
+      else setExportRight({ state: "offered", raw: catalogue.permissions.raw_view });
+    }).catch((e) => {
+      if (!active) return;
+      const status = (e as { status?: number } | null)?.status;
+      setExportRight({ state: "absent", why: status === 403 ? "this session lacks the report right (report_read)" : "the report service could not be reached" });
+    });
+    return () => { active = false; };
+  }, [assessmentId]);
+  const exportCsv = async () => {
+    if (exportRight.state !== "offered") return;
+    setExporting(true); setError("");
+    try {
+      // The file follows the view this session has: RAW only with the R1 raw right, otherwise the masked file.
+      const run = await generateReport({ template_id: EXPORT_TEMPLATE, assessment_id: assessmentId, projection: exportRight.raw ? "RAW" : "MASKED", format: "CSV" });
+      navigateTo(`?screen=reports&run=${encodeURIComponent(run.run_id)}`);
+    } catch (e) { setError(exportFailureText(e)); }
+    finally { setExporting(false); }
+  };
   useEffect(() => {
     let active = true; setFailure(null); setView(null);
     getCutoverAssessment(assessmentId).then((found) => {
@@ -124,6 +164,15 @@ export function CutoverAssessmentPage({ assessmentId, back }: { readonly assessm
 
     {error && <Alert severity="error">{error}</Alert>}
     {canManage && <Button color="error" disabled={busy} onClick={() => void remove()}>Delete stored assessment</Button>}
+    <Box data-fact="export" sx={{ my: 1 }}>
+      {exportRight.state === "offered" && <Stack direction="row" gap={1.5} alignItems="center" flexWrap="wrap">
+        <Button variant="outlined" disabled={exporting} onClick={() => void exportCsv()}>Export CSV</Button>
+        <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+          A stored CSV file through Reports, {exportRight.raw ? "raw (this session holds report_raw_view)" : "masked (a raw file needs report_raw_view)"}. It opens in Reports when it is made.</Typography>
+      </Stack>}
+      {exportRight.state === "absent" && <Typography variant="body2" data-fact="export-absent" sx={{ color: m3.onSurfaceVar }}>
+        Export CSV is not offered: {exportRight.why}.</Typography>}
+    </Box>
 
     <Tabs value={tab.slug} aria-label="Assessment results" variant="scrollable" sx={{ mt: 2, borderBottom: `1px solid ${m3.outlineVar}` }}
       onChange={(_e, slug: string) => { const next = resultTabOf(slug); setTab(next); writeUrlParams({ tab: next.slug }); }}>

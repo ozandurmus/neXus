@@ -33,6 +33,7 @@ final class CutoverCli {
         System.out.println("  cutover-assess <segmentId> <spec.json> <file.csv> [file.csv ...]   one mapping per file in the spec");
         System.out.println("  cutover-assessment <assessmentId> | cutover-assessment-delete <assessmentId>");
         System.out.println("  cutover-flows <assessmentId> [FLOW|MISSING_RULE] [decision|-] [page]");
+        System.out.println("  cutover-assessment-export <assessmentId> [--raw] [--out <file.csv>]   stored CSV (Reports ACI-01), masked unless --raw (needs report_raw_view); prints the run id; --out waits and writes the file");
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not a cutover command */
@@ -77,8 +78,67 @@ final class CutoverCli {
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/assessments/" + SanitizerCli.id(args[1]) + "/flows?kind=" + kind
                         + (decision == null ? "" : "&decision=" + decision) + "&page=" + page, null));
             }
+            case "cutover-assessment-export" -> export(args);
             default -> -1;
         };
+    }
+
+    /** How long {@code --out} waits for the stored file: one look a second, at most this many looks. */
+    static final int EXPORT_POLLS = 120;
+    static final long EXPORT_POLL_MILLIS = 1000;
+
+    /**
+     * {@code cutover-assessment-export}: the same report run the Export CSV button starts, through the Reports routes
+     * ({@code POST /api/v2/reports/runs}, then the run and its download). The template, the format and the one parameter
+     * are fixed here; the projection is MASKED unless {@code --raw} asks for RAW, which the server refuses without
+     * {@code report_raw_view} and for every aiview session. Prints the run id; with {@code --out} it waits for the run,
+     * then writes the stored file the way {@code report-download} does.
+     */
+    private int export(String[] args) throws IOException, InterruptedException {
+        require(args, 2, "cutover-assessment-export <assessmentId> [--raw] [--out <file.csv>]");
+        String id = SanitizerCli.id(args[1]);
+        boolean raw = false;
+        Path out = null;
+        for (int i = 2; i < args.length; i++) {
+            switch (args[i]) {
+                case "--raw" -> raw = true;
+                case "--out" -> {
+                    if (i + 1 >= args.length) throw new IllegalArgumentException("usage: --out needs a file");
+                    out = Path.of(args[++i]);
+                }
+                default -> throw new IllegalArgumentException("usage: cutover-assessment-export <assessmentId> [--raw] [--out <file.csv>]");
+            }
+        }
+        String body = "{\"template_id\":\"ACI-01\",\"assessment_id\":" + quote(id) + ",\"projection\":\""
+                + (raw ? "RAW" : "MASKED") + "\",\"format\":\"CSV\"}";
+        HttpResponse<byte[]> started = cli.call("POST", ReportsCli.BASE + "/runs", body);
+        if (started.statusCode() / 100 != 2) return NexusSessionCli.print(started);
+        String runId = NexusSessionCli.jsonString(new String(started.body(), StandardCharsets.UTF_8), "run_id").orElse(null);
+        if (runId == null) {
+            System.err.println("The server did not return a run id");
+            return 1;
+        }
+        if (out == null) {
+            System.out.println(runId);
+            return 0;
+        }
+        for (int look = 0; look < EXPORT_POLLS; look++) {
+            HttpResponse<byte[]> state = cli.call("GET", ReportsCli.BASE + "/runs/" + runId, null);
+            if (state.statusCode() / 100 != 2) return NexusSessionCli.print(state);
+            String text = new String(state.body(), StandardCharsets.UTF_8);
+            String now = NexusSessionCli.jsonString(text, "state").orElse("");
+            if (now.equals("SUCCEEDED")) {
+                System.out.println(runId);
+                return NexusSessionCli.saveTo(cli.call("GET", ReportsCli.BASE + "/runs/" + runId + "/download", null), out);
+            }
+            if (now.equals("FAILED")) {
+                System.err.println("Run " + runId + " FAILED: " + NexusSessionCli.jsonString(text, "error_code").orElse("UNKNOWN"));
+                return 1;
+            }
+            Thread.sleep(EXPORT_POLL_MILLIS);
+        }
+        System.err.println("Run " + runId + " did not finish in time; fetch it later with report-download " + runId + " <dest>");
+        return 1;
     }
 
     private static void require(String[] args, int count, String usage) {

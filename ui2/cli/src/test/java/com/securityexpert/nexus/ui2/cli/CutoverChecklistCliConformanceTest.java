@@ -174,6 +174,30 @@ class CutoverChecklistCliConformanceTest {
         }
     }
 
+    /**
+     * ACI step 1 CSV export (design 4.7): {@code cutover-assessment-export} is a cutover verb with no row in the checklist
+     * (the checklist is a DRAFT real-environment script and is not changed here). It is pinned instead by being listed in
+     * the CLI usage next to every other cutover verb of {@link #EXPECTED}, and by the behaviour tests in
+     * {@code CutoverCliParityTest}.
+     */
+    @Test
+    void theExportVerbIsListedInTheUsageNextToEveryCutoverVerbOfTheMap() {
+        PrintStream old = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            NexusSessionCli.printUsage();
+        } finally {
+            System.setOut(old);
+        }
+        String usage = captured.toString(StandardCharsets.UTF_8);
+        for (String name : EXPECTED.keySet()) {
+            if (name.startsWith("cutover-")) assertTrue(usage.contains(name), "the usage lists " + name);
+        }
+        assertTrue(usage.contains("cutover-assessment-export <assessmentId> [--raw] [--out <file.csv>]"),
+                "the usage lists the stored CSV export verb with its flags");
+    }
+
     @Test
     void aChecklistLineWithAnUnknownCommandFlagExtraArgOrBadFilterFailsConformance(@TempDir Path work) {
         String unknownCommand = "Run `adm cutover-watch \"$SEGMENT_ID\"` to open a watch.\n";
