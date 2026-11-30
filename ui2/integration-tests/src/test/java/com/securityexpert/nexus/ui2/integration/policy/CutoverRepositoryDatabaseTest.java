@@ -204,4 +204,64 @@ class CutoverRepositoryDatabaseTest {
             statement.executeBatch();
         }
     }
+
+    /**
+     * The reason counts of the Not decided tab (backlog aci_segmentation_step1__reason_counts): every reason with its flow
+     * count across the whole decision, the counts sum to the flow count, UNKNOWN reads an empty or absent reason, and a
+     * reason filter (a bound parameter, never SQL text) narrows the rows and the count the same way.
+     */
+    @Test
+    void reasonCountsSumToTheFlowCountAndTheReasonFilterIsOnlyEverABoundParameter() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("cutover_reason_counts")) {
+            fixture.runFlyway();
+            var repository = new CutoverRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            assertTrue(repository.createSegment(SEGMENT, "SEG-ALPHA", "[\"192.0.2.0/24\"]", "[\"198.51.100.0/24\"]", ACTOR));
+            String injection = "x' or '1'='1'; drop table cutover_assessment_flow; --";
+            var rows = new java.util.ArrayList<String>();
+            int ordinal = 0;
+            for (var entry : List.of(new String[] {"first matching rule", "3"}, new String[] {"VENDOR_POLICY_NOT_COLLECTED", "2"}, new String[] {injection, "0"}))
+                for (int i = 0; i < Integer.parseInt(entry[1]); i++)
+                    rows.add(row("FLOW", ordinal++, "NOT_DECIDED", "\"decisionReason\":\"" + entry[0] + "\","));
+            rows.add(row("FLOW", ordinal++, "NOT_DECIDED", "\"decisionReason\":\"\","));      // empty reads as UNKNOWN
+            rows.add(row("FLOW", ordinal++, "NOT_DECIDED", "\"decisionReason\":null,"));        // JSON null reads as UNKNOWN
+            rows.add(row("FLOW", ordinal++, "NOT_DECIDED", ""));                                   // absent reads as UNKNOWN
+            rows.add(row("FLOW", ordinal++, "WOULD_DROP", "\"decisionReason\":\"first matching rule\","));
+            rows.add(row("MISSING_RULE", 0, "MISSING_RULE", "\"decisionReason\":\"first matching rule\","));
+            String summary = "{\"counts\":{\"tuples\":9},\"coverage\":[],\"uploads\":[],\"headline\":\"h\"}";
+            repository.saveAssessment(new CutoverRepository.Assessment("r1", SEGMENT, 1, ACTOR, "PATH", null, "topology-synthetic-01", null, null, null, null,
+                "cutover-1", "COMPLETE", "NO_EVIDENCE", summary, rows));
+
+            var counts = repository.flowReasonCounts("r1", "NOT_DECIDED");
+            assertEquals(List.of(new CutoverRepository.ReasonCount("UNKNOWN", 3), new CutoverRepository.ReasonCount("first matching rule", 3),
+                new CutoverRepository.ReasonCount("VENDOR_POLICY_NOT_COLLECTED", 2)), counts, "most first, then by token in byte order");
+            assertEquals(repository.flowCount("r1", "FLOW", "NOT_DECIDED"), counts.stream().mapToLong(CutoverRepository.ReasonCount::count).sum());
+            assertEquals(List.of(new CutoverRepository.ReasonCount("first matching rule", 1)), repository.flowReasonCounts("r1", "WOULD_DROP"));
+            assertEquals(List.of(), repository.flowReasonCounts("r1", "WOULD_ALLOW"));
+            assertEquals(List.of(), repository.flowReasonCounts("absent-assessment", "NOT_DECIDED"));
+
+            // The filter narrows rows and count together; null is no filter; UNKNOWN covers empty, null and absent.
+            assertEquals(8, repository.flowCount("r1", "FLOW", "NOT_DECIDED", null));
+            assertEquals(3, repository.flowCount("r1", "FLOW", "NOT_DECIDED", "first matching rule"));
+            assertEquals(3, repository.flows("r1", "FLOW", "NOT_DECIDED", "first matching rule", 0).size());
+            assertEquals(3, repository.flowCount("r1", "FLOW", "NOT_DECIDED", "UNKNOWN"));
+            assertEquals(3, repository.flows("r1", "FLOW", "NOT_DECIDED", "UNKNOWN", 0).size());
+            assertEquals(4, repository.flowCount("r1", "FLOW", null, "first matching rule"));
+            assertEquals(1, repository.flowCount("r1", "FLOW", "WOULD_DROP", "first matching rule"));
+            assertEquals(0, repository.flowCount("r1", "FLOW", "NOT_DECIDED", "NO_SUCH_REASON"));
+            assertEquals(0, repository.flowCount("r1", "FLOW", "NOT_DECIDED", "unknown"), "the token is exact: lowercase is another reason");
+            assertEquals(0, repository.flows("r1", "FLOW", "NOT_DECIDED", "first matching rule", 1).size());
+            assertEquals(repository.flows("r1", "FLOW", "NOT_DECIDED", 0), repository.flows("r1", "FLOW", "NOT_DECIDED", null, 0));
+
+            // Injection-shaped text is only a value: it matches nothing, and nothing was dropped.
+            assertEquals(0, repository.flowCount("r1", "FLOW", "NOT_DECIDED", injection));
+            assertEquals(0, repository.flowCount("r1", "FLOW", "NOT_DECIDED", "%"));
+            assertTrue(repository.flows("r1", "FLOW", "NOT_DECIDED", injection, 0).isEmpty());
+            assertEquals(8, repository.flowCount("r1", "FLOW", "NOT_DECIDED", null), "the table is intact");
+        }
+    }
+
+    private static String row(String kind, int ordinal, String decision, String reasonPair) {
+        return "{\"kind\":\"" + kind + "\",\"ordinal\":" + ordinal + ",\"decision\":\"" + decision + "\",\"flow\":{" + reasonPair
+            + "\"flowSource\":\"192.0.2." + (ordinal % 200) + "\",\"decision\":\"" + decision + "\"}}";
+    }
 }

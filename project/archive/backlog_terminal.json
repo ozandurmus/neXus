@@ -432,6 +432,42 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_CONTRACT",
       "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__reason_counts",
+      "category": "UI 2.0 (Java product line)",
+      "title": "ACI step 1: Not decided tab counts each reason across the whole assessment and opens one reason from the server - done when the route, screen and CLI carry reasonCounts and the reason filter",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "data_sanitizer__splunk_cp_csv_gaps",
+      "category": "ui2",
+      "title": "Data Sanitizer: Splunk/Check Point CSV gaps (server headers, SIC DN, policy/layer names, _raw key=value) - done when the fixture test is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "DATA_SANITIZER_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__log_rule_disagrees",
+      "category": "policy",
+      "title": "Cutover assessment flags LOG_RULE_DISAGREES and counts the log's rule column against the old-path result - done when CutoverAssessmentTest pins agree, disagree, unknown and no-old-path",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md 4.4; RULE_OBJECT_USAGE_CONTRACT.md ROU-2",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__log_rule_form_field",
+      "category": "policy",
+      "title": "[after CutoverNewAssessment.tsx is free] The new-assessment form offers the log rule column - done when CutoverNewAssessment tests pin the mapping field",
+      "status": "deferred",
+      "priority": "P1",
+      "target": "docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md 4.4; RULE_OBJECT_USAGE_CONTRACT.md ROU-2",
+      "note": ""
     }
   ]
 }

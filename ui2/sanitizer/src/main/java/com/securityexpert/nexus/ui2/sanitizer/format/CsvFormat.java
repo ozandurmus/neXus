@@ -22,7 +22,8 @@ import com.securityexpert.nexus.ui2.sanitizer.core.SerialRule;
  * byte for byte; a changed one is written with the quoting it had (quoted fields stay quoted, an unquoted field is
  * quoted only if its new value needs it). Delimiters and record terminators are copied exactly. A header cell such
  * as {@code hostname} or {@code device} makes the bare values of its column host names; one such as {@code serial}
- * or {@code S/N} makes every value of its column a serial ({@code SerialRule}).
+ * or {@code S/N} makes every value of its column a serial ({@code SerialRule}); one such as {@code layer_name} or
+ * {@code originsicname} makes every value of its column an organisation name ({@link HostHeaders#isNameHeader}).
  */
 public final class CsvFormat {
 
@@ -89,6 +90,7 @@ public final class CsvFormat {
         List<String> terminators = new ArrayList<>();
         BitSet hostColumns = null;
         BitSet serialColumns = new BitSet();
+        BitSet nameColumns = new BitSet();
         long chars = 0;
         long count = 0;
         Parser parser = new Parser(reader, delimiter);
@@ -103,28 +105,29 @@ public final class CsvFormat {
                 for (int i = 0; i < record.size(); i++) {
                     if (HostHeaders.isHostHeader(record.get(i).value())) hostColumns.set(i);
                     if (SerialRule.isSerialKey(record.get(i).value())) serialColumns.set(i);
+                    else if (HostHeaders.isNameHeader(record.get(i).value())) nameColumns.set(i);
                 }
-                flush(records, terminators, rewriter, writer, delimiter, new BitSet(), new BitSet());
+                flush(records, terminators, rewriter, writer, delimiter, new BitSet(), new BitSet(), new BitSet());
                 chars = 0;
                 continue;
             }
             if (records.size() >= ValueRewriter.BATCH_VALUES / 4 || chars >= ValueRewriter.BATCH_CHARS) {
-                flush(records, terminators, rewriter, writer, delimiter, hostColumns, serialColumns);
+                flush(records, terminators, rewriter, writer, delimiter, hostColumns, serialColumns, nameColumns);
                 chars = 0;
             }
         }
-        flush(records, terminators, rewriter, writer, delimiter, hostColumns == null ? new BitSet() : hostColumns, serialColumns);
+        flush(records, terminators, rewriter, writer, delimiter, hostColumns == null ? new BitSet() : hostColumns, serialColumns, nameColumns);
         writer.flush();
         return count;
     }
 
     private static void flush(List<List<Field>> records, List<String> terminators, ValueRewriter rewriter, Writer writer,
-            char delimiter, BitSet hostColumns, BitSet serialColumns) throws IOException {
+            char delimiter, BitSet hostColumns, BitSet serialColumns, BitSet nameColumns) throws IOException {
         if (records.isEmpty()) return;
         List<Value> values = new ArrayList<>();
         for (List<Field> record : records) {
             for (int i = 0; i < record.size(); i++) {
-                values.add(new Value(record.get(i).value(), hostColumns.get(i), serialColumns.get(i)));
+                values.add(new Value(record.get(i).value(), hostColumns.get(i), serialColumns.get(i), nameColumns.get(i)));
             }
         }
         List<String> rewritten = rewriter.rewrite(values);

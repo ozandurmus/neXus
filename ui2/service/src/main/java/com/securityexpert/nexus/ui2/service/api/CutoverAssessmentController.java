@@ -31,6 +31,12 @@ import java.util.concurrent.Semaphore;
 public final class CutoverAssessmentController {
     static final String BASE = "/api/v2/cutover";
     static final Duration TIME_LIMIT = Duration.ofMinutes(10);
+    /**
+     * The shape of one decision reason: a coded token (VENDOR_POLICY_NOT_COLLECTED), the word UNKNOWN, or one of the engine's
+     * English phrases ("first matching rule", "no rule matched; implicit deny"). Letters, digits, space and _ . , ; : ( ) / -
+     * up to 200 characters; anything else is refused before the query. The value is only ever a bound parameter.
+     */
+    private static final java.util.regex.Pattern REASON_TOKEN = java.util.regex.Pattern.compile("[A-Za-z0-9 _.,;:()/-]{1,200}");
     private final CutoverAssessmentService service;
     private final CutoverPathTargets paths;
     private final RbacEvaluator rbac;
@@ -161,13 +167,15 @@ public final class CutoverAssessmentController {
 
     @GetMapping(BASE + "/assessments/{id}/flows")
     public ResponseEntity<?> flows(@PathVariable String id, @RequestParam(defaultValue = "FLOW") String kind,
-            @RequestParam(required = false) String decision, @RequestParam(defaultValue = "0") int page, HttpServletRequest request) {
+            @RequestParam(required = false) String decision, @RequestParam(required = false) String reason,
+            @RequestParam(defaultValue = "0") int page, HttpServletRequest request) {
         if (!identifier(id)) return error(400, "INVALID_ID");
         if (!Set.of("FLOW", "MISSING_RULE").contains(kind)) return error(400, "INVALID_KIND");
         if (decision != null && !CutoverAssessment.DECISIONS.contains(decision)) return error(400, "INVALID_DECISION");
+        if (reason != null && (!"FLOW".equals(kind) || !REASON_TOKEN.matcher(reason).matches())) return error(400, "INVALID_REASON");
         if (page < 0 || page > 10_000) return error(400, "INVALID_PAGE");
         if (!service.assessmentExists(id)) return error(404, "ASSESSMENT_NOT_FOUND");
-        var found = service.flows(id, kind, decision, page);
+        var found = service.flows(id, kind, decision, reason, page);
         // Q7 retention: an empty page of an assessment whose flow rows were removed says so, never "no flows".
         if (found.get("total") instanceof Number total && total.longValue() == 0 && retention.flowsExpired(id)) {
             var out = new LinkedHashMap<String, Object>(found);
