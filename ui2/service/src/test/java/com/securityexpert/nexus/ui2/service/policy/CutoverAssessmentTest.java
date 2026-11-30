@@ -247,4 +247,128 @@ class CutoverAssessmentTest {
             }
         }
     }
+
+    // ---- LOG_RULE_DISAGREES (design section 4.4, ROU-2): the log's rule column against the old-path deciding rule ----
+
+    static final Map<String, String> RULE_MAPPING = Map.of("source", "src", "destination", "dst", "port", "port", "protocol", "proto", "rule", "fwrule");
+    static final String RULE_HEADER = "src,dst,port,proto,fwrule\n";
+    static final String SEEN = "192.0.2.8,198.51.100.8,443,tcp,";     // old path: r1 allows it
+    static final String OTHER = "192.0.2.9,198.51.100.8,443,tcp,";    // old path: r2 denies it
+    static CutoverAssessment.FlowPolicy oldPath() { return CutoverAssessment.stored(pan(rule("r1", "host", "port", "allow", true), rule("r2", "any", "any", "deny", true)), "", ""); }
+    static CutoverAssessment.Target allowAll() { return target(pan(rule("r1", "any", "any", "allow", true)), "Z-SEG", "Z-PEER"); }
+    static CutoverAssessment.Result withRule(CutoverAssessment.FlowPolicy old, String rows) throws Exception { return assess(allowAll(), old, RULE_MAPPING, RULE_HEADER + rows); }
+    @SuppressWarnings("unchecked") static Map<String, Object> comparison(CutoverAssessment.Result result) {
+        return ((List<Map<String, Object>>) result.summary().get("coverage")).stream().filter(c -> c.get("code").equals("LOG_RULE_COMPARISON")).findFirst().orElse(null);
+    }
+    static List<?> flags(Map<String, Object> flow) { return (List<?>) flow.get("flags"); }
+
+    @Test void aLogRuleThatNamesTheOldPathDecidingRuleAgrees() throws Exception {
+        for (String named : List.of("r1", "uuid-r1", "OBJ-RULE-r1")) {
+            var result = withRule(oldPath(), SEEN + named + "\n");
+            var flow = flow(result, "192.0.2.8", "198.51.100.8", 443);
+            assertFalse(flags(flow).contains("LOG_RULE_DISAGREES"), named);
+            assertEquals(1L, flow.get("logRuleAgreeRows")); assertEquals(0L, flow.get("logRuleDisagreeRows")); assertEquals(0L, flow.get("logRuleUnknownRows"));
+            var coverage = comparison(result);
+            assertEquals(1L, coverage.get("agreeRows")); assertEquals(0L, coverage.get("disagreeRows")); assertEquals(0L, coverage.get("unknownRows"));
+            assertFalse(coverage.containsKey("oldPath"));
+        }
+    }
+
+    @Test void aLogRuleThatNamesAnotherRuleDisagreesAndChangesNothingElse() throws Exception {
+        String rows = "192.0.2.8,198.51.100.8,443,tcp,OBJ-RULE-r2\n192.0.2.8,198.51.100.8,443,tcp,OBJ-RULE-r2\n192.0.2.8,198.51.100.8,443,tcp,r1\n"
+            + "192.0.2.8,198.51.100.8,443,tcp,\n192.0.2.9,198.51.100.8,443,tcp,r2\n";
+        var result = withRule(oldPath(), rows);
+        var flow = flow(result, "192.0.2.8", "198.51.100.8", 443);
+        assertTrue(flags(flow).contains("LOG_RULE_DISAGREES")); assertTrue(flags(flow).contains("OLD_PATH_ALLOWED"));
+        assertEquals(1L, flow.get("logRuleAgreeRows")); assertEquals(2L, flow.get("logRuleDisagreeRows")); assertEquals(1L, flow.get("logRuleUnknownRows"));
+        var agreeing = flow(result, "192.0.2.9", "198.51.100.8", 443);
+        assertFalse(flags(agreeing).contains("LOG_RULE_DISAGREES")); assertEquals(1L, agreeing.get("logRuleAgreeRows"));
+        var coverage = comparison(result);
+        assertEquals(2L, coverage.get("agreeRows")); assertEquals(2L, coverage.get("disagreeRows")); assertEquals(1L, coverage.get("unknownRows"));
+        // The same rows without the rule column: decision, verdict, headline, counts, missing rules and every flow field but the new ones are the same.
+        var bare = assess(allowAll(), oldPath(), MAPPING, HEADER + "192.0.2.8,198.51.100.8,443,tcp\n".repeat(4) + "192.0.2.9,198.51.100.8,443,tcp\n");
+        assertEquals(bare.readiness(), result.readiness()); assertEquals(bare.status(), result.status());
+        assertEquals(bare.summary().get("headline"), result.summary().get("headline")); assertEquals(counts(bare), counts(result));
+        assertEquals(bare.missingRules(), result.missingRules());
+        assertEquals(bare.flows().size(), result.flows().size());
+        for (int i = 0; i < bare.flows().size(); i++) {
+            var withColumn = new LinkedHashMap<>(result.flows().get(i));
+            withColumn.keySet().removeAll(List.of("logRuleAgreeRows", "logRuleDisagreeRows", "logRuleUnknownRows"));
+            var flagsOnly = new ArrayList<>(flags(withColumn)); flagsOnly.remove("LOG_RULE_DISAGREES"); withColumn.put("flags", flagsOnly);
+            assertEquals(bare.flows().get(i), withColumn);
+        }
+        assertFalse(codes(bare).contains("LOG_RULE_COMPARISON"));
+    }
+
+    @Test void aLogRuleThatCannotBeResolvedToOneRuleIsUnknownNeverAgreeOrDisagree() throws Exception {
+        var duplicate = new SnapshotRules().twoRulesNamed("OBJ-DUP");
+        var unknownValues = new StringBuilder();
+        for (String value : List.of("", "NO-SUCH-RULE", "OBJ-DUP", "obj-rule-r1")) unknownValues.append(SEEN).append(value).append('\n');
+        var result = withRule(duplicate, unknownValues.toString());
+        var flow = flow(result, "192.0.2.8", "198.51.100.8", 443);
+        assertFalse(flags(flow).contains("LOG_RULE_DISAGREES"));
+        assertEquals(0L, flow.get("logRuleAgreeRows")); assertEquals(0L, flow.get("logRuleDisagreeRows")); assertEquals(4L, flow.get("logRuleUnknownRows"));
+        // A ninth distinct value on one tuple, and a value past 200 characters, join the unknown bucket even when they would name another rule.
+        var many = new StringBuilder();
+        for (int i = 1; i <= 8; i++) many.append(SEEN).append("NO-SUCH-").append(i).append('\n');
+        many.append(SEEN).append("OBJ-RULE-r2\n").append(SEEN).append("OBJ-RULE-r2\n").append(SEEN).append("r1\n").append(SEEN).append("X".repeat(201)).append('\n');
+        var capped = withRule(oldPath(), many.toString());
+        var cappedFlow = flow(capped, "192.0.2.8", "198.51.100.8", 443);
+        assertFalse(flags(cappedFlow).contains("LOG_RULE_DISAGREES"));
+        assertEquals(0L, cappedFlow.get("logRuleAgreeRows")); assertEquals(0L, cappedFlow.get("logRuleDisagreeRows")); assertEquals(12L, cappedFlow.get("logRuleUnknownRows"));
+        assertEquals(12L, comparison(capped).get("unknownRows"));
+    }
+
+    @Test void withoutAnOldPathSnapshotNothingIsComparedAndTheCoverageSaysSo() throws Exception {
+        var result = withRule(null, SEEN + "OBJ-RULE-r2\n");
+        var coverage = comparison(result);
+        assertEquals(0L, coverage.get("agreeRows")); assertEquals(0L, coverage.get("disagreeRows")); assertEquals(0L, coverage.get("unknownRows"));
+        assertEquals(false, coverage.get("oldPath"));
+        var flow = flow(result, "192.0.2.8", "198.51.100.8", 443);
+        assertFalse(flags(flow).contains("LOG_RULE_DISAGREES")); assertFalse(flow.containsKey("logRuleDisagreeRows"));
+    }
+
+    @Test void withoutARuleColumnNothingChanges() throws Exception {
+        var result = assess(allowAll(), oldPath(), MAPPING, HEADER + "192.0.2.8,198.51.100.8,443,tcp\n");
+        assertNull(comparison(result)); assertFalse(flags(result.flows().get(0)).contains("LOG_RULE_DISAGREES"));
+        assertFalse(result.flows().get(0).containsKey("logRuleAgreeRows"));
+    }
+
+    @Test void aTupleTheOldPathDoesNotDecideIsNeverCompared() throws Exception {
+        var undecided = CutoverAssessment.stored(pan(rule("r1", "host", "port", "allow", true)), "", "");   // no rule matches 192.0.2.9: no verdict
+        var result = withRule(undecided, OTHER + "OBJ-RULE-r1\n" + OTHER + "OBJ-RULE-r2\n");
+        var flow = flow(result, "192.0.2.9", "198.51.100.8", 443);
+        assertEquals("NOT_DECIDED", flow.get("oldPathDecision")); assertFalse(flags(flow).contains("LOG_RULE_DISAGREES"));
+        assertFalse(flow.containsKey("logRuleAgreeRows"));
+        var coverage = comparison(result);
+        assertEquals(0L, coverage.get("agreeRows")); assertEquals(0L, coverage.get("disagreeRows")); assertEquals(2L, coverage.get("unknownRows"));
+    }
+
+    @Test void theReportedRuleValuesAreNeverStoredOrReturnedAndTheAiviewProjectionAddsOnlyCounts() throws Exception {
+        String planted = "PLANTED-RULE-VALUE-" + UUID.randomUUID();
+        var result = withRule(oldPath(), SEEN + planted + "\n" + SEEN + "OBJ-RULE-r2\n" + SEEN + "r1\n");
+        var serialized = new ObjectMapper().writeValueAsString(Map.of("summary", result.summary(), "flows", result.flows(), "missing", result.missingRules()));
+        assertFalse(serialized.contains(planted)); assertFalse(serialized.contains("fwrule"));
+        var masked = CutoverPrivacy.mask(new LinkedHashMap<>(Map.of("coverage", result.summary().get("coverage"), "items", result.flows())),
+            CutoverPrivacyTest.NAMES, CutoverPrivacyTest.IPS);
+        String projection = new ObjectMapper().writeValueAsString(masked);
+        assertFalse(projection.contains(planted)); assertFalse(projection.contains("\"code\":\"UNKNOWN\""), projection);
+        var item = (Map<?, ?>) ((List<?>) masked.get("items")).get(0);
+        assertTrue(((List<?>) item.get("flags")).contains("LOG_RULE_DISAGREES")); assertFalse(((List<?>) item.get("flags")).contains("UNKNOWN"));
+        assertEquals(1L, item.get("logRuleDisagreeRows"));
+        var coverage = ((List<?>) masked.get("coverage")).stream().map(c -> (Map<?, ?>) c).filter(c -> c.get("code").equals("LOG_RULE_COMPARISON")).findFirst().orElseThrow();
+        assertEquals(Set.of("code", "agreeRows", "disagreeRows", "unknownRows"), coverage.keySet());
+        for (Object field : coverage.values()) assertTrue(field instanceof Number || field.equals("LOG_RULE_COMPARISON"));
+    }
+
+    /** A synthetic old-path policy in which two rules carry one name. */
+    static final class SnapshotRules {
+        CutoverAssessment.FlowPolicy twoRulesNamed(String name) {
+            var first = rule("r1", "host", "port", "allow", true); var second = rule("r2", "any", "any", "deny", true);
+            return CutoverAssessment.stored(pan(renamed(first, name), renamed(second, name)), "", "");
+        }
+        static Rule renamed(Rule r, String name) {
+            return new Rule(r.id(), r.uuid(), r.number(), name, r.enabled(), r.source(), r.destination(), r.service(), r.application(), r.action(), r.log(), r.comment(), r.extras());
+        }
+    }
 }

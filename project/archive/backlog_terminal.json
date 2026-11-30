@@ -344,6 +344,24 @@
       "note": ""
     },
     {
+      "id": "aci_segmentation_step1__log_rule_disagrees",
+      "category": "policy",
+      "title": "Cutover assessment flags LOG_RULE_DISAGREES and counts the log's rule column against the old-path result - done when CutoverAssessmentTest pins agree, disagree, unknown and no-old-path",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md 4.4; RULE_OBJECT_USAGE_CONTRACT.md ROU-2",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__log_rule_form_field",
+      "category": "policy",
+      "title": "[after CutoverNewAssessment.tsx is free] The new-assessment form offers the log rule column - done when CutoverNewAssessment tests pin the mapping field",
+      "status": "deferred",
+      "priority": "P1",
+      "target": "docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md 4.4; RULE_OBJECT_USAGE_CONTRACT.md ROU-2",
+      "note": ""
+    },
+    {
       "id": "aci_segmentation_step1__csv_export",
       "category": "policy",
       "title": "ACI step 1: stored CSV export of one assessment through Reports R1 - done when ACI-01 is generatable masked and raw, with button and CLI, and the tests are on main",

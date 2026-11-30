@@ -115,6 +115,11 @@ public final class CutoverImpactWording {
             case "ACTION_VALUES_UNRECOGNISED" -> count(n) + " rows carry an action value not read as a drop (read as a drop: drop, deny, reject, block).";
             case "TARGET_FROM_OPERATOR_OVERRIDE" -> "The target firewall was named by the operator (override); it was not computed from the path.";
             case "TARGET_FROM_ROUTED_PATH" -> "Each flow's target firewall comes from its computed path over the held topology.";
+            case "LOG_RULE_COMPARISON" -> item.get("oldPath") instanceof Boolean b && !b
+                    ? "A log rule column was mapped but no old-path policy was given: nothing was compared."
+                    : "Log rule column compared with the old-path policy: " + count(item.get("agreeRows")) + " rows agree, "
+                    + count(item.get("disagreeRows")) + " disagree, " + count(item.get("unknownRows"))
+                    + " cannot be compared. This assumes the export comes from the old-path firewall.";
             case "FABRIC_REDIRECT_NOT_MODELLED" -> "The fabric redirect (contracts, service graph / PBR) is not modelled yet: paths are today's routed paths, not the redirected ones.";
             default -> c.isEmpty() ? "UNKNOWN" : c;
         };
