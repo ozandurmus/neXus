@@ -7,7 +7,7 @@ D1-D16 in section 1 are binding and override any recommendation or alternative i
 (`FW-TANGO-04`, `192.0.2.x`).
 
 Controlling texts read for this draft: the ROU contract (FROZEN), `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN) and
-`PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md`, `POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md`
+`PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md`, `POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md` (DRAFT; read as context, not authority)
 (DRAFT - cited as a dependency only, never as authority), `OfflineAnalysis.java`, `OfflineCsv.java`, the policy
 mappers, `PolicyHitCounts.java`, migrations V115, V120, V121, V146, V155, V217, and AGENTS.md (raw-evidence,
 UNKNOWN/fail-closed, identity, sensitive-identity laws).
@@ -56,7 +56,7 @@ UNKNOWN/fail-closed, identity, sensitive-identity laws).
 | --- | --- | --- |
 | R1 | Rule hit counters are stored **inside the stored policy snapshot**: table `policy_snapshot` (one row per `policy_id`, latest snapshot only, JSONB `snapshot`), per rule field `hitCounts` = `HitCounts(hits, firstHit, lastHit, source, collectedAt, level, firewalls[])`, with a per-firewall breakdown `FirewallHits(deviceId, context, hits, firstHit, lastHit, createdAt, modifiedAt, collectedAt)`. Null means insufficient evidence, never zero. | `V115__management_policy_snapshot.sql:2-7`; `PolicySnapshot.java:170-200` |
 | R2 | Check Point counters come from management (`show-hits true`; value, first/last date, level; source `mds`; no per-gateway breakdown). Palo Alto counters are read per firewall and VSYS and summed only when every target answered, joined by rule name; an ambiguous name is not joined. Gate rows: V121 (drafted), V124 (CP), V155 (PAN signed off). | `PolicyHitCounts.java:55-106`; `CheckPointPolicyMapper.java:205`; V121, V124, V155 |
-| R3 | Counters have no window start and no time series; they are excluded from rule history. A counter-samples storage contract exists only as **DRAFT - DO NOT FREEZE**. | `V121__policy_hit_counts.sql:9-12`; `POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md` |
+| R3 | Counters have no window start and no time series; they are excluded from rule history. A counter-samples storage contract exists only as **DRAFT - DO NOT FREEZE** (cited as a fact, not authority). | `V121__policy_hit_counts.sql:9-12`; `POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md` |
 | R4 | Cisco ASA and FortiGate hit counts are not collected. | Policy Insights design F11 |
 | R5 | The rule table already shows hits and last hit from the counters ("Not collected", "None recorded", UNKNOWN). | `ui2/frontend/src/screens/PolicyRuleViewer.tsx:145-160` |
 | R6 | Offline analysis reads one CSV once, in memory: 100 MB, 2 000 000 rows, 500 000 distinct rule/value aggregates per analysis, gzip counted on decompressed bytes. | `OfflineCsv.java:12-13`; `OfflineAnalysis.java:19,65,192` |
