@@ -29,11 +29,11 @@ function stub(reply: (url: string) => Response) {
 const renderSection = () => render(<ThemeProvider theme={m3Theme}><AdminAccountsSection deviceId="dev-1" /></ThemeProvider>);
 
 it('lists the stored accounts with their flags, UNKNOWN stays UNKNOWN and no secret column exists', async () => {
-  const urls = stub(() => new Response(JSON.stringify(body([
+  const urls = stub((url) => url.endsWith('/configuration/admin-accounts') ? new Response(JSON.stringify(body([
     account(),
     account({ account_name: 'USR-AAAAAAAAAA', auth_source: 'REMOTE', two_factor: 'YES', password_set: 'UNKNOWN', detail: 'remote_group=GRP-MIKE-01' }),
     account({ account_name: 'USR-BBBBBBBBBB', auth_source: 'TACACS_PLUS', two_factor: 'NO', public_key: 'YES', detail: '' }),
-  ]))));
+  ]))) : new Response(JSON.stringify(configBody())));
   renderSection();
   const table = await screen.findByRole('table', { name: 'Administrator accounts table' });
   expect(urls).toContain('/devices/dev-1/configuration/admin-accounts');
@@ -49,10 +49,43 @@ it('lists the stored accounts with their flags, UNKNOWN stays UNKNOWN and no sec
   expect(screen.getByText(/never a password, hash, key or real name/)).toBeInTheDocument();
 });
 
-it('says plainly that nothing is stored yet, without calling it zero accounts', async () => {
-  stub(() => new Response(JSON.stringify(body([]))));
+const configBody = (over: Record<string, unknown> = {}) => ({
+  device_id: 'dev-1', collected_at: '2026-11-30T08:00:00Z', vendor: 'fortinet', read_kind: 'FULL', canonical_hash: 'synthetic-hash',
+  change_state: 'first_run', withheld_line_count: 0, sanitized_text_available: true, text_readable: true, index: [], overrides: [],
+  supplementary_runs: [], ...over,
+});
+
+function stubEmpty(configuration: Record<string, unknown>) {
+  stub((url) => url.endsWith('/configuration/admin-accounts')
+    ? new Response(JSON.stringify(body([])))
+    : new Response(JSON.stringify(configuration)));
+}
+
+const UNKNOWN_NOT_COLLECTED = 'Administrator accounts UNKNOWN: no configuration has been collected for this device yet.';
+const UNKNOWN_NOT_READABLE = 'Administrator accounts UNKNOWN: the stored configuration is not readable in this session.';
+const UNKNOWN_NO_ROW = 'Administrator accounts UNKNOWN: the stored configuration yielded no account row this build reads for its vendor.';
+
+it('reads UNKNOWN, not zero, when no configuration was ever collected', async () => {
+  stubEmpty(configBody({ collected_at: null, read_kind: null, canonical_hash: null, change_state: null, sanitized_text_available: false, index: undefined }));
   renderSection();
-  expect(await screen.findByText(/No administrator account is stored for this device yet/)).toBeInTheDocument();
+  expect(await screen.findByText(UNKNOWN_NOT_COLLECTED)).toBeInTheDocument();
+  expect(screen.queryByText(/No administrator account is stored/)).toBeNull();
+  expect(screen.queryByRole('table')).toBeNull();
+});
+
+it('reads UNKNOWN when the stored configuration is withheld from this session', async () => {
+  stubEmpty(configBody({ text_readable: false, sanitized_text_available: false }));
+  renderSection();
+  expect(await screen.findByText(UNKNOWN_NOT_READABLE)).toBeInTheDocument();
+  expect(screen.queryByText(/No administrator account is stored/)).toBeNull();
+  expect(screen.queryByRole('table')).toBeNull();
+});
+
+it('reads UNKNOWN when the collected, readable configuration yielded no account row', async () => {
+  stubEmpty(configBody());
+  renderSection();
+  expect(await screen.findByText(UNKNOWN_NO_ROW)).toBeInTheDocument();
+  expect(screen.queryByText(/No administrator account is stored/)).toBeNull();
   expect(screen.queryByRole('table')).toBeNull();
 });
 

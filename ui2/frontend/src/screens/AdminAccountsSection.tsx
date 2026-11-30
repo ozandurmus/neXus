@@ -7,7 +7,13 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { getDeviceAdminAccounts, type AdminAccountRow, type DeviceAdminAccounts } from "../auth/adminApi";
+import {
+  getDeviceAdminAccounts,
+  getDeviceConfiguration,
+  type AdminAccountRow,
+  type DeviceAdminAccounts,
+  type DeviceConfiguration,
+} from "../auth/adminApi";
 import { describeApiError } from "../shell/apiErrorText";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
 import { formatUtc } from "../shell/time";
@@ -21,6 +27,21 @@ function flagTone(value: string, goodWhenYes: boolean): "ok" | "warn" | "neutral
   return "neutral";
 }
 
+/** Why the account list is empty: the configuration says so, or it does not know. Never "none stored" (ADM-01). */
+type EmptyReason = "NOT_COLLECTED" | "NOT_READABLE" | "NO_ROW";
+
+function emptyReason(configuration: DeviceConfiguration): EmptyReason {
+  if (configuration.collected_at === null) return "NOT_COLLECTED";
+  if (!configuration.text_readable) return "NOT_READABLE";
+  return "NO_ROW";
+}
+
+const EMPTY_TEXT: Record<EmptyReason, string> = {
+  NOT_COLLECTED: "Administrator accounts UNKNOWN: no configuration has been collected for this device yet.",
+  NOT_READABLE: "Administrator accounts UNKNOWN: the stored configuration is not readable in this session.",
+  NO_ROW: "Administrator accounts UNKNOWN: the stored configuration yielded no account row this build reads for its vendor.",
+};
+
 function sourceLabel(auth: string): string {
   return auth === "TACACS_PLUS" ? "TACACS+" : auth === "REMOTE" ? "Remote" : auth === "LOCAL" ? "Local" : auth === "UNKNOWN" ? "UNKNOWN" : auth;
 }
@@ -31,9 +52,13 @@ function sourceLabel(auth: string): string {
  * shown. A flag the configuration does not state reads UNKNOWN. In the AIView session the names are keyed pseudonyms.
  */
 export function AdminAccountsSection({ deviceId }: { readonly deviceId: string }) {
-  const fetched = useFetchOnMount<DeviceAdminAccounts>(() => getDeviceAdminAccounts(deviceId), describeApiError);
-  const accounts: readonly AdminAccountRow[] = fetched.data?.accounts ?? [];
-  const collected = fetched.data?.collected_at ?? null;
+  const fetched = useFetchOnMount<{ accounts: DeviceAdminAccounts; configuration: DeviceConfiguration }>(
+    () => Promise.all([getDeviceAdminAccounts(deviceId), getDeviceConfiguration(deviceId)]).then(([accounts, configuration]) => ({ accounts, configuration })),
+    describeApiError,
+  );
+  const accounts: readonly AdminAccountRow[] = fetched.data?.accounts.accounts ?? [];
+  const collected = fetched.data?.accounts.collected_at ?? null;
+  const reason = fetched.data ? emptyReason(fetched.data.configuration) : null;
   return (
     <Box component="section" aria-label="Administrator accounts" data-admin-accounts>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5 }}>
@@ -45,9 +70,10 @@ export function AdminAccountsSection({ deviceId }: { readonly deviceId: string }
       ) : !fetched.data ? (
         <Typography variant="body2" color="text.secondary">Loading administrator accounts…</Typography>
       ) : accounts.length === 0 ? (
-        <Typography variant="body2" color="text.secondary">
-          No administrator account is stored for this device yet. They are read from the stored configuration at its next collection.
-        </Typography>
+        <Stack direction="row" alignItems="center" spacing={1}>
+          <StatusChip tone="neutral" label="UNKNOWN" dense />
+          <Typography variant="body2" color="text.secondary">{EMPTY_TEXT[reason ?? "NOT_COLLECTED"]}</Typography>
+        </Stack>
       ) : (
         <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
