@@ -19,7 +19,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
   readonly now: Date;
   readonly open: (row: ContainerSummary) => void;
 }) {
-  const title = tab === "Hygiene" ? "Select a policy container to see its hygiene findings" : tab === "Insights" ? "Select a Check Point policy container to see its insights" : "Select a policy container to see its objects";
+  const title = tab === "Hygiene" ? "Select a policy container to see its hygiene findings" : tab === "Insights" ? "Select a Check Point or Palo Alto policy container to see its insights" : "Select a policy container to see its objects";
   if (rows.length === 0) {
     return <StatePanel variant="empty" title={title}
       body="No stored policy container matches yet. Collect a management source from the tree on the left; its containers are listed here." />;
@@ -29,7 +29,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
       <StatePanel variant="empty" title={title}
         body={tab === "Hygiene"
           ? "Open a container to check its rules for shadowed, conflicting, disabled, unused, expired and broad rules. Where the stored evidence is insufficient the finding is UNKNOWN."
-          : tab === "Insights" ? "Open a Check Point container to see what the stored policy proves about its rules and objects, each with an evidence grade."
+          : tab === "Insights" ? "Open a Check Point or Palo Alto container to see what the stored policy proves about its rules and objects, each with an evidence grade. Cisco ASA and FortiGate containers are listed but Insights are not evaluated for them in this phase."
           : "Open a container to search its objects and see where each is used."} />
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar, my: 1 }}>{plural(rows.length, "stored container")}.</Typography>
       <Box sx={{ overflowX: "auto" }}>
@@ -40,7 +40,8 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
           <TableBody>
             {rows.map(row => { const freshness = snapshotFreshness(row.collectedAt, now); const ink = freshnessColor(freshness.state); return (
               <TableRow key={row.key} hover>
-                <TableCell scope="row">{row.containerName}</TableCell>
+                <TableCell scope="row">{row.containerName}
+                  {tab === "Insights" && (row.vendor === "ASA" || row.vendor === "FGT") && <Typography variant="caption" display="block" data-insights-not-evaluated sx={{ color: m3.onSurfaceVar }}>Insights not evaluated</Typography>}</TableCell>
                 <TableCell>{row.sourceName}</TableCell>
                 <TableCell>{row.policyIds.length}</TableCell>
                 <TableCell>{row.rules ?? "UNKNOWN"}</TableCell>
