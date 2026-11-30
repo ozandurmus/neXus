@@ -1027,15 +1027,6 @@
       "note": ""
     },
     {
-      "id": "rule_recertification_campaigns__rou_ledger_l7_l8_ui",
-      "category": "policy",
-      "title": "ROU ledger L7-L8: whole-policy objects, UI columns - done when ROU-L10/L11 + harness pass",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ROU_LEDGER_DRAFT",
-      "note": ""
-    },
-    {
       "id": "rule_recertification_campaigns__rou_ledger_l9_insights",
       "category": "policy",
       "title": "ROU ledger L9: Insights I13 and I14 - done when D1 gating tests pass",

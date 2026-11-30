@@ -48,7 +48,7 @@ beforeEach(() => {
   vi.mocked(deleteOfflineAnalysis).mockResolvedValue({ deleted: true });
   vi.mocked(getPolicy).mockResolvedValue(policyPage as never);
 });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); window.localStorage.clear(); window.history.replaceState(null, "", "/"); });
 
 function csvFile() {
   const text = "src,dst,dstport,proto\n192.0.2.8,198.51.100.8,443,tcp\n";
@@ -88,9 +88,9 @@ describe("Rule object usage: address and menu", () => {
 });
 
 describe("Rule object usage: mode switch", () => {
-  it("opens on One rule, and Whole policy is the other mode, written to the address", async () => {
-    expect(ruleUsageModeFromUrl(null)).toBe("rule"); expect(ruleUsageModeFromUrl("policy")).toBe("policy"); expect(ruleUsageModeFromUrl("nonsense")).toBe("rule");
-    window.history.replaceState(null, "", "/?screen=rule_usage&policy_id=p1");
+  it("lets the file decide unless the address names a mode, and writes a chosen mode to the address", async () => {
+    expect(ruleUsageModeFromUrl(null)).toBe("auto"); expect(ruleUsageModeFromUrl("policy")).toBe("policy"); expect(ruleUsageModeFromUrl("rule")).toBe("rule"); expect(ruleUsageModeFromUrl("nonsense")).toBe("auto");
+    window.history.replaceState(null, "", "/?screen=rule_usage&mode=rule&policy_id=p1");
     render(<RuleUsageScreen />);
     expect(screen.getByRole("heading", { name: "Rule object usage" })).toBeInTheDocument();
     const modes = await screen.findByRole("group", { name: "Analysis mode" });
@@ -101,6 +101,31 @@ describe("Rule object usage: mode switch", () => {
     expect(window.location.search).toContain("mode=policy");
     expect(screen.queryByRole("combobox", { name: /Rule/ })).toBeNull();
     expect(screen.getByRole("region", { name: "Whole policy analysis" })).toBeInTheDocument();
+  });
+
+  it("opens with the upload line alone: no mode switch and no policy to choose before a file is there", async () => {
+    window.history.replaceState(null, "", "/?screen=rule_usage");
+    render(<RuleUsageScreen />);
+    const upload = await screen.findByRole("group", { name: "New analysis" });
+    expect(within(upload).getByLabelText("SIEM CSV file")).toBeInTheDocument();
+    expect(within(upload).getByRole("button", { name: "Upload and analyze" })).toBeDisabled();
+    expect(screen.queryByRole("group", { name: "Analysis mode" })).toBeNull();
+    expect(within(upload).queryByRole("combobox", { name: /Policy snapshot/ })).toBeNull();
+    // the policy is asked for only where stored analyses are read
+    expect(within(screen.getByRole("group", { name: "Stored analyses" })).getByRole("combobox", { name: /Policy snapshot/ })).toBeInTheDocument();
+    expect(listOfflineAnalyses).not.toHaveBeenCalled();
+  });
+
+  it("a file without a rule column is a One rule analysis and asks for the policy inside the upload", async () => {
+    window.history.replaceState(null, "", "/?screen=rule_usage");
+    render(<RuleUsageScreen />);
+    fireEvent.change(await screen.findByLabelText("SIEM CSV file"), { target: { files: [csvFile()] } });
+    const upload = screen.getByRole("group", { name: "New analysis" });
+    const modes = await within(upload).findByRole("group", { name: "Analysis mode" });
+    expect(within(modes).getByRole("button", { name: "One rule" })).toHaveAttribute("aria-pressed", "true");
+    expect(within(upload).getByRole("combobox", { name: /Policy snapshot/ })).toBeInTheDocument();
+    expect(within(upload).getByText(/This file has no rule column/)).toBeInTheDocument();
+    expect(window.location.search).not.toContain("mode=");
   });
 
   it("an old address opens Whole policy, and a whole-policy upload sends the columns alone", async () => {
@@ -121,8 +146,8 @@ describe("Rule object usage: the policy snapshot picker names the gateway", () =
       { id: "pc1", name: "POLICY-ALPHA", vendor: "CP" }], devices: [] } as never);
     render(<RuleUsageScreen />);
     fireEvent.mouseDown(await screen.findByRole("combobox", { name: /Policy snapshot/ }));
-    // The first option clears the choice: the policy is then found from the log's rule column (ROU ledger amendment D17).
-    const labels = (await screen.findAllByRole("option")).map((o) => o.textContent).filter((l) => l !== "Find the policy from the rule column");
+    // The first option clears the choice: an upload with a rule column needs none (ROU ledger amendment D17).
+    const labels = (await screen.findAllByRole("option")).map((o) => o.textContent).filter((l) => l !== "No policy chosen");
     expect(labels).toEqual(["ASA access rules · FW-BRAVO-02", "ASA access rules · FW-BRAVO-03", "POLICY-ALPHA"]);
     expect(new Set(labels).size).toBe(3);
     fireEvent.click(screen.getByRole("option", { name: "ASA access rules · FW-BRAVO-03" }));
@@ -195,7 +220,9 @@ describe("Rule object usage: the one-rule result", () => {
     expect(document.querySelector('[data-fact="period"]')).toHaveTextContent("2026-11-01T00:00:00Z – 2026-11-08T00:00:00Z");
     const fact = (name: string) => document.querySelector(`[data-fact="${name}"] dd`)!.textContent;
     expect([fact("rows-read"), fact("attributed"), fact("set-aside"), fact("unknown"), fact("invalid")]).toEqual(["1,200", "40", "800", "50", "10"]);
-    expect(screen.getByText("protocol unsupported: 50")).toBeInTheDocument(); expect(screen.getByText("invalid IP address: 10")).toBeInTheDocument();
+    // reasons are sentences, each with its count
+    expect(document.querySelector('[data-reason="protocol unsupported"]')).toHaveTextContent("Protocols other than TCP and UDP are not analysed. 50");
+    expect(document.querySelector('[data-reason="invalid IP address"]')).toHaveTextContent("The source or destination is not an IP address. 10");
     fireEvent.click(screen.getByRole("button", { name: "Open rule in Policy" })); expect(openRule).toHaveBeenCalledWith("r1");
   });
 
@@ -204,9 +231,12 @@ describe("Rule object usage: the one-rule result", () => {
     expect(within(screen.getByRole("table", { name: "Source objects" })).getAllByRole("row")).toHaveLength(5);
     expect(rowOf("HOST-ALPHA")).toHaveAttribute("data-state", "USED"); expect(rowOf("HOST-ALPHA")).toHaveTextContent("Used"); expect(rowOf("HOST-ALPHA")).toHaveTextContent("40");
     expect(rowOf("HOST-BRAVO")).toHaveAttribute("data-state", "NOT_SEEN"); expect(rowOf("HOST-BRAVO")).toHaveTextContent("Not seen");
-    expect(rowOf("GROUP-BRAVO")).toHaveTextContent("UNKNOWN"); expect(rowOf("GROUP-BRAVO")).toHaveTextContent("unresolved object"); expect(rowOf("GROUP-BRAVO")).not.toHaveTextContent("Not seen");
+    expect(rowOf("GROUP-BRAVO")).toHaveTextContent("UNKNOWN"); expect(rowOf("GROUP-BRAVO")).toHaveTextContent("The object is not in the stored policy snapshot"); expect(rowOf("GROUP-BRAVO")).not.toHaveTextContent("Not seen");
     const anyRow = document.querySelector<HTMLElement>('tr[data-object="s1"]')!;
-    expect(anyRow).toHaveTextContent("Not auditable"); expect(within(anyRow).getAllByRole("cell")[4]).toHaveTextContent("any");
+    expect(anyRow).toHaveTextContent("Not auditable"); expect(within(anyRow).getAllByRole("cell")[4]).toHaveTextContent("The cell is Any");
+    // every state is explained in one line beside the lists
+    const legend = screen.getByLabelText("What the states mean");
+    for (const state of ["USED", "NOT_SEEN", "NOT_AUDITABLE", "UNKNOWN"]) expect(legend.querySelector(`[data-legend="${state}"] dd`)!.textContent!.length).toBeGreaterThan(20);
     // a reason the server left out is said, never left blank
     const { unmount } = show({ ...oneRule, rules: [{ ...oneRule.rules[0], objectUsage: [{ ...usage[3], name: "GROUP-ECHO", reason: null }] }] });
     expect(rowOf("GROUP-ECHO")).toHaveTextContent("No reason was given by the server.");
@@ -337,12 +367,12 @@ describe("Rule object usage: stored analyses of both modes", () => {
   it("shows each stored analysis in the view of its own mode, and says so when the switch is on the other", async () => {
     render(<PolicyOfflineTab policy="p1" mode="rule" openRule={vi.fn()} />);
     await openStored(/FILE-ALPHA/);
-    expect(await screen.findByText("Sample summary")).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Whole policy result" })).toBeInTheDocument();
     expect(screen.getByRole("note")).toHaveTextContent("This stored analysis is a Whole policy analysis");
     expect(screen.queryByRole("region", { name: "Rule object usage result" })).toBeNull();
     await openStored(/FILE-BRAVO.*One rule/);
     expect(await screen.findByRole("region", { name: "Rule object usage result" })).toBeInTheDocument();
-    expect(screen.queryByText("Sample summary")).toBeNull(); expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.queryByRole("region", { name: "Whole policy result" })).toBeNull(); expect(screen.queryByRole("note")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Delete stored analysis" }));
     await waitFor(() => expect(deleteOfflineAnalysis).toHaveBeenCalledWith("a2"));
   });
