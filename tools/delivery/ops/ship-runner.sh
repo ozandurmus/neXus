@@ -22,6 +22,7 @@ log() { ops_log "$@"; }
 GUARD='^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/(main|test)/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
 # Rendered files: on conflict take the current tree's copy and re-render after all lanes are applied.
 GEN='^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-decision-table\.golden\.txt|tools/security/aiview_leak_audit/routes\.json|project/QUEUE\.md)$'
+PROJECT_JSON='^project/(backlog\.json|archive/backlog_terminal\.json|java_product_plan\.json)$'
 # AGY_ONLY mode (PO decision record 2026-11-26): while lane-queue/AGY_ONLY exists a held guarded-path item gets an external
 # Neon review (scripts/consult_argon.py) instead of waiting for the Claude PO session.
 agy_only() { [ -e "$LQ/AGY_ONLY" ]; }
@@ -305,6 +306,13 @@ ship_main() {
       git diff --binary "$mb" "$br" > /tmp/shiprun.patch
       git apply -3 --index /tmp/shiprun.patch > /tmp/shiprun.err 2>&1; rc=$?
       uu=$(git diff --name-only --diff-filter=U)
+      # Backlog closures from two lanes touch the same JSON lines; merge project/*.json by item id instead of
+      # queueing a port lane (6 such conflicts 2026-11-30). A real clash (same item changed both ways) still fails.
+      jm=$(echo "$uu" | grep -E "$PROJECT_JSON" || true)
+      if [ -n "$jm" ] && python3 "$OPS_DIR/project_json_merge.py" "$mb" "$br" $jm > /tmp/shiprun.jm 2>&1; then
+        git add $jm; G=1; uu=$(git diff --name-only --diff-filter=U); [ -z "$uu" ] && rc=0
+        log "JSON-MERGED $n: $(echo $jm | tr '\n' ' ')"
+      fi
       if [ -n "$uu" ] && ! echo "$uu" | grep -qvE "$GEN"; then
         for x in $uu; do git show HEAD:"$x" > "$x" 2>/dev/null; git add "$x"; done; G=1; rc=0
       fi
