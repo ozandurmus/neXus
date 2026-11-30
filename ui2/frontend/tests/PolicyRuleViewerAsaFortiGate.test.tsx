@@ -87,3 +87,23 @@ it("groups ASA and FortiGate mapper gaps under unsupported rule constraints, lea
   expect(unknownReasonGroup("An earlier rule is not provable")).toMatchObject({ key: "earlier" });
   expect(unknownReasonGroup("something else entirely")).toMatchObject({ key: "other" });
 });
+
+it("never promises a full refresh collects hit counters on an ASA or FortiGate rule, while a Palo Alto rule keeps the promise", () => {
+  const panMeta: PolicyMetadata = { ...asaMeta, id: "policy-pan", vendor: "PAN" };
+  for (const [metadata, source] of [[asaMeta, "ASA access-group"], [fgtMeta, "FGT firewall policy"], [panMeta, "PAN pre-rulebase"]] as const) {
+    const rule: PolicyRule = { ...baseRule, id: `rule-${metadata.vendor}`, hitCounts: null };
+    const section = makeSection("IF-OUTSIDE-01 in", source, [rule]);
+    const asaOrFgt = metadata.vendor !== "PAN";
+    const view = mount(table(metadata, [section]));
+    const row = screen.getAllByRole("row").find(candidate => /^Rule \d+:/.test(candidate.getAttribute("aria-label") ?? ""))!;
+    const usage = row.querySelector<HTMLElement>("[data-usage-state]")!;
+    expect(usage).toHaveAttribute("data-usage-state", "not-collected"); expect(usage).toHaveTextContent("Not collected");
+    expect(usage.getAttribute("title")).toContain(asaOrFgt ? "not read in this phase" : "A full refresh (incl. hit counts) collects them.");
+    if (asaOrFgt) expect(usage.getAttribute("title")).not.toMatch(/full refresh/i);
+    view.unmount();
+    const detail = mount(<RuleDetailPanel rule={rule} section={section} metadata={metadata} objects={objects} openObject={vi.fn()} />);
+    const text = detail.container.textContent ?? "";
+    if (asaOrFgt) { expect(text).toContain("not read in this phase"); expect(text).not.toMatch(/full refresh/i); } else expect(text).toContain("A full refresh (incl. hit counts) collects them.");
+    detail.unmount();
+  }
+});

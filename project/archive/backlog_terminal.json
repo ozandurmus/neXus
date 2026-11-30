@@ -1628,9 +1628,9 @@
       "status": "done",
       "priority": "P1",
       "target": "q-20261130-0258-G1174-D10-p1-cutover-reason-words",
-        "note": ""
-      },
-      {
+      "note": ""
+    },
+    {
       "id": "rule_object_usage__streaming_memory_record",
       "category": "policy",
       "title": "Rule object usage: streaming reader pinned by tests, memory and speed measurement record (ROU contract section 3); the row limit stays 2 000 000 / 100 MB",
@@ -1718,6 +1718,33 @@
       "status": "done",
       "priority": "P1",
       "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md sections 3.3, 3.4, 3.6",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__hit_words",
+      "category": "policy",
+      "title": "ASA and FortiGate rules and hygiene never promise hit counters a full refresh collects - done when the rule viewer and the hygiene coverage line say ASA/FortiGate hit counters are not read and the tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 7",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__output_read_count",
+      "category": "engineering",
+      "title": "Script run detail: count of output audit reads for the R09 check",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__insights_words",
+      "category": "policy",
+      "title": "Insights tab and container prompt name the vendors Insights covers and say ASA/FortiGate are not evaluated before any hit-counter promise - done when PolicyInsightsTab and PolicyContainerPrompt tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 7",
       "note": ""
     }
   ]

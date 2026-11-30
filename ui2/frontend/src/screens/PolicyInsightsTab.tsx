@@ -4,6 +4,7 @@ import { downloadPolicyInsights, getPolicyInsights, responsesAreMasked, type Ins
 import { downloadText } from "./DeviceShared";
 import { ChangeListPanel, InsightDetail } from "./PolicyInsightDetail";
 import { PolicyProposalPanel } from "./PolicyProposalPanel";
+import { vendorWord } from "./policyHaPairsModel";
 import { policyFailureText } from "./PolicyRuleViewer";
 import { GRADE_EXPLAIN, TYPE_LABEL, changeItem, changeListCsv, changeListText, insightGradeColor, insightSuggestion, loadChangeList, raiseText, saveChangeList, withChange, withoutChange,
   type ChangeItem, type SuggestedAction } from "./policyInsightActions";
@@ -148,7 +149,9 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   const wholePackage = new Set(notEvaluable.filter(r => r.rules === null).map(r => r.insightType));
   if (!policy) return <Typography role="status">Select a stored policy to view insights.</Typography>;
   return <Box role="tabpanel" aria-label="Insights">
-    <Typography variant="body2">Insights read the stored policy and its stored hit counters. Each one carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> rests on evidence whose window is unknown, <b>NOT_EVALUABLE</b> could not be read. No device is contacted.</Typography>
+    {data && !data.supported
+      ? <Typography variant="body2" data-insights-intro="not-evaluated">Insights are not evaluated for {vendorWord(data.vendor)} policies in this phase. Nothing below is a result of nothing found.</Typography>
+      : <Typography variant="body2">Insights read the stored policy and its stored hit counters. Each one carries an evidence grade, never a percentage: <b>PROVEN</b> follows from the policy, <b>SUPPORTED</b> adds dated runtime evidence, <b>INDICATED</b> rests on evidence whose window is unknown, <b>NOT_EVALUABLE</b> could not be read. No device is contacted.</Typography>}
     {error && <Box role="alert">{error}<Button onClick={() => setRevision(r => r + 1)}>Retry insights</Button></Box>}
     {!data && !error && validDays && <Typography role="status">Loading insights…</Typography>}
     {data && !data.supported && <Typography role="status" data-insights-supported="false" sx={{ my: 2 }}>

@@ -134,7 +134,7 @@ it("warns about missing hit counters as their own line, prints a shadow reason o
     unknownReasons: [{ evidence: "Shadowing: earlier rule has unsupported constraints.", rules: 1 }, { evidence: "Hit counts were not collected or are invalid.", rules: 1 }] })));
   mount(<PolicyHygieneTab openObject={vi.fn()} policy="p1" openRule={vi.fn()} />);
   const coverage = await screen.findByRole("region", { name: "Analysis coverage" });
-  expect(within(coverage).getByText(/^Hit counters: 0 stored · 1 not collected · a full refresh/)).toBeInTheDocument();
+  expect(within(coverage).getByText(/^Hit counters: 0 stored · 1 not collected · hit counters are collected by a full refresh for Check Point and Palo Alto only; Cisco ASA and FortiGate hit counters are not read in this phase; the usage finding is UNKNOWN without them$/)).toBeInTheDocument();
   expect(within(coverage).getByText("Earlier rule in this layer not provable")).toBeInTheDocument();
   // The row: the shadow reason sits in the Shadow comparison column only; the hit-counter gap stays in Findings.
   expect(screen.getAllByText(/earlier rule has unsupported constraints/)).toHaveLength(1);
@@ -202,4 +202,12 @@ it("opens with the finding class a rule flag linked to, and ignores a class it d
   unmount(); fetcher.mockClear();
   mount(<PolicyHygieneTab openObject={vi.fn()} policy="p1" openRule={vi.fn()} initialClass="not-a-class" />);
   await waitFor(() => expect(fetcher).toHaveBeenCalledWith(expect.stringContaining("findingClass=&"), expect.anything()));
+});
+
+it("promises nothing about collecting hit counters when none are missing", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => response({ ...page, coverage: { rules: 871, shadowProven: 26, shadowUnknown: 845, hitsCollected: 871, hitsMissing: 0 } })));
+  mount(<PolicyHygieneTab openObject={vi.fn()} policy="p1" openRule={vi.fn()} />);
+  const coverage = await screen.findByRole("region", { name: "Analysis coverage" });
+  expect(within(coverage).queryByText(/full refresh/)).toBeNull();
+  expect(within(coverage).queryByText(/not read in this phase/)).toBeNull();
 });

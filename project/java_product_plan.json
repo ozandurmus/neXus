@@ -438,6 +438,7 @@
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
     "aci_segmentation_step1__bank_inputs": "java_feature",
     "aci_segmentation_step1__real_env_segment": "java_feature",
+    "asa_fortigate_policy_model__hit_words": "java_feature",
     "asa_fortigate_policy_model__fortios_read_po": "java_feature",
     "asa_fortigate_policy_model__hapol1_comment_po": "java_feature",
     "asa_fortigate_policy_model__real_env_checklist": "java_feature",
@@ -495,7 +496,9 @@
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",
     "aci_segmentation_step1__segment_list_last_verdict": "java_feature",
-    "asa_fortigate_policy_model__trace_nat_reason_words": "java_feature"
+    "asa_fortigate_policy_model__trace_nat_reason_words": "java_feature",
+    "script_execution_module__output_read_count": "java_feature",
+    "asa_fortigate_policy_model__insights_words": "java_feature"
   },
   "converted_lessons": [
     {

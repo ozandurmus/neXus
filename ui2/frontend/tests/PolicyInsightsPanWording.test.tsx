@@ -108,6 +108,31 @@ it("says an ASA package is not covered, not that nothing was found, and no longe
   expect(screen.queryByRole("region", { name: "Not evaluated for this package" })).toBeNull();
 });
 
+it.each([["ASA", "Cisco ASA"], ["FGT", "FortiGate"], ["XYZ", "XYZ"]])("a %s package opens with its own not-evaluated sentence, not the hit-counter description", async (vendor, word) => {
+  mount({ vendor, supported: false });
+  const intro = await screen.findByText(`Insights are not evaluated for ${word} policies in this phase. Nothing below is a result of nothing found.`);
+  expect(intro).toBeInTheDocument();
+  expect(screen.getByText(/this package's vendor is not covered/)).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("stored hit counters");
+});
+
+it("shows the hit-counter intro verbatim before the page loads and for supported Check Point and Palo Alto packages", async () => {
+  const INTRO = "Insights read the stored policy and its stored hit counters.";
+  mount({ vendor: "ASA", supported: false });
+  expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
+  await screen.findByText(/Insights are not evaluated for Cisco ASA/);
+  cleanup();
+  mount(panPage);
+  await screen.findByLabelText("Insights by type");
+  expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
+  expect(document.body.textContent).not.toContain("Insights are not evaluated for");
+  cleanup();
+  const { notEvaluable: _omitted, ...rest } = panPage;
+  mount({ ...rest, vendor: "CP" });
+  await screen.findByLabelText("Insights by type");
+  expect(screen.getByText(new RegExp(INTRO))).toBeInTheDocument();
+});
+
 it("a Palo Alto package is supported: counts and the table are drawn, not the unsupported text", async () => {
   mount(panPage);
   expect(await screen.findByRole("table", { name: "Policy insights" })).toBeInTheDocument();
