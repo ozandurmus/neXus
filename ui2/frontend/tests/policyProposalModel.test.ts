@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import { CHANGES_HEADLINE, INSPECTION_HEADLINE, NOT_PROVEN_HEADLINE, namesById, orderRows, proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord,
-  stepSentence, mergeSentence } from "../src/screens/policyProposalModel";
+  stepSentence, mergeSentence, MERGE_REFUSAL_WORDS, MERGE_EMPTY_REASON_WORDS, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord } from "../src/screens/policyProposalModel";
 import type { PolicyProposalResponse, ProposalStep } from "../src/auth/adminApi";
 
 const ref = (id: string, number: number, name: string) => ({ ruleId: id, ruleName: name, ruleNumber: number });
@@ -68,4 +68,38 @@ it("reads words outside the closed vocabulary as UNKNOWN", () => {
   expect(resultWord("MADE_UP")).toBe("UNKNOWN");
   expect(stepSentence({ ...step(), above: null })).toBe("Move rule 3 RULE-ALPHA-03 above UNKNOWN");
   expect(proposalHeadline({ ...base, packageVerdict: "MADE_UP" })).toBe("UNKNOWN");
+});
+
+const MERGE_WORDS = ["ALREADY_SHADOWED", "DIFFERS_IN_SEVERAL_CELLS", "DIFFERENT_EFFECT", "DIFFERENT_INSTALL_ON", "ANCHOR_BLOCKED", "NOT_PROVEN", "NO_LONGER_A_CANDIDATE"];
+it("every merge refusal word has a sentence and a refused merge row reads it, never UNKNOWN", () => {
+  for (const word of MERGE_WORDS) {
+    expect(MERGE_REFUSAL_WORDS[word]).toBeTruthy();
+    expect(mergeResultWord(word)).toBe(MERGE_REFUSAL_WORDS[word]);
+    expect(mergeResultWord(word)).not.toBe("UNKNOWN");
+  }
+  expect(resultWord("ANCHOR_BLOCKED")).toBe("blocked by an anchor (unreadable rule)");
+});
+it("merge refusal items drop zero counts and read a word outside the list as UNKNOWN", () => {
+  expect(mergeRefusalItems({ ALREADY_SHADOWED: 2, DIFFERS_IN_SEVERAL_CELLS: 1, DIFFERENT_EFFECT: 0 })).toEqual([
+    { word: "ALREADY_SHADOWED", count: 2, text: MERGE_REFUSAL_WORDS.ALREADY_SHADOWED },
+    { word: "DIFFERS_IN_SEVERAL_CELLS", count: 1, text: MERGE_REFUSAL_WORDS.DIFFERS_IN_SEVERAL_CELLS }]);
+  expect(mergeRefusalItems({ MADE_UP: 3 })).toEqual([{ word: "MADE_UP", count: 3, text: "UNKNOWN" }]);
+  expect(mergeResultWord("MADE_UP")).toBe("UNKNOWN");
+  expect(mergeRefusalItems(undefined)).toEqual([]);
+});
+it("merge counts line prints UNKNOWN for a missing or non-numeric count, never 0", () => {
+  expect(mergeCountsLine(base)).toBe("UNKNOWN merges accepted; UNKNOWN pairs refused");
+  expect(mergeCountsLine({ ...base, mergesAccepted: 2, mergesRefused: { ALREADY_SHADOWED: 2, DIFFERENT_EFFECT: 1 } })).toBe("2 merges accepted; 3 pairs refused");
+  expect(mergeCountsLine({ ...base, mergesAccepted: "x" as never, mergesRefused: { A: "y" as never } })).toBe("UNKNOWN merges accepted; UNKNOWN pairs refused");
+});
+it("an empty merge pass says why, never reads a budget stop or an unknown as nothing found", () => {
+  const empty = { ...base, merges: [] };
+  expect(mergeEmptySentence({ ...empty, mergesEmptyReason: "no merge candidate" })).toBe(MERGE_EMPTY_REASON_WORDS["no merge candidate"]);
+  expect(mergeEmptySentence({ ...empty, mergesEmptyReason: "snapshot collection incomplete" })).toMatch(/incomplete/);
+  expect(mergeEmptySentence({ ...empty, mergesEmptyReason: "unsupported rulebase" })).toMatch(/not supported/);
+  expect(mergeEmptySentence({ ...empty, mergesEmptyReason: "made up" })).toBe("UNKNOWN");
+  expect(mergeEmptySentence({ ...empty, mergesBudgetStopped: true, mergesEmptyReason: null, mergesAccepted: 0 })).toBeNull();
+  expect(mergeEmptySentence({ ...empty, mergesBudgetStopped: false, mergesEmptyReason: null, mergesAccepted: 0 })).toBe("No adjacent pair of rules is offered as a merge.");
+  expect(mergeEmptySentence({ ...empty, mergesBudgetStopped: false, mergesEmptyReason: null, mergesAccepted: 3 })).toBe("UNKNOWN");
+  expect(mergeEmptySentence({ ...empty, mergesEmptyReason: null, mergesAccepted: 0 })).toBe("UNKNOWN");
 });

@@ -544,4 +544,32 @@ class PolicyHygieneFleetSummaryTest {
             assertFalse(json.contains(raw), "masked summary must not leak " + raw);
         }
     }
+
+    @Test void localGatewaysCoverageIsAbsentUntilReadThenIntegersOnlyAndSurvivesTheAiviewProjection() throws Exception {
+        doReturn(List.of()).when(query).catalog();
+        var summary = new PolicyHygieneFleetSummary(query);
+        assertFalse(summary.view().containsKey("localGateways"), "no coverage source: nothing is claimed");
+        summary.setCoverageSource(Map::of);
+        summary.refreshNext();
+        assertFalse(summary.view().containsKey("localGateways"), "unread coverage is absent, never zero");
+
+        summary.setCoverageSource(() -> Map.of("cisco_asa", new LocalFirewallPolicyService.GatewayCoverage(9, 5, 3, 1),
+            "fortinet", new LocalFirewallPolicyService.GatewayCoverage(4, 4, 0, 0)));
+        summary.refreshNext();
+        assertEquals(List.of("cisco_asa", "fortinet"), List.copyOf(((Map<?, ?>) summary.view().get("localGateways")).keySet()));
+        summary.setCoverageSource(() -> { throw new IllegalStateException("synthetic"); });
+        summary.refreshNext();
+        assertTrue(summary.view().containsKey("localGateways"), "a failed read keeps the last good coverage");
+
+        var names = new TopologyNamePseudonymizer(new byte[32]);
+        @SuppressWarnings("unchecked")
+        var masked = (Map<String, Object>) PolicyPrivacy.mask(summary.view(), "", names, new SubnetPreservingIpMasker(new byte[32]));
+        @SuppressWarnings("unchecked") var local = (Map<String, Map<String, Object>>) masked.get("localGateways");
+        assertEquals(Map.of("enrolled", 9, "listed", 5, "noStoredConfiguration", 3, "notReadable", 1), local.get("cisco_asa"));
+        assertEquals(Map.of("enrolled", 4, "listed", 4, "noStoredConfiguration", 0, "notReadable", 0), local.get("fortinet"));
+        String serialised = new ObjectMapper().writeValueAsString(masked);
+        assertFalse(serialised.contains("Withheld"), "the new key is not withheld for aiview");
+        assertEquals(Set.of("enrolled", "listed", "noStoredConfiguration", "notReadable"), local.get("cisco_asa").keySet(), "counts only: no id, name or serial");
+        assertTrue(local.values().stream().flatMap(m -> m.values().stream()).allMatch(v -> v instanceof Integer));
+    }
 }

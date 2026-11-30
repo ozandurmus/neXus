@@ -91,4 +91,37 @@ class LocalFirewallFortiGatePolicyTest {
         assertEquals(0, service.parseCount(), "FortiGate parses never count as Palo Alto parses");
         assertEquals(0, service.asaParseCount());
     }
+
+    /** Gateway coverage: counts only; readable, unreadable artefact, non-FortiGate text, and enrolled devices with no stored run. */
+    @Test void gatewayCoverageCountsListedUnreadableAndNoStoredConfigurationWithoutNamingDevices() throws Exception {
+        var db = mock(DSLContext.class);
+        @SuppressWarnings("unchecked") Result<org.jooq.Record> vendorRows = mock(Result.class);
+        List<org.jooq.Record> rows = List.of(row("dev-1", "synthetic-ok"), row("dev-2", "synthetic-text"), row("dev-3", "synthetic-broken"));
+        when(vendorRows.iterator()).thenAnswer(call -> rows.iterator());
+        when(vendorRows.isEmpty()).thenReturn(false);
+        when(db.fetch(anyString())).thenReturn(vendorRows);
+        var count = mock(org.jooq.Record.class);
+        when(count.get(0, Long.class)).thenReturn(5L); // five enrolled gateways; two have no stored configuration run at all
+        when(db.fetchOne(argThat((String sql) -> sql != null && sql.contains("'fortinet'") && sql.contains("count(*)")))).thenReturn(count);
+        TransactionBoundary tx = new TransactionBoundary() {
+            @Override public <T> T inTransaction(java.util.function.Function<DSLContext, T> work) { return work.apply(db); }
+        };
+        var store = mock(ArtefactStore.class);
+        when(store.retrieve(argThat(ref -> ref != null && ref.toString().contains("synthetic-ok")), any(), eq(false)))
+            .thenAnswer(call -> new ByteArrayInputStream(FGT.getBytes(StandardCharsets.UTF_8)));
+        when(store.retrieve(argThat(ref -> ref != null && ref.toString().contains("synthetic-text")), any(), eq(false)))
+            .thenAnswer(call -> new ByteArrayInputStream("<config/>".getBytes(StandardCharsets.UTF_8)));
+        when(store.retrieve(argThat(ref -> ref != null && ref.toString().contains("synthetic-broken")), any(), eq(false)))
+            .thenThrow(new IOException("synthetic retrieve failure"));
+        var service = new LocalFirewallPolicyService(tx, new ArtefactStoreAccess(store));
+
+        assertTrue(service.gatewayCoverage().isEmpty(), "before the list ran once the coverage is unknown, never zero");
+        service.fgtSnapshots();
+        var coverage = service.gatewayCoverage();
+        assertEquals(java.util.Set.of("fortinet"), coverage.keySet(), "the other vendor's list has not run, so it is absent");
+        assertEquals(new LocalFirewallPolicyService.GatewayCoverage(5, 1, 2, 2), coverage.get("fortinet"));
+        // A second pass answers the readable one from the cache and tries the failures again; the counts stay the same.
+        service.fgtSnapshots();
+        assertEquals(new LocalFirewallPolicyService.GatewayCoverage(5, 1, 2, 2), service.gatewayCoverage().get("fortinet"));
+    }
 }

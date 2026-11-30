@@ -12,6 +12,24 @@ import { m3 } from "../theme/m3Theme";
 import type { ContainerSummary } from "./PolicyScreen";
 import { snapshotFreshness } from "./PolicyRuleViewer";
 
+/**
+ * The sentence for enrolled Cisco ASA / FortiGate gateways that are not in the counts, from counts only; null when the
+ * coverage is absent (unknown is not a claim) or no gateway is missing.
+ */
+export function missingGatewaysSentence(coverage: PolicyHygieneSummary["localGateways"]): string | null {
+  const whole = (n: unknown) => (typeof n === "number" && Number.isInteger(n) && n > 0 ? n : 0);
+  const vendors = ([["Cisco ASA", coverage?.cisco_asa], ["FortiGate", coverage?.fortinet]] as const)
+    .map(([word, c]) => ({ word, none: whole(c?.noStoredConfiguration), unread: whole(c?.notReadable) }))
+    .filter(v => v.none + v.unread > 0);
+  if (vendors.length === 0) return null;
+  const none = vendors.reduce((sum, v) => sum + v.none, 0), unread = vendors.reduce((sum, v) => sum + v.unread, 0), total = none + unread;
+  const reasons = [
+    none > 0 ? `${none} ${none === 1 ? "has" : "have"} no stored configuration yet` : null,
+    unread > 0 ? `${unread} ${unread === 1 ? "has" : "have"} a stored configuration that could not be read` : null,
+  ].filter(Boolean).join(", ");
+  return `${total} enrolled ${vendors.map(v => v.word).join(" / ")} ${total === 1 ? "gateway is" : "gateways are"} not in these counts: ${reasons}. Their policy is UNKNOWN here, not 'no findings'.`;
+}
+
 /** Reason -> rule count as ranked list text: the largest `limit` entries ("reason (N rules)"), "+N more" for the rest; empty when the service sent no map. */
 export function reasonList(reasons: Record<string, number> | undefined, limit: number): { readonly shown: readonly string[]; readonly more: number } {
   if (!reasons) return { shown: [], more: 0 };
@@ -64,6 +82,7 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
   const haPairsCountedOnce = typeof haSummary?.haPairsCountedOnce === "number" && haSummary.haPairsCountedOnce > 0 ? haSummary.haPairsCountedOnce : 0;
   const haPairsDivergent = typeof haSummary?.haPairsDivergent === "number" && haSummary.haPairsDivergent > 0 ? haSummary.haPairsDivergent : 0;
   const haPairsUnknown = typeof haSummary?.haPairsUnknown === "number" && haSummary.haPairsUnknown > 0 ? haSummary.haPairsUnknown : 0;
+  const missingGateways = missingGatewaysSentence(summary?.localGateways);
   const analysed = summary ? summary.containers.length - summary.pending : 0;
   const packages = rows.reduce((sum, row) => sum + row.policyIds.length, 0);
   const stale = rows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now).state; return state === "stale" || state === "old"; });
@@ -92,6 +111,9 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
         </Typography>
       )}
       {(haPairsDivergent > 0 || haPairsCountedOnce > 0 || haPairsUnknown > 0) && <PolicyHaPairsList />}
+      {missingGateways && (
+        <Typography variant="body2" role="status" sx={{ color: m3.warningInk, fontWeight: 600, maxWidth: 820 }}>{missingGateways}</Typography>
+      )}
       {summary && summary.totals.unknown > 0 && <WhyUnknown summary={summary} />}
       <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 820 }}>
         Counts are rules carrying a finding of each class, read from each container's stored snapshot (time shown); a finding the stored evidence cannot decide is counted as UNKNOWN, never as clean.{haPairsCountedOnce > 0 ? ` Identical HA pairs (${plural(haPairsCountedOnce, "pair")}) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member.` : ""} Open a container below for the rules behind the numbers.
