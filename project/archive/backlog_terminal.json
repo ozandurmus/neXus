@@ -612,6 +612,15 @@
       "priority": "P1",
       "target": "ASA/FGT checklist",
       "note": ""
+    },
+    {
+      "id": "rule_object_usage__check_point_splunk_preset",
+      "category": "ui2",
+      "title": "Rule object usage and Cutover upload: Check Point (Splunk) export column preset with its measurement record - done when the preset test is on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT",
+      "note": ""
     }
   ]
 }
