@@ -478,6 +478,32 @@ public final class JooqScriptRepository implements ScriptRepository {
     }
 
     @Override
+    public List<ExpiredRunOutput> findRunsWithOutputOlderThan(Instant cutoff, Set<String> excludeJobIds, int limit) {
+        if (excludeJobIds == null || excludeJobIds.isEmpty()) {
+            return findRunsWithOutputOlderThan(cutoff, limit);
+        }
+        if (cutoff == null || limit <= 0) {
+            return List.of();
+        }
+        int bounded = Math.min(limit, 500);
+        Timestamp cutoffTs = Timestamp.from(cutoff);
+        var excluded = org.jooq.impl.DSL.list(excludeJobIds.stream().map(org.jooq.impl.DSL::val).toList());
+        return transactionBoundary.inTransaction(dsl -> dsl.fetch(
+                        "select job_id, output_artefact_ref from script_run "
+                                + "where state in ('COMPLETED', 'FAILED', 'TIMED_OUT', 'CANCELLED') "
+                                + "and coalesce(finished_at, requested_at) < {0} "
+                                + "and (output_artefact_ref is not null or output_tail is not null or output_wrapped_data_key is not null) "
+                                + "and job_id not in ({2}) "
+                                + "order by coalesce(finished_at, requested_at) asc, job_id asc limit {1}",
+                        cutoffTs, bounded, excluded)
+                .stream()
+                .map(row -> new ExpiredRunOutput(
+                        row.get("job_id", String.class),
+                        Optional.ofNullable(row.get("output_artefact_ref", String.class))))
+                .toList());
+    }
+
+    @Override
     public boolean clearExpiredRunOutput(String jobId, String actorFingerprint) {
         if (jobId == null || jobId.isBlank()) {
             return false;

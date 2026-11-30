@@ -20,6 +20,7 @@ import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
+import java.util.Set;
 import java.util.Optional;
 
 import org.jooq.SQLDialect;
@@ -266,6 +267,52 @@ class ScriptOutputRetentionQueryPostgresTest {
         assertEquals(500, listed(CUTOFF, Integer.MAX_VALUE).size());
         assertEquals(ids.subList(0, 500), listed(CUTOFF, 500));
         assertEquals(ids.subList(0, 499), listed(CUTOFF, 499));
+    }
+
+    @Test
+    void theExclusionVariantSkipsExcludedJobIdsKeepsTheOrderAndTheClampAndAnEmptySetIsTheOldQuery() throws SQLException {
+        String scriptId = createScript("exclude");
+        Instant tie = NOW.minus(Duration.ofDays(50));
+        finished("job-ex-b", scriptId, "COMPLETED", tie);
+        finished("job-ex-z-oldest", scriptId, "FAILED", tie.minus(MICRO));
+        finished("job-ex-c", scriptId, "TIMED_OUT", tie);
+        finished("job-ex-a", scriptId, "COMPLETED", tie);
+        finished("job-ex-0-newest", scriptId, "COMPLETED", tie.plusSeconds(1));
+
+        // An empty (or null) set is the two-argument query.
+        assertEquals(listed(CUTOFF, 100), excluding(Set.of(), 100));
+        assertEquals(listed(CUTOFF, 100), repo.findRunsWithOutputOlderThan(CUTOFF, null, 100).stream()
+                .map(ExpiredRunOutput::jobId).toList());
+        // Excluded ids are absent, the order (age, then job id) and the limit apply to what is left.
+        assertEquals(List.of("job-ex-a", "job-ex-b", "job-ex-c", "job-ex-0-newest"),
+                excluding(Set.of("job-ex-z-oldest"), 100));
+        assertEquals(List.of("job-ex-b", "job-ex-0-newest"), excluding(Set.of("job-ex-z-oldest", "job-ex-a", "job-ex-c"), 100));
+        assertEquals(List.of("job-ex-a", "job-ex-b"), excluding(Set.of("job-ex-z-oldest"), 2));
+        // An id that matches nothing, and a value that only looks like SQL, are plain bound values.
+        assertEquals(listed(CUTOFF, 100), excluding(Set.of("job-none", "x') or ('1'='1"), 100));
+        assertTrue(excluding(Set.of("job-ex-a"), 0).isEmpty());
+        assertTrue(repo.findRunsWithOutputOlderThan(null, Set.of("job-ex-a"), 10).isEmpty());
+        // Excluding every offered run leaves nothing.
+        assertTrue(excluding(Set.copyOf(listed(CUTOFF, 100)), 100).isEmpty());
+
+        // The 500-row clamp still applies to the variant, and excluded rows do not count against it.
+        Instant base = NOW.minus(Duration.ofDays(200));
+        List<String> ids = new ArrayList<>();
+        for (int i = 0; i < 520; i++) {
+            String id = String.format("job-exc-%04d", i);
+            admit(id, scriptId, base.plusSeconds(i));
+            ids.add(id);
+        }
+        jdbc("UPDATE script_run SET state = 'COMPLETED', outcome = 'SUCCESS', "
+                + "finished_at = requested_at + interval '1 second', output_tail = 'synthetic tail' "
+                + "WHERE job_id LIKE 'job-exc-%'");
+        assertEquals(ids.subList(0, 500), excluding(Set.of("job-ex-a"), 1000));
+        assertEquals(ids.subList(10, 510), excluding(Set.copyOf(ids.subList(0, 10)), Integer.MAX_VALUE));
+        assertEquals(ids.subList(0, 499), excluding(Set.of("job-ex-b"), 499));
+    }
+
+    private static List<String> excluding(Set<String> excluded, int limit) {
+        return repo.findRunsWithOutputOlderThan(CUTOFF, excluded, limit).stream().map(ExpiredRunOutput::jobId).toList();
     }
 
     // ------------------------------------------------------------------ the clear

@@ -531,6 +531,24 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_CONTRACT",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__retention_prune_no_starvation",
+      "category": "ui2",
+      "title": "Script output retention: a failing delete no longer blocks later expired runs - done when the starvation regression test passes",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__free_text_po",
+      "category": "ui2",
+      "title": "[PO] aiview and operator-typed free text - done when AiviewFailoverIncidentsSweepTest KNOWN_LEAKS is empty or accepted",
+      "status": "done",
+      "priority": "P1",
+      "target": "P1 run sheet s5",
+      "note": ""
     }
   ]
 }

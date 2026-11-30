@@ -21,11 +21,17 @@ import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 
 /**
- * Wires the serials and administrator names the aiview free-text masking uses ({@link FreeTextEstate}). Only those two
- * kinds: policy, rule and object names are ordinary words often enough that matching them in every response would
+ * Wires the serials and principal names the aiview free-text masking uses ({@link FreeTextEstate}). The principals are
+ * the USER column group of {@code JooqEstateNameRepository}: policy change authors, local logins and the failover
+ * requesters, approvers and releasers Overwatch stored. A name typed into free text that no stored principal column
+ * holds stays unrecognised (accepted residual, PO 2026-11-30). Only serials and
+ * principals: policy, rule and object names are ordinary words often enough that matching them in every response would
  * over-mask, and addresses and hostnames already have their own rules. The device read is the system-log view's own
- * ({@code SystemLogReadConfiguration#estateIdentities}); the administrator names come from the same column, through
- * the same shape and generic-word filters as {@link EstateNameCatalog}, plus a stop list of month and weekday names.
+ * ({@code SystemLogReadConfiguration#estateIdentities}); the principal names come from those columns, through
+ * the same shape and generic-word filters as {@link EstateNameCatalog}, plus a stop list of month and weekday names:
+ * a principal shorter than three characters, without a letter, numeric, address-like, id-like, made only of generic
+ * words (for example {@code admin} or {@code root}) or a calendar word is not matched and stays visible (documented
+ * residual; matching it would over-mask ordinary text).
  */
 @Configuration(proxyBeanMethods = false)
 public class FreeTextEstateConfiguration {

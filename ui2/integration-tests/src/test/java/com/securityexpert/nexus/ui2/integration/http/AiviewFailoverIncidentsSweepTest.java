@@ -67,7 +67,8 @@ import com.securityexpert.nexus.ui2.service.security.AiviewReachableRoutes;
  * body. Output names route, status and value <em>class</em> with a count -- never a value.
  *
  * <p>Planted per vendor family (Check Point twice, Palo Alto, Cisco ASA, FortiGate): the device host names, member
- * addresses and serials, the cluster name, and a principal named in free text; the free text sits in the incident run's
+ * addresses and serials, the cluster name, and three principals named in free text (a policy change author, a person
+ * Overwatch stored as an approval principal, and a name no stored principal column holds); the free text sits in the incident run's
  * message and failed check, the check-result JSON text of every run, the approval reason, the run message of the in-flight
  * and the readiness runs, and (Palo Alto) the config-sync result text and its follow-up refusal.</p>
  *
@@ -104,9 +105,11 @@ import com.securityexpert.nexus.ui2.service.security.AiviewReachableRoutes;
  *                                               below asserts that none of them is aiview-reachable except the readiness request)
  * </pre>
  *
- * <p>Result: no host name, member address, serial or cluster name survives anywhere, and the catalogued administrator is
- * masked; one finding is pinned in {@link #KNOWN_LEAKS} (an uncatalogued person named in free text). No production code is
- * changed by this lane.</p>
+ * <p>Result: no host name, member address, serial or cluster name survives anywhere, and every principal Overwatch stored
+ * (the policy change author and the person stored as the approver of an approval row) is masked, so {@link #KNOWN_LEAKS}
+ * is empty. One residual is accepted and pinned in {@link #ACCEPTED_RESIDUAL} (PO 2026-11-30, option (a)): a name typed
+ * into free text that no stored principal column holds stays unrecognised, because the free-text masker has no key to
+ * match it against. The residual is not closed: it is counted, and a change in its count fails the test.</p>
  *
  * <p>A refusal is "not covered", never "covered": the refusal body is asserted to carry no planted value, which proves
  * nothing about the data behind the route. If a gate entry is ever added for a refused route this test fails on the
@@ -123,42 +126,49 @@ class AiviewFailoverIncidentsSweepTest {
     /** What a planted value is; the only thing about a value this test ever prints. */
     enum ValueClass {
         HOSTNAME, CLUSTER_NAME, ADDRESS, SERIAL,
-        /** An administrator the estate name catalog knows (a policy change author): the free-text masker can replace it. */
+        /**
+         * A principal the estate name dictionary knows because Overwatch stored it (a policy change author, a failover
+         * requester or approver): the free-text masker replaces it, so it never survives.
+         */
         PRINCIPAL,
-        /** A person named in free text who appears in no catalog column: no key of its own, nothing to match it against. */
-        UNCATALOGUED_PRINCIPAL
+        /**
+         * A person named in free text who is in no stored principal column: no key of its own, nothing to match it against.
+         * The documented residual of PO decision 2026-11-30 (option (a)); never claimed closed.
+         */
+        ACCEPTED_RESIDUAL
     }
 
     /**
-     * Surviving raw values pinned by exact route and value class: {@code route -> (class -> count)}. Must equal the
-     * findings, so a new leak, a larger count, or a fix that shrinks a count without updating this map fails the test.
-     *
-     * <p><b>Finding (open, left for the lane that owns the shared masking advice):</b> a person named in free text who
-     * appears in no estate-catalog column survives in every failover free-text field aiview reads. The free-text masker
-     * ({@code FreeTextEstate}) replaces serials and the administrator names the estate name catalog knows (policy change
-     * authors); it has no key to recognise anyone else. Here the test plants one such name next to a catalogued one in the
-     * run message, the check-result text, the approval reason and the config-sync result and follow-up refusal: the
-     * catalogued administrator, every host name, member address, serial and cluster name are replaced everywhere (count 0),
-     * the uncatalogued name is returned verbatim on the 14 routes below. Whether production writes such a name into these
-     * fields is not established here: the run message and check text are worker-generated, the approval reason is typed by
-     * an administrator. The counts are the planted occurrences those routes return (summary routes carry the latest
-     * readiness checks; the run detail carries every check of the run).</p>
+     * Surviving planted values that are a leak, pinned by exact route and value class: {@code route -> (class -> count)}.
+     * Empty since 2026-11-30: every principal Overwatch stored is masked in free text (the estate dictionary reads the
+     * principal columns of the local credentials and of the failover tables, {@code JooqEstateNameRepository}). A new leak
+     * fails the test.
      */
-    static final Map<String, Map<ValueClass, Integer>> KNOWN_LEAKS = Map.ofEntries(
-            Map.entry("GET /api/v2/asa-failover/runs/*", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 9)),
-            Map.entry("GET /api/v2/asa-failover/summary", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 7)),
-            Map.entry("GET /api/v2/cp-failover/approvals", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 2)),
-            Map.entry("GET /api/v2/cp-failover/runs", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 1)),
-            Map.entry("GET /api/v2/cp-failover/runs/*", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 17)),
-            Map.entry("GET /api/v2/cp-failover/summary", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 7)),
-            Map.entry("GET /api/v2/fgt-failover/runs/*", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 9)),
-            Map.entry("GET /api/v2/fgt-failover/summary", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 7)),
-            Map.entry("GET /api/v2/pan-failover/approvals", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 1)),
-            Map.entry("GET /api/v2/pan-failover/config-syncs/*", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 2)),
-            Map.entry("GET /api/v2/pan-failover/runs", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 2)),
-            Map.entry("GET /api/v2/pan-failover/runs/*", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 18)),
-            Map.entry("GET /api/v2/pan-failover/summary", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 7)),
-            Map.entry("GET /api/v2/pan-failover/units", Map.of(ValueClass.UNCATALOGUED_PRINCIPAL, 2)));
+    static final Map<String, Map<ValueClass, Integer>> KNOWN_LEAKS = Map.of();
+
+    /**
+     * The accepted residual of option (a), pinned by exact route: a name typed into free text that no stored principal
+     * column holds ({@link Estate#unstored()}) is returned verbatim, because the free-text masker recognises only names it
+     * was given. Whether production writes such a name into these fields is not established here: the run message and check
+     * text are worker-generated, the approval reason is typed by an administrator. The counts are the planted occurrences
+     * those routes return (summary routes carry the latest readiness checks; the run detail carries every check of the
+     * run). The residual stays open: the count must match exactly, so a fix or a new exposure is noticed.
+     */
+    static final Map<String, Map<ValueClass, Integer>> ACCEPTED_RESIDUAL = Map.ofEntries(
+            Map.entry("GET /api/v2/asa-failover/runs/*", Map.of(ValueClass.ACCEPTED_RESIDUAL, 9)),
+            Map.entry("GET /api/v2/asa-failover/summary", Map.of(ValueClass.ACCEPTED_RESIDUAL, 7)),
+            Map.entry("GET /api/v2/cp-failover/approvals", Map.of(ValueClass.ACCEPTED_RESIDUAL, 2)),
+            Map.entry("GET /api/v2/cp-failover/runs", Map.of(ValueClass.ACCEPTED_RESIDUAL, 1)),
+            Map.entry("GET /api/v2/cp-failover/runs/*", Map.of(ValueClass.ACCEPTED_RESIDUAL, 17)),
+            Map.entry("GET /api/v2/cp-failover/summary", Map.of(ValueClass.ACCEPTED_RESIDUAL, 7)),
+            Map.entry("GET /api/v2/fgt-failover/runs/*", Map.of(ValueClass.ACCEPTED_RESIDUAL, 9)),
+            Map.entry("GET /api/v2/fgt-failover/summary", Map.of(ValueClass.ACCEPTED_RESIDUAL, 7)),
+            Map.entry("GET /api/v2/pan-failover/approvals", Map.of(ValueClass.ACCEPTED_RESIDUAL, 1)),
+            Map.entry("GET /api/v2/pan-failover/config-syncs/*", Map.of(ValueClass.ACCEPTED_RESIDUAL, 2)),
+            Map.entry("GET /api/v2/pan-failover/runs", Map.of(ValueClass.ACCEPTED_RESIDUAL, 2)),
+            Map.entry("GET /api/v2/pan-failover/runs/*", Map.of(ValueClass.ACCEPTED_RESIDUAL, 18)),
+            Map.entry("GET /api/v2/pan-failover/summary", Map.of(ValueClass.ACCEPTED_RESIDUAL, 7)),
+            Map.entry("GET /api/v2/pan-failover/units", Map.of(ValueClass.ACCEPTED_RESIDUAL, 2)));
 
     /** Routes aiview must be refused on (401/403), with nothing in the refusal: NOT COVERED. */
     static final Set<String> MUST_BE_REFUSED = Set.of(
@@ -316,7 +326,7 @@ class AiviewFailoverIncidentsSweepTest {
 
     /** Every planted raw value, generated per run. */
     record Estate(Pair cp1, Pair cp2, Pair pan, Pair asa, Pair fgt, String principal, String stranger,
-            Map<String, ValueClass> raw) {
+            String unstored, Map<String, ValueClass> raw) {
 
         static Estate generate() {
             int base = 20 + RANDOM.nextInt(150);
@@ -337,8 +347,10 @@ class AiviewFailoverIncidentsSweepTest {
             }
             raw.put(principal, ValueClass.PRINCIPAL);
             String stranger = "rev" + tag() + ".desk";
-            raw.put(stranger, ValueClass.UNCATALOGUED_PRINCIPAL);
-            return new Estate(cp1, cp2, pan, asa, fgt, principal, stranger, Map.copyOf(raw));
+            raw.put(stranger, ValueClass.PRINCIPAL);
+            String unstored = "gst" + tag() + ".lead";
+            raw.put(unstored, ValueClass.ACCEPTED_RESIDUAL);
+            return new Estate(cp1, cp2, pan, asa, fgt, principal, stranger, unstored, Map.copyOf(raw));
         }
 
         List<Pair> pairs() {
@@ -403,6 +415,7 @@ class AiviewFailoverIncidentsSweepTest {
             markers.put(p.b().id(), "member-" + p.name() + "-b");
         }
         seedKnownAdministrator(e);
+        seedStoredApprovalPrincipal(e);
         var repo = new JooqCpFailoverRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)),
                 true, JobWindowTestPolicy.PERMISSIVE);
         // Readiness runs first (they do not hold the fleet fence), then the stopped runs (their incidents are per unit), and the
@@ -419,7 +432,8 @@ class AiviewFailoverIncidentsSweepTest {
     /**
      * The known administrator: a policy change author. That is where the estate name catalog learns administrators
      * ({@code policy_rule_history.changed_by} and the {@code last-modifier} of a snapshot rule), so the free-text masker
-     * can replace this name; the other principal appears in no catalog column.
+     * can replace this name. The two other planted names are not in that column: {@link Estate#stranger()} is stored as an
+     * approval principal ({@link #seedStoredApprovalPrincipal}), {@link Estate#unstored()} is stored nowhere.
      */
     private static void seedKnownAdministrator(Estate e) throws Exception {
         String policyId = "policy-" + UUID.randomUUID();
@@ -445,16 +459,30 @@ class AiviewFailoverIncidentsSweepTest {
         }
     }
 
+    /**
+     * The stranger is a person Overwatch stored: the approver of a window-only approval row (V101: the legacy shape a
+     * request revision of null keeps readable; the row names no planted cluster, so it adds nothing to a route's content).
+     * The estate dictionary reads {@code failover_approval.initiated_by} and {@code approved_by}.
+     */
+    private static void seedStoredApprovalPrincipal(Estate e) throws Exception {
+        try (Connection c = fixture.migrateConnection()) {
+            audited(c, Ui2Rows.ACTOR, () -> exec(c, "insert into failover_approval(approval_id, cluster_ref, window_from, "
+                    + "window_until, reason, approved_by, initiated_by) values (?, ?, now() - interval '2 days', "
+                    + "now() - interval '1 day', 'window-only approval', ?, ?)",
+                    UUID.randomUUID().toString(), "unit-stored-" + tag(), e.stranger(), e.stranger()));
+        }
+    }
+
     private static String freeText(Estate e, Pair p, String what) {
         return what + " on " + p.a().hostname() + " (" + p.a().address() + ", serial " + p.a().serial() + ") and "
                 + p.b().hostname() + " (" + p.b().address() + ", serial " + p.b().serial() + ") of " + p.cluster()
-                + " requested by " + e.principal() + " and reviewed by " + e.stranger();
+                + " requested by " + e.principal() + " and reviewed by " + e.stranger() + " and countersigned by " + e.unstored();
     }
 
     private static String checkJson(Estate e, Pair p, Device d, String role) throws Exception {
         return JSON.writeValueAsString(Map.of("role", role, "failoverOn", true, "mode", "active-passive",
                 "detail", "member " + d.hostname() + " at " + d.address() + " serial " + d.serial() + " of " + p.cluster()
-                        + " noted by " + e.principal() + " and " + e.stranger()));
+                        + " noted by " + e.principal() + " and " + e.stranger() + " and " + e.unstored()));
     }
 
     private static void checks(JooqCpFailoverRepository repo, Estate e, Pair p, String run) throws Exception {
@@ -782,8 +810,14 @@ class AiviewFailoverIncidentsSweepTest {
                 assertEquals(200, status.get(call.key()), call.key() + " must answer 200 with seeded data (best status over its calls)");
             }
         }
-        assertEquals(KNOWN_LEAKS, leaks,
+        Map<String, Map<ValueClass, Integer>> residual = new TreeMap<>();
+        Map<String, Map<ValueClass, Integer>> otherLeaks = new TreeMap<>();
+        leaks.forEach((route, byClass) -> byClass.forEach((cls, n) -> (cls == ValueClass.ACCEPTED_RESIDUAL ? residual : otherLeaks)
+                .computeIfAbsent(route, k -> new TreeMap<>()).put(cls, n)));
+        assertEquals(KNOWN_LEAKS, otherLeaks,
                 "planted raw value counts surviving in aiview GET bodies per (route, value class); KNOWN_LEAKS must match exactly");
+        assertEquals(ACCEPTED_RESIDUAL, residual,
+                "a name no stored principal column holds stays unrecognised: the accepted residual, pinned per route");
     }
 
     /** The counter itself: an address is not matched as the prefix of a longer address, names match case-insensitively. */

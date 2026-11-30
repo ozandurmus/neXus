@@ -766,15 +766,6 @@
       "note": ""
     },
     {
-      "id": "aiview_masking_leak_audit__free_text_po",
-      "category": "ui2",
-      "title": "[PO] aiview and operator-typed free text - done when AiviewFailoverIncidentsSweepTest KNOWN_LEAKS is empty or accepted",
-      "status": "planned",
-      "priority": "P1",
-      "target": "P1 run sheet s5",
-      "note": ""
-    },
-    {
       "id": "aiview_masking_leak_audit__live_probe",
       "category": "ui2",
       "title": "[REAL-ENV] Live counts-only leak probe - done when run sheet section 5 counts are recorded",
