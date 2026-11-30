@@ -44,7 +44,30 @@ const FIXED: Readonly<Record<string, FailureWords>> = {
   API_RESPONSE_ERROR: { sentence: "The management API answered with an error." },
   INVALID_OR_INCOMPLETE_RESPONSE: { sentence: "The reply was invalid or incomplete." },
   VENDOR_NAME_NOT_UNIQUE: { sentence: "The vendor reported a name that is not unique." },
+  // Recorded by the ASA / FortiGate mappers on a stored snapshot; the configuration itself was read. Lookup, hygiene and
+  // Trace answer UNKNOWN for a snapshot that carries any failure. None of these is temporary: a re-collection of an
+  // unchanged configuration reads the same, so no retry hint.
+  FGT_CONFIG_UNBALANCED: {
+    sentence: "The configuration was read, but its block structure is damaged (a stray next or end, an unclosed quote, or a block left open), so the policy list cannot be proven complete and the implicit deny is not a fact. Lookups, hygiene and Trace answer UNKNOWN for this snapshot.",
+  },
+  FGT_DEFAULTS_UNPROVEN: {
+    sentence: "The configuration was read, but the defaults of this FortiOS minor version are not proven, so a setting the configuration omits is UNKNOWN for the rules and objects that depend on it.",
+  },
+  FGT_UNSUPPORTED_MODE: {
+    sentence: "The configuration was read, but the VDOM is in transparent mode or NGFW policy-based mode, which is not evaluated, so no rules are recorded and its policy is UNKNOWN.",
+  },
+  ASA_UNSUPPORTED_MODE: {
+    sentence: "The configuration was read, but the device is in transparent mode or multiple-context mode, which is not evaluated, so no rules are recorded and its policy is UNKNOWN.",
+  },
+  ASA_NAT_SECTION2_ORDER_UNPROVEN: {
+    sentence: "The configuration was read, but two section 2 object NAT rules cannot be ordered by the documented keys, so the NAT order is kept as configured and NAT answers are UNKNOWN.",
+  },
 };
+
+/** The fixed-token failures the ASA / FortiGate mappers record on a snapshot (their reason is the bare token). */
+export const MAPPER_FAILURE_TOKENS: readonly string[] = ["FGT_CONFIG_UNBALANCED", "FGT_DEFAULTS_UNPROVEN", "FGT_UNSUPPORTED_MODE",
+  "ASA_UNSUPPORTED_MODE", "ASA_NAT_SECTION2_ORDER_UNPROVEN"];
+export const isMapperFailure = (reason: string) => MAPPER_FAILURE_TOKENS.includes(reason);
 
 /** The words for one code; a pattern code keeps its number (or error type) in the sentence. */
 export function failureWords(code: string): FailureWords {

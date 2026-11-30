@@ -1665,6 +1665,33 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__smtp_relay_credential",
+      "category": "ui2",
+      "title": "Script Execution: SMTP relay credential from the credential store (contract 3.5) - done when AUTH works over STARTTLS and the tests are on main",
+      "status": "done",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__snapshot_failure_words",
+      "category": "policy",
+      "title": "ASA/FortiGate: snapshot failures from the mapper read in words on the Policy screen - done when the five mapper tokens have sentences, pass the AIView allowlist and are pinned by tests",
+      "status": "done",
+      "priority": "P1",
+      "target": "lane/q-20261130-0258-G1175-D11-p1-asa-fgt-snapshot-failure-words",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__trace_nat_reason_words",
+      "category": "policy",
+      "title": "Trace: hop NAT reason codes read in words - done when every HopNatEvaluator reason has a sentence and a test pins the list",
+      "status": "done",
+      "priority": "P1",
+      "target": "q-20261130-0258-G1176-D12-p1-trace-nat-reason-words",
+      "note": ""
     }
   ]
 }

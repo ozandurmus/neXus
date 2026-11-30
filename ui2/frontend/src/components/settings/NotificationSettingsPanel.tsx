@@ -15,9 +15,11 @@ import { M3Button } from "../../shell/M3Widgets";
 import { RestrictedPanel } from "../../shell/States";
 import {
   getNotificationSettings,
+  listCredentials,
   saveNotificationSettings,
   testNotification,
   type ApiError,
+  type CredentialView,
   type NotificationSettingsView,
   type NotificationRouteView,
 } from "../../auth/adminApi";
@@ -35,6 +37,59 @@ const TYPES: { type: NotificationRouteView["type"]; title: string; description: 
   { type: "device_crash_file", title: "Device crash and dump files", description: "New crash or process-dump files on a managed gateway: process, count and time" },
   { type: "backup_size_anomaly", title: "Backup size deviation", description: "A backup far above its device's own history or its vendor's fleet, or carrying firewall log files: sizes and ratio only" },
 ];
+
+/** Kinds with a user name and a password: the only ones the relay login (AUTH PLAIN / LOGIN) can use. */
+const LOGIN_KINDS: readonly CredentialView["kind"][] = ["ssh_password", "api_password"];
+
+/**
+ * One optional credential-store reference for the relay login (contract 3.5). Only the reference id and its display name
+ * are shown; the secret never reaches this screen. Empty means no login.
+ */
+function RelayCredentialField({ value, credentials, credentialsError, starttls, problem, onChange }: {
+  readonly value: string;
+  readonly credentials: readonly CredentialView[] | null;
+  readonly credentialsError: string | null;
+  readonly starttls: boolean;
+  readonly problem?: string;
+  readonly onChange: (ref: string) => void;
+}) {
+  const options = (credentials ?? []).filter((c) => LOGIN_KINDS.includes(c.kind));
+  const known = options.some((c) => c.credential_reference_id === value);
+  const helper = problem
+    ?? (credentialsError ? `The credential list could not be read: ${credentialsError}`
+      : credentials === null ? "Loading credential references…"
+        : "Optional. Pick a stored user name and password credential (manage them under Administration › Device registry › Credentials). Empty sends no login.");
+  return (
+    <Stack spacing={1} data-testid="relay-credential">
+      <TextField
+        select
+        label="Relay credential"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        error={!!problem}
+        helperText={helper}
+        fullWidth
+        SelectProps={{ displayEmpty: true }}
+        InputLabelProps={{ shrink: true }}
+      >
+        <MenuItem value="">None (no login)</MenuItem>
+        {value !== "" && !known && credentials !== null && (
+          <MenuItem value={value}>{`${value} (not in the credential list)`}</MenuItem>
+        )}
+        {options.map((c) => (
+          <MenuItem key={c.credential_reference_id} value={c.credential_reference_id}>
+            {`${c.display_name} (${c.credential_reference_id}${c.username ? ` · ${c.username}` : ""})`}
+          </MenuItem>
+        ))}
+      </TextField>
+      {value !== "" && !starttls && (
+        <Alert severity="warning" data-testid="relay-credential-starttls-warning">
+          Relay credential needs STARTTLS: with STARTTLS off no mail is sent, because the login is never sent in clear text.
+        </Alert>
+      )}
+    </Stack>
+  );
+}
 
 function problemsOf(err: unknown): string {
   const body = (err as ApiError)?.body as { problems?: string[]; error?: string } | undefined;
@@ -54,6 +109,20 @@ export function NotificationSettingsPanel({ canChangeIdentity = true }: { readon
   const [problems, setProblems] = useState<string[]>([]);
 
   const [restricted, setRestricted] = useState(false);
+  // The same reference list the script editor offers; null while loading, [] when it could not be read.
+  const [credentials, setCredentials] = useState<readonly CredentialView[] | null>(null);
+  const [credentialsError, setCredentialsError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    listCredentials()
+      .then((res) => { if (!cancelled) setCredentials(res.credentials ?? []); })
+      .catch((e: unknown) => {
+        if (cancelled) return;
+        setCredentials([]);
+        setCredentialsError(problemsOf(e));
+      });
+    return () => { cancelled = true; };
+  }, []);
   useEffect(() => {
     getNotificationSettings().then(setS).catch((e) => {
       if ((e as ApiError)?.status === 403) {
@@ -138,13 +207,21 @@ export function NotificationSettingsPanel({ canChangeIdentity = true }: { readon
 
       <Card variant="outlined"><CardContent><Stack spacing={2}>
         <Typography variant="h6">Mail relay</Typography>
-        <Typography variant="body2" color="text.secondary">Standard SMTP relay without an account; the relay must accept mail from this server's address.</Typography>
+        <Typography variant="body2" color="text.secondary">Standard SMTP relay. Without a relay credential no login is sent and the relay must accept mail from this server's address.</Typography>
         <FormControlLabel control={<Switch checked={s.smtp_enabled} onChange={(e) => change("smtp_enabled", e.target.checked)} />} label="Send mail through an internal relay" />
         <Stack direction={{ xs: "column", sm: "row" }} spacing={2}>
           <TextField label="Relay host" value={s.smtp_host ?? ""} onChange={(e) => change("smtp_host", e.target.value)} fullWidth autoComplete="off" />
           <TextField label="Port" type="number" value={s.smtp_port} onChange={(e) => change("smtp_port", Number(e.target.value))} sx={{ width: { sm: 130 } }} />
         </Stack>
         <FormControlLabel control={<Switch checked={s.smtp_starttls} onChange={(e) => change("smtp_starttls", e.target.checked)} />} label="STARTTLS (certificate verified against the corporate CA)" />
+        <RelayCredentialField
+          value={s.smtp_credential_ref ?? ""}
+          credentials={credentials}
+          credentialsError={credentialsError}
+          starttls={s.smtp_starttls}
+          problem={fieldProblem("relay credential")}
+          onChange={(ref) => change("smtp_credential_ref", ref === "" ? null : ref)}
+        />
         <TextField label="From address" value={s.smtp_from ?? ""} onChange={(e) => change("smtp_from", e.target.value)} error={!!fieldProblem("from address")} helperText={fieldProblem("from address")} fullWidth />
         <TextField label="Default recipients" value={s.smtp_to ?? ""} onChange={(e) => change("smtp_to", e.target.value)} error={problems.some((p) => p.startsWith("not an e-mail address:"))} helperText={problems.find((p) => p.startsWith("not an e-mail address:")) ?? "Comma separated; used by types without their own list."} fullWidth />
       </Stack></CardContent></Card>

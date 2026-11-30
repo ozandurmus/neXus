@@ -42,7 +42,7 @@ import { useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { statusWord } from "../shell/presenters";
 import { csvCell } from "./offlineCsv";
 import { plural } from "../shell/plural";
-import { NOT_ITEMISED, failureLines, failureProblem } from "./policyCollectionFailureWords";
+import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
 
 // The policy page API returns a fixed 200 rules per page (PolicyQueryService.page); the client does not choose it.
 const RULE_PAGE_SIZE = 200;
@@ -858,7 +858,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             {data && !!data.failures?.length && <Box><Chip color="warning" label={data.failures.every(isUnknownPart) ? "Complete · some parts unknown" : "Partial snapshot · incomplete"} />
                 {data.failures.map(f => isUnknownPart(f)
                   ? <Box key={f.layerRef} role="status"><Typography variant="body2">{UNKNOWN_PART_SENTENCE}</Typography></Box>
-                  : <Box key={f.layerRef} role="alert"><Typography variant="body2">{f.layerName || f.layerRef}{f.offset !== undefined ? ` · offset ${f.offset}` : ""}: {failureSentence(f.reason)}</Typography><FailureDetails reason={f.reason} allowed={canCollect} /></Box>)}</Box>}
+                  : <Box key={f.layerRef} role="alert"><Typography variant="body2">{f.layerName || f.layerRef}{f.offset !== undefined ? ` · offset ${f.offset}` : ""}: {isMapperFailure(f.reason) ? `${failureText(f.reason)} (${f.reason})` : failureSentence(f.reason)}</Typography><FailureDetails reason={f.reason} allowed={canCollect} /></Box>)}</Box>}
             {selected && <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
               <TextField select label="Usage filter" size="small" value={usage} sx={{ minWidth: 200, flex: "none" }} onChange={e => { setUsage(e.target.value as UsagePreset); setPage(0); }}>
                 <MenuItem value="">All usage evidence</MenuItem><MenuItem value="unused90">Unused 90 d</MenuItem><MenuItem value="inactive">Unused N days</MenuItem>

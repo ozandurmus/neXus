@@ -100,6 +100,8 @@ final class NexusSessionCli {
         System.out.println("  devices");
         System.out.println("  system-pods | storage                          service view (pods, CPU, memory) and storage use");
         System.out.println("  notifications | notifications-test <syslog|mail>  remote logging / SMTP relay settings and a test send");
+        System.out.println("  notifications-relay-credential [<referenceId>|none]  show or set the SMTP relay login (a credential-store reference id;");
+        System.out.println("                                                 never a secret); none = no login. A login needs STARTTLS on");
         System.out.println("  ldap                                           LDAP (Active Directory) settings; never the bind password");
         System.out.println("  ldap-set <settings.json> [--password-file <f>] save LDAP settings; the bind password is prompted");
         System.out.println("                                                 (blank keeps the stored one for the same servers)");
@@ -217,6 +219,7 @@ final class NexusSessionCli {
                 case "system-pods" -> print(call("GET", "/api/v2/system/pods", null));
                 case "storage" -> print(call("GET", "/api/v2/system/storage", null));
                 case "notifications" -> print(call("GET", "/api/v2/config/notifications", null));
+                case "notifications-relay-credential" -> relayCredential(args);
                 case "ldap" -> print(call("GET", LDAP_SETTINGS, null));
                 case "ldap-set" -> ldapSet(args);
                 case "ldap-test" -> ldapTest(args);
@@ -539,6 +542,34 @@ final class NexusSessionCli {
         UsageException(String message) {
             super(message);
         }
+    }
+
+    private static final String NOTIFICATIONS = "/api/v2/config/notifications";
+    private static final Pattern RELAY_CREDENTIAL_FIELD = Pattern.compile("\"smtp_credential_ref\"\\s*:\\s*(null|\"(?:[^\"\\\\]|\\\\.)*\")");
+
+    /**
+     * SMTP relay login (SCRIPT_EXECUTION_CONTRACT 3.5): without an argument the current reference id; with one, the saved
+     * notification settings are read, the one field is replaced, and they are saved through the same route the screen uses
+     * (security_admin, validated and audited there). Only the reference id is ever read or sent, never a secret.
+     */
+    private int relayCredential(String[] args) throws IOException, InterruptedException {
+        HttpResponse<byte[]> current = call("GET", NOTIFICATIONS, null);
+        if (current.statusCode() / 100 != 2) {
+            return print(current);
+        }
+        if (args.length < 2) {
+            Matcher found = RELAY_CREDENTIAL_FIELD.matcher(new String(current.body(), StandardCharsets.UTF_8));
+            System.out.println("{\"smtp_credential_ref\":" + (found.find() ? found.group(1) : "null") + "}");
+            return 0;
+        }
+        String value = "none".equals(args[1]) ? "null" : "\"" + escape(args[1]) + "\"";
+        String body = new String(current.body(), StandardCharsets.UTF_8);
+        String replacement = Matcher.quoteReplacement("\"smtp_credential_ref\":" + value);
+        Matcher found = RELAY_CREDENTIAL_FIELD.matcher(body);
+        String updated = found.find()
+                ? found.replaceFirst(replacement)
+                : body.replaceFirst("\\{", Matcher.quoteReplacement("{\"smtp_credential_ref\":" + value + ","));
+        return print(call("PUT", NOTIFICATIONS, updated));
     }
 
     private static void require(String[] args, int count, String usage) {

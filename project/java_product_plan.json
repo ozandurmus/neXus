@@ -423,6 +423,7 @@
     "policy_insights_p3_counter_samples_contract_review": "java_feature",
     "policy_change_event_trigger": "java_feature",
     "script_execution_module__s35c_wording": "java_feature",
+    "script_execution_module__smtp_relay_credential": "java_feature",
     "script_execution_module__real_env_run": "java_feature",
     "aiview_masking_leak_audit__free_text_po": "java_debt",
     "aiview_masking_leak_audit__live_probe": "java_debt",
@@ -472,6 +473,7 @@
     "asa_fortigate_policy_model__trace": "java_feature",
     "asa_fortigate_policy_model__ui_cli_parity": "java_feature",
     "asa_fortigate_policy_model__ha_pairs": "java_feature",
+    "asa_fortigate_policy_model__snapshot_failure_words": "java_feature",
     "rule_recertification_campaigns__contract_rev2": "java_feature",
     "recertification_council__packet": "java_feature",
     "policy_collection_gaps__cp_gateway_d1": "java_feature",
@@ -490,7 +492,8 @@
     "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",
-    "aci_segmentation_step1__segment_list_last_verdict": "java_feature"
+    "aci_segmentation_step1__segment_list_last_verdict": "java_feature",
+    "asa_fortigate_policy_model__trace_nat_reason_words": "java_feature"
   },
   "converted_lessons": [
     {
