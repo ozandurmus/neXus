@@ -110,22 +110,120 @@ class CutoverAssessmentControllerTest {
     @Test void anEmptyFlowPageOfAnExpiredAssessmentSaysTheRowsWereRemovedByRetention() {
         String id = "00000000-0000-4000-8000-0000000000b1";
         when(repository.findAssessment(id)).thenReturn(Optional.of("{\"assessmentId\":\"" + id + "\"}"));
-        when(repository.flowCount(id, "FLOW", "WOULD_DROP")).thenReturn(0L);
-        when(repository.flows(id, "FLOW", "WOULD_DROP", 0)).thenReturn(List.of());
+        when(repository.flowCount(id, "FLOW", "WOULD_DROP", null)).thenReturn(0L);
+        when(repository.flows(id, "FLOW", "WOULD_DROP", null, 0)).thenReturn(List.of());
         when(repository.flowsExpired(id, CutoverFlowRetention.RETENTION_DAYS)).thenReturn(true);
         for (boolean masked : new boolean[] {false, true}) {
-            var body = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", masked)).getBody()).body();
+            var body = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", masked)).getBody()).body();
             assertEquals(true, body.get("flowsExpired")); assertEquals(90, body.get("retentionDays")); assertEquals(0L, body.get("total"));
         }
         // A young assessment with no row in this decision keeps the plain empty answer.
         when(repository.flowsExpired(id, CutoverFlowRetention.RETENTION_DAYS)).thenReturn(false);
-        var young = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false)).getBody()).body();
+        var young = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false)).getBody()).body();
         assertFalse(young.containsKey("flowsExpired")); assertFalse(young.containsKey("retentionDays"));
         // A page that has rows never asks the retention read.
         clearInvocations(repository);
-        when(repository.flowCount(id, "FLOW", null)).thenReturn(1L);
-        when(repository.flows(id, "FLOW", null, 0)).thenReturn(List.of("{\"flowSource\":\"192.0.2.9\"}"));
-        controller.flows(id, "FLOW", null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false));
+        when(repository.flowCount(id, "FLOW", null, null)).thenReturn(1L);
+        when(repository.flows(id, "FLOW", null, null, 0)).thenReturn(List.of("{\"flowSource\":\"192.0.2.9\"}"));
+        controller.flows(id, "FLOW", null, null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false));
         verify(repository, never()).flowsExpired(anyString(), anyInt());
+    }
+
+    static final String REASON_ASSESSMENT = "00000000-0000-4000-8000-0000000000c1";
+    static final String PHRASE = "first matching rule";
+
+    private void reasonFixture() {
+        var id = REASON_ASSESSMENT;
+        when(repository.findAssessment(id)).thenReturn(Optional.of("{\"assessmentId\":\"" + id + "\"}"));
+        when(repository.flowReasonCounts(id, "NOT_DECIDED")).thenReturn(List.of(new CutoverRepository.ReasonCount(PHRASE, 3),
+            new CutoverRepository.ReasonCount("VENDOR_POLICY_NOT_COLLECTED", 2), new CutoverRepository.ReasonCount("UNKNOWN", 1)));
+        when(repository.flowCount(id, "FLOW", "NOT_DECIDED", null)).thenReturn(6L);
+        when(repository.flows(id, "FLOW", "NOT_DECIDED", null, 0)).thenReturn(List.of("{\"flowSource\":\"192.0.2.9\",\"decision\":\"NOT_DECIDED\",\"decisionReason\":\"" + PHRASE + "\"}"));
+        when(repository.flowCount(id, "FLOW", "NOT_DECIDED", PHRASE)).thenReturn(3L);
+        when(repository.flows(id, "FLOW", "NOT_DECIDED", PHRASE, 0)).thenReturn(List.of("{\"flowSource\":\"192.0.2.9\",\"decision\":\"NOT_DECIDED\",\"decisionReason\":\"" + PHRASE + "\"}"));
+        when(repository.flowCount(id, "FLOW", "NOT_DECIDED", "UNKNOWN")).thenReturn(1L);
+        when(repository.flowCount(id, "FLOW", "NOT_DECIDED", "NO_SUCH_REASON")).thenReturn(0L);
+    }
+    private Map<String, Object> flowsBody(String decision, String kind, String reason, boolean masked) {
+        var response = controller.flows(REASON_ASSESSMENT, kind, decision, reason, 0, request("GET", "/api/v2/cutover/assessments/" + REASON_ASSESSMENT + "/flows", masked));
+        assertEquals(200, response.getStatusCode().value());
+        return ((CutoverResponse) response.getBody()).body();
+    }
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> countsOf(Map<String, Object> body) { return (List<Map<String, Object>>) body.get("reasonCounts"); }
+
+    @Test void theNotDecidedAnswerCountsEveryReasonAcrossTheWholeDecisionAndTheFilterOnlyNarrowsTheRows() {
+        reasonFixture();
+        var all = flowsBody("NOT_DECIDED", "FLOW", null, false);
+        assertEquals(6L, all.get("total"));
+        assertEquals(List.of(Map.of("decisionReason", PHRASE, "count", 3L), Map.of("decisionReason", "VENDOR_POLICY_NOT_COLLECTED", "count", 2L),
+            Map.of("decisionReason", "UNKNOWN", "count", 1L)), countsOf(all));
+        assertEquals(((Number) all.get("total")).longValue(), countsOf(all).stream().mapToLong(c -> ((Number) c.get("count")).longValue()).sum());
+        assertFalse(all.containsKey("reasonCountsMore"));
+
+        var narrowed = flowsBody("NOT_DECIDED", "FLOW", PHRASE, false);
+        assertEquals(3L, narrowed.get("total")); assertEquals(1, ((List<?>) narrowed.get("items")).size());
+        assertEquals(countsOf(all), countsOf(narrowed), "the counts cover the whole decision, never the filter");
+        // UNKNOWN is a reason like any other, and an unknown well-formed reason simply has no rows.
+        assertEquals(1L, flowsBody("NOT_DECIDED", "FLOW", "UNKNOWN", false).get("total"));
+        var none = flowsBody("NOT_DECIDED", "FLOW", "NO_SUCH_REASON", false);
+        assertEquals(0L, none.get("total")); assertEquals(List.of(), none.get("items")); assertEquals(3, countsOf(none).size());
+        // Only the not-decided flow answer carries the list.
+        when(repository.flowCount(REASON_ASSESSMENT, "FLOW", "WOULD_DROP", null)).thenReturn(0L);
+        assertFalse(flowsBody("WOULD_DROP", "FLOW", null, false).containsKey("reasonCounts"));
+        assertFalse(flowsBody(null, "FLOW", null, false).containsKey("reasonCounts"));
+        assertFalse(flowsBody(null, "MISSING_RULE", null, false).containsKey("reasonCounts"));
+    }
+
+    @Test void moreThanFiftyReasonsAreCappedAndTheRestIsCounted() {
+        var id = REASON_ASSESSMENT;
+        when(repository.findAssessment(id)).thenReturn(Optional.of("{}"));
+        var many = new ArrayList<CutoverRepository.ReasonCount>();
+        for (int i = 0; i < 53; i++) many.add(new CutoverRepository.ReasonCount("REASON_" + i, 100 - i));
+        when(repository.flowReasonCounts(id, "NOT_DECIDED")).thenReturn(many);
+        var body = flowsBody("NOT_DECIDED", "FLOW", null, false);
+        assertEquals(50, countsOf(body).size()); assertEquals(3, body.get("reasonCountsMore"));
+        assertEquals("REASON_0", countsOf(body).get(0).get("decisionReason"));
+    }
+
+    @Test void aMalformedReasonOrOneWithAnotherKindIsRefusedBeforeAnyRead() {
+        reasonFixture();
+        String path = "/api/v2/cutover/assessments/" + REASON_ASSESSMENT + "/flows";
+        for (String bad : List.of("bad<reason>", "x".repeat(201), "", "a%20b", "line\nbreak", "quote'd", "semi\"colon"))
+            assertEquals(400, controller.flows(REASON_ASSESSMENT, "FLOW", "NOT_DECIDED", bad, 0, request("GET", path, false)).getStatusCode().value(), bad);
+        var refused = controller.flows(REASON_ASSESSMENT, "FLOW", "NOT_DECIDED", "bad<reason>", 0, request("GET", path, false));
+        assertTrue(String.valueOf(refused.getBody()).contains("INVALID_REASON"));
+        var otherKind = controller.flows(REASON_ASSESSMENT, "MISSING_RULE", null, PHRASE, 0, request("GET", path, false));
+        assertEquals(400, otherKind.getStatusCode().value()); assertTrue(String.valueOf(otherKind.getBody()).contains("INVALID_REASON"));
+        verify(repository, never()).flowCount(anyString(), anyString(), any(), anyString());
+        // The shapes the engine really prints pass.
+        for (String good : List.of(PHRASE, "UNKNOWN", "no rule matched; implicit deny of the access list", "no rule matched; intrazone-default applies (allow by default, override not collected)"))
+            assertEquals(200, controller.flows(REASON_ASSESSMENT, "FLOW", "NOT_DECIDED", good, 0, request("GET", path, false)).getStatusCode().value(), good);
+    }
+
+    @Test void anAiviewSessionGetsTheSameClosedReasonsAndNoRawValue() {
+        reasonFixture();
+        when(repository.flowReasonCounts(REASON_ASSESSMENT, "NOT_DECIDED")).thenReturn(List.of(new CutoverRepository.ReasonCount(PHRASE, 3),
+            new CutoverRepository.ReasonCount("VENDOR_POLICY_NOT_COLLECTED", 2), new CutoverRepository.ReasonCount("raw-marker 203.0.113.77", 1)));
+        var raw = flowsBody("NOT_DECIDED", "FLOW", null, false);
+        var masked = flowsBody("NOT_DECIDED", "FLOW", null, true);
+        assertEquals(PHRASE, countsOf(masked).get(0).get("decisionReason")); assertEquals(3L, ((Number) countsOf(masked).get(0).get("count")).longValue());
+        assertEquals("VENDOR_POLICY_NOT_COLLECTED", countsOf(masked).get(1).get("decisionReason"));
+        assertEquals("unsupported rule constraint", countsOf(masked).get(2).get("decisionReason"), "a value outside the closed vocabulary is never echoed");
+        assertFalse(masked.toString().contains("203.0.113.77")); assertFalse(masked.toString().contains("raw-marker"));
+        assertTrue(raw.toString().contains("raw-marker"), "the raw projection is the unmasked one");
+        assertEquals(6L, masked.get("total"));
+    }
+
+    @Test void anExpiredAssessmentStillReadsAsRemovedWithNoReasonCounts() {
+        var id = REASON_ASSESSMENT;
+        when(repository.findAssessment(id)).thenReturn(Optional.of("{}"));
+        when(repository.flowCount(id, "FLOW", "NOT_DECIDED", null)).thenReturn(0L);
+        when(repository.flowsExpired(id, CutoverFlowRetention.RETENTION_DAYS)).thenReturn(true);
+        for (boolean masked : new boolean[] {false, true}) {
+            var body = flowsBody("NOT_DECIDED", "FLOW", null, masked);
+            assertEquals(true, body.get("flowsExpired")); assertEquals(90, body.get("retentionDays")); assertEquals(0L, body.get("total"));
+            assertEquals(List.of(), countsOf(body)); assertFalse(body.containsKey("reasonCountsMore"));
+        }
     }
 }

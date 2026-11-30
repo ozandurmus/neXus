@@ -116,16 +116,42 @@ public final class CutoverRepository {
             + "from cutover_assessment where assessment_id = {0}", id).stream().findFirst().map(row -> row.get("result", String.class)));
     }
 
+    /** The stored decision reason of a flow row; an empty or absent one reads as UNKNOWN (as the screen's reason words do). */
+    private static final String REASON_EXPRESSION = "coalesce(nullif(flow->>'decisionReason', ''), 'UNKNOWN')";
+
     /** One page of flow or missing-rule rows, in stored order; {@code decision} may be null for every decision. */
-    public List<String> flows(String id, String kind, String decision, int page) {
+    public List<String> flows(String id, String kind, String decision, int page) { return flows(id, kind, decision, null, page); }
+
+    /**
+     * One page in stored order; {@code decision} and {@code reason} may be null for no filter. The reason token UNKNOWN
+     * matches an empty or absent decisionReason. Both filters are bound parameters, never part of the SQL text.
+     */
+    public List<String> flows(String id, String kind, String decision, String reason, int page) {
         return transactions.inTransaction(db -> db.fetch("select flow::text as result from cutover_assessment_flow where assessment_id = {0} "
-            + "and kind = {1} and ({2}::text is null or decision = {2}) order by ordinal limit {3} offset {4}",
-            id, kind, decision, FLOW_PAGE, (long) page * FLOW_PAGE).map(row -> row.get("result", String.class)));
+            + "and kind = {1} and ({2}::text is null or decision = {2}) and ({5}::text is null or " + REASON_EXPRESSION + " = {5}) "
+            + "order by ordinal limit {3} offset {4}",
+            id, kind, decision, FLOW_PAGE, (long) page * FLOW_PAGE, reason).map(row -> row.get("result", String.class)));
     }
 
-    public long flowCount(String id, String kind, String decision) {
+    public long flowCount(String id, String kind, String decision) { return flowCount(id, kind, decision, null); }
+
+    public long flowCount(String id, String kind, String decision, String reason) {
         return transactions.inTransaction(db -> db.fetch("select count(*) as n from cutover_assessment_flow where assessment_id = {0} "
-            + "and kind = {1} and ({2}::text is null or decision = {2})", id, kind, decision).get(0).get("n", Long.class));
+            + "and kind = {1} and ({2}::text is null or decision = {2}) and ({3}::text is null or " + REASON_EXPRESSION + " = {3})",
+            id, kind, decision, reason).get(0).get("n", Long.class));
+    }
+
+    /** One decision reason of a flow decision and how many flows carry it. */
+    public record ReasonCount(String reason, long count) {}
+
+    /**
+     * Every decision reason of the FLOW rows with {@code decision} and how many flows carry it, most first, then by token in byte order (the same on every database collation)
+     * (empty or absent reads as UNKNOWN). The counts sum to {@code flowCount(id, "FLOW", decision)}.
+     */
+    public List<ReasonCount> flowReasonCounts(String id, String decision) {
+        return transactions.inTransaction(db -> db.fetch("select reason, n from (select " + REASON_EXPRESSION + " as reason, count(*) as n from cutover_assessment_flow "
+            + "where assessment_id = {0} and kind = 'FLOW' and decision = {1} group by 1) counted order by n desc, reason collate \"C\"", id, decision)
+            .map(row -> new ReasonCount(row.get("reason", String.class), row.get("n", Long.class))));
     }
 
     // ---- flow retention (PO decision record 2026-11-14, Q7: 90 days for flows; verdicts kept with their segment) ----

@@ -77,7 +77,7 @@ class CutoverChecklistCliConformanceTest {
         }
 
         static RouteSpec cutoverFlows(String pathRegex) {
-            return new RouteSpec("GET", Pattern.compile(pathRegex), 2, 5, true, QueryKind.CUTOVER_FLOWS);
+            return new RouteSpec("GET", Pattern.compile(pathRegex), 2, 6, true, QueryKind.CUTOVER_FLOWS);
         }
 
         static RouteSpec policyQuery(String pathRegex, int minArgs, int maxArgs, String... queryNames) {
@@ -316,7 +316,8 @@ class CutoverChecklistCliConformanceTest {
                 String kind = args.size() > 2 ? args.get(2) : "FLOW";
                 String decision = args.size() > 3 && !"-".equals(args.get(3)) ? args.get(3) : null;
                 String page = args.size() > 4 ? args.get(4) : "0";
-                yield "kind=" + kind + (decision == null ? "" : "&decision=" + decision) + "&page=" + page;
+                String reason = args.size() > 5 && !"-".equals(args.get(5)) ? args.get(5) : null;
+                yield "kind=" + kind + (decision == null ? "" : "&decision=" + decision) + "&page=" + page + (reason == null ? "" : "&reason=" + URLEncoder.encode(reason, StandardCharsets.UTF_8));
             }
             case POLICY_POSITIONAL -> {
                 int start = 1 + (spec.hasPathId() ? 1 : 0);

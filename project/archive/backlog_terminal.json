@@ -441,6 +441,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 1",
       "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__reason_counts",
+      "category": "UI 2.0 (Java product line)",
+      "title": "ACI step 1: Not decided tab counts each reason across the whole assessment and opens one reason from the server - done when the route, screen and CLI carry reasonCounts and the reason filter",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
