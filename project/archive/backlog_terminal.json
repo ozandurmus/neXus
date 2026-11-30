@@ -1638,6 +1638,33 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__segment_list_last_verdict",
+      "category": "policy",
+      "title": "ACI step 1: the segment list shows each segment's newest assessment verdict, age and headline - done when the list answer carries latestAssessment, the screen shows it and tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/CUTOVER_IMPACT_UI_BRIEF_2026_11_14.md deviation 2",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__finding_time_lines",
+      "category": "engineering",
+      "title": "Log detection: a finding card shows when it was first raised, last updated and reviewed - done when the three stored times are read on the card and a test pins each case",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__object_duplicate_sets",
+      "category": "policy",
+      "title": "Objects tab: open a duplicate set and show the age of the object evidence",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

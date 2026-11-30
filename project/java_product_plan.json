@@ -407,6 +407,7 @@
     "mc_device_health_read_decision": "java_feature",
     "log_detection_engine_design_open_questions": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
+    "log_detection_p1_shadow_validation__finding_time_lines": "java_feature",
     "sar_parser_nonnumeric_cpu_row_lost": "java_debt",
     "zone_matrix_step_6b_evidence_report_wiring": "java_feature",
     "zone_matrix_step_7_remaining": "java_feature",
@@ -443,6 +444,7 @@
     "recertification_council__convene": "java_feature",
     "policy_collection_gaps__pre12_counts": "java_feature",
     "policy_collection_gaps__pre12_widen_po": "java_feature",
+    "policy_collection_gaps__object_duplicate_sets": "java_feature",
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run": "agent_operations",
     "policy_change_event_trigger__fact_check": "java_feature",
     "policy_change_event_trigger__scheduling_safeguards": "java_feature",
@@ -487,7 +489,8 @@
     "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
-    "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature"
+    "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",
+    "aci_segmentation_step1__segment_list_last_verdict": "java_feature"
   },
   "converted_lessons": [
     {

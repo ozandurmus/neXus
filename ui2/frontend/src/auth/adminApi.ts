@@ -4266,6 +4266,10 @@ export type CutoverTargetSource = "PATH" | "OPERATOR_OVERRIDE";
 export interface CutoverSegment {
   segmentId: string; name: string; revision: number; blocks: string[]; peerBlocks: string[];
   createdBy?: string; createdAt?: string; updatedBy?: string; updatedAt?: string;
+  /** The newest assessment head, on the segment list answer only; absent when the segment was never assessed. */
+  latestAssessment?: CutoverAssessmentHead;
+  /** True when the server could not read the newest assessments: an absent head then means "not read", not "none". */
+  latestAssessmentUnavailable?: boolean;
 }
 export interface CutoverCounts {
   tuples?: number; flows?: number; blockingTuples?: number; openTuples?: number; alreadyDroppedTuples?: number; missingRuleGroups?: number;

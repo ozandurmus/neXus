@@ -95,6 +95,22 @@ public final class CutoverRepository {
             + "order by created_at desc, assessment_id limit 100", segmentId).map(row -> row.get("result", String.class)));
     }
 
+    /**
+     * The newest assessment head (the {@link #listAssessments} shape) of every listed segment, keyed by segment id, in
+     * one query; a segment never assessed has no entry. Same order as the per-segment list: newest first, then id.
+     */
+    public Map<String, String> latestAssessmentHeads() {
+        return transactions.inTransaction(db -> {
+            var heads = new LinkedHashMap<String, String>();
+            db.fetch("select distinct on (segment_id) segment_id, (" + ASSESSMENT_HEAD + " || jsonb_build_object('headline', summary->'headline', "
+                + "'counts', summary->'counts'))::text as result from cutover_assessment "
+                + "where segment_id in (select segment_id from cutover_segment order by name limit 500) "
+                + "order by segment_id, created_at desc, assessment_id")
+                .forEach(row -> heads.put(row.get("segment_id", String.class), row.get("result", String.class)));
+            return heads;
+        });
+    }
+
     public Optional<String> findAssessment(String id) {
         return transactions.inTransaction(db -> db.fetch("select (summary || " + ASSESSMENT_HEAD + ")::text as result "
             + "from cutover_assessment where assessment_id = {0}", id).stream().findFirst().map(row -> row.get("result", String.class)));

@@ -13,6 +13,8 @@ from its address today, so a flow's Trace link opens Trace's path mode and names
 needs Trace to read `src`/`dst`/`protocol`/`port` from the address (follow-up). (2) The segment list shows block counts
 and the last update, not the last verdict: `GET /segments` carries no assessment head, and one read per segment was not
 worth it; the verdicts are on each segment's page (follow-up: add the newest head to the list answer).
+Deviation (2) is closed (2026-11-30, backlog child `aci_segmentation_step1__segment_list_last_verdict`): the list answer now
+carries each segment's newest assessment head as `latestAssessment`, read in one query, and the list shows its verdict, age and headline.
 
 Design:
 `docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md` section 4 (+ section 0 for step-1 differences), PO record

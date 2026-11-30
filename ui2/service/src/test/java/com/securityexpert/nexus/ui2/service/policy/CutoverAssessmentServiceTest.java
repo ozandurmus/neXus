@@ -54,6 +54,39 @@ class CutoverAssessmentServiceTest {
             Map.of("source", "src", "destination", "dst", "port", "port", "protocol", "proto"));
     }
 
+    static final String OTHER_SEGMENT = "00000000-0000-4000-8000-000000000002";
+    static String segmentJson(String id, String name) {
+        return "{\"segmentId\":\"" + id + "\",\"name\":\"" + name + "\",\"revision\":2,\"blocks\":[\"192.0.2.0/24\"],\"peerBlocks\":[\"198.51.100.0/24\"]}";
+    }
+    static String headJson(String segmentId, String assessmentId) {
+        return "{\"assessmentId\":\"" + assessmentId + "\",\"segmentId\":\"" + segmentId + "\",\"segmentRevision\":1,"
+            + "\"createdAt\":\"2026-11-14T10:00:00Z\",\"status\":\"COMPLETE\",\"readiness\":\"BLOCKERS_FOUND\",\"headline\":\"h\",\"counts\":{\"tuples\":2}}";
+    }
+
+    @Test void theSegmentListCarriesTheNewestHeadOfEachAssessedSegmentAndNoKeyForOthers() {
+        when(repository.listSegments()).thenReturn(List.of(segmentJson(SEGMENT, "SEG-ALPHA"), segmentJson(OTHER_SEGMENT, "SEG-BRAVO")));
+        when(repository.latestAssessmentHeads()).thenReturn(Map.of(SEGMENT, headJson(SEGMENT, "newest")));
+        var list = service.segments();
+        assertEquals("newest", ((Map<?, ?>) list.get(0).get("latestAssessment")).get("assessmentId"));
+        assertEquals("BLOCKERS_FOUND", ((Map<?, ?>) list.get(0).get("latestAssessment")).get("readiness"));
+        assertFalse(list.get(1).containsKey("latestAssessment"));
+        assertFalse(list.get(0).containsKey("latestAssessmentUnavailable"));
+        verify(repository, times(1)).latestAssessmentHeads();
+        verify(repository, never()).listAssessments(anyString());
+    }
+
+    @Test void aFailingHeadReadLeavesTheSegmentListIntactAndSaysTheHeadWasNotRead() {
+        when(repository.listSegments()).thenReturn(List.of(segmentJson(SEGMENT, "SEG-ALPHA"), segmentJson(OTHER_SEGMENT, "SEG-BRAVO")));
+        when(repository.latestAssessmentHeads()).thenThrow(new IllegalStateException("database unavailable"));
+        var list = service.segments();
+        assertEquals(2, list.size());
+        for (var segment : list) {
+            assertFalse(segment.containsKey("latestAssessment"));
+            assertEquals(true, segment.get("latestAssessmentUnavailable"));
+        }
+        assertEquals("SEG-ALPHA", list.get(0).get("name"));
+    }
+
     @Test void enrolledTargetsOfAVendorWithoutAPolicyModelAreNotEvaluable() throws Exception {
         segment(1);
         for (String hint : List.of("radware", "unknown_vendor")) {

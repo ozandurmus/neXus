@@ -17,6 +17,7 @@ import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
+import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
   layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
@@ -91,6 +92,7 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
         </Box>
       )}
       <Typography variant="body2" sx={{ mt: 0.75 }}>{findingCounts(finding)}</Typography>
+      <Typography data-testid="finding-times" variant="caption" title={FINDING_TIMES_HINT} sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{findingTimeLine(finding)}</Typography>
       {expectedWindowReason(finding) && (
         <Typography data-testid="finding-expected-window" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>
           {expectedWindowReason(finding)}

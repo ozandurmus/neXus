@@ -6,6 +6,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.CutoverRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 import java.util.*;
@@ -52,7 +53,33 @@ public class CutoverAssessmentService {
         return repository.updateSegment(id, revision, input.name(), write(input.blocks()), write(input.peerBlocks()), actor);
     }
     public boolean deleteSegment(String id, String actor) { return repository.deleteSegment(id, actor); }
-    public List<Map<String, Object>> segments() { return repository.listSegments().stream().map(this::read).toList(); }
+    /**
+     * The segments, each with its newest assessment head under {@code latestAssessment} when it has one (no key when it
+     * has none). A failing head read leaves the list intact and carries no head; it is logged once and the browser is
+     * told {@code latestAssessmentUnavailable}, so an unread head is never shown as "no assessment".
+     */
+    public List<Map<String, Object>> segments() {
+        var listed = repository.listSegments().stream().map(this::read).toList();
+        Map<String, String> heads; boolean unavailable = false;
+        try { heads = repository.latestAssessmentHeads(); }
+        catch (RuntimeException failed) {
+            LoggerFactory.getLogger(CutoverAssessmentService.class).warn("Cutover segment list: the newest assessments could not be read ({})",
+                failed.getClass().getSimpleName());
+            heads = Map.of(); unavailable = true;
+        }
+        var out = new ArrayList<Map<String, Object>>(listed.size());
+        for (var segment : listed) {
+            var withHead = new LinkedHashMap<>(segment);
+            String head = heads.get(segment.get("segmentId"));
+            if (head != null) {
+                try { withHead.put("latestAssessment", read(head)); }
+                catch (RuntimeException unreadable) { unavailable = true; }
+            }
+            out.add(withHead);
+        }
+        if (unavailable) out.forEach(s -> s.put("latestAssessmentUnavailable", true));
+        return out;
+    }
     public Optional<Map<String, Object>> segment(String id) { return repository.findSegment(id).map(this::read); }
 
     // ---- assessments -----------------------------------------------------------------------------------------
