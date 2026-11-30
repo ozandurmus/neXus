@@ -600,6 +600,13 @@ public final class PolicyQueryService {
         var hostnames = sourceHostnames();
         return hostnames == null ? catalog : new ArrayList<>(catalog.stream().map(m -> canonical(m, hostnames)).toList());
     }
+    /**
+     * Metadata of the snapshots stored in the database only (no local-firewall artefact): the rule-identity binding of an uploaded
+     * log (ROU ledger amendment D17) reads exactly what is stored, never the effective-running view a firewall reports for itself.
+     */
+    public List<Metadata> storedCatalog() {
+        return repository.catalog().stream().map(json -> read(json, Metadata.class)).toList();
+    }
     public List<Map<String, Object>> catalogViews() {
         var hostnames = sourceHostnames();
         var views = new ArrayList<>(repository.catalogEntries().stream().map(entry -> {

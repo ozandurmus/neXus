@@ -100,7 +100,10 @@ class OfflineAnalysisTest {
             cpSection("s2", null, cpLayerRule("r2", 1, "LAYER-BRAVO", "Accept")));
         var mapping = new HashMap<>(MAPPING); mapping.put("rule", "rule");
         var result = OfflineAnalysis.analyze(snapshot, csv("src,dst,port,proto,rule\n192.0.2.8,198.51.100.8,443,tcp,r1\n"), mapping);
-        assertEquals(1L, result.get("attributedFlows")); assertTrue(rules(result).stream().allMatch(r -> r.get("flowCount").equals(1L)));
+        // The log names r1 (L7): the engine alone would credit both layers' rules, the log gives the row to r1 only; r2 loses one row to the log.
+        assertEquals(1L, result.get("attributedFlows"));
+        assertEquals(List.of(1L, 0L), rules(result).stream().sorted(Comparator.comparing(r -> (String) r.get("ruleId"))).map(r -> r.get("flowCount")).toList());
+        assertEquals(List.of(0L, 1L), rules(result).stream().sorted(Comparator.comparing(r -> (String) r.get("ruleId"))).map(r -> r.get("attributionChangedRows")).toList());
         assertEquals(1L, result.get("comparisonUnknownCount"));
         var q = query("192.0.2.8"); assertEquals(PolicyLookup.evaluate(snapshot, q, 250000), PolicyLookup.prepare(snapshot, 250000).evaluate(q));
     }

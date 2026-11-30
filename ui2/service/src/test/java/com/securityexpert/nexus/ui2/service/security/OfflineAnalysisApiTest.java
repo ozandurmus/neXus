@@ -19,12 +19,12 @@ class OfflineAnalysisApiTest {
     @Test void registeredRoutesAreSingleWildcardAndWritesRequireAdmin() {
         var registry = new ActionRegistry();
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN), registry.find(ActionRegistry.POLICY_OFFLINE_WRITE).orElseThrow().requiredRoleTokens());
-        for (String route : List.of("POST /api/v2/policy/policies/*/offline-analyses", "DELETE /api/v2/policy/offline-analyses/*"))
+        for (String route : List.of("POST /api/v2/policy/policies/*/offline-analyses", "POST /api/v2/policy/offline-analyses", "DELETE /api/v2/policy/offline-analyses/*"))
             assertEquals(ActionRegistry.POLICY_OFFLINE_WRITE, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get(route));
-        for (String route : List.of("GET /api/v2/policy/policies/*/offline-analyses", "GET /api/v2/policy/offline-analyses/*"))
+        for (String route : List.of("GET /api/v2/policy/policies/*/offline-analyses", "GET /api/v2/policy/offline-analyses", "GET /api/v2/policy/offline-analyses/*"))
             assertEquals(ActionRegistry.POLICY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get(route));
         SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream().filter(r -> r.contains("offline-analyses"))
-            .forEach(r -> assertEquals(1, r.chars().filter(c -> c == '*').count()));
+            .forEach(r -> assertTrue(r.chars().filter(c -> c == '*').count() <= 1, "at most one wildcard segment: " + r));
     }
     @Test void uploadGateNeverInvokesContainerMultipartParsing() throws Exception {
         var chain = mock(GateChain.class);

@@ -121,7 +121,8 @@ describe("Rule object usage: the policy snapshot picker names the gateway", () =
       { id: "pc1", name: "POLICY-ALPHA", vendor: "CP" }], devices: [] } as never);
     render(<RuleUsageScreen />);
     fireEvent.mouseDown(await screen.findByRole("combobox", { name: /Policy snapshot/ }));
-    const labels = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    // The first option clears the choice: the policy is then found from the log's rule column (ROU ledger amendment D17).
+    const labels = (await screen.findAllByRole("option")).map((o) => o.textContent).filter((l) => l !== "Find the policy from the rule column");
     expect(labels).toEqual(["ASA access rules · FW-BRAVO-02", "ASA access rules · FW-BRAVO-03", "POLICY-ALPHA"]);
     expect(new Set(labels).size).toBe(3);
     fireEvent.click(screen.getByRole("option", { name: "ASA access rules · FW-BRAVO-03" }));

@@ -114,5 +114,9 @@ Rules:
 - `ROU-5` The stored aggregates contain no raw row, header, mapping or file content (CHECK constraint and a test).
 - `ROU-6` aiview sees masked observed values; a raw-view role sees real ones; neither sees the file.
 - `ROU-7` Every old Offline analysis address lands on Rule object usage with its parameters kept.
-- `ROU-8` Whole-policy mode results equal today's for the same input (regression test on a fixture).
+- `ROU-8` (amended 2026-11-30, D12, [RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md](RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md)
+  section 8) For an input without a rule column, the whole-policy result equals what it was before L7 (regression test on a
+  fixture). With a rule column, attribution follows ROU-2: a row whose rule resolves to exactly one rule is attributed to that rule,
+  every rule gets the section 5 object states (stored as counts and a capped member list, never rows), and the number of rows whose
+  attribution differs from the engine-only result is reported per rule (`attributionChangedRows`). Delivered by ROU ledger L7.
 - `ROU-9` Each vendor preset cites its measurement record; no preset exists without one.

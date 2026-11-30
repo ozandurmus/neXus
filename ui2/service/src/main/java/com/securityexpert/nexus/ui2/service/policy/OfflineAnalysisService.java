@@ -21,6 +21,8 @@ public final class OfflineAnalysisService {
         return id;
     }
     public List<Map<String, Object>> list(String policy, int page) { return repository.list(policy, page).stream().map(this::read).toList(); }
+    /** The analyses one upload was split into, in the order they were stored. */
+    public List<Map<String, Object>> listByUpload(String uploadId) { return repository.listByUpload(uploadId).stream().map(this::read).toList(); }
     public Optional<Map<String, Object>> find(String id) { return repository.find(id).map(this::read); }
     public boolean delete(String id, String actor) { return repository.delete(id, actor); }
     private Map<String, Object> read(String value) {

@@ -12,7 +12,7 @@ public class OfflineMultipartConfiguration {
             @Override public boolean isMultipart(HttpServletRequest request) {
                 // Spring's default resolver may spool before authentication. This route streams after the gates.
                 String path = request.getRequestURI().substring(request.getContextPath().length());
-                if (path.matches("/api/v2/policy/policies/[^/]+/offline-analyses")) return false;
+                if (path.matches("/api/v2/policy/policies/[^/]+/offline-analyses") || path.equals("/api/v2/policy/offline-analyses")) return false;
                 // Packet Analysis captures (up to 2 GB) are streamed to the analysis volume after the gates.
                 if (path.matches("/api/v2/packet-analysis/cases/[^/]+/captures")) return false;
                 // Host telemetry text files (up to 200 MB) take the same path.
