@@ -224,4 +224,106 @@ class LayerBEvaluatorTest {
         FindingRow wide = only(LayerBEvaluator.evaluate(withWindows(base, List.of(window("dev-tango", "r", 0, 23)))), PERIODIC);
         assertTrue(wide.labels().contains("EXPECTED_WINDOW"));
     }
+
+    // ------------------------------------------------------------ expected windows after an event (30 minutes, PO 2026-11-30)
+
+    /** A template whose whole observed span is {@code from .. to} on the test day. */
+    private static TemplateDay spanDay(String id, double s, String marker, LocalDateTime from, LocalDateTime to) {
+        return new TemplateDay(id, false, "kernel: <W> state", s, marker, 45, 12, from, to, List.of());
+    }
+
+    private static List<FindingRow> runShort(TemplateDay t, List<ExpectedWindow> windows) {
+        return LayerBEvaluator.evaluate(withWindows(input(30, true, List.of(t), Set.of(), Map.of()), windows));
+    }
+
+    private static ExpectedWindow after(String device, ExpectedWindow.Kind kind, LocalDateTime event) {
+        return ExpectedWindow.afterEvent(device, "ref-1", event, kind);
+    }
+
+    @Test
+    void theWindowAfterAnEventLastsThirtyMinutesFromTheEventInOneConstant() {
+        assertEquals(Duration.ofMinutes(30), LayerBEvaluator.EXPECTED_WINDOW_AFTER_EVENT);
+        ExpectedWindow w = after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0));
+        assertEquals(DAY.atTime(2, 0), w.start());
+        assertEquals(DAY.atTime(2, 30), w.end());
+        assertEquals(ExpectedWindow.Kind.FAILOVER_RUN, window("dev-tango", "r", 1, 2).kind(), "the 4-argument form is the failover window");
+    }
+
+    @Test
+    void aFindingInsideTheUpgradeWindowIsCappedAtInfoWithItsOwnReason() {
+        FindingRow f = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 5), DAY.atTime(2, 25)),
+                List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0)))), RARE);
+        assertEquals("INFO", f.severity());
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", f.severityRule());
+        assertEquals(LayerBEvaluator.EXPECTED_WINDOW_UPGRADE_RULE, f.severityRule());
+        assertTrue(f.labels().contains("EXPECTED_WINDOW"));
+        assertTrue(f.layerB().kinds().contains("FLEET_RARE"), "the statistics are not touched");
+        FindingRow p = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 5), DAY.atTime(2, 25)),
+                List.of(after("dev-tango", ExpectedWindow.Kind.POLICY_INSTALL, DAY.atTime(2, 0)))), RARE);
+        assertEquals("INFO", p.severity());
+        assertEquals("B_EXPECTED_WINDOW_POLICY_INSTALL", p.severityRule());
+        assertTrue(p.labels().contains("EXPECTED_WINDOW"));
+    }
+
+    @Test
+    void aFindingThirtyOneMinutesAfterBeforeTheEventOrOnAnotherDeviceIsNotCapped() {
+        // the window is 02:00 to 02:30: ends at 02:31 sticks out, starts at 01:59 sticks out, another device is not a member
+        for (var span : List.of(new LocalDateTime[] {DAY.atTime(2, 10), DAY.atTime(2, 31)},
+                new LocalDateTime[] {DAY.atTime(1, 59), DAY.atTime(2, 20)},
+                new LocalDateTime[] {DAY.atTime(2, 31), DAY.atTime(2, 45)},
+                new LocalDateTime[] {DAY.atTime(1, 0), DAY.atTime(1, 30)})) {
+            FindingRow f = only(runShort(spanDay(RARE, 0.8, null, span[0], span[1]),
+                    List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0)))), RARE);
+            assertEquals("ATTENTION", f.severity(), span[0] + " " + span[1]);
+            assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+        }
+        FindingRow other = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 5), DAY.atTime(2, 25)),
+                List.of(after("dev-partner", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0)))), RARE);
+        assertEquals("ATTENTION", other.severity());
+        assertFalse(other.labels().contains("EXPECTED_WINDOW"));
+        // the last second is inside
+        FindingRow edge = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 10), DAY.atTime(2, 30)),
+                List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0)))), RARE);
+        assertEquals("INFO", edge.severity());
+    }
+
+    @Test
+    void aMarkerOfSAtLeast0Point8IsNeverCappedByAnEventWindow() {
+        for (var kind : List.of(ExpectedWindow.Kind.UPGRADE, ExpectedWindow.Kind.POLICY_INSTALL)) {
+            FindingRow f = only(runShort(spanDay(RARE, 0.8, "hw.edac.ce", DAY.atTime(2, 5), DAY.atTime(2, 25)),
+                    List.of(after("dev-tango", kind, DAY.atTime(2, 0)))), RARE);
+            assertEquals("ATTENTION", f.severity());
+            assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+        }
+    }
+
+    @Test
+    void whenTwoKindsCoverOneFindingTheFailoverWindowWinsThenUpgradeThenPolicyInstall() {
+        TemplateDay t = spanDay(RARE, 0.8, null, DAY.atTime(2, 5), DAY.atTime(2, 25));
+        var failover = new ExpectedWindow("dev-tango", "run", DAY.atTime(1, 0), DAY.atTime(3, 0));
+        var upgrade = after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0));
+        var policy = after("dev-tango", ExpectedWindow.Kind.POLICY_INSTALL, DAY.atTime(2, 0));
+        // any input order gives the same answer
+        assertEquals("B_EXPECTED_WINDOW_FAILOVER_RUN", only(runShort(t, List.of(policy, upgrade, failover)), RARE).severityRule());
+        assertEquals("B_EXPECTED_WINDOW_FAILOVER_RUN", only(runShort(t, List.of(failover, policy, upgrade)), RARE).severityRule());
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", only(runShort(t, List.of(policy, upgrade)), RARE).severityRule());
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", only(runShort(t, List.of(upgrade, policy)), RARE).severityRule());
+        assertEquals("B_EXPECTED_WINDOW_POLICY_INSTALL", only(runShort(t, List.of(policy)), RARE).severityRule());
+        // a window that does not cover the finding does not take part in the precedence
+        var late = after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(5, 0));
+        assertEquals("B_EXPECTED_WINDOW_POLICY_INSTALL", only(runShort(t, List.of(late, policy)), RARE).severityRule());
+    }
+
+    @Test
+    void aNullOrUnreadableEventTimeGivesNoWindow() {
+        assertEquals(null, ExpectedWindow.afterEvent("dev-tango", "ref", null, ExpectedWindow.Kind.UPGRADE));
+        assertEquals(null, ExpectedWindow.afterEvent(null, "ref", DAY.atTime(2, 0), ExpectedWindow.Kind.UPGRADE));
+        assertEquals(null, ExpectedWindow.afterEvent("dev-tango", "ref", DAY.atTime(2, 0), null));
+        assertEquals(null, ExpectedWindow.afterEvent("dev-tango", "ref", DAY.atTime(2, 0), ExpectedWindow.Kind.FAILOVER_RUN),
+                "a failover window is never built from an event time");
+        // a window record with a missing time is skipped by the evaluator, never read as an open window
+        var broken = new ExpectedWindow("dev-tango", "ref", null, null, ExpectedWindow.Kind.UPGRADE);
+        FindingRow f = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 5), DAY.atTime(2, 25)), List.of(broken)), RARE);
+        assertEquals("ATTENTION", f.severity());
+    }
 }

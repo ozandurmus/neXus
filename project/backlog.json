@@ -1016,6 +1016,24 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_watch_storage",
+      "category": "ui2",
+      "title": "ACI 2a watch storage+routes - done when ACIW-1..8 pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACIW amendment s7",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_marker_attribution",
+      "category": "ui2",
+      "title": "ACI 2a marker attribution - done when ACIW-9..14 pass",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ACIW amendment s7",
+      "note": ""
     }
   ]
 }
