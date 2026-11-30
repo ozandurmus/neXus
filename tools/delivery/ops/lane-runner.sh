@@ -257,8 +257,8 @@ maybe_refill() {
   last=$(file_mtime "$Q/.last-refill")
   sq=$(ls "$SQ"/*.ship 2>/dev/null | wc -l | tr -d ' ')
   planner_due "$qn" "$last" && pd=1
-  # Do not outrun the ship pipeline: no refill while 10 or more lanes wait to ship.
-  if { [ "$pd" = 1 ] || { [ ! -e "$Q/NO_REFILL" ] && [ "$qn" -lt 4 ]; }; } && [ "$sq" -lt 10 ] \
+  # Do not outrun the ship pipeline: no refill while NEXUS_SHIP_QUEUE_CAP (default 10) or more lanes wait to ship.
+  if { [ "$pd" = 1 ] || { [ ! -e "$Q/NO_REFILL" ] && [ "$qn" -lt 4 ]; }; } && [ "$sq" -lt "${NEXUS_SHIP_QUEUE_CAP:-10}" ] \
      && ! ls "$Q"/*-refill-*.brief "$Q"/started/*-refill-*.brief 2>/dev/null | grep -q . && [ $(( $(date +%s) - last )) -gt 300 ]; then
     prev=$(cat "$Q/.last-refill-kind" 2>/dev/null); case "$prev" in p1) kind=debt;; debt) kind=backlog;; backlog) kind=review;; *) kind=p1;; esac
     [ "$pd" = 1 ] && kind=p1
