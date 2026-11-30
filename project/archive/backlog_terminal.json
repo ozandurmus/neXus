@@ -459,6 +459,15 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__ha_chip_words",
+      "category": "policy",
+      "title": "The fleet hygiene HA-pair chip makes no hit-counter claim for ASA/FortiGate pairs - done when PolicyHygieneSummaryTable and PolicyHygieneFleet tests pin the new chip text",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decisions 6 and 7",
+      "note": ""
     }
   ]
 }
