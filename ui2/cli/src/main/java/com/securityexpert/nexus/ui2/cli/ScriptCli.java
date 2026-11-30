@@ -1,6 +1,8 @@
 package com.securityexpert.nexus.ui2.cli;
 
 import java.io.IOException;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -8,6 +10,7 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -60,7 +63,7 @@ final class ScriptCli {
         System.out.println("  script-disable <scriptId>                      disable a script's schedule");
         System.out.println("  script-run <scriptId>                          trigger an immediate script_run job");
         System.out.println("  script-runs <scriptId>                         list recent runs for a script");
-        System.out.println("  script-run-show <runId>                        show one script run (metadata, masked output tail, notification)");
+        System.out.println("  script-run-show <runId>                        show one script run (metadata, masked output tail, notification, output audit read count)");
         System.out.println("  script-output <runId>                          download audited captured output for a run");
     }
 
@@ -119,7 +122,15 @@ final class ScriptCli {
                     throw new IllegalArgumentException("usage: script-run-show <runId>");
                 }
                 String runId = opaque(args[1]);
-                yield NexusSessionCli.print(cli.call("GET", BASE + "/runs/" + runId, null));
+                HttpResponse<byte[]> response = cli.call("GET", BASE + "/runs/" + runId, null);
+                int code = NexusSessionCli.print(response);
+                if (code == 0) {
+                    String line = outputAuditReadsLine(new String(response.body(), StandardCharsets.UTF_8));
+                    if (line != null) {
+                        System.out.println(line);
+                    }
+                }
+                yield code;
             }
             case "script-output" -> {
                 need(args, 2, "script-output <runId>");
@@ -130,6 +141,30 @@ final class ScriptCli {
             }
             default -> -1;
         };
+    }
+
+    private static final Pattern OUTPUT_AUDIT_READS = Pattern.compile(
+            "\"output_audit_reads\"\\s*:\\s*(null|\\{[^{}]*})");
+    private static final Pattern OUTPUT_AUDIT_COUNT = Pattern.compile("\"count\"\\s*:\\s*(\\d+)");
+    private static final Pattern OUTPUT_AUDIT_LAST = Pattern.compile("\"last_at\"\\s*:\\s*\"([^\"]*)\"");
+
+    /**
+     * The extra line of {@code script-run-show}: how many output audit rows existed before this read. {@code null}
+     * when the answer carries no {@code output_audit_reads} key (a caller who may not read output); {@code UNKNOWN}
+     * when the server could not read the count.
+     */
+    static String outputAuditReadsLine(String body) {
+        Matcher key = OUTPUT_AUDIT_READS.matcher(body);
+        if (!key.find()) {
+            return null;
+        }
+        String prefix = "output audit reads before this one: ";
+        Matcher count = OUTPUT_AUDIT_COUNT.matcher(key.group(1));
+        if (!count.find()) {
+            return prefix + "UNKNOWN";
+        }
+        Matcher last = OUTPUT_AUDIT_LAST.matcher(key.group(1));
+        return prefix + count.group(1) + " (last " + (last.find() ? last.group(1) : "none") + ")";
     }
 
     private int add(String[] args) throws IOException, InterruptedException {

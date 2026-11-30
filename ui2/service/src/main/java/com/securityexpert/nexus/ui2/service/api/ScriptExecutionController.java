@@ -26,6 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
 import com.fasterxml.jackson.annotation.JsonAlias;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptRecord;
+import com.securityexpert.nexus.ui2.persistence.script.ScriptRepository;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptRunRecord;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptSecretFinding;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptVersionRecord;
@@ -361,12 +362,26 @@ public final class ScriptExecutionController {
         }
         ScriptRunRecord run = found.get();
         boolean canReadOutput = canReadOutputForRun(request, masked);
+        // Counted before this request writes its own audit row: "audit rows that existed before this read".
+        Optional<ScriptRepository.OutputAuditReads> auditReads =
+                canReadOutput ? service.outputAuditReads(run.jobId()) : Optional.empty();
         if (canReadOutput && run.outputTail().isPresent()) {
             if (!service.auditOutputRead(run.jobId(), actor(request))) {
                 return error(500, "SCRIPT_OUTPUT_AUDIT_FAILED", "Could not record the output read audit row");
             }
         }
-        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(toRunMap(run, masked, canReadOutput));
+        Map<String, Object> body = toRunMap(run, masked, canReadOutput);
+        if (canReadOutput) {
+            // Only for a caller that may read output; the replay viewer's answer never carries the key. A count that
+            // could not be read is null (UNKNOWN), never 0.
+            body.put("output_audit_reads", auditReads.map(a -> {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("count", a.count());
+                m.put("last_at", a.count() == 0 ? null : a.lastAt().map(Instant::toString).orElse(null));
+                return m;
+            }).orElse(null));
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(body);
     }
 
     @GetMapping("/api/v2/scripts/runs/{runId}/output")
