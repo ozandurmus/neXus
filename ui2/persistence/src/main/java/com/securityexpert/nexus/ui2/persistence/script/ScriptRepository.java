@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.persistence.script;
 import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Persistence port for {@code script}, {@code script_version} (V251) and {@code script_run} (V258).
@@ -163,6 +164,26 @@ public interface ScriptRepository {
     /** Terminal runs finished (or requested) before {@code cutoff} that still hold stored output or inline tail. */
     default List<ExpiredRunOutput> findRunsWithOutputOlderThan(Instant cutoff, int limit) {
         return List.of();
+    }
+
+    /**
+     * Same read as {@link #findRunsWithOutputOlderThan(Instant, int)} but never returns a run whose job id is in
+     * {@code excludeJobIds}, so a pass can move past runs it already attempted. The default asks the two-argument read
+     * for the limit plus the size of the exclusion set (bounded at 500, the same clamp the SQL applies) and filters the
+     * excluded ids out; an empty set is exactly the two-argument read.
+     */
+    default List<ExpiredRunOutput> findRunsWithOutputOlderThan(Instant cutoff, Set<String> excludeJobIds, int limit) {
+        if (excludeJobIds == null || excludeJobIds.isEmpty()) {
+            return findRunsWithOutputOlderThan(cutoff, limit);
+        }
+        if (limit <= 0) {
+            return List.of();
+        }
+        int widened = (int) Math.min(500L, (long) limit + excludeJobIds.size());
+        return findRunsWithOutputOlderThan(cutoff, widened).stream()
+                .filter(item -> !excludeJobIds.contains(item.jobId()))
+                .limit(limit)
+                .toList();
     }
 
     /** Clears {@code output_artefact_ref}, {@code output_key_id}, {@code output_wrapped_data_key} and {@code output_tail}. */

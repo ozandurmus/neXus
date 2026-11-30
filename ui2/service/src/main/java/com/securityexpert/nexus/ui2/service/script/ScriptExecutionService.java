@@ -10,6 +10,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -66,6 +67,10 @@ public final class ScriptExecutionService {
     /** Raw-evidence retention for captured script_output artefacts and inline output_tail (contract sections 2, 4.3). */
     public static final Duration OUTPUT_RETENTION = Duration.ofDays(30);
     public static final String RETENTION_ACTOR = "system:script_retention";
+    /** Runs read per retention batch. */
+    static final int RETENTION_BATCH = 200;
+    /** Runs one retention pass attempts at most; a pass that reaches it logs {@code script_output_retention_scan_capped}. */
+    static final int RETENTION_PASS_CAP = 5000;
     public static final int DEFAULT_TIMEOUT_SECONDS = 300;
     public static final int MAX_TIMEOUT_SECONDS = 3600;
     public static final String DEFAULT_NOTIFY = "none";
@@ -769,30 +774,51 @@ public final class ScriptExecutionService {
      * Prunes {@code script_output} artefacts and clears {@code output_artefact_ref}, {@code output_key_id},
      * {@code output_wrapped_data_key} and {@code output_tail} on terminal {@code script_run} rows older than
      * {@link #OUTPUT_RETENTION} (30 days, contract sections 2 and 4.3).
+     *
+     * <p>One pass reads batches of {@value #RETENTION_BATCH} oldest first and never offers a run it already attempted
+     * in this pass, so artefacts whose delete keeps failing (kept and retried every pass) cannot hide a later expired
+     * run. The pass stops at a short or empty batch, or after {@value #RETENTION_PASS_CAP} attempted runs.</p>
      */
     public int pruneExpiredOutputs(Instant now) {
         Instant reference = now == null ? clock.instant() : now;
         Instant cutoff = reference.minus(OUTPUT_RETENTION);
-        List<ScriptRepository.ExpiredRunOutput> expired = scriptRepository.findRunsWithOutputOlderThan(cutoff, 200);
+        Set<String> attempted = new HashSet<>();
         int pruned = 0;
-        for (ScriptRepository.ExpiredRunOutput item : expired) {
-            if (item.outputArtefactRef().isPresent() && artefactStore != null) {
-                try {
-                    artefactStore.delete(new ArtefactRef(item.outputArtefactRef().get()));
-                } catch (IOException | RuntimeException e) {
-                    LOG.log(Level.WARNING, "script_output_retention_file_delete_failed: job_id={0}", item.jobId());
-                    continue;
-                }
-            }
-            try {
-                if (scriptRepository.clearExpiredRunOutput(item.jobId(), RETENTION_ACTOR)) {
+        while (true) {
+            List<ScriptRepository.ExpiredRunOutput> expired =
+                    scriptRepository.findRunsWithOutputOlderThan(cutoff, attempted, RETENTION_BATCH);
+            for (ScriptRepository.ExpiredRunOutput item : expired) {
+                attempted.add(item.jobId());
+                if (pruneOne(item)) {
                     pruned++;
                 }
-            } catch (RuntimeException e) {
-                LOG.log(Level.WARNING, "script_output_retention_db_clear_failed: job_id={0}", item.jobId());
+            }
+            if (expired.size() < RETENTION_BATCH) {
+                break;
+            }
+            if (attempted.size() >= RETENTION_PASS_CAP) {
+                LOG.log(Level.WARNING, "script_output_retention_scan_capped");
+                break;
             }
         }
         return pruned;
+    }
+
+    private boolean pruneOne(ScriptRepository.ExpiredRunOutput item) {
+        if (item.outputArtefactRef().isPresent() && artefactStore != null) {
+            try {
+                artefactStore.delete(new ArtefactRef(item.outputArtefactRef().get()));
+            } catch (IOException | RuntimeException e) {
+                LOG.log(Level.WARNING, "script_output_retention_file_delete_failed: job_id={0}", item.jobId());
+                return false;
+            }
+        }
+        try {
+            return scriptRepository.clearExpiredRunOutput(item.jobId(), RETENTION_ACTOR);
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, "script_output_retention_db_clear_failed: job_id={0}", item.jobId());
+            return false;
+        }
     }
 
     /** True when the broker token exists and the broker heartbeated within the last minute (the screen's "runner available"). */

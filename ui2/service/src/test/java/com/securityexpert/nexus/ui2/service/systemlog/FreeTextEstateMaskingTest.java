@@ -61,6 +61,43 @@ class FreeTextEstateMaskingTest {
     }
 
     @Test
+    void failoverRequesterAndApproverAreBothMaskedInAnApprovalReason() {
+        String requester = "rq" + Long.toHexString(random.nextLong() >>> 24) + ".desk";
+        String approver = "ap" + Long.toHexString(random.nextLong() >>> 24) + ".ops";
+        var advice = advice(estate(List.of(requester, approver)));
+        String reason = "switch for unit " + serial + " requested by " + requester + ", approved by " + approver + " (window)";
+        for (String key : List.of("reason", "message", "detail")) {
+            String text = String.valueOf(((Map<?, ?>) advice.maskObject(Map.of(key, reason), null)).get(key));
+            assertThat(text).as(key).doesNotContain(requester, approver, serial).endsWith("(window)");
+            assertThat(text).as(key).contains("USR-", "SN-");
+        }
+    }
+
+    /**
+     * The documented residual of the principal source: a stored principal that is a generic word, a calendar word or
+     * shorter than three characters is not matched (matching it would over-mask ordinary text) and stays visible. The
+     * eligibility filter is not weakened for failover principals.
+     */
+    @Test
+    void aPrincipalThatIsAGenericWordStaysVisibleAsTheDocumentedResidual() {
+        var names = new TopologyNamePseudonymizer(KEY);
+        names.useFreeTextEstate(estate(List.of("admin", "root", "May", "jo", user)));
+        String residual = "requested by admin, approved by root and jo in May";
+        assertThat(names.maskText(residual)).isEqualTo(residual);
+        assertThat(names.maskText("requested by " + user + " and admin")).doesNotContain(user).contains("USR-").endsWith("and admin");
+    }
+
+    @Test
+    void aFailingPrincipalSourceOnAColdProcessWithholdsTheTextNotAPartialDictionary() {
+        // One failing read fails the whole load (the repository reads every principal column in one transaction): the
+        // serials from the device read are not served with the principals missing.
+        var estate = FreeTextEstateConfiguration.create(KEY, () -> List.of(EstateIdentity.serial(serial)), () -> {
+            throw new IllegalStateException("one principal table unreadable");
+        });
+        assertThat(estate.mask("unit " + serial + " requested by " + user)).isEqualTo(FreeTextEstate.UNAVAILABLE);
+    }
+
+    @Test
     void neverLoadedEstateDictionaryWithholdsTheTextAndRetriesLater() {
         int[] calls = {0};
         var failing = new FreeTextEstate(() -> {

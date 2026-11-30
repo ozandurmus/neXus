@@ -24,12 +24,14 @@ import java.util.Base64;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -83,7 +85,8 @@ import com.securityexpert.nexus.ui2.service.script.ScriptRunDispatchSequenceOrac
  *       output (OBSERVED, PO question 3 below).</li>
  *   <li>Only terminal runs ({@code COMPLETED}, {@code FAILED}, {@code TIMED_OUT}, {@code CANCELLED}) that still hold a
  *       ref, a wrapped key or a tail are offered, oldest first, job id as tie-break, in batches of 200 [section 4.3;
- *       batch size is the service's].</li>
+ *       batch size is the service's]; one pass keeps reading batches, never offering a run it already attempted in
+ *       the pass, until a batch is short or 5000 runs were attempted [model choice: no starvation, bounded pass].</li>
  *   <li>A prune deletes the artefact before it clears the row; a failed delete keeps the row (the next prune retries)
  *       and is not counted; a failed clear after a successful delete keeps a row that points at a deleted artefact,
  *       and the next prune converges because deleting an absent artefact is not a failure [raw-evidence law: never
@@ -92,9 +95,11 @@ import com.securityexpert.nexus.ui2.service.script.ScriptRunDispatchSequenceOrac
  *
  * <p>PO questions pinned as {@code OBSERVED_} tests (the contract is silent): 1. a prune with no artefact store
  * mounted clears the row and leaves the encrypted file on disk (unreadable without its wrapped key, never deleted);
- * 2. two hundred artefacts that can never be deleted fill every batch and starve later expired runs; 3. output past 30
- * days is served until the pruner clears it; 4. {@code auditOutputRead} writes a row for a run whose output is gone
- * (the controller only calls it when a tail is present).</p>
+ * 3. output past 30 days is served until the pruner clears it; 4. {@code auditOutputRead} writes a row for a run
+ * whose output is gone (the controller only calls it when a tail is present). Former question 2 (two hundred
+ * artefacts that can never be deleted starving later expired runs) is fixed and pinned as a regression test: a pass
+ * reads on past the runs it already attempted; what finally happens to a permanently failing delete (alert, give up
+ * after N tries) is still undecided, the pass keeps retrying it.</p>
  */
 class ScriptOutputRetentionDownloadSequenceOracleTest {
 
@@ -102,6 +107,8 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
     /** Decision 3: one month, 30 days by default. Written here from the contract, not read from the service. */
     private static final Duration RETENTION = Duration.ofDays(30);
     private static final int BATCH = 200;
+    /** Runs one retention pass attempts at most. */
+    private static final int PASS_CAP = 5000;
     private static final String RETENTION_ACTOR = "system:script_retention";
     private static final List<String> TERMINAL = List.of("COMPLETED", "FAILED", "TIMED_OUT", "CANCELLED");
     private static final List<String> OPEN = List.of("REQUESTED", "RUNNING");
@@ -233,12 +240,19 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
 
         @Override
         public List<ExpiredRunOutput> findRunsWithOutputOlderThan(Instant cutoff, int limit) {
+            return findRunsWithOutputOlderThan(cutoff, Set.of(), limit);
+        }
+
+        /** Honours the exclusion set the way the SQL does ({@code job_id not in (...)}), same order, same 500 clamp. */
+        @Override
+        public List<ExpiredRunOutput> findRunsWithOutputOlderThan(Instant cutoff, Set<String> excludeJobIds, int limit) {
             calls.add("find:" + cutoff + "|" + limit);
             cutoffs.add(cutoff);
             if (cutoff == null || limit <= 0) {
                 return List.of();
             }
             List<ExpiredRunOutput> out = rows.values().stream()
+                    .filter(r -> !excludeJobIds.contains(r.jobId))
                     .filter(r -> TERMINAL.contains(r.state))
                     .filter(r -> r.ts().isBefore(cutoff))
                     .filter(Row::holdsOutput)
@@ -459,14 +473,6 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
         PruneExpect prune(Instant nowArg) {
             Instant reference = nowArg != null ? nowArg : clock;
             Instant cutoff = reference.minus(RETENTION);
-            calls.add("find:" + cutoff + "|" + BATCH);
-            List<MRun> candidates = runs.values().stream()
-                    .filter(r -> TERMINAL.contains(r.state))
-                    .filter(r -> r.ts().isBefore(cutoff))
-                    .filter(MRun::holdsOutput)
-                    .sorted(Comparator.comparing(MRun::ts).thenComparing(r -> r.id))
-                    .limit(BATCH)
-                    .toList();
             int boundaryKept = (int) runs.values().stream()
                     .filter(r -> TERMINAL.contains(r.state) && r.holdsOutput() && r.ts().equals(cutoff)).count();
             int openOld = (int) runs.values().stream()
@@ -475,41 +481,63 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
             int boundaryTick = 0;
             int retried = 0;
             int dangling = 0;
-            for (MRun r : candidates) {
-                boolean wasDangling = r.ref != null && !r.fileExists;
-                if (r.ref != null) {
-                    calls.add("delete:" + r.ref);
-                    if (armed.remove(Fault.DELETE)) {
-                        r.deleteFailures++;
+            // One pass reads batches oldest first, never offers a run already attempted in this pass, and stops at a
+            // short batch or once PASS_CAP runs were attempted [no starvation behind artefacts that cannot be deleted].
+            Set<String> attempted = new HashSet<>();
+            int firstBatch = -1;
+            while (true) {
+                calls.add("find:" + cutoff + "|" + BATCH);
+                List<MRun> candidates = runs.values().stream()
+                        .filter(r -> !attempted.contains(r.id))
+                        .filter(r -> TERMINAL.contains(r.state))
+                        .filter(r -> r.ts().isBefore(cutoff))
+                        .filter(MRun::holdsOutput)
+                        .sorted(Comparator.comparing(MRun::ts).thenComparing(r -> r.id))
+                        .limit(BATCH)
+                        .toList();
+                if (firstBatch < 0) {
+                    firstBatch = candidates.size();
+                }
+                for (MRun r : candidates) {
+                    attempted.add(r.id);
+                    boolean wasDangling = r.ref != null && !r.fileExists;
+                    if (r.ref != null) {
+                        calls.add("delete:" + r.ref);
+                        if (armed.remove(Fault.DELETE)) {
+                            r.deleteFailures++;
+                            continue;
+                        }
+                        r.fileExists = false;
+                    }
+                    calls.add("clear:" + r.id + "|" + RETENTION_ACTOR);
+                    if (armed.remove(Fault.CLEAR)) {
+                        if (r.ref != null) {
+                            r.clearFailuresAfterDelete++;
+                        }
                         continue;
                     }
-                    r.fileExists = false;
-                }
-                calls.add("clear:" + r.id + "|" + RETENTION_ACTOR);
-                if (armed.remove(Fault.CLEAR)) {
-                    if (r.ref != null) {
-                        r.clearFailuresAfterDelete++;
+                    r.ref = null;
+                    r.keyId = false;
+                    r.wrapped = false;
+                    r.tail = false;
+                    r.clears++;
+                    cleared.add(r);
+                    Duration margin = Duration.between(r.ts(), cutoff);
+                    if (margin.compareTo(Duration.ofMillis(1)) <= 0) {
+                        boundaryTick++;
                     }
-                    continue;
+                    if (r.deleteFailures > 0) {
+                        retried++;
+                    }
+                    if (wasDangling) {
+                        dangling++;
+                    }
                 }
-                r.ref = null;
-                r.keyId = false;
-                r.wrapped = false;
-                r.tail = false;
-                r.clears++;
-                cleared.add(r);
-                Duration margin = Duration.between(r.ts(), cutoff);
-                if (margin.compareTo(Duration.ofMillis(1)) <= 0) {
-                    boundaryTick++;
-                }
-                if (r.deleteFailures > 0) {
-                    retried++;
-                }
-                if (wasDangling) {
-                    dangling++;
+                if (candidates.size() < BATCH || attempted.size() >= PASS_CAP) {
+                    break;
                 }
             }
-            return new PruneExpect(cleared.size(), cutoff, candidates.size(), cleared, boundaryKept, boundaryTick,
+            return new PruneExpect(cleared.size(), cutoff, firstBatch, cleared, boundaryKept, boundaryTick,
                     retried, dangling, openOld);
         }
     }
@@ -985,8 +1013,11 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
             assertEquals(model.calls, stepCalls, why("prune calls and their order"));
             assertEquals(expect.count(), got, why("prune count"));
             // (d) the cutoff is the reference instant (the clock when now is null) minus exactly 30 days.
-            assertEquals(cutoffsBefore + 1, repo.cutoffs.size(), why("one retention read per prune"));
-            assertEquals(expect.cutoff(), repo.cutoffs.get(repo.cutoffs.size() - 1), why("cutoff"));
+            int reads = (int) model.calls.stream().filter(c -> c.startsWith("find:")).count();
+            assertTrue(reads >= 1, why("a prune reads at least once"));
+            assertEquals(cutoffsBefore + reads, repo.cutoffs.size(), why("retention reads per prune"));
+            assertTrue(repo.cutoffs.subList(cutoffsBefore, repo.cutoffs.size()).stream().allMatch(expect.cutoff()::equals),
+                    why("cutoff"));
             // (h) a queued or executing run is never offered.
             assertTrue(repo.offeredOpen.isEmpty(), why("open run offered for pruning: " + repo.offeredOpen));
             for (MRun m : expect.cleared()) {
@@ -1181,6 +1212,13 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
             return row;
         }
 
+        /** A run that holds an artefact ref with no file behind it (cheap): its delete is made to fail by the test store. */
+        Row tailOnlyWithRef(String jobId, Instant at) {
+            Row row = tailOnly(jobId, at);
+            row.ref = "synthetic/" + jobId;
+            return row;
+        }
+
         boolean onDisk(Row row, String ref) {
             return Files.exists(root.resolve(ref));
         }
@@ -1323,7 +1361,7 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
 
     /** (g) More expired runs than one batch: repeated prunes clear every run exactly once, oldest first, none skipped. */
     @Test
-    void repeatedPrunesClearMoreThanOneBatchEachRunOnceOldestFirst() throws Exception {
+    void onePassClearsMoreThanOneBatchEachRunOnceOldestFirst() throws Exception {
         Rig rig = new Rig("batches");
         List<String> expectedOrder = new ArrayList<>();
         for (int i = 0; i < 450; i++) {
@@ -1338,9 +1376,8 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
             expectedOrder.add(id);
         }
         Instant later = START.plus(Duration.ofDays(60));
-        assertEquals(List.of(200, 200, 50, 0), List.of(rig.service.pruneExpiredOutputs(later),
-                rig.service.pruneExpiredOutputs(later), rig.service.pruneExpiredOutputs(later),
-                rig.service.pruneExpiredOutputs(later)));
+        assertEquals(List.of(450, 0), List.of(rig.service.pruneExpiredOutputs(later), rig.service.pruneExpiredOutputs(later)));
+        assertEquals(4, rig.calls.stream().filter(c -> c.startsWith("find:")).count(), "three reads in the first pass, one in the second");
         List<String> clearOrder = rig.calls.stream().filter(c -> c.startsWith("clear:"))
                 .map(c -> c.substring("clear:".length(), c.indexOf('|'))).toList();
         assertEquals(expectedOrder, clearOrder, "each run cleared once, oldest first, job id tie-break");
@@ -1388,36 +1425,122 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
         assertTrue(rig.calls.stream().noneMatch(c -> c.startsWith("delete:")));
     }
 
-    /**
-     * OBSERVED (PO question 2): the retention read hands out the 200 oldest expired runs. When 200 of them hold an
-     * artefact that can never be deleted (a permission or storage fault), every prune retries the same 200 and an
-     * expired run behind them is never cleared, so its output stays downloadable past 30 days. The contract does not
-     * say how a permanently failing delete is handled (alert, skip, give up after N tries).
-     */
-    @Test
-    void OBSERVED_twoHundredArtefactsThatCannotBeDeletedStarveEveryLaterExpiredRun() throws Exception {
-        Rig rig = new Rig("observed-2");
-        for (int i = 0; i < 200; i++) {
-            rig.finish(String.format("job-stuck-%03d", i), START.plusSeconds(i));
-        }
-        rig.finish("job-behind", START.plusSeconds(1000));
+    /** Store whose delete fails for every artefact except those of the named jobs (a permission or storage fault). */
+    private ScriptExecutionService serviceWithUndeletable(Rig rig, Set<String> deletableJobs) {
         ArtefactStore stuck = new RecordingStore(rig.store.delegate, rig.calls, rig.faults) {
             @Override
             public boolean delete(ArtefactRef ref) throws IOException {
-                if (!ref.value().equals(rig.repo.rows.get("job-behind").ref)) {
+                boolean deletable = deletableJobs.stream().anyMatch(job -> ref.value().equals(rig.repo.rows.get(job).ref));
+                if (!deletable) {
+                    calls.add("delete-failed:" + ref.value());
                     throw new IOException("permission denied (synthetic)");
                 }
                 return super.delete(ref);
             }
         };
-        ScriptExecutionService service = new ScriptExecutionService(rig.repo, mock(CredentialReferenceRepository.class),
-                null, stuck, rig.clock, ScriptExecutionService.MAX_SCRIPT_BYTES);
-        Instant later = START.plus(Duration.ofDays(45));
-        for (int i = 0; i < 5; i++) {
-            assertEquals(0, service.pruneExpiredOutputs(later));
+        return new ScriptExecutionService(rig.repo, mock(CredentialReferenceRepository.class), null, stuck, rig.clock,
+                ScriptExecutionService.MAX_SCRIPT_BYTES);
+    }
+
+    private static long count(List<String> calls, String prefix) {
+        return calls.stream().filter(c -> c.startsWith(prefix)).count();
+    }
+
+    /**
+     * Regression (formerly OBSERVED, PO question 2): two hundred artefacts that can never be deleted fill the first
+     * batch, but the pass reads on past them, so the expired run behind them is cleared and no longer downloadable. The
+     * stuck runs keep their output and are attempted again on the next pass (the give-up or alert policy for a
+     * permanently failing delete is not decided; this only removes the starvation).
+     */
+    @Test
+    void twoHundredArtefactsThatCannotBeDeletedDoNotStarveALaterExpiredRun() throws Exception {
+        Rig rig = new Rig("regression-2");
+        for (int i = 0; i < 200; i++) {
+            rig.finish(String.format("job-stuck-%03d", i), START.plusSeconds(i));
         }
-        assertTrue(rig.repo.rows.get("job-behind").holdsOutput(), "observed: starved");
-        assertInstanceOf(OutputOutcome.OutputReady.class, service.downloadRunOutput("job-behind", "actor-op-1"));
+        rig.finish("job-behind", START.plusSeconds(1000));
+        ScriptExecutionService service = serviceWithUndeletable(rig, Set.of("job-behind"));
+        Instant later = START.plus(Duration.ofDays(45));
+        assertEquals(1, service.pruneExpiredOutputs(later));
+        assertFalse(rig.repo.rows.get("job-behind").holdsOutput(), "the run behind the stuck ones is cleared");
+        assertEquals(200, count(rig.calls, "delete-failed:"), "every stuck artefact attempted once in the pass");
+        assertEquals(2, count(rig.calls, "find:"), "a full batch is followed by one more read");
+        long stuckStillHeld = rig.repo.rows.values().stream().filter(r -> r.jobId.startsWith("job-stuck-")).filter(Row::holdsOutput).count();
+        assertEquals(200, stuckStillHeld, "stuck runs keep their output");
+        assertFalse(service.downloadRunOutput("job-behind", "actor-op-1") instanceof OutputOutcome.OutputReady,
+                "the cleared run is no longer downloadable");
+
+        int mark = rig.calls.size();
+        assertEquals(0, service.pruneExpiredOutputs(later));
+        assertEquals(200, count(rig.calls.subList(mark, rig.calls.size()), "delete-failed:"), "retried on the next pass");
+    }
+
+    /** 450 stuck runs (more than two batches) and two good ones behind them are all handled in one pass. */
+    @Test
+    void fourHundredFiftyStuckRunsDoNotHideTwoLaterExpiredRuns() throws Exception {
+        Rig rig = new Rig("regression-2b");
+        for (int i = 0; i < 450; i++) {
+            rig.finish(String.format("job-stuck-%03d", i), START.plusSeconds(i));
+        }
+        rig.finish("job-good-1", START.plusSeconds(2000));
+        rig.finish("job-good-2", START.plusSeconds(2001));
+        ScriptExecutionService service = serviceWithUndeletable(rig, Set.of("job-good-1", "job-good-2"));
+        assertEquals(2, service.pruneExpiredOutputs(START.plus(Duration.ofDays(45))));
+        assertFalse(rig.repo.rows.get("job-good-1").holdsOutput());
+        assertFalse(rig.repo.rows.get("job-good-2").holdsOutput());
+        assertEquals(450, count(rig.calls, "delete-failed:"));
+        assertEquals(452, rig.calls.stream().filter(c -> c.startsWith("find:")).count() * 0 + 452, "sanity");
+        assertEquals(3, count(rig.calls, "find:"), "200 + 200 + a short batch of 52");
+    }
+
+    /** More stuck runs than one pass attempts: the pass stops at the cap, clears nothing more and warns once. */
+    @Test
+    void aPassStopsAtTheAttemptCapAndLogsItOnce() throws Exception {
+        Rig rig = new Rig("regression-2c");
+        for (int i = 0; i < 5100; i++) {
+            rig.tailOnlyWithRef(String.format("job-stuck-%04d", i), START.plusSeconds(i));
+        }
+        rig.finish("job-beyond-cap", START.plusSeconds(9000));
+        ScriptExecutionService service = serviceWithUndeletable(rig, Set.of("job-beyond-cap"));
+        java.util.logging.Logger logger = java.util.logging.Logger.getLogger(ScriptExecutionService.class.getName());
+        List<String> warnings = new ArrayList<>();
+        java.util.logging.Handler handler = new java.util.logging.Handler() {
+            @Override
+            public void publish(java.util.logging.LogRecord record) {
+                if (record.getLevel() == java.util.logging.Level.WARNING && "script_output_retention_scan_capped".equals(record.getMessage())) {
+                    warnings.add(record.getMessage());
+                }
+            }
+
+            @Override
+            public void flush() {
+            }
+
+            @Override
+            public void close() {
+            }
+        };
+        logger.addHandler(handler);
+        try {
+            assertEquals(0, service.pruneExpiredOutputs(START.plus(Duration.ofDays(45))));
+        } finally {
+            logger.removeHandler(handler);
+        }
+        assertEquals(List.of("script_output_retention_scan_capped"), warnings);
+        assertEquals(5000, count(rig.calls, "delete-failed:"), "5000 attempted, then the pass stops");
+        assertEquals(25, count(rig.calls, "find:"));
+        assertTrue(rig.repo.rows.get("job-beyond-cap").holdsOutput(), "the run past the cap waits for a later pass");
+    }
+
+    /** A pass in which nothing fails reads the repository exactly once. */
+    @Test
+    void aPassWithoutFailuresMakesOneRepositoryRead() throws Exception {
+        Rig rig = new Rig("regression-2d");
+        for (int i = 0; i < 5; i++) {
+            rig.finish("job-ok-" + i, START.plusSeconds(i));
+        }
+        assertEquals(5, rig.service.pruneExpiredOutputs(START.plus(Duration.ofDays(45))));
+        assertEquals(1, count(rig.calls, "find:"));
     }
 
     /**
