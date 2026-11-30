@@ -144,15 +144,20 @@ export function SnapshotFreshnessChip({ at, now, sentence = true }: { at: string
 export type UsageState = "unknown" | "not-collected" | "never" | "partial" | "stale" | "recent";
 export interface UsageWords { hits: string; lastHit: string; detail: string; state: UsageState; /** What the counters cover, as the analysis recorded it; "Counter window unknown" when it did not. */ window: string }
 export const COUNTER_WINDOW_UNKNOWN = "Counter window unknown";
+/** Cisco ASA and FortiGate hit counters are deferred (PO 2026-11-14 decision 7): no refresh collects them, so no text may promise one does. */
+const HITS_NOT_READ_VENDORS: Readonly<Record<string, string>> = { ASA: "Cisco ASA", FGT: "FortiGate" };
+const hitsCollectionSentence = (vendor?: string) => vendor && HITS_NOT_READ_VENDORS[vendor]
+  ? `${HITS_NOT_READ_VENDORS[vendor]} hit counts are not read in this phase, so a refresh will not add them; usage findings stay UNKNOWN.`
+  : "A full refresh (incl. hit counts) collects them.";
 /**
  * The usage words of one rule. `hitCounts` missing is UNKNOWN; `null` is "Not collected"; 0 hits is "None recorded" (never
  * "never": the counters' window is unknown unless the analysis says otherwise); a count without a time is partial.
  */
-export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now: Date = new Date(), staleDays = 90): UsageWords {
+export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now: Date = new Date(), staleDays = 90, vendor?: string): UsageWords {
   const counts = rule.hitCounts;
   const window = (rule.hygiene?.counterWindow || COUNTER_WINDOW_UNKNOWN).replace(/\.\s*$/, "");
   if (counts === undefined) return { hits: "UNKNOWN", lastHit: "UNKNOWN", detail: "Hit evidence is missing from this snapshot.", state: "unknown", window };
-  if (counts === null) return { hits: "Not collected", lastHit: "Not collected", detail: "No hit counts are stored for this rule. A full refresh (incl. hit counts) collects them.", state: "not-collected", window };
+  if (counts === null) return { hits: "Not collected", lastHit: "Not collected", detail: `No hit counts are stored for this rule. ${hitsCollectionSentence(vendor)}`, state: "not-collected", window };
   const level = counts.level && counts.level !== "UNKNOWN" ? ` · level ${counts.level}` : "";
   const provenance = `${counts.source === "mds" ? "Management server counters" : "Firewall counters"}${level} · collected ${formatStamp(counts.collectedAt)} · ${window}.`;
   if (counts.hits === 0 && !counts.lastHit) return { hits: "0", lastHit: "None recorded", detail: `No hits recorded in the counters; whether the rule was ever matched before the window is not proven. ${provenance}`, state: "never", window };
@@ -185,10 +190,15 @@ export const REASON_GROUPS: readonly ReasonGroup[] = [
   // names the earlier rule as the subject, so nobody hunts for a constraint on a plain IPv4 rule that has none.
   { key: "earlier", label: "Earlier rule in this layer not provable", explain: "An earlier rule in the same layer could not be modelled (for example an identity, negated or time-bound match), so whether it covers this rule cannot be proven. Not a problem with this rule itself; which earlier rule is not yet recorded." },
   { key: "constraints", label: "Unsupported rule constraints", explain: "The rule uses a constraint the comparison does not model (for example a time or negated match)." },
-  { key: "hits", label: "Hit counters not collected", explain: "Usage findings need hit counters; none are stored for this rule. A full refresh (incl. hit counts) collects them." },
+  { key: "hits", label: "Hit counters not collected", explain: `Usage findings need hit counters; none are stored for this rule. ${hitsCollectionSentence()}` },
   { key: "other", label: "Other evidence gap", explain: "The analysis gave a reason this screen does not group; the raw reason is shown beside it." },
 ];
 const reasonGroup = (key: string) => REASON_GROUPS.find(group => group.key === key)!;
+/** The group as drawn for one policy vendor: only the hit-counter group differs, for Cisco ASA and FortiGate (hit counters not read). */
+export function reasonGroupFor(group: ReasonGroup, vendor?: string): ReasonGroup {
+  return group.key === "hits" && vendor && HITS_NOT_READ_VENDORS[vendor]
+    ? { ...group, explain: `Usage findings need hit counters; none are stored for this rule. ${hitsCollectionSentence(vendor)}` } : group;
+}
 export function unknownReasonGroup(reason: string | null | undefined): ReasonGroup {
   const text = (reason ?? "").toLowerCase();
   if (/earlier rule/.test(text)) return reasonGroup("earlier");
@@ -415,8 +425,8 @@ function ReasonChips({ reasons, tone }: { reasons: string[]; tone: "neutral" | "
   </Box>;
 }
 /** The evidence cards: usage, permissiveness, hygiene, schedule. Each UNKNOWN says why. */
-export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date() }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date }) {
-  const usage = usageWords(rule, now), permissive = permissivenessWords(rule);
+export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string }) {
+  const usage = usageWords(rule, now, 90, vendor), permissive = permissivenessWords(rule);
   const status = rule.timeStatus ?? "unknown";
   const findings = rule.hygiene?.findings ?? [];
   const violations = findings.filter(f => f.findingClass !== "unknown");
@@ -445,7 +455,7 @@ export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date() }:
           {(!rule.hygiene || rule.hygiene.shadowStatus === "UNKNOWN") && <Typography variant="caption" display="block">UNKNOWN because {rule.hygiene?.shadowReason ?? "analysis not available"}</Typography>}
           {/* The plain-words group of the reason (identity objects, install-on target, analysis limit ...) and whether it is an evidence limit. */}
           {rule.hygiene?.shadowStatus === "UNKNOWN" && <Typography variant="caption" display="block" data-reason-group={unknownReasonGroup(rule.hygiene.shadowReason).key} sx={{ color: m3.onSurfaceVar }}>
-            Not provable · {unknownReasonGroup(rule.hygiene.shadowReason).label}: {unknownReasonGroup(rule.hygiene.shadowReason).explain}</Typography>}
+            Not provable · {unknownReasonGroup(rule.hygiene.shadowReason).label}: {reasonGroupFor(unknownReasonGroup(rule.hygiene.shadowReason), vendor).explain}</Typography>}
           {rule.hygiene?.shadowStatus === "UNKNOWN" && rule.hygiene.blockingRuleId && (openRuleId
             ? <Button size="small" sx={{ p: 0, minWidth: 0, textTransform: "none" }} onClick={() => openRuleId(rule.hygiene!.blockingRuleId!)}>{blockedByLabel(rule.hygiene.blockingRuleNumber)}</Button>
             : <Typography variant="caption" display="block">{blockedByLabel(rule.hygiene.blockingRuleNumber)}</Typography>)}
@@ -546,8 +556,8 @@ const line2Wrap = { ...line2, whiteSpace: "normal", display: "-webkit-box", Webk
 /** The token the masked view (AIView) writes in place of a value it withholds (`PolicyPrivacy`); never a real comment. */
 const WITHHELD = "Withheld in AIView";
 /** The rule table's columns for one render context. Built once per change of its inputs (see {@link PolicyRuleTable}), so the memoised rows share them. */
-function ruleColumns({ showApplication, objects, openObject, openHygiene, now }: {
-  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date;
+function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor }: {
+  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string;
 }): Column[] {
   const cell = (key: "source" | "destination" | "service" | "application") => (rule: PolicyRule, api: { open: () => void }) => <CompactCell cell={rule[key]} objects={objects} openObject={openObject} onMore={api.open} />;
   // Widths at 1440 (N4): the object columns get the room, the action and the number give it up; a short header word where
@@ -570,7 +580,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now }:
     ...(showApplication ? [{ key: "application", label: "Application", short: "Apps", width: "9%", cell: cell("application") } as Column] : []),
     { key: "action", label: "Action", width: "6%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
     { key: "usage", label: "Usage", width: showApplication ? "11%" : "12%", cell: rule => {
-      const usage = usageWords(rule, now);
+      const usage = usageWords(rule, now, 90, vendor);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
         <Box component="span" data-field="hits" sx={{ display: "block", fontSize: 12.5, fontWeight: usage.state === "unknown" || usage.state === "not-collected" ? 600 : 500, fontVariantNumeric: "tabular-nums", color: usage.state === "unknown" || usage.state === "not-collected" ? m3.neutralInk : undefined, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
@@ -656,7 +666,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
     onSelect: (id: string) => latest.current.onSelect(id),
   }), [Boolean(openHygiene)]);
   const showApplication = metadata.vendor === "PAN" || sections.some(section => section.rules.some(rule => rule.application.refs.length > 0));
-  const columns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now }), [showApplication, objects, stable, now]);
+  const columns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor }), [showApplication, objects, stable, now, metadata.vendor]);
   const span = columns.length + 2;
   const viewport = viewportHeight > 0 ? viewportHeight : VIEWPORT_FALLBACK;
   const start = Math.max(0, scrollTop - OVERSCAN), end = scrollTop + viewport + OVERSCAN;
@@ -790,8 +800,8 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
       </Stack><Box sx={{ minWidth: 0 }}>
         {tab === "Overview" && <Box sx={{ display: "grid", gap: 1.5 }}>
           <RuleFields rule={rule} objects={objects} openObject={openObject} />
-          <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} />
-          {!!rule.hitCounts?.firewalls.length && <Box sx={{ overflowX: "auto" }}><Typography variant="body2">Hits: {rule.hitCounts.hits ?? "UNKNOWN"} · First hit: {rule.hitCounts.firstHit ? formatStamp(rule.hitCounts.firstHit) : "not reported"} · Source: {rule.hitCounts.source} · Collected: {formatStamp(rule.hitCounts.collectedAt)} · {usageWords(rule, now).window}</Typography>
+          <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} />
+          {!!rule.hitCounts?.firewalls.length && <Box sx={{ overflowX: "auto" }}><Typography variant="body2">Hits: {rule.hitCounts.hits ?? "UNKNOWN"} · First hit: {rule.hitCounts.firstHit ? formatStamp(rule.hitCounts.firstHit) : "not reported"} · Source: {rule.hitCounts.source} · Collected: {formatStamp(rule.hitCounts.collectedAt)} · {usageWords(rule, now, 90, metadata.vendor).window}</Typography>
             {<Table size="small" aria-label="Per-firewall hit counts"><TableHead><TableRow>
               {["Firewall", "Context", "Hits", "First hit", "Last hit", "Created", "Modified", "Collected"].map(label => <TableCell key={label}>{label}</TableCell>)}
             </TableRow></TableHead><TableBody>{rule.hitCounts.firewalls.map(member => <TableRow key={`${member.deviceId}:${member.context}`}>

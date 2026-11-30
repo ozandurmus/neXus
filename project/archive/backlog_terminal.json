@@ -396,6 +396,15 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__hit_words",
+      "category": "policy",
+      "title": "ASA and FortiGate rules and hygiene never promise hit counters a full refresh collects - done when the rule viewer and the hygiene coverage line say ASA/FortiGate hit counters are not read and the tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 7",
+      "note": ""
     }
   ]
 }
