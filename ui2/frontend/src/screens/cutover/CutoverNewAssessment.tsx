@@ -6,6 +6,7 @@ import {
 import { listDevices, listPolicies, runCutoverAssessment, type CutoverSpec, type DeviceSummary, type PolicyMetadata } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
 import { detectMapping, parsePreview, required, type CsvField } from "../offlineCsv";
+import { policyOptionLabel } from "../PolicyLookupTab";
 import { TopologyRebuildAction } from "../pathanalysis/TopologyRebuildAction";
 import { cutoverFailureText, isTopologyNotBuilt } from "./cutoverErrors";
 
@@ -22,6 +23,12 @@ export const LOOKUP_VENDOR_HINTS = new Set(["check_point", "palo_alto", "cisco_a
 /** What the zone inputs name per vendor hint: a Palo Alto zone, a Cisco ASA interface nameif, a FortiGate interface or zone. Check Point rules need none. */
 export const ZONE_NOUNS: Readonly<Record<string, string>> = { palo_alto: "zone", cisco_asa: "interface (nameif)", fortinet: "interface or zone" };
 export const zoneNoun = (vendorHint: string | undefined): string | undefined => (vendorHint === undefined ? undefined : ZONE_NOUNS[vendorHint]);
+
+/** Cisco ASA and FortiGate have no management source: their policy is the gateway's own stored configuration. */
+export const noTargetPolicyText = (vendorHint: string | undefined): string =>
+  vendorHint === "cisco_asa" || vendorHint === "fortinet"
+    ? "No stored configuration policy names this firewall. It appears once the firewall's stored configuration has been parsed."
+    : "No stored policy names this firewall as a target. Collect its management source from Policy first.";
 
 interface Upload { readonly file: File; readonly headers: string[]; readonly rows: string[][]; mapping: Partial<Record<CsvField, string>> }
 
@@ -128,10 +135,10 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
       {deviceId && !evaluable && <Alert severity="info" data-fact="not-collected">Policy not collected yet for this firewall's vendor: every flow will be NOT_EVALUABLE.</Alert>}
       {deviceId && evaluable && <>
         <TextField select label="Stored policy installed on it" value={policyId} required disabled={busy}
-          helperText={targetPolicies.length === 0 ? "No stored policy names this firewall as a target. Collect its management source from Policy first." : "Only policies that name this firewall are listed"}
+          helperText={targetPolicies.length === 0 ? noTargetPolicyText(device?.vendor_hint) : "Only policies that name this firewall are listed"}
           onChange={(e) => { setPolicyId(e.target.value); setContext(""); }}>
           <MenuItem value="" disabled>Select the policy</MenuItem>
-          {targetPolicies.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+          {targetPolicies.map((p) => <MenuItem key={p.id} value={p.id}>{policyOptionLabel(p, targetPolicies)}</MenuItem>)}
         </TextField>
         {contexts.length > 1 && <TextField select label="Context" value={context} disabled={busy} onChange={(e) => setContext(e.target.value)}>
           <MenuItem value="">Any context of this firewall</MenuItem>
@@ -153,7 +160,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
         helperText="The policy of the firewall the segment's traffic crosses today; each flow then also says what the old path decided"
         onChange={(e) => { setOldPolicyId(e.target.value); setOldTarget(""); }}>
         <MenuItem value="">None</MenuItem>
-        {policies.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+        {policies.map((p) => <MenuItem key={p.id} value={p.id}>{policyOptionLabel(p, policies)}</MenuItem>)}
       </TextField>
       {oldPolicy && oldTargets.length > 0 && <TextField select label="Old-path firewall (optional)" value={oldTarget} disabled={busy} onChange={(e) => setOldTarget(e.target.value)}>
         <MenuItem value="">Any target of this policy</MenuItem>

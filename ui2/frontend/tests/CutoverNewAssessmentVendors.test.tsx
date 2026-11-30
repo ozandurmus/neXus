@@ -79,6 +79,33 @@ describe("override panel per vendor", () => {
     expect(within(pan).queryByLabelText(/Segment-side/)).toBeNull();
   });
 
+  it("names the gateway in both pickers when two ASA policies share a name", async () => {
+    const twoAsa = [
+      { id: "pa1", name: "ASA access rules", vendor: "ASA", sourceName: "FW-BRAVO-02", containerName: "single", targets: target("d-asa", "FW-BRAVO-02") },
+      { id: "pa2", name: "ASA access rules", vendor: "ASA", sourceName: "FW-BRAVO-03", containerName: "single", targets: target("d-asa", "FW-BRAVO-02") },
+    ];
+    vi.mocked(listPolicies).mockResolvedValue({ policies: twoAsa, devices: [] } as never);
+    const panel = await choose(/FW-BRAVO-02/);
+    fireEvent.mouseDown(within(panel).getByLabelText(/Stored policy installed on it/));
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["Select the policy", "ASA access rules · FW-BRAVO-02", "ASA access rules · FW-BRAVO-03"]);
+    fireEvent.click(screen.getByRole("option", { name: "ASA access rules · FW-BRAVO-03" }));
+    fireEvent.mouseDown(within(panel).getByLabelText(/Old-path policy/));
+    expect((await screen.findAllByRole("option")).map((o) => o.textContent)).toEqual(["None", "ASA access rules · FW-BRAVO-02", "ASA access rules · FW-BRAVO-03"]);
+  });
+
+  it("says an ASA or FortiGate policy comes from its stored configuration, and keeps the old sentence for Check Point", async () => {
+    vi.mocked(listPolicies).mockResolvedValue({ policies: [], devices: [] } as never);
+    const asa = await choose(/FW-BRAVO-02/);
+    expect(await within(asa).findByText("No stored configuration policy names this firewall. It appears once the firewall's stored configuration has been parsed.")).toBeInTheDocument();
+    expect(within(asa).queryByText(/Collect its management source/)).toBeNull();
+    fireEvent.mouseDown(within(asa).getByLabelText(/Target firewall/));
+    fireEvent.click(await screen.findByRole("option", { name: /FW-ROMEO-01/ }));
+    expect(await within(asa).findByText(/stored configuration has been parsed/)).toBeInTheDocument();
+    fireEvent.mouseDown(within(asa).getByLabelText(/Target firewall/));
+    fireEvent.click(await screen.findByRole("option", { name: /FW-TANGO-04/ }));
+    expect(await within(asa).findByText("No stored policy names this firewall as a target. Collect its management source from Policy first.")).toBeInTheDocument();
+  });
+
   it("still offers no picker for a vendor without a policy model", async () => {
     const panel = await choose(/FW-SIERRA-03/);
     expect(await within(panel).findByText(/every flow will be NOT_EVALUABLE/)).toBeInTheDocument();
