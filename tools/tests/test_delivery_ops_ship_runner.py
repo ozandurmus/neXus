@@ -639,3 +639,25 @@ def test_ci_failed_excerpt_runs_gh_inside_repo(ops, tmp_path):
     repo = tmp_path.resolve()
     r = ops.source("ship-runner.sh", f'REPO="{repo}"\n{stub}\nci_failed_excerpt "{why}"')
     assert f"cwd={repo}" in r.stdout
+
+
+def test_sweep_removes_only_old_worktrees_of_lanes_not_running(ops):
+    """2026-11-30: finished lanes' worktrees filled the disk; the sweep keeps running and fresh ones."""
+    old = time.time() - 3 * 3600
+    for name in ("running-lane", "finished-lane", "fresh-lane"):
+        d = ops.codo / f"nexus-q-{name}"
+        d.mkdir(parents=True)
+        (d / "f.txt").write_text("x")
+        if name != "fresh-lane":
+            os.utime(d, (old, old))
+    (ops.lq / "started").mkdir(exist_ok=True)
+    (ops.lq / "started" / "running-lane.brief").write_text("x")
+    r = ops.source("ship-runner.sh", "sweep_lane_wts")
+    assert r.returncode == 0, r.stderr
+    assert (ops.codo / "nexus-q-running-lane").exists()
+    assert (ops.codo / "nexus-q-fresh-lane").exists()
+    assert not (ops.codo / "nexus-q-finished-lane").exists()
+    # a second call within 30 minutes does nothing
+    d = ops.codo / "nexus-q-later-lane"; d.mkdir(); os.utime(d, (old, old))
+    ops.source("ship-runner.sh", "sweep_lane_wts")
+    assert d.exists()
