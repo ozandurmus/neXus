@@ -132,7 +132,8 @@ describe("log finding suppression in the findings panel", () => {
     // the chip counts the open finding only
     expect(screen.getByText("ATTENTION 1")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Show suppressed" }));
-    await screen.findByText("hw.mce");
+    // the suppressed finding is listed and also drawn on the timeline once shown (two matches)
+    expect((await screen.findAllByText("hw.mce")).length).toBe(2);
     expect(screen.getByTestId("finding-suppression").textContent).toContain("known noise on the test pair");
     expect(screen.getByRole("button", { name: "Hide suppressed" })).toBeTruthy();
     // still only the open finding in the chip

@@ -304,6 +304,16 @@ public interface LogDetectionRepository {
 
     List<CoverageRow> coverage(String deviceId, LocalDate sinceDay);
 
+    /** The most boot anchors one read returns; the newest are kept when a device has more. */
+    int BOOT_ANCHOR_LIMIT = 200;
+
+    /**
+     * The device-local times of the device's {@code kern.boot} evidence ({@code marker_id = 'kern.boot'}, one per second bucket) on or after the
+     * device-local day {@code sinceDay}: distinct, ascending, at most {@link #BOOT_ANCHOR_LIMIT} (the newest are kept when
+     * more exist). Times only: no line, no pointer, no key. A boot that left no stored evidence is not in the answer.
+     */
+    List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay);
+
     /** Findings of ATTENTION or CRITICAL severity per device and day since {@code sinceDay}, for the budget view. */
     List<BudgetRow> attentionCounts(LocalDate sinceDay);
 

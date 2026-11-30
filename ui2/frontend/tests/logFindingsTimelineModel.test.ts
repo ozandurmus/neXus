@@ -1,0 +1,141 @@
+import { describe, expect, it } from "vitest";
+
+import type { LogCoverageAnswer, LogFinding } from "../src/auth/adminApi";
+import { findingTitle } from "../src/screens/logFindingsModel";
+import { addDays, buildTimeline, clock, parseLocal, serverToday } from "../src/screens/logFindingsTimelineModel";
+
+/** The device timeline's pure part: lane placement, clipping at midnight, boot anchors, and UNKNOWN days. Synthetic state only. */
+const TODAY = "2026-11-24";
+const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
+const summary = { windows_total: 0, windows_evaluated: 0, by_state: {}, counts: "recorded windows" };
+
+const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
+  finding_id: "a".repeat(32), device_id: "FW-TANGO-04", source_key: "cp_messages", layer: "A", rule_id: "layer-a-severity", kind: "MARKER",
+  marker_id: "hw.edac.ce", key_token: "", window_day: TODAY, window_start: "2026-11-24T06:00:00", window_end: "2026-11-24T12:00:00",
+  time_basis: "DEVICE_LOCAL", severity: "ATTENTION", severity_rule: "WEIGHT_AT_LEAST_0_5",
+  score: { s: 0.8, r: null, c: null, score: null, note: "" }, provenance: "PROVISIONAL",
+  counts: { lines: 45, peak_bucket_lines: 10, history_days: 1, baseline_days: 0, presence_days: 0, cohort_devices: 0, prevalence_devices: 0, counts: "" },
+  chronic: false, fleet_background: false, labels: [], incident_group: "0123456789abcdef", coverage_state: "EVALUATED",
+  evidence_pointers: [], versions: { masking_rule_set: "logmask-v8", marker_list: "markers-p1-1", config: "p1-config-1", catalog: null },
+  review_state: "OPEN", review_at: null, first_raised_at: null, updated_at: null, ...over,
+});
+const window = (day: string, state: string, source = "cp_messages") => ({ source_key: source, job_id: `job-${day}-${state}`, window_day: day, state, reason: "R", history_days: 30 });
+const coverage = (over: Partial<LogCoverageAnswer> = {}): LogCoverageAnswer => ({
+  ...envelope, device_id: "FW-TANGO-04", window_days: 7, summary, sources: [], windows: [], ...over,
+});
+const build = (findings: LogFinding[], cov: LogCoverageAnswer) => buildTimeline(findings, cov, findingTitle, TODAY);
+const lane = (t: ReturnType<typeof build>, day: string) => t.lanes.find((l) => l.day === day)!;
+
+describe("logFindingsTimelineModel", () => {
+  it("draws seven lanes, newest first, ending on today", () => {
+    const t = build([], coverage());
+    expect(t.lanes.map((l) => l.day)).toEqual(["2026-11-24", "2026-11-23", "2026-11-22", "2026-11-21", "2026-11-20", "2026-11-19", "2026-11-18"]);
+  });
+
+  it("labels a layer B bar with its kinds behind the layer, so it never reads as a card's own chip", () => {
+    const b = finding({ layer: "B", kind: "SILENCE", marker_id: "", layer_b: { template_id: "t0001", template_text: "x", kinds: ["SILENCE", "FLEET_RARE"], z: null, baseline_median: null, baseline_mad: null, device_first_seen: null, fleet_first_seen: null, prevalence: "" } });
+    expect(lane(build([b], coverage()), TODAY).bars[0].label).toBe("B: SILENCE · FLEET_RARE");
+  });
+
+  it("places a finding bar by its time of day on the 24-hour axis", () => {
+    const bar = lane(build([finding()], coverage()), TODAY).bars[0];
+    expect(bar.startPct).toBeCloseTo(25, 5);
+    expect(bar.widthPct).toBeCloseTo(25, 5);
+    expect(bar.continuesBefore).toBe(false);
+    expect(bar.continuesAfter).toBe(false);
+    expect(bar.title).toBe("ATTENTION hw.edac.ce, 06:00 to 12:00");
+  });
+
+  it("clips a bar that crosses midnight to both days", () => {
+    const f = finding({ window_start: "2026-11-23T22:00:00", window_end: "2026-11-24T02:00:00", window_day: "2026-11-23" });
+    const t = build([f], coverage());
+    const before = lane(t, "2026-11-23").bars[0];
+    const after = lane(t, "2026-11-24").bars[0];
+    expect(before.startPct).toBeCloseTo((22 / 24) * 100, 5);
+    expect(before.startPct + before.widthPct).toBeCloseTo(100, 5);
+    expect(before.continuesAfter).toBe(true);
+    expect(before.title).toContain("22:00 to 24:00");
+    expect(after.startPct).toBe(0);
+    expect(after.widthPct).toBeCloseTo((2 / 24) * 100, 5);
+    expect(after.continuesBefore).toBe(true);
+    expect(before.findingId).toBe(after.findingId);
+    expect(new Set([before.key, after.key]).size).toBe(2);
+  });
+
+  it("does not draw a window that ends exactly at midnight on the next day, and keeps a one-second window visible", () => {
+    const exact = finding({ finding_id: "b".repeat(32), window_start: "2026-11-23T20:00", window_end: "2026-11-24T00:00" });
+    const tiny = finding({ finding_id: "c".repeat(32), window_start: "2026-11-24T10:00:00", window_end: "2026-11-24T10:00:00" });
+    const t = build([exact, tiny], coverage());
+    expect(lane(t, "2026-11-23").bars.map((b) => b.findingId)).toEqual(["b".repeat(32)]);
+    expect(lane(t, TODAY).bars.map((b) => b.findingId)).toEqual(["c".repeat(32)]);
+    expect(lane(t, TODAY).bars[0].widthPct).toBeGreaterThan(0.5);
+  });
+
+  it("puts overlapping bars on different rows", () => {
+    const a = finding({ finding_id: "a".repeat(32) });
+    const b = finding({ finding_id: "b".repeat(32), window_start: "2026-11-24T08:00:00", window_end: "2026-11-24T09:00:00" });
+    const c = finding({ finding_id: "c".repeat(32), window_start: "2026-11-24T13:00:00", window_end: "2026-11-24T14:00:00" });
+    const l = lane(build([a, b, c], coverage()), TODAY);
+    expect(l.rows).toBe(2);
+    expect(l.bars.map((x) => [x.findingId[0], x.row])).toEqual([["a", 0], ["b", 1], ["c", 0]]);
+  });
+
+  it("keeps a boot at 23:59:59 in its own day and labels it HH:MM", () => {
+    const cov = coverage({ boot_anchors: [{ at: "2026-11-23T23:59:59", day: "2026-11-23" }, { at: "2026-11-24T00:00:00", day: "2026-11-24" }, { at: "2026-11-24T03:05:09", day: "2026-11-24" }] });
+    const t = build([], cov);
+    const late = lane(t, "2026-11-23").boots;
+    expect(late.map((b) => b.label)).toEqual(["boot 23:59"]);
+    expect(late[0].pct).toBeGreaterThan(99.9);
+    expect(late[0].pct).toBeLessThanOrEqual(100);
+    expect(lane(t, TODAY).boots.map((b) => b.label)).toEqual(["boot 00:00", "boot 03:05"]);
+  });
+
+  it("draws a day without a coverage row as UNKNOWN, never as an empty healthy lane", () => {
+    const t = build([], coverage({ windows: [window("2026-11-23", "EVALUATED")] }));
+    const none = lane(t, TODAY);
+    expect(none.hasCoverage).toBe(false);
+    expect(none.summary).toContain("no coverage (UNKNOWN)");
+    expect(none.sources).toEqual([]);
+    expect(lane(t, "2026-11-23").hasCoverage).toBe(true);
+    expect(t.someUnknown).toBe(true);
+  });
+
+  it("lists a day's windows per source in the order the answer gives, with a word for each and UNKNOWN for the unevaluated", () => {
+    const t = build([], coverage({ windows: [
+      window(TODAY, "GAP"), window(TODAY, "EVALUATED", "cp_audit"), window(TODAY, "EVALUATED"), window(TODAY, "UNSUPPORTED", "cp_audit"),
+    ] }));
+    const l = lane(t, TODAY);
+    expect(l.sources.map((s) => s.sourceKey)).toEqual(["cp_messages", "cp_audit"]);
+    expect(l.sources[0].cells.map((c) => [c.state, c.evaluated])).toEqual([["GAP", false], ["EVALUATED", true]]);
+    expect(l.sources[0].cells[0].text).toBe("GAP · UNKNOWN");
+    expect(l.sources[1].cells.map((c) => c.text)).toEqual(["EVALUATED · evaluated", "UNSUPPORTED · UNKNOWN"]);
+    expect(l.summary).toContain("4 windows recorded, 2 evaluated, 2 UNKNOWN");
+    expect(l.summary).not.toMatch(/expected|healthy|\bOK\b/i);
+  });
+
+  it("counts what it cannot draw: unreadable times and days outside the seven", () => {
+    const cov = coverage({ windows: [window("2026-11-10", "EVALUATED")], boot_anchors: [{ at: "not a time", day: "x" }, { at: "2026-11-01T01:00:00", day: "2026-11-01" }] });
+    const t = build([finding({ window_start: "garbage" }), finding({ finding_id: "d".repeat(32), window_start: "2026-11-02T01:00:00", window_end: "2026-11-02T02:00:00" })], cov);
+    expect(t.unplaced).toBe(2);
+    expect(t.outside).toBe(3);
+  });
+
+  it("says whether the server reported boot anchors at all, and passes the sentence and the cap flag through", () => {
+    expect(build([], coverage()).bootsReported).toBe(false);
+    const t = build([], coverage({ boot_anchors: [], boot_anchors_counts: "kern.boot anchors seen", boot_anchors_truncated: true }));
+    expect(t.bootsReported).toBe(true);
+    expect(t.bootsCounts).toBe("kern.boot anchors seen");
+    expect(t.bootsTruncated).toBe(true);
+  });
+
+  it("reads device-local times without a zone and rejects other shapes", () => {
+    expect(parseLocal("2026-11-24T04:54")).toEqual({ day: "2026-11-24", seconds: 4 * 3600 + 54 * 60 });
+    expect(parseLocal("2026-11-24T23:59:59")).toEqual({ day: "2026-11-24", seconds: 86399 });
+    expect(parseLocal("2026-11-24T24:00:00")).toBeNull();
+    expect(parseLocal("2026-11-24T04:54:00Z")).toBeNull();
+    expect(parseLocal("")).toBeNull();
+    expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
+    expect(clock(86399)).toBe("23:59");
+    expect(serverToday(new Date("2026-11-24T22:30:00Z"))).toBe("2026-11-25");
+  });
+});

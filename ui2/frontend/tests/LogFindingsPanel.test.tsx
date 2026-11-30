@@ -72,6 +72,19 @@ describe("LogFindingsPanel", () => {
     expect(document.body.textContent).not.toMatch(/memory read error/);
   });
 
+  it("mounts the device timeline under the coverage block from the two answers already read, and anchors each card by its finding id", async () => {
+    stub(findings([finding()]), { ...coverage(1, 1), boot_anchors: [], boot_anchors_counts: "kern.boot anchors seen in stored evidence", boot_anchors_truncated: false });
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    const timeline = screen.getByTestId("log-findings-timeline");
+    expect(screen.getByTestId("log-findings-coverage").compareDocumentPosition(timeline) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getAllByTestId("timeline-lane").length).toBe(7);
+    expect(document.getElementById(`log-finding-${"a".repeat(32)}`)?.getAttribute("data-finding")).toBe("a".repeat(32));
+    const urls = (fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map((c) => String(c[0]));
+    expect(urls.filter((u) => u.startsWith("/api/v2/log-findings/coverage")).length).toBe(1);
+    expect(urls.filter((u) => u.startsWith("/api/v2/log-findings?")).length).toBe(1);
+  });
+
   it("never reads a device with unevaluated windows as healthy", async () => {
     stub(findings([]), coverage(3, 2, { EVALUATED: 2, GAP: 1 }));
     view();

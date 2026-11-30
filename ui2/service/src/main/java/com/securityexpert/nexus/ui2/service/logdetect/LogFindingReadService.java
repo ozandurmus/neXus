@@ -297,7 +297,29 @@ public final class LogFindingReadService {
             windows.add(w);
         }
         body.put("windows", windows);
+        putBootAnchors(body, deviceId, since);
         return Answer.ok(body);
+    }
+
+    /**
+     * The device timeline's boot anchors (design section 9): the device-local times of the stored {@code kern.boot}
+     * evidence, each with its device-local day. Times only; a boot that left no stored evidence is not shown, and the
+     * sentence says so. {@code boot_anchors_truncated} is true when the read reached its cap (older anchors are dropped).
+     */
+    private void putBootAnchors(Map<String, Object> body, String deviceId, LocalDate since) {
+        List<java.time.LocalDateTime> anchors = repository.bootAnchors(deviceId, since);
+        List<Map<String, Object>> list = new ArrayList<>();
+        for (java.time.LocalDateTime t : anchors) {
+            java.time.LocalDateTime second = t.truncatedTo(java.time.temporal.ChronoUnit.SECONDS);
+            Map<String, Object> a = new LinkedHashMap<>();
+            a.put("at", second.format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME));
+            a.put("day", second.toLocalDate().toString());
+            list.add(a);
+        }
+        body.put("boot_anchors", list);
+        body.put("boot_anchors_counts", "kern.boot anchors seen in stored evidence for the last " + CHIP_WINDOW_DAYS
+                + " days (device-local times); a boot with no stored evidence is not shown");
+        body.put("boot_anchors_truncated", anchors.size() >= LogDetectionRepository.BOOT_ANCHOR_LIMIT);
     }
 
     static Map<String, Object> coverageSummary(List<CoverageRow> rows) {

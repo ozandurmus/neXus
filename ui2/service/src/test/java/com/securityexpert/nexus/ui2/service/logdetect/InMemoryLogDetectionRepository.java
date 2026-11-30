@@ -341,6 +341,15 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     }
 
     @Override
+    public List<LocalDateTime> bootAnchors(String deviceId, LocalDate sinceDay) {
+        List<LocalDateTime> newestFirst = events.stream().filter(e -> e.deviceId().equals(deviceId) && e.markerId().equals("kern.boot")
+                && !e.bucketStart().toLocalDate().isBefore(sinceDay)).map(EventRow::bucketStart).distinct()
+                .sorted(Comparator.reverseOrder()).limit(BOOT_ANCHOR_LIMIT).collect(java.util.stream.Collectors.toCollection(ArrayList::new));
+        java.util.Collections.reverse(newestFirst);
+        return newestFirst;
+    }
+
+    @Override
     public List<FailoverWindow> failoverWindows(Collection<String> deviceIds, Instant from, Instant to) {
         return failoverWindows.stream().filter(w -> deviceIds.contains(w.deviceId()) && w.start() != null && w.start().isBefore(to)
                 && (w.end() == null || w.end().isAfter(from)))
