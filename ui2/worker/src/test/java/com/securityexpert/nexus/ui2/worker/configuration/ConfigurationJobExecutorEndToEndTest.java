@@ -438,4 +438,80 @@ class ConfigurationJobExecutorEndToEndTest {
                 java.util.Base64.getEncoder().encodeToString(key));
     }
 
+
+    /** Records every replace the executor asks for; a configured failure proves a failed write never fails the run. */
+    private static final class RecordingAdminAccountRepository
+            implements com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository {
+        final List<com.securityexpert.nexus.ui2.persistence.device.configuration.AdminAccountSnapshot> snapshots =
+                new java.util.ArrayList<>();
+        final List<String> vendors = new java.util.ArrayList<>();
+        final List<String> deviceIds = new java.util.ArrayList<>();
+        boolean fail;
+
+        @Override
+        public void replace(String deviceId, String vendor,
+                com.securityexpert.nexus.ui2.persistence.device.configuration.AdminAccountSnapshot snapshot,
+                java.time.Instant collectedAt, String actorFingerprint, String actionId) {
+            if (fail) throw new IllegalStateException("synthetic store failure");
+            deviceIds.add(deviceId);
+            vendors.add(vendor);
+            snapshots.add(snapshot);
+        }
+
+        @Override
+        public List<com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount> listAll() {
+            return List.of();
+        }
+
+        @Override
+        public List<com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount> listForDevice(String id) {
+            return List.of();
+        }
+    }
+
+    private JobOutcome checkPointCollectWithAdminStore(Path tempDir, RecordingAdminAccountRepository admins) throws Exception {
+        String rawConfig = checkPointRawConfiguration() + "add user synthetic-gaia uid 0 homedir /home/synthetic-gaia\n"
+                + "add rba user synthetic-gaia roles adminRole\n";
+        Map<String, String> outputByCommand = Map.of(
+                ConfigurationReadPlan.CP_SHOW_HOSTNAME, "gw-a\n",
+                ConfigurationReadPlan.CP_SHOW_VERSION_ALL, "Version R81.20\n",
+                ConfigurationReadPlan.CP_CPSTAT_OS_HW_INFO, "Model Quantum\n",
+                ConfigurationReadPlan.CP_SHOW_CONFIGURATION, rawConfig);
+        ConfigurationCapabilityExecutor capabilityExecutor = new ConfigurationCapabilityExecutor(
+                new ScriptedCheckPointConfigTransport(outputByCommand), ref -> { throw new IllegalStateException("not used"); },
+                newArtefactStore(tempDir), PanoramaCrossCheckPort.NONE);
+        ConfigurationJobExecutor executor = new ConfigurationJobExecutor(
+                new ConfigurationJobExecutorFakes.FakeLeaseRepository(JOB_ID, LEASE_EPOCH, JobState.CLAIMED),
+                new ConfigurationJobExecutorFakes.FakeStepAttemptRepository(),
+                new ConfigurationJobExecutorFakes.FakeDeviceEnrollmentReadPort(),
+                new ConfigurationJobExecutorFakes.FakeDeviceRepository(),
+                new ConfigurationJobExecutorFakes.FakeDeviceConfigurationRepository(),
+                new ConfigurationJobExecutorFakes.FakeConfigurationNotificationRepository(), capabilityExecutor,
+                new RecordingManifestRepository(), testFingerprint(), tempDir.toString())
+                .withAdminAccountRepository(admins);
+        return executor.execute(JOB_ID, LEASE_EPOCH, DEVICE_ID,
+                ConfigurationRequest.checkPoint(new ConnectionTarget("ep-1", "gw-a-host", 22), "cred-1", "trust-1"), false);
+    }
+
+    @Test
+    void aCollectionReplacesTheDevicesParsedAdministratorAccountsAndNeverStoresAHash(@TempDir Path tempDir) throws Exception {
+        RecordingAdminAccountRepository admins = new RecordingAdminAccountRepository();
+        assertTrue(checkPointCollectWithAdminStore(tempDir, admins) instanceof JobOutcome.Completed);
+        assertEquals(List.of(DEVICE_ID), admins.deviceIds);
+        assertEquals(List.of("check_point"), admins.vendors);
+        var snapshot = admins.snapshots.get(0);
+        assertEquals("GAIA_USER", snapshot.source());
+        assertEquals(6, snapshot.accounts().size(), "five password-hash users and one added user");
+        assertTrue(snapshot.accounts().stream().anyMatch(a -> a.accountName().equals("synthetic-gaia")
+                && a.role().equals("adminRole")));
+        assertFalse(snapshot.accounts().toString().contains("abcdef"), "no password hash value is stored");
+    }
+
+    @Test
+    void aFailedAdministratorAccountWriteNeverFailsTheConfigurationRun(@TempDir Path tempDir) throws Exception {
+        RecordingAdminAccountRepository admins = new RecordingAdminAccountRepository();
+        admins.fail = true;
+        assertTrue(checkPointCollectWithAdminStore(tempDir, admins) instanceof JobOutcome.Completed,
+                "derived data: the configuration evidence is already stored");
+    }
 }

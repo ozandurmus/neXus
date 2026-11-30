@@ -248,7 +248,7 @@ class ZoneMatrixEvidenceReportWiringTest {
         assertTrue(runs.rows.isEmpty(), "a refused format stores no run");
         for (ReportTemplate t : ReportTemplate.values()) {
             // ACI-01 is CSV only (CutoverImpactReportTest).
-            if (t != ReportTemplate.ZM_01 && t != ReportTemplate.ACI_01) {
+            if (t != ReportTemplate.ZM_01 && t != ReportTemplate.ACI_01 && t != ReportTemplate.ADM_01) {
                 assertEquals(List.of(ReportFormat.PDF, ReportFormat.XLSX, ReportFormat.CSV), t.fileFormatsOrdered(), t.id());
             }
         }
@@ -293,7 +293,7 @@ class ZoneMatrixEvidenceReportWiringTest {
         }
         for (ReportTemplate t : ReportTemplate.values()) {
             // ACI-01 joined the CHECK in V285 (CutoverImpactReportTest).
-            if (t == ReportTemplate.ACI_01) continue;
+            if (t == ReportTemplate.ACI_01 || t == ReportTemplate.ADM_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

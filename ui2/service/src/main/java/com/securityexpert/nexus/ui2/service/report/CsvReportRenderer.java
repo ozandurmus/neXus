@@ -63,7 +63,7 @@ public final class CsvReportRenderer implements ReportRenderer {
     }
 
     /** One RFC 4180 field, quoted, with the formula guard. */
-    static String cell(String value) {
+    public static String cell(String value) {
         String text = value == null ? "" : value;
         if (text.matches("(?s)^[\\s\\p{Cc}]*[=+@-].*") || text.startsWith("\t") || text.startsWith("\r")
                 || text.startsWith("\n")) {

@@ -339,6 +339,10 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
             Map.entry("PUT /devices/*/https-certificate/strict", ActionRegistry.HTTPS_CERTIFICATE_STRICT),
             Map.entry("GET /devices/*/configuration", ActionRegistry.DEVICE_READ),
             Map.entry("GET /devices/*/configuration/text", ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ),
+            // ADM-01 (V287): the stored administrator accounts of one device and of the fleet; read permission as the
+            // configuration list itself (device_read). Names are pseudonymised for the replay viewer in the controller.
+            Map.entry("GET /devices/*/configuration/admin-accounts", ActionRegistry.DEVICE_READ),
+            Map.entry("GET /configuration/admin-accounts", ActionRegistry.DEVICE_READ),
             Map.entry("POST /devices/*/configuration/collect", ActionRegistry.DEVICE_CONFIGURATION_COLLECT),
             Map.entry("POST /devices/configuration/collect-all", ActionRegistry.DEVICE_CONFIGURATION_COLLECT),
             Map.entry("GET /compliance", ActionRegistry.DEVICE_READ),

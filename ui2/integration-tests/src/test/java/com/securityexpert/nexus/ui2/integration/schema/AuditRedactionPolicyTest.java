@@ -408,6 +408,11 @@ class AuditRedactionPolicyTest {
             "log_finding_suppression.suppression_id", "log_finding_suppression.rule_kind", "log_finding_suppression.rule_key",
             "log_finding_suppression.device_ids", "log_finding_suppression.created_at", "log_finding_suppression.expires_at",
             "log_finding_suppression.revoked_at",
+            // device_admin_account (V287): opaque ids, the source token, closed vocabularies and the collection time; the
+            // account name, role or profile name and detail text are tier-2 redacted
+            "device_admin_account.account_id", "device_admin_account.device_id", "device_admin_account.vendor",
+            "device_admin_account.source", "device_admin_account.auth_source", "device_admin_account.two_factor",
+            "device_admin_account.public_key", "device_admin_account.password_set", "device_admin_account.collected_at",
             // local_credentials
             "local_credentials.algorithm_id", "local_credentials.created_at",
             "local_credentials.created_by_actor_fingerprint", "local_credentials.enabled",
@@ -896,6 +901,7 @@ class AuditRedactionPolicyTest {
             "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
+            "device_admin_account.account_name", 2, "device_admin_account.role_profile", 2, "device_admin_account.detail", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             // V161: keyed content identities are redacted like the anchors.

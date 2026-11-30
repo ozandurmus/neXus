@@ -360,6 +360,7 @@
     "support_bundles": "java_feature",
     "kaniko_download_retry_templates": "agent_operations",
     "aci_segmentation_step1": "java_feature",
+    "admin_accounts_report__stored_config": "java_feature",
     "asa_fortigate_policy_model": "java_feature",
     "asa_port_operator_a0_asa_14_defect": "java_debt",
     "fortigate_a0_fg_18_20_defects": "java_debt",

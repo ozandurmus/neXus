@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.BackupRow;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.ComplianceRow;
 import com.securityexpert.nexus.ui2.persistence.report.JooqReportReadRepository.DeviationRow;
@@ -51,6 +52,14 @@ public interface ReportData {
      */
     default ZoneMatrixEvidenceReportBuilder.Source zoneMatrixEvidence() {
         throw new IllegalStateException("Zone matrix evidence is unavailable; the evidence report cannot be built");
+    }
+
+    /**
+     * Every stored administrator account (ADM-01, V287). Without a source the build fails closed: an absent source is never
+     * printed as "no accounts".
+     */
+    default List<StoredAdminAccount> adminAccounts() {
+        throw new IllegalStateException("Administrator accounts are unavailable; the accounts report cannot be built");
     }
 
     /**

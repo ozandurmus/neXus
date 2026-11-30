@@ -55,6 +55,16 @@ public final class ReportProjectionMasker implements ReportMasker {
         return names.maskSerial(raw);
     }
 
+    /** Reports R1: an account or administrator name as its keyed {@code USR-} token ({@link TopologyNamePseudonymizer#identityTokens}). */
+    public String principal(String raw) {
+        return names.identityTokens().user(raw);
+    }
+
+    /** Reports R1 (ADM-01): the detail text of an administrator account, its customer-defined object names pseudonymised. */
+    public String accountDetail(String raw) {
+        return AdminAccountDetailMasking.mask(names, raw);
+    }
+
     @Override
     public boolean masking() {
         return true;

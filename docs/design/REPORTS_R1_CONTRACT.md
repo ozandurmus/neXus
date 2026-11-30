@@ -197,3 +197,13 @@ right); `report_run.template_id` admits it from migration V285 (expand-safe repl
 column). The file follows the caller's view (masked through `CutoverPrivacy`, rule identity only with `policy_read`, raw
 only with `report_raw_view`); the stored file, its sha256 audit row and the CSV formula guard are the R1 pipeline
 unchanged. Nothing else in this contract changes.
+
+## Amendment 2026-11-30 — ADM-01, the administrator accounts report
+
+2026-11-30: the catalogue gains ADM-01 "Administrator accounts" (audience Security / Auditor; read action `device_read`; CSV and
+PDF, XLSX is refused with `INVALID_FORMAT`), per the Product Owner request of the same day, scoped and recorded in
+`ADMIN_ACCOUNTS_REPORT_2026_11_30.md`. It reads only stored administrator accounts that the configuration collection parsed
+from configuration text it already holds (migration V287: table `device_admin_account`; `report_run.template_id` admits it by
+the same expand-safe replacement of the named CHECK). The masked projection shows account names as keyed `USR-` tokens (a new
+`PRINCIPAL` cell kind of the one masking pass). The stored file, its audit row and the CSV formula guard are the R1 pipeline
+unchanged. Nothing else in this contract changes.

@@ -382,6 +382,11 @@ public final class AuditPresentationAllowlist {
             // V282: a suppression's rule key, opaque device ids and dates; reason, revoke_reason and the actors are tier-2 redacted.
             Map.entry("log_finding_suppression", Set.of("created_at", "device_ids", "expires_at", "revoked_at", "rule_key", "rule_kind",
                     "suppression_id")),
+            // V287: an administrator account as a stored configuration states it: opaque ids, the source token, closed
+            // vocabularies (auth source, three-valued flags) and the collection time; the account name, the role or profile
+            // name and the detail text are tier-2 redacted.
+            Map.entry("device_admin_account", Set.of("account_id", "auth_source", "collected_at", "device_id", "password_set",
+                    "public_key", "source", "two_factor", "vendor")),
             // V151: summaries are counts, field names, formats and enum-like values only -- nothing to redact.
             Map.entry("system_log_measurement", Set.of(
                     "device_id", "job_id", "measured_at", "measurement_id", "source", "summary",

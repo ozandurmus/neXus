@@ -29,6 +29,7 @@ import com.securityexpert.nexus.ui2.persistence.device.configuration.Configurati
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationRunView;
 import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationCollectService;
 import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationQueryService;
+import com.securityexpert.nexus.ui2.service.privacy.AdminAccountDetailMasking;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -199,6 +200,108 @@ public final class ConfigurationController {
         body.put("admitted", outcome.admitted());
         body.put("refused", outcome.refused());
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(body);
+    }
+
+    /**
+     * ADM-01 (V287): the administrator accounts one device's stored configuration states -- safe fields only, never a
+     * password, hash, key or real name. The replay viewer gets keyed {@code USR-} account tokens.
+     */
+    @GetMapping("/devices/{deviceId}/configuration/admin-accounts")
+    public ResponseEntity<?> getDeviceAdminAccounts(@PathVariable String deviceId,
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String format,
+            HttpServletRequest request) {
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        if (masked && names == null) {
+            throw new IllegalStateException("TopologyNamePseudonymizer required for replay viewer");
+        }
+        Optional<ConfigurationQueryService.DeviceAdminAccounts> found = configurationQueryService.deviceAdminAccounts(deviceId);
+        if (found.isEmpty()) {
+            return ResponseEntity.status(HttpStatus.NOT_FOUND).body(notFoundBody());
+        }
+        if ("csv".equalsIgnoreCase(format)) return adminAccountsCsv(List.of(found.get()), masked);
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore())
+                .body(toAdminAccountsBody(found.get(), masked));
+    }
+
+    /** ADM-01 (V287): every device that has stored administrator accounts, as {@link #getDeviceAdminAccounts}. */
+    @GetMapping("/configuration/admin-accounts")
+    public ResponseEntity<?> listAdminAccounts(
+            @org.springframework.web.bind.annotation.RequestParam(required = false) String format,
+            HttpServletRequest request) {
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        if (masked && names == null) {
+            throw new IllegalStateException("TopologyNamePseudonymizer required for replay viewer");
+        }
+        if ("csv".equalsIgnoreCase(format)) return adminAccountsCsv(configurationQueryService.allAdminAccounts(), masked);
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("devices", configurationQueryService.allAdminAccounts().stream()
+                .map(device -> toAdminAccountsBody(device, masked)).toList());
+        return ResponseEntity.ok().cacheControl(org.springframework.http.CacheControl.noStore()).body(body);
+    }
+
+    private static final List<String> ADMIN_CSV_HEADER = List.of("device_id", "hostname", "vendor", "device_kind",
+            "account_name", "role", "auth_source", "two_factor", "public_key", "password_set", "detail", "source",
+            "collected_at");
+
+    /**
+     * The CSV form of the same rows (one per account; RFC 4180, every field quoted, formula-injection guarded like every
+     * report CSV). The CSV carries no {@code ResponseBodyAdvice} pass, so for the replay viewer the hostname and every name
+     * are masked here, exactly as the JSON body masks them.
+     */
+    private ResponseEntity<String> adminAccountsCsv(List<ConfigurationQueryService.DeviceAdminAccounts> devices, boolean masked) {
+        StringBuilder out = new StringBuilder();
+        appendCsv(out, ADMIN_CSV_HEADER);
+        for (ConfigurationQueryService.DeviceAdminAccounts device : devices) {
+            String host = device.hostname().map(h -> masked
+                    ? names.maskDeviceName(h, device.clusterMemberRef().orElse(null), device.deviceId()) : h).orElse("");
+            for (var stored : device.accounts()) {
+                var a = stored.account();
+                appendCsv(out, List.of(device.deviceId(), host, device.vendor(), device.kind(),
+                        masked ? names.identityTokens().user(a.accountName()) : a.accountName(),
+                        masked ? names.maskText(a.role()) : a.role(), a.authSource(), a.twoFactor(), a.publicKey(),
+                        a.passwordSet(), masked ? AdminAccountDetailMasking.mask(names, a.detail()) : a.detail(), stored.source(),
+                        TIMESTAMP.format(stored.collectedAt())));
+            }
+        }
+        return ResponseEntity.ok().contentType(MediaType.parseMediaType("text/csv; charset=utf-8"))
+                .cacheControl(org.springframework.http.CacheControl.noStore()).body(out.toString());
+    }
+
+    private static void appendCsv(StringBuilder out, List<String> fields) {
+        for (int i = 0; i < fields.size(); i++) {
+            if (i > 0) out.append(',');
+            out.append(com.securityexpert.nexus.ui2.service.report.CsvReportRenderer.cell(fields.get(i)));
+        }
+        out.append("\r\n");
+    }
+
+    private Map<String, Object> toAdminAccountsBody(ConfigurationQueryService.DeviceAdminAccounts device, boolean masked) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("device_id", device.deviceId());
+        body.put("hostname", device.hostname().orElse(null));
+        body.put("cluster_member_ref", device.clusterMemberRef().orElse(null));
+        body.put("vendor", device.vendor());
+        body.put("device_kind", device.kind());
+        java.time.Instant newest = null;
+        List<Map<String, Object>> rows = new java.util.ArrayList<>();
+        for (var stored : device.accounts()) {
+            var a = stored.account();
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("account_name", masked ? names.identityTokens().user(a.accountName()) : a.accountName());
+            row.put("role", masked ? names.maskText(a.role()) : a.role());
+            row.put("auth_source", a.authSource());
+            row.put("two_factor", a.twoFactor());
+            row.put("public_key", a.publicKey());
+            row.put("password_set", a.passwordSet());
+            row.put("detail", masked ? AdminAccountDetailMasking.mask(names, a.detail()) : a.detail());
+            row.put("source", stored.source());
+            row.put("collected_at", TIMESTAMP.format(stored.collectedAt()));
+            rows.add(row);
+            if (newest == null || stored.collectedAt().isAfter(newest)) newest = stored.collectedAt();
+        }
+        body.put("collected_at", newest == null ? null : TIMESTAMP.format(newest));
+        body.put("accounts", rows);
+        return body;
     }
 
     @GetMapping("/configuration")
