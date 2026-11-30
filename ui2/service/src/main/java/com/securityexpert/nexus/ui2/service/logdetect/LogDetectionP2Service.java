@@ -494,6 +494,10 @@ public final class LogDetectionP2Service {
                 prevalence.put(id, new LayerBEvaluator.Prevalence(n, on));
             }
         }
+        Set<String> newOnDevice = new TreeSet<>(hourly.keySet());
+        newOnDevice.removeAll(known);
+        LayerBEvaluator.VersionSegment versionSegment = prevalenceFromCatalog || newOnDevice.isEmpty() ? null
+                : versionSegment(version, deviceId, source, day, cohort, newOnDevice);
         Map<String, LocalDate> fleetFirstSeen = new HashMap<>();
         for (String id : relevant) m.template(id).map(TemplateRow::fleetFirstSeen).ifPresent(d -> fleetFirstSeen.put(id, d));
         // coverage of the day (P1 coverage rows of the source)
@@ -504,7 +508,54 @@ public final class LogDetectionP2Service {
         String coverageState = LogFindingEvaluator.coverageState(source, coverage);
         return new LayerBEvaluator.DayInput(deviceId, source, day, version, history, templates, known, baselineDays, fromCatalog,
                 baselines, prevalence, prevalenceFromCatalog, deviceFirstSeen, fleetFirstSeen, fullyEvaluated, coverageState,
-                spanStart, spanEnd, markersOff, expectedWindows(deviceId, day));
+                spanStart, spanEnd, markersOff, expectedWindows(deviceId, day), versionSegment);
+    }
+
+    /**
+     * The device's version segment on {@code day} (design 6.4), or null when it cannot be judged (fail closed, nothing below
+     * changes): the device has no current software stretch or none that records an earlier, different version (a first observation is not an upgrade), the stretch was first observed after the day, the device has
+     * {@link LogSeverity#MIN_BASELINE_DAYS} indexed days or more since it (the segment is no longer learning), the stretch read
+     * fails, or fewer than {@link LogSeverity#MIN_COHORT} other rolling-cohort devices are on the same version with a segment of
+     * their own that is at least that old. Versions are opaque keys compared for equality only. The first-observation time of a
+     * stretch is not the upgrade time: it only dates how long the device has been seen on its version. The per-template counts are
+     * those of {@code templateIds} among the version cohort in the same rolling window as the fleet prevalence.
+     */
+    private LayerBEvaluator.VersionSegment versionSegment(String version, String deviceId, String source, LocalDate day,
+            Set<String> rollingCohort, Set<String> templateIds) {
+        Set<String> asked = new TreeSet<>(rollingCohort);
+        asked.add(deviceId);
+        Map<String, LogDetectionRepository.SoftwareStretch> stretches = new HashMap<>();
+        try {
+            for (LogDetectionRepository.SoftwareStretch st : findings.currentSoftwareStretches(asked)) {
+                if (st.deviceId() != null && st.versionKey() != null && st.firstSeenAt() != null) stretches.put(st.deviceId(), st);
+            }
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log detection P2: software stretches not read cause={0}", e.getClass().getSimpleName());
+            return null;
+        }
+        LogDetectionRepository.SoftwareStretch own = stretches.get(deviceId);
+        if (own == null || !own.versionChanged()) return null; // a first observation is not an upgrade
+        LocalDate ownSince = own.firstSeenAt().atZone(DEVICE_ZONE).toLocalDate();
+        if (ownSince.isAfter(day)) return null; // the current version is not the one the day was written under
+        int ownDays = repository.indexedDays(version, deviceId, source, ownSince, day).size();
+        if (ownDays >= LogSeverity.MIN_BASELINE_DAYS) return null;
+        Set<String> sameVersion = new TreeSet<>();
+        for (String other : rollingCohort) {
+            LogDetectionRepository.SoftwareStretch st = stretches.get(other);
+            if (other.equals(deviceId) || st == null || !own.versionKey().equals(st.versionKey())) continue;
+            LocalDate since = st.firstSeenAt().atZone(DEVICE_ZONE).toLocalDate();
+            if (repository.indexedDays(version, other, source, since, day).size() >= LogSeverity.MIN_BASELINE_DAYS) sameVersion.add(other);
+        }
+        if (sameVersion.size() < LogSeverity.MIN_COHORT) return null;
+        Map<String, Set<String>> devices = repository.templateDevices(version, source, templateIds,
+                day.minusDays(BASELINE_WINDOW_DAYS - 1L), day);
+        Map<String, Integer> others = new TreeMap<>();
+        for (String id : templateIds) {
+            Set<String> on = new TreeSet<>(devices.getOrDefault(id, Set.of()));
+            on.retainAll(sameVersion);
+            others.put(id, on.size());
+        }
+        return new LayerBEvaluator.VersionSegment(own.versionKey(), ownDays, sameVersion.size(), others);
     }
 
     /**

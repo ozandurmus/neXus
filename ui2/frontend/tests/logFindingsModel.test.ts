@@ -153,6 +153,16 @@ describe("log findings model", () => {
     expect(countedFindings([expected, finding()]).length).toBe(1);
   });
 
+  it("words the upgrade-novelty rule, keeps it out of the expected-window reason, and gives an unknown rule the neutral sentence", () => {
+    const novelty = finding({ layer: "B", severity: "INFO", severity_rule: "B_UPGRADE_NOVELTY", labels: ["UPGRADE_NOVELTY"] });
+    const sentence = "expected: new on this device since its software version changed, and common on other devices already on that version";
+    expect(labelWord("UPGRADE_NOVELTY")).toBe("upgrade novelty");
+    expect(severityRuleWord("B_UPGRADE_NOVELTY")).toBe(sentence);
+    expect(expectedWindowReason(novelty)).toBeNull();
+    expect(countedFindings([novelty])).toEqual([]);
+    expect(severityRuleWord("B_UPGRADE_SOMETHING_NEW")).toBe("Severity by rule B_UPGRADE_SOMETHING_NEW");
+  });
+
   it("words the upgrade and policy-install windows, and never answers the failover sentence for an unknown rule", () => {
     const upgrade = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_UPGRADE", labels: ["EXPECTED_WINDOW"] });
     const policy = finding({ layer: "B", severity: "INFO", severity_rule: "B_EXPECTED_WINDOW_POLICY_INSTALL", labels: ["EXPECTED_WINDOW"] });

@@ -9,6 +9,8 @@ import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Map;
@@ -18,6 +20,9 @@ import org.junit.jupiter.api.io.TempDir;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.SoftwareStretch;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CountRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateIndexState;
 import com.securityexpert.nexus.ui2.sanitizer.core.KnownNames;
 import com.securityexpert.nexus.ui2.service.logdetect.LogDetectionP2Service.PassSummary;
 import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
@@ -202,5 +207,115 @@ class LogDetectionP2ServiceTest {
                 "after DAY - 1 is indexed, DAY is re-evaluated and does not duplicate NEW_ON_DEVICE for an unchanged line");
         assertTrue(dayFindings.stream().anyMatch(f -> f.layerB().templateText().contains("EDAC")),
                 "DAY is re-evaluated once history completes and raises its EDAC finding");
+    }
+
+    // ------------------------------------------------------------ version segment (design 6.4, upgrade novelty)
+
+    private static final LocalDate SEG_DAY = LocalDate.of(2026, 11, 24);
+    private static final String SEG_TEMPLATE = "p" + "9".repeat(31);
+    private static final String OWN = "dev-own";
+
+    private static String cohortDevice(int i) {
+        return String.format("dev-%02d", i);
+    }
+
+    private static Instant seen(int daysBeforeDay) {
+        return SEG_DAY.minusDays(daysBeforeDay).atStartOfDay(LogDetectionP2Service.DEVICE_ZONE).plusHours(6).toInstant();
+    }
+
+    private static void indexDays(LayerBG1GoldenTest.Rig rig, String device, int days) {
+        for (int d = 1; d <= days; d++) {
+            LocalDate day = SEG_DAY.minusDays(d);
+            String chunk = "c-" + device + "-" + day;
+            rig.repo.states.put(chunk + "|cat-1", new TemplateIndexState(chunk, "cat-1", LogMasking.RULE_SET, LogTemplateNormaliser.VERSION,
+                    device, "cp_messages", "job", day, "INDEXED", 10, 10, 0, 0));
+        }
+    }
+
+    private static void count(LayerBG1GoldenTest.Rig rig, String device, LocalDate day) {
+        LocalDateTime t = day.atTime(3, 0);
+        rig.repo.counts.add(new CountRow("n-" + device + "-" + day, "c-" + device, "cat-1", device, "cp_messages", SEG_TEMPLATE, true, t,
+                0.5, null, 5, t, t.plusMinutes(5), List.of()));
+    }
+
+    /**
+     * FW-TANGO-04's synthetic stand-in {@link #OWN} (5 indexed days on its version) and 12 cohort devices of 10 indexed days each:
+     * devices 1 to 10 on the same version since 10 days, 6 of them with the template; device 11 on the same version for 3 days
+     * only (it carries the template); device 12 on another version.
+     */
+    private static LayerBG1GoldenTest.Rig segmentRig(Path dir) throws Exception {
+        LayerBG1GoldenTest.Rig rig = new LayerBG1GoldenTest.Rig(dir);
+        for (int i = 1; i <= 12; i++) {
+            indexDays(rig, cohortDevice(i), 10);
+            String version = i == 12 ? "v-one|" : "v-two|";
+            rig.p1.softwareStretches.put(cohortDevice(i), new SoftwareStretch(cohortDevice(i), version, seen(i == 11 ? 3 : 10)));
+            if (i <= 6 || i == 11) count(rig, cohortDevice(i), SEG_DAY.minusDays(3));
+        }
+        indexDays(rig, OWN, 5);
+        rig.p1.softwareStretches.put(OWN, new SoftwareStretch(OWN, "v-two|", seen(5), "v-one"));
+        count(rig, OWN, SEG_DAY);
+        return rig;
+    }
+
+    private static LayerBEvaluator.DayInput segmentInput(LayerBG1GoldenTest.Rig rig) {
+        LogTemplateMatcher matcher = new LogTemplateMatcher("cat-1", List.of(), LogCatalogBuilder.Params.defaults().miner());
+        return rig.p2().input(matcher, OWN, "cp_messages", SEG_DAY, false);
+    }
+
+    @Test
+    void theVersionSegmentIsBuiltFromTheStretchesAndCountsOnlyCohortDevicesOldEnoughOnTheSameVersion(@TempDir Path dir) throws Exception {
+        LayerBG1GoldenTest.Rig rig = segmentRig(dir);
+        LayerBEvaluator.VersionSegment segment = segmentInput(rig).versionSegment();
+        assertTrue(segment != null && segment.applies());
+        assertEquals("v-two|", segment.versionKey());
+        assertEquals(5, segment.segmentUsableDays());
+        assertEquals(10, segment.cohort(), "12 cohort devices, minus one on another version and one younger than 7 days");
+        assertEquals(6, segment.otherDevices().get(SEG_TEMPLATE), "the template of device 11 is not counted: its segment is 3 days old");
+    }
+
+    @Test
+    void aDeviceWithoutAStretchRowOrAVersionCohortOfTwoGivesNoSegment(@TempDir Path dir) throws Exception {
+        LayerBG1GoldenTest.Rig none = segmentRig(dir.resolve("a"));
+        none.p1.softwareStretches.remove(OWN);
+        assertNull(segmentInput(none).versionSegment(), "an unknown version is UNKNOWN, never a guessed segment");
+        LayerBG1GoldenTest.Rig two = segmentRig(dir.resolve("b"));
+        for (int i = 3; i <= 10; i++) {
+            two.p1.softwareStretches.put(cohortDevice(i), new SoftwareStretch(cohortDevice(i), "v-three|", seen(10)));
+        }
+        assertNull(segmentInput(two).versionSegment(), "2 devices on the version: under the cohort minimum");
+        LayerBG1GoldenTest.Rig nine = segmentRig(dir.resolve("c"));
+        nine.p1.softwareStretches.put(cohortDevice(10), new SoftwareStretch(cohortDevice(10), "v-two|", seen(4)));
+        assertNull(segmentInput(nine).versionSegment(), "a cohort device younger than 7 days is not counted: 9 are left");
+    }
+
+    @Test
+    void aVersionIsAnOpaqueKeyAndASegmentOfSevenDaysIsNoLongerLearning(@TempDir Path dir) throws Exception {
+        LayerBG1GoldenTest.Rig caseOnly = segmentRig(dir.resolve("a"));
+        for (int i = 1; i <= 10; i++) {
+            caseOnly.p1.softwareStretches.put(cohortDevice(i), new SoftwareStretch(cohortDevice(i), "V-TWO|", seen(10)));
+        }
+        assertNull(segmentInput(caseOnly).versionSegment(), "no case folding of a version");
+        LayerBG1GoldenTest.Rig seven = segmentRig(dir.resolve("b"));
+        indexDays(seven, OWN, 7);
+        seven.p1.softwareStretches.put(OWN, new SoftwareStretch(OWN, "v-two|", seen(7), "v-one"));
+        assertNull(segmentInput(seven).versionSegment(), "7 usable days on the version: the baseline is complete");
+        LayerBG1GoldenTest.Rig sixDays = segmentRig(dir.resolve("c"));
+        indexDays(sixDays, OWN, 6);
+        sixDays.p1.softwareStretches.put(OWN, new SoftwareStretch(OWN, "v-two|", seen(6), "v-one"));
+        assertEquals(6, segmentInput(sixDays).versionSegment().segmentUsableDays());
+        LayerBG1GoldenTest.Rig future = segmentRig(dir.resolve("d"));
+        future.p1.softwareStretches.put(OWN, new SoftwareStretch(OWN, "v-two|", seen(-2), "v-one"));
+        assertNull(segmentInput(future).versionSegment(), "a version first seen after the day is not the day's version");
+        LayerBG1GoldenTest.Rig firstSeen = segmentRig(dir.resolve("e"));
+        indexDays(firstSeen, OWN, 5);
+        firstSeen.p1.softwareStretches.put(OWN, new SoftwareStretch(OWN, "v-two|", seen(5)));
+        assertNull(segmentInput(firstSeen).versionSegment(), "no recorded earlier version: a first observation is not an upgrade");
+    }
+
+    @Test
+    void aFailingStretchReadGivesNoSegment(@TempDir Path dir) throws Exception {
+        LayerBG1GoldenTest.Rig rig = segmentRig(dir);
+        rig.p1.eventReadFailure = new IllegalStateException("synthetic");
+        assertNull(segmentInput(rig).versionSegment());
     }
 }

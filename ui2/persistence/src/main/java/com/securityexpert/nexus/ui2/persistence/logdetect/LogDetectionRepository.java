@@ -379,4 +379,29 @@ public interface LogDetectionRepository {
      * {@code [from, to)}, in the device's own wall-clock basis (no zone, not converted). Ordered by device id, time, reference.
      */
     List<LocalEventWindow> installEventWindows(Collection<String> deviceIds, java.time.LocalDateTime from, java.time.LocalDateTime to);
+
+    /**
+     * The current software stretch of one device (design 6.4, version segments): {@code versionKey} is the opaque string
+     * {@code software_version + "|" + hotfix_level} (a null hotfix is the empty string; never parsed, compared as a number or
+     * case-folded) and {@code firstSeenAt} is only when that version was first OBSERVED on the device, never the upgrade time. {@code previousSoftwareVersion} is the recorded earlier version when it is non-null and differs
+     * from the current one, else null (no recorded version change).
+     */
+    record SoftwareStretch(String deviceId, String versionKey, Instant firstSeenAt, String previousSoftwareVersion) {
+        /** A stretch with no recorded earlier version: a first observation, never an upgrade. */
+        public SoftwareStretch(String deviceId, String versionKey, Instant firstSeenAt) {
+            this(deviceId, versionKey, firstSeenAt, null);
+        }
+
+        /** True only when the history records an earlier version that differs from this stretch's own version. */
+        public boolean versionChanged() {
+            return previousSoftwareVersion != null;
+        }
+    }
+
+    /**
+     * The current stretch (the row with the latest {@code first_seen_at}) of each of {@code deviceIds} from
+     * {@code device_software_version_history}, read-only. A device without a row has no entry (UNKNOWN). Ordered by device id;
+     * an empty device list gives an empty list.
+     */
+    List<SoftwareStretch> currentSoftwareStretches(Collection<String> deviceIds);
 }
