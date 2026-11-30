@@ -1,4 +1,5 @@
 import type { CutoverCoverageItem, CutoverRule } from "../../auth/adminApi";
+import { PRODUCT_NAME } from "../../brand/product";
 import type { StateRole } from "../../theme/tokens";
 
 /**
@@ -48,6 +49,14 @@ export const STALE_REASON: Readonly<Record<string, string>> = {
 const count = (item: CutoverCoverageItem) => (typeof item.count === "number" ? item.count.toLocaleString("en-US") : "UNKNOWN");
 const stamp = (value: string | undefined) => (value && value.trim() ? value : "UNKNOWN");
 
+/** The log rule column against the old-path policy: the server sends row counts and, when no old-path policy was given, `oldPath: false`. */
+function logRuleComparisonText(item: CutoverCoverageItem): string {
+  const fields = item as CutoverCoverageItem & { agreeRows?: number; disagreeRows?: number; unknownRows?: number; oldPath?: boolean };
+  if (fields.oldPath === false) return "A log rule column was mapped but no old-path policy was given: nothing was compared.";
+  const rows = (value: number | undefined) => (typeof value === "number" ? value.toLocaleString("en-US") : "UNKNOWN");
+  return `Log rule column compared with the old-path policy: ${rows(fields.agreeRows)} rows agree, ${rows(fields.disagreeRows)} disagree, ${rows(fields.unknownRows)} cannot be compared. This assumes the export comes from the old-path firewall.`;
+}
+
 /** One sentence per coverage code; an unknown code is shown as the code itself, never dropped. */
 export function coverageText(item: CutoverCoverageItem): string {
   switch (item.code) {
@@ -68,6 +77,7 @@ export function coverageText(item: CutoverCoverageItem): string {
     case "ACTION_VALUES_UNRECOGNISED": return `${count(item)} rows carry an action value not read as a drop (read as a drop: drop, deny, reject, block).`;
     case "TARGET_FROM_OPERATOR_OVERRIDE": return "The target firewall was named by the operator (override); it was not computed from the path.";
     case "TARGET_FROM_ROUTED_PATH": return "Each flow's target firewall comes from its computed path over the held topology.";
+    case "LOG_RULE_COMPARISON": return logRuleComparisonText(item);
     case "FABRIC_REDIRECT_NOT_MODELLED": return "The fabric redirect (contracts, service graph / PBR) is not modelled yet: paths are today's routed paths, not the redirected ones.";
     default: return item.code || "UNKNOWN";
   }
@@ -106,6 +116,8 @@ export function flagText(flag: string, conditional?: CutoverRule | null, constra
     case "OLD_PATH_ALLOWED": return "Old path: allowed.";
     case "OLD_PATH_DROPPED": return "Old path: dropped.";
     case "OLD_PATH_NOT_DECIDED": return "Old path: not decided.";
+    // Count-free on purpose: the signature carries no counts, and the flow's own counts are served beside the flag.
+    case "LOG_RULE_DISAGREES": return `The log records a different rule than the old-path policy picks for this flow (stale snapshot, NAT or a wrong old-path pick are possible); ${PRODUCT_NAME} does not decide which is right.`;
     default: return flag;
   }
 }

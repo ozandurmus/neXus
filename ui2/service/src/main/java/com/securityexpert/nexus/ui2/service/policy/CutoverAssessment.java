@@ -51,12 +51,14 @@ public final class CutoverAssessment {
     public static final Set<String> STATUSES = Set.of("COMPLETE", "INCOMPLETE");
     public static final Set<String> DIRECTIONS = Set.of("SEGMENT_TO_PEER", "PEER_TO_SEGMENT");
     public static final Set<String> FLAGS = Set.of("ALREADY_DROPPED_TODAY", "CONDITIONAL_RULE", "OLD_PATH_ALLOWED", "OLD_PATH_DROPPED",
-        "OLD_PATH_NOT_DECIDED");
+        "OLD_PATH_NOT_DECIDED", "LOG_RULE_DISAGREES");
     public static final Set<String> COVERAGE = Set.of("LOG_PERIOD", "LOGGING_COMPLETENESS_UNKNOWN", "UNLOGGED_FLOWS_INVISIBLE",
         "INSTALL_STATE_NOT_VERIFIED", "NAT_NOT_EVALUATED", "TARGET_NOT_EVALUABLE", "TARGET_SNAPSHOT_INCOMPLETE", "ZONE_PAIR_MISSING",
         "IPV6_FLOWS_SET_ASIDE", "INVALID_ROWS", "OUT_OF_SCOPE_FLOWS", "NON_TCP_UDP_FLOWS", "APPLICATIONS_NOT_EVALUATED",
         "ASSESSMENT_INCOMPLETE", "ACTION_VALUES_UNRECOGNISED",
-        "TARGET_FROM_OPERATOR_OVERRIDE", "TARGET_FROM_ROUTED_PATH", "FABRIC_REDIRECT_NOT_MODELLED");
+        "TARGET_FROM_OPERATOR_OVERRIDE", "TARGET_FROM_ROUTED_PATH", "FABRIC_REDIRECT_NOT_MODELLED", "LOG_RULE_COMPARISON");
+    /** Per flow tuple: at most this many distinct reported rule values, each at most this long; further values read UNKNOWN. */
+    static final int MAX_REPORTED_RULES = 8, MAX_REPORTED_RULE_LENGTH = 200;
     /** Generic CSV action values read as "the logging firewall dropped this row". Anything else is not a drop. */
     public static final Set<String> DROP_ACTIONS = Set.of("drop", "deny", "reject", "block");
     /** Lookup reasons of a rule left undecided only by a narrowing constraint: the cases the upper bound can explain. */
@@ -103,6 +105,11 @@ public final class CutoverAssessment {
         default String source() { return SOURCE_OVERRIDE; }
         /** Coverage codes this kind of decision always carries. */
         default List<String> coverage() { return List.of(); }
+        /**
+         * The snapshot's rule identities as {@code OfflineAnalysis} builds them: a rule's id, uuid and name each map to the set of rule
+         * ids carrying that exact string. Empty for a policy without a stored snapshot.
+         */
+        default Map<String, Set<String>> ruleIdentities() { return Map.of(); }
     }
 
     public static FlowPolicy notEvaluable(String reason) {
@@ -131,14 +138,21 @@ public final class CutoverAssessment {
         private final String target, context;
         private final Map<String, Section> sections = new HashMap<>();
         private final Map<String, Rule> rules = new HashMap<>();
+        private final Map<String, Set<String>> identities = new HashMap<>();
         Lookup(PolicySnapshot snapshot, String target, String context) {
             this.snapshot = snapshot; this.target = target; this.context = context;
             engine = PolicyLookup.prepare(snapshot, WORK);
             for (Section section : snapshot.sections()) {
                 if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
-                for (Rule rule : section.rules()) if (rules.putIfAbsent(rule.id(), rule) == null) sections.put(rule.id(), section);
+                for (Rule rule : section.rules()) {
+                    if (rules.putIfAbsent(rule.id(), rule) == null) sections.put(rule.id(), section);
+                    identities.computeIfAbsent(rule.id(), k -> new HashSet<>()).add(rule.id());
+                    if (rule.uuid() != null && !rule.uuid().isBlank()) identities.computeIfAbsent(rule.uuid(), k -> new HashSet<>()).add(rule.id());
+                    if (rule.name() != null && !rule.name().isBlank()) identities.computeIfAbsent(rule.name(), k -> new HashSet<>()).add(rule.id());
+                }
             }
         }
+        @Override public Map<String, Set<String>> ruleIdentities() { return identities; }
         @Override public String vendor() { return snapshot.metadata().vendor(); }
         @Override public Decision decide(String source, String destination, String protocol, int port, String fromZone, String toZone) {
             Map<String, Object> body;
@@ -294,10 +308,22 @@ public final class CutoverAssessment {
         final String direction, source, destination, protocol; final int port;
         long count, dropRows, otherRows; Instant first, last; String sourceZone = "", destinationZone = "";
         Decision decision, old;
+        /** Rule values the logging firewall reported, with their row counts: in memory for the run only, never stored or returned. */
+        Map<String, Long> reported;
+        /** Rows whose reported rule reads UNKNOWN by itself (empty, too long, past the eighth distinct value) and rows of uploads without a rule column. */
+        long reportedUnknown, noRuleColumn;
+        /** {agree, disagree, unknown} rows once compared with the old-path result; null when this tuple was not compared. */
+        long[] logRule;
         Tuple(String direction, String source, String destination, String protocol, int port) {
             this.direction = direction; this.source = source; this.destination = destination; this.protocol = protocol; this.port = port;
         }
         boolean alreadyDropped() { return dropRows > 0 && otherRows == 0; }
+        void report(String value, long rows) {
+            if (value.isEmpty() || value.length() > MAX_REPORTED_RULE_LENGTH) { reportedUnknown += rows; return; }
+            if (reported == null) reported = new LinkedHashMap<>();
+            if (reported.containsKey(value) || reported.size() < MAX_REPORTED_RULES) reported.merge(value, rows, Long::sum);
+            else reportedUnknown += rows;
+        }
     }
 
     public record Result(String status, String readiness, Map<String, Object> summary, List<Map<String, Object>> flows,
@@ -314,7 +340,8 @@ public final class CutoverAssessment {
         private final List<Map<String, Object>> uploads = new ArrayList<>();
         private long ipv6, invalid, outOfScope, unrecognisedActions;
         private Instant first, last;
-        private boolean finished;
+        private boolean finished, ruleColumn;
+        private long logAgree, logDisagree, logUnknown;
         private Run(Scope scope, Target target, FlowPolicy oldPath) {
             this.target = Objects.requireNonNull(target, "target"); this.oldPath = oldPath;
             segment = new Intervals(scope.segment()); peers = new Intervals(scope.peers());
@@ -326,7 +353,8 @@ public final class CutoverAssessment {
             if (finished) throw new IllegalStateException("finished");
             if (uploads.size() >= MAX_UPLOADS) throw new IllegalArgumentException("CSV_FILE_LIMIT: at most 8 files per assessment");
             var csv = new OfflineCsv(input, maxBytes); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, mapping);
-            boolean actions = columns.containsKey("action");
+            boolean actions = columns.containsKey("action"), rules = columns.containsKey("rule");
+            if (rules) ruleColumn = true;
             Map<String, Long> parse = new TreeMap<>();
             long rows = 0, bad = 0, inScope = 0; Instant uploadFirst = null, uploadLast = null;
             List<String> row;
@@ -373,6 +401,7 @@ public final class CutoverAssessment {
                 }
                 if (tuple.sourceZone.isEmpty()) tuple.sourceZone = sourceZone;
                 if (tuple.destinationZone.isEmpty()) tuple.destinationZone = destinationZone;
+                if (rules) tuple.report(OfflineAnalysis.rawValue(row, columns, "rule"), count); else tuple.noRuleColumn += count;
                 if (actions && DROP_ACTIONS.contains(action)) tuple.dropRows += count;
                 else {
                     tuple.otherRows += count;
@@ -411,7 +440,30 @@ public final class CutoverAssessment {
                 if (oldPath != null && Set.of("tcp", "udp").contains(tuple.protocol) && !Instant.now().isAfter(deadline))
                     tuple.old = oldPath.decide(tuple.source, tuple.destination, tuple.protocol, tuple.port, tuple.sourceZone, tuple.destinationZone);
             }
+            if (ruleColumn && oldPath != null) for (Tuple tuple : ordered) compareLogRule(tuple);
             return result(ordered, incomplete);
+        }
+
+        /**
+         * ROU-2 / design section 4.4: the rule the log reports against the old-path deciding rule. A value is compared by exact string
+         * equality with a rule's id, uuid or name; one that names no rule or more than one reads UNKNOWN, never agree or disagree. The
+         * comparison decides nothing and is never resolved in either direction.
+         */
+        private void compareLogRule(Tuple tuple) {
+            long rows = tuple.reportedUnknown + tuple.noRuleColumn;
+            if (tuple.reported != null) for (long value : tuple.reported.values()) rows += value;
+            Object id = tuple.old != null && Set.of("WOULD_ALLOW", "WOULD_DROP").contains(tuple.old.decision()) && tuple.old.rule() != null
+                ? tuple.old.rule().get("ruleId") : null;
+            if (!(id instanceof String decidingRule) || tuple.reported == null) { logUnknown += rows; return; }
+            long agree = 0, disagree = 0;
+            var identities = oldPath.ruleIdentities();
+            for (var entry : tuple.reported.entrySet()) {
+                Set<String> named = identities.get(entry.getKey());
+                if (named == null || named.size() != 1) continue;
+                if (named.contains(decidingRule)) agree += entry.getValue(); else disagree += entry.getValue();
+            }
+            tuple.logRule = new long[]{agree, disagree, rows - agree - disagree};
+            logAgree += agree; logDisagree += disagree; logUnknown += tuple.logRule[2];
         }
 
         private Result result(List<Tuple> ordered, boolean incomplete) {
@@ -454,6 +506,12 @@ public final class CutoverAssessment {
             if (applications > 0) coverage.add(coverage("APPLICATIONS_NOT_EVALUATED", applications, Map.of()));
             if (unrecognisedActions > 0) coverage.add(coverage("ACTION_VALUES_UNRECOGNISED", unrecognisedActions, Map.of()));
             if (incomplete) coverage.add(coverage("ASSESSMENT_INCOMPLETE", timeLimited, Map.of()));
+            if (ruleColumn) {
+                var comparison = new LinkedHashMap<String, Object>();
+                comparison.put("agreeRows", logAgree); comparison.put("disagreeRows", logDisagree); comparison.put("unknownRows", logUnknown);
+                if (oldPath == null) comparison.put("oldPath", false);
+                coverage.add(coverage("LOG_RULE_COMPARISON", null, comparison));
+            }
 
             List<Tuple> listed = new ArrayList<>(ordered);
             listed.sort(Comparator.comparingInt((Tuple t) -> DECISION_ORDER.indexOf(t.decision.decision()))
@@ -494,6 +552,10 @@ public final class CutoverAssessment {
                 flags.add(switch (tuple.old.decision()) { case "WOULD_ALLOW" -> "OLD_PATH_ALLOWED"; case "WOULD_DROP" -> "OLD_PATH_DROPPED"; default -> "OLD_PATH_NOT_DECIDED"; });
                 out.put("oldPathDecision", tuple.old.decision()); out.put("oldPathReason", tuple.old.reason());
                 if (tuple.old.rule() != null) out.put("oldPathRule", tuple.old.rule());
+            }
+            if (tuple.logRule != null) {
+                if (tuple.logRule[1] > 0) flags.add("LOG_RULE_DISAGREES");
+                out.put("logRuleAgreeRows", tuple.logRule[0]); out.put("logRuleDisagreeRows", tuple.logRule[1]); out.put("logRuleUnknownRows", tuple.logRule[2]);
             }
             out.put("flags", flags);
             return out;
