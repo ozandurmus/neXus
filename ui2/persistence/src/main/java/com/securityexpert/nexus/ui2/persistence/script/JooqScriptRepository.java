@@ -447,6 +447,16 @@ public final class JooqScriptRepository implements ScriptRepository {
     }
 
     @Override
+    public OutputAuditReads outputAuditReads(String jobId) {
+        return transactionBoundary.inTransaction(dsl -> {
+            var row = dsl.fetchOne("select count(*) as n, max(occurred_at) as last_at from audit_log "
+                    + "where table_name = 'script_run' and action_id = 'script_output_download' and row_pk = {0}", jobId);
+            Timestamp last = row.get("last_at", Timestamp.class);
+            return new OutputAuditReads(row.get("n", Long.class), Optional.ofNullable(last).map(Timestamp::toInstant));
+        });
+    }
+
+    @Override
     public List<ExpiredRunOutput> findRunsWithOutputOlderThan(Instant cutoff, int limit) {
         if (cutoff == null || limit <= 0) {
             return List.of();

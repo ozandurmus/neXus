@@ -3,6 +3,8 @@ package com.securityexpert.nexus.ui2.cli;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -138,5 +140,54 @@ class ScriptCliTest {
         } finally {
             server.stop(0);
         }
+    }
+
+    private static final String RUN_ID = "66666666-7777-4888-9999-000000000000";
+
+    /** Runs {@code script-run-show} against a server answering {@code answer}; returns what the command printed. */
+    private static String showRun(Path home, String answer) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = serve(seen, 200, answer.getBytes(StandardCharsets.UTF_8));
+        PrintStream out = System.out;
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "c", "t"));
+            ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+            System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+            int code = cli.run(new String[] {"script-run-show", RUN_ID});
+            System.setOut(out);
+            assertEquals(0, code);
+            assertEquals("/api/v2/scripts/runs/" + RUN_ID, seen.get(0).path());
+            return stdout.toString(StandardCharsets.UTF_8);
+        } finally {
+            System.setOut(out);
+            server.stop(0);
+        }
+    }
+
+    @Test
+    void scriptRunShowPrintsTheOutputAuditReadCount(@TempDir Path home) throws Exception {
+        String body = "{\"run_id\":\"" + RUN_ID + "\",\"output_audit_reads\":{\"count\":3,"
+                + "\"last_at\":\"2026-11-30T09:15:00Z\"}}";
+        String printed = showRun(home, body);
+        assertEquals(body + "\noutput audit reads before this one: 3 (last 2026-11-30T09:15:00Z)\n", printed);
+
+        String none = "{\"run_id\":\"" + RUN_ID + "\",\"output_audit_reads\":{\"count\":0,\"last_at\":null}}";
+        assertTrue(showRun(home, none).endsWith("output audit reads before this one: 0 (last none)\n"));
+    }
+
+    @Test
+    void scriptRunShowPrintsUnknownWhenTheCountCouldNotBeRead(@TempDir Path home) throws Exception {
+        String body = "{\"run_id\":\"" + RUN_ID + "\",\"output_audit_reads\":null}";
+        assertEquals(body + "\noutput audit reads before this one: UNKNOWN\n", showRun(home, body));
+    }
+
+    @Test
+    void scriptRunShowPrintsNoCountLineWhenTheAnswerCarriesNoKey(@TempDir Path home) throws Exception {
+        String body = "{\"run_id\":\"" + RUN_ID + "\",\"output_tail\":null}";
+        assertEquals(body + "\n", showRun(home, body));
+        // A script that prints the words itself is escaped inside the output tail and is not read as the key.
+        String echoed = "{\"run_id\":\"" + RUN_ID + "\",\"output_tail\":\"{\\\"output_audit_reads\\\":{\\\"count\\\":9}}\"}";
+        assertEquals(echoed + "\n", showRun(home, echoed));
     }
 }

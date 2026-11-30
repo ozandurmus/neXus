@@ -27,6 +27,7 @@ import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
+import { scriptRunDownloadSizeNote, scriptRunStoredOutput, scriptRunTriggerLine } from "./scriptRunIntegrityLines";
 
 function formatDurationMs(durationMs: number | null | undefined): string {
   if (durationMs === null || durationMs === undefined) return "—";
@@ -129,6 +130,7 @@ export function ScriptRunsSection({
   }, [externalRun, script.script_id, loadRuns, inspectRun]);
 
   const canRunNow = !isMasked && canRun && runnerAvailable;
+  const storedOutput = selectedRunDetail ? scriptRunStoredOutput(selectedRunDetail, isMasked) : null;
 
   const handleRunNow = async () => {
     if (!canRunNow || runBusy) return;
@@ -156,7 +158,11 @@ export function ScriptRunsSection({
       const text = await downloadScriptRunOutput(run.run_id);
       const fileName = `script-run-${run.run_id}.log`;
       triggerBrowserTextDownload(text, fileName);
-      setDownloadNote(`Downloaded ${fileName} (${formatBytes(new Blob([text]).size)}) — recorded in the server audit log.`);
+      const downloadedBytes = new Blob([text]).size;
+      const sizeNote = scriptRunDownloadSizeNote(run, downloadedBytes);
+      setDownloadNote(
+        `Downloaded ${fileName} (${formatBytes(downloadedBytes)}) — recorded in the server audit log.${sizeNote ? ` ${sizeNote}` : ""}`,
+      );
     } catch (err) {
       setDownloadError(describeApiError(err));
     } finally {
@@ -404,6 +410,29 @@ export function ScriptRunsSection({
                       {selectedRunDetail.stderr_truncated ? " (truncated)" : ""}
                     </Typography>
                   </Box>
+                  <Box data-testid="script-run-trigger">
+                    <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Trigger</Typography>
+                    <Typography sx={{ ...TYPE.body }}>{scriptRunTriggerLine(selectedRunDetail, isMasked)}</Typography>
+                  </Box>
+                  <Box data-testid="script-run-stored-output">
+                    <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Stored output</Typography>
+                    {storedOutput === null ? null : storedOutput.kind === "none" ? (
+                      <Typography sx={{ ...TYPE.body }}>{storedOutput.sentence}</Typography>
+                    ) : (
+                      <>
+                        <Typography sx={{ ...TYPE.mono }} data-testid="script-run-stored-output-size">
+                          {storedOutput.sizeLine}
+                        </Typography>
+                        <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{storedOutput.checksumLabel}</Typography>
+                        <Typography
+                          sx={{ ...TYPE.mono, wordBreak: "break-all" }}
+                          data-testid="script-run-stored-output-checksum"
+                        >
+                          {storedOutput.checksum}
+                        </Typography>
+                      </>
+                    )}
+                  </Box>
                   <Box>
                     <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Declared egress</Typography>
                     <Typography sx={{ ...TYPE.mono }}>
@@ -492,11 +521,7 @@ export function ScriptRunsSection({
                           >
                             {downloadBusy ? "Downloading…" : "Download run output"}
                           </M3Button>
-                        ) : (
-                          <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
-                            No stored output artefact for this run.
-                          </Typography>
-                        )}
+                        ) : null}
                       </Stack>
                       {downloadError ? <Alert severity="error">{downloadError}</Alert> : null}
                       {downloadNote ? <Alert severity="success">{downloadNote}</Alert> : null}
