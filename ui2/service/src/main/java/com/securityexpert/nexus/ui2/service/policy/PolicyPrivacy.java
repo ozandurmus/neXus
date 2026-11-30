@@ -118,6 +118,7 @@ public final class PolicyPrivacy {
         if (Set.of("periodStart", "periodEnd", "firstTime", "lastTime").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return ""; }
         }
+        if (key.equals("objectReason")) return objectUsageReason(text);
         if (key.equals("statReason")) return PolicyLookup.REASONS.contains(text) || HYGIENE_REASONS.contains(text)
             || Set.of("column count mismatch", "invalid count", "invalid time (use ISO-8601 UTC or epoch seconds/milliseconds)",
                 "invalid IP address", "invalid destination port", "invalid protocol", "invalid zone", "IPv6 unsupported",
@@ -330,7 +331,8 @@ public final class PolicyPrivacy {
 
     private static final Set<String> OBJECT_USAGE_REASONS = Set.of("any", "negated cell", "not matchable", "unresolved object", "group cycle or depth limit",
         "snapshot collection incomplete", "work budget exceeded", "object limit", "a member is not matchable", "enclosing group not resolved",
-        "dynamic or unsupported object type", "empty or dynamic group", "missing address values", "missing service values");
+        "dynamic or unsupported object type", "empty or dynamic group", "missing address values", "missing service values",
+        PolicyHygiene.ACCESS_ROLE_CONSTRAINT, "ambiguous object values", "unsupported object members");
     private static String objectUsageReason(String text) {
         if (OBJECT_USAGE_REASONS.contains(text)) return text;
         String prefix = "rule cannot be evaluated: ";

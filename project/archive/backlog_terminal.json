@@ -486,6 +486,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decisions 6 and 7",
       "note": ""
+    },
+    {
+      "id": "rule_object_usage__object_states_ignore_rule_selection_reasons",
+      "category": "ui2",
+      "title": "Rule object usage: per-object states of flows attributed by the log's rule identity ignore rule-selection lookup reasons (install-on, earlier rule, ordered layers); UNKNOWN stays per object with its own reason, counted per object (objectUnknownReasons); done when OfflineAnalysis judges each object on its own flows in one-rule and whole-policy mode",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT",
+      "note": ""
     }
   ]
 }

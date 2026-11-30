@@ -38,6 +38,8 @@ public final class OfflineAnalysis {
         long flows; Instant first, last;
         /** Whole-policy mode with a rule column: rows (weighted by count) whose attribution to this rule differs from the engine-only result, and engine-undecided flows the log gave to this rule, per reason. */
         long changedRows; Map<String, Long> reasons;
+        /** Flows (weighted by count) the log's own rule identity gave to this rule: the vendor already decided that this rule matched them, whatever the lookup engine can evaluate. */
+        long logFlows;
         Traffic(Section section, Rule rule) { this.section = section; this.rule = rule; }
         void time(Instant time) {
             if (time != null) { if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
@@ -117,7 +119,7 @@ public final class OfflineAnalysis {
                 // Preserve detailed uncertainty without attributing a first proven match after an uncertain rule.
                 if (columns.containsKey("rule")) comparisonUnknown += count;
                 // The engine could not decide: only the log can give this row to the chosen rule.
-                if (logChosen) { attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
+                if (logChosen) { attributed += count; traffic.get(chosen).logFlows += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
                 else if (logOther) otherRuleRows += count;
                 else if (logWhole != null) { attributed += count; byLogRule += count; distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, Set.of()); checkDistinct(distinct); }
                 continue;
@@ -131,7 +133,7 @@ public final class OfflineAnalysis {
             if (decided.isEmpty()) {
                 undecided(Set.of("no deciding rule"), count, logWhole == null ? null : traffic.get(logWhole), wholeLog, unknown, engineReasons, looseReasons);
                 if (columns.containsKey("rule")) comparisonUnknown += count;
-                if (logChosen) { attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
+                if (logChosen) { attributed += count; traffic.get(chosen).logFlows += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct); }
                 else if (logOther) otherRuleRows += count;
                 else if (logWhole != null) { attributed += count; byLogRule += count; distinct += feedWhole(traffic.get(logWhole), count, time, source, destination, protocol, port, Set.of()); checkDistinct(distinct); }
                 continue;
@@ -147,7 +149,7 @@ public final class OfflineAnalysis {
             }
             if (chosen != null) {
                 if (logChosen || !logOther && decided.contains(chosen)) {
-                    attributed += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct);
+                    attributed += count; if (logChosen) traffic.get(chosen).logFlows += count; distinct += feed(traffic.get(chosen), count, time, source, destination, protocol, port); checkDistinct(distinct);
                 } else otherRuleRows += count;
                 continue;
             }
@@ -227,6 +229,7 @@ public final class OfflineAnalysis {
     /** A whole-policy row the log gives to one rule; counts a changed row (weighted by its count column, like every flow figure) when the engine alone would not have credited that rule. */
     private static int feedWhole(Traffic rule, long count, Instant time, String source, String destination, String protocol, String port, Set<String> engineRules) {
         if (!engineRules.contains(rule.rule.id())) rule.changedRows += count;
+        rule.logFlows += count;
         return feed(rule, count, time, source, destination, protocol, port);
     }
     /** Adds one attributed row to a rule's observed values; returns the number of new distinct values. */
@@ -284,7 +287,11 @@ public final class OfflineAnalysis {
         String[] problem = new String[1];
         var out = finish(snapshot, traffic, rows, first, last, problem);
         if (!oneRule && !wholeLog) return out;
-        var usage = Usage.list(snapshot, traffic, problem[0], logGap);
+        // A rule the log's own identity gave flows to was matched by the vendor, so what the lookup engine cannot say about the rule itself (install-on, an earlier rule, an ordered layer,
+        // an identity constraint on another cell, a dynamic object in another cell) says nothing about which of its objects contain those flows: each object is judged on its own.
+        // A rule the log gave no flow to keeps the rule-level reason: the engine could not attribute flows to it either.
+        var usage = Usage.list(snapshot, traffic, traffic.logFlows > 0 ? null : problem[0], logGap);
+        out.put("objectUnknownReasons", unknownObjectReasons(usage));
         if (oneRule) { out.put("objectUsage", usage); return out; }
         // Whole-policy mode (ROU-8, L7): with a rule column every rule gets the same states one-rule mode computes. The stored aggregate keeps only counts and a capped list
         // (ROU-5). Without a rule column the result is exactly what it was before L7, so nothing of this is added.
@@ -314,6 +321,12 @@ public final class OfflineAnalysis {
         for (String state : STATE_ORDER) for (var entry : usage) if (state.equals(entry.get("state")) && kept.size() < MEMBER_CAP && memberBudget[0] > 0) { kept.add(entry); memberBudget[0]--; }
         out.put("objectUsage", kept); out.put("objectUsageTruncated", kept.size() < usage.size());
         return out;
+    }
+    /** Per reason, how many objects of one rule are UNKNOWN for it: counted per object, never per flow. */
+    private static List<Map<String, Object>> unknownObjectReasons(List<Map<String, Object>> usage) {
+        var counts = new TreeMap<String, Long>();
+        for (var entry : usage) if ("UNKNOWN".equals(entry.get("state"))) counts.merge((String) entry.get("reason"), 1L, Long::sum);
+        return counts.entrySet().stream().map(e -> Map.<String, Object>of("objectReason", e.getKey(), "count", e.getValue())).toList();
     }
     private static Map<String, Object> finish(PolicySnapshot snapshot, Traffic traffic, long rows, Instant first, Instant last, String[] ruleProblem) {
         Rule rule = traffic.rule; var out = new LinkedHashMap<String, Object>();
