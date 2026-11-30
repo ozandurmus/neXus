@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
-  Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, Link, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
+  Alert, Box, Button, Checkbox, CircularProgress, FormControlLabel, MenuItem, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography,
 } from "@mui/material";
 
 import { listDevices, listPolicies, runCutoverAssessment, type CutoverSpec, type DeviceSummary, type PolicyMetadata } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
 import { detectMapping, parsePreview, required, type CsvField } from "../offlineCsv";
+import { TopologyRebuildAction } from "../pathanalysis/TopologyRebuildAction";
 import { cutoverFailureText, isTopologyNotBuilt } from "./cutoverErrors";
 
 /** The columns an assessment reads; the SIEM rule column of Rule object usage has no meaning here. */
@@ -40,7 +41,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
   const [segmentZone, setSegmentZone] = useState(""), [peerZone, setPeerZone] = useState("");
   const [oldPolicyId, setOldPolicyId] = useState(""), [oldTarget, setOldTarget] = useState("");
   const [uploads, setUploads] = useState<Upload[]>([]), [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [topologyMissing, setTopologyMissing] = useState(false);
+  const [busy, setBusy] = useState(false), [error, setError] = useState(""), [topologyMissing, setTopologyMissing] = useState(false), [notice, setNotice] = useState("");
   const mounted = useRef(true);
   useEffect(() => () => { mounted.current = false; }, []);
   useEffect(() => {
@@ -84,7 +85,7 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
 
   const run = async () => {
     if (!canRun) return;
-    setBusy(true); setError(""); setTopologyMissing(false);
+    setBusy(true); setError(""); setNotice(""); setTopologyMissing(false);
     const spec: CutoverSpec = {
       mappings: uploads.map((u) => Object.fromEntries(Object.entries(u.mapping).filter(([field, column]) => column && field !== "rule")) as Record<string, string>),
     };
@@ -191,7 +192,9 @@ export function CutoverNewAssessment({ segmentId, onDone }: { readonly segmentId
 
     <FormControlLabel control={<Checkbox checked={confirmed} disabled={busy || !filesComplete} onChange={(e) => setConfirmed(e.target.checked)} />}
       label="I confirm the column mappings and that these logs are the segment's traffic on its current path" />
-    {error && <Alert severity="error" data-fact="assessment-error">{error}{topologyMissing && <> <Link href="?screen=trace&mode=path">Open Trace to rebuild the topology</Link>, or name a target override.</>}</Alert>}
+    {error && <Alert severity="error" data-fact="assessment-error">{error}{topologyMissing && <> A Security Administrator can build the topology below, or you can name a target override.</>}</Alert>}
+    {topologyMissing && <TopologyRebuildAction onBuilt={() => { setError(""); setTopologyMissing(false); setNotice("Topology built; run the assessment again."); }} />}
+    {notice && <Alert severity="success" data-fact="assessment-notice">{notice}</Alert>}
     <Stack direction="row" gap={1} alignItems="center">
       <Button variant="contained" disabled={!canRun} onClick={() => void run()}>Run assessment</Button>
       {busy && <Stack direction="row" gap={1} role="status" alignItems="center"><CircularProgress size={18} /><Typography>Assessing… large files may take several minutes.</Typography></Stack>}

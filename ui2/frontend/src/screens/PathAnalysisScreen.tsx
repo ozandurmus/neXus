@@ -17,6 +17,7 @@ import { URL_CHANGE_EVENT } from "../shell/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { RADIUS } from "../theme/tokens";
 import { PathResultView } from "./pathanalysis/PathResultView";
+import { TopologyRebuildAction } from "./pathanalysis/TopologyRebuildAction";
 import { classifyPathFailure, pathFormMissing, type PathFailure, type PathFormValues } from "./pathanalysis/pathWords";
 import { usePathValidation } from "./pathanalysis/usePathValidation";
 
@@ -221,6 +222,7 @@ export function FailureState({ failure, retry }: { readonly failure: PathFailure
     case "not_built":
       return (
         <StatePanel variant="not_evaluated" title="Topology not built" code={failure.code} announce="status"
+          action={<TopologyRebuildAction onBuilt={retry} />}
           body="No topology is held in memory, so no path can be evaluated. A query never builds one."
           nextStep="A Security Administrator can build it with a topology rebuild from the stored inventory (no device is contacted); then evaluate again." />
       );

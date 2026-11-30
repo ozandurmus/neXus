@@ -140,6 +140,19 @@ export interface PathResult {
  */
 export const queryPath = (request: PathQueryRequest) => call<PathResult>("/api/v2/path-analysis/query", "POST", request);
 
+/** The answer of `POST /api/v2/topology/rebuild`: the topology was built from the stored inventory; the header describes it. */
+export interface TopologyRebuildResponse {
+  readonly status: "BUILT";
+  readonly snapshot?: Readonly<Record<string, unknown>>;
+}
+
+/**
+ * One topology rebuild from the stored inventory (PATH_ANALYSIS_DESIGN.md §5; no device is contacted). Security
+ * Administrator only; refusals keep `call`'s error shape: 401 `UNAUTHENTICATED`, 403 `WRONG_ROLE`, 409
+ * `TOPOLOGY_REBUILD_IN_PROGRESS`, 422 `TOPOLOGY_INPUT_TOO_LARGE`.
+ */
+export const rebuildTopology = () => call<TopologyRebuildResponse>("/api/v2/topology/rebuild", "POST");
+
 export interface TopologyNodeView {
   readonly node_id: string;
   readonly node_kind: string;

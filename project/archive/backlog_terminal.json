@@ -1629,6 +1629,15 @@
       "priority": "P1",
       "target": "q-20261130-0258-G1174-D10-p1-cutover-reason-words",
       "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__topology_rebuild_control",
+      "category": "policy",
+      "title": "Trace and Cutover: a Rebuild topology control where the screen asks for one",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

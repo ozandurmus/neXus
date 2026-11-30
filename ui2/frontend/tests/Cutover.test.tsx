@@ -142,13 +142,13 @@ describe("new assessment", () => {
     expect(new URLSearchParams(window.location.search).get("assessment")).toBe(ASSESSMENT_ID);
   });
 
-  it("names a missing topology and links to Trace", async () => {
+  it("names a missing topology and offers the rebuild", async () => {
     vi.mocked(runCutoverAssessment).mockRejectedValueOnce({ status: 409, body: { error: "TOPOLOGY_NOT_BUILT: no topology is held; rebuild it on the Trace screen or name a target override" } });
     const panel = await openSegment();
     await addFile(panel);
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     expect(await within(panel).findByText(/TOPOLOGY_NOT_BUILT/)).toBeInTheDocument();
-    expect(within(panel).getByRole("link", { name: "Open Trace to rebuild the topology" })).toHaveAttribute("href", "?screen=trace&mode=path");
+    expect(within(panel).getByRole("button", { name: "Rebuild topology from the stored inventory" })).toBeInTheDocument();
   });
 
   it("a Palo Alto override lists only its policies and needs both zones before it runs", async () => {
