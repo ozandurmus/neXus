@@ -1,6 +1,7 @@
 import { expect, it } from "vitest";
 import { CHANGES_HEADLINE, INSPECTION_HEADLINE, NOT_PROVEN_HEADLINE, namesById, orderRows, proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord,
-  stepSentence, mergeSentence, MERGE_REFUSAL_WORDS, MERGE_EMPTY_REASON_WORDS, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord } from "../src/screens/policyProposalModel";
+  stepSentence, mergeSentence, MERGE_REFUSAL_WORDS, MERGE_EMPTY_REASON_WORDS, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord,
+  REFUSAL_WORDS, unsupportedText, refusalWords, mergeRefusalWords, scopeCaption, scopeHeading } from "../src/screens/policyProposalModel";
 import type { PolicyProposalResponse, ProposalStep } from "../src/auth/adminApi";
 
 const ref = (id: string, number: number, name: string) => ({ ruleId: id, ruleName: name, ruleNumber: number });
@@ -102,4 +103,48 @@ it("an empty merge pass says why, never reads a budget stop or an unknown as not
   expect(mergeEmptySentence({ ...empty, mergesBudgetStopped: false, mergesEmptyReason: null, mergesAccepted: 0 })).toBe("No adjacent pair of rules is offered as a merge.");
   expect(mergeEmptySentence({ ...empty, mergesBudgetStopped: false, mergesEmptyReason: null, mergesAccepted: 3 })).toBe("UNKNOWN");
   expect(mergeEmptySentence({ ...empty, mergesEmptyReason: null, mergesAccepted: 0 })).toBe("UNKNOWN");
+});
+
+it("says which vendors are evaluated; ASA and FGT are named, an unknown or missing code is never guessed", () => {
+  const known = "The reorder proposal is evaluated for Check Point and Palo Alto packages. Cisco ASA and FortiGate packages are not evaluated in this phase.";
+  expect(unsupportedText("ASA")).toBe(known);
+  expect(unsupportedText("FGT")).toBe(known);
+  for (const code of ["XYZ", "", null, undefined]) {
+    const text = unsupportedText(code);
+    expect(text).toBe("The reorder proposal is evaluated for Check Point and Palo Alto packages. This package is not evaluated in this phase.");
+    expect(text).not.toMatch(/ASA|FortiGate/);
+  }
+  expect(unsupportedText("ASA")).not.toMatch(/Check Point packages only/);
+});
+it("Palo Alto move words differ from Check Point words exactly in the phase and anchor words", () => {
+  const pan = refusalWords("PAN"), cp = refusalWords("CP");
+  expect(Object.keys(pan)).toEqual(Object.keys(cp));
+  expect(Object.keys(pan).filter(k => pan[k] !== cp[k]).sort()).toEqual(["ANCHOR_BLOCKED", "CROSSES_SECTION"]);
+  expect(pan.CROSSES_SECTION).toBe("would leave its phase (pre, local or post) or its device group");
+  expect(pan.ANCHOR_BLOCKED).toBe("blocked by an anchor (an application rule, a targeted rule or a rule the engine cannot read)");
+  expect(mergeRefusalWords("PAN").DIFFERENT_INSTALL_ON).toBe("the two rules are installed on different targets");
+  expect(cp.CROSSES_SECTION).toBe("would leave its section");
+});
+it("an omitted or unknown vendor keeps today's maps", () => {
+  expect(refusalWords()).toBe(REFUSAL_WORDS);
+  expect(refusalWords("ASA")).toBe(REFUSAL_WORDS);
+  expect(mergeRefusalWords()).toBe(MERGE_REFUSAL_WORDS);
+  expect(resultWord("CROSSES_SECTION")).toBe("would leave its section");
+  expect(resultWord("CROSSES_SECTION", "PAN")).toMatch(/phase/);
+  expect(refusalItems({ ANCHOR_BLOCKED: 2 })[0].text).toBe("blocked by an anchor (unreadable rule)");
+  expect(refusalItems({ ANCHOR_BLOCKED: 2 }, "PAN")[0].text).toMatch(/application rule/);
+  expect(mergeResultWord("DIFFERENT_INSTALL_ON")).toBe(MERGE_REFUSAL_WORDS.DIFFERENT_INSTALL_ON);
+});
+it("a refusal word outside the closed list reads UNKNOWN for both vendors", () => {
+  for (const vendor of ["CP", "PAN"]) {
+    expect(resultWord("SOMETHING_NEW", vendor)).toBe("UNKNOWN");
+    expect(mergeResultWord("SOMETHING_NEW", vendor)).toBe("UNKNOWN");
+    expect(refusalItems({ SOMETHING_NEW: 1 }, vendor)[0].text).toBe("UNKNOWN");
+    expect(mergeRefusalItems({ SOMETHING_NEW: 1 }, vendor)[0].text).toBe("UNKNOWN");
+  }
+});
+it("scope heading counts the position in the order and the caption follows the vendor", () => {
+  expect(scopeHeading(0, 2)).toBe("Changed scope 1 of 2");
+  expect(scopeCaption("PAN")).toBe("A rule stays inside its phase and device group.");
+  expect(scopeCaption("CP")).toBe("A rule stays inside its layer or section.");
 });

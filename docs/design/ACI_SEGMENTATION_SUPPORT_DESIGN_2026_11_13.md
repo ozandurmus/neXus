@@ -8,6 +8,8 @@ until the Product Owner approves each exact literal (AGENTS.md "Network action t
 zone matrix contract this design builds on is FROZEN revision 2 on `main` (`ZONE_MATRIX_CONTRACT.md`); the legacy
 upper-bound match is still unmerged DRAFT work on its own branch (section 3).
 
+Section 5.4 and row 2a ready for PO freeze after re-review (2026-11-30 Fable review defects applied).
+
 ## 0. PO answers and step 1 implementation (2026-11-14)
 
 The PO's answers are recorded in `PO_DECISION_RECORD_2026_11_14_ACI_SEGMENTATION_SUPPORT.md` (RATIFIED). In short:
@@ -371,16 +373,22 @@ time the fabric change is made (typed by the operator; neXus cannot observe it),
 at most 24). It shows:
 
 1. The segment's last readiness verdict (4.6) with its age, and whether it is `STALE`.
-2. Per target: its state-handling setting (`DROPS` / `PASSES_SILENTLY` / `UNKNOWN`, 5.1 point 1).
+2. Per target: its state-handling setting (`DROPS` / `PASSES_SILENTLY` / `UNKNOWN`, 5.1 point 1). Edit, replacing this item's setting rule: Per target and arriving zone of the typed zone pair: `DROPS` / `PASSES_SILENTLY` / `UNKNOWN`. Until the Palo Alto field has a measurement record (configuration sample read through the masked path), and whenever a profile value is `global` or absent, the state is `UNKNOWN`. No other vendor's setting is read in 2a.
 3. One-sided signal timeline from whatever path the target has (2a-1 uploads now; 2b counters only if approved),
    with the pre-cutover baseline beside it when one was taken. Device-wide counters are labelled "device-wide, not
    attributable to this segment".
 4. Top one-sided tuples of the segment (from uploads), masked for aiview, each with its Trace link.
-5. Packet Analysis cases linked to the watch (2a-2).
+5. Packet Analysis cases linked to the watch (2a-2). Linked Packet Analysis cases are stored as opaque case ids; the view shows the id and a link only, the case itself opens under its own `packet_analysis_read` check and masking; a deleted case shows "case no longer available".
 
 States per target: `NO_SIGNAL_SOURCE`, `NO_ONE_SIDED_SIGNAL_SEEN` (always with its coverage: source, period, setting),
 `ONE_SIDED_SIGNAL_SEEN`, `SIGNAL_SOURCE_FAILED`. Never "healthy", "symmetric" or green. `NO_ONE_SIDED_SIGNAL_SEEN`
-on a target whose setting is `PASSES_SILENTLY` or `UNKNOWN` is shown as "no evidence either way".
+on a target whose setting is `PASSES_SILENTLY` or `UNKNOWN` is shown as "no evidence either way". A generic `drop`/`deny` action never produces `ONE_SIDED_SIGNAL_SEEN`; without that vendor's measurement record the upload path is `NO_SIGNAL_SOURCE` for one-sided signals.
+
+**Storage, rights, retention (2a).**
+
+- Storage: `cutover_watch` (opaque id, segment id and revision, operator-entered cutover time, window start/end, actor, audit as `cutover_segment`) and `cutover_watch_signal` (bounded tuples, at most 50,000, same no-raw CHECK as `cutover_assessment_flow`; tuple columns tier-2 in `audit_redaction_policy`). Uploads are read once in memory and discarded, as in step 1.
+- Retention: signal tuples of watches older than 90 days are removed by `CutoverFlowRetention` in the same bounded passes; the watch row, its states and counts are kept with the segment.
+- Rights: watch open, upload and close require `cutover_assessment_write`; the view requires `cutover_assessment_read`, replay_viewer masked. No new action.
 
 neXus shows evidence; the rollback decision and action stay with the network team. Refresh is operator-driven (an
 upload, a button); with 2b, a bounded repeat inside the watch window only (proposal: every 5 minutes, ends with the
@@ -561,7 +569,7 @@ engineer-day estimates, each step its own PR with targeted tests.
 | 0 | This design, PO answers (section 10); merge the legacy upper-bound branch after its A0 amendment is approved | None | PO | - |
 | 1 | Capability 1: segment and scope records, target and PAN zone pair, several uploads, sound lookup, verdicts, missing rules, coverage, screen (Fable), CSV export, CLI. Without the upper-bound branch it ships with the lookup's own UNKNOWN reasons and adds `CONDITIONAL_RULE` later. ACI step 1 CSV export: delivered, V285 | None | None (reuses the CSV reader and lookup on `main`) | 8-10 |
 | 1v | Backtest on a phase-1 segment: pre-cutover exports (authorized operator uploads, agent reads masked aggregates) compared with the rules the team actually had to add | None | Step 1 | PO / team time |
-| 2a | Cutover watch record and view; post-cutover upload attribution (after the first vendor's measurement record); Packet Analysis link; "fabric redirect not modelled" caveat on Trace (Q9); state-handling setting from collected Palo Alto configuration if it is a parse-scope extension | None | Step 1; a sanitized export sample | 6-8 |
+| 2a | Cutover watch record and view; post-cutover upload attribution (after the first vendor's measurement record); Packet Analysis link; "fabric redirect not modelled" caveat on Trace (Q9); state-handling setting from collected Palo Alto configuration after its measurement record (parse-scope extension of the existing configuration read, no new command) | None | Step 1; a sanitized export sample | 6-8 |
 | 3 | APIC enrollment, read job R0-R13 (after MIM check, measurement records and PO literal approval), storage, masking; zone and segment suggestions | R0-R13 | PO approval; read-only account; zone-matrix delivery step 1 for zone import | 10-12 |
 | 4 | Redirect overlay in Trace (6.7), after its vendor-semantics freeze | None beyond step 3 | Step 3 | 8-10 |
 | 2b | Counter snapshots in the watch view, only if 2a is too slow for the first hours | One literal per vendor | Measurement records; PO approval | 4-6 |
@@ -652,8 +660,8 @@ For the contract that will follow this design (numbering provisional):
 - `ACI-4` A Palo Alto target without a zone pair gives `NOT_DECIDED (zone or target required)` for every tuple; no
   zone is inferred from routing for a redirected segment.
 - `ACI-5` Stored assessments contain no raw row, header, mapping or file content (CHECK constraint and a test); APIC
-  storage contains no raw response.
-- `ACI-6` aiview and masked roles see masked addresses, device pseudonyms and APIC pseudonyms only (test per surface).
+  storage contains no raw response, and watch storage contains no raw row or file content.
+- `ACI-6` aiview and masked roles see masked addresses, device pseudonyms and APIC pseudonyms only (test per surface), including the watch view and its tuples.
 - `ACI-7` Over the tuple, page or size limits the run stops with a named reason; nothing is truncated and used.
 - `ACI-8` A verdict becomes `STALE` when the target snapshot, the segment or the scope changes.
 - `ACI-9` The APIC job can issue only the approved literal set (architecture test pins it); no method other than
@@ -677,5 +685,4 @@ For the contract that will follow this design (numbering provisional):
 - `docs/design/PATH_ANALYSIS_A6_COMMAND_PROPOSAL.md`
 - `docs/design/DEVICE_SYSTEM_LOG_PROGRAMME_CONTRACT.md`
 - `ZONE_MATRIX_CONTRACT.md` (FROZEN, revision 2) and `PO_DECISION_RECORD_2026_11_13_ZONE_MATRIX.md`, both on `main`
-  (not on `main` yet)
 - Legacy upper-bound match: branch `feat/hygiene-legacy-resolution-1113`

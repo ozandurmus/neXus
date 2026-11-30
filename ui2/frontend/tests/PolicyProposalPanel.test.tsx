@@ -34,9 +34,36 @@ it("is collapsed and makes no request until the click", async () => {
   expect(String((fetchMock.mock.calls[0] as unknown[])[0])).toContain("/policies/p1/proposal?days=90");
   await waitFor(() => expect(document.querySelector("[data-proposal-headline]")).toHaveTextContent("No behaviour change"));
 });
-it("says unsupported for a non Check Point package", async () => {
-  mount({ vendor: "PA", supported: false }); open();
-  expect(await screen.findByText("The reorder proposal is available for Check Point packages only.")).toBeInTheDocument();
+it("says which vendors are evaluated for an unsupported ASA package", async () => {
+  mount({ vendor: "ASA", supported: false }); open();
+  expect(await screen.findByText("The reorder proposal is evaluated for Check Point and Palo Alto packages. Cisco ASA and FortiGate packages are not evaluated in this phase.")).toBeInTheDocument();
+  expect(screen.queryByText(/Check Point packages only/)).toBeNull();
+});
+it("does not name a vendor for an unsupported package with an unknown code", async () => {
+  mount({ vendor: "XYZ", supported: false }); open();
+  expect(await screen.findByText("The reorder proposal is evaluated for Check Point and Palo Alto packages. This package is not evaluated in this phase.")).toBeInTheDocument();
+});
+const panResponse: PolicyProposalResponse = { ...response, vendor: "PAN", refused: { CROSSES_SECTION: 1, ANCHOR_BLOCKED: 2 },
+  steps: [response.steps![0], { ...response.steps![1], result: "CROSSES_SECTION" }],
+  order: [response.order![0], { sectionId: "s2", offset: 0, totalRules: 2, before: ["r5", "r6"], after: ["r6", "r5"], moreRules: 0 }] };
+it("uses the Palo Alto scope and refusal words, headings and caveat for a Palo Alto package", async () => {
+  mount(panResponse); open();
+  expect(await screen.findByText(/1 move refused: would leave its phase \(pre, local or post\) or its device group/)).toBeInTheDocument();
+  expect(screen.getByText(/2 moves refused: blocked by an anchor \(an application rule, a targeted rule or a rule the engine cannot read\)/)).toBeInTheDocument();
+  expect(screen.getByText("would leave its phase (pre, local or post) or its device group")).toBeInTheDocument();
+  expect(Array.from(document.querySelectorAll("[data-scope-heading]")).map(e => e.textContent)).toEqual(["Changed scope 1 of 2", "Changed scope 2 of 2"]);
+  expect(screen.getAllByText("A rule stays inside its phase and device group.")).toHaveLength(2);
+  expect(screen.getByText("Profile group and log setting are compared; application and targeted rules stay where they are.")).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/Check Point packages only|would leave its section|unreadable rule|\bs1\b|\bs2\b/);
+});
+it("keeps the Check Point words and adds only the heading and caption for a Check Point package", async () => {
+  mount({ ...response, refused: { CROSSES_SECTION: 1, ANCHOR_BLOCKED: 1 } }); open();
+  expect(await screen.findByText(/1 move refused: would leave its section/)).toBeInTheDocument();
+  expect(screen.getByText(/1 move refused: blocked by an anchor \(unreadable rule\)/)).toBeInTheDocument();
+  expect(document.querySelector("[data-scope-heading]")).toHaveTextContent("Changed scope 1 of 1");
+  expect(screen.getByText("A rule stays inside its layer or section.")).toBeInTheDocument();
+  expect(document.querySelector("[data-pan-caveat]")).toBeNull();
+  expect(screen.queryByText(/phase/)).toBeNull();
 });
 it("shows the failure, not an empty or no-moves result", async () => {
   mount({ error: "boom" }, 500); open();
