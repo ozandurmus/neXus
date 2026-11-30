@@ -477,6 +477,7 @@
     "asa_fortigate_policy_model__parse_eval": "java_feature",
     "asa_fortigate_policy_model__trace": "java_feature",
     "asa_fortigate_policy_model__ui_cli_parity": "java_feature",
+    "asa_fortigate_policy_model__ha_chip_words": "java_feature",
     "asa_fortigate_policy_model__ha_pairs": "java_feature",
     "asa_fortigate_policy_model__snapshot_failure_words": "java_feature",
     "rule_recertification_campaigns__contract_rev2": "java_feature",
