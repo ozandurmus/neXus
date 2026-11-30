@@ -1000,15 +1000,6 @@
       "note": ""
     },
     {
-      "id": "rule_recertification_campaigns__rou_ledger_l0_po",
-      "category": "policy",
-      "title": "[PO] ROU ledger draft: answer Q1-Q8a - done when status FROZEN",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ROU_LEDGER_DRAFT",
-      "note": ""
-    },
-    {
       "id": "rule_recertification_campaigns__rou_ledger_l1_l3_measure",
       "category": "policy",
       "title": "ROU ledger L1-L3: sizing, vendor sample, G1169 limits - done when records cited",
