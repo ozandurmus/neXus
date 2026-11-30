@@ -58,6 +58,10 @@ export function notifySendsMail(mode: string | null | undefined): boolean {
   return mode === "smtp" || mode === "both";
 }
 
+/** One sentence shown where the notify mode sends mail: what the mail carries (contract 3.5, amendment 2026-11-30). */
+export const SCRIPT_MAIL_CONTENT_NOTE =
+  "The mail carries the run fields and the last 4 KiB of the masked output; the full output stays on the Jobs screen.";
+
 const NOTIFICATION_CODE_LABELS: Readonly<Record<string, string>> = {
   syslog_not_configured: "syslog is not configured in Settings > Notifications",
   smtp_not_configured: "the SMTP relay is not configured in Settings > Notifications",

@@ -757,15 +757,6 @@
       "note": ""
     },
     {
-      "id": "script_execution_module__s35c_wording",
-      "category": "ui2",
-      "title": "[PO] S3.5c mail body: last 4 KiB or a stored head - done when the S3.5c pin of ScriptExecutionContractPinsTest is green",
-      "status": "planned",
-      "priority": "P1",
-      "target": "SCRIPT_EXECUTION_CONTRACT",
-      "note": ""
-    },
-    {
       "id": "script_execution_module__real_env_run",
       "category": "ui2",
       "title": "[REAL-ENV] PO run of slices 1-3 - done when the 2026-11-23 checklist result is in the epic note",

@@ -33,8 +33,16 @@ public interface ValueRewriter {
         Counts counts = sanitizer.counts();
         return values -> {
             List<String> out = new ArrayList<>(values.size());
+            // Names of the whole batch are learned before any value is rewritten, so a name that first appears in a
+            // later column of a row is replaced in the free text before it too.
             for (Value v : values) {
-                String text = v.serialContext() ? sanitizer.serialValue(v.text()) : sanitizer.sanitize(v.text(), v.hostContext());
+                if (v.serialContext()) continue;
+                if (v.nameContext()) sanitizer.learnName(v.text());
+                else if (v.hostContext()) sanitizer.learn(v.text().strip());
+            }
+            for (Value v : values) {
+                String text = v.serialContext() ? sanitizer.serialValue(v.text())
+                        : sanitizer.sanitize(v.text(), v.hostContext(), v.nameContext());
                 out.add(replacer.replace(text, counts));
             }
             return out;

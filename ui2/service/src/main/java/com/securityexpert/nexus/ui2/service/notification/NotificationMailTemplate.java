@@ -317,7 +317,7 @@ public final class NotificationMailTemplate {
         if (maskedOutput == null || maskedOutput.isEmpty()) {
             text.append("No output tail is stored for this run.\n");
         } else {
-            text.append("Output tail (masked, at most 4096 bytes; the full output is on the Jobs screen):\n")
+            text.append("Output tail (masked, the last 4096 bytes at most; the full output is on the Jobs screen):\n")
                     .append(maskedOutput);
             if (!maskedOutput.endsWith("\n")) text.append('\n');
         }

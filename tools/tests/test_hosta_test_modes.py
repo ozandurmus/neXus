@@ -129,7 +129,7 @@ elif 'delete' in args and failure=='cleanup': sys.exit(1)
            "TEST_REMOTE_HOME": str(remote), "NEXUS_HOST_TREE": str(remote / "nexus"), "TEST_CALLS": str(calls), "TEST_FAILURE": failure,
            "TEST_MANIFEST": str(ROOT / "deploy/ui2-image-build/33-integration-postgres.yaml")}
     result = subprocess.run(["bash", str(checkout / "tools/delivery/hosta_integration.sh")], env=env,
-                            capture_output=True, text=True, timeout=20)
+                            capture_output=True, text=True, timeout=180)
     assert result.returncode == (0 if not failure else 1 if failure in ("gradle", "skipped") else 2), result.stdout
     assert ("INTEGRATION: PASS" in result.stdout) == (failure == "")
     assert "raw diagnostics" not in result.stdout

@@ -286,3 +286,13 @@ differ; recorded as a follow-up in `PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTI
 11. **Output download** (finding 11) needs `role:operator` or above and writes one audit row per download
     (`audit_script_output_download`) before the first byte.
 12. **Schedule zone**: five-field cron is read in `Europe/Istanbul` by default (`UI2_SCRIPT_SCHEDULE_ZONE` overrides).
+
+## Amendment 2026-11-30 (3.5 mail body: the last 4 KiB)
+
+Ratified by the Product Owner on 2026-11-30 15:10 (acceptance of refill recommendation B1; option A of `docs/design/OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md` Q1). It overrides the words "the first 4 KiB of masked output" of section 3.5 (SMTP relay); the earlier text above is not edited.
+
+1. **The mail carries the last 4 KiB.** The SMTP mail of a run end carries the run fields (script name, version, outcome, exit code, duration, run id) and at most the last 4096 bytes of the masked output, the tail that holds a failure message. The tail is `script_run.output_tail` as stored; no new storage column and no migration. It is clamped on a character boundary, so a multi-byte character is never cut.
+2. **The full output is elsewhere.** The full masked output stays on the Jobs screen and in the audited download (section 3.3); the mail says so in its output heading and the script form says so where the mail is chosen.
+3. **Unchanged.** The syslog line never carries output. Storing a masked head of the output, or mailing both head and tail, was not chosen.
+
+Ratification source: PO 2026-11-30 15:10, acceptance of refill recommendation B1.

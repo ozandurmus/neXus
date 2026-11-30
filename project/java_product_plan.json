@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "rule_object_usage__log_time_zone_offsets": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
     "rule_object_usage__object_states_ignore_rule_selection_reasons": "java_feature",
     "policy_insights_p1_checkpoint": "java_feature",
@@ -508,7 +509,8 @@
     "asa_fortigate_policy_model__objects_unused_words": "java_feature",
     "asa_fortigate_policy_model__insights_words": "java_feature",
     "script_execution_module__output_read_count": "java_feature",
-    "asa_fortigate_policy_model__duplicate_set_words": "java_feature"
+    "asa_fortigate_policy_model__duplicate_set_words": "java_feature",
+    "data_sanitizer__splunk_cp_csv_gaps": "java_feature"
   },
   "converted_lessons": [
     {
