@@ -1,6 +1,8 @@
 # Palo Alto policy object inventory and object-scope contract
 
-Status: DRAFT -- 2026-11-30, ready for PO freeze. Not implementation authority (AGENTS.md "Contract-status law").
+Status: FROZEN -- 2026-11-30, PO decision 2026-11-30 22:10 (freeze after an external review); review
+`FABLE_FREEZE_REVIEW_PAN_INVENTORY_ACI_2A_2026_11_30.md` (verdict FREEZE_WITH_EDITS), its four defect edits and wording
+edits applied in this revision.
 
 Scope: plan step 2c of `POLICY_COLLECTION_COMPLETENESS_PLAN.md` (gap G10) and the two decided items that depend on it,
 B20 (storage contract and preview-database dry-run plan) and B21 (Policy Insights I11 / I12 for Palo Alto). Backlog:
@@ -14,7 +16,8 @@ for its seven commands; steps are plan), `POLICY_INSIGHTS_DESIGN_2026_11_24.md` 
 
 ## 1. Verified repository facts
 
-Paths are under `ui2/` unless they start with `docs/`. Line numbers are as of main `17c22029`.
+Paths are under `ui2/` unless they start with `docs/`. Line numbers are as of main `17c22029`, re-checked at the freeze commit (drift of one to three lines in
+`PolicyInsights.java`, `PolicyDomainIndex.java` and `PolicyPrivacy.java` only).
 
 ### 1.1 What the Panorama collector reads
 
@@ -23,7 +26,8 @@ Paths are under `ui2/` unless they start with `docs/`. Line numbers are as of ma
   `.../device-group/entry[@name='<DG>']` per device group
   (`worker/.../policy/PanoramaPolicyCollector.java:72-80`, `:158`, `:168`, `:174`, `:198`; the two config reads are
   `job-engine/.../jobs/policy/PanPolicyGates.java:11-13`). A fifth, optional read is the predefined-application
-  catalogue (`PanPolicyGates.java:29`). These are the "two approved Panorama reads" this contract stays inside.
+  catalogue (`PanPolicyGates.java:29`). The contract stays inside these five signed-off gate rows (`pan_policy_shared`, `pan_policy_device_group`,
+  `pan_policy_devicegroups`, `pan_policy_hierarchy`, `pan_policy_predefined_applications`).
 - F2. At most 200 device groups (`PanoramaPolicyCollector.java:27`); the hierarchy must equal the device-group list or the
   run fails (`:171`). Parent-first order; an ancestor's XML is kept in memory only while a later group needs it
   (`:262-270`). `ancestorOnly` runs read only Shared plus the target group's ancestor chain (`:286-299`).
@@ -176,7 +180,7 @@ Sources (all read 2026-11-30 on docs.paloaltonetworks.com; page dates as shown o
 | S7 | Pre / post | Rule order on the firewall: shared pre, device-group pre (highest to lowest level), local firewall rules, device-group post (lowest to highest), shared post, default rules; rules are evaluated top to bottom. Which rulebases have pre/post: UNKNOWN (not stated on the pages read). | [DG], [RULES] | Objects are not phase-specific; pre and post rules of every scope in the visibility set are reference sources alike. An unparsed rulebase element is a named gap (4.1 K7). |
 | S8 | Panorama-pushed vs firewall-local objects | A firewall local object with the same name as a pushed Shared or device-group object causes "a commit failure". Whether firewall-local rules can reference pushed objects: UNKNOWN (not confirmed on the pages read). | [PREC], [DG] | Firewall-local objects are out of this inventory. Because local rules might reference pushed objects, a Panorama object can never be proven unused from Panorama reads alone (4.1). |
 | S9 | Unused objects pushed | "By default, Panorama pushes all shared and device-group-specific objects to firewalls"; an option limits the push to referenced objects. | [UNUSED] | Push behaviour does not change Panorama intent; the inventory stores every defined object regardless. |
-| S10 | Virtual systems | A firewall or vsys belongs to exactly one device group; on a multi-vsys firewall "shared configuration objects ... are pushed to the Panorama Shared location", which "is available to all vsys of the firewall"; some kinds (for example external dynamic lists, security profile groups) cannot go to that location and are replicated per vsys. | [HIER], [VSYS] | The inventory is per Panorama scope, never per vsys. Vsys placement stays in `Metadata.targets` (F14). No per-vsys object claim is made. |
+| S10 | Virtual systems | A firewall or vsys belongs to exactly one device group; on a multi-vsys firewall "shared configuration objects ... are pushed to the Panorama Shared location", which "is available to all vsys of the firewall"; some kinds (for example external dynamic lists, security profile groups) cannot go to that location and are replicated per vsys. | [HIER], [VSYS] | The inventory is per Panorama scope, never per vsys. Vsys placement stays in `Metadata.targets` (`PanoramaPolicyCollector.java:219-220`). No per-vsys object claim is made. |
 | S11 | Group members across scopes | Whether a group may hold members from an ancestor or Shared, and in which scope a member name resolves: UNKNOWN (not found). Whether a Shared object may reference a device-group object: UNKNOWN. | -- | Member names are stored as names; usage is counted conservatively (4.1 R3). |
 | S12 | Name namespace and case | Whether `address` and `address-group` (or `service` and `service-group`) may share a name in one scope, and whether names are case-sensitive: UNKNOWN (not found). | -- | Names are opaque and byte-exact; no case folding. Two definitions of the same `family:name` in one scope are both `UNKNOWN` status (`AMBIGUOUS` relationship) and excluded from I11/I12 (PANINV-3). |
 
@@ -193,7 +197,7 @@ Sources (all read 2026-11-30 on docs.paloaltonetworks.com; page dates as shown o
 | `scope_kind` | TEXT NOT NULL | CHECK `IN ('SHARED', 'DEVICE_GROUP')` |
 | `parent_scope_ref` | TEXT | Shared: NULL; top-level group: the Shared `scope_ref`; CHECK `(scope_kind = 'SHARED') = (parent_scope_ref IS NULL)` |
 | `depth` | SMALLINT NOT NULL | CHECK `depth BETWEEN 0 AND 32`; Shared = 0 |
-| `scope_name` | TEXT NOT NULL | presentation only (`Shared` or the group name); never a join key; masked in AIView |
+| `scope_name` | TEXT NOT NULL | presentation only (`Shared` or the group name); never a join key; masked in AIView; registered in `audit_redaction_policy` (tier 2, 'device-group name') |
 | `collected_at` | TIMESTAMPTZ NOT NULL | run `collectedAt` (F3) of the stored generation: the age of this evidence |
 | `attempted_at` | TIMESTAMPTZ NOT NULL | run time of the latest attempt |
 | `attempt_status` | TEXT NOT NULL | CHECK `IN ('RESOLVED', 'COLLECTION_FAILED')` |
@@ -218,6 +222,9 @@ CHECK); PRIMARY KEY `(policy_id, depth)`; UNIQUE `(policy_id, scope_ref)`.
 
 Grants and audit context follow the newest policy-table migration at build time (module roles of V242/V261); writes
 run through `AuditedTransactionBoundary` like `saveInventory` (F18). No existing table or trigger is altered.
+`scope_name` is registered in `audit_redaction_policy` (tier 2, 'device-group name'); no other column carries operator
+or device names. `attempt_status` is a storage column, never emitted as `capability_state`; readers map it to the
+capability vocabulary at the boundary (`CAPABILITY_STATE_VOCABULARY_AND_PRESENTATION.md` section 4.4).
 
 ### 3.2 Chunk item (one per definition in the scope)
 
@@ -265,7 +272,8 @@ serials, management addresses.
 A second instance of the `PolicyChunkGarbageCollector` algorithm (clear, stamp, delete with the same-statement
 re-check; safety age at least `MIN_SAFETY_AGE` = 24 h; batch and pause settings as `Settings.defaults()`; skipped
 while a policy collection job is claimed or executing) runs over `pan_policy_json_chunk`, with "unreferenced" meaning
-no `pan_policy_object_inventory` row and no `pan_policy_snapshot_scope` row names the generation. The build either
+no `pan_policy_object_inventory` row, no `pan_policy_snapshot_scope` row and no `policy_unit_checkpoint` row whose
+links name the generation (F19 parity with the Check Point collector). The build either
 parameterises the existing class by table and predicate or adds a sibling class; the Check Point instance and its
 SQL constants stay byte-identical. A manifest row of a scope that disappears from Panorama is kept with its age
 growing (the same as stored device-group snapshots today); deleting it is outside this contract.
@@ -331,7 +339,8 @@ Reference kinds:
 
 Resolution rules for counting:
 
-- R1. Only rules and groups of scopes in V(S) and in S's ancestors can reference R (S3).
+- R1. Rules of scopes in V(S) can reference R (S3). Group members of S's ancestors are additionally counted as
+  references because S11 is UNKNOWN; this is deliberate over-counting, not a resolution claim.
 - R2. A reference to `family:name` from a rule in group D counts as a use of **every** definition of that
   `family:name` in D's chain. Over-counting is safe; a false "unused" is not.
 - R3. A group member name in scope G counts as a use of every definition of that `family:name` in G's chain and in
@@ -343,12 +352,12 @@ States:
   which the approved reads do not carry, and K8 cannot be read. `needs` stays `VENDOR_REPORT`.
 - `INDICATED` (lower bound) when all hold: R `status` is `RESOLVED` and its type is not `tag`; for every scope in
   V(S) the inventory `attempt_status` is `RESOLVED` and every group in V(S) has a stored snapshot without collection
-  failures, all with the same run `collectedAt` as R's generation (F3); no K1-K5 reference under R1-R3; V(S) holds no
-  dynamic address group when R is in the `address` family (DAG membership semantics are UNKNOWN in the sources read).
+  failures, all with the same run `collectedAt` as R's generation (F3); no K1-K5 reference under R1-R3; V(S), S and every
+  ancestor of S hold no dynamic address group when R is in the `address` family (DAG membership semantics are UNKNOWN in the sources read).
   `usageReasons` name every uncounted kind present (K6 object tags, K7 elements found, K8 always).
 - `NOT_EVALUABLE`, with a named reason, otherwise: a scope of V(S) failed or is from another run; a group of V(S) has
   no snapshot or a snapshot with failures (including `SIZE_LIMIT`, F4); R is `UNKNOWN` (precedence collision or S12
-  ambiguity) or `DYNAMIC`; an address-family R with a dynamic address group in V(S); no inventory for S (snapshots
+  ambiguity) or `DYNAMIC`; an address-family R with a dynamic address group in V(S), S or an ancestor of S; no inventory for S (snapshots
   stored before the build: keep today's `I11_NOT_COLLECTED` row).
 - A device group the run did not cover (an `ancestorOnly` run, F2) makes every object whose V(S) contains it
   `NOT_EVALUABLE`; it is never read as "no references".
@@ -373,7 +382,7 @@ capped lists print "+N more", and the evidence age is the oldest `collected_at` 
 
 ## 5. Acceptance criteria
 
-### Child A -- `policy_collection_gaps__pan_inventory_storage` (opus: migration)
+### Child A -- `policy_collection_gaps__pan_inventory_storage` (reasoning tier: high, storage migration)
 
 - PANINV-1 One additive migration creates the three tables of 3.1 with exactly the listed CHECKs and keys; no existing
   table, trigger or function changes. Test: PostgreSQL integration schema test (columns, constraints) plus Flyway
@@ -403,12 +412,12 @@ capped lists print "+N more", and the evidence age is the oldest `collected_at` 
   request-count assertion; gate registry fixture unchanged.
 - PANINV-13 The 3.6 dry-run record (counts and `MATCH`/`MISMATCH` by opaque ref only) is attached before shipping.
 
-### Child B -- `policy_collection_gaps__pan_insights_i11_i12` (sonnet: engine and tab words)
+### Child B -- `policy_collection_gaps__pan_insights_i11_i12` (reasoning tier: standard)
 
 - PANINV-14 I11 `INDICATED` for an unreferenced `RESOLVED` object of `DG-ALPHA` when every scope of V(S) is from one
   run; `usageReasons` name K7/K8 gaps. Test: `PolicyInsightsPanTest`.
 - PANINV-15 I11 `NOT_EVALUABLE` with its reason for: a failed or older-run descendant, a missing descendant snapshot,
-  precedence `UNKNOWN`, S12 ambiguity, an address object with a dynamic address group in V(S). Test: same.
+  precedence `UNKNOWN`, S12 ambiguity, an address object with a dynamic address group in V(S), S or an ancestor of S. Test: same.
 - PANINV-16 R2/R3: a reference from `DG-ALPHA-CHILD` to a name defined in Shared and in `DG-ALPHA` marks both used; a
   member of a group in Shared marks same-name definitions in descendants used. Test: same.
 - PANINV-17 An object referenced only by a NAT `translated-source-fallback`, only as a group member, or only by a rule
