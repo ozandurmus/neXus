@@ -72,18 +72,23 @@ it("renders HA_POLICY_DIVERGENT warning, counted-once summary note, and per-row 
   });
   const section = await screen.findByLabelText("Hygiene fleet summary");
   await waitFor(() => expect(section).toHaveTextContent("1 HA pair context flagged HA_POLICY_DIVERGENT: member policies differ, so both members are counted separately and never merged."));
-  expect(section).toHaveTextContent("Identical HA pairs (1 pair) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member.");
+  expect(section).toHaveTextContent("Identical HA pairs (1 pair) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read (Cisco ASA and FortiGate hit counters are not read in this phase).");
   expect(section).toHaveTextContent("(1 identical HA pair counted once)");
-  expect(screen.getByText("HA pair · content counted once, hit counters per member")).toBeInTheDocument();
-  expect(screen.getAllByText("HA_POLICY_DIVERGENT · members differ")).toHaveLength(2);
-  expect(screen.getByText("HA pair · comparison UNKNOWN (PAIR_IDENTITY_NOT_MATCH)")).toBeInTheDocument();
+  const same = screen.getByText("HA pair · identical content counted once; hit-derived per member");
+  expect(same.closest("[title]")).toHaveAttribute("title", "Both members' policy-relevant content is identical, so content findings are counted once. Unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read; Cisco ASA and FortiGate hit counters are not read in this phase.");
+  const divergent = screen.getAllByText("HA_POLICY_DIVERGENT · members differ");
+  expect(divergent).toHaveLength(2);
+  divergent.forEach((chip) => expect(chip.closest("[title]")).toHaveAttribute("title", "The two members differ in policy-relevant content, so each member is counted on its own; this is not merged."));
+  const unknown = screen.getByText("HA pair · comparison UNKNOWN (PAIR_IDENTITY_NOT_MATCH)");
+  expect(unknown.closest("[title]")).toHaveAttribute("title", "The comparison could not be decided from the stored evidence; the members are counted separately, not as a pair.");
 });
 it("omits HA pair warnings and row badges when HA fields are absent", async () => {
   mount(base);
   const section = await screen.findByLabelText("Hygiene fleet summary");
   await waitFor(() => expect(section).toHaveTextContent("rule findings across 1 analysed container"));
   expect(section).not.toHaveTextContent("HA_POLICY_DIVERGENT");
-  expect(section).not.toHaveTextContent("HA pair · content counted once, hit counters per member");
+  expect(section).not.toHaveTextContent("HA pair ·");
+  expect(section.querySelector("[title*='HA']")).toBeNull();
   expect(section).not.toHaveTextContent("comparison UNKNOWN");
   expect(section).not.toHaveTextContent("Identical HA pairs");
 });

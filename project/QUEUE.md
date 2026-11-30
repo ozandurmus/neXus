@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T10:27:58Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T11:00:39Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -39,7 +39,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T10:27:58Z
 - P1/planned rule_recertification_campaigns__rou_ledger_l10_real_env
 - P1/planned rule_recertification_campaigns__rou_ledger_l11_counters
 - P1/planned rule_recertification_campaigns__rou_ledger_l1_l3_measure
-- P1/planned rule_recertification_campaigns__rou_ledger_l4_storage
 - P1/planned rule_recertification_campaigns__rou_ledger_l5_l6_intake
 - P1/planned rule_recertification_campaigns__rou_ledger_l9_insights
 - P1/planned script_execution_module__real_env_run
@@ -129,6 +128,7 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-11-30T10:27:58Z
 - P0 pan_serial_representation_identity_evidence_closure
 - P0 pan_tls_trust_rejects_corporate_ca
 - P0 private_replay_agent_operated_test_environment
+- P1 aci_segmentation_step1__log_rule_form_field
 - P1 cluster_member_model_needs_second_query
 - P1 cp_preflight_ccp_tablestat_evidence
 - P1 credential_profiles
