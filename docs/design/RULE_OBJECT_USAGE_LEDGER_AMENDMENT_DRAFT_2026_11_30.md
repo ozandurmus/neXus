@@ -2,7 +2,7 @@
 
 **Status: FROZEN** 2026-11-30 (PO session approval, D16). Amends
 [RULE_OBJECT_USAGE_CONTRACT.md](RULE_OBJECT_USAGE_CONTRACT.md) (FROZEN 2026-11-13) as written below. The PO decisions
-D1-D16 in section 1 are binding and override any recommendation or alternative in sections 4-16 that differs from them
+D1-D17 in section 1 are binding and override any recommendation or alternative in sections 4-16 that differs from them
 (notably D9 tolerance and D11 backfill). No new device command follows from this amendment. Examples are synthetic
 (`FW-TANGO-04`, `192.0.2.x`).
 
@@ -49,6 +49,7 @@ UNKNOWN/fail-closed, identity, sensitive-identity laws).
 | D14 | (Q7) Two separate columns: **"Last hit (counter)"** and **"Last seen in logs"**. |
 | D15 | (Q8a) PO Q6 (90 days) covers **tuple-derived observed value sets only**; per-object aggregates (first/last seen, counts) and rule-day coverage are kept while the policy exists and 400 days after a rule or member is removed (section 11). |
 | D16 | (PO 2026-11-30 morning) **Freeze approved**; implementation proceeds slice by slice: measurement and storage slices first (L1-L4), intake slices (L5-L6) after a sanitized Check Point log sample has a measurement record. |
+| D17 | (PO 2026-11-30, priority 1) **Rows bind to policies by rule identity, never by device.** The log carries the rule identity (Check Point `rule_uid` and `layer_uuid`, Palo Alto `Rule UUID`); the stored snapshots and their assignment are in the database, so an upload is attributed to the stored policy that contains each row's rule identity, independent of the device IP or name, and the operator selects nothing on the screen. One upload may span several policies. The gateway alias table of D7 is not needed for attribution; it remains only for rule-day coverage (which enforcing gateways a day covers, section 6.4-6.6) and is not built before coverage needs it. Only an upload without a rule column still asks for the policy (engine-only attribution). |
 
 ## 2. Verified repository facts
 
