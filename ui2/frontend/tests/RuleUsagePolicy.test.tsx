@@ -43,6 +43,7 @@ const ruleAlpha = baseRule("r1", 12, "RULE-ALPHA", 1200, {
   objectStatesByCell: [{ dimension: "source", used: 2, notSeen: 29, notAuditable: 0, unknown: 1 }, { dimension: "destination", used: 0, notSeen: 0, notAuditable: 1, unknown: 0 },
     { dimension: "service", used: 1, notSeen: 1, notAuditable: 0, unknown: 0 }],
   unknownStats: [{ statReason: "application constraint", count: 25 }],
+  objectUnknownReasons: [{ objectReason: "member object not in snapshot", count: 7 }, { objectReason: "a member is not resolved", count: 2 }],
   unseenMembers: [{ memberId: "MEMBER-M2", name: "OBJ-HOST-BRAVO", dimension: "source" }],
   narrowing: { memberStatus: "RESOLVED", observedSource: ["192.0.2.8/32"], observedDestination: ["198.51.100.0/24"], observedService: ["tcp/443"], coveragePercent: 100, coveredFlows: 1200, caution: "Verify before applying." },
 });
@@ -208,6 +209,10 @@ describe("whole-policy result: the rule's objects", () => {
     expect(detail.querySelector('[data-fact="rule-header"]')).toHaveTextContent("Section SECTION-ALPHA · Action Accept");
     expect([value("rule-flows"), value("rule-first"), value("rule-last"), value("rule-changed")]).toEqual(["1,200", formatStamp("2026-11-01T06:00:00Z"), formatStamp("2026-11-07T18:00:00Z"), "40"]);
     expect(detail.querySelector('[data-fact="rule-reasons"]')).toHaveTextContent("A rule depends on an application, which an address and a port cannot prove. 25 flows.");
+    // Every unknown object counted by reason, over all of them and not only the capped list.
+    const objectReasons = detail.querySelector('[data-fact="object-unknown-reasons"]')!;
+    expect(objectReasons.querySelector('[data-object-reason="member object not in snapshot"]')).toHaveTextContent("judged on their own. 7 objects.");
+    expect(objectReasons.querySelector('[data-object-reason="a member is not resolved"]')).toHaveTextContent("2 objects.");
     fireEvent.click(within(detail).getByRole("button", { name: "Open rule in Policy" })); expect(openRule).toHaveBeenCalledWith("r1");
     fireEvent.click(within(detail).getByRole("button", { name: "Close" }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: /Rule 12/ })).toBeNull());

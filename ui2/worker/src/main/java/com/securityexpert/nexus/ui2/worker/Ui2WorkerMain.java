@@ -299,7 +299,10 @@ public final class Ui2WorkerMain {
         ConfigurationJobExecutor configurationJobExecutor = new ConfigurationJobExecutor(leaseRepository,
                 attemptRepository, deviceEnrollmentReadPort, deviceRepository, deviceConfigurationRepository,
                 configurationNotificationRepository, configurationCapabilityExecutor, backupArtefactManifestRepository,
-                hostnameFingerprint, artefactStoreRoot.toString());
+                hostnameFingerprint, artefactStoreRoot.toString())
+                .withAdminAccountRepository(
+                        new com.securityexpert.nexus.ui2.persistence.device.configuration.JooqDeviceAdminAccountRepository(
+                                transactionBoundary));
 
         // 14H BK-11: the distinct backup credential reference (a
         // credential_references id, resolved through the same

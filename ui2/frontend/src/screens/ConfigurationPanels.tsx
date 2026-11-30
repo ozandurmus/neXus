@@ -32,6 +32,7 @@ import { InventoryEntityHeader } from "./InventoryPanels";
 import { FORTIGATE_SECTIONS } from "./configurationProjection";
 import { statusWord } from "../shell/presenters";
 import { categoryWord } from "./BackupDeviationCard";
+import { AdminAccountsSection } from "./AdminAccountsSection";
 
 const POLL_INTERVAL_MS = 1750;
 
@@ -421,6 +422,7 @@ export function DeviceConfigurationPanels({
           },
         ]}
       />
+      <AdminAccountsSection key={collected ?? "none"} deviceId={deviceId} />
     </Stack>
   );
 }

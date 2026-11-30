@@ -193,7 +193,8 @@ public final class ConfigurationCapabilityExecutor {
                 ArtefactStore.ArtefactMetadata metadata = handle.finish();
                 ConfigurationRunData runData = new ConfigurationRunData(ConfigurationReadKind.SHOW_CONFIGURATION, true,
                         processed.canonicalHash(), processed.withheldLineCount(), Optional.of(processed.sanitizedText()),
-                        processed.index(), List.of(), toRecord(metadata, deviceId, jobId, "check_point"));
+                        processed.index(), List.of(), toRecord(metadata, deviceId, jobId, "check_point"),
+                        com.securityexpert.nexus.ui2.worker.configuration.admin.AdminAccountExtractor.gaiaUsers(rawConfig));
                 return new ConfigurationResult.Completed(List.of(runData), observed);
             } catch (IOException e) {
                 closeQuietly(handle);
@@ -266,7 +267,8 @@ public final class ConfigurationCapabilityExecutor {
                 ArtefactStore.ArtefactMetadata metadata = handle.finish();
                 ConfigurationRunData runData = new ConfigurationRunData(ConfigurationReadKind.SHOW_CONFIGURATION, true,
                         processed.canonicalHash(), processed.withheldLineCount(), Optional.of(processed.sanitizedText()),
-                        processed.index(), List.of(), toRecord(metadata, deviceId, jobId, "fortinet"));
+                        processed.index(), List.of(), toRecord(metadata, deviceId, jobId, "fortinet"),
+                        com.securityexpert.nexus.ui2.worker.configuration.admin.AdminAccountExtractor.fortiGate(rawConfig));
                 return new ConfigurationResult.Completed(List.of(runData), observed);
             } catch (IOException e) {
                 closeQuietly(handle);
@@ -301,7 +303,8 @@ public final class ConfigurationCapabilityExecutor {
             ArtefactStore.ArtefactMetadata metadata = handle.finish();
             ConfigurationRunData runData = new ConfigurationRunData(ConfigurationReadKind.SHOW_CONFIGURATION, true,
                     processed.canonicalHash(), processed.withheldLineCount(), Optional.of(processed.sanitizedText()),
-                    processed.index(), List.of(), toRecord(metadata, deviceId, jobId, "cisco_asa"));
+                    processed.index(), List.of(), toRecord(metadata, deviceId, jobId, "cisco_asa"),
+                    com.securityexpert.nexus.ui2.worker.configuration.admin.AdminAccountExtractor.ciscoAsa(rawConfig));
             var pair = com.securityexpert.nexus.ui2.worker.backup.asa.CiscoAsaPlan.failoverPairReference(rawConfig, target.host());
             if (pair.ambiguous()) {
                 System.getLogger(ConfigurationCapabilityExecutor.class.getName()).log(System.Logger.Level.WARNING,
@@ -451,7 +454,7 @@ public final class ConfigurationCapabilityExecutor {
             Optional<String> sanitized = Optional.empty();
             return new ConfigurationRunData(ConfigurationReadKind.EFFECTIVE_RUNNING, true, metadata.plaintextSha256(),
                     0, sanitized, completed.handled().index(), overrides,
-                    toRecord(metadata, deviceId, jobId, "palo_alto"));
+                    toRecord(metadata, deviceId, jobId, "palo_alto"), completed.handled().adminAccounts());
         } catch (IOException e) {
             closeQuietly(handle);
             throw e;

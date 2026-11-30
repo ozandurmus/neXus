@@ -110,7 +110,16 @@ Rules:
 - `ROU-2` With a rule identity column, attribution follows the log; disagreements with the lookup engine are counted,
   never silently resolved.
 - `ROU-3` Every expanded member has exactly one state of section 5; `UNKNOWN` and `NOT_AUDITABLE` always carry a reason.
-- `ROU-4` A member inside an unresolved group, a cycle or an incomplete snapshot is never `NOT_SEEN`.
+- `ROU-4` (amended 2026-11-30, PO priority 1 task G1271) A member is judged on its own object. A member the analysis cannot
+  compute (not in the snapshot: "member object not in snapshot"; a dynamic or unsupported type; a cycle or depth overflow; the
+  work budget) is `UNKNOWN` with its own reason, and every group above it is `UNKNOWN` ("a member is not resolved"), but its
+  resolvable siblings keep their own states: they are no longer turned `UNKNOWN` as "enclosing group not resolved". Nothing is
+  `NOT_SEEN` in an incomplete snapshot, in a rule whose attributed flows cannot be trusted (a log gap, a rule the lookup engine
+  cannot evaluate when no rule identity attributes the flows), or below a group with exclusion whose except operand cannot be
+  computed when a flow was seen (`NOT_SEEN` stays valid there: a smaller set cannot gain a flow). A Check Point group with
+  exclusion (Management API `group-with-exclusion`, fields `include` and `except`) is include minus except by exact interval
+  arithmetic, listed with the include operand as its member; the except operand is applied, not listed. The per-rule count of
+  `UNKNOWN` objects per reason (`objectUnknownReasons`) covers every object, not only the capped list.
 - `ROU-5` The stored aggregates contain no raw row, header, mapping or file content (CHECK constraint and a test).
 - `ROU-6` aiview sees masked observed values; a raw-view role sees real ones; neither sees the file.
 - `ROU-7` Every old Offline analysis address lands on Rule object usage with its parameters kept.

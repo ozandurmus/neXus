@@ -396,6 +396,11 @@ public final class AuditPresentationAllowlist {
             Map.entry("rou_ledger_coverage", Set.of("coverage_word", "day", "missing_gateways", "rule_key", "scope", "snapshot_basis")),
             Map.entry("rou_ledger_rule", Set.of("added_on", "identity_fallback", "removed_on", "rule_key", "scope")),
             Map.entry("rou_ledger_value_set", Set.of("cell", "created_at", "entry_count", "key_id", "rule_key", "scope", "too_diverse", "upload_id")),
+            // V287: an administrator account as a stored configuration states it: opaque ids, the source token, closed
+            // vocabularies (auth source, three-valued flags) and the collection time; the account name, the role or profile
+            // name and the detail text are tier-2 redacted.
+            Map.entry("device_admin_account", Set.of("account_id", "auth_source", "collected_at", "device_id", "password_set",
+                    "public_key", "source", "two_factor", "vendor")),
             // V151: summaries are counts, field names, formats and enum-like values only -- nothing to redact.
             Map.entry("system_log_measurement", Set.of(
                     "device_id", "job_id", "measured_at", "measurement_id", "source", "summary",

@@ -57,7 +57,7 @@ public final class ReportDocumentMasker {
 
     private static boolean isIdentity(Cell cell) {
         return switch (cell.kind()) {
-            case DEVICE, CLUSTER, ADDRESS, SERIAL -> true;
+            case DEVICE, CLUSTER, ADDRESS, SERIAL, PRINCIPAL, ACCOUNT_DETAIL -> true;
             default -> false;
         };
     }
@@ -71,6 +71,8 @@ public final class ReportDocumentMasker {
             case CLUSTER -> masker.cluster(raw);
             case ADDRESS -> masker.address(raw);
             case SERIAL -> masker.serial(raw);
+            case PRINCIPAL -> masker.principal(raw);
+            case ACCOUNT_DETAIL -> masker.accountDetail(raw);
             default -> null;
         };
     }

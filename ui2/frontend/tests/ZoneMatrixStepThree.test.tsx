@@ -241,7 +241,12 @@ interface Sent {
   readonly body?: unknown;
 }
 
-function setupServer(can: ZoneMatrixCan, zeroProven = false): Sent[] {
+interface ServerOverrides {
+  readonly policies?: Omit<ZoneMatrixPoliciesResponse, "can">;
+  readonly evaluation?: Omit<ZoneMatrixEvaluationResponse, "can">;
+}
+
+function setupServer(can: ZoneMatrixCan, zeroProven = false, overrides: ServerOverrides = {}): Sent[] {
   const sent: Sent[] = [];
   const reply = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
@@ -264,11 +269,11 @@ function setupServer(can: ZoneMatrixCan, zeroProven = false): Sent[] {
       return reply(200, { versions: [ACTIVE_SUMMARY], can });
     }
     if (method === "GET" && path === "/api/v2/zone-matrix/policies") {
-      return reply(200, { ...POLICIES_FIXTURE, can });
+      return reply(200, { ...(overrides.policies ?? POLICIES_FIXTURE), can });
     }
     if (method === "POST" && path === "/api/v2/zone-matrix/evaluate") {
       const wantW = Boolean((parsedBody as { include_witnesses?: boolean } | undefined)?.include_witnesses);
-      return reply(200, { ...makeEvaluation(wantW, zeroProven), can });
+      return reply(200, { ...(overrides.evaluation ?? makeEvaluation(wantW, zeroProven)), can });
     }
     return reply(404, { error: "NOT_FOUND", reason: "no such route" });
   }));
@@ -347,6 +352,53 @@ describe("Zone matrix step 3: Evaluate tab", () => {
     expect(headline).toHaveAttribute("data-proven", "no");
     expect(headline.querySelector('[data-pill="ok"]')).toBeNull();
     expect(headline).toHaveTextContent("no proven violations in evaluated rules");
+    expect(headline.textContent ?? "").not.toContain("0 rules violate");
+    expect(screen.getByTestId("evaluation-counts")).toHaveTextContent("Violations: at least 0");
+  });
+  it("shows stored ASA / FortiGate policies as not read yet, keeps 'policy not collected' for a unit with no stored policy, and prints the new coverage code as sent", async () => {
+    const IN_PHASE = "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet";
+    const NOT_COLLECTED = "not evaluated: policy not collected";
+    const base = makeEvaluation(false);
+    const notEvaluatedAsa: Omit<ZoneMatrixEvaluationResponse, "can"> = {
+      ...base,
+      vendor: "ASA",
+      evaluated: false,
+      not_evaluated_reason: IN_PHASE,
+      coverage: "INCOMPLETE",
+      coverage_items: [{ code: "VENDOR_NOT_EVALUATED_IN_PHASE", description: IN_PHASE }],
+      outcome_counts: { VIOLATION: 0, COMPLIANT: 0, NOT_EVALUABLE: 0, UNKNOWN: 0 },
+      headline: {
+        ...base.headline,
+        distinct_violating_rules: 0, violated_zone_pairs: 0, critical_rules: 0, covered_by_earlier_rule: 0,
+        not_evaluable_rules: 0, not_evaluated_policies: 1, exact: false,
+        text: "no proven violations in evaluated rules",
+      },
+      rules: [],
+      zone_definition_gaps: [],
+    };
+    const policies: Omit<ZoneMatrixPoliciesResponse, "can"> = {
+      policies: POLICIES_FIXTURE.policies,
+      not_evaluated: [
+        { id: "pol-asa-1", name: "ASA-Policy", vendor: "ASA", source_id: "asa-1", source_name: "FW-JULIET-06", reason: IN_PHASE },
+        { id: "pol-fgt-1", name: "FGT-Policy", vendor: "FGT", source_id: "fgt-1", source_name: "FW-BRAVO-02", reason: IN_PHASE },
+        { id: "device:asa-2", name: "FW-TANGO-04", vendor: "ASA", source_id: "asa-2", source_name: "FW-TANGO-04", reason: NOT_COLLECTED },
+      ],
+    };
+    const can: ZoneMatrixCan = { view_blocks: false, edit: true, publish: true, evaluate: true };
+    setupServer(can, false, { policies, evaluation: notEvaluatedAsa });
+    render(<ZoneMatrixScreen />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Evaluate" }));
+
+    const sources = await screen.findByTestId("not-evaluated-sources");
+    expect(sources).toHaveTextContent("Sources not evaluated (3)");
+    expect((sources.textContent ?? "").split(IN_PHASE).length - 1).toBe(2);
+    expect(sources).toHaveTextContent(NOT_COLLECTED);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+    const headline = await screen.findByTestId("evaluation-headline");
+    expect(headline).toHaveAttribute("data-proven", "no");
+    expect(headline.querySelector('[data-pill="ok"]')).toBeNull();
+    expect(headline).toHaveTextContent(`VENDOR_NOT_EVALUATED_IN_PHASE: ${IN_PHASE}`);
     expect(headline.textContent ?? "").not.toContain("0 rules violate");
     expect(screen.getByTestId("evaluation-counts")).toHaveTextContent("Violations: at least 0");
   });

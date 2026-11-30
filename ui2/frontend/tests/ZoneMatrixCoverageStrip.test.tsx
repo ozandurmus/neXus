@@ -462,6 +462,37 @@ describe("Zone matrix coverage strip", () => {
     expect(within(strip).getByTestId("coverage-strip-detail")).toHaveTextContent("at least 0");
   });
 
+  it("groups stored ASA / FortiGate sources under the not-read-yet reason and keeps 'policy not collected' for another vendor, never clean", async () => {
+    const IN_PHASE = "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet";
+    const body = makeSummary({
+      policies: [makePolicy({ policy_id: "pol-1" })],
+      not_evaluated: [
+        makeNotEvaluated({ id: "asa-1", vendor: "ASA", reason: IN_PHASE }),
+        makeNotEvaluated({ id: "asa-2", vendor: "ASA", reason: IN_PHASE }),
+        makeNotEvaluated({ id: "fgt-1", vendor: "FGT", reason: IN_PHASE }),
+        makeNotEvaluated({ id: "x-1", vendor: "X", reason: "not evaluated: policy not collected" }),
+      ],
+      headline: makeHeadline({ not_evaluated_policies: 4, staleness_headline: { count: 0, exact: true, text: "0" } }),
+    });
+
+    expect(isCoverageClean(body)).toBe(false);
+    serveScreen({ summaryBody: body });
+    render(<ZoneMatrixScreen />);
+
+    const strip = await screen.findByTestId("zone-matrix-coverage-strip");
+    await waitFor(() => expect(strip).toHaveAttribute("data-coverage-state", "partial"));
+    expect(strip).toHaveAttribute("data-clean", "no");
+    expect(strip.querySelector("[data-pill='ok']")).toBeNull();
+    expect(within(strip).getByTestId("coverage-strip-line")).toHaveTextContent("4 not evaluated");
+
+    fireEvent.click(within(strip).getByRole("button", { name: "Coverage details" }));
+    const list = within(strip).getByTestId("coverage-strip-not-evaluated");
+    expect(list).toHaveTextContent(`ASA (2: ${IN_PHASE})`);
+    expect(list).toHaveTextContent(`FGT (1: ${IN_PHASE})`);
+    expect(list).toHaveTextContent("X (1: not evaluated: policy not collected)");
+    expect(within(strip).getByTestId("coverage-strip-detail")).toHaveTextContent("at least 0");
+  });
+
   it("never counts a stale or incomplete policy as clean, and is not clean when a finding is NOT_EVALUABLE", () => {
     const withStale = makeSummary({
       policies: [

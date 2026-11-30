@@ -163,7 +163,7 @@ class ReportsApiTest {
         JsonNode aiview = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-aiview")).andReturn());
         assertTrue(aiview.path("permissions").path("masked").asBoolean());
         assertFalse(aiview.path("permissions").path("raw_view").asBoolean());
-        assertEquals(7, aiview.path("templates").size());
+        assertEquals(8, aiview.path("templates").size());
         JsonNode zm01 = aiview.path("templates").get(5);
         assertEquals("ZM-01", zm01.path("template_id").asText());
         assertEquals("[\"PDF\",\"CSV\"]", zm01.path("formats").toString(), "ZM-01 is CSV and PDF only (contract 7.3)");
@@ -175,6 +175,13 @@ class ReportsApiTest {
         assertTrue(aci01.path("assessment_parameter").asBoolean());
         assertFalse(zm01.path("assessment_parameter").asBoolean());
         assertEquals(0, aci01.path("missing_reads").size(), "aiview holds cutover_assessment_read (masked)");
+        JsonNode adm01 = aiview.path("templates").get(7);
+        assertEquals("ADM-01", adm01.path("template_id").asText());
+        assertEquals("Administrator accounts", adm01.path("title").asText());
+        assertEquals("[\"PDF\",\"CSV\"]", adm01.path("formats").toString(), "ADM-01 is CSV and PDF only");
+        assertFalse(adm01.path("assessment_parameter").asBoolean());
+        assertFalse(adm01.path("zone_matrix_parameters").asBoolean());
+        assertEquals(0, adm01.path("missing_reads").size(), "aiview holds device_read (masked)");
         JsonNode admin = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-secadmin")).andReturn());
         assertTrue(admin.path("permissions").path("raw_view").asBoolean());
     }

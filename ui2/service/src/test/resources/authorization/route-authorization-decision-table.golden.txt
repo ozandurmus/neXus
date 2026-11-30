@@ -1,4 +1,4 @@
-# route authorization decision table; kinds=18 routes=692 rows=12456
+# route authorization decision table; kinds=18 routes=696 rows=12528
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /api/v2/cutover/assessments/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -3744,6 +3744,24 @@ machine-replay-viewer | GET /configuration | PERMIT actor=match session=match re
 viewer-no-csrf | GET /configuration | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
 viewer-no-origin | GET /configuration | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
 must-change | GET /configuration | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+root | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+machine-replay-viewer | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /configuration/admin-accounts | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /credentials | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /credentials | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /credentials | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -3852,6 +3870,24 @@ machine-replay-viewer | GET /devices/synthetic-ref/configuration | PERMIT actor=
 viewer-no-csrf | GET /devices/synthetic-ref/configuration | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
 viewer-no-origin | GET /devices/synthetic-ref/configuration | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
 must-change | GET /devices/synthetic-ref/configuration | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /devices/synthetic-ref/configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /devices/synthetic-ref/configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /devices/synthetic-ref/configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /devices/synthetic-ref/configuration/admin-accounts | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+root | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
+machine-replay-viewer | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /devices/synthetic-ref/configuration/admin-accounts | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /devices/synthetic-ref/configuration/text | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | GET /devices/synthetic-ref/configuration/text | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/configuration/text | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -7848,6 +7884,24 @@ machine-replay-viewer | HEAD /configuration | REFUSE 403 application/json {"erro
 viewer-no-csrf | HEAD /configuration | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /configuration | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /configuration | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /credentials | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /credentials | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /credentials | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -7956,6 +8010,24 @@ machine-replay-viewer | HEAD /devices/synthetic-ref/configuration | REFUSE 403 a
 viewer-no-csrf | HEAD /devices/synthetic-ref/configuration | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /devices/synthetic-ref/configuration | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /devices/synthetic-ref/configuration | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /devices/synthetic-ref/configuration/admin-accounts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | HEAD /devices/synthetic-ref/configuration/text | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /devices/synthetic-ref/configuration/text | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /devices/synthetic-ref/configuration/text | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}

@@ -171,6 +171,37 @@ class PolicyMappersTest {
         assertTrue(objects.values().stream().flatMap(o -> o.values().stream()).noneMatch(v -> v.contains("OBJ-USER-01") || v.contains("identified")));
         assertTrue(objects.values().stream().noneMatch(o -> o.name().contains("OBJ-USER-01")));
     }
+    /**
+     * A group with exclusion (Management API type group-with-exclusion, reply fields "include" and "except") keeps its two operands as
+     * opaque references and stays UNSUPPORTED for every engine that does not read them. Anything but exactly one reference each
+     * stores nothing. Synthetic documentation addresses only.
+     */
+    @Test void checkpointGroupWithExclusionKeepsItsTwoOperandReferencesAndStaysUnsupported() throws Exception {
+        var page = new ObjectMapper().readTree("""
+            {"uid":"layer-01","name":"Synthetic access","from":1,"to":1,"total":1,
+             "objects-dictionary":[
+               {"uid":"net-1","type":"network","name":"Synthetic net","subnet4":"198.51.100.0","mask-length4":24},
+               {"uid":"host-1","type":"host","name":"Synthetic host","ipv4-address":"198.51.100.5"},
+               {"uid":"excl-ok","type":"group-with-exclusion","name":"Synthetic exclusion","include":{"uid":"net-1","type":"network"},"except":{"uid":"host-1","type":"host"}},
+               {"uid":"excl-text","type":"group-with-exclusion","name":"Synthetic exclusion text","include":"net-1","except":"host-1"},
+               {"uid":"excl-no-except","type":"group-with-exclusion","name":"Synthetic exclusion one operand","include":{"uid":"net-1"}},
+               {"uid":"excl-no-uid","type":"group-with-exclusion","name":"Synthetic exclusion no uid","include":{"uid":"net-1"},"except":{"name":"x"}},
+               {"uid":"excl-missing","type":"group-with-exclusion","name":"Synthetic exclusion absent operand","include":{"uid":"net-1"},"except":{"uid":"host-absent"}},
+               {"uid":"accept-01","type":"RulebaseAction","name":"Accept"},{"uid":"any-1","type":"CpmiAnyObject","name":"Any"}],
+             "rulebase":[{"uid":"rule-001","type":"access-rule","rule-number":1,"source":["excl-ok","excl-text","excl-no-except","excl-no-uid","excl-missing"],"destination":["any-1"],
+               "service":["any-1"],"action":"accept-01","install-on":["any-1"],"time":["any-1"]}]}
+            """);
+        var objects = new CheckPointPolicyMapper().map(metadata("CP"), List.of(page)).objects();
+        java.util.function.Function<String, String> id = uid -> ref("policy-1", "object", uid);
+        var ok = objects.get(id.apply("excl-ok"));
+        assertEquals("group", ok.type()); assertEquals("UNSUPPORTED", ok.status()); assertEquals(List.of(), ok.members());
+        assertEquals(List.of("include: " + id.apply("net-1"), "except: " + id.apply("host-1")), ok.values());
+        assertEquals(ok.values(), objects.get(id.apply("excl-text")).values());
+        for (String uid : List.of("excl-no-except", "excl-no-uid")) { assertEquals(List.of(), objects.get(id.apply(uid)).values(), uid); assertEquals("UNSUPPORTED", objects.get(id.apply(uid)).status(), uid); }
+        // An operand outside the dictionary is the usual UNRESOLVED stub: the collection gap stays visible to the analysis.
+        assertEquals("UNRESOLVED", objects.get(id.apply("host-absent")).status());
+        assertEquals(List.of("include: " + id.apply("net-1"), "except: " + id.apply("host-absent")), objects.get(id.apply("excl-missing")).values());
+    }
     @Test void checkpointRejectsMissingPagesAndRetainsRepeatedInlineOccurrences() throws Exception {
         var json = new ObjectMapper().readTree(fixture("check-point.json"));
         var first = (com.fasterxml.jackson.databind.node.ObjectNode) json.get(0);

@@ -20,6 +20,33 @@ public final class ZoneMatrixEvaluator {
 
     public static final String ENGINE_VERSION = "step3-v1";
 
+    /** Coverage code and reason of a policy source whose vendor has no policy collection at all (section 5.8). */
+    public static final String COVERAGE_POLICY_NOT_COLLECTED = "POLICY_NOT_COLLECTED";
+    public static final String POLICY_NOT_COLLECTED_REASON = "not evaluated: policy not collected";
+    /**
+     * Coverage code and reason of a stored Cisco ASA or FortiGate policy: it is collected and stored, but no delivery step
+     * of the zone matrix reads it yet (contract Amendment 2026-11-30, which supersedes the 5.8 sentence "no policy
+     * collection exists" for these two vendors). Not evaluated, never a proven zero.
+     */
+    public static final String COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE = "VENDOR_NOT_EVALUATED_IN_PHASE";
+    public static final String VENDOR_NOT_EVALUATED_IN_PHASE_REASON =
+            "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet";
+
+    /** True for the vendors whose policy is collected and stored but not yet evaluated by the zone matrix. */
+    public static boolean isStoredNotYetEvaluatedVendor(String vendor) {
+        return "ASA".equals(vendor) || "FGT".equals(vendor);
+    }
+
+    /** The not-evaluated reason of a policy source of {@code vendor} that the zone matrix does not evaluate. */
+    public static String notEvaluatedReason(String vendor) {
+        return isStoredNotYetEvaluatedVendor(vendor) ? VENDOR_NOT_EVALUATED_IN_PHASE_REASON : POLICY_NOT_COLLECTED_REASON;
+    }
+
+    /** The coverage code that goes with {@link #notEvaluatedReason(String)}. */
+    public static String notEvaluatedCoverageCode(String vendor) {
+        return isStoredNotYetEvaluatedVendor(vendor) ? COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE : COVERAGE_POLICY_NOT_COLLECTED;
+    }
+
     public static final String OUTCOME_VIOLATION = "VIOLATION";
     public static final String OUTCOME_COMPLIANT = "COMPLIANT";
     public static final String OUTCOME_NOT_EVALUABLE = "NOT_EVALUABLE";
@@ -363,9 +390,9 @@ public final class ZoneMatrixEvaluator {
                     meta == null ? null : meta.collectedAt(),
                     meta == null ? List.of() : meta.targets(),
                     false,
-                    "not evaluated: policy not collected",
+                    notEvaluatedReason(vendor),
                     "INCOMPLETE",
-                    List.of(new CoverageItem("POLICY_NOT_COLLECTED", "not evaluated: policy not collected")),
+                    List.of(new CoverageItem(notEvaluatedCoverageCode(vendor), notEvaluatedReason(vendor))),
                     snapshot.failures().size(),
                     Map.of(OUTCOME_VIOLATION, 0, OUTCOME_COMPLIANT, 0, OUTCOME_NOT_EVALUABLE, 0, OUTCOME_UNKNOWN, 0),
                     new NotApplicableSummary(0, 0, 0, 0, 0, List.of()),

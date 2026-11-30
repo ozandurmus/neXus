@@ -396,7 +396,16 @@ public final class OfflineAnalysis {
         static final Set<String> GROUPS = Set.of("group", "address-group", "service-group");
         static final String INCOMPLETE = "snapshot collection incomplete";
         static final String LOG_GAP = "the log names this rule for flows that could not be attributed (IPv6 or a protocol other than TCP or UDP)";
+        // Reasons of the per-member judgement (G1271). A member is judged on its own object; what it sits in only says which reason its group carries.
+        static final String NOT_IN_SNAPSHOT = "object not in snapshot", MEMBER_NOT_IN_SNAPSHOT = "member object not in snapshot";
+        static final String MEMBER_UNRESOLVED = "a member is not resolved", EXCLUSION_OPERANDS = "group with exclusion operands not in snapshot";
+        static final String EXCLUSION_UNRESOLVED = "exclusion operand not resolved";
+        static final String FULLY_EXCLUDED = "excluded by an except operand";
+        static final long IPV4_MAX = 0xFFFFFFFFL;
+        /** What an enclosing group with exclusion removes from the members below it: the union of its except operands, or the reason one could not be computed. */
+        record Excluded(Selector set, String problem) {}
         final PolicySnapshot snapshot; final Resolver resolver; final Budget budget = new Budget(WORK);
+        final Map<String, Selector> memo = new HashMap<>();
         final List<Map<String, Object>> out = new ArrayList<>(); boolean full;
         String dimension, family, blanket, ruleProblem; boolean negated, service; Observed observed; long logGap;
         Usage(PolicySnapshot snapshot) { this.snapshot = snapshot; resolver = new Resolver(snapshot.objects(), budget); }
@@ -412,41 +421,143 @@ public final class OfflineAnalysis {
                 usage.blanket = !snapshot.failures().isEmpty() ? INCOMPLETE : null;
                 // A rule the lookup engine cannot evaluate gets no attributed flows, so nothing in it may be called unseen.
                 usage.ruleProblem = ruleProblem == null ? null : "rule cannot be evaluated: " + ruleProblem;
-                for (String id : cell.refs()) usage.node(id, null, 0, new HashSet<>());
+                for (String id : cell.refs()) usage.node(id, null, 0, new HashSet<>(), null);
             }
             return usage.out;
         }
-        void node(String id, String parent, int depth, Set<String> path) {
+        /** An object the snapshot does not hold: no dictionary entry, or the mapper's placeholder for a reference it could not find (type unresolved, nothing stored). */
+        static boolean absent(PolicyObject o) {
+            return o == null || o.status().equals("UNRESOLVED") && o.type().equals("unresolved") && o.members().isEmpty() && o.values().isEmpty();
+        }
+        /** Check Point group-with-exclusion as the mapper stores it: a group the lookup engine does not evaluate (UNSUPPORTED), with or without its two operand references. */
+        static boolean exclusion(PolicyObject o) { return o != null && o.type().equals("group") && o.status().equals("UNSUPPORTED") && o.members().isEmpty(); }
+        /** The include and except references of a group with exclusion, or null when the snapshot does not carry exactly one of each. */
+        static String[] operands(PolicyObject o) {
+            String include = null, except = null;
+            for (String value : o.values()) {
+                if (value.startsWith("include: ") && include == null) include = value.substring("include: ".length());
+                else if (value.startsWith("except: ") && except == null) except = value.substring("except: ".length());
+                else return null;
+            }
+            return include == null || except == null || include.isBlank() || except.isBlank() ? null : new String[]{include, except};
+        }
+        void node(String id, String parent, int depth, Set<String> path, Excluded excluded) {
             if (full) return;
             if (out.size() >= MAX) { full = true; out.add(entry(dimension, "", "", null, 0, "UNKNOWN", 0, "object limit")); return; }
             var o = snapshot.objects().get(id);
             var e = entry(dimension, id, o == null ? "" : o.name(), parent, depth, "UNKNOWN", 0, ""); int at = out.size(); out.add(e);
-            boolean group = false;
+            boolean group = false, exclusion = false; String[] operands = null; Excluded inner = excluded;
             try {
                 budget.spend();
-                if (o == null || !o.status().equals("RESOLVED")) throw new Unknown("unresolved object");
+                // A reference the snapshot does not hold is a collection gap, said as such; it is this member's reason, never its group's or its siblings'.
+                if (absent(o)) throw new Unknown(parent == null ? NOT_IN_SNAPSHOT : MEMBER_NOT_IN_SNAPSHOT);
+                exclusion = exclusion(o);
+                if (!o.status().equals("RESOLVED") && !exclusion) throw new Unknown("unresolved object");
                 if (path.contains(id) || path.size() >= 32) throw new Unknown("group cycle or depth limit");
-                group = GROUPS.contains(o.type());
+                group = GROUPS.contains(o.type()) && !exclusion;
+                if (exclusion) {
+                    operands = operands(o);
+                    if (operands == null) throw new Unknown(EXCLUSION_OPERANDS);
+                    if (!family.equals("address")) throw new Unknown("dynamic or unsupported object type");
+                    inner = combine(excluded, operands[1]);
+                }
             } catch (Unknown unknown) { state(e, "UNKNOWN", 0, unknown.getMessage()); return; }
             if (group) {
                 path.add(id);
-                for (String child : o.members()) node(child, id, depth + 1, path);
+                for (String child : o.members()) node(child, id, depth + 1, path, excluded);
                 path.remove(id);
+            } else if (exclusion) {
+                // The include operand is the member below it; the except operand is applied to everything below, not listed.
+                path.add(id); node(operands[0], id, depth + 1, path, inner); path.remove(id);
             }
             if (blanket != null) state(e, "UNKNOWN", 0, blanket);
             else if (negated) state(e, "NOT_AUDITABLE", 0, "negated cell");
-            else {
-                classify(e, o, id, group);
-                // ROU-4: nothing inside a group that cannot be resolved as a whole may be called unseen.
-                if (group && e.get("state").equals("UNKNOWN"))
-                    for (int i = at + 1; i < out.size() && (int) out.get(i).get("depth") > depth; i++)
-                        if (out.get(i).get("state").equals("NOT_SEEN")) state(out.get(i), "UNKNOWN", 0, "enclosing group not resolved");
+            else classify(e, o, id, group || exclusion, excluded);
+        }
+        /** The members below a group with exclusion are judged outside its except operand; one that cannot be computed only blocks USED below it (a smaller set cannot gain a flow). */
+        Excluded combine(Excluded outer, String exceptId) {
+            String problem = outer == null ? null : outer.problem();
+            Selector set = null;
+            try {
+                var except = select(exceptId, new HashSet<>());
+                set = outer == null || outer.set() == null ? except : resolver.union(List.of(outer.set(), except));
+            } catch (Unknown unknown) { if (problem == null) problem = unknown.getMessage().equals("analysis budget") ? "work budget exceeded" : EXCLUSION_UNRESOLVED; }
+            return new Excluded(problem == null ? set : null, problem);
+        }
+        /**
+         * The addresses or services one object selects, computed per object from the snapshot's own dictionary: a group is the union of its members, a group with
+         * exclusion is include minus except (exact interval arithmetic), every other object is the lookup resolver's. A failure inside a group reaches its callers as
+         * {@link #MEMBER_UNRESOLVED} (the failing member carries its own reason in its own entry); the group's own faults and the work budget keep their words.
+         */
+        Selector select(String id, Set<String> path) {
+            budget.spend();
+            var known = memo.get(id); if (known != null) return known;
+            var o = snapshot.objects().get(id);
+            if (absent(o)) throw new Unknown(MEMBER_NOT_IN_SNAPSHOT);
+            boolean exclusion = exclusion(o);
+            if (!exclusion && !(GROUPS.contains(o.type()) && o.status().equals("RESOLVED"))) return resolver.object(id, family, new HashSet<>());
+            Selector result;
+            if (exclusion) {
+                String[] operands = operands(o);
+                if (operands == null) throw new Unknown(EXCLUSION_OPERANDS);
+                if (!family.equals("address")) throw new Unknown("dynamic or unsupported object type");
+                enter(id, path);
+                Selector include = member(operands[0], path), except;
+                try { except = select(operands[1], path); }
+                catch (Unknown unknown) { throw new Unknown(unknown.getMessage().equals("analysis budget") ? unknown.getMessage() : EXCLUSION_UNRESOLVED); }
+                result = subtract(include, except);
+            } else {
+                if (!(family.equals("address") && Set.of("group", "address-group").contains(o.type()) || family.equals("service") && o.type().equals("service-group")))
+                    throw new Unknown("dynamic or unsupported object type");
+                if (o.members().isEmpty() || !o.values().isEmpty()) throw new Unknown("empty or dynamic group");
+                enter(id, path);
+                List<Selector> children = new ArrayList<>();
+                for (String child : o.members()) children.add(member(child, path));
+                result = resolver.union(children);
+            }
+            path.remove(id); memo.put(id, result); return result;
+        }
+        private static void enter(String id, Set<String> path) { if (!path.add(id) || path.size() > 32) throw new Unknown("group cycle or depth limit"); }
+        private Selector member(String id, Set<String> path) {
+            try { return select(id, path); }
+            catch (Unknown unknown) {
+                String reason = unknown.getMessage();
+                if (reason.equals("analysis budget") || reason.equals("unsupported service constraint") || reason.equals("unsupported address representation")) throw unknown;
+                throw new Unknown(MEMBER_UNRESOLVED);
             }
         }
-        void classify(Map<String, Object> e, PolicyObject o, String id, boolean group) {
+        /** Include minus except over the IPv4 intervals; an include of any is the whole IPv4 space. Anything else a subtraction cannot be exact for is not computed. */
+        Selector subtract(Selector include, Selector except) {
+            if (except.any() || !except.tokens().isEmpty() || !include.tokens().isEmpty()) throw new Unknown(EXCLUSION_UNRESOLVED);
+            if (include.any()) include = new Selector(false, Map.of("ipv4", List.of(new Range(0, IPV4_MAX))));
+            include = resolver.union(List.of(include)); except = resolver.union(List.of(except));
+            var result = new TreeMap<String, List<Range>>();
+            for (var family : include.ranges().entrySet()) {
+                var minus = except.ranges().getOrDefault(family.getKey(), List.of()); var kept = new ArrayList<Range>(); int j = 0;
+                for (Range r : family.getValue()) {
+                    budget.spend(); long start = r.start(); boolean covered = false;
+                    while (j < minus.size() && minus.get(j).end() < start) j++;
+                    for (int k = j; k < minus.size() && minus.get(k).start() <= r.end(); k++) {
+                        Range x = minus.get(k);
+                        if (x.start() > start) kept.add(new Range(start, x.start() - 1));
+                        if (x.end() >= r.end()) { covered = true; break; }
+                        start = Math.max(start, x.end() + 1);
+                    }
+                    if (!covered && start <= r.end()) kept.add(new Range(start, r.end()));
+                }
+                if (!kept.isEmpty()) result.put(family.getKey(), List.copyOf(kept));
+            }
+            return new Selector(false, result);
+        }
+        void classify(Map<String, Object> e, PolicyObject o, String id, boolean group, Excluded excluded) {
             try {
-                if (o.type().equals("any")) { state(e, "NOT_AUDITABLE", 0, "any"); return; }
-                var selector = resolver.object(id, family, new HashSet<>());
+                if (o.type().equals("any") && excluded == null) { state(e, "NOT_AUDITABLE", 0, "any"); return; }
+                var selector = select(id, new HashSet<>());
+                String blocked = null; boolean subtracted = false;
+                if (excluded != null) {
+                    if (excluded.problem() != null) blocked = excluded.problem();
+                    else { subtracted = !selector.any() && !selector.ranges().isEmpty(); selector = subtract(selector, excluded.set()); }
+                }
                 if (selector.any()) { state(e, "NOT_AUDITABLE", 0, "any"); return; }
                 var intervals = new ArrayList<long[]>();
                 for (var entry : selector.ranges().entrySet()) {
@@ -455,7 +566,8 @@ public final class OfflineAnalysis {
                     long offset = service && key.equals("udp") ? 65536 : 0;
                     for (Range r : entry.getValue()) { budget.spend(); intervals.add(new long[]{r.start() + offset, r.end() + offset}); }
                 }
-                if (intervals.isEmpty()) { state(e, "NOT_AUDITABLE", 0, "not matchable"); return; }
+                // Everything this object holds lies inside the except operand of a group above it: it matches nothing of that group.
+                if (intervals.isEmpty()) { state(e, "NOT_AUDITABLE", 0, subtracted ? FULLY_EXCLUDED : "not matchable"); return; }
                 intervals.sort(Comparator.comparingLong((long[] r) -> r[0]));
                 long total = 0, start = intervals.get(0)[0], end = intervals.get(0)[1];
                 Instant[] seen = null;
@@ -467,6 +579,8 @@ public final class OfflineAnalysis {
                 total += observed.between(start, end); seen = merge(seen, observed.times(start, end));
                 if (ruleProblem != null) state(e, "UNKNOWN", 0, ruleProblem);
                 else if (total == 0 && logGap > 0) state(e, "UNKNOWN", 0, LOG_GAP);
+                // The set below a group with an except operand that could not be computed only shrinks: no flow in the whole object is still no flow in it, but a flow may be one the group excludes.
+                else if (total > 0 && blocked != null) state(e, "UNKNOWN", 0, blocked);
                 else {
                     state(e, total > 0 ? "USED" : "NOT_SEEN", total, "");
                     // Contract section 5: a USED object carries first/last seen only when the export has times and an attributed flow of it carried one.

@@ -187,7 +187,7 @@ class OfflineAnalysisTest {
             assertEquals("UNKNOWN", usage.get(0).get("state"));
         }
         var usage = usage(one(withObjects(pan(rule3("r1", "u1", cell("grp"), cell("any"), cell("port")), rule("r2", "any", "any", "deny", true)), objects), "r1", "198.51.100.77,198.51.100.8,443,tcp,1\n"));
-        assertEquals("unresolved object", entry(usage, "source", "missing").get("reason"));
+        assertEquals("member object not in snapshot", entry(usage, "source", "missing").get("reason"));
         var cycle = usage(one(withObjects(pan(rule3("r1", "u1", cell("cyc"), cell("any"), cell("port")), rule("r2", "any", "any", "deny", true)), objects), "r1", "198.51.100.77,198.51.100.8,443,tcp,1\n"));
         assertTrue(cycle.stream().anyMatch(e -> "group cycle or depth limit".equals(e.get("reason"))));
     }

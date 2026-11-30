@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.BackupArtefactManifestR
 import com.securityexpert.nexus.ui2.persistence.device.DeviceConfirmFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ChangeState;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationArtefactRecord;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationDeviationSummary;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationNotificationRepository;
@@ -53,6 +54,7 @@ public final class ConfigurationJobExecutor {
     private static final String ACTION_COMPLETED = "job_configuration_completed";
     private static final String ACTION_FAILED = "job_configuration_failed";
     private static final String ACTION_MANIFEST_RECORDED = "job_configuration_manifest_recorded";
+    private static final String ACTION_ADMIN_ACCOUNTS = "job_configuration_admin_accounts_replaced";
 
     /** section 3.4: the only validation level the configuration path honestly claims -- it writes and digests, nothing more. */
     private static final String CONFIGURATION_VALIDATION_LEVEL = ArtefactValidation.V1;
@@ -69,6 +71,8 @@ public final class ConfigurationJobExecutor {
     private final BackupArtefactManifestRepository backupArtefactManifestRepository;
     private final HostnameFingerprint hostnameFingerprint;
     private final String recoveryVolumePath;
+    /** ADM-01 (PO 2026-11-30): stores the administrator accounts a collection parsed; absent in tests that do not need it. */
+    private DeviceAdminAccountRepository adminAccountRepository;
 
     public ConfigurationJobExecutor(JobLeaseRepository leaseRepository, JobStepAttemptRepository attemptRepository,
             DeviceEnrollmentReadPort deviceEnrollmentReadPort, DeviceRepository deviceRepository,
@@ -89,6 +93,12 @@ public final class ConfigurationJobExecutor {
                 Objects.requireNonNull(backupArtefactManifestRepository, "backupArtefactManifestRepository");
         this.hostnameFingerprint = Objects.requireNonNull(hostnameFingerprint, "hostnameFingerprint");
         this.recoveryVolumePath = Objects.requireNonNull(recoveryVolumePath, "recoveryVolumePath");
+    }
+
+    /** Stores the administrator accounts each collection parses (V287) next to its run. */
+    public ConfigurationJobExecutor withAdminAccountRepository(DeviceAdminAccountRepository repository) {
+        this.adminAccountRepository = repository;
+        return this;
     }
 
     public JobOutcome execute(String jobId, long leaseEpoch, String targetDeviceId, ConfigurationRequest request,
@@ -209,6 +219,7 @@ public final class ConfigurationJobExecutor {
                 return new JobOutcome.Failed("configuration_run_write_failed: " + recordFailed.getMessage());
             }
             recordBackupArtefactManifest(data.artefact(), targetDeviceId, vendor, confirmFacts);
+            recordAdminAccounts(targetDeviceId, vendor, data, now, jobId);
             for (ConfigurationOverride override : data.overrides()) {
                 overridePaths.add(override.category() + "/" + override.elementPath());
             }
@@ -223,6 +234,23 @@ public final class ConfigurationJobExecutor {
         leaseRepository.transitionState(jobId, leaseEpoch, JobState.EXECUTING, JobState.COMPLETED, ACTOR,
                 ACTION_COMPLETED);
         return new JobOutcome.Completed();
+    }
+
+    /**
+     * ADM-01: replaces the device's administrator accounts of the source this run parsed. Derived data: a failed write is
+     * logged by class and never fails a configuration run that already stored its own evidence.
+     */
+    private void recordAdminAccounts(String deviceId, String vendor, ConfigurationRunData data, Instant collectedAt,
+            String jobId) {
+        if (adminAccountRepository == null || data.adminAccounts().isEmpty()) return;
+        try {
+            adminAccountRepository.replace(deviceId, vendor, data.adminAccounts().get(), collectedAt, ACTOR,
+                    ACTION_ADMIN_ACCOUNTS);
+        } catch (RuntimeException e) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(e);
+            System.getLogger(ConfigurationJobExecutor.class.getName()).log(System.Logger.Level.WARNING,
+                    "[ADMIN_ACCOUNTS_WRITE_FAILED] job {0}: {1}", jobId, e.getClass().getSimpleName());
+        }
     }
 
     /**

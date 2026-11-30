@@ -61,6 +61,7 @@ public interface ReportBuilder {
             case RPT_17 -> new LifecycleLicensingBuilder();
             case ZM_01 -> new ZoneMatrixEvidenceReportBuilder();
             case ACI_01 -> new CutoverImpactReportBuilder();
+            case ADM_01 -> new AdminAccountsReportBuilder();
         };
     }
 

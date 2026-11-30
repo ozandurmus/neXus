@@ -97,4 +97,28 @@ class AsaConfigProcessorTest {
         org.junit.jupiter.api.Assertions.assertFalse(out.contains("8d:26:50"));
         org.junit.jupiter.api.Assertions.assertTrue(out.contains("snmp-server [withheld]"));
     }
+
+    @org.junit.jupiter.api.Test
+    void usernameLinesKeepTheNameAndPrivilegeAndDropOnlyTheSecretPart() {
+        String secretOne = "S" + java.util.UUID.randomUUID().toString().replace("-", "");
+        String secretTwo = "S" + java.util.UUID.randomUUID().toString().replace("-", "");
+        String text = "ASA Version 9.22\nhostname invented\n"
+                + "username invented-root password " + secretOne + " encrypted privilege 15\n"
+                + "username invented-ops password " + secretTwo + " pbkdf2\n"
+                + "username invented-none nopassword privilege 3\n"
+                + "username invented-attr attributes\n service-type admin\n"
+                + "username invented-secret secret " + secretTwo + " mschap privilege 7\n";
+        var p = AsaConfigProcessor.process(text);
+        String out = p.sanitizedText();
+        org.junit.jupiter.api.Assertions.assertTrue(out.contains("username invented-root password [withheld] privilege 15\n"), out);
+        org.junit.jupiter.api.Assertions.assertTrue(out.contains("username invented-ops password [withheld]\n"), out);
+        org.junit.jupiter.api.Assertions.assertTrue(out.contains("username invented-none nopassword privilege 3\n"), out);
+        org.junit.jupiter.api.Assertions.assertTrue(out.contains("username invented-attr attributes\n"), out);
+        org.junit.jupiter.api.Assertions.assertTrue(out.contains("username invented-secret secret [withheld] privilege 7\n"), out);
+        org.junit.jupiter.api.Assertions.assertFalse(out.contains(secretOne), "no secret survives");
+        org.junit.jupiter.api.Assertions.assertFalse(out.contains(secretTwo), "no secret survives");
+        org.junit.jupiter.api.Assertions.assertFalse(out.contains("encrypted") || out.contains("pbkdf2") || out.contains("mschap"),
+                "the encoding flags that follow a secret go with it");
+        org.junit.jupiter.api.Assertions.assertEquals(3, p.withheldLineCount(), "the lines that lost a secret are still counted");
+    }
 }

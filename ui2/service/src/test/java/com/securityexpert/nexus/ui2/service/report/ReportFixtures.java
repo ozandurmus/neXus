@@ -11,6 +11,8 @@ import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFacts;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccount;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount;
 import com.securityexpert.nexus.ui2.persistence.lifecycle.DeviceLifecycleRepository.LicenseItem;
 import com.securityexpert.nexus.ui2.persistence.lifecycle.DeviceLifecycleRepository.LivePatchItem;
 import com.securityexpert.nexus.ui2.persistence.lifecycle.DeviceLifecycleRepository.Read;
@@ -46,6 +48,9 @@ final class ReportFixtures {
     static final String IP_1 = "198.51.100.17";
     static final String IP_2 = "198.51.100.42";
     static final String SERIAL = "SYNTHSERIAL0042";
+    /** Synthetic administrator account names; both start with the {@code synthetic-raw} prefix a MASKED file must not carry. */
+    static final String ADMIN_ONE = "synthetic-raw-admin-one";
+    static final String ADMIN_TWO = "synthetic-raw-monitor-two";
 
     /** Every raw value a MASKED file must not contain. */
     static final List<String> RAW_VALUES = List.of(HOST_A, HOST_B, HOST_C, HOST_D, HOST_E, CLUSTER_1, CLUSTER_2, IP_1, IP_2,
@@ -107,6 +112,12 @@ final class ReportFixtures {
         List<HaUnit> ha = new ArrayList<>(List.of(
                 new HaUnit(CLUSTER_1, "check_point", null, false, "READY", FRESH, null, null)));
         LifecycleService.FleetSnapshot lifecycle = defaultLifecycle(devices);
+        /** Stored synthetic administrator accounts for ADM-01: two Check Point Gaia users on dev-a, nothing for dev-b and dev-e. */
+        List<StoredAdminAccount> adminAccounts = new ArrayList<>(List.of(
+                new StoredAdminAccount("dev-a", "check_point", "GAIA_USER", new DeviceAdminAccount(ADMIN_ONE, "adminRole",
+                        "LOCAL", "UNKNOWN", "UNKNOWN", "YES", "uid=0; shell=/etc/cli.sh"), FRESH),
+                new StoredAdminAccount("dev-a", "check_point", "GAIA_USER", new DeviceAdminAccount(ADMIN_TWO, "monitorRole",
+                        "LOCAL", "UNKNOWN", "UNKNOWN", "YES", "uid=102"), FRESH)));
         /** One stored synthetic cutover assessment for ACI-01 (id {@link CutoverImpactFixture#ASSESSMENT_ID}). */
         CutoverImpactFixture cutover = new CutoverImpactFixture();
 
@@ -153,6 +164,11 @@ final class ReportFixtures {
         @Override
         public CutoverImpactReportBuilder.Source cutoverImpact() {
             return cutover;
+        }
+
+        @Override
+        public List<StoredAdminAccount> adminAccounts() {
+            return adminAccounts;
         }
     }
 

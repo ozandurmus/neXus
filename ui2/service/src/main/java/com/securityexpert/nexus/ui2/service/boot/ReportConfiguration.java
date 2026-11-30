@@ -67,7 +67,9 @@ public class ReportConfiguration {
                         zoneMatrixSource(zoneMatrix.getIfAvailable(), zoneMatrixRuns.getIfAvailable(),
                                 zoneMatrixVersions.getIfAvailable()),
                         cutoverSource(cutover.getIfAvailable(), cutoverPaths.getIfAvailable(),
-                                cutoverRetention.getIfAvailable(), names, addresses)),
+                                cutoverRetention.getIfAvailable(), names, addresses))
+                        .withAdminAccounts(new com.securityexpert.nexus.ui2.persistence.device.configuration
+                                .JooqDeviceAdminAccountRepository(transactionBoundary)),
                 new JooqReportRunStore(transactionBoundary), reportStore(artefactStoreAccess, transactionBoundary),
                 new ReportDocumentMasker(new ReportProjectionMasker(names, addresses)), executor,
                 new ReportAccess(rbac, registry), Clock.systemUTC());

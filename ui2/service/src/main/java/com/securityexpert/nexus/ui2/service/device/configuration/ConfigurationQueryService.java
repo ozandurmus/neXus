@@ -49,14 +49,64 @@ public final class ConfigurationQueryService {
         }
     }
 
+    /** One device's stored administrator accounts (V287), with what a list or the device screen shows beside them. */
+    public record DeviceAdminAccounts(String deviceId, Optional<String> hostname, String vendor,
+            Optional<String> clusterMemberRef, String kind,
+            List<com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount> accounts) {
+    }
+
     private final DeviceRepository deviceRepository;
     private final DeviceConfigurationRepository deviceConfigurationRepository;
+    private com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository adminAccounts;
 
     public ConfigurationQueryService(DeviceRepository deviceRepository,
             DeviceConfigurationRepository deviceConfigurationRepository) {
         this.deviceRepository = Objects.requireNonNull(deviceRepository, "deviceRepository");
         this.deviceConfigurationRepository =
                 Objects.requireNonNull(deviceConfigurationRepository, "deviceConfigurationRepository");
+    }
+
+    /** The administrator account store (V287); without it the account routes answer an empty set, never a guess. */
+    public ConfigurationQueryService withAdminAccounts(
+            com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceAdminAccountRepository repository) {
+        this.adminAccounts = repository;
+        return this;
+    }
+
+    /** What the device screen and the report call a device: a firewall, a Panorama or another management server. */
+    public static String deviceKind(String role, String vendor) {
+        if ("management_server".equals(role)) return "palo_alto".equals(vendor) ? "Panorama" : "Management server";
+        if ("gateway".equals(role)) return "Firewall";
+        return "Appliance";
+    }
+
+    /** {@code GET /devices/{id}/configuration/admin-accounts}: empty when the device is unknown. */
+    public Optional<DeviceAdminAccounts> deviceAdminAccounts(String deviceId) {
+        for (DeviceSummaryRecord d : deviceRepository.listAll()) {
+            if (d.deviceId().equals(deviceId)) {
+                return Optional.of(new DeviceAdminAccounts(d.deviceId(), d.observedHostname(), d.vendorHint(),
+                        d.clusterMemberRef(), deviceKind(d.role(), d.vendorHint()),
+                        adminAccounts == null ? List.of() : adminAccounts.listForDevice(deviceId)));
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** {@code GET /configuration/admin-accounts}: every device that has at least one stored account. */
+    public List<DeviceAdminAccounts> allAdminAccounts() {
+        if (adminAccounts == null) return List.of();
+        Map<String, List<com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount>> byDevice =
+                new LinkedHashMap<>();
+        for (var a : adminAccounts.listAll()) byDevice.computeIfAbsent(a.deviceId(), k -> new java.util.ArrayList<>()).add(a);
+        List<DeviceAdminAccounts> out = new java.util.ArrayList<>();
+        for (DeviceSummaryRecord d : deviceRepository.listAll()) {
+            List<com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdminAccount> rows = byDevice.get(d.deviceId());
+            if (rows != null) {
+                out.add(new DeviceAdminAccounts(d.deviceId(), d.observedHostname(), d.vendorHint(), d.clusterMemberRef(),
+                        deviceKind(d.role(), d.vendorHint()), List.copyOf(rows)));
+            }
+        }
+        return List.copyOf(out);
     }
 
     /** 404 when {@code deviceId} is unknown; 200 with an empty view when it has no run yet. */

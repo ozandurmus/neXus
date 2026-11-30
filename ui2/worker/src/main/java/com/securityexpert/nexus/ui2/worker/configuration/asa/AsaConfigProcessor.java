@@ -81,7 +81,12 @@ public final class AsaConfigProcessor {
                 droppedLines++;
                 continue;
             }
-            if (secret(lower) || trimmed.contains("[withheld]")) {
+            if (!child && lower.startsWith("username ") && !trimmed.contains("[withheld]")) {
+                // PO 2026-11-30 (ADM-01): an account keeps its name and privilege level; only the secret part is dropped.
+                String kept = usernameLine(trimmed);
+                if (kept.contains("[withheld]")) withheld++;
+                sanitized.append(kept).append('\n');
+            } else if (secret(lower) || trimmed.contains("[withheld]")) {
                 withheld++;
                 String keyword = trimmed.split("\\s+", 2)[0];
                 sanitized.append(child ? " " : "").append(keyword).append(" [withheld]\n");
@@ -99,6 +104,39 @@ public final class AsaConfigProcessor {
                 keptBlocks, droppedBlocks, droppedLines);
         String out = sanitized.toString();
         return new Processed(sha256(out), withheld, out, index, settings);
+    }
+
+    /**
+     * {@code username <name> [password|secret <value> [flags]] [nopassword] [privilege <n>] [attributes]} rebuilt from an
+     * allowlist of tokens: the name, a {@code password [withheld]} marker where a secret stood (the value and the encoding
+     * flags that follow it are dropped), {@code nopassword}, a numeric {@code privilege} and {@code attributes}. Nothing else
+     * of the line survives, so no secret can.
+     */
+    static String usernameLine(String trimmed) {
+        String[] tokens = trimmed.split("\\s+");
+        StringBuilder out = new StringBuilder("username");
+        if (tokens.length < 2) return out.append(" [withheld]").toString();
+        out.append(' ').append(tokens[1]);
+        for (int i = 2; i < tokens.length; i++) {
+            String token = tokens[i].toLowerCase(Locale.ROOT);
+            switch (token) {
+                case "password", "secret" -> {
+                    out.append(' ').append(token).append(" [withheld]");
+                    i++; // the value is the secret
+                }
+                case "nopassword", "attributes" -> out.append(' ').append(token);
+                case "privilege" -> {
+                    if (i + 1 < tokens.length && tokens[i + 1].matches("[0-9]{1,2}")) {
+                        out.append(" privilege ").append(tokens[i + 1]);
+                        i++;
+                    }
+                }
+                default -> {
+                    // encrypted, pbkdf2, nt-encrypted, mschap and anything unrecognised: dropped
+                }
+            }
+        }
+        return out.toString();
     }
 
     private static boolean volatileHeader(String lower) {
