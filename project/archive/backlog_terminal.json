@@ -396,6 +396,15 @@
       "priority": "P1",
       "target": "ROU_LEDGER_DRAFT",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__insights_words",
+      "category": "policy",
+      "title": "Insights tab and container prompt name the vendors Insights covers and say ASA/FortiGate are not evaluated before any hit-counter promise - done when PolicyInsightsTab and PolicyContainerPrompt tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 7",
+      "note": ""
     }
   ]
 }
