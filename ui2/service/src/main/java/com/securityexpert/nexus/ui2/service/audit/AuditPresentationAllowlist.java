@@ -382,6 +382,20 @@ public final class AuditPresentationAllowlist {
             // V282: a suppression's rule key, opaque device ids and dates; reason, revoke_reason and the actors are tier-2 redacted.
             Map.entry("log_finding_suppression", Set.of("created_at", "device_ids", "expires_at", "revoked_at", "rule_key", "rule_kind",
                     "suppression_id")),
+            // V286: the ledger registry's ids, scope, day, opaque device ids, closed words and counts; the query label, digest and
+            // uploader are tier-2 redacted. The audit rows themselves carry only the opaque upload id.
+            Map.entry("rou_ledger_upload", Set.of("attributed_count", "collapse_prefix", "created_at", "day", "gateway_set",
+                    "invalid_by_reason", "ledger_time_zone", "not_in_snapshot_count", "row_count", "scope", "status",
+                    "unattributable_count", "upload_id", "variant")),
+            // V286: the alias id, scope, enrolled device id and date; the gateway log value and the confirming actor are tier-2 redacted.
+            Map.entry("rou_ledger_gateway_alias", Set.of("alias_id", "confirmed_at", "device_id", "scope")),
+            // V286: the five data tables are audited on DELETE only (one row per statement and scope: the scope or upload id and a
+            // row count under the key "rows"); the rule key, object id and the two cryptographic columns are redacted by policy.
+            Map.entry("rou_ledger_daily", Set.of("dimension", "first_seen", "flow_count", "last_seen", "object_id", "rule_key", "upload_id")),
+            Map.entry("rou_ledger_cumulative", Set.of("days_seen", "dimension", "first_seen", "flow_count", "last_seen", "member_since", "object_id", "removed_on", "rule_key", "scope", "state")),
+            Map.entry("rou_ledger_coverage", Set.of("coverage_word", "day", "missing_gateways", "rule_key", "scope", "snapshot_basis")),
+            Map.entry("rou_ledger_rule", Set.of("added_on", "identity_fallback", "removed_on", "rule_key", "scope")),
+            Map.entry("rou_ledger_value_set", Set.of("cell", "created_at", "entry_count", "key_id", "rule_key", "scope", "too_diverse", "upload_id")),
             // V151: summaries are counts, field names, formats and enum-like values only -- nothing to redact.
             Map.entry("system_log_measurement", Set.of(
                     "device_id", "job_id", "measured_at", "measurement_id", "source", "summary",
