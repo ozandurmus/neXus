@@ -46,6 +46,59 @@ it.each([["ASA", "single", "Context: single", "Policy", "Access-group", "ASA_OUT
     expect(within(rules).getAllByRole("columnheader").map(h => h.textContent?.trim())).toEqual([first, second, "Rule number"]);
   });
 
+const oldCaption = /Unused comes only from the management unused-object report/;
+const newCaption = "A stored gateway configuration has no unused-object report, so unused objects are not evaluated here. Where used counts references in the stored access lists and policies only; it is never proof that an object is unused.";
+const hygieneOptions = async () => {
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Hygiene" }));
+  const names = (await screen.findAllByRole("option")).map(o => o.textContent);
+  fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+  return names;
+};
+it.each([["ASA", "single"], ["FGT", "root"]])("does not offer an always-empty Unused filter or promise a management report on the %s Objects tab", async (vendor, container) => {
+  mountTab(metadataFor(vendor, container));
+  await screen.findByRole("table", { name: "Policy objects" });
+  expect(await hygieneOptions()).toEqual(["All objects", "Duplicates", "Empty groups", "Single-member groups"]);
+  expect(screen.getByText(newCaption)).toBeInTheDocument();
+  expect(screen.queryByText(oldCaption)).toBeNull();
+  expect(screen.getAllByText("Unused: not proven").length).toBeGreaterThan(0);
+  fireEvent.click(await screen.findByRole("button", { name: "Where used: OBJ-EDGE-01" }));
+  const drawer = await screen.findByRole("dialog", { name: "Object usage" });
+  await within(drawer).findByRole("table", { name: "Rules using object" });
+  expect(drawer.textContent ?? "").not.toMatch(/management/i);
+});
+it.each([["ASA", "single"], ["FGT", "root"]])("shows the gateway wording for an object with no references on the %s tab", async (vendor, container) => {
+  const fetch = vi.fn(async (input: string) => json(input.includes("object-usage") ? { ...usageBody, rules: [], ruleCount: 0, usageComplete: true } : objectPage("GAP")));
+  vi.stubGlobal("fetch", fetch);
+  const metadata = metadataFor(vendor, container);
+  render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={metadata} policies={[metadata]} /></ThemeProvider>);
+  fireEvent.click(await screen.findByRole("button", { name: "Where used: OBJ-EDGE-01" }));
+  const drawer = await screen.findByRole("dialog", { name: "Object usage" });
+  expect(await within(drawer).findByText("No references. Counted from the stored access lists and policies only; not proof of non-use.")).toBeInTheDocument();
+  expect(drawer.textContent ?? "").not.toMatch(/management/i);
+});
+it("falls back to no hygiene filter when a container keeps an Unused selection but is a gateway", async () => {
+  const fetch = vi.fn(async (input: string) => json(input.includes("object-usage") ? usageBody : objectPage("GAP")));
+  vi.stubGlobal("fetch", fetch);
+  const cp = metadataFor("CP", "DOM-TANGO-01"), asa = metadataFor("ASA", "single");
+  const view = render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={cp} policies={[cp]} /></ThemeProvider>);
+  await screen.findByRole("table", { name: "Policy objects" });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Hygiene" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Unused" }));
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("hygiene=unused"))).toBe(true));
+  fetch.mockClear();
+  view.rerender(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={asa} policies={[asa]} /></ThemeProvider>);
+  await waitFor(() => expect(fetch).toHaveBeenCalled());
+  expect(fetch.mock.calls.every(([url]) => !String(url).includes("hygiene=unused"))).toBe(true);
+  expect((screen.getByRole("combobox", { name: "Hygiene" }).parentElement?.querySelector("input.MuiSelect-nativeInput") as HTMLInputElement).value).toBe("");
+});
+it("keeps the Unused filter and the management-report caption on the CP Objects tab", async () => {
+  mountTab(metadataFor("CP", "DOM-TANGO-01"), "CP_NOTE");
+  await screen.findByRole("table", { name: "Policy objects" });
+  expect(await hygieneOptions()).toEqual(["All objects", "Unused", "Duplicates", "Empty groups", "Single-member groups"]);
+  expect(screen.getByText(oldCaption)).toBeInTheDocument();
+  expect(screen.queryByText(newCaption)).toBeNull();
+});
+
 function mockTree(vendor: string) {
   const metadata = metadataFor(vendor, vendor === "ASA" ? "single" : vendor === "FGT" ? "root" : "DOM-TANGO-01");
   const rule = { id: "rule-1", uuid: "uuid-1", number: 1, name: "RULE-ONE", enabled: true, source: { refs: ["any-1"], negated: false }, destination: { refs: ["any-1"], negated: false },

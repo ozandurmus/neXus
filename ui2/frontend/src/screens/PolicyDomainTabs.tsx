@@ -18,6 +18,10 @@ export function usageColumns(vendor: string | null | undefined) {
     : [["Package", "policy"], ["Layer", "layer"], ["Rule number", "number"]] as const;
 }
 const hygieneFilters = { "": "All objects", unused: "Unused", duplicates: "Duplicates", empty: "Empty groups", single: "Single-member groups" };
+/** A stored ASA or FortiGate configuration has no management unused-object report, so "unused" is never evaluated for it. */
+export const isGatewayVendor = (vendor: string | null | undefined) => vendor === "ASA" || vendor === "FGT";
+const gatewayUsageNote = "Counted from the stored access lists and policies only; not proof of non-use.";
+const gatewayObjectsCaption = "A stored gateway configuration has no unused-object report, so unused objects are not evaluated here. Where used counts references in the stored access lists and policies only; it is never proof that an object is unused.";
 const truth = (value: boolean | null) => value == null ? "UNKNOWN" : value ? "Yes" : "No";
 /** Why a reported-installed cell is UNKNOWN: Check Point makes no installation claim the product can prove; elsewhere the server reported none. */
 export function installedUnknownReason(vendor: string | null | undefined) {
@@ -45,7 +49,11 @@ function Paging({ page, total, size = 200, change }: { page: number; total: numb
 }
 export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | "Installation"; metadata: PolicyMetadata; policies: PolicyMetadata[] }) {
   const [page, setPage] = useState(0), [search, setSearch] = useState(""), [query, setQuery] = useState("");
-  const [type, setType] = useState(""), [hygiene, setHygiene] = useState(""), [policy, setPolicy] = useState("");
+  const [type, setType] = useState(""), [hygieneState, setHygiene] = useState(""), [policy, setPolicy] = useState("");
+  const gateway = isGatewayVendor(metadata.vendor);
+  // A gateway container never offers "Unused"; a stale value falls back to no filter.
+  const hygiene = gateway && hygieneState === "unused" ? "" : hygieneState;
+  const visibleHygieneFilters = gateway ? Object.fromEntries(Object.entries(hygieneFilters).filter(([value]) => value !== "unused")) : hygieneFilters;
   const [data, setData] = useState<PolicyObjectPage | PolicyInstallationPage | null>(null);
   const [error, setError] = useState(""), [retry, setRetry] = useState(0);
   const [uid, setUid] = useState(""), [usagePage, setUsagePage] = useState(0), [usage, setUsage] = useState<PolicyUsage | null>(null), [usageError, setUsageError] = useState("");
@@ -105,7 +113,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
           <MenuItem value="">All types</MenuItem>{typeOptions.map(t => <MenuItem key={t} value={t}>{t}</MenuItem>)}
         </TextField>
         <TextField select size="small" label="Hygiene" value={hygiene} sx={{ minWidth: 180 }} onChange={e => { setHygiene(e.target.value); setPage(0); }}>
-          {Object.entries(hygieneFilters).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+          {Object.entries(visibleHygieneFilters).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
       </> : <TextField select size="small" label="Package" value={policy} sx={{ minWidth: 180 }} onChange={e => { setPolicy(e.target.value); setPage(0); }}>
         <MenuItem value="">All packages</MenuItem>{policies.filter(p => p.sourceId === metadata.sourceId && p.containerId === metadata.containerId)
@@ -117,7 +125,8 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
         {!data.types.length && <Typography role="status">Object inventory not collected for this domain. Objects are listed from the stored policy.</Typography>}
         <ObjectEvidenceAge types={data.types} />
         {data.types.filter(t => t.status !== "RESOLVED").map(t => <Chip key={t.type} size="small" color="warning" label={`${t.type}: ${statusWord(t.status)}`} sx={{ mr: 1, mb: 1 }} />)}
-        {tab === "Objects" && <Typography variant="caption" display="block">Unused comes only from the management unused-object report. Where used counts references in collected rules and groups; when that evidence is incomplete it shows UNKNOWN or a lower bound (hover for reasons).</Typography>}
+        {tab === "Objects" && <Typography variant="caption" display="block">{gateway ? gatewayObjectsCaption
+          : "Unused comes only from the management unused-object report. Where used counts references in collected rules and groups; when that evidence is incomplete it shows UNKNOWN or a lower bound (hover for reasons)."}</Typography>}
         {"objects" in data && !!data.usageGaps?.length && <Box role="note" aria-label="Where-used evidence gaps" sx={{ mt: 1 }}>
           <Typography variant="caption" display="block">Where-used evidence is incomplete for this domain:</Typography>
           {data.usageGaps.map(gap => <Typography key={gap} variant="caption" display="block">• {gap}</Typography>)}
@@ -136,7 +145,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
                 <Chip size="small" label="Unused: not proven" /></Tooltip> : object.unused && <Chip size="small" label="Unused" />}
               {object.emptyGroup && <Chip size="small" label="Empty group" />}{object.singleMember && <Chip size="small" label="Single member" />}
               {object.duplicateId && <PolicyDuplicateSetButton source={metadata.sourceId} domain={metadata.containerId} duplicateId={object.duplicateId} objectName={object.name} />}
-            </TableCell><TableCell><Tooltip describeChild title={object.usageComplete === true ? "Proven by the management unused-object report."
+            </TableCell><TableCell><Tooltip describeChild title={gateway ? gatewayUsageNote : object.usageComplete === true ? "Proven by the management unused-object report."
               : reasonText(object.usageReasons, "Where-used evidence is incomplete.")}>
               <Button size="small" aria-label={`Where used: ${object.name}`} onClick={() => { setUid(object.uid); setUsagePage(0); }}>
               {whereUsedLabel(object)}</Button></Tooltip></TableCell>
@@ -165,7 +174,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
             <TableBody>{usage.rules.map(r => <TableRow key={`${r.policyId}:${r.layerRef}:${r.ruleId}`}><TableCell>{r.policyName}</TableCell><TableCell>{r.layerName}</TableCell><TableCell>{r.number}</TableCell></TableRow>)}</TableBody></Table>
           <Typography variant="subtitle2" sx={{ mt: 2 }}>Groups referencing object</Typography>
           {usage.groups.map(g => <Typography key={g.id}>{g.name}</Typography>)}
-          {!usage.ruleCount && !usage.groupCount && <Typography>{usage.usageComplete === true ? "No references; confirmed by the management unused-object report."
+          {!usage.ruleCount && !usage.groupCount && <Typography>{gateway ? `No references. ${gatewayUsageNote}` : usage.usageComplete === true ? "No references; confirmed by the management unused-object report."
             : "No references in collected rules and groups; other uses are not checked."}</Typography>}
           <Paging page={usagePage} total={Math.max(usage.ruleCount, usage.groupCount)} size={usage.pageSize} change={setUsagePage} />
         </>}
