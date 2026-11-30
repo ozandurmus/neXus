@@ -92,9 +92,10 @@ sweep_lane_wts() {
   done
   git -C "$REPO" worktree prune >/dev/null 2>&1
   [ "$c" -gt 0 ] && log "SWEEP removed $c lane worktree(s) of lanes not running"
-  # Orphaned vitest workers (parent gone, ppid 1) of killed lanes keep their heap: ~20 GB compressed memory on 2026-11-30.
+  # Orphaned vitest WORKERS ("node (vitest N)", parent gone, ppid 1) of killed lanes keep their heap (~20 GB on 2026-11-30).
+  # Never the vitest main ("node (vitest)"): a nohup'd pretest's main also has ppid 1 (D20261130-42 was killed that way).
   local p k=0
-  for p in $(ps -axo pid=,ppid=,etime=,command= 2>/dev/null | awk '$2==1 && $3 ~ /[0-9]+:[0-9]+:|^[1-9][0-9]:/ && /node \(vitest/ {print $1}'); do
+  for p in $(ps -axo pid=,ppid=,etime=,command= 2>/dev/null | awk '$2==1 && $3 ~ /[0-9]+:[0-9]+:|^[1-9][0-9]:/ && /node \(vitest [0-9]+\)/ {print $1}'); do
     kill "$p" 2>/dev/null && k=$((k+1))
   done
   [ "$k" -gt 0 ] && log "SWEEP stopped $k orphaned vitest worker(s)"
