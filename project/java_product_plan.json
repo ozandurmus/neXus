@@ -495,7 +495,10 @@
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",
     "aci_segmentation_step1__segment_list_last_verdict": "java_feature",
-    "asa_fortigate_policy_model__trace_nat_reason_words": "java_feature"
+    "asa_fortigate_policy_model__trace_nat_reason_words": "java_feature",
+    "asa_fortigate_policy_model__picker_labels": "java_feature",
+    "asa_fortigate_policy_model__sync_words": "java_feature",
+    "asa_fortigate_policy_model__objects_unused_words": "java_feature"
   },
   "converted_lessons": [
     {

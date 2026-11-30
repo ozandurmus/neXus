@@ -10,6 +10,7 @@ import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
 import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { PolicyOfflineTab, type RuleUsageMode } from "./PolicyOfflineTab";
+import { policyOptionLabel } from "./PolicyLookupTab";
 import { policyFailureText } from "./PolicyRuleViewer";
 
 /** `?mode=rule|policy`; anything else is the default, One rule. */
@@ -56,7 +57,7 @@ export function RuleUsageScreen() {
             <TextField select size="small" label="Policy snapshot" value={catalog.some((p) => p.id === policy) ? policy : ""} sx={{ minWidth: 280, maxWidth: 420, flex: 1 }}
               helperText="The stored snapshot the export is checked against"
               onChange={(e) => { setPolicy(e.target.value); writeUrlParams({ policy_id: e.target.value }); }}>
-              {catalog.map((p) => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
+              {catalog.map((p) => <MenuItem key={p.id} value={p.id}>{policyOptionLabel(p, catalog)}</MenuItem>)}
             </TextField>
           </Stack>
           <PolicyOfflineTab key={policy} policy={policy} mode={mode}

@@ -6,9 +6,18 @@ export interface SyncWords { word: string; tone: "good" | "warn" | "neutral"; /*
  * A target's sync state in words. Panorama reports IN_SYNC / OUT_OF_SYNC and those are claims; Check Point does not
  * report a sync state the product can prove, so an absent or UNKNOWN value on a CP target is "not reported", neutral --
  * never a warning badge on every gateway. An UNKNOWN on any other vendor stays the word UNKNOWN (fail-closed law).
+ * Cisco ASA and FortiGate have no management server in this path: their policy is read from the firewall's own stored
+ * configuration, and the IN_SYNC the mappers write is a constructed value, not a claim anyone made. It reads as
+ * "Local configuration", neutral, not reported -- never as a good "In sync". OUT_OF_SYNC or any other token is still a claim.
  */
+const LOCAL_CONFIGURATION_VENDOR: Record<string, string> = { ASA: "Cisco ASA", FGT: "FortiGate" };
 export function syncStatusWords(vendor: string | null | undefined, status: string | null | undefined): SyncWords {
   const raw = (status ?? "").trim().toUpperCase();
+  const localVendor = vendor ? LOCAL_CONFIGURATION_VENDOR[vendor] : undefined;
+  if (localVendor && (!raw || raw === "UNKNOWN" || raw === "IN_SYNC")) {
+    return { word: "Local configuration", tone: "neutral", reported: false,
+      reason: `${localVendor} policies are read from the firewall's own stored configuration, not from a management server. There is no sync or installation state to report; this is not a fault of the target.` };
+  }
   if (raw === "IN_SYNC") return { word: "In sync", tone: "good", reported: true, reason: "The management server reports this target in sync with the stored policy." };
   if (raw === "OUT_OF_SYNC") return { word: "Out of sync", tone: "warn", reported: true, reason: "The management server reports this target out of sync with the stored policy." };
   if (!raw || raw === "UNKNOWN") {

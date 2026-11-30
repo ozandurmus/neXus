@@ -360,6 +360,33 @@
       "priority": "P1",
       "target": "docs/design/SCRIPT_EXECUTION_CONTRACT.md sections 3.3, 3.4, 3.6",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__picker_labels",
+      "category": "policy",
+      "title": "ASA and FortiGate policy pickers name the gateway - done when RuleUsage and Cutover pickers use policyOptionLabel and their tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 5",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__sync_words",
+      "category": "policy",
+      "title": "ASA and FortiGate targets carry no In sync claim - done when syncStatusWords and installationSummary say local configuration and PolicyFirewallNames tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 5",
+      "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__objects_unused_words",
+      "category": "policy",
+      "title": "ASA and FortiGate Objects tab says unused is not evaluated - done when the Unused filter is gone for them and PolicyAsaFortiGateObjectsAndTree tests pin it",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 5",
+      "note": ""
     }
   ]
 }

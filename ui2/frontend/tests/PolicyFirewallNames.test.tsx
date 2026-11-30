@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { RuleFields } from "../src/screens/PolicyRuleViewer";
 import { PolicyChangesTab } from "../src/screens/PolicyChangesTab";
-import { firewallLabel, firewallLabels, firewallSecondary, syncStatusWords, withFirewallNames } from "../src/screens/policyFirewalls";
+import { firewallLabel, firewallLabels, firewallSecondary, installationSummary, syncStatusWords, withFirewallNames } from "../src/screens/policyFirewalls";
 import type { PolicyChangesPage, PolicyFirewallRef, PolicyRule } from "../src/auth/adminApi";
 
 // Serial-shaped values are built at runtime so no literal trips the secret and privacy gates.
@@ -29,6 +29,32 @@ it("words a target's sync state: Panorama claims as claims, a Check Point UNKNOW
   // A Check Point target that does carry a claim keeps it; a new token passes through as words, never as a guess.
   expect(syncStatusWords("CP", "IN_SYNC")).toMatchObject({ word: "In sync", reported: true });
   expect(syncStatusWords("PAN", "PENDING_COMMIT")).toMatchObject({ word: "Pending commit", tone: "neutral", reported: true });
+});
+it("words an ASA or FortiGate target as local configuration, never as an In sync claim no management server made", () => {
+  for (const [vendor, status] of [["ASA", "IN_SYNC"], ["FGT", "IN_SYNC"], ["ASA", ""], ["FGT", "UNKNOWN"], ["ASA", undefined]] as const) {
+    const words = syncStatusWords(vendor, status);
+    expect(words).toMatchObject({ word: "Local configuration", tone: "neutral", reported: false });
+    expect(words.reason).toContain("not from a management server");
+    expect(words.reason).toContain("not a fault of the target");
+  }
+  expect(syncStatusWords("ASA", "IN_SYNC").reason).toContain("Cisco ASA");
+  expect(syncStatusWords("FGT", "IN_SYNC").reason).toContain("FortiGate");
+  // A claim is never swallowed: an out-of-sync or other token from an ASA / FortiGate target keeps the generic words.
+  expect(syncStatusWords("ASA", "OUT_OF_SYNC")).toMatchObject({ word: "Out of sync", tone: "warn", reported: true });
+  expect(syncStatusWords("FGT", "PENDING_COMMIT")).toMatchObject({ word: "Pending commit", reported: true });
+});
+it("summarises the installation of ASA and FortiGate targets as not reported, and leaves Panorama and Check Point as they were", () => {
+  for (const vendor of ["ASA", "FGT"]) {
+    const summary = installationSummary(vendor, ["IN_SYNC", "IN_SYNC"]);
+    expect(summary.text).toBe("2 not reported");
+    expect(summary.text.toLowerCase()).not.toContain("in sync");
+    expect(summary.tone).toBe("neutral");
+    expect(summary.reason).toContain("not from a management server");
+  }
+  expect(installationSummary("ASA", ["IN_SYNC", "OUT_OF_SYNC"])).toMatchObject({ text: "1 out of sync · 1 not reported", tone: "warn" });
+  expect(installationSummary("FGT", [])).toMatchObject({ text: "No target", tone: "neutral" });
+  expect(installationSummary("PAN", ["IN_SYNC", "IN_SYNC"])).toMatchObject({ text: "2 in sync", tone: "good" });
+  expect(installationSummary("CP", ["UNKNOWN"])).toMatchObject({ text: "1 not reported", tone: "neutral" });
 });
 it("labels an enrolled firewall by hostname with the serial as secondary text, and a stranger as not enrolled", () => {
   expect(firewallLabel(enrolled)).toBe("FW-TANGO-04");

@@ -113,6 +113,22 @@ describe("Rule object usage: mode switch", () => {
   });
 });
 
+describe("Rule object usage: the policy snapshot picker names the gateway", () => {
+  it("tells two ASA policies of the same name apart and keeps a Check Point name plain", async () => {
+    vi.mocked(listPolicies).mockResolvedValue({ policies: [
+      { id: "pa1", name: "ASA access rules", vendor: "ASA", sourceName: "FW-BRAVO-02", containerName: "single" },
+      { id: "pa2", name: "ASA access rules", vendor: "ASA", sourceName: "FW-BRAVO-03", containerName: "single" },
+      { id: "pc1", name: "POLICY-ALPHA", vendor: "CP" }], devices: [] } as never);
+    render(<RuleUsageScreen />);
+    fireEvent.mouseDown(await screen.findByRole("combobox", { name: /Policy snapshot/ }));
+    const labels = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(labels).toEqual(["ASA access rules · FW-BRAVO-02", "ASA access rules · FW-BRAVO-03", "POLICY-ALPHA"]);
+    expect(new Set(labels).size).toBe(3);
+    fireEvent.click(screen.getByRole("option", { name: "ASA access rules · FW-BRAVO-03" }));
+    expect(window.location.search).toContain("policy_id=pa2");
+  });
+});
+
 describe("Rule object usage: the rule of a One rule upload", () => {
   it("needs a rule, lists the snapshot's rules by number, name and section, and sends the picked rule as ruleId in the mapping", async () => {
     render(<PolicyOfflineTab policy="p1" mode="rule" openRule={vi.fn()} />);
