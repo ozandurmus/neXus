@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { CutoverScreen } from "../src/screens/CutoverScreen";
 import { CutoverAssessmentPage } from "../src/screens/cutover/CutoverAssessmentPage";
-import { FORBIDDEN_PATTERN, READINESS, coverageText } from "../src/screens/cutover/cutoverWording";
+import { FORBIDDEN_PATTERN, READINESS, REASON_SENTENCE, coverageText, reasonWords } from "../src/screens/cutover/cutoverWording";
 import { activeLeafId, groupOfLeaf } from "../src/shell/navModel";
 import {
   createCutoverSegment, getCutoverAssessment, getCutoverFlows, getCutoverSegment, listCutoverSegments, listDevices, listPolicies, runCutoverAssessment,
@@ -231,6 +231,54 @@ describe("assessment page (ACI-1, ACI-6)", () => {
     expect(screen.getByText(/Reason: time or content constraint · 1 on this page/)).toBeInTheDocument();
     expect(screen.getByText("Rule #4 RULE-ALPHA could match only if time window hold; not decided.")).toBeInTheDocument();
     expect(getCutoverFlows).toHaveBeenCalledWith(ASSESSMENT_ID, "FLOW", "NOT_DECIDED", 0);
+  });
+
+  const CODED_REASONS = ["VENDOR_POLICY_NOT_COLLECTED", "VENDOR_POLICY_NOT_EVALUABLE", "ASSESSMENT_TIME_LIMIT", "FGT_VIP_PRIORITY_UNPROVEN", "FGT_MATCH_VIP_UNPROVEN"];
+
+  it("words the five coded reasons, keeps the token, and leaves other reasons verbatim", () => {
+    for (const code of CODED_REASONS) {
+      const words = reasonWords(code);
+      expect(words.sentence).toBe(REASON_SENTENCE[code]);
+      expect(words.text).toBe(`${REASON_SENTENCE[code]} (${code})`);
+      expect(words.sentence).not.toMatch(FORBIDDEN_PATTERN);
+    }
+    expect(reasonWords("time or content constraint")).toEqual({ sentence: null, token: "time or content constraint", text: "time or content constraint" });
+    expect(reasonWords("").text).toBe("UNKNOWN");
+    expect(reasonWords(undefined).text).toBe("UNKNOWN");
+    expect(reasonWords("constructor").sentence).toBeNull();
+  });
+
+  it("prints each coded reason as a sentence with its token in the group header and the row, and data-reason keeps the token", async () => {
+    window.history.replaceState(null, "", "/?screen=cutover&tab=open");
+    vi.mocked(getCutoverFlows).mockResolvedValue({
+      total: 6, page: 0,
+      items: [
+        ...CODED_REASONS.map((code, i) => ({ ...drop, flowSource: `192.0.2.${30 + i}`, decision: "NOT_DECIDED", decisionReason: code, decidingRule: null, flags: [] })),
+        { ...drop, flowSource: "192.0.2.40", decision: "NOT_DECIDED", decisionReason: "time or content constraint", decidingRule: null, flags: [] },
+      ],
+    } as never);
+    const { container } = render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
+    for (const code of CODED_REASONS) {
+      const text = `${REASON_SENTENCE[code]} (${code})`;
+      expect(await screen.findByText(`Reason: ${text} · 1 on this page`)).toBeInTheDocument();
+      const group = container.querySelector(`[data-reason="${code}"]`) as HTMLElement;
+      expect(group).not.toBeNull();
+      expect(within(group).getByText(text, { selector: '[data-fact="decision-reason"]' })).toBeInTheDocument();
+    }
+    expect(screen.getByText("Reason: time or content constraint · 1 on this page")).toBeInTheDocument();
+    expect(container.querySelector('[data-reason="time or content constraint"] [data-fact="decision-reason"]')?.textContent).toBe("time or content constraint");
+    expect(visibleText()).not.toMatch(FORBIDDEN_PATTERN);
+  });
+
+  it("words VENDOR_POLICY_NOT_COLLECTED on the Not evaluable tab", async () => {
+    window.history.replaceState(null, "", "/?screen=cutover&tab=unevaluable");
+    vi.mocked(getCutoverFlows).mockResolvedValue({
+      total: 1, page: 0,
+      items: [{ ...drop, decision: "NOT_EVALUABLE", decisionReason: "VENDOR_POLICY_NOT_COLLECTED", decidingRule: null, flags: [] }],
+    } as never);
+    render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
+    expect(await screen.findByText(`${REASON_SENTENCE.VENDOR_POLICY_NOT_COLLECTED} (VENDOR_POLICY_NOT_COLLECTED)`)).toBeInTheDocument();
+    expect(getCutoverFlows).toHaveBeenCalledWith(ASSESSMENT_ID, "FLOW", "NOT_EVALUABLE", 0);
   });
 
   it("asks the server for missing-rule groups on their own tab", async () => {

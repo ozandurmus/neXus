@@ -13,7 +13,7 @@ import { urlParam, writeUrlParams } from "../../shell/urlParams";
 import { m3 } from "../../theme/m3Theme";
 import { cutoverFailureText } from "./cutoverErrors";
 import {
-  RESULT_TABS, STALE_REASON, coverageText, decisionOf, directionOf, flagText, readinessOf, resultTabOf, ruleText, targetSourceLabel, type ResultTab,
+  RESULT_TABS, STALE_REASON, coverageText, decisionOf, directionOf, flagText, readinessOf, reasonWords, resultTabOf, ruleText, targetSourceLabel, type ResultTab,
 } from "./cutoverWording";
 
 const PAGE = 100;
@@ -170,7 +170,7 @@ function ResultList({ assessmentId, tab, deviceName }: { readonly assessmentId: 
   const groups = tab.decision === "NOT_DECIDED" ? groupBy(flows, (f) => f.decisionReason || "UNKNOWN") : [["", flows] as const];
   return <Box sx={{ mt: 1 }}>
     {groups.map(([reason, items]) => <Box key={reason} data-reason={reason || undefined}>
-      {reason && <Typography variant="subtitle2" sx={{ mt: 1.5 }}>Reason: {reason} · {items.length} on this page</Typography>}
+      {reason && <Typography variant="subtitle2" sx={{ mt: 1.5 }}>Reason: {reasonWords(reason).text} · {items.length} on this page</Typography>}
       <FlowTable flows={items} deviceName={deviceName} />
     </Box>)}
     {pager}
@@ -209,7 +209,7 @@ function FlowRow({ flow, deviceName }: { readonly flow: CutoverFlowItem; readonl
     <TableCell>
       <Stack gap={0.5}>
         {flow.decidingRule && <Typography variant="body2">Rule {ruleText(flow.decidingRule)}{flow.decidingRule.sectionName ? ` · ${flow.decidingRule.sectionName}` : ""}</Typography>}
-        {flow.decisionReason && <Typography variant="body2">{flow.decisionReason}</Typography>}
+        {flow.decisionReason && <Typography variant="body2" data-fact="decision-reason">{reasonWords(flow.decisionReason).text}</Typography>}
         {flags.map((flag) => <Typography key={flag} variant="body2" data-flag={flag} sx={flag === "ALREADY_DROPPED_TODAY" ? { color: m3.onSurfaceVar } : undefined}>
           {flagText(flag, flow.conditionalRule, flow.droppedConstraints)}</Typography>)}
         {flow.oldPathRule && <Typography variant="body2">Old-path rule {ruleText(flow.oldPathRule)}</Typography>}
