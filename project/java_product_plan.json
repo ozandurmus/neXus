@@ -503,7 +503,9 @@
     "asa_fortigate_policy_model__objects_unused_words": "java_feature",
     "asa_fortigate_policy_model__insights_words": "java_feature",
     "script_execution_module__output_read_count": "java_feature",
-    "asa_fortigate_policy_model__duplicate_set_words": "java_feature"
+    "asa_fortigate_policy_model__duplicate_set_words": "java_feature",
+    "aci_segmentation_step1__log_rule_disagrees": "java_feature",
+    "aci_segmentation_step1__log_rule_form_field": "java_feature"
   },
   "converted_lessons": [
     {
