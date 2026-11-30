@@ -11,6 +11,7 @@ import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../../sh
 import type { Tone } from "../../shell/tone";
 import { parseTraceTuple, traceTupleHref } from "../../shell/traceTupleLink";
 import { m3 } from "../../theme/m3Theme";
+import { FlagChips } from "./zoneMatrixFlagChips";
 import { Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
 import {
   BECAME_UNDECIDED, SummaryReadFailure, ThresholdNote, ageText, flagWords, summaryGate, useEnsureSummary,
@@ -494,11 +495,9 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
     {
       key: "flags", header: "Flags", width: 200, wrap: true,
       render: (f) => f.flags.length === 0 ? "None" : (
-        <Stack direction="row" gap={0.5} flexWrap="wrap">
-          {f.flags.map((x) => x === BECAME_UNDECIDED
-            ? <span key={x} data-testid="flag-became-undecided"><StatusChip tone="warn" label={flagWords(x)} title="The finding stays open: the matrix or the policy changed so that it can no longer be decided." /></span>
-            : <StatusChip key={x} tone="neutral" label={flagWords(x)} />)}
-        </Stack>
+        <FlagChips flags={f.flags} special={(x) => x === BECAME_UNDECIDED
+          ? <span key={x} data-testid="flag-became-undecided"><StatusChip tone="warn" label={flagWords(x)} title="The finding stays open: the matrix or the policy changed so that it can no longer be decided." /></span>
+          : null} />
       ),
     },
     {
