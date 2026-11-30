@@ -1,10 +1,10 @@
 # Rule object usage - amendment: the accumulated usage ledger
 
-**Status: DRAFT - for PO approval.** 2026-11-30. Proposed amendment to
-[RULE_OBJECT_USAGE_CONTRACT.md](RULE_OBJECT_USAGE_CONTRACT.md) (FROZEN 2026-11-13). Until the Product Owner approves it
-this draft is **not implementation authority** (AGENTS.md, Contract-status law): no code, no migration, no route and no
-device command follows from it. The PO decisions D1-D3 below are recorded as decided; everything else is a proposal
-with a recommendation, or an open question. Examples are synthetic (`FW-TANGO-04`, `192.0.2.x`).
+**Status: FROZEN** 2026-11-30 (PO session approval, D16). Amends
+[RULE_OBJECT_USAGE_CONTRACT.md](RULE_OBJECT_USAGE_CONTRACT.md) (FROZEN 2026-11-13) as written below. The PO decisions
+D1-D16 in section 1 are binding and override any recommendation or alternative in sections 4-16 that differs from them
+(notably D9 tolerance and D11 backfill). No new device command follows from this amendment. Examples are synthetic
+(`FW-TANGO-04`, `192.0.2.x`).
 
 Controlling texts read for this draft: the ROU contract (FROZEN), `POLICY_INSIGHTS_DESIGN_2026_11_24.md` (FROZEN) and
 `PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md`, `POLICY_INSIGHTS_COUNTER_SAMPLES_STORAGE_CONTRACT_2026_11_26.md`
@@ -38,6 +38,17 @@ UNKNOWN/fail-closed, identity, sensitive-identity laws).
 | D3 | **Contract first** (this draft, Opus); ledger implementation only after PO approval of this draft. |
 | D4 | (Scale correction, 2026-11-30) Billions of rows per day: design around **reduction at the source**; compare S1 and S3; **recommend S1 as phase 1**, ledger sized for distinct tuples per day. |
 | D5 | (Goal correction, 2026-11-30) Rule-level last hit is already collected and is **not** the goal. **No vendor hit-counter command is proposed.** The goal is object level. |
+| D6 | (Q1, PO 2026-11-30 morning) Phase 1 intake is **S1**, the daily pre-aggregated full tuple with count and first/last time. S2 stays a declared fallback only if the sizing numbers show S1 does not fit. |
+| D7 | (Q1a) Gateway identity in the log is resolved through an **alias table confirmed once by a security_admin** (6.2 option A); exact equality on the stored value. |
+| D8 | (Q1b) The ledger day is cut by **one installation setting, default UTC**; every upload manifest states it. |
+| D9 | (Q2a) **A small error rate is tolerated.** The PO expects standard logs to leave no unattributable rule, but a tolerance applies: an installation setting for the unattributable-row ratio per gateway-day (the ratio value is set from the first real month; until then the screen shows the measured count and ratio per day, and a day above the setting is `DEGRADED`). Replaces the zero-tolerance recommendation. |
+| D10 | (Q3a) **Cisco ASA is out of the ledger in phase 1** (`NOT_EVALUABLE`, no stable rule identity) until a measurement record of the bank's ASA logs exists. |
+| D11 | (Q3b) **Historical (backfilled) logs count in full.** The PO's goal includes analysis of past logs: a recorded hit is a real hit. Backfilled days count toward D1 for every rule, not only rules unchanged in the period. Attribution uses the snapshot in force on that day when one exists, otherwise the nearest earlier snapshot, and such days are marked `SNAPSHOT_NEAREST` per rule-day. Replaces the "unchanged rules only / `MEMBERSHIP_ASSUMED`" recommendation. |
+| D12 | (Q4) Whole-policy mode is **amended in place** (section 8) with the new ROU-8 text. |
+| D13 | (Q5a) Engine comparison cost: **measure first** (G1169 memory record and the first real export), then choose full or sampled comparison. |
+| D14 | (Q7) Two separate columns: **"Last hit (counter)"** and **"Last seen in logs"**. |
+| D15 | (Q8a) PO Q6 (90 days) covers **tuple-derived observed value sets only**; per-object aggregates (first/last seen, counts) and rule-day coverage are kept while the policy exists and 400 days after a rule or member is removed (section 11). |
+| D16 | (PO 2026-11-30 morning) **Freeze approved**; implementation proceeds slice by slice: measurement and storage slices first (L1-L4), intake slices (L5-L6) after a sanitized Check Point log sample has a measurement record. |
 
 ## 2. Verified repository facts
 
@@ -449,7 +460,7 @@ GOV.ORCH.9 backlog size budget allows grouped items only: `__rou_ledger_l0_po`, 
 `__rou_ledger_l4_storage`, `__rou_ledger_l5_l6_intake`, `__rou_ledger_l7_l8_ui`, `__rou_ledger_l9_insights`,
 `__rou_ledger_l10_real_env`, `__rou_ledger_l11_counters`. The table above is the step-level done criterion.
 
-## 16. Open questions for the PO (recommendation first)
+## 16. Open questions for the PO (recommendation first) - all answered 2026-11-30, see D6-D15 in section 1
 
 | Id | Question | Recommendation | Alternatives |
 | --- | --- | --- | --- |
