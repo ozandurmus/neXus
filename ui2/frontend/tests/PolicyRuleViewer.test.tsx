@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyRuleTable, RuleDetailPanel, RuleHistory, RuleMetrics, RULE_ROW_HEIGHT, REASON_GROUPS, POLICY_BUSY_MESSAGE, actionWord, containerLabel, documentationEntries, hygieneBadges, isPolicyBusy, objectKind, permissivenessWords, policyFailureText, reportPolicyLoadError, scheduleLabel, sectionLabel, snapshotFreshness, unknownFlagWords, unknownReasonGroup, unknownReasons, usageWords } from "../src/screens/PolicyRuleViewer";
+import { PolicyRuleTable, RuleDetailPanel, RuleHistory, RuleMetrics, RULE_ROW_HEIGHT, REASON_GROUPS, POLICY_BUSY_MESSAGE, actionWord, containerLabel, documentationEntries, hygieneBadges, isPolicyBusy, objectKind, permissivenessWords, policyFailureText, reasonGroupFor, reportPolicyLoadError, scheduleLabel, sectionLabel, snapshotFreshness, unknownFlagWords, unknownReasonGroup, unknownReasons, usageWords } from "../src/screens/PolicyRuleViewer";
 import type { PolicyHygieneAssessment, PolicyMetadata, PolicyObject, PolicyRule, PolicySchedule, PolicySection } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", name: "OBJ-POLICY-01", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "CP", containerId: "domain-1", containerName: "DOM-TANGO-01", collectedAt: "2026-10-02T00:00:00Z", artefactRef: "artifact-1", targets: [] };
@@ -441,4 +441,25 @@ it("cycles rule table headers asc -> desc -> default and warns when order is not
   fireEvent.click(ruleHeader);
   expect(screen.getByRole("columnheader", { name: "Rule" })).not.toHaveAttribute("aria-sort");
   expect(screen.queryByText(/not evaluation order/)).toBeNull();
+});
+
+it("words uncollected hit counters by vendor: ASA and FortiGate say they are not read, Check Point, Palo Alto and no vendor keep the full-refresh promise", () => {
+  const now = new Date("2026-11-30T00:00:00Z");
+  for (const vendor of ["ASA", "FGT"]) {
+    const words = usageWords({ hitCounts: null }, now, 90, vendor);
+    expect(words).toMatchObject({ hits: "Not collected", lastHit: "Not collected", state: "not-collected" });
+    expect(words.detail).toContain("not read in this phase"); expect(words.detail).toContain("usage findings stay UNKNOWN");
+    expect(words.detail).not.toMatch(/full refresh/i);
+  }
+  expect(usageWords({ hitCounts: null }, now, 90, "ASA").detail).toContain("Cisco ASA hit counts");
+  expect(usageWords({ hitCounts: null }, now, 90, "FGT").detail).toContain("FortiGate hit counts");
+  const old = "No hit counts are stored for this rule. A full refresh (incl. hit counts) collects them.";
+  for (const vendor of ["CP", "PAN", undefined]) expect(usageWords({ hitCounts: null }, now, 90, vendor).detail).toBe(old);
+  expect(usageWords({ hitCounts: null }, now).detail).toBe(old);
+  const hits = REASON_GROUPS.find(group => group.key === "hits")!;
+  expect(hits.explain).toContain("A full refresh (incl. hit counts) collects them.");
+  for (const vendor of ["CP", "PAN", undefined]) expect(reasonGroupFor(hits, vendor)).toBe(hits);
+  for (const vendor of ["ASA", "FGT"]) { const asa = reasonGroupFor(hits, vendor); expect(asa.explain).toContain("not read in this phase"); expect(asa.explain).not.toMatch(/full refresh/i); expect(asa.label).toBe(hits.label); }
+  const other = REASON_GROUPS.find(group => group.key === "zone")!;
+  expect(reasonGroupFor(other, "ASA")).toBe(other);
 });
