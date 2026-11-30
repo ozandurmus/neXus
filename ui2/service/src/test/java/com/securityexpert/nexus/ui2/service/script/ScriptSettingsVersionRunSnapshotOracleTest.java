@@ -109,15 +109,17 @@ class ScriptSettingsVersionRunSnapshotOracleTest {
     private static final String BAD_RUN_AS = "INVALID_RUN_AS";
     private static final String NO_VERSION = "SCRIPT_VERSION_MISSING";
     private static final String NO_ADMIT = "RUN_ADMISSION_FAILED";
+    private static final String DISABLED = "SCRIPT_DISABLED";
 
     private static final Map<String, Integer> STATUS = Map.ofEntries(
             Map.entry(AUTH, 403), Map.entry(BAD_ID, 400), Map.entry(NOT_FOUND, 404), Map.entry(NO_BODY, 400),
             Map.entry(BAD_SCHEDULE, 400), Map.entry(BAD_TIMEOUT, 400), Map.entry(BAD_EGRESS, 400),
             Map.entry(BAD_REF, 400), Map.entry(UNKNOWN_REF, 400), Map.entry(BAD_NOTIFY, 400),
-            Map.entry(BAD_RUN_AS, 400), Map.entry(NO_VERSION, 409), Map.entry(NO_ADMIT, 500));
+            Map.entry(BAD_RUN_AS, 400), Map.entry(NO_VERSION, 409), Map.entry(NO_ADMIT, 500),
+            Map.entry(DISABLED, 409));
 
     private static final List<String> FLOOR_CODES = List.of(AUTH, BAD_ID, NOT_FOUND, NO_BODY, BAD_SCHEDULE,
-            BAD_TIMEOUT, BAD_EGRESS, BAD_REF, UNKNOWN_REF, BAD_NOTIFY, BAD_RUN_AS, NO_VERSION, NO_ADMIT);
+            BAD_TIMEOUT, BAD_EGRESS, BAD_REF, UNKNOWN_REF, BAD_NOTIFY, BAD_RUN_AS, NO_VERSION, NO_ADMIT, DISABLED);
 
     private static final Set<String> ALLOWED_RUN_AS = Set.of("role:operator", "role:viewer", "role:replay_viewer");
     private static final Set<String> NOTIFY = Set.of("syslog", "smtp", "both", "none");
@@ -370,7 +372,7 @@ class ScriptSettingsVersionRunSnapshotOracleTest {
         int refAppends;
         int manualRuns;
         int steps;
-        int disabledRuns;
+        int disabledRefusals;
         final Map<String, Integer> refused = new TreeMap<>();
     }
 
@@ -888,11 +890,17 @@ class ScriptSettingsVersionRunSnapshotOracleTest {
                 return;
             }
             Set<String> cands = new LinkedHashSet<>();
-            if (!runAsAllowed(t.runAs())) {
-                cands.add(BAD_RUN_AS);
-            }
-            if (t.curRow().isEmpty()) {
-                cands.add(NO_VERSION);
+            if (!t.enabled()) {
+                // PO 2026-11-30: a disabled script is refused before the run-as and version checks.
+                cands.add(DISABLED);
+                stats.disabledRefusals++;
+            } else {
+                if (!runAsAllowed(t.runAs())) {
+                    cands.add(BAD_RUN_AS);
+                }
+                if (t.curRow().isEmpty()) {
+                    cands.add(NO_VERSION);
+                }
             }
             if (cands.isEmpty() && failNextAdmit) {
                 failNextAdmit = false;
@@ -908,9 +916,6 @@ class ScriptSettingsVersionRunSnapshotOracleTest {
             MVer row = t.curRow().orElseThrow();
             runs.add(new MRun(t.id(), t.cur(), t.runAs(), t.egress(), t.targets(), row.refs(), actor));
             stats.manualRuns++;
-            if (!t.enabled()) {
-                stats.disabledRuns++;
-            }
             ScriptRunRecord run = o.run();
             assertEquals("MANUAL", run.triggerKind(), where + " trigger");
             assertEquals(t.cur(), run.version(), where + " the run records the version that ran");
@@ -1046,7 +1051,7 @@ class ScriptSettingsVersionRunSnapshotOracleTest {
         for (String code : FLOOR_CODES) {
             assertTrue(stats.refused.getOrDefault(code, 0) >= 20, "refusals of " + code + ": " + ctx);
         }
-        assertTrue(stats.disabledRuns > 0, "the OBSERVED disabled-run case is exercised: " + ctx);
+        assertTrue(stats.disabledRefusals > 0, "the disabled-script refusal is exercised: " + ctx);
     }
 
     @Test
@@ -1098,19 +1103,26 @@ class ScriptSettingsVersionRunSnapshotOracleTest {
     }
 
     /**
-     * QUESTION: SCRIPT_EXECUTION_CONTRACT 3.4 says {@code enabled=false} fires nothing and "Run now" submits the same
-     * job, but not whether "Run now" of a disabled script is allowed. Observed: it runs (the PO no-refusals decision
-     * refuses only technical impossibility). Pinned, not decided.
+     * PO 2026-11-30 (OBSERVED_PINS_PO_READING_SHEET S-01, refill recommendation B2, first clause): "Run now" of a
+     * disabled script is refused with 409 {@code SCRIPT_DISABLED}. Nothing is admitted; the schedule still fires
+     * nothing; enabling the script admits the same call as a MANUAL run.
      */
     @Test
-    void OBSERVED_aDisabledScriptStillRunsOnRunNow(@TempDir Path tempDir) {
+    void aDisabledScriptIsRefusedOnRunNow(@TempDir Path tempDir) {
         Harness h = harnessFor(tempDir);
         ScriptRecord s = createScript(h, "pinned-disabled", "0 2 * * *", false, List.of("cred-a"));
         assertFalse(s.enabled());
         RunOutcome o = h.service.runNow(s.scriptId(), "actor-operator");
-        assertTrue(o instanceof RunOutcome.RunSubmitted, "a disabled script runs on Run now");
-        assertEquals("MANUAL", ((RunOutcome.RunSubmitted) o).run().triggerKind());
+        assertTrue(o instanceof RunOutcome.Refused, "a disabled script is refused on Run now");
+        assertEquals(409, ((RunOutcome.Refused) o).status());
+        assertEquals("SCRIPT_DISABLED", ((RunOutcome.Refused) o).code());
+        assertTrue(h.repo.runs.isEmpty(), "no run row exists");
         assertEquals(Optional.empty(), h.service.runScheduledSlot(s, NOW), "the schedule itself fires nothing");
+        assertTrue(h.repo.runs.isEmpty(), "still no run row");
+        assertTrue(h.service.setEnabled(s.scriptId(), true, "actor-secadmin") instanceof Outcome.Ok);
+        RunOutcome admitted = h.service.runNow(s.scriptId(), "actor-operator");
+        assertTrue(admitted instanceof RunOutcome.RunSubmitted, "once enabled the same call is admitted");
+        assertEquals("MANUAL", ((RunOutcome.RunSubmitted) admitted).run().triggerKind());
     }
 
     /**

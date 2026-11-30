@@ -52,6 +52,16 @@ function triggerBrowserTextDownload(content: string, fileName: string): void {
   }, 1000);
 }
 
+/** Why Run now is unavailable for a disabled script; also the sentence for a server answer 409 SCRIPT_DISABLED. */
+const RUN_NOW_DISABLED_SCRIPT_SENTENCE =
+  "Run now is unavailable: this script is disabled. Enable it in its settings to start a manual run.";
+
+/** True when the server refused the run because the script is disabled (matched on the error code, not the text). */
+function isScriptDisabledRefusal(err: unknown): boolean {
+  const apiErr = err as { status?: unknown; body?: { code?: unknown } } | undefined;
+  return apiErr?.status === 409 && apiErr?.body?.code === "SCRIPT_DISABLED";
+}
+
 export function ScriptRunsSection({
   script,
   canRun,
@@ -129,7 +139,7 @@ export function ScriptRunsSection({
     }
   }, [externalRun, script.script_id, loadRuns, inspectRun]);
 
-  const canRunNow = !isMasked && canRun && runnerAvailable;
+  const canRunNow = !isMasked && canRun && runnerAvailable && script.enabled;
   const storedOutput = selectedRunDetail ? scriptRunStoredOutput(selectedRunDetail, isMasked) : null;
 
   const handleRunNow = async () => {
@@ -143,7 +153,7 @@ export function ScriptRunsSection({
       await loadRuns();
       await inspectRun(submitted.run_id, submitted);
     } catch (err) {
-      setRunActionError(describeApiError(err));
+      setRunActionError(isScriptDisabledRefusal(err) ? RUN_NOW_DISABLED_SCRIPT_SENTENCE : describeApiError(err));
     } finally {
       setRunBusy(false);
     }
@@ -196,9 +206,11 @@ export function ScriptRunsSection({
             <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar, mt: 0.25 }}>
               {canRunNow
                 ? `Submits an immediate manual script_run job for v${script.current_version} in an isolated execution pod.`
-                : !runnerAvailable
-                  ? "Run now is disabled because the script runner broker has no active heartbeat."
-                  : "Run now requires Operator role or above (read-only execution status for this account)."}
+                : isMasked || !canRun
+                  ? "Run now requires Operator role or above (read-only execution status for this account)."
+                  : !runnerAvailable
+                    ? "Run now is disabled because the script runner broker has no active heartbeat."
+                    : RUN_NOW_DISABLED_SCRIPT_SENTENCE}
             </Typography>
           </Box>
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>

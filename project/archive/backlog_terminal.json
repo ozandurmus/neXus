@@ -621,6 +621,78 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_CONTRACT",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__mail_output_tail_last_4k",
+      "category": "ui2",
+      "title": "Script mail: last 4 KiB of the masked output tail (contract 3.5 amendment 2026-11-30)",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "advisory_fetch_cisa_kev_ingest_refused_during_deploy_overlap",
+      "category": "advisories",
+      "title": "Advisory fetch cisa_kev ends INGEST_REFUSED when it overlaps a deploy",
+      "status": "done",
+      "priority": "P3",
+      "target": "advisory intake",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__run_now_disabled_refusal",
+      "category": "ui2",
+      "title": "Script Execution: Run now of a disabled script is refused with SCRIPT_DISABLED (409) and the button says why",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30 15:10 B2; OBSERVED_PINS_PO_READING_SHEET S-01",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_watch_contract",
+      "category": "ui2",
+      "title": "ACI step 2a cutover watch amendment drafted - done when the DRAFT exists with its build children planned",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ACI_CUTOVER_WATCH_AMENDMENT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_watch_view",
+      "category": "ui2",
+      "title": "ACI 2a watch view - done when ACIW-15..18 pass",
+      "status": "deferred",
+      "priority": "P1",
+      "target": "ACIW amendment s7",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_pa_link",
+      "category": "ui2",
+      "title": "ACI 2a Packet Analysis link - done when ACIW-19..21 pass",
+      "status": "deferred",
+      "priority": "P1",
+      "target": "ACIW amendment s7",
+      "note": ""
+    },
+    {
+      "id": "aci_segmentation_step1__step2a_pan_state_setting",
+      "category": "ui2",
+      "title": "[after measurement record] ACI 2a PAN state setting - done when its parse-scope build passes",
+      "status": "deferred",
+      "priority": "P2",
+      "target": "ACIW amendment s5",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd1_asa_engine",
+      "category": "policy",
+      "title": "Zone matrix AFD-1: Cisco ASA policy evaluated on demand",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

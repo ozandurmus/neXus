@@ -159,8 +159,9 @@ class AsaPolicyParserAndMapperTest {
         assertEquals("UNSUPPORTED", inlineNonContig.status());
 
         PolicyObject any4Obj = objectOf(snapshot, rules.get(3).source());
-        assertEquals("any", any4Obj.type());
-        assertEquals("ANY", any4Obj.name());
+        // any4 is the IPv4 universe only (A0-ASA-11): a static 0.0.0.0/0 network, never the family-free "any" object.
+        assertEquals("network", any4Obj.type());
+        assertEquals(List.of("ip-netmask: 0.0.0.0/0"), any4Obj.values());
         assertEquals("RESOLVED", any4Obj.status());
 
         PolicyObject any6Obj = objectOf(snapshot, rules.get(3).destination());

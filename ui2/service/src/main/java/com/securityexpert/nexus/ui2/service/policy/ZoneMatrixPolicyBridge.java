@@ -201,7 +201,8 @@ public final class ZoneMatrixPolicyBridge {
             Map<String, HygieneCover> hygieneCovers,
             boolean hygieneBudgetReached,
             long hygieneMillis,
-            ZoneMatrixOrderedLayerLookup orderedLayerLookup) {}
+            ZoneMatrixOrderedLayerLookup orderedLayerLookup,
+            boolean asaHasOutAccessGroup) {}
 
     /** Joins stored Check Point domain object inventory when available (same as {@link PolicyQueryService#analysis}). */
     public static PolicySnapshot withDomainObjects(PolicyQueryService queryService, PolicySnapshot snapshot) {
@@ -246,6 +247,8 @@ public final class ZoneMatrixPolicyBridge {
                     inlineLayerRulesByParent, inlineLayerBroken);
         } else if ("PAN".equals(vendor)) {
             classifyPaloAltoSections(snapshot, scopedRules);
+        } else if (ASA.equals(vendor)) {
+            classifyAsaSections(snapshot, scopedRules);
         }
 
         // 2. Compute per-rule upperBoundMatch with per-rule work budget.
@@ -334,7 +337,35 @@ public final class ZoneMatrixPolicyBridge {
                 Map.copyOf(hygieneCovers),
                 hygieneBudgetReached,
                 hygieneMillis,
-                lookup);
+                lookup,
+                ASA.equals(vendor) && hasAsaOutAccessGroup(snapshot));
+    }
+
+    /** Vendor code of a stored Cisco ASA policy (contract Amendment 2026-11-30, delivery step AFD-1). */
+    public static final String ASA = "ASA";
+    /** Section source of an ASA {@code access-group} rulebase: the only ASA sections the zone matrix evaluates (A.4, 5.2). */
+    public static final String ASA_ACCESS_GROUP_SOURCE = "ASA access-group";
+
+    /**
+     * A.4 5.2: the evaluated ASA rulebase is the {@code access-group} sections. The NAT, implicit and not-evaluated
+     * sections are not analysed; each of their rules is counted as outside the security rulebase.
+     */
+    private static void classifyAsaSections(PolicySnapshot snapshot, List<ScopedRule> out) {
+        for (Section section : snapshot.sections()) {
+            boolean evaluated = ASA_ACCESS_GROUP_SOURCE.equals(section.source())
+                    && !PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section);
+            for (Rule r : section.rules()) {
+                out.add(new ScopedRule(section, r, !evaluated, false, false, -1, List.of()));
+            }
+        }
+    }
+
+    /** True when the device binds any ACL with {@code access-group ... out} (the section name is {@code <nameif> out}). */
+    private static boolean hasAsaOutAccessGroup(PolicySnapshot snapshot) {
+        for (Section s : snapshot.sections()) {
+            if (ASA_ACCESS_GROUP_SOURCE.equals(s.source()) && s.name() != null && s.name().endsWith(" out")) return true;
+        }
+        return false;
     }
 
     private static boolean hasPanNonAllowIntrazoneOverride(PolicySnapshot snapshot) {
@@ -563,6 +594,12 @@ public final class ZoneMatrixPolicyBridge {
                 return new RuleUpperBound("NOT_EVALUABLE", null, null, null, "enabled state is unknown",
                         null, null, null, Set.copyOf(flags), installOn.targetDeviceIds(), installOn.rawRefs());
             }
+            boolean asa = ASA.equals(vendor);
+            if (asa && rule.extras().containsKey("asa-unparsed")) {
+                // An ACE the parser did not read can be a permit or a deny: never decided from its action.
+                return new RuleUpperBound("NOT_EVALUABLE", null, null, null, "unresolved object",
+                        null, null, null, Set.copyOf(flags), installOn.targetDeviceIds(), installOn.rawRefs());
+            }
             if (DENY_ACTIONS.contains(rule.action())) {
                 return new RuleUpperBound("NOT_APPLICABLE", "deny", null, null, null,
                         null, null, null, Set.of(), installOn.targetDeviceIds(), installOn.rawRefs());
@@ -585,7 +622,7 @@ public final class ZoneMatrixPolicyBridge {
                 kind = "APPLY_LAYER";
             } else if (cp && ASK_INFORM_ACTIONS.contains(rule.action())) {
                 kind = "ASK_INFORM";
-            } else if (ALLOW_ACTIONS.contains(rule.action())) {
+            } else if (ALLOW_ACTIONS.contains(rule.action()) || asa && "permit".equals(rule.action())) {
                 kind = "EVALUATE";
             } else {
                 return new RuleUpperBound("NOT_EVALUABLE", null, null, null, "action semantics not modelled",
@@ -655,9 +692,12 @@ public final class ZoneMatrixPolicyBridge {
     private record ScheduleCheck(boolean timeConstraintPresent, String endedDate) {}
 
     private static ScheduleCheck checkSchedule(PolicySnapshot snapshot, Rule rule, String vendor, Instant now, Budget budget) {
-        String key = "CP".equals(vendor) ? "time" : "schedule";
+        // Check Point and ASA carry the constraint under "time"; Palo Alto under "schedule" (Amendment 2026-11-30, 5.3).
+        String key = "CP".equals(vendor) || ASA.equals(vendor) ? "time" : "schedule";
         List<String> refs = rule.extras().getOrDefault(key, List.of());
         if (refs.isEmpty()) return new ScheduleCheck(false, null);
+        // An ASA ACE names a time-range; the range is not collected, so it is a dropped constraint, never an ended one.
+        if (ASA.equals(vendor)) return new ScheduleCheck(true, null);
 
         boolean anyNonAny = false;
         boolean allEndedOneTime = true;
@@ -733,6 +773,14 @@ public final class ZoneMatrixPolicyBridge {
                     || key.startsWith("track-") || key.startsWith("profile-setting/")) {
                 continue;
             }
+            if (ASA.equals(vendor)) {
+                if (Set.of("asa-direction", "asa-acl").contains(key)) continue;
+                if (Set.of("user", "security-group").contains(key)) {
+                    // A.4 5.3: user, user-group and security-group are dropped constraints.
+                    if (!values.isEmpty()) flags.add("IDENTITY_IGNORED");
+                    continue;
+                }
+            }
             if ("source-user".equals(key)) {
                 if (!values.isEmpty() && !values.equals(List.of("any"))) flags.add("IDENTITY_IGNORED");
                 continue;
@@ -787,9 +835,13 @@ public final class ZoneMatrixPolicyBridge {
         boolean dynamicAddr = false;
         String hardProblem = null;
 
+        boolean asaPolicy = snapshot.metadata() != null && ASA.equals(snapshot.metadata().vendor());
         for (String id : cell.refs()) {
             budget.spend();
-            AddressPart part = resolveAddressObject(snapshot.objects(), id, allowAccessRole, new HashSet<>(), budget);
+            AddressPart part = asaPolicy && isAsaAny6(snapshot, id)
+                    // A.4 5.7 step 2: any6 is IPv6 only, so it adds no IPv4 range and only raises the IPv6 flag.
+                    ? new AddressPart(List.of(), List.of(), List.of(), true, false, false, null)
+                    : resolveAddressObject(snapshot.objects(), id, allowAccessRole, new HashSet<>(), budget);
             if (part.problem != null) {
                 if (hardProblem == null) hardProblem = part.problem;
                 continue;
@@ -828,6 +880,13 @@ public final class ZoneMatrixPolicyBridge {
      * address or group, while setting {@code hasIpv6 = true} because negating IPv4 objects still matches all IPv6
      * packets on an unsegmented rule. Everything else fails closed to {@code "negated selector"}.
      */
+    /** The object the ASA mapper makes of the keyword {@code any6} (AsaPolicyMapper: one literal address, UNSUPPORTED). */
+    private static boolean isAsaAny6(PolicySnapshot snapshot, String id) {
+        if (!id.equals(PolicySnapshot.ref(snapshot.metadata().id(), "literal", "any6"))) return false;
+        PolicyObject o = snapshot.objects().get(id);
+        return o != null && "address".equals(o.type()) && "any6".equals(o.name()) && o.values().isEmpty();
+    }
+
     private static AddressBound resolveNegatedAddressCell(PolicySnapshot snapshot, Cell cell, Budget budget) {
         if (cell.refs().isEmpty()) {
             return negatedSelectorFailure();

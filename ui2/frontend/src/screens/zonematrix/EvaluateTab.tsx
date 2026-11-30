@@ -107,7 +107,8 @@ const SEVERITY_TONE: Readonly<Record<string, Tone>> = {
 /**
  * Zone matrix delivery step 3 (docs/design/ZONE_MATRIX_CONTRACT.md sections 5, 7.1-7.2 and 10.1 item 3): on-demand
  * deterministic evaluation of stored Check Point and Palo Alto policies against a published zone-matrix version, plus
- * explicit listing of non-evaluated ASA and FortiGate sources.
+ * explicit listing of non-evaluated ASA and FortiGate sources. Amendment 2026-11-30, delivery step AFD-1: a stored
+ * Cisco ASA policy can be picked here too; the not-evaluated list and its wording stay until AFD-3.
  */
 export function EvaluateTab({ data, notify }: ZoneTabProps) {
   const publishedVersions = useMemo(
@@ -302,7 +303,7 @@ export function EvaluateTab({ data, notify }: ZoneTabProps) {
           <TextField select size="small" label="Stored policy" value={selectedPolicyId}
             disabled={policies.length === 0}
             onChange={(e) => setSelectedPolicyId(e.target.value)} sx={{ minWidth: 300 }}>
-            {policies.length === 0 ? <MenuItem value="">No stored Check Point or Palo Alto policies</MenuItem> : null}
+            {policies.length === 0 ? <MenuItem value="">No stored Check Point, Palo Alto or Cisco ASA policies</MenuItem> : null}
             {policies.map((p) => (
               <MenuItem key={p.id} value={p.id}>
                 {p.vendor} · {p.name}{p.source_name ? ` (${p.source_name})` : ""} · {p.rule_count} rules

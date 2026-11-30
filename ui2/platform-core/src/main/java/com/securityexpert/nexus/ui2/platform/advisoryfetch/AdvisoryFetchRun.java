@@ -39,10 +39,15 @@ public final class AdvisoryFetchRun {
     public static final String TLS_VALIDATION_FAILED = "TLS_VALIDATION_FAILED";
     /** The failure word when the ingest endpoint refuses or remains unreachable after bounded retries. */
     public static final String INGEST_REFUSED = "INGEST_REFUSED";
-    /** Default bounded ingest retry schedule: 5 tries over 5 minutes (20s, 40s, 80s, 160s = 300s total wait). */
-    public static final int DEFAULT_INGEST_MAX_ATTEMPTS = 5;
+    /**
+     * Default bounded ingest retry schedule: 7 tries over 21 minutes (20s, 40s, 80s, 160s, 320s, 640s = 1260s total
+     * wait), sized to ride out a deploy overlap of the ingest endpoint. The real length of a deploy overlap is not
+     * measured; this window is the chosen one (backlog advisory_fetch_cisa_kev_ingest_refused_during_deploy_overlap).
+     */
+    public static final int DEFAULT_INGEST_MAX_ATTEMPTS = 7;
     public static final List<Duration> DEFAULT_INGEST_BACKOFF = List.of(
-            Duration.ofSeconds(20), Duration.ofSeconds(40), Duration.ofSeconds(80), Duration.ofSeconds(160));
+            Duration.ofSeconds(20), Duration.ofSeconds(40), Duration.ofSeconds(80), Duration.ofSeconds(160),
+            Duration.ofSeconds(320), Duration.ofSeconds(640));
 
     /**
      * The outcome of one ingest operation. {@code accepted} is true on 2xx; {@code retryable} is true when the refusal is

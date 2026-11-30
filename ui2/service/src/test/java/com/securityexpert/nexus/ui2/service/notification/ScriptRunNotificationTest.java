@@ -354,9 +354,41 @@ class ScriptRunNotificationTest {
     }
 
     @Test
-    void clampKeepsWholeCharacters() {
-        assertEquals("ab", ScriptRunNotifier.clampUtf8("ab", 4));
-        assertEquals("a", ScriptRunNotifier.clampUtf8("aé", 2));
-        assertEquals("aé", ScriptRunNotifier.clampUtf8("aéb", 3));
+    void clampKeepsTheLastWholeCharacters() {
+        assertEquals("ab", ScriptRunNotifier.clampUtf8Tail("ab", 4));
+        assertEquals("b", ScriptRunNotifier.clampUtf8Tail("aéb", 1));
+        // 'é' is 2 bytes and would straddle the cut: the start moves past its continuation byte.
+        assertEquals("b", ScriptRunNotifier.clampUtf8Tail("aéb", 2));
+        assertEquals("éb", ScriptRunNotifier.clampUtf8Tail("aéb", 3));
+    }
+
+    @Test
+    void mailOutputKeepsTheLastBytesOfALongTail() {
+        String head = "HEAD-MARKER " + "x".repeat(100);
+        String tail = head + "y".repeat(5000 - head.length()) + "FAILURE-LINE";
+        ScriptRunNotifier.FinishedRun run = new ScriptRunNotifier.FinishedRun("job-t", "scr", 1, "COMPLETED",
+                "FAILED", 1, 1L, Instant.parse("2026-11-30T10:00:00Z"), tail, "smtp");
+        String body = ScriptRunNotifier.mailOutput(run, NotificationIdentity.raw());
+        assertTrue(body.contains("FAILURE-LINE"), body);
+        assertFalse(body.contains("HEAD-MARKER"), body);
+        assertEquals(4096, body.getBytes(StandardCharsets.UTF_8).length);
+        assertTrue(tail.endsWith(body));
+    }
+
+    @Test
+    void mailOutputCutsAMultiByteCharacterOnItsBoundary() {
+        // A 3-byte '€' followed by 4095 ASCII bytes: the 4096-byte cut from the end lands inside the '€', so the
+        // whole character is dropped and the result is the 4095 ASCII bytes, valid UTF-8, no replacement character.
+        String tail = "\u20ac" + "a".repeat(4095);
+        String cut = ScriptRunNotifier.clampUtf8Tail(tail, 4096);
+        assertEquals("a".repeat(4095), cut);
+        assertFalse(cut.contains("\uFFFD"), cut);
+        // A straddling character in the middle of the kept bytes: '€' right after the start, then ASCII.
+        String mixed = "a".repeat(10) + "\u20ac" + "b".repeat(4090) + "\u20ac";
+        String cut2 = ScriptRunNotifier.clampUtf8Tail(mixed, 4096);
+        assertFalse(cut2.contains("\uFFFD"), cut2);
+        assertTrue(cut2.getBytes(StandardCharsets.UTF_8).length <= 4096);
+        assertTrue(mixed.endsWith(cut2));
+        assertTrue(cut2.endsWith("\u20ac"), cut2);
     }
 }

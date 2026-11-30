@@ -116,7 +116,7 @@ class ScriptSchedulerAndRunServiceTest {
                 service, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
 
         repo.putScript(new ScriptRecord(
-                "script-1", "manual-check", "py", 2, false, Optional.empty(),
+                "script-1", "manual-check", "py", 2, true, Optional.empty(),
                 120, List.of("192.0.2.25:22"), List.of("dev-2"), List.of("cred-a"),
                 "none", RoleToken.OPERATOR, "admin", now, now));
 
@@ -134,6 +134,16 @@ class ScriptSchedulerAndRunServiceTest {
         String jobId = (String) runRes.getBody().get("job_id");
         assertEquals(2, runRes.getBody().get("version"));
         assertEquals("MANUAL", runRes.getBody().get("trigger_kind"));
+
+        // A disabled script is refused on Run now: 409 SCRIPT_DISABLED, no run row (PO 2026-11-30)
+        repo.putScript(new ScriptRecord(
+                "script-off", "manual-check-off", "py", 1, false, Optional.empty(),
+                120, List.of(), List.of(), List.of(),
+                "none", RoleToken.OPERATOR, "admin", now, now));
+        var offRes = controller.runNow("script-off", opReq);
+        assertEquals(409, offRes.getStatusCode().value());
+        assertEquals("SCRIPT_DISABLED", offRes.getBody().get("code"));
+        assertEquals(0, repo.findRunsByScriptId("script-off", 10).size());
 
         // Store encrypted script_output artefact and complete the run
         byte[] outputBytes = "=== STDOUT ===\ncheck ok\n=== STDERR ===\n".getBytes(StandardCharsets.UTF_8);

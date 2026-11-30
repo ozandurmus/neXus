@@ -325,10 +325,11 @@ class ScriptRunNotifierPostgresIntegrationTest {
 
         createScript("scr-tick-masked", "check " + rawHost + " at " + rawIp, "both", false, since);
 
-        // 54-byte prefix + 2021 two-byte 'é' = 4096 bytes in DB; masking expands the two IPs so clampUtf8 enforces
-        // <= 4096 bytes on a multi-byte character boundary without splitting 'é'.
-        String tailPrefix = "connected to " + rawHost + " at " + rawIp + " and " + rawIp + " ";
-        String tail = tailPrefix + "é".repeat(2021);
+        // 2021 two-byte 'é' + 54-byte suffix = 4096 bytes in DB; masking expands the suffix so clampUtf8Tail keeps the
+        // last <= 4096 bytes, dropping the front on a multi-byte character boundary without splitting 'é'. The host
+        // and IPs sit at the END because the mail keeps the tail of the output.
+        String tailSuffix = "connected to " + rawHost + " at " + rawIp + " and " + rawIp + "!";
+        String tail = "é".repeat(2021) + tailSuffix;
         assertEquals(4096, tail.getBytes(StandardCharsets.UTF_8).length);
         completeRun("job-tick-masked", "scr-tick-masked", "FAILED", "FAILURE", 2, 420L,
                 since.plusSeconds(10), tail);
@@ -385,7 +386,8 @@ class ScriptRunNotifierPostgresIntegrationTest {
         assertTrue(output.getBytes(StandardCharsets.UTF_8).length <= 4096,
                 "clamped mail output must be <= 4096 UTF-8 bytes");
         assertFalse(output.contains("\uFFFD"), "clamping must not split multi-byte UTF-8 characters");
-        assertTrue(output.endsWith("é"), "clamped multi-byte output must end on a complete character");
+        assertTrue(output.startsWith("é"), "clamped multi-byte output must start on a complete character");
+        assertTrue(output.endsWith("!"), "the tail end of the output must be kept");
 
         assertNotificationRow("job-tick-masked", "FAILED", "FAILURE",
                 ScriptRunNotification.SENT, null, ScriptRunNotification.SENT, null);
