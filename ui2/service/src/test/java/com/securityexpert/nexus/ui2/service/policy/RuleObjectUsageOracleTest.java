@@ -630,11 +630,16 @@ class RuleObjectUsageOracleTest {
                 if (variant == 0) {
                     for (var entry : usage) {
                         if (entry.get("dimension").equals(DIM[c.negated[0] ? 0 : c.negated[1] ? 1 : 2])) { assertEquals("NOT_AUDITABLE", entry.get("state")); assertEquals("negated cell", entry.get("reason")); }
-                        else assertNotEquals("NOT_SEEN", entry.get("state"), "a rule with a negated cell cannot be evaluated: " + entry);
+                        // Engine alone: a rule with a negated cell cannot be evaluated, so it got no flow. With the log's rule identity the other cells are judged on their own.
+                        else if (!c.identity) assertNotEquals("NOT_SEEN", entry.get("state"), "a rule with a negated cell cannot be evaluated: " + entry);
+                        else if (entry.get("state").equals("NOT_SEEN")) assertEquals(0L, entry.get("flowCount"));
                     }
                 } else if (variant == 1 || variant == 2) {
                     final String member = special;
-                    assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), "an unmatchable member makes the rule unevaluable");
+                    // Without a rule identity the engine alone attributes, and it cannot evaluate a rule holding an unmatchable member: no flow, so nothing may be called unseen.
+                    // With the log's rule identity the flows are attributed anyway, so only the unmatchable member (and a group around it) loses its state and its siblings keep theirs.
+                    if (!c.identity) assertTrue(usage.stream().noneMatch(e -> e.get("state").equals("NOT_SEEN")), "an unmatchable member makes the rule unevaluable");
+                    else for (var e : usage) if (e.get("state").equals("NOT_SEEN")) assertEquals(0L, e.get("flowCount"), "a NOT_SEEN object carries no flow: " + e);
                     var own = usage.stream().filter(e -> e.get("objectId").equals(member)).toList(); assertFalse(own.isEmpty());
                     for (var entry : own) assertEquals("NOT_AUDITABLE", entry.get("state"), "never NOT_SEEN, never USED: " + entry);
                     if (wrapped) assertEquals("UNKNOWN", usage.stream().filter(e -> e.get("objectId").equals("wrap")).findFirst().orElseThrow().get("state"));
