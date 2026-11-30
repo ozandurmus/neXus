@@ -387,6 +387,15 @@
       "priority": "P1",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md decision 5",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l0_po",
+      "category": "policy",
+      "title": "[PO] ROU ledger draft: answer Q1-Q8a - done when status FROZEN",
+      "status": "done",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
+      "note": ""
     }
   ]
 }
