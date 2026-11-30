@@ -186,6 +186,22 @@ def test_conflict_on_a_rendered_file_is_not_a_lane_conflict(repo, tmp_path):
     assert code == 0 and report["checks"][1]["extra"]["rendered_conflicts"] == [rendered]
 
 
+
+def test_conflict_only_on_runner_merged_backlog_files_is_not_a_lane_conflict(repo, tmp_path):
+    archive = "project/archive/backlog_terminal.json"
+    write(repo, archive, '{"items": []}\n')
+    commit(repo, "Base archive")
+    git(repo, "branch", "-f", "main", "HEAD")
+    write(repo, archive, '{"items": [{"id": "a"}]}\n')
+    write(repo, "app/b.txt", "lane\n")
+    commit(repo)
+    git(repo, "checkout", "-q", "main")
+    write(repo, archive, '{"items": [{"id": "b"}]}\n')
+    commit(repo, "Main closes another item")
+    git(repo, "checkout", "-q", "lane/q-test")
+    code, report = run_harness(repo, tmp_path, PRE + [{"id": "main_conflict", "builtin": "main_conflict"}])
+    assert code == 0 and report["checks"][1]["extra"]["rendered_conflicts"] == [archive]
+
 GUARDS = PRE + [{"id": "guarded_paths", "builtin": "guarded_paths"}]
 
 

@@ -534,10 +534,11 @@ def step_main_conflict(ctx: Context, step: dict) -> Out:
             break
         files.append(line.strip())
     generated = re.compile(ctx.manifest["generated_paths"])
-    real = [f for f in files if not generated.search(f)]
+    merged = re.compile(ctx.manifest.get("runner_merged_paths") or r"(?!)")
+    real = [f for f in files if not generated.search(f) and not merged.search(f)]
     if files and not real:
-        return Out("pass", "only rendered files differ from %s; they are re-rendered, not merged" % ctx.base_ref,
-                   extra={"rendered_conflicts": files})
+        return Out("pass", "only rendered or runner-merged files differ from %s; the ship runner re-renders or merges "
+                   "them by item id" % ctx.base_ref, extra={"rendered_conflicts": files})
     return Out("conflict", "%d file(s) conflict with %s: %s" % (len(real), ctx.base_ref, ", ".join(real[:10])),
                extra={"conflict_files": real[:50]})
 
