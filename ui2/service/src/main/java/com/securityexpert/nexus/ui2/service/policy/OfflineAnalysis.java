@@ -7,6 +7,7 @@ import java.io.*;
 import java.time.*;
 import java.util.*;
 import java.util.function.LongFunction;
+import java.util.regex.Pattern;
 
 /** Only the returned aggregate shape may cross the persistence boundary. All row state is ephemeral. */
 public final class OfflineAnalysis {
@@ -15,6 +16,12 @@ public final class OfflineAnalysis {
     public static final String COMPARISON = "Disagreement may indicate a stale snapshot or NAT/routing effects. SIEM names are compared exactly; ambiguous names are UNKNOWN.";
     public static final String ATTRIBUTION = "Counts describe attributed sample flows, not device hit counters. Period bounds use valid rows only. An ordered-layer flow can contribute to more than one rule. Unseen means not seen in attributed flows only. UNKNOWN reason counts can overlap.";
     public static final String SET_LIMIT = "Exact observed sets exceed 50 entries; no bounded narrowing suggestion is available.";
+    // Compiled once: each of these runs for every row of an uploaded log.
+    private static final Pattern PORT = Pattern.compile("[0-9]{1,5}"), PROTOCOL = Pattern.compile("[a-z0-9-]{1,20}"), COUNT = Pattern.compile("[0-9]{1,10}"),
+        EPOCH_SECONDS = Pattern.compile("[0-9]{10}"), EPOCH_MILLIS = Pattern.compile("[0-9]{13}"), IPV6_TEXT = Pattern.compile("[0-9a-fA-F:.]{2,45}"),
+        IPV4_TEXT = Pattern.compile("[0-9.]{7,15}");
+    private static final Instant EARLIEST = Instant.parse("1970-01-01T00:00:00Z"), LATEST = Instant.parse("9999-12-31T23:59:59Z");
+    private static final Set<String> TCP_UDP = Set.of("tcp", "udp"), DECIDED_VERDICTS = Set.of("ALLOWED", "DENIED");
     private static final int WORK = 250_000;
     private static final int MAX_DISTINCT = 500_000;
     static final class RowProblem extends RuntimeException {
@@ -71,11 +78,11 @@ public final class OfflineAnalysis {
                 time = time(value(row, columns, "time"), columns.containsKey("time"));
                 source = address(value(row, columns, "source")); destination = address(value(row, columns, "destination"));
                 port = value(row, columns, "port");
-                if (!port.matches("[0-9]{1,5}") || Integer.parseInt(port) > 65535) throw new RowProblem("invalid destination port");
+                if (!PORT.matcher(port).matches() || Integer.parseInt(port) > 65535) throw new RowProblem("invalid destination port");
                 port = Integer.toString(Integer.parseInt(port));
                 protocol = value(row, columns, "protocol").toLowerCase(Locale.ROOT);
                 if (protocol.equals("6")) protocol = "tcp"; if (protocol.equals("17")) protocol = "udp";
-                if (!protocol.matches("[a-z0-9-]{1,20}")) throw new RowProblem("invalid protocol");
+                if (!PROTOCOL.matcher(protocol).matches()) throw new RowProblem("invalid protocol");
                 sourceZone = zone(rawValue(row, columns, "sourceZone")); destinationZone = zone(rawValue(row, columns, "destinationZone"));
             } catch (RowProblem bad) { invalid++; parse.merge(bad.getMessage(), 1L, Long::sum); continue; }
             flows += count;
@@ -85,7 +92,7 @@ public final class OfflineAnalysis {
             boolean logChosen = logRule != null && logRule.size() == 1 && logRule.contains(chosen);
             boolean logOther = logRule != null && logRule.size() == 1 && !logChosen;
             if (time != null) { if (first == null || time.isBefore(first)) first = time; if (last == null || time.isAfter(last)) last = time; }
-            if (source.contains(":") || destination.contains(":") || !Set.of("tcp", "udp").contains(protocol)) {
+            if (source.contains(":") || destination.contains(":") || !TCP_UDP.contains(protocol)) {
                 unknown.merge(source.contains(":") || destination.contains(":") ? "IPv6 unsupported" : "protocol unsupported", count, Long::sum);
                 verdicts.merge("UNKNOWN", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count;
                 // No interval can be added for a value that is not IPv4 tcp/udp: a flow the log gives to the chosen rule stays unattributed, so no member may read NOT_SEEN.
@@ -94,7 +101,7 @@ public final class OfflineAnalysis {
             }
             var result = engine.evaluate(new PolicyLookup.Query(source, destination, protocol + "/" + port, sourceZone, destinationZone, null, null)).body();
             String verdict = (String) result.get("verdict"); verdicts.merge(verdict, count, Long::sum);
-            if (!Set.of("ALLOWED", "DENIED").contains(verdict)) {
+            if (!DECIDED_VERDICTS.contains(verdict)) {
                 Set<String> reasons = new LinkedHashSet<>(); unknownReasons(result, reasons);
                 for (String reason : reasons) unknown.merge(reason, count, Long::sum);
                 // Preserve detailed uncertainty without attributing a first proven match after an uncertain rule.
@@ -108,7 +115,7 @@ public final class OfflineAnalysis {
             addDecision(result, decided);
             for (Object layer : (List<?>) result.get("layers")) {
                 var decision = (Map<?, ?>) layer;
-                if (Set.of("ALLOWED", "DENIED").contains(decision.get("verdict"))) addDecision(decision, decided);
+                if (DECIDED_VERDICTS.contains(decision.get("verdict"))) addDecision(decision, decided);
             }
             if (decided.isEmpty()) {
                 unknown.merge("no deciding rule", count, Long::sum); if (columns.containsKey("rule")) comparisonUnknown += count;
@@ -196,25 +203,25 @@ public final class OfflineAnalysis {
     static String value(List<String> row, Map<String, Integer> columns, String field) { return rawValue(row, columns, field).trim(); }
     static long count(String value, boolean present) {
         if (!present) return 1;
-        if (!value.matches("[0-9]{1,10}")) throw new RowProblem("invalid count");
+        if (!COUNT.matcher(value).matches()) throw new RowProblem("invalid count");
         long count = Long.parseLong(value); if (count < 1 || count > 1_000_000_000) throw new RowProblem("invalid count"); return count;
     }
     static Instant time(String value, boolean present) {
         if (!present) return null;
         try {
-            Instant time = value.matches("[0-9]{10}") ? Instant.ofEpochSecond(Long.parseLong(value))
-                : value.matches("[0-9]{13}") ? Instant.ofEpochMilli(Long.parseLong(value)) : Instant.parse(value);
-            if (time.isBefore(Instant.parse("1970-01-01T00:00:00Z")) || time.isAfter(Instant.parse("9999-12-31T23:59:59Z"))) throw new IllegalArgumentException();
+            Instant time = EPOCH_SECONDS.matcher(value).matches() ? Instant.ofEpochSecond(Long.parseLong(value))
+                : EPOCH_MILLIS.matcher(value).matches() ? Instant.ofEpochMilli(Long.parseLong(value)) : Instant.parse(value);
+            if (time.isBefore(EARLIEST) || time.isAfter(LATEST)) throw new IllegalArgumentException();
             return time;
         } catch (RuntimeException invalid) { throw new RowProblem("invalid time (use ISO-8601 UTC or epoch seconds/milliseconds)"); }
     }
     static String address(String value) {
         if (value.contains(":")) {
-            if (!value.matches("[0-9a-fA-F:.]{2,45}")) throw new RowProblem("invalid IP address");
+            if (!IPV6_TEXT.matcher(value).matches()) throw new RowProblem("invalid IP address");
             try { java.net.InetAddress.getByName(value); return value; }
             catch (java.net.UnknownHostException invalid) { throw new RowProblem("invalid IP address"); }
         }
-        try { if (!value.matches("[0-9.]{7,15}")) throw new IllegalArgumentException(); PolicyRuleQuery.interval(value); return value; }
+        try { if (!IPV4_TEXT.matcher(value).matches()) throw new IllegalArgumentException(); PolicyRuleQuery.interval(value); return value; }
         catch (IllegalArgumentException invalid) { throw new RowProblem("invalid IP address"); }
     }
     static String zone(String value) {
