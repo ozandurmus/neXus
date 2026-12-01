@@ -416,7 +416,8 @@ public final class Ui2WorkerMain {
                 leaseRepository, attemptRepository, discoveryRunRepository, policyCollectionRepository, policyCollector, gateRegistry)
                 .withPanorama(policyPanorama(compositeTransport, gateRegistry, panCredentialResolver, policyCollectionRepository, policyDeadline,
                         completenessSettings, completenessEvidence, hostnameFingerprint,
-                        new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository(transactionBoundary)))
+                        new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository(transactionBoundary),
+                        transactionBoundary))
                 .withCompleteness(policyCompleteness(transactionBoundary, completenessSettings, policyCollector, gateRegistry,
                         completenessEvidence, policyCollectionRepository, hostnameFingerprint));
         MgmtCliEnumerationAdapter checkPointDiscoveryAdapter =
@@ -719,6 +720,8 @@ public final class Ui2WorkerMain {
         if (!"off".equalsIgnoreCase(OverwatchEnv.getOrDefault("UI2_POLICY_CHUNK_GC", "on"))) {
             var chunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChunkGarbageCollector(transactionBoundary,
                     policyChunkGcSettings());
+            var panChunkGc = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyChunkGarbageCollector(transactionBoundary,
+                    policyChunkGcSettings());
             var chunkGcExecutor = java.util.concurrent.Executors.newSingleThreadScheduledExecutor(r -> {
                 Thread t = new Thread(r, "policy-chunk-gc");
                 t.setDaemon(true);
@@ -728,6 +731,7 @@ public final class Ui2WorkerMain {
                 try {
                     if (com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM.isOpen()) return;
                     moduleRuntime.runTask(role, instance, "PolicyChunkGarbageCollector.runOnce", chunkGc::runOnce);
+                    moduleRuntime.runTask(role, instance, "PanPolicyChunkGarbageCollector.runOnce", panChunkGc::runOnce);
                 } catch (Throwable t) {
                     System.getLogger(Ui2WorkerMain.class.getName())
                             .log(System.Logger.Level.WARNING, "Policy chunk collection error: " + t.getClass().getSimpleName());
@@ -787,9 +791,10 @@ public final class Ui2WorkerMain {
             com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository policies, Duration deadline,
             com.securityexpert.nexus.ui2.worker.policy.PolicyCompletenessSettings settings,
             com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository evidence, HostnameFingerprint fingerprint,
-            com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository actors) {
+            com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository actors, TransactionBoundary boundary) {
         var windows = com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM;
         var collector = new com.securityexpert.nexus.ui2.worker.policy.PanoramaPolicyCollector(transport, gates, credentials, policies, deadline)
+            .withInventory(new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(boundary))
             .withCompleteness(settings, windows, new com.securityexpert.nexus.ui2.worker.diagnostic.PanoramaConfigLogReader(
                 transport, gates, evidence, policies, settings, windows, fingerprint));
         // The join needs the product key (rule references are keyed hashes); without it the screen keeps UNKNOWN.
@@ -833,7 +838,7 @@ public final class Ui2WorkerMain {
         var completenessEvidence = new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeEvidenceRepository(boundary);
         var policy = new com.securityexpert.nexus.ui2.worker.policy.PolicyCollectionJobExecutor(leases, attempts, runs, policies, cpCollector, gates)
             .withPanorama(policyPanorama(transport, gates, credentials, policies, deadline, completenessSettings, completenessEvidence, fingerprint,
-                new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository(boundary)))
+                new com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository(boundary), boundary))
             .withCompleteness(policyCompleteness(boundary, completenessSettings, cpCollector, gates, completenessEvidence, policies, fingerprint))
             .withTranscript(store, jobs);
         // Policy composition has no enrollment, backup, inventory, configuration or failover executors.

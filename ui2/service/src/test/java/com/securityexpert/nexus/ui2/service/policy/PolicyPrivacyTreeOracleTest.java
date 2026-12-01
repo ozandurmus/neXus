@@ -80,7 +80,9 @@ class PolicyPrivacyTreeOracleTest {
     /** The OPAQUE set of PolicyPrivacy plus the three other verbatim keys: a string keeps its value (documented). */
     private static final List<String> OPAQUE_KEYS = List.of("id", "sourceId", "containerId", "deviceId", "artefactRef",
             "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "coveringRuleId",
-            "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds", "refs", "members", "collectedAt");
+            "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds", "refs", "members", "collectedAt",
+            // Palo Alto inventory scopes (PANINV-10): an opaque reference and two instants.
+            "scopeRef", "attemptedAt", "oldestCollectedAt");
 
     /** Keys whose string output is a closed vocabulary or a closed shape (output checked by the vocabulary test). */
     private static final List<String> CLOSED_KEYS = List.of("usageReasons", "unusedReasons", "usageGaps", "resolution",
@@ -95,12 +97,12 @@ class PolicyPrivacyTreeOracleTest {
             "reason", "firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime",
             "hitsCollectedAt", "rangeStart", "rangeEnd", "changedOn", "start", "end", "timezone", "kind", "timeStatus",
             "changeType", "ruleType", "level", "type", "vendor", "action", "syncStatus", "policyKind", "log",
-            "unitFailureCodes");
+            "unitFailureCodes", "scopeKind", "attemptStatus", "inventoryStatus", "inventoryReason", "inventoryNote");
 
     /** Keys whose string is replaced by a keyed pseudonym or token (or text-masked); never the value. */
     private static final List<String> WHOLESALE_KEYS = List.of("memberId", "serial", "ruleName", "changedBy", "policyName",
             "comment", "sourceName", "containerName", "haContext", "source", "from", "to", "source-user", "category",
-            "values", "observedSource", "observedDestination");
+            "values", "observedSource", "observedDestination", "scopeName");
 
     /** Keys whose string passes only when it has a documented shape (gate keys); anything else is masked or blanked. */
     private static final List<String> GATE_KEYS = List.of("nextCursor", "querySource", "queryDestination", "revision");
@@ -810,6 +812,11 @@ class PolicyPrivacyTreeOracleTest {
         c.put("unusedReasons", in(PolicyDomainIndex.REASONS, "UNKNOWN"));
         c.put("usageGaps", in(PolicyDomainIndex.REASONS, "UNKNOWN"));
         c.put("resolution", in(Set.of("DOMAIN_INVENTORY"), "UNKNOWN"));
+        c.put("scopeKind", in(Set.of("SHARED", "DEVICE_GROUP"), "UNKNOWN"));
+        c.put("attemptStatus", in(Set.of("RESOLVED", "COLLECTION_FAILED"), "UNKNOWN"));
+        c.put("inventoryStatus", in(Set.of("RESOLVED", "COLLECTION_FAILED"), "UNKNOWN"));
+        c.put("inventoryReason", in(PolicyQueryService.PAN_INVENTORY_REASONS, "UNKNOWN"));
+        c.put("inventoryNote", in(Set.of(PolicyQueryService.PAN_INVENTORY_NOTE), "UNKNOWN"));
         c.put("memberStatus", in(Set.of("RESOLVED"), "UNKNOWN"));
         c.put("dimension", in(Set.of("source", "destination", "service"), "UNKNOWN"));
         c.put("observedService", s -> s.equals("UNKNOWN") || s.matches("(?:tcp|udp)/[0-9]{1,5}(?:-[0-9]{1,5})?"));
@@ -949,7 +956,7 @@ class PolicyPrivacyTreeOracleTest {
         Set<String> words = Set.of("UNKNOWN", "Withheld in AIView", "any", "single", TopologyNamePseudonymizer.GAP);
         List<String> failures = new ArrayList<>();
         for (String key : List.of("memberId", "serial", "ruleName", "policyName", "comment", "sourceName", "containerName",
-                "haContext", "changedBy", "from", "to", "source-user", "category", "source", "label-x")) {
+                "haContext", "changedBy", "from", "to", "source-user", "category", "source", "scopeName", "label-x")) {
             for (PlantKind kind : PlantKind.values()) {
                 for (String raw : pools.get(kind).subList(0, 15)) {
                     String out = String.valueOf(PolicyPrivacy.mask(raw, key, names, ips));

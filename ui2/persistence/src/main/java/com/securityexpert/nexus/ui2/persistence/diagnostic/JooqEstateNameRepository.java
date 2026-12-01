@@ -186,8 +186,11 @@ public final class JooqEstateNameRepository {
 
     /** The Check Point object inventory documents (small rows: one per source, domain and object type). */
     public List<String> objectInventoryDocuments() {
-        return transactions.inTransaction(db -> db.fetch("select snapshot::text as s from cp_policy_object_inventory")
-                .map(row -> row.get("s", String.class)));
+        List<String> documents = new ArrayList<>(transactions.inTransaction(db -> db.fetch("select snapshot::text as s from cp_policy_object_inventory")
+                .map(row -> row.get("s", String.class))));
+        // A Palo Alto snapshot keeps only its rule closure: the other visible definitions' names live in the PAN inventory.
+        documents.addAll(new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(transactions).currentDocuments());
+        return documents;
     }
 
     /** Every stored policy snapshot's id and version, without reading a document (the size is the TOAST pointer's). */

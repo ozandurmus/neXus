@@ -3,7 +3,7 @@ import { Alert, Box, Checkbox, FormControlLabel, MenuItem, Stack, Table, TableBo
 import {
   generateReport, getReportCatalogue, getReportRun, listReportRuns, previewReport, reportDownloadHref,
   type ApiError, type ReportCatalogue, type ReportDocumentView, type ReportFormat, type ReportProjection,
-  type ReportRequest, type ReportRunView, type ReportTemplateCard,
+  type ReportPermissions, type ReportRequest, type ReportRunView, type ReportTemplateCard,
 } from "../auth/adminApi";
 import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
@@ -97,7 +97,7 @@ export function ReportsScreen() {
         { label: "Catalogue", panel: <CataloguePanel catalogue={catalogue.data} error={catalogue.error} onRetry={catalogue.refresh} onOpen={open} /> },
         { label: "Run & preview", panel: <RunPanel catalogue={catalogue.data} error={catalogue.error} template={template} onTemplate={setTemplate}
           onGenerated={() => setHistoryKey(k => k + 1)} /> },
-        { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} /> },
+        { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} templates={catalogue.data?.templates ?? []} /> },
       ]} />
     </ScreenRoot>
   );
@@ -304,46 +304,119 @@ function RunLine({ run }: { readonly run: ReportRunView }) {
   );
 }
 
-function HistoryPanel({ focusRun }: { readonly focusRun?: string | null }) {
-  const runs = useFetchOnMount(listReportRuns, reportError);
-  const focused = focusRun ? runs.data?.runs.find(r => r.run_id === focusRun) : undefined;
+const RUN_STATES: readonly ReportRunView["state"][] = ["QUEUED", "RUNNING", "SUCCEEDED", "FAILED"];
+
+/**
+ * The history (R1 "History"): newest first, filtered by report and state on the server, paged by the server's opaque
+ * cursor. "Showing N of M runs" says what the list is: N rows are loaded, M is the server's count of the runs that
+ * match the filters and that this session may see. A run opened from elsewhere (`focusRun`) is looked for in the first
+ * page of the unfiltered history, which is the page this panel starts with.
+ */
+function HistoryPanel({ focusRun, templates }: { readonly focusRun?: string | null; readonly templates: readonly ReportTemplateCard[] }) {
+  const [template, setTemplate] = useState("");
+  const [state, setState] = useState<"" | ReportRunView["state"]>("");
+  const [rows, setRows] = useState<readonly ReportRunView[] | null>(null);
+  const [cursor, setCursor] = useState<string | null>(null);
+  const [total, setTotal] = useState<number | null>(null);
+  const [permissions, setPermissions] = useState<ReportPermissions | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [moreBusy, setMoreBusy] = useState(false);
+  const [moreError, setMoreError] = useState<string | null>(null);
+  const [generation, setGeneration] = useState(0);
+  // Bumped on every first-page load so a late answer for an older filter, or a late "Show more", is dropped.
+  const seq = useRef(0);
+
+  useEffect(() => {
+    const mine = ++seq.current;
+    listReportRuns({ template: template || undefined, state: state || undefined }).then(
+      page => {
+        if (seq.current !== mine) return;
+        setRows(page.runs); setCursor(page.next_cursor ?? null); setTotal(page.total_matching ?? page.runs.length);
+        setPermissions(page.permissions); setError(null); setMoreError(null);
+      },
+      (e: unknown) => { if (seq.current === mine) setError(reportError(e)); });
+  }, [template, state, generation]);
+
+  const changeFilter = (apply: () => void) => {
+    apply(); setRows(null); setCursor(null); setTotal(null); setError(null); setMoreError(null); setMoreBusy(false);
+  };
+  const refresh = () => setGeneration(g => g + 1);
+  const showMore = () => {
+    if (!cursor) return;
+    const mine = seq.current;
+    setMoreBusy(true); setMoreError(null);
+    listReportRuns({ template: template || undefined, state: state || undefined, before: cursor }).then(
+      page => {
+        if (seq.current !== mine) return;
+        setRows(prev => {
+          const have = new Set((prev ?? []).map(r => r.run_id));
+          return [...(prev ?? []), ...page.runs.filter(r => !have.has(r.run_id))];
+        });
+        setCursor(page.next_cursor ?? null);
+        if (page.total_matching !== undefined) setTotal(page.total_matching);
+        setMoreBusy(false);
+      },
+      (e: unknown) => { if (seq.current === mine) { setMoreError(reportError(e)); setMoreBusy(false); } });
+  };
+
+  const focused = focusRun ? rows?.find(r => r.run_id === focusRun) : undefined;
   const open = focused !== undefined && (focused.state === "QUEUED" || focused.state === "RUNNING");
-  const refresh = runs.refresh;
   // A run opened from elsewhere (the Cutover assessment export) may still be building: look again until it ends.
   useEffect(() => {
     if (!open) return;
     const timer = setTimeout(refresh, 2000);
     return () => clearTimeout(timer);
-  }, [open, refresh, runs.data]);
-  if (runs.error) return <Alert severity="error" action={<M3Button emphasis="text" onClick={runs.refresh}>Retry</M3Button>}>
-    The report history could not be read: {runs.error}</Alert>;
-  if (!runs.data) return <Typography>Reading the report history…</Typography>;
-  const rows = runs.data.runs;
+  }, [open, rows]);
+
+  if (error) return <Alert severity="error" action={<M3Button emphasis="text" onClick={refresh}>Retry</M3Button>}>
+    The report history could not be read: {error}</Alert>;
+  const filtered = template !== "" || state !== "";
   const headings = ["Requested", "Report", "Format", "Projection", "State", "Data as of", "Expires", "File"];
   return (
     <Stack spacing={1}>
       <Stack direction="row" spacing={1} alignItems="center">
-        <Typography variant="caption">Generated files are kept for 30 days. {runs.data.permissions.raw_view ? "" : "Only masked reports are listed for this session."}</Typography>
-        <M3Button emphasis="text" onClick={runs.refresh}>Refresh</M3Button>
+        <Typography variant="caption">Generated files are kept for 30 days. {permissions && !permissions.raw_view ? "Only masked reports are listed for this session." : ""}</Typography>
+        <M3Button emphasis="text" onClick={refresh}>Refresh</M3Button>
       </Stack>
-      <TableContainer><Table size="small" aria-label="Report history"><TableHead><TableRow>
-        {headings.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
-        {rows.map(r => <TableRow key={r.run_id} data-history-run={r.run_id} data-history-focus={r.run_id === focusRun ? "true" : undefined}
-          selected={r.run_id === focusRun}>
-          <TableCell>{formatStamp(r.requested_at)}</TableCell>
-          <TableCell>{r.template_id} · {r.title}<Typography variant="caption" display="block">
-            {Object.entries(r.parameters).map(([k, v]) => parameterLabel(k, v)).join(" · ")}</Typography></TableCell>
-          <TableCell>{r.format}</TableCell>
-          <TableCell>{r.projection}</TableCell>
-          <TableCell><StatusChip tone={toneOf(r.state)} label={r.state} dense />{r.error_code && <Typography variant="caption" display="block">{r.error_code}</Typography>}<RunErrorNote code={r.error_code} /></TableCell>
-          <TableCell>{(r.data_as_of.planes ?? []).length === 0 ? "UNKNOWN"
-            : (r.data_as_of.planes ?? []).map(p => <Typography key={p.plane} variant="caption" display="block">{planeLine(p)}</Typography>)}</TableCell>
-          <TableCell>{formatStamp(r.expires_at)}</TableCell>
-          <TableCell>{r.downloadable ? <a href={reportDownloadHref(r.run_id)}>Download</a>
-            : r.state === "SUCCEEDED" ? "Expired" : "No file"}</TableCell>
-        </TableRow>)}
-        {rows.length === 0 && <TableRow><TableCell colSpan={headings.length}>No report has been generated yet.</TableCell></TableRow>}
-      </TableBody></Table></TableContainer>
+      <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
+        <TextField label="Report" select size="small" value={template} sx={{ minWidth: 260 }}
+          onChange={e => changeFilter(() => setTemplate(e.target.value))}>
+          <MenuItem value="">All</MenuItem>
+          {templates.map(t => <MenuItem key={t.template_id} value={t.template_id}>{t.template_id} · {t.title}</MenuItem>)}
+        </TextField>
+        <TextField label="State" select size="small" value={state} sx={{ minWidth: 160 }}
+          onChange={e => changeFilter(() => setState(e.target.value as "" | ReportRunView["state"]))}>
+          <MenuItem value="">All</MenuItem>
+          {RUN_STATES.map(st => <MenuItem key={st} value={st}>{st}</MenuItem>)}
+        </TextField>
+        {rows && <Typography variant="caption" data-history-count>Showing {rows.length} of {total ?? rows.length} runs</Typography>}
+      </Stack>
+      {rows && filtered && focusRun && !focused && <Alert severity="info" action={
+        <M3Button emphasis="text" onClick={() => changeFilter(() => { setTemplate(""); setState(""); })}>Show all runs</M3Button>}>
+        The run you opened is not in this filtered list.</Alert>}
+      {!rows ? <Typography>Reading the report history…</Typography> : <>
+        <TableContainer><Table size="small" aria-label="Report history"><TableHead><TableRow>
+          {headings.map(h => <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
+          {rows.map(r => <TableRow key={r.run_id} data-history-run={r.run_id} data-history-focus={r.run_id === focusRun ? "true" : undefined}
+            selected={r.run_id === focusRun}>
+            <TableCell>{formatStamp(r.requested_at)}</TableCell>
+            <TableCell>{r.template_id} · {r.title}<Typography variant="caption" display="block">
+              {Object.entries(r.parameters).map(([k, v]) => parameterLabel(k, v)).join(" · ")}</Typography></TableCell>
+            <TableCell>{r.format}</TableCell>
+            <TableCell>{r.projection}</TableCell>
+            <TableCell><StatusChip tone={toneOf(r.state)} label={r.state} dense />{r.error_code && <Typography variant="caption" display="block">{r.error_code}</Typography>}<RunErrorNote code={r.error_code} /></TableCell>
+            <TableCell>{(r.data_as_of.planes ?? []).length === 0 ? "UNKNOWN"
+              : (r.data_as_of.planes ?? []).map(p => <Typography key={p.plane} variant="caption" display="block">{planeLine(p)}</Typography>)}</TableCell>
+            <TableCell>{formatStamp(r.expires_at)}</TableCell>
+            <TableCell>{r.downloadable ? <a href={reportDownloadHref(r.run_id)}>Download</a>
+              : r.state === "SUCCEEDED" ? "Expired" : "No file"}</TableCell>
+          </TableRow>)}
+          {rows.length === 0 && <TableRow><TableCell colSpan={headings.length}>
+            {filtered ? "No report run matches this filter." : "No report has been generated yet."}</TableCell></TableRow>}
+        </TableBody></Table></TableContainer>
+        {moreError && <Alert severity="error">More runs could not be read: {moreError}</Alert>}
+        {cursor && <Box><M3Button emphasis="outlined" onClick={showMore} disabled={moreBusy}>{moreBusy ? "Reading…" : "Show more"}</M3Button></Box>}
+      </>}
     </Stack>
   );
 }

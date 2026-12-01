@@ -115,15 +115,51 @@ public class PolicyCollectionRepository {
         return row.map(r -> domainRun(r, request.sourceId(), domain));
     }
     public Optional<String> resumedUnit(Request request, String unit, String version) {
+        return resumedUnitLinked(request, unit, version).map(ResumedUnit::snapshot);
+    }
+    /** A resumed checkpoint and the inventory generations its snapshot was mapped with (empty when it holds a full object map). */
+    public record ResumedUnit(String snapshot, List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links) {}
+    private static final com.fasterxml.jackson.databind.ObjectMapper LINKS = new com.fasterxml.jackson.databind.ObjectMapper()
+        .configure(com.fasterxml.jackson.databind.DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+    public Optional<ResumedUnit> resumedUnitLinked(Request request, String unit, String version) {
         if (request.jobId().isEmpty()) return Optional.empty();
         var row = tx.inTransaction(db -> db.fetch("select snapshot::text,chunk_generation,chunk_count from policy_unit_checkpoint where job_id={0} "
             + "and unit_ref={1} and source_version={2} and complete", request.jobId(), unit, version)
             .stream().findFirst());
-        return row.map(r -> r.get("chunk_generation", String.class) == null ? r.get("snapshot", String.class)
-            : new PolicyChunkStore(tx).read(request.sourceId(), request.jobId(), unit, "DOMAIN",
-                new PolicyChunkStore.Manifest(r.get("chunk_generation", String.class), r.get("chunk_count", Integer.class))));
+        return row.map(r -> r.get("chunk_generation", String.class) == null
+            ? new ResumedUnit(r.get("snapshot", String.class), List.of())
+            : new ResumedUnit(new PolicyChunkStore(tx).read(request.sourceId(), request.jobId(), unit, "DOMAIN",
+                new PolicyChunkStore.Manifest(r.get("chunk_generation", String.class), r.get("chunk_count", Integer.class))),
+                links(r.get("snapshot", String.class))));
+    }
+    /** The checkpoint row's own {@code snapshot} column carries the links of a chunked Palo Alto unit; {@code '{}'} otherwise. */
+    private static List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links(String document) {
+        if (document == null || document.isBlank()) return List.of();
+        try {
+            var node = LINKS.readTree(document).path("panScopeLinks");
+            var out = new ArrayList<com.securityexpert.nexus.ui2.policy.PanScopeLink>();
+            for (var link : node) out.add(new com.securityexpert.nexus.ui2.policy.PanScopeLink(link.path("depth").asInt(),
+                link.path("scopeRef").asText(), link.path("generation").asText(), link.path("contentHash").asText()));
+            return List.copyOf(out);
+        } catch (java.io.IOException invalid) { throw new IllegalStateException("POLICY_CHECKPOINT_LINKS_INVALID"); }
+    }
+    private static String linksDocument(List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links) {
+        if (links.isEmpty()) return "{}";
+        var root = LINKS.createObjectNode();
+        var array = root.putArray("panScopeLinks");
+        for (var link : links) array.addObject().put("depth", link.depth()).put("scopeRef", link.scopeRef())
+            .put("generation", link.generation()).put("contentHash", link.contentHash());
+        return root.toString();
     }
     public boolean saveUnit(Request request, String unit, String version, String snapshot) {
+        return saveUnit(request, unit, version, snapshot, List.of());
+    }
+    /**
+     * As above for a Palo Alto unit whose snapshot holds only its rule closure: the inventory generations it was mapped
+     * with are recorded in the row's own {@code snapshot} column, so the PAN chunk garbage collector sees them (contract 3.5).
+     */
+    public boolean saveUnit(Request request, String unit, String version, String snapshot,
+            List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links) {
         if (request.jobId().isEmpty()) return true; // Offline collector fixtures have no ledger job.
         for (String parameter : new String[]{request.jobId(), request.sourceId(), unit, version})
             PolicyChunkStore.requireBounded(PolicyJsonWrite.bytes(parameter));
@@ -131,15 +167,25 @@ public class PolicyCollectionRepository {
             + "and state='EXECUTING' and lease_expires_at > now() and ui2_job_owner_valid(job_id,lease_epoch)",
             request.jobId(), request.epoch()).isEmpty());
         if (!live) return false;
+        String document = linksDocument(links);
+        PolicyChunkStore.requireBounded(PolicyJsonWrite.bytes(document));
         var manifest = new PolicyChunkStore(tx).write(request.sourceId(), request.jobId(), unit, "DOMAIN", snapshot, "system:worker");
         return new AuditedTransactionBoundary(tx).inTransaction("system:worker", "policy_unit_checkpoint", db -> {
             if (db.fetch("select job_id from jobs where job_id={0} and lease_epoch={1} and state='EXECUTING' "
                     + "and lease_expires_at > now() and ui2_job_owner_valid(job_id,lease_epoch) for update", request.jobId(), request.epoch()).isEmpty()) return false;
-            db.execute("insert into policy_unit_checkpoint(job_id,unit_ref,source_version,snapshot,complete,chunk_generation,chunk_count) "
-                + "values({0},{1},{2},'{}'::jsonb,true,{3},{4}) on conflict(job_id,unit_ref) do update "
-                + "set source_version=excluded.source_version,snapshot=excluded.snapshot,complete=true, "
-                + "chunk_generation=excluded.chunk_generation,chunk_count=excluded.chunk_count",
-                request.jobId(), unit, version, manifest.generation(), manifest.count()); return true;
+            if (links.isEmpty())
+                db.execute("insert into policy_unit_checkpoint(job_id,unit_ref,source_version,snapshot,complete,chunk_generation,chunk_count) "
+                    + "values({0},{1},{2},'{}'::jsonb,true,{3},{4}) on conflict(job_id,unit_ref) do update "
+                    + "set source_version=excluded.source_version,snapshot=excluded.snapshot,complete=true, "
+                    + "chunk_generation=excluded.chunk_generation,chunk_count=excluded.chunk_count",
+                    request.jobId(), unit, version, manifest.generation(), manifest.count());
+            else
+                db.execute("insert into policy_unit_checkpoint(job_id,unit_ref,source_version,snapshot,complete,chunk_generation,chunk_count) "
+                    + "values({0},{1},{2},{3}::jsonb,true,{4},{5}) on conflict(job_id,unit_ref) do update "
+                    + "set source_version=excluded.source_version,snapshot=excluded.snapshot,complete=true, "
+                    + "chunk_generation=excluded.chunk_generation,chunk_count=excluded.chunk_count",
+                    request.jobId(), unit, version, document, manifest.generation(), manifest.count());
+            return true;
         });
     }
 

@@ -16,6 +16,8 @@ public final class PolicyQueryService {
             "translated-source", "translated-destination", "translated-service", "translated-source-fallback", "translated-destination-dynamic");
     private final TransactionBoundary transactionsForSearch;
     private final PolicySnapshotRepository repository;
+    private final com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository panInventory;
+    private final PanSnapshotHydrator hydrator;
     private final ObjectMapper mapper;
     private final TopologyNamePseudonymizer names;
     private final LocalFirewallPolicyService local;
@@ -34,6 +36,8 @@ public final class PolicyQueryService {
         this.ips = ips;
         this.local = local;
         this.repository = new PolicySnapshotRepository(transactions);
+        this.panInventory = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(transactions);
+        this.hydrator = new PanSnapshotHydrator(panInventory);
         this.mapper = mapper;
         this.names = names;
     }
@@ -211,8 +215,9 @@ public final class PolicyQueryService {
         String key = ref(source, domain);
         var cached = domainCache.get(key);
         if (cached != null && cached.revision().equals(revision)) return cached.index();
-        var index = new PolicyDomainIndex(consume -> inventoryChunks(source, domain, consume),
-            derived.isEmpty() ? repository.domainSnapshots(source, domain).stream().map(json -> readSnapshot(json)).toList() : derived);
+        var domainSnapshots = derived.isEmpty() ? repository.domainSnapshots(source, domain).stream().map(json -> readSnapshot(json)).toList() : derived;
+        var index = new PolicyDomainIndex(consume -> inventoryChunks(source, domain, consume), domainSnapshots);
+        if (domainSnapshots.stream().anyMatch(PanSnapshotHydrator::degraded)) return index;
         domainCache.put(key, new CachedDomain(revision, index));
         if (domainCache.size() > 32) domainCache.remove(domainCache.keySet().iterator().next());
         return index;
@@ -292,8 +297,73 @@ public final class PolicyQueryService {
                 default -> true;
             }).filter(i -> needle.isEmpty() || views.text()[i].contains(needle)).boxed()
             .sorted(comparator).toList();
-        return Optional.of(new PolicyResponse(Map.of("objects", items.stream().skip((long) page * 200).limit(200).map(objects::get).toList(),
-            "total", items.size(), "page", page, "pageSize", 200, "types", typeStates(index), "usageGaps", index.usageGaps)));
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("objects", items.stream().skip((long) page * 200).limit(200).map(objects::get).toList());
+        body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
+        body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
+        var inventory = panInventoryView(index);
+        if (inventory != null) body.put("inventory", inventory);
+        return Optional.of(new PolicyResponse(body));
+    }
+    /** What the Palo Alto object counts count (contract 4.3: every list states what it counts). */
+    static final String PAN_INVENTORY_NOTE = "Objects counted: the definitions this device group can see from Shared, its ancestors and itself, "
+        + "one row per name (a descendant's definition replaces an ancestor's). Usage counts are references from this device group's rulebases.";
+    /** The closed reasons of the inventory state; PolicyPrivacy passes only these. */
+    static final Set<String> PAN_INVENTORY_REASONS = Set.of(PanSnapshotHydrator.UNREADABLE, "PAN_SCOPE_READ_FAILED", "PAN_SCOPE_NOT_STORED");
+    /**
+     * The per-scope ages behind a Palo Alto device group's object list: one row per chain scope (Shared first) with the age
+     * of the evidence, the latest attempt and what was counted; the oldest age is the age of the list. Null when the
+     * snapshot has no inventory links (stored before the inventory, or holding its full object map).
+     */
+    private Map<String, Object> panInventoryView(PolicyDomainIndex index) {
+        var snapshot = index.snapshots.stream().filter(s -> "PAN".equals(s.metadata().vendor())).findFirst().orElse(null);
+        if (snapshot == null || panInventory == null) return null;
+        String source = snapshot.metadata().sourceId();
+        List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links;
+        Map<String, com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository.ScopeState> stored = new HashMap<>();
+        try {
+            links = panInventory.links(snapshot.metadata().id());
+            panInventory.states(source, links.stream().map(com.securityexpert.nexus.ui2.policy.PanScopeLink::scopeRef).toList())
+                .forEach(state -> stored.put(state.scopeRef(), state));
+        } catch (RuntimeException unavailable) {
+            return inventoryState("UNKNOWN", PanSnapshotHydrator.UNREADABLE, List.of(), null);
+        }
+        if (links.isEmpty()) return null;
+        List<Map<String, Object>> scopes = new ArrayList<>();
+        java.time.Instant oldest = null;
+        boolean failed = false, missing = false;
+        for (var link : links) {
+            var state = stored.get(link.scopeRef());
+            String collectedAt = state != null && state.generation().equals(link.generation())
+                ? state.collectedAt().toInstant().toString() : snapshot.metadata().collectedAt();
+            try {
+                var at = java.time.Instant.parse(collectedAt);
+                if (oldest == null || at.isBefore(oldest)) oldest = at;
+            } catch (RuntimeException unparsable) { missing = true; }
+            if (state == null) missing = true;
+            else if ("COLLECTION_FAILED".equals(state.attemptStatus())) failed = true;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("scopeRef", link.scopeRef());
+            row.put("scopeKind", link.depth() == 0 ? "SHARED" : "DEVICE_GROUP");
+            row.put("scopeName", state != null ? state.scopeName() : link.depth() == 0 ? "Shared" : null);
+            row.put("depth", link.depth());
+            row.put("collectedAt", collectedAt);
+            row.put("attemptedAt", state == null ? null : state.attemptedAt().toInstant().toString());
+            row.put("attemptStatus", state == null ? "UNKNOWN" : state.attemptStatus());
+            row.put("objectCount", state == null ? null : state.objectCount());
+            scopes.add(row);
+        }
+        boolean degraded = index.snapshots.stream().anyMatch(PanSnapshotHydrator::degraded);
+        String status = degraded || missing ? "UNKNOWN" : failed ? "COLLECTION_FAILED" : "RESOLVED";
+        String reason = degraded ? PanSnapshotHydrator.UNREADABLE : missing ? "PAN_SCOPE_NOT_STORED" : failed ? "PAN_SCOPE_READ_FAILED" : null;
+        return inventoryState(status, reason, scopes, oldest);
+    }
+    private static Map<String, Object> inventoryState(String status, String reason, List<Map<String, Object>> scopes, java.time.Instant oldest) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("inventoryStatus", status); view.put("inventoryReason", reason);
+        view.put("scopes", scopes); view.put("oldestCollectedAt", oldest == null ? null : oldest.toString());
+        view.put("inventoryNote", PAN_INVENTORY_NOTE);
+        return view;
     }
     private static Comparator<Integer> objectComparator(List<Map<String, Object>> objects, PolicyDomainIndex.Views views, String sort, String order) {
         Comparator<Integer> tiebreak = Comparator.comparing(i -> String.valueOf(objects.get(i).get("id")));
@@ -715,7 +785,7 @@ public final class PolicyQueryService {
             var parsed = readSnapshot(row.get().snapshotJson());
             long weight = parsed.objects().size();
             for (var section : parsed.sections()) weight += section.rules().size();
-            cache.put(id, row.get().version(), parsed, weight);
+            if (!PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.get().version(), parsed, weight);
             mine.complete(parsed);
             return Optional.of(parsed);
         } catch (RuntimeException | Error failed) {
@@ -725,7 +795,8 @@ public final class PolicyQueryService {
     }
     private PolicySnapshot readSnapshot(String json) {
         snapshotParses.incrementAndGet();
-        return read(json, PolicySnapshot.class).withPageSplitsMerged().withHitLevels();
+        // The one load boundary of a stored snapshot: a Palo Alto device group gets its full object map back here.
+        return hydrator.hydrate(read(json, PolicySnapshot.class)).withPageSplitsMerged().withHitLevels();
     }
     private <T> T read(String json, Class<T> type) {
         try { return mapper.readValue(json, type); }
@@ -792,7 +863,7 @@ public final class PolicyQueryService {
         }
     }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now) {
-        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, inventoryIndex(snapshot)), zoneUniverse(snapshot, now));
+        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot)), zoneUniverse(snapshot, now));
     }
     /**
      * The per-class rule counts of one snapshot for the fleet summary: the same analysis the hygiene page runs, but computed
@@ -962,7 +1033,7 @@ public final class PolicyQueryService {
         for (var section : snapshot.sections()) for (var rule : section.rules()) byId.put(rule.id(), rule);
         var involved = insight.rules().stream().map(r -> byId.get(r.ruleId())).filter(Objects::nonNull).toList();
         var rules = involved.stream().map(r -> ruleView(r, snapshot, analysis)).toList();
-        var index = inventoryIndex(snapshot);
+        var index = evidenceIndex(snapshot);
         var wanted = new HashSet<>(insight.objectIds());
         var objects = index == null ? List.<Map<String, Object>>of() : index.objects.stream().filter(o -> wanted.contains(String.valueOf(o.get("uid")))).toList();
         Map<String, Object> body = new LinkedHashMap<>();
@@ -976,7 +1047,7 @@ public final class PolicyQueryService {
         var hygiene = analysis(snapshot, days);
         var union = unionCover(snapshot, hygiene);
         var partial = partialShadow(snapshot, hygiene, union);
-        return PolicyInsights.analyze(snapshot, hygiene, inventoryIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial));
+        return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial));
     }
     private record CachedMerge(PolicySnapshot snapshot, PolicyMerge.Result result) {}
     private final Map<String, CachedMerge> mergeCache = new LinkedHashMap<>(8, 0.75f, true);
@@ -1399,9 +1470,18 @@ public final class PolicyQueryService {
     private static boolean valueless(PolicyObject object) {
         return "RESOLVED".equals(object.status()) && FILLABLE.contains(object.type()) && object.values().isEmpty() && object.members().isEmpty();
     }
+    /**
+     * The index the hygiene and Insights engines get. Palo Alto stays without one: its I11 and I12 are NOT_EVALUABLE until
+     * the Insights build (contract 4, PANINV-14 onward) defines what an unreferenced object is there.
+     */
+    private PolicyDomainIndex evidenceIndex(PolicySnapshot snapshot) {
+        return "PAN".equals(snapshot.metadata().vendor()) ? null : inventoryIndex(snapshot);
+    }
     /** CP group members missing from the rulebase dictionary are resolved against the same domain's stored inventory. */
     private PolicyDomainIndex inventoryIndex(PolicySnapshot snapshot) {
-        if (!"CP".equals(snapshot.metadata().vendor()) || repository == null) return null;
+        // Contract 3.8: a Palo Alto device group's domain index is built from the inventory of its chain scopes (through the
+        // snapshot's hydrated object map) plus its snapshot, so object detail and expansion resolve every visible name.
+        if (!Set.of("CP", "PAN").contains(snapshot.metadata().vendor()) || repository == null) return null;
         try { return domainIndex(snapshot.metadata().sourceId(), snapshot.metadata().containerId()); }
         catch (RuntimeException unavailable) {
             // The snapshot-only expansion stays available; members then remain UNRESOLVED as before.

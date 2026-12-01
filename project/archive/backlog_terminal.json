@@ -810,6 +810,33 @@
       "priority": "P2",
       "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "policy_time_objects__fortigate_schedule",
+      "category": "policy",
+      "title": "FortiGate schedule objects: onetime and recurring schedules",
+      "status": "done",
+      "priority": "P3",
+      "target": "PO audit 2026-11-30 P3 item 3",
+      "note": ""
+    },
+    {
+      "id": "reports_r1__history_filters",
+      "category": "engineering",
+      "title": "Reports history: filter by report and state, paging beyond 100",
+      "status": "done",
+      "priority": "P2",
+      "target": "Reports R1 contract, history section",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_inventory_storage",
+      "category": "policy",
+      "title": "PAN inventory storage (PANINV-1..13) - done when shipped with its dry-run",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

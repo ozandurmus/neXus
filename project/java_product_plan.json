@@ -311,6 +311,7 @@
     "cli_parity_for_every_ui_action": "java_feature",
     "backup_screen_backbox_model": "java_feature",
     "reports_r1": "java_feature",
+    "reports_r1__history_filters": "java_feature",
     "jobs_screen_history_filter_pagination_export": "java_feature",
     "cp_backup_stale_device_archives_cleanup": "java_debt",
     "script_execution_module": "java_feature",
@@ -541,7 +542,8 @@
     "aci_segmentation_step1__step2a_watch_view": "java_feature",
     "aci_segmentation_step1__step2a_pa_link": "java_feature",
     "aci_segmentation_step1__step2a_pan_state_setting": "java_feature",
-    "failover_controlled_execution__history_stop_severity": "java_feature"
+    "failover_controlled_execution__history_stop_severity": "java_feature",
+    "policy_time_objects__fortigate_schedule": "java_feature"
   },
   "converted_lessons": [
     {

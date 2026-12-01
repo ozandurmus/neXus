@@ -113,7 +113,10 @@ class PanoramaPolicyCollectorTest {
     }
     // The fixture signs the hit-count read off (V155); most cases here pin it back to DRAFTED so they keep testing the
     // "no hit metrics" path, and the signed cases above map it to SIGNED_OFF explicitly.
-    private final GateRegistryPort gates = key -> GateRegistryFixtureLoader.loadFromStream(getClass()
+    private final GateRegistryPort gates = fixtureGates();
+    /** The fixture's gate rows with the hit-count read drafted and the optional predefined App-ID read left out. */
+    static GateRegistryPort fixtureGates() {
+        return key -> GateRegistryFixtureLoader.loadFromStream(PanoramaPolicyCollectorTest.class
             .getResourceAsStream("/capabilities/gate_registry_fixture.yaml")).stream().filter(row -> row.key().equals(key))
             // The optional predefined App-ID read (V221) is left out here so these cases keep their exact call sequence;
             // PanoramaPolicyCollectorTest#predefinedApplications* cover it.
@@ -122,6 +125,7 @@ class PanoramaPolicyCollectorTest {
                 ? new GateRow(r.gateId(), r.vendor(), r.platformRoleScope(), r.shellContext(), r.transportKind(), r.canonicalCommandKey(),
                     r.actionClass(), SignOffState.DRAFTED, r.timeoutS(), r.retryRule(), r.maxFrequency(), r.sessionReuseRule(),
                     r.unsupportedBehaviorRef(), r.secretOutputRisk(), r.safeTelemetryFields(), r.sourceDocumentPointer()) : r).toList();
+    }
     private final DiscoveryRun run = new DiscoveryRun("run-1", "palo_alto", "192.0.2.10", "synthetic-ref", "synthetic-actor",
             DiscoveryRunState.FINISHED, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty());
     private final PolicyCollectionRepository.Request scope = new PolicyCollectionRepository.Request("manager-1", "", false);
@@ -489,9 +493,10 @@ class PanoramaPolicyCollectorTest {
         }
     }
     private List<String> responses() throws Exception { return responses("panorama.xml"); }
-    private List<String> responses(String fixtureName) throws Exception {
+    private List<String> responses(String fixtureName) throws Exception { return panoramaResponses(fixtureName); }
+    static List<String> panoramaResponses(String fixtureName) throws Exception {
         String fixture;
-        try (var input = getClass().getResourceAsStream("/fixtures/policy/" + fixtureName)) {
+        try (var input = PanoramaPolicyCollectorTest.class.getResourceAsStream("/fixtures/policy/" + fixtureName)) {
             fixture = new String(Objects.requireNonNull(input).readAllBytes(), StandardCharsets.UTF_8);
         }
         Element config = PolicyXml.parse(fixture).getDocumentElement();
@@ -504,12 +509,137 @@ class PanoramaPolicyCollectorTest {
                 success(xml(PolicyXml.selectRelative(config, "devices/entry/device-group/entry").get(0))),
                 success(xml(PolicyXml.selectRelative(config, "devices/entry/device-group/entry").get(1)))));
     }
-    private static String success(String result) { return "<response status='success'><result>" + result + "</result></response>"; }
-    private static String xml(Element element) throws Exception {
+    /** A collector over the fixture's own replies, in order; {@code sent} records every request. */
+    @SuppressWarnings("unchecked")
+    static PanoramaPolicyCollector fixtureCollector(List<String> responses, List<XmlApiSpec> sent, PolicyCollectionRepository repository) {
+        var transport = mock(DeviceTransport.class);
+        AtomicInteger index = new AtomicInteger();
+        try {
+            doAnswer(invocation -> {
+                sent.add(invocation.getArgument(1));
+                var handler = (XmlApiStreamHandler<Element>) invocation.getArgument(3);
+                try (var input = new ByteArrayInputStream(responses.get(index.getAndIncrement()).getBytes(StandardCharsets.UTF_8))) {
+                    return new XmlApiStreamOutcome.Completed<>(200, handler.handle(input));
+                }
+            }).when(transport).xmlApiCallStreaming(any(), any(), any(), any());
+        } catch (Exception impossible) { throw new IllegalStateException(impossible); }
+        return new PanoramaPolicyCollector(transport, fixtureGates(), ref -> new PanCredentialMaterial("synthetic-user", new char[0]), repository);
+    }
+    static String success(String result) { return "<response status='success'><result>" + result + "</result></response>"; }
+    static String xml(Element element) throws Exception {
         var transformer = TransformerFactory.newInstance().newTransformer();
         transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
         var output = new StringWriter(); transformer.transform(new DOMSource(element), new StreamResult(output)); return output.toString();
     }
+    // ------------------------------------------------------------------------------------------------------------
+    // Palo Alto policy object inventory (PAN_POLICY_OBJECT_INVENTORY_CONTRACT 3.3, 3.4; PANINV-12): each scope is mapped and
+    // stored once right after its read, device-group snapshots keep their rule closure, and no request is added.
+
+    /** Records what each scope stored and answers with the link a real store would return. */
+    private static final class RecordingInventory {
+        final PanPolicyInventoryRepository store = mock(PanPolicyInventoryRepository.class);
+        final Map<String, List<PanScopeItem>> items = new LinkedHashMap<>();
+        final Map<String, PanScopeLink> links = new LinkedHashMap<>();
+        RecordingInventory() {
+            when(store.publish(anyString(), any(), anyString(), anyString(), anyList())).thenAnswer(call -> {
+                PanPolicyInventoryRepository.Scope scope = call.getArgument(1);
+                List<PanScopeItem> stored = call.getArgument(4);
+                items.put(scope.ref(), stored);
+                var link = new PanScopeLink(scope.depth(), scope.ref(), "generation-" + scope.depth() + "-" + scope.ref().substring(0, 8),
+                    PanScopeInventory.hash(stored));
+                links.put(scope.ref(), link);
+                return link;
+            });
+            when(store.generationsPresent(anyList())).thenReturn(true);
+        }
+    }
+    private static final class Published implements PanoramaPolicyCollector.LinkedPublish {
+        final List<PolicySnapshot> snapshots = new ArrayList<>();
+        final Map<String, List<PanScopeLink>> links = new LinkedHashMap<>();
+        @Override public void accept(PolicySnapshot snapshot, List<PanScopeLink> chain) {
+            snapshots.add(snapshot); links.put(snapshot.metadata().containerName(), chain);
+        }
+    }
+
+    @Test void inventoryStoresEachScopeOnceKeepsTheRuleClosureAndSendsNoExtraRequest() throws Exception {
+        // Control run without an inventory: the full snapshots, six requests.
+        List<XmlApiSpec> controlSent = new ArrayList<>();
+        var control = fixtureCollector(responses(), controlSent, repository).collect(run, scope, () -> true);
+        assertEquals(6, controlSent.size());
+        // Run with an inventory and a publisher that carries links.
+        List<XmlApiSpec> sent = new ArrayList<>();
+        var inventory = new RecordingInventory();
+        var published = new Published();
+        var failures = fixtureCollector(responses(), sent, repository).withInventory(inventory.store)
+            .collect(run, scope, () -> true, published);
+        assertEquals(List.of(), failures);
+        // PANINV-12: the same four request kinds in the same order, and the gate rows the collector requires are the five of F1.
+        assertEquals(controlSent.stream().map(s -> s.type() + "|" + s.formParams()).toList(), sent.stream().map(s -> s.type() + "|" + s.formParams()).toList());
+        assertEquals(6, sent.size());
+        assertEquals(4, PanPolicyGates.COMMANDS.size(), "the four approved reads of F1; the optional predefined-application read is not enabled here");
+        // Shared once and each group once: three scopes, three stores, in read order.
+        verify(inventory.store, times(3)).publish(eq("manager-1"), any(), anyString(), anyString(), anyList());
+        assertEquals(3, inventory.items.size());
+        var sharedRef = PanScopeInventory.sharedRef("manager-1");
+        assertEquals(List.of(sharedRef, PolicySnapshot.ref("manager-1", "device-group", "Synthetic parent"), PolicySnapshot.ref("manager-1", "device-group", "Synthetic child")),
+            new ArrayList<>(inventory.items.keySet()));
+        assertEquals(List.of("Synthetic address", "Synthetic dynamic", "Synthetic group", "Synthetic nested", "Synthetic HTTPS", "Synthetic services",
+            "Synthetic applications", "Synthetic tag").stream().sorted().toList(),
+            inventory.items.get(sharedRef).stream().map(PanScopeItem::name).sorted().toList());
+        // Each snapshot carries the links of its chain, Shared first, and only its rule closure.
+        var parent = published.snapshots.stream().filter(s -> s.metadata().containerName().equals("Synthetic parent")).findFirst().orElseThrow();
+        var child = published.snapshots.stream().filter(s -> s.metadata().containerName().equals("Synthetic child")).findFirst().orElseThrow();
+        assertEquals(List.of(inventory.links.get(sharedRef), inventory.links.get(parent.metadata().containerId())), published.links.get("Synthetic parent"));
+        assertEquals(List.of(inventory.links.get(sharedRef), inventory.links.get(parent.metadata().containerId()), inventory.links.get(child.metadata().containerId())),
+            published.links.get("Synthetic child"));
+        for (var snapshot : List.of(parent, child)) {
+            var full = control.stream().filter(c -> c.metadata().id().equals(snapshot.metadata().id())).findFirst().orElseThrow();
+            assertEquals(full.sections(), snapshot.sections(), "rule evaluation sees the same rules");
+            assertTrue(snapshot.objects().size() < full.objects().size());
+            snapshot.objects().forEach((id, object) -> assertEquals(full.objects().get(id), object));
+            // R-S3: the chain's stored items plus the stored closure give back the full object map exactly.
+            var chain = new ArrayList<List<PanScopeItem>>();
+            for (var link : published.links.get(snapshot.metadata().containerName())) chain.add(inventory.items.get(link.scopeRef()));
+            assertEquals(full.objects(), PanoramaPolicyMapper.reconstruct(snapshot.metadata().id(), chain, snapshot.objects()));
+        }
+    }
+
+    @Test void withoutALinkedPublisherTheSnapshotKeepsItsFullObjectMapAndNothingIsStored() throws Exception {
+        var inventory = new RecordingInventory();
+        var published = new ArrayList<PolicySnapshot>();
+        fixtureCollector(responses(), new ArrayList<>(), repository).withInventory(inventory.store).collect(run, scope, () -> true, published::add);
+        var control = fixtureCollector(responses(), new ArrayList<>(), repository).collect(run, scope, () -> true);
+        assertEquals(control.stream().map(PolicySnapshot::objects).toList(), published.stream().map(PolicySnapshot::objects).toList());
+        verifyNoInteractions(inventory.store);
+    }
+
+    @Test void anInventoryWriteFailureNeverFailsTheCollectionAndPublishesTheFullSnapshotWithAnAdvisoryGap() throws Exception {
+        var inventory = new RecordingInventory();
+        doThrow(new PolicyDatabaseFailure("synthetic", "INVENTORY_UPSERT", 1)).when(inventory.store).publish(anyString(), any(), anyString(), anyString(), anyList());
+        var published = new Published();
+        var failures = fixtureCollector(responses(), new ArrayList<>(), repository).withInventory(inventory.store)
+            .collect(run, scope, () -> true, published);
+        assertEquals(3, failures.size());
+        assertTrue(failures.stream().allMatch(f -> f.reason().equals("POLICY_DB_INVENTORY_WRITE_FAILED")));
+        var control = fixtureCollector(responses(), new ArrayList<>(), repository).collect(run, scope, () -> true);
+        assertEquals(control.stream().map(PolicySnapshot::objects).toList(), published.snapshots.stream().map(PolicySnapshot::objects).toList());
+        assertTrue(published.links.values().stream().allMatch(List::isEmpty));
+    }
+
+    @Test void aGroupReadThatFailsRecordsTheAttemptAndKeepsEarlierEvidence() throws Exception {
+        var inventory = new RecordingInventory();
+        var replies = responses();
+        replies.set(5, "<response status='error'><msg>synthetic refusal</msg></response>");
+        var published = new Published();
+        var failures = fixtureCollector(replies, new ArrayList<>(), repository).withInventory(inventory.store)
+            .collect(run, scope, () -> true, published);
+        assertEquals(1, failures.size());
+        String childRef = PolicySnapshot.ref("manager-1", "device-group", "Synthetic child");
+        verify(inventory.store).markFailed(eq("manager-1"), eq(childRef), anyString(), anyString());
+        verify(inventory.store, never()).markFailed(eq("manager-1"), eq(PanScopeInventory.sharedRef("manager-1")), anyString(), anyString());
+        assertEquals(1, published.snapshots.size());
+    }
+
     @Test void activeTranscriptDoesNotRejectPanoramaAndRetainsOnlyDerivedMeasurements() throws Exception {
         var transcript = new com.securityexpert.nexus.ui2.worker.transcript.JobTranscript();
         var sent = new ArrayList<XmlApiSpec>();

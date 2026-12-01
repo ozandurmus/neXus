@@ -31,7 +31,7 @@ function stub(objects: PolicyObjectPage, duplicates: (page: number) => Response 
 }
 function mount(meta: PolicyMetadata = metadata) { return render(<ThemeProvider theme={m3Theme}><PolicyDomainTab tab="Objects" metadata={meta} policies={[meta]} /></ThemeProvider>); }
 const UNKNOWN_READ = "Duplicate set members: UNKNOWN (cannot be read)";
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 it("opens a duplicate set with one read, lists exactly its members, and reads once", async () => {
   const { reads } = stub(objectPage([object("o1", "HOST-ALPHA-01", "d1"), object("o2", "HOST-BRAVO-02", "d2")]),
@@ -155,3 +155,34 @@ it.each([["CP", "DOM-TANGO-01"], ["PAN", "DG-TANGO-01"], ["ASA", "single"], ["FG
     expect(dialog).toHaveTextContent(NEUTRAL_SENTENCE);
     expect(dialog.textContent?.toLowerCase()).not.toContain("management server");
   });
+
+it("states what a Palo Alto object list counts, each scope's evidence age and a failed read, never a clean state for one that is not", async () => {
+  // Pin the clock to the fixture day: past 24 h the stale-snapshot status would join the inventory status (test expired 2026-12-01).
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-30T13:00:00Z"));
+  const inventory = { inventoryStatus: "COLLECTION_FAILED", inventoryReason: "PAN_SCOPE_READ_FAILED", oldestCollectedAt: "2026-11-30T09:00:00Z",
+    inventoryNote: "Objects counted: the definitions this device group can see from Shared, its ancestors and itself, one row per name.",
+    scopes: [
+      { scopeRef: "s1", scopeKind: "SHARED", scopeName: "Shared", depth: 0, collectedAt: "2026-11-30T09:00:00Z", attemptedAt: "2026-11-30T09:00:00Z", attemptStatus: "RESOLVED", objectCount: 12 },
+      { scopeRef: "s2", scopeKind: "DEVICE_GROUP", scopeName: "DG-ALPHA", depth: 1, collectedAt: "2026-11-30T10:00:00Z", attemptedAt: "2026-11-30T12:00:00Z", attemptStatus: "COLLECTION_FAILED", objectCount: 3 },
+    ] };
+  stub({ ...objectPage([object("o1", "HOST-ALPHA-01", null)]), inventory } as PolicyObjectPage, () => json(setPage([], 0, 0)));
+  mount({ ...metadata, vendor: "PAN" });
+  const note = await screen.findByRole("note", { name: "Palo Alto object inventory" });
+  expect(within(note).getByText(/Objects counted: the definitions this device group can see/)).toBeTruthy();
+  expect(within(note).getByRole("status").textContent).toContain("COLLECTION_FAILED");
+  expect(within(note).getByRole("status").textContent).toContain("retained evidence is shown with its own age");
+  const rows = within(within(note).getByRole("list", { name: "Inventory scopes" })).getAllByRole("listitem");
+  expect(rows).toHaveLength(2);
+  expect(rows[0].textContent).toContain("Shared · 12 objects");
+  expect(rows[1].textContent).toContain("DG-ALPHA · 3 objects");
+  expect(rows[1].textContent).toContain("latest read failed");
+  expect(within(note).getByText(/Oldest scope evidence collected/)).toBeTruthy();
+});
+
+it("shows no inventory block for a list that has none", async () => {
+  stub(objectPage([object("o1", "HOST-ALPHA-01", null)]), () => json(setPage([], 0, 0)));
+  mount();
+  await screen.findByText("HOST-ALPHA-01");
+  expect(screen.queryByRole("note", { name: "Palo Alto object inventory" })).toBeNull();
+});

@@ -45,6 +45,24 @@ public interface ReportRunStore {
 
     List<RunRow> list(int limit);
 
+    /**
+     * One history query. Every field is optional except {@code maskedOnly}; the visibility rule and the filters are
+     * applied in the query itself, so a page is never short because rows were dropped afterwards. The sort order is
+     * {@code requested_at} newest first, ties broken by ascending {@code run_id}; {@code beforeRequestedAt} and
+     * {@code beforeRunId} (both or neither) name the last row of the previous page and select the rows after it.
+     */
+    record RunQuery(String templateId, String state, boolean maskedOnly, Instant beforeRequestedAt, UUID beforeRunId) {
+        public RunQuery withoutCursor() {
+            return new RunQuery(templateId, state, maskedOnly, null, null);
+        }
+    }
+
+    /** The rows of one history page, at most {@code limit}, in the order described at {@link RunQuery}. */
+    List<RunRow> search(RunQuery query, int limit);
+
+    /** How many rows match the query's filters and visibility, ignoring its cursor. */
+    long count(RunQuery query);
+
     Optional<ArtefactLocation> artefact(String artefactId);
 
     /** The download audit row; throws when it cannot be written, and the download is then refused. */

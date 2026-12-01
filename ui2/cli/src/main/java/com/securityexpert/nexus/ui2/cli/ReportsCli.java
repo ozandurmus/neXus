@@ -1,8 +1,12 @@
 package com.securityexpert.nexus.ui2.cli;
 
 import java.io.IOException;
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * CLI parity for the Reports screen (Reports R1, {@code REPORTS_R1_CONTRACT.md}; the ZM-01 evidence report is generated
@@ -23,10 +27,55 @@ final class ReportsCli {
     }
 
     static void printUsage() {
-        System.out.println("  report-catalogue | report-runs [limit] | report-run <runId>   Reports: templates and permissions; history; one run (state, parameters)");
+        System.out.println("  report-catalogue | report-runs [limit] [--template ID] [--state S] [--limit N] [--before CURSOR] | report-run <runId>   Reports: templates and permissions; history; one run (state, parameters)");
         System.out.println("  report-preview <jsonBody|@file>                body: template_id, from, to, framework, projection, format, policy_id, outcome, include_blocks_appendix");
         System.out.println("  report-generate <jsonBody|@file>               same body; starts a run (202), prints the run id and state the server returns");
         System.out.println("  report-download <runId> <dest>                 the finished report file of one run (replaces an existing dest)");
+    }
+
+    private static final String RUNS_USAGE = "report-runs [limit] [--limit N] [--template ID] [--state STATE] [--before CURSOR]";
+
+    /**
+     * The history query string: the optional positional limit and the four options reach the route unchanged (the
+     * server validates template, state and cursor and clamps the limit); only a non-numeric limit is refused here.
+     */
+    private static String runsQuery(String[] args) {
+        String limit = null;
+        String template = null;
+        String state = null;
+        String before = null;
+        for (int i = 1; i < args.length; i++) {
+            String a = args[i];
+            if (a.startsWith("--")) {
+                if (i + 1 >= args.length) throw new IllegalArgumentException("usage: " + RUNS_USAGE);
+                String value = args[++i];
+                switch (a) {
+                    case "--limit" -> limit = requireSingle(limit, value);
+                    case "--template" -> template = requireSingle(template, value);
+                    case "--state" -> state = requireSingle(state, value);
+                    case "--before" -> before = requireSingle(before, value);
+                    default -> throw new IllegalArgumentException("usage: " + RUNS_USAGE);
+                }
+            } else {
+                limit = requireSingle(limit, a);
+            }
+        }
+        if (limit != null && !limit.matches("[0-9]{1,9}")) throw new IllegalArgumentException("usage: limit is a whole number");
+        List<String> parts = new ArrayList<>();
+        if (limit != null) parts.add("limit=" + limit);
+        if (template != null) parts.add("template=" + enc(template));
+        if (state != null) parts.add("state=" + enc(state));
+        if (before != null) parts.add("before=" + enc(before));
+        return parts.isEmpty() ? "" : "?" + String.join("&", parts);
+    }
+
+    private static String requireSingle(String current, String value) {
+        if (current != null) throw new IllegalArgumentException("usage: " + RUNS_USAGE);
+        return value;
+    }
+
+    private static String enc(String v) {
+        return URLEncoder.encode(v, StandardCharsets.UTF_8);
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not a reports command */
@@ -37,9 +86,7 @@ final class ReportsCli {
                 yield NexusSessionCli.print(cli.call("GET", BASE + "/catalogue", null));
             }
             case "report-runs" -> {
-                if (args.length > 2) throw new IllegalArgumentException("usage: report-runs [limit]");
-                if (args.length == 2 && !args[1].matches("[0-9]{1,9}")) throw new IllegalArgumentException("usage: limit is a whole number");
-                yield NexusSessionCli.print(cli.call("GET", BASE + "/runs" + (args.length == 2 ? "?limit=" + args[1] : ""), null));
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/runs" + runsQuery(args), null));
             }
             case "report-run" -> {
                 requireExactly(args, 2, "report-run <runId>");

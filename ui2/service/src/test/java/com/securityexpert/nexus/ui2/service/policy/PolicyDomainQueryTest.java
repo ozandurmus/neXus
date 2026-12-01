@@ -28,6 +28,12 @@ class PolicyDomainQueryTest {
     private PolicyQueryService query(boolean chunked) {
         var create = DSL.using(SQLDialect.POSTGRES);
         var tx = new JooqTransactionBoundary(DSL.using(new MockConnection(context -> {
+            // The Palo Alto inventory links of a stored snapshot (V288): none are stored for these snapshots.
+            if (context.sql().contains("from pan_policy_snapshot_scope")) {
+                var rows = create.newResult(new org.jooq.Field<?>[]{DSL.field("depth", Integer.class), DSL.field("scope_ref", String.class),
+                    DSL.field("chunk_generation", String.class), DSL.field("content_hash", String.class)});
+                return new MockResult[]{new MockResult(0, rows)};
+            }
             String scope = context.sql() + Arrays.toString(context.bindings());
             assertTrue(scope.contains("source-1")); assertTrue(scope.contains("domain-1"));
             if (context.sql().contains("from cp_policy_json_chunk")) {
