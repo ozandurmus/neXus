@@ -43,11 +43,13 @@ class PanPolicyObjectInventorySchemaTest {
 
     @Test void migratingFromTheVersionBeforeAddsOnlyTheThreeTables() throws Exception {
         Path before = Files.createTempDirectory("ui2-migrations-before-v288");
+        Path through = Files.createTempDirectory("ui2-migrations-through-v288");
         try (Stream<Path> files = Files.list(Ui2PostgresFixture.migrationDirectory())) {
             for (Path file : files.filter(f -> f.getFileName().toString().endsWith(".sql")).toList()) {
                 String name = file.getFileName().toString();
                 int version = Integer.parseInt(name.substring(1, name.indexOf("__")));
                 if (version < 288) Files.copy(file, before.resolve(name));
+                if (version <= 288) Files.copy(file, through.resolve(name));
             }
         }
         try (var fixture = Ui2PostgresFixture.create("pan_inventory_from_main")) {
@@ -58,7 +60,9 @@ class PanPolicyObjectInventorySchemaTest {
                 assertEquals(List.of(), rows(db, "select tablename from pg_tables where tablename like 'pan\\_policy\\_%'"));
                 existing = catalogue(db);
             }
-            var result = fixture.runFlyway();
+            // Later migrations (V289 and above) are applied after this check, so they cannot change what V288 alone did.
+            var result = new FlywayMigrationRunner(fixture.databaseJdbcUrl(), fixture.migrateUserSecretFile(), fixture.migratePasswordSecretFile(),
+                    "filesystem:" + through).migrate();
             assertEquals(1, result.migrationsExecuted, "only V288 is pending");
             try (var db = fixture.migrateConnection()) {
                 assertEquals(NEW_TABLES, rows(db, "select tablename from pg_tables where tablename like 'pan\\_policy\\_%' order by 1"));
@@ -68,8 +72,10 @@ class PanPolicyObjectInventorySchemaTest {
                     + "where table_name = 'pan_policy_object_inventory' and column_name = 'scope_name' and tier = 2"));
             }
         } finally {
-            try (Stream<Path> files = Files.list(before)) { for (Path file : files.toList()) Files.delete(file); }
-            Files.delete(before);
+            for (Path dir : List.of(before, through)) {
+                try (Stream<Path> files = Files.list(dir)) { for (Path file : files.toList()) Files.delete(file); }
+                Files.delete(dir);
+            }
         }
     }
 

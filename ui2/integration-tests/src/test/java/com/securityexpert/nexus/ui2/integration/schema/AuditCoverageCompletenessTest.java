@@ -78,7 +78,9 @@ class AuditCoverageCompletenessTest {
             Map.entry("zone_matrix_revision", Set.of("tr_audit_zone_matrix_revision")),               // V216
             Map.entry("zone_matrix_access_log", Set.of("tr_audit_zone_matrix_access_log")),           // V216
             // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
-            Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")));
+            Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")),
+            // event trigger claim column and settings: the kill-switch rows, changed only through the audited security_admin path
+            Map.entry("event_trigger_settings", Set.of("tr_audit_event_trigger_settings")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each

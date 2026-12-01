@@ -216,6 +216,11 @@ def scan_repository(repository_root: Path) -> PrivacyReport:
         if ".git" in parts_lower:
             skipped += 1
             continue
+        if len(parts_lower) >= 3 and parts_lower[0] == "ui2" and parts_lower[2] == "build":
+            # ui2/<module>/build is Gradle output, ignored by ui2/.gitignore ("build/"); the lane harness runs module
+            # tests in parallel with this scan, so half-written JUnit XML there must not fail the gate (2026-12-02).
+            skipped += 1
+            continue
         if any(part in FORBIDDEN_DIRS_ANYWHERE for part in parts_lower):
             # Known tool/cache directories are intentionally ignored by Git and
             # are not part of the repository candidate. Do not scan their

@@ -109,3 +109,19 @@ def test_scanner_self_exemption_follows_the_exported_layout(tmp_path):
     findings = scan_repository(current).findings
     assert findings
     assert all(f.path == "utils/repository_privacy.py" for f in findings)
+
+
+def test_ui2_gradle_build_output_is_skipped_but_source_beside_it_is_scanned(tmp_path):
+    # ui2/<module>/build is gitignored Gradle output; a half-written, non-UTF-8 JUnit XML there must not fail the scan.
+    junit = tmp_path / "ui2/worker/build/test-results/test/TEST-x.xml"
+    junit.parent.mkdir(parents=True, exist_ok=True)
+    junit.write_bytes(b"<testsuite>\xff\xfe partial")
+    _write(tmp_path, "ui2/worker/NOTES.md", "endpoint: 10.23.45.67\n")
+    report = scan_repository(tmp_path)
+    assert {f.path for f in report.findings} == {"ui2/worker/NOTES.md"}
+
+
+def test_a_build_directory_outside_ui2_modules_is_still_scanned(tmp_path):
+    _write(tmp_path, "docs/build/notes.md", "endpoint: 10.23.45.67\n")
+    report = scan_repository(tmp_path)
+    assert {f.path for f in report.findings} == {"docs/build/notes.md"}

@@ -1,15 +1,19 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
+import FormControlLabel from "@mui/material/FormControlLabel";
+import Radio from "@mui/material/Radio";
+import RadioGroup from "@mui/material/RadioGroup";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { createLogSuppression, revokeLogSuppression, type LogFinding } from "../auth/adminApi";
+import { createLogSuppression, getLogCohortPreview, revokeLogSuppression, type LogCohortPreview, type LogFinding } from "../auth/adminApi";
 import { M3Button } from "../shell/M3Widgets";
 import { describeApiError } from "../shell/apiErrorText";
 import { m3 } from "../theme/m3Theme";
 import {
-  SUPPRESSION_MAX_DAYS, SUPPRESSION_MAX_REASON, suppressionConfirmText, suppressionInputError, suppressionNotOffered, suppressionRuleKey,
+  SUPPRESSION_MAX_DAYS, SUPPRESSION_MAX_REASON, cohortChoiceLabel, cohortOffered, suppressionConfirmText, suppressionInputError,
+  suppressionNotOffered, suppressionRequest, suppressionRuleKey, type SuppressionScope,
 } from "./logFindingsModel";
 
 /**
@@ -23,7 +27,19 @@ export function SuppressControl({ finding, onDone }: { readonly finding: LogFind
   const [reason, setReason] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scope, setScope] = useState<SuppressionScope>("DEVICES");
+  // The cohort of this finding's device (same vendor, same log source) as the server knows it today; null until read or when unknown.
+  const [cohort, setCohort] = useState<LogCohortPreview | null>(null);
   const notOffered = suppressionNotOffered(finding);
+  const formOpen = step !== "closed";
+  useEffect(() => {
+    if (!formOpen || notOffered) return;
+    let live = true;
+    getLogCohortPreview(finding.device_id, finding.source_key)
+      .then((a) => { if (live) setCohort(a.cohort_preview ?? null); }, () => { if (live) setCohort(null); });
+    return () => { live = false; };
+  }, [formOpen, notOffered, finding.device_id, finding.source_key]);
+  const cohortChosen = scope === "COHORT" && cohortOffered(cohort);
   if (notOffered) {
     return finding.review_state === "SUPPRESSED" ? null : (
       <Typography data-testid="suppress-not-offered" variant="caption" sx={{ display: "block", mt: 0.75, color: m3.onSurfaceVar }}>{notOffered}</Typography>
@@ -33,7 +49,7 @@ export function SuppressControl({ finding, onDone }: { readonly finding: LogFind
   const confirm = () => {
     setBusy(true);
     setError(null);
-    createLogSuppression({ rule_key: suppressionRuleKey(finding), device_ids: [finding.device_id], days: Number(days), reason: reason.trim() })
+    createLogSuppression(suppressionRequest(finding, scope, cohort, Number(days), reason.trim()))
       .then(() => { setStep("closed"); onDone(); }, (err) => setError(describeApiError(err)))
       .finally(() => setBusy(false));
   };
@@ -48,7 +64,14 @@ export function SuppressControl({ finding, onDone }: { readonly finding: LogFind
     <Stack data-testid="suppress-form" spacing={1} sx={{ mt: 1, border: `1px solid ${m3.outlineVar}`, borderRadius: 1.5, p: 1.25 }}>
       {step === "form" ? (
         <>
-          <Typography variant="body2" sx={{ fontWeight: 600 }}>{`Suppress ${suppressionRuleKey(finding)} on this device`}</Typography>
+          <Typography variant="body2" sx={{ fontWeight: 600 }}>{`Suppress ${suppressionRuleKey(finding)} ${cohortChosen ? "for the cohort" : "on this device"}`}</Typography>
+          <RadioGroup aria-label="Suppression scope" value={cohortChosen ? "COHORT" : "DEVICES"} onChange={(e) => setScope(e.target.value as SuppressionScope)}>
+            <FormControlLabel value="DEVICES" control={<Radio size="small" />} label="These devices (this device only)" />
+            <FormControlLabel value="COHORT" control={<Radio size="small" />} disabled={!cohortOffered(cohort)} label={cohortChoiceLabel(cohort)} />
+          </RadioGroup>
+          {!cohortOffered(cohort) && cohort?.note && (
+            <Typography data-testid="suppress-cohort-note" variant="caption" sx={{ color: m3.onSurfaceVar }}>{cohort.note}</Typography>
+          )}
           <TextField label={`Days (1 to ${SUPPRESSION_MAX_DAYS})`} size="small" value={days} onChange={(e) => setDays(e.target.value)} sx={{ maxWidth: 200 }}
             inputProps={{ inputMode: "numeric", "aria-label": "Suppression days" }} />
           <TextField label="Reason" size="small" required multiline minRows={2} value={reason} onChange={(e) => setReason(e.target.value)}
@@ -61,7 +84,7 @@ export function SuppressControl({ finding, onDone }: { readonly finding: LogFind
         </>
       ) : (
         <>
-          <Typography data-testid="suppress-confirm-text" variant="body2">{suppressionConfirmText(finding, Number(days))}</Typography>
+          <Typography data-testid="suppress-confirm-text" variant="body2">{suppressionConfirmText(finding, Number(days), cohortChosen ? "COHORT" : "DEVICES", cohort)}</Typography>
           <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{`Reason: ${reason.trim()}`}</Typography>
           <Stack direction="row" spacing={1}>
             <M3Button emphasis="filled" onClick={confirm} disabled={busy}>Confirm suppression</M3Button>
