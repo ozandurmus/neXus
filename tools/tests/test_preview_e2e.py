@@ -1520,7 +1520,15 @@ def test_preview_claim_sql_resolves_all_placeholders_with_open_window(monkeypatc
         assert set(joined.split(',')) == set(fleet_types)
         # The claim predicate's window, after the SET clause (which also stamps admitted_window_end, V263).
         boundaries = re.findall(r"CAST\(''([^']+)'' AS timestamptz\)", sql.split('WHERE job_id = (', 1)[1])
-        start, end = map(datetime.fromisoformat, boundaries[:2])
+        # First the event-trigger backup blackout ({10}/{11}, EventTriggerWindowGuard 01:45-03:00 in the job-window
+        # zone, as JooqJobLeaseDao binds it), then the scheduled backup window ({4}/{5}).
+        blackout_start, blackout_end = map(datetime.fromisoformat, boundaries[:2])
+        assert (blackout_start.hour, blackout_start.minute, blackout_start.second) == (1, 45, 0)
+        assert (blackout_end.hour, blackout_end.minute, blackout_end.second) == (3, 0, 0)
+        assert blackout_start.date() == blackout_end.date()
+        assert blackout_start.utcoffset().total_seconds() == blackout_end.utcoffset().total_seconds() == 10800
+        start, end = map(datetime.fromisoformat, boundaries[2:4])
+        assert start.date() == blackout_start.date()
         assert (start.hour, start.minute, start.second) == (2, 0, 0)
         assert (end - start).total_seconds() == 3600
         assert start.utcoffset().total_seconds() == 10800
@@ -1534,14 +1542,14 @@ def test_preview_claim_sql_rejects_new_unresolved_placeholder(monkeypatch):
     def added_placeholder(path, *args, **kwargs):
         source = read_text(path, *args, **kwargs)
         if path.name == 'ClaimStatementText.java':
-            source = source.replace("WHERE state = 'REQUESTED'", "WHERE state = 'REQUESTED' AND {10}")
+            source = source.replace("WHERE state = 'REQUESTED'", "WHERE state = 'REQUESTED' AND {12}")
         return source
 
     monkeypatch.setattr(Path, 'read_text', added_placeholder)
     monkeypatch.setattr(preview, 'load', local_load)
     monkeypatch.setattr(preview, 'k', lambda *a, **kw: statements.append(kw['input']) or 't')
 
-    with pytest.raises(RuntimeError, match=r'unresolved placeholders: \{10\}'):
+    with pytest.raises(RuntimeError, match=r'unresolved placeholders: \{12\}'):
         preview.assert_module_claims(ROOT, preview.worker_templates(ROOT))
 
     assert not any('DO $$' in sql for sql in statements)

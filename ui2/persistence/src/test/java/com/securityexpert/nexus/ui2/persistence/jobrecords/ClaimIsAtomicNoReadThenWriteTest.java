@@ -52,8 +52,11 @@ class ClaimIsAtomicNoReadThenWriteTest {
         assertEquals(1, updateStatementCount, "the claim statement must be exactly one UPDATE jobs statement");
         assertEquals(1, forUpdateCount, "exactly one FOR UPDATE SKIP LOCKED row-locking clause");
         assertEquals(1, returningCount, "the claim statement must carry exactly one RETURNING clause");
-        assertEquals(9, selectCount,
-                "the claim must include its lock, owner fence, candidate, device exclusion, and global capacity predicates in one statement");
+        // Exact on purpose (never >=): 9 before V291; +3 since V291 for the three kill-switch reads of an event-triggered
+        // job (event_trigger_settings GLOBAL, VENDOR, EVENT_SOURCE; PO record 2026-11-26 Q6 safeguard 4). Any other new
+        // SELECT in the claim must change this number and say why.
+        assertEquals(12, selectCount,
+                "the claim must include its lock, owner fence, candidate, device exclusion, global capacity and the three kill-switch reads of an event-triggered job in one statement");
         assertTrue(sql.contains("FOR UPDATE SKIP LOCKED"), "must use FOR UPDATE SKIP LOCKED (C2 §4.1)");
         assertTrue(sql.contains("pg_advisory_xact_lock(294611)"),
                 "the global inventory limit must serialize concurrent claims");
