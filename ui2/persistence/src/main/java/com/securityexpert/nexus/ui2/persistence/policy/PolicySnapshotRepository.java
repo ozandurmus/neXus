@@ -158,6 +158,21 @@ public final class PolicySnapshotRepository {
                 + "order by collected_at desc, revision_id desc limit 200 offset {2}", policyId, ruleId, (long) page * 200)
                 .map(row -> row.get("revision", String.class)));
     }
+    /** One recorded rule change (added or modified): the history rule key and the snapshot rule id; no field content. */
+    public record RuleChange(String ruleKey, String ruleId) {}
+    /**
+     * The rules recorded as added or modified inside {@code [dayStart, dayEnd)} (amendment ROU section 6.4, RULE_CHANGED). An
+     * entry's time is the rule's own last-modified time when it is readable, else the collection time (the same clock as the
+     * change report); the first capture of a policy is not a change and is left out, as are removed entries and every field value.
+     */
+    public List<RuleChange> ruleChangesInDay(String policyId, java.time.Instant dayStart, java.time.Instant dayEnd) {
+        return transactions.inTransaction(db -> db.fetch("select distinct rule_key, rule_id from policy_rule_history "
+                + "where policy_id = {0} and change_type in ('added', 'modified') and not initial_capture "
+                + "and coalesce(fn_policy_change_time(changed_on), collected_at) >= {1}::timestamptz "
+                + "and coalesce(fn_policy_change_time(changed_on), collected_at) < {2}::timestamptz "
+                + "order by rule_key, rule_id", policyId, dayStart.toString(), dayEnd.toString())
+                .map(row -> new RuleChange(row.get("rule_key", String.class), row.get("rule_id", String.class))));
+    }
     /**
      * SQL twin of {@code PolicySnapshot#ruleComplete} over a stored snapshot document: true when some failure is neither
      * advisory ({@code PolicySnapshot.ADVISORY_REASONS}) nor the explicit UNKNOWN NAT part ({@code PolicySnapshot#unknownPart}),
