@@ -46,10 +46,18 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
  * device; when two kinds cover one finding the failover window wins, then the upgrade, then the policy install. Anything
  * else, and a marker template of S at least 0.8 (a DIMM does not fail because of a failover), is left as it is. The
  * HA-role-change window is not built: no sourced role-change history exists.</p>
+ *
+ * <p><b>Upgrade novelty</b> (design 6.4, version segments; PO 2026-11-30, B19): while the device's current software
+ * version segment is still learning (fewer than {@value LogSeverity#MIN_BASELINE_DAYS} usable days), a template that is new on
+ * the device but not rare among the other cohort devices already on the same version ({@link VersionSegment}) is not
+ * {@code FLEET_RARE}: it carries the label {@value #UPGRADE_NOVELTY_LABEL}, and when {@code NEW_ON_DEVICE} is then its only kind
+ * it is INFO with the rule {@value #UPGRADE_NOVELTY_RULE}. A template rare on that version stays {@code FLEET_RARE}. No segment
+ * (an unknown version, a segment that is not learning, a version cohort under {@value LogSeverity#MIN_COHORT}), an expected
+ * window that applies, or a marker template of S at least 0.8 leaves the finding exactly as it would be without this rule.</p>
  */
 public final class LayerBEvaluator {
     public static final String RULE_ID = "layer-b-statistics";
-    public static final String RULE_VERSION = "p2-1";
+    public static final String RULE_VERSION = "p2-2";
     public static final String CONFIG_VERSION = "p2-config-1";
     /** The marker id of every layer-B finding of a source ({@code tpl.cp_messages}); the key token is the template id. */
     public static final String MARKER_PREFIX = "tpl.";
@@ -69,6 +77,9 @@ public final class LayerBEvaluator {
     /** The severity rule of a finding inside the window after a policy install on the device (design 4.6). */
     public static final String EXPECTED_WINDOW_POLICY_INSTALL_RULE = "B_EXPECTED_WINDOW_POLICY_INSTALL";
     public static final String EXPECTED_WINDOW_LABEL = "EXPECTED_WINDOW";
+    /** The kind-independent label (and severity rule) of a template new after an upgrade but common on that version (design 6.4). */
+    public static final String UPGRADE_NOVELTY_LABEL = "UPGRADE_NOVELTY";
+    public static final String UPGRADE_NOVELTY_RULE = "B_UPGRADE_NOVELTY";
     /** The design names no margin around a window: none, in one place, so a later decision changes one line. */
     static final Duration EXPECTED_WINDOW_MARGIN = Duration.ZERO;
     /**
@@ -140,6 +151,30 @@ public final class LayerBEvaluator {
     }
 
     /**
+     * The device's current software version segment on the day (design 6.4): {@code versionKey} is the opaque version text (never
+     * parsed or ordered), {@code segmentUsableDays} the indexed days of this device and source since its current stretch was first
+     * observed, {@code cohort} the other cohort devices of the same source whose current stretch has the same key and is itself
+     * at least {@value LogSeverity#MIN_BASELINE_DAYS} indexed days old, and {@code otherDevices} how many of them carry each
+     * template in the rolling window. Absent from {@code otherDevices} means none. Fail closed: {@link #applies} is false unless
+     * the segment is still learning and the version cohort is large enough.
+     */
+    public record VersionSegment(String versionKey, int segmentUsableDays, int cohort, Map<String, Integer> otherDevices) {
+        public VersionSegment {
+            otherDevices = Map.copyOf(otherDevices);
+        }
+
+        /** True when the device's segment is learning and the version cohort has at least {@value LogSeverity#MIN_COHORT} devices. */
+        public boolean applies() {
+            return versionKey != null && segmentUsableDays < LogSeverity.MIN_BASELINE_DAYS && cohort >= LogSeverity.MIN_COHORT;
+        }
+
+        /** The prevalence of a template in the version cohort. */
+        Prevalence prevalence(String templateId) {
+            return new Prevalence(cohort, otherDevices.getOrDefault(templateId, 0));
+        }
+    }
+
+    /**
      * Everything one device-day evaluation reads. {@code baselineDays} is 0 when no baseline is usable; a template absent
      * from {@code baselines} then has median 0, MAD 0 and periodicity 0 over those days.
      */
@@ -148,7 +183,19 @@ public final class LayerBEvaluator {
             Map<String, Baseline> baselines, Map<String, Prevalence> prevalence, boolean prevalenceFromCatalog,
             Map<String, LocalDate> deviceFirstSeen, Map<String, LocalDate> fleetFirstSeen, boolean dayFullyEvaluated,
             String coverageState, LocalDateTime spanStart, LocalDateTime spanEnd, boolean markersOff,
-            List<ExpectedWindow> expectedWindows) {
+            List<ExpectedWindow> expectedWindows, VersionSegment versionSegment) {
+        /** No version segment: no upgrade novelty is judged. */
+        public DayInput(String deviceId, String sourceKey, LocalDate day, String catalogVersion, int historyDays,
+                List<TemplateDay> templates, Set<String> knownOnDevice, int baselineDays, boolean baselineFromCatalog,
+                Map<String, Baseline> baselines, Map<String, Prevalence> prevalence, boolean prevalenceFromCatalog,
+                Map<String, LocalDate> deviceFirstSeen, Map<String, LocalDate> fleetFirstSeen, boolean dayFullyEvaluated,
+                String coverageState, LocalDateTime spanStart, LocalDateTime spanEnd, boolean markersOff,
+                List<ExpectedWindow> expectedWindows) {
+            this(deviceId, sourceKey, day, catalogVersion, historyDays, templates, knownOnDevice, baselineDays,
+                    baselineFromCatalog, baselines, prevalence, prevalenceFromCatalog, deviceFirstSeen, fleetFirstSeen,
+                    dayFullyEvaluated, coverageState, spanStart, spanEnd, markersOff, expectedWindows, null);
+        }
+
         /** No expected window: nothing is labelled. */
         public DayInput(String deviceId, String sourceKey, LocalDate day, String catalogVersion, int historyDays,
                 List<TemplateDay> templates, Set<String> knownOnDevice, int baselineDays, boolean baselineFromCatalog,
@@ -195,6 +242,8 @@ public final class LayerBEvaluator {
                     && t.peakHour() >= xMin;
             Prevalence p = in.prevalence().getOrDefault(t.templateId(), new Prevalence(0, 0));
             boolean rare = fleetRare(p.cohort(), p.otherDevices()) && (isNew || spike);
+            boolean upgradeNovelty = isNew && upgradeNoveltyApplies(in, t, s);
+            if (upgradeNovelty) rare = false; // new on the device, common on the version it is now on: not fleet-rare
             List<String> kinds = new ArrayList<>();
             if (rare) kinds.add("FLEET_RARE");
             if (spike) kinds.add("RATE_SPIKE");
@@ -204,7 +253,7 @@ public final class LayerBEvaluator {
             double c = LayerBScore.change(isNew, cRate, false, false);
             out.add(row(in, t.templateId(), t.markerId(), t.provisional(), t.text(), s, kinds, r, c,
                     rateEvaluable ? z : null, rateEvaluable ? m : null, rateEvaluable ? mad : null, t.lines(), t.peakHour(),
-                    t.first(), t.last(), t.pointers(), p, b == null ? 0 : b.presenceDays(), learning));
+                    t.first(), t.last(), t.pointers(), p, b == null ? 0 : b.presenceDays(), learning, upgradeNovelty));
         }
         if (rateEvaluable && in.spanStart() != null && in.spanEnd() != null
                 && !Duration.between(in.spanStart(), in.spanEnd()).minus(SILENCE_MIN_SPAN).isNegative()) {
@@ -216,12 +265,26 @@ public final class LayerBEvaluator {
                 double c = LayerBScore.change(false, 0.0, false, true);
                 out.add(row(in, b.templateId(), b.markerId(), b.templateId().startsWith("p"), b.text(), s, List.of("SILENCE"), r, c,
                         LayerBScore.z(0, b.median(), b.mad()), b.median(), b.mad(), 0, 0, in.spanStart(), in.spanEnd(),
-                        List.of(), p, b.presenceDays(), learning));
+                        List.of(), p, b.presenceDays(), learning, false));
             }
         }
         List<FindingRow> grouped = groupIncidents(in.deviceId(), in.day(), out);
         grouped.sort(Comparator.comparingDouble((FindingRow f) -> -f.layerB().score()).thenComparing(f -> f.layerB().templateId()));
         return grouped;
+    }
+
+    /**
+     * Whether a template that is new on the device is judged against the version cohort (design 6.4): a version segment that
+     * applies, the template not rare among the cohort devices already on that version, no expected window over the finding, and
+     * not a marker template of S at least {@value #EXPECTED_WINDOW_UNCAPPED_WEIGHT} (never softened by an upgrade).
+     */
+    private static boolean upgradeNoveltyApplies(DayInput in, TemplateDay t, double s) {
+        VersionSegment segment = in.versionSegment();
+        if (segment == null || !segment.applies()) return false;
+        if (t.markerId() != null && s >= EXPECTED_WINDOW_UNCAPPED_WEIGHT) return false;
+        if (expectedWindowKind(in, t.markerId(), s, t.first(), t.last()) != null) return false; // the window wins
+        Prevalence onVersion = segment.prevalence(t.templateId());
+        return !fleetRare(onVersion.cohort(), onVersion.otherDevices());
     }
 
     /**
@@ -256,11 +319,15 @@ public final class LayerBEvaluator {
 
     private static FindingRow row(DayInput in, String templateId, String markerId, boolean provisional, String text, double s, List<String> kinds,
             double r, double c, Double z, Double m, Double mad, long lines, int peak, LocalDateTime start, LocalDateTime end,
-            List<Pointer> pointers, Prevalence p, int presenceDays, boolean learning) {
+            List<Pointer> pointers, Prevalence p, int presenceDays, boolean learning, boolean upgradeNovelty) {
         String[] sev = floor(severity(kinds, s));
+        if (upgradeNovelty && kinds.size() == 1 && kinds.get(0).equals("NEW_ON_DEVICE")) {
+            sev = new String[] {LogSeverity.FINDING_INFO, UPGRADE_NOVELTY_RULE};
+        }
         ExpectedWindow.Kind expected = expectedWindowKind(in, markerId, s, start, end);
         List<String> labels = new ArrayList<>();
         if (learning) labels.add("BASELINE_LEARNING");
+        if (upgradeNovelty) labels.add(UPGRADE_NOVELTY_LABEL);
         if (provisional) labels.add("PROVISIONAL_TEMPLATE");
         if (z != null && in.baselineFromCatalog()) labels.add("CATALOG_BASELINE");
         if (in.prevalenceFromCatalog()) labels.add("CATALOG_PREVALENCE");

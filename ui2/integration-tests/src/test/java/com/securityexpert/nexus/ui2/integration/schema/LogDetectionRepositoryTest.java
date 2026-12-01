@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.integration.schema;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -509,6 +510,37 @@ class LogDetectionRepositoryTest {
             assertEquals(List.of("dev-a|2026-11-24T11:00"), repository.installEventWindows(List.of("dev-a"),
                     LocalDateTime.of(2026, 11, 24, 11, 0), LocalDateTime.of(2026, 11, 24, 11, 5)).stream().map(w -> w.deviceId() + "|" + w.eventLocal()).toList());
             assertEquals(List.of(), repository.installEventWindows(List.of(), LocalDateTime.of(2026, 11, 24, 0, 0), LocalDateTime.of(2026, 11, 25, 0, 0)));
+        }
+    }
+
+    @Test
+    void currentSoftwareStretchesAreTheNewestStretchPerAskedDeviceAsAnOpaqueKey() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_software_stretches")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            try (var db = fixture.migrateConnection()) {
+                String cred = Ui2Rows.insertCredentialReference(db);
+                for (String d : List.of("dev-a", "dev-b", "dev-c", "dev-d")) Ui2Rows.insertDevice(db, d, cred, "ENROLLED");
+                // dev-a: two stretches, the newer one with a hotfix level; the older one must not be returned
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "source) values ('dev-a', 'check_point', 'v-one', timestamptz '2026-11-01 00:00:00+00', timestamptz '2026-11-10 00:00:00+00', 'inventory')");
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, hotfix_level, first_seen_at, "
+                        + "last_seen_at, previous_software_version, previous_last_seen_at, source) values ('dev-a', 'check_point', 'V-Two', 'jumbo-9', "
+                        + "timestamptz '2026-11-12 08:00:00+00', timestamptz '2026-11-24 09:00:00+00', 'v-one', timestamptz '2026-11-10 00:00:00+00', 'inventory')");
+                // dev-b: one stretch without a hotfix level (the key ends with the separator and an empty hotfix)
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "source) values ('dev-b', 'check_point', 'v-one', timestamptz '2026-11-05 00:00:00+00', timestamptz '2026-11-24 00:00:00+00', 'inventory')");
+                // dev-c: not asked for; dev-d: no row at all
+                audited(db, "insert into device_software_version_history(device_id, vendor, software_version, first_seen_at, last_seen_at, "
+                        + "source) values ('dev-c', 'check_point', 'v-one', timestamptz '2026-11-05 00:00:00+00', timestamptz '2026-11-24 00:00:00+00', 'inventory')");
+            }
+            var stretches = repository.currentSoftwareStretches(List.of("dev-b", "dev-a", "dev-d", "dev-unknown"));
+            assertEquals(List.of("dev-a|V-Two|jumbo-9", "dev-b|v-one|"), stretches.stream().map(s -> s.deviceId() + "|" + s.versionKey()).toList(),
+                    "the newest stretch per device only, ordered by device id; no row gives no entry; version text is not case folded");
+            assertEquals(Instant.parse("2026-11-12T08:00:00Z"), stretches.get(0).firstSeenAt());
+            assertEquals("v-one", stretches.get(0).previousSoftwareVersion());
+            assertNull(stretches.get(1).previousSoftwareVersion(), "a first observation has no recorded earlier version");
+            assertEquals(List.of(), repository.currentSoftwareStretches(List.of()));
         }
     }
 

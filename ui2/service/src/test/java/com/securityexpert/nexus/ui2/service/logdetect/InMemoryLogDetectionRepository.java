@@ -36,6 +36,8 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     /** The upgrade and policy-install events the fake holds (absolute instants), and the install events (device-local times). */
     final List<EventWindow> eventWindows = new ArrayList<>();
     final List<LocalEventWindow> installEventWindows = new ArrayList<>();
+    /** Current software stretches by device id (the newest row of the version history). */
+    final Map<String, SoftwareStretch> softwareStretches = new TreeMap<>();
     /** When set, the event reads fail with it (a failing source gives no window, never a guessed one). */
     RuntimeException eventReadFailure;
     /** When set, a finding that an active suppression holds reads as SUPPRESSED, like the SQL of the Jooq repository. */
@@ -370,6 +372,13 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
                 && !w.eventLocal().isBefore(from) && w.eventLocal().isBefore(to))
                 .sorted(Comparator.comparing(LocalEventWindow::deviceId).thenComparing(LocalEventWindow::eventLocal)
                         .thenComparing(LocalEventWindow::eventRef)).toList();
+    }
+
+    @Override
+    public List<SoftwareStretch> currentSoftwareStretches(Collection<String> deviceIds) {
+        if (eventReadFailure != null) throw eventReadFailure;
+        return softwareStretches.values().stream().filter(s -> deviceIds.contains(s.deviceId()))
+                .sorted(Comparator.comparing(SoftwareStretch::deviceId)).toList();
     }
 
     @Override
