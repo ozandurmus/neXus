@@ -830,15 +830,15 @@ migration; a step that finds it needs one stops and asks.
 
 ZM-1 to ZM-42 stay true unchanged. Each row below is `PLANNED` until the delivery step that proves it ships.
 
-- `AF-1` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af1_onDemandEvaluationOfAnAsaPolicyReadsOnlyTheStoredSnapshotAndNeverTheDeviceDirectory` and `Ui2ArchitectureTest.af1_asa_zone_matrix_evaluation_reads_only_the_stored_snapshot`) A run on an ASA or FortiGate policy issues no device command and reads only the stored
+- `AF-1` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af1_onDemandEvaluationOfAnAsaPolicyReadsOnlyTheStoredSnapshotAndNeverTheDeviceDirectory` and `Ui2ArchitectureTest.af1_asa_zone_matrix_evaluation_reads_only_the_stored_snapshot`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af1_onDemandEvaluationOfAFortiGatePolicyReadsOnlyTheStoredSnapshotAndTheListingKeepsItsNotEvaluatedWording` and `Ui2ArchitectureTest.af1_fortigate_zone_matrix_evaluation_reads_only_the_stored_snapshot`) A run on an ASA or FortiGate policy issues no device command and reads only the stored
   configuration artefact through the existing service (architecture test, like ZM-13).
-- `AF-2` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af2_interfaceNamesEqualToZoneNamesGiveTheSameFindingsAsUnrelatedNames`) Interface, `nameif`, FortiGate zone and VDOM names never place an address in a matrix zone: a
+- `AF-2` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af2_interfaceNamesEqualToZoneNamesGiveTheSameFindingsAsUnrelatedNames`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af2_interfaceAndZoneNamesEqualToMatrixZoneNamesGiveTheSameFindingsAsUnrelatedNames`) Interface, `nameif`, FortiGate zone and VDOM names never place an address in a matrix zone: a
   fixture whose interface names equal zone names gives findings identical to one with unrelated names.
-- `AF-3` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af3_permitIsAViolationAndDenyAndInactiveAreCountedNotEvaluated`) An ASA `permit` ACE or FortiGate `accept` policy between a `DENY_ALL` pair is a VIOLATION; ASA
+- `AF-3` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af3_permitIsAViolationAndDenyAndInactiveAreCountedNotEvaluated`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af3_acceptIsAViolationAndDenyAndDisabledAreCountedNotEvaluated`) An ASA `permit` ACE or FortiGate `accept` policy between a `DENY_ALL` pair is a VIOLATION; ASA
   `deny`, `inactive` and FortiGate `deny` or `status disable` produce none and are counted.
-- `AF-4` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af4_timeRangeGivesViolationWithTimeIgnoredAndOnlyThatRule`) An ASA ACE with a `time-range`, or a FortiGate policy with a schedule other than `always`, in a
+- `AF-4` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af4_timeRangeGivesViolationWithTimeIgnoredAndOnlyThatRule`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af4_aScheduleOtherThanAlwaysGivesViolationWithTimeIgnoredAndOnlyThatPolicy`) An ASA ACE with a `time-range`, or a FortiGate policy with a schedule other than `always`, in a
   `DENY_ALL` pair is a VIOLATION with `TIME_IGNORED`; a fixture proves the schedule key is read.
-- `AF-5` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af5_userGroupAndSecurityGroupGiveIdentityIgnoredOnAViolation` (ASA half; FortiGate stays AFD-2)) An ASA ACE with `user`, `user-group` or `security-group` gives `IDENTITY_IGNORED`; a FortiGate policy
+- `AF-5` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af5_userGroupAndSecurityGroupGiveIdentityIgnoredOnAViolation` (ASA half); AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af5_usersGroupsAndFssoGroupsGiveDependsOnUserIdentityAndNeverIdentityIgnored` (FortiGate half)) An ASA ACE with `user`, `user-group` or `security-group` gives `IDENTITY_IGNORED`; a FortiGate policy
   with users or groups gives NOT_EVALUABLE "depends on user identity" until the Product Owner decides Q7 option A,
   then `IDENTITY_IGNORED`.
 - `AF-6` `PLANNED` An ASA ACL bound to two interfaces yields one headline entry per ACE (Q4).
@@ -850,12 +850,12 @@ ZM-1 to ZM-42 stay true unchanged. Each row below is `PLANNED` until the deliver
   `ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED`; the policy never shows "no violations".
 - `AF-10` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af10_aclNamedByAnUnparsedLineIsUseUnknownNeverNotBoundAndOtherAclsAreCounted`) An ACL with an unparsed reference is counted as use `UNKNOWN`, never "unused" and never clean;
   `ACL_NOT_BOUND` only when no recognised or unparsed use exists.
-- `AF-11` `PLANNED` A FortiGate policy whose destination is a VIP is evaluated in the original and the mapped view; a
+- `AF-11` `AUTOMATED_VALIDATED` (AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af11_aViolationProvenOnlyInTheMappedViewCountsWithNatMayApply` and `af11_aVipWhoseMappedAddressDoesNotResolveIsNeverCompliant`) A FortiGate policy whose destination is a VIP is evaluated in the original and the mapped view; a
   mapped-view-only violation carries `NAT_MAY_APPLY`; an unresolved mapped address is never COMPLIANT.
-- `AF-12` `PLANNED` A FortiGate setting absent without a cited default gives NOT_EVALUABLE "default setting unproven"
+- `AF-12` `AUTOMATED_VALIDATED` (AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af12_aMissingScheduleGivesDefaultSettingUnprovenAndIncompleteCoverage`) A FortiGate setting absent without a cited default gives NOT_EVALUABLE "default setting unproven"
   and coverage `INCOMPLETE`.
-- `AF-13` `PLANNED` FortiGate `action ipsec`, ISDB and negated cells give their fixed-list reasons, never COMPLIANT.
-- `AF-14` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af14_anyGivesIpv6NotEvaluatedForCompliantWhileAny4DoesNot` (ASA half; FortiGate stays AFD-2)) An ASA `any` gives "IPv6 not evaluated" for COMPLIANT while `any4` does not; a FortiGate rule with
+- `AF-13` `AUTOMATED_VALIDATED` (AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af13_ipsecIsdbNegatedAndUnreadServicesGiveFixedReasonsAndNeverCompliant`) FortiGate `action ipsec`, ISDB and negated cells give their fixed-list reasons, never COMPLIANT.
+- `AF-14` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af14_anyGivesIpv6NotEvaluatedForCompliantWhileAny4DoesNot` (ASA half); AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af14_aFortiGateRuleWithAnIpv6AddressCellIsNeverCompliantWhileTheIpv4OnlyRuleIs` (FortiGate half)) An ASA `any` gives "IPv6 not evaluated" for COMPLIANT while `any4` does not; a FortiGate rule with
   an IPv6 address cell is never COMPLIANT while IPv6 is not evaluated.
 - `AF-15` `PLANNED` An `in` or `global` ASA violation on a device with an `out` access-group carries
   `OTHER_ORDERED_LAYERS_UNKNOWN` and is outside the headline; without one it is a plain VIOLATION.
@@ -870,7 +870,7 @@ ZM-1 to ZM-42 stay true unchanged. Each row below is `PLANNED` until the deliver
   `PLANNED` until its second half ships.
 - `AF-20` `PLANNED` The largest ASA and FortiGate snapshot against a 500-zone version at the block cap run within 30
   seconds and 512 MB additional heap.
-- `AF-21` `AUTOMATED_VALIDATED` (AFD-1: the Check Point and Palo Alto oracles `ZoneMatrixAcceptancePinsTest`, `ZoneMatrixEvaluatorTest`, `ZoneMatrixEvaluatorOracleTest` and `ZoneMatrixOrderedLayersOracleTest` pass unchanged for those vendors (AFD-1)) A golden test: findings of a Check Point and a Palo Alto fixture are byte-identical before and
+- `AF-21` `AUTOMATED_VALIDATED` (AFD-1: the Check Point and Palo Alto oracles `ZoneMatrixAcceptancePinsTest`, `ZoneMatrixEvaluatorTest`, `ZoneMatrixEvaluatorOracleTest` and `ZoneMatrixOrderedLayersOracleTest` pass unchanged for those vendors (AFD-1); AFD-2: the same oracles and `ZoneMatrixAsaEvaluatorTest` still pass for Check Point, Palo Alto and ASA, and `ZoneMatrixFortiGateEvaluatorTest.af21_theFortiGateGateOpeningLeavesAnUnknownVendorNotEvaluated` pins that only FortiGate was added to the vendor gate) A golden test: findings of a Check Point and a Palo Alto fixture are byte-identical before and
   after each delivery step.
 
 Synthetic examples for the fixtures of these rows use names like `FW-TANGO-04` and addresses from `192.0.2.0/24` and

@@ -4,10 +4,10 @@ import Step from "@mui/material/Step";
 import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
 import Typography from "@mui/material/Typography";
-import type { CpFailoverRunDetail, CpFailoverUnit } from "../../auth/adminApi";
+import type { CpFailoverCheck, CpFailoverRunDetail, CpFailoverUnit } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
-import { readinessReasonLabel, statusWord } from "../../shell/presenters";
-import { formatStamp } from "../../shell/time";
+import { runStopLabel, statusWord } from "../../shell/presenters";
+import { formatStamp, relativeAge } from "../../shell/time";
 import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FINAL_PHASES, runStep } from "./failoverShared";
 import { groupChecks } from "./failoverRowModel";
@@ -35,6 +35,22 @@ export function runOutcomeSentence(run: CpFailoverRunDetail): string {
 
 const memberName = (unit: CpFailoverUnit, id: string) => unit.members?.find(m => m.device_id === id)?.hostname ?? "Member";
 
+/** The member a check row belongs to: a hostname the row carries, else the unit's masked label, else its observed name; never the raw reference. */
+function checkMemberName(unit: CpFailoverUnit, check: CpFailoverCheck): string {
+  return check.hostname || unit.maskedMembers?.find(m => m.device_id === check.device_id)?.maskedLabel
+    || unit.members?.find(m => m.device_id === check.device_id)?.hostname || "Unknown member";
+}
+
+/** The newest observation time among the checks of a group, or null when none of them carries a readable one. */
+function newestObservedAt(checks: CpFailoverCheck[]): string | null {
+  let best: { iso: string; time: number } | null = null;
+  for (const check of checks) {
+    const time = check.observedAt ? new Date(check.observedAt).getTime() : NaN;
+    if (!Number.isNaN(time) && (!best || time > best.time)) best = { iso: check.observedAt, time };
+  }
+  return best?.iso ?? null;
+}
+
 /**
  * One failover run (REDESIGN section 6): the outcome sentence first, six steps, the facts, then - when stopped - the server's
  * reason, the failed check, the incident and the next action the server offers. Groups of checks only when they have rows.
@@ -48,7 +64,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
   // One entry per failing check, naming every member whose row failed.
   const failedText = [...new Set(failed.map(c => c.checkNo))].map(no => {
     const rows = failed.filter(c => c.checkNo === no);
-    return `${rows[0].title} · ${statusWord(rows[0].status)}${rows.some(c => c.hostname) ? ` · ${rows.map(c => c.hostname).filter(Boolean).join(", ")}` : ""}`;
+    return `${rows[0].title} · ${statusWord(rows[0].status)} · ${[...new Set(rows.map(c => checkMemberName(unit, c)))].join(", ")}`;
   }).join("; ") || run.failedCheck || "Not evaluated";
   const roles = Object.entries(run.lastConfirmedRoles ?? {});
   const rolesText = roles.map(([id, role]) => `${memberName(unit, id)} ${role.toLowerCase()}`).join(", ");
@@ -73,7 +89,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
     {!done && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>Session continuity: not evaluated</Typography>}
     {stopped && <Stack spacing={0.5} data-run-stopped>
       {run.mutationPossible === false && <Typography>Nothing was sent to a device.</Typography>}
-      <Typography>Reason: {run.message ? <><span title={run.message}>{readinessReasonLabel(run.message)}</span>{readinessReasonLabel(run.message) !== run.message && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
+      <Typography>Reason: {run.message ? <><span title={run.message}>{runStopLabel(run.message)}</span>{runStopLabel(run.message) !== run.message && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
       <Typography>Failed or unknown check: {failedText}</Typography>
       {run.mutationPossible !== false && <Typography>Incident: {run.incidentRef ?? "Not recorded"}</Typography>}
       {(run.mutationPossible === false || !resumeOffered) && <Typography variant="body2">Nothing more is sent.</Typography>}
@@ -83,9 +99,12 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
       if (checks.length === 0) return null;
       const grouped = groupChecks(checks, unit.members ?? [], unit.vendor);
       const bad = grouped.blocking.length, unknown = grouped.unknown.length;
+      const newest = newestObservedAt(checks);
       return <Box component="details" key={group.key} data-run-group={group.key} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 1.5, px: 1.5, py: 0.75 }}>
         <Box component="summary" sx={{ cursor: "pointer" }}><Box component="span" sx={{ fontWeight: 600 }}>{group.title}</Box>
-          {` · ${grouped.passed.length} passed, ${bad} failed${unknown ? `, ${unknown} unknown` : ""}`}</Box>
+          {` · ${grouped.passed.length} passed, ${bad} failed${unknown ? `, ${unknown} unknown` : ""}`}
+          {" · "}{newest ? <span title={formatStamp(newest)} data-run-group-observed>observed {relativeAge(newest)}</span>
+            : <span data-run-group-observed>observation time not recorded</span>}</Box>
         <Box sx={{ mt: 1 }}><ChecksByConsequence checks={checks} members={unit.members ?? []} vendor={unit.vendor} /></Box>
       </Box>;
     })}

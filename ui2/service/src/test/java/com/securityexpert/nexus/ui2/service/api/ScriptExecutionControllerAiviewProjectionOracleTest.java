@@ -118,7 +118,8 @@ class ScriptExecutionControllerAiviewProjectionOracleTest {
     private static final List<String> IPV6 = ipv6();
     private static final List<String> ACTORS = actors();
     private static final List<String> USERS = users();
-    private static final List<String> DEVICE_IDS = ids("device", 200);
+    // Kept under the 315-candidate pool of the device kind (TopologyNamePseudonymizer): a larger corpus exhausts it.
+    private static final List<String> DEVICE_IDS = ids("device", 100);
     private static final List<String> STORE_REFS = storeRefs();
     private static final List<String> PATTERN_CLASSES = List.of(ScriptSecretScanner.RULE_PRIVATE_KEY_MATERIAL,
             ScriptSecretScanner.RULE_CREDENTIAL_LITERAL);
@@ -314,8 +315,10 @@ class ScriptExecutionControllerAiviewProjectionOracleTest {
             return raw;
         }
 
+        /** Sixty distinct unenrolled hosts, cycled: a fresh name per call would exhaust the 'domain' candidate pool. */
         String unenrolled() {
-            return "build-agent-" + (SEEDS.length * 1000 + unenrolledCounter++) + "-" + hex(4) + ".lab.invalid";
+            int n = unenrolledCounter++ % 60;
+            return "build-agent-" + (SEEDS.length * 1000 + n) + "-" + String.format("%04x", n) + ".lab.invalid";
         }
 
         String mark() {

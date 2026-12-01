@@ -954,6 +954,51 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd2_fortigate_engine",
+      "category": "policy",
+      "title": "Zone matrix AFD-2: FortiGate policy evaluated on demand (engine, automated validation)",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT Amendment 2026-11-30 A.5 AFD-2",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd6_report_asa_fgt",
+      "category": "policy",
+      "title": "Zone matrix AFD-6: evidence report states ASA / FortiGate limitations and scope, masked",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT.md Amendment 2026-11-30 A.5 step 6",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__cp_gateway_incomplete_reason",
+      "category": "policy",
+      "title": "Hygiene and lookup: a Check Point gateway object without a complete address list gets its own UNKNOWN reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30 22:10, D-1 follow-up",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__pseudonym_exhaustion",
+      "category": "Security",
+      "title": "Pseudonym registry: exhaustion fails closed with PSEUDONYM_REGISTRY_EXHAUSTED",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__run_view_words",
+      "category": "engineering",
+      "title": "Failover run view: member of a failed check, check ages, stop words, resume lines",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
+      "note": ""
     }
   ]
 }

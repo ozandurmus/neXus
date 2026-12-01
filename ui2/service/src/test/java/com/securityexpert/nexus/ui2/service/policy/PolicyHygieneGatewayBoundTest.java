@@ -141,4 +141,60 @@ class PolicyHygieneGatewayBoundTest {
         for (var i4 : PolicyInsightsTest.of(completeReport, "I4"))
             assertFalse(i4.rules().stream().anyMatch(ref -> ref.ruleId().equals("r1")), i4.toString());
     }
+
+    // PO 2026-11-30: a gateway object without a complete address list gets its own reason; a gateway with members keeps the generic one.
+    static PolicySnapshot withGateways(Rule... rules) {
+        Map<String, PolicyObject> objects = new HashMap<>(objects());
+        objects.put("gw-conflicting", gateway("gw-conflicting", "ipv4-address: 192.0.2.1", "gateway-ipv4: 192.0.2.1",
+            "gateway-addresses: complete", "gateway-addresses: incomplete"));
+        objects.put("gw-members", new PolicyObject("gw-members", "OBJ-GW-MEMBERS", "simple-cluster", List.of("gw-host"), List.of("gateway-addresses: complete"), "RESOLVED"));
+        objects.put("far", object("far", "host", "ipv4-address: 203.0.113.9"));
+        var base = sections("CP", cpSection("s1", null, rules));
+        return new PolicySnapshot(base.metadata(), base.sections(), objects);
+    }
+
+    @Test void aGatewayObjectWithoutACompleteAddressListHasItsOwnReason() {
+        assertEquals("gateway object address list not marked complete", PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
+        assertTrue(PolicyHygiene.REASONS.contains(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE));
+        for (String gw : List.of("gw-incomplete", "gw-main-only", "gw-conflicting")) {
+            var snapshot = withGateways(rule("r1", 1, "any", gw), rule("r2", 2, "any", "far"));
+            var r1 = assessment(snapshot, "r1");
+            assertEquals("UNKNOWN", r1.shadowStatus(), gw);
+            assertEquals(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE, r1.shadowReason(), gw);
+            var source = assessment(withGateways(rule("r1", 1, gw, "any"), rule("r2", 2, "far", "any")), "r1");
+            assertEquals(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE, source.shadowReason(), gw);
+            // The later rule keeps its reason: the earlier rule is still no bound.
+            var r2 = assessment(snapshot, "r2");
+            assertEquals("UNKNOWN", r2.shadowStatus(), gw);
+            assertEquals(PolicyHygiene.EARLIER_UNSUPPORTED, r2.shadowReason(), gw);
+        }
+    }
+
+    @Test void theResolverNamesTheReasonForTheBoundAndTheExactPathAlike() {
+        var resolver = PolicyNormalization.Resolver.shadowing(withGateways(), new PolicyNormalization.Budget(PolicyHygiene.TOTAL_WORK));
+        for (String gw : List.of("gw-incomplete", "gw-conflicting")) {
+            var cell = new Cell(List.of(gw), false);
+            var bound = assertThrows(PolicyNormalization.Unknown.class, () -> resolver.staticBound(cell, false));
+            assertEquals(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE, bound.getMessage(), gw);
+            var exact = assertThrows(PolicyNormalization.Unknown.class, () -> resolver.cell(cell, "address"));
+            assertEquals(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE, exact.getMessage(), gw);
+        }
+    }
+
+    @Test void aGatewayObjectWithMembersOrACompleteListKeepsTheGenericReason() {
+        var members = assessment(withGateways(rule("r1", 1, "any", "gw-members"), rule("r2", 2, "any", "far")), "r1");
+        assertEquals("dynamic or unsupported object type", members.shadowReason());
+        var complete = assessment(withGateways(rule("r1", 1, "any", "gw"), rule("r2", 2, "any", "far")), "r1");
+        assertEquals("dynamic or unsupported object type", complete.shadowReason());
+        var resolver = PolicyNormalization.Resolver.shadowing(withGateways(), new PolicyNormalization.Budget(PolicyHygiene.TOTAL_WORK));
+        assertEquals("dynamic or unsupported object type",
+            assertThrows(PolicyNormalization.Unknown.class, () -> resolver.staticBound(new Cell(List.of("gw-members"), false), false)).getMessage());
+    }
+
+    @Test void theLookupPathAnswersTheSameReason() {
+        var snapshot = withGateways(rule("r1", 1, "any", "gw-incomplete"), rule("r2", 2, "any", "far"));
+        var body = PolicyLookup.evaluate(snapshot, new PolicyLookup.Query("192.0.2.5", "192.0.2.2", "tcp/22", null, null, null, null), 250000).body();
+        assertEquals("UNKNOWN", body.get("verdict"), body.toString());
+        assertTrue(body.toString().contains(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE), body.toString());
+    }
 }

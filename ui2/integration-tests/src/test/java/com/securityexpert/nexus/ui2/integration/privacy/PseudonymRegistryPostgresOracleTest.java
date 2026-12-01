@@ -40,6 +40,7 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.service.privacy.JooqPseudonymRegistry;
+import com.securityexpert.nexus.ui2.service.privacy.PseudonymRegistryExhaustedException;
 
 /**
  * Seeded concurrency and stability oracle for {@link JooqPseudonymRegistry} on a real PostgreSQL 16 (V53/V54/V57
@@ -324,32 +325,35 @@ class PseudonymRegistryPostgresOracleTest {
     // OBSERVED_: exhaustion and the empty list (Product Owner questions; pinned, not decided)
     // ---------------------------------------------------------------------------------------------------------
 
-    /** OBSERVED (PO question): when every candidate belongs to another raw key, the first candidate is returned and nothing is stored. */
+    /** PO decision 2026-11-30: when every candidate belongs to another raw key the claim fails closed; nothing is stored. */
     @Test
     @Timeout(60)
-    void OBSERVED_exhaustedCandidatesReturnTheFirstCandidateOfAnotherRawKeyAndStoreNothing() {
+    void exhaustedCandidatesFailClosedAndStoreNothing() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_exhaust")) {
             var podA = new JooqPseudonymRegistry(boundary(fixture));
             assertEquals("DOM-ALPHA-01", podA.claim("domain", "FW-TANGO-04", List.of("DOM-ALPHA-01")));
             assertEquals("DOM-BRAVO-02", podA.claim("domain", "FW-JULIET-06", List.of("DOM-BRAVO-02")));
             List<String> exhausted = List.of("DOM-ALPHA-01", "DOM-BRAVO-02");
-            // Two real names then read as one pseudonym, from this pod and from a fresh one.
-            assertEquals("DOM-ALPHA-01", podA.claim("domain", "FW-BRAVO-02", exhausted));
-            assertEquals("DOM-ALPHA-01", new JooqPseudonymRegistry(boundary(fixture)).claim("domain", "FW-BRAVO-02", exhausted));
+            var refused = assertThrows(PseudonymRegistryExhaustedException.class,
+                    () -> podA.claim("domain", "FW-BRAVO-02", exhausted));
+            assertTrue(refused.getMessage().contains(PseudonymRegistryExhaustedException.CODE));
+            assertFalse(refused.getMessage().contains("FW-BRAVO-02"));
+            assertThrows(PseudonymRegistryExhaustedException.class,
+                    () -> new JooqPseudonymRegistry(boundary(fixture)).claim("domain", "FW-BRAVO-02", exhausted));
             assertEquals(Optional.empty(), storedPseudonym(fixture, "domain", "FW-BRAVO-02"));
-            // Because nothing was stored, the same raw key later reads another pseudonym once a free candidate is offered.
+            // Nothing was stored, so the same raw key later claims a free candidate once one is offered.
             assertEquals("DOM-CHARLIE-03", podA.claim("domain", "FW-BRAVO-02", List.of("DOM-ALPHA-01", "DOM-CHARLIE-03")));
             assertEquals(Optional.of("DOM-CHARLIE-03"), storedPseudonym(fixture, "domain", "FW-BRAVO-02"));
         }
     }
 
-    /** OBSERVED (PO question): an empty candidate list throws for a raw key without a row, and is ignored for one with a row. */
+    /** PO decision 2026-11-30: an empty candidate list fails closed for a raw key without a row; a row is still read. */
     @Test
     @Timeout(60)
-    void OBSERVED_anEmptyCandidateListThrowsIndexOutOfBoundsForAnUnclaimedRawKey() {
+    void anEmptyCandidateListFailsClosedForAnUnclaimedRawKey() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_empty")) {
             var pod = new JooqPseudonymRegistry(boundary(fixture));
-            assertThrows(IndexOutOfBoundsException.class, () -> pod.claim("device", "FW-TANGO-04", List.of()));
+            assertThrows(PseudonymRegistryExhaustedException.class, () -> pod.claim("device", "FW-TANGO-04", List.of()));
             assertEquals(Map.of(), storedRows(fixture));
             assertEquals("FW-ALPHA-01", pod.claim("device", "FW-JULIET-06", List.of("FW-ALPHA-01")));
             assertEquals("FW-ALPHA-01", pod.claim("device", "FW-JULIET-06", List.of()));

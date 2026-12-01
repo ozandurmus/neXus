@@ -383,6 +383,21 @@ it("groups the analysis' not-provable vocabulary into plain words", () => {
   expect(unknownReasons({ ...assessment, shadowReason: null, findings: [] })).toEqual(["reason not recorded"]);
   expect(unknownReasons(undefined)).toEqual([]);
 });
+it("names a Check Point gateway object whose address list is not complete apart from identity or dynamic objects", () => {
+  const gateway = "gateway object address list not marked complete";
+  expect(unknownReasonGroup(gateway)).toMatchObject({ key: "gateway-addresses", label: "Gateway object addresses not complete" });
+  expect(unknownReasonGroup(gateway).explain).toContain("no address list marked complete");
+  expect(unknownReasonGroup(`Shadowing: ${gateway}.`).key).toBe("gateway-addresses");
+  // A non-gateway dynamic object keeps its group.
+  expect(unknownReasonGroup("dynamic or unsupported object type").label).toBe("Identity or dynamic objects");
+  const hygiene: PolicyHygieneAssessment = { shadowStatus: "UNKNOWN", shadowReason: gateway, coveringRuleId: null, timeStatus: "always", expiring: false,
+    counterWindow: "Counter window unknown", hitSource: "mds", hitsCollectedAt: null, permissiveness: { level: "Low", reasons: [] }, findings: [] };
+  mount(<RuleMetrics rule={{ ...rule, hygiene }} />);
+  const line = screen.getByText(/^Not provable · Gateway object addresses not complete:/);
+  expect(line).toHaveAttribute("data-reason-group", "gateway-addresses");
+  expect(line).toHaveTextContent("An evidence limit, not a rule fault");
+  expect(screen.queryByText(/Identity or dynamic objects/)).toBeNull();
+});
 it("says in words why a rule's shadowing is not provable and never paints an undecided zero green", () => {
   const hygiene: PolicyHygieneAssessment = { shadowStatus: "UNKNOWN", shadowReason: "user or category constraint", coveringRuleId: null, timeStatus: "always", expiring: false,
     counterWindow: "Counter window unknown", hitSource: "mds", hitsCollectedAt: null, permissiveness: { level: "Low", reasons: [] }, findings: [] };
