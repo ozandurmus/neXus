@@ -308,6 +308,59 @@ describe("whole-policy result: export and masking", () => {
   });
 });
 
+describe("object reasons in words", () => {
+  const GATEWAY = "gateway object address list not marked complete";
+  const GATEWAY_SENTENCE = "A Check Point gateway or cluster object named in the rule has no member list, and its address list is not marked complete in the stored snapshot, so what it holds is not known. This is an evidence limit, not a rule fault; a collection that reads the object's full address list clears it. The object is never called not seen because of it.";
+  const LEAD = "The lookup engine could not evaluate this rule, so none of its objects is called not seen. ";
+  // Each phrase is a text of PolicyNormalization (normalize and its resolver) listed in PolicyHygiene.REASONS.
+  const ADDED = ["unsupported rulebase", "negated selector", "missing selector", "enabled state is unknown", "non-terminal or unknown action", "time or content constraint",
+    "user or category constraint", "access-role or identity constraint", "zone rule type constraint", "unresolved install-on selector", "time evidence not collected",
+    "zone evidence not collected", "install-on evidence not collected", "zone membership not evaluated", "unsupported address representation", "unsupported object members",
+    "ambiguous object values", "unsupported service constraint", "unsupported port expression", "invalid port range"];
+
+  it("says a Check Point gateway object without a complete address list as an evidence limit, never as not seen", () => {
+    expect(objectReasonWords(GATEWAY)).toBe(GATEWAY_SENTENCE);
+    expect(objectReasonWords(`rule cannot be evaluated: ${GATEWAY}`)).toBe(`${LEAD}${GATEWAY_SENTENCE}`);
+  });
+
+  it.each(ADDED)("says %s in its own words, alone and after the rule-level lead", (phrase) => {
+    const words = objectReasonWords(phrase);
+    expect(words).not.toBe(`${phrase.charAt(0).toUpperCase()}${phrase.slice(1)}.`);
+    expect(objectReasonWords(`rule cannot be evaluated: ${phrase}`)).toBe(`${LEAD}${words}`);
+    expect(words).toMatch(/called not seen because of it\.$/);
+    expect(words).toMatch(/evidence|shape the engine does not read/);
+  });
+
+  it("keeps the flow wording of a phrase both tables know, and the existing rule-level wording", () => {
+    expect(objectReasonWords("rule cannot be evaluated: unresolved object")).toBe(`${LEAD}A rule uses an object that is not in the stored policy snapshot.`);
+    expect(objectReasonWords("rule cannot be evaluated: empty or dynamic group")).toBe(`${LEAD}The group is empty, or its members are decided at run time.`);
+  });
+
+  it("never calls a reason used, unused, safe, ok or healthy", () => {
+    for (const phrase of [GATEWAY, ...ADDED]) expect(objectReasonWords(phrase), phrase).not.toMatch(/\b(used|unused|safe|ok|healthy)\b/i);
+  });
+
+  it("still shows a phrase it cannot trace as the server wrote it", () => {
+    expect(objectReasonWords("rule cannot be evaluated: some unlisted phrase")).toBe(`${LEAD}Some unlisted phrase.`);
+    expect(objectReasonWords("some unlisted phrase")).toBe("Some unlisted phrase.");
+  });
+
+  it("shows the sentence in the object table and counts the gateway object as unknown, not as not seen", async () => {
+    const gateway = baseRule("r5", 5, "RULE-FOXTROT", 40, { objectUsageTruncated: false, objectStates: { used: 1, notSeen: 0, notAuditable: 0, unknown: 1 },
+      objectStatesByCell: [{ dimension: "source", used: 0, notSeen: 0, notAuditable: 0, unknown: 1 }, { dimension: "destination", used: 1, notSeen: 0, notAuditable: 0, unknown: 0 },
+        { dimension: "service", used: 0, notSeen: 0, notAuditable: 0, unknown: 0 }],
+      objectUsage: [entry("source", "MEMBER-GW", "FW-TANGO-04", null, 0, "UNKNOWN", 0, { reason: GATEWAY }), entry("destination", "MEMBER-H1", "HOST-BRAVO", null, 0, "USED", 40)] });
+    show({ ...analysis, rules: [gateway, ruleCharlie] });
+    fireEvent.click(screen.getByRole("button", { name: "Objects of rule 5 RULE-FOXTROT" }));
+    const detail = await screen.findByRole("dialog", { name: /Rule 5 · RULE-FOXTROT/ });
+    const row = within(detail).getByText("FW-TANGO-04").closest("tr")!;
+    expect(row).toHaveAttribute("data-state", "UNKNOWN"); expect(row).not.toHaveTextContent("Not seen");
+    expect(row.querySelector('[data-cell="why"]')).toHaveTextContent(GATEWAY_SENTENCE);
+    expect(detail.querySelector('[data-dimension="source"] summary')).toHaveTextContent("Source · 0 used · 0 not seen · 1 unknown");
+    expect(detail.querySelector('[data-fact="unseen"]')).toBeNull();
+  });
+});
+
 describe("upload: file, columns, analyze", () => {
   const CP = "src,dst,service,proto,rule_action,rule_uid,count\n192.0.2.8,198.51.100.8,443,tcp,Accept,UID-SYNTH-1,5\n";
   const bound: OfflineBoundUpload = { id: "a1", uploadId: "u1", analyses: [{ id: "a1", policyId: "p1", rowCount: 1, flowCount: 5, attributedFlows: 5 }],

@@ -541,6 +541,9 @@ public final class ScriptExecutionController {
         out.put("output_size_bytes", r.outputSizeBytes().orElse(null));
         String tail = (!masked && includeOutputTail) ? r.outputTail().orElse(null) : null;
         out.put("output_tail", tail);
+        // True once the run finished more than 30 days ago (PO 2026-11-30, B2): neither the tail nor the full output is
+        // served for it, whether or not the pruner has cleared them yet. A run without a finish time reads false (unknown).
+        out.put("output_expired", service.outputExpired(r));
         out.put("egress", masked ? maskEgressList(r.egressDeclared()) : r.egressDeclared());
         out.put("egress_device_targets", r.egressDeviceTargets());
         out.put("credential_refs_used", r.credentialRefsUsed());

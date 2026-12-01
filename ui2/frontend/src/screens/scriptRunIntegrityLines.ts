@@ -19,6 +19,18 @@ export const MASKED_ABSENT = "-";
 /** The one sentence for a run without a stored output artefact. */
 export const NO_STORED_OUTPUT_SENTENCE = "No stored output artefact for this run.";
 
+/** The one sentence for a run whose output is older than the 30-day retention (never an empty box or a dead download). */
+export const OUTPUT_EXPIRED_SENTENCE = "Output expired (kept 30 days)";
+
+/**
+ * True when the server says the run's output is past the retention AND the run had output (an artefact, a tail, or
+ * captured stream bytes). A run that never had output keeps the plain "no stored output" sentence.
+ */
+export function scriptRunOutputExpired(run: ScriptRunSummary): boolean {
+  if (run.output_expired !== true) return false;
+  return run.has_output || run.output_tail !== null || run.stdout_bytes + run.stderr_bytes > 0;
+}
+
 /** The label of the recorded checksum: it is the SHA-256 of the stored artefact's bytes before encryption. */
 export const OUTPUT_CHECKSUM_LABEL = "SHA-256 of the stored output, before encryption";
 
@@ -33,7 +45,7 @@ export function scriptRunTriggerLine(run: ScriptRunSummary, isMasked: boolean): 
 }
 
 export type ScriptRunStoredOutput =
-  | { readonly kind: "none"; readonly sentence: string }
+  | { readonly kind: "none" | "expired"; readonly sentence: string }
   | {
       readonly kind: "stored";
       readonly sizeLine: string;
@@ -45,6 +57,7 @@ export type ScriptRunStoredOutput =
 
 /** The recorded size and checksum of the stored output. */
 export function scriptRunStoredOutput(run: ScriptRunSummary, isMasked: boolean): ScriptRunStoredOutput {
+  if (scriptRunOutputExpired(run)) return { kind: "expired", sentence: OUTPUT_EXPIRED_SENTENCE };
   if (!run.has_output) return { kind: "none", sentence: NO_STORED_OUTPUT_SENTENCE };
   const size = run.output_size_bytes;
   const sizeLine =

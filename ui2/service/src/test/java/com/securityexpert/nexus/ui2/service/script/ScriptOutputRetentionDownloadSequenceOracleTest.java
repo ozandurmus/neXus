@@ -79,10 +79,12 @@ import com.securityexpert.nexus.ui2.service.script.ScriptRunDispatchSequenceOrac
  *   <li>Refusals before the audit (actor, run id, unknown run, no artefact or no wrapped key, no store) write no row
  *       and touch no store; their order and their codes are the service's documented ones, the order is the model's
  *       choice.</li>
- *   <li>Retention: the pruner is the only enforcement point. Output of a run is cleared once its finish time (its
- *       request time when it never finished) is strictly older than the reference instant minus 30 days; a run exactly
- *       at the cutoff is kept [decision 3, section 2]. A download before the pruner cleared the row still serves the
- *       output (OBSERVED, PO question 3 below).</li>
+ *   <li>Retention: output of a run is cleared by the pruner once its finish time (its request time when it never
+ *       finished) is strictly older than the reference instant minus 30 days; a run exactly at the cutoff is kept
+ *       [decision 3, section 2]. Serving does not wait for the pruner: a download (and the inline tail audit) of a run
+ *       that finished strictly more than 30 days before the service clock answers {@code 410 SCRIPT_OUTPUT_EXPIRED}
+ *       (resp. writes no row) before the audit and before any store read; a run without a finish time is not expired
+ *       by this rule [PO 2026-11-30, B2 clause 2].</li>
  *   <li>Only terminal runs ({@code COMPLETED}, {@code FAILED}, {@code TIMED_OUT}, {@code CANCELLED}) that still hold a
  *       ref, a wrapped key or a tail are offered, oldest first, job id as tie-break, in batches of 200 [section 4.3;
  *       batch size is the service's]; one pass keeps reading batches, never offering a run it already attempted in
@@ -95,11 +97,13 @@ import com.securityexpert.nexus.ui2.service.script.ScriptRunDispatchSequenceOrac
  *
  * <p>PO questions pinned as {@code OBSERVED_} tests (the contract is silent): 1. a prune with no artefact store
  * mounted clears the row and leaves the encrypted file on disk (unreadable without its wrapped key, never deleted);
- * 3. output past 30 days is served until the pruner clears it; 4. {@code auditOutputRead} writes a row for a run
- * whose output is gone (the controller only calls it when a tail is present). Former question 2 (two hundred
+ * Former question 3 (output past 30 days served until the pruner clears it) and question 4
+ * ({@code auditOutputRead} writing a row for a run whose output is gone) are decided (PO 2026-11-30, B2 clause 2) and
+ * pinned as contract tests. Former question 2 (two hundred
  * artefacts that can never be deleted starving later expired runs) is fixed and pinned as a regression test: a pass
- * reads on past the runs it already attempted; what finally happens to a permanently failing delete (alert, give up
- * after N tries) is still undecided, the pass keeps retrying it.</p>
+ * reads on past the runs it already attempted and keeps retrying a permanently failing delete; the operator hears of
+ * it with ERROR {@code script_output_retention_delete_stuck} and a counter step on the third consecutive failing
+ * pass and on every 24th pass after that (PO 2026-11-30, B2 clause 3).</p>
  */
 class ScriptOutputRetentionDownloadSequenceOracleTest {
 
@@ -439,7 +443,7 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
             // Contract 2 and 4.3 (PO 2026-11-30): output older than 30 days is refused before the pruner clears it.
             // A run without a finish time is not expired by this rule.
             if (run.finishedAt != null && run.finishedAt.isBefore(clock.minus(RETENTION))) {
-                return new Expect(404, "SCRIPT_OUTPUT_EXPIRED");
+                return new Expect(410, "SCRIPT_OUTPUT_EXPIRED");
             }
             if (run.ref == null || !run.wrapped) {
                 return new Expect(404, "SCRIPT_OUTPUT_NOT_AVAILABLE");
@@ -464,6 +468,11 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
                 return false;
             }
             String id = runId.strip();
+            MRun known = runs.get(id);
+            // Contract 2 and 4.3 (PO 2026-11-30): no bytes are served for an expired run, so no read is audited.
+            if (known != null && known.finishedAt != null && known.finishedAt.isBefore(clock.minus(RETENTION))) {
+                return false;
+            }
             calls.add("audit:" + id + "|" + actor);
             if (armed.remove(Fault.AUDIT)) {
                 return false;
@@ -1551,8 +1560,8 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
     }
 
     /**
-     * PO 2026-11-30 (B2): a run whose output is past 30 days but not yet pruned is refused on download with
-     * {@code 404 SCRIPT_OUTPUT_EXPIRED}, before the audit row and before any store read; the pruner is no longer the only
+     * PO 2026-11-30 (B2 clause 2): a run whose output is past 30 days but not yet pruned is refused on download with
+     * {@code 410 SCRIPT_OUTPUT_EXPIRED}, before the audit row and before any store read; the pruner is no longer the only
      * enforcement point.
      */
     @Test
@@ -1562,22 +1571,197 @@ class ScriptOutputRetentionDownloadSequenceOracleTest {
         rig.clock.now = START.plus(Duration.ofDays(90));
         int mark = rig.calls.size();
         var refused = assertInstanceOf(OutputOutcome.Refused.class, rig.service.downloadRunOutput("job-o3", "actor-op-1"));
-        assertEquals(new Expect(404, "SCRIPT_OUTPUT_EXPIRED"), new Expect(refused.status(), refused.code()));
+        assertEquals(new Expect(410, "SCRIPT_OUTPUT_EXPIRED"), new Expect(refused.status(), refused.code()));
+        assertFalse(refused.message().contains("job-o3"), "the refusal does not echo the run id");
         assertTrue(rig.repo.auditRows.isEmpty(), "no audit row for a refused expired download");
         assertEquals(mark, rig.calls.size(), "the store is never read");
     }
 
+    /** Exactly 30 days after the finish the output is still served and audited; one second later it is refused. */
+    @Test
+    void downloadIsServedAtExactlyThirtyDaysAndRefusedOneSecondLater() throws Exception {
+        Rig rig = new Rig("serve-boundary");
+        rig.finish("job-sb", START);
+        rig.clock.now = START.plus(RETENTION);
+        assertInstanceOf(OutputOutcome.OutputReady.class, rig.service.downloadRunOutput("job-sb", "actor-op-1"));
+        assertEquals(List.of("job-sb|actor-op-1"), rig.repo.auditRows);
+        rig.clock.now = START.plus(RETENTION).plusSeconds(1);
+        int mark = rig.calls.size();
+        var refused = assertInstanceOf(OutputOutcome.Refused.class, rig.service.downloadRunOutput("job-sb", "actor-op-1"));
+        assertEquals(new Expect(410, "SCRIPT_OUTPUT_EXPIRED"), new Expect(refused.status(), refused.code()));
+        assertEquals(1, rig.repo.auditRows.size(), "the refused read wrote no further row");
+        assertEquals(mark, rig.calls.size(), "the store is never read");
+    }
+
+    /** The inline tail read is audited at exactly 30 days and writes no row one second later, before any prune. */
+    @Test
+    void tailAuditWritesARowAtExactlyThirtyDaysAndNoRowOneSecondLater() throws Exception {
+        Rig rig = new Rig("tail-boundary");
+        rig.finish("job-tb", START);
+        rig.clock.now = START.plus(RETENTION);
+        assertTrue(rig.service.auditOutputRead("job-tb", "actor-op-1"));
+        assertEquals(1, rig.repo.auditRows.size());
+        rig.clock.now = START.plus(RETENTION).plusSeconds(1);
+        assertFalse(rig.service.auditOutputRead("job-tb", "actor-op-1"), "expired: no tail audit");
+        assertEquals(1, rig.repo.auditRows.size(), "no row for the expired tail read");
+    }
+
+    /** A terminal run without a finish time has an UNKNOWN age: it is still served (never an invented time). */
+    @Test
+    void aRunWithoutAFinishTimeIsStillServedWhateverTheClockSays() throws Exception {
+        Rig rig = new Rig("unknown-finish");
+        Row row = rig.finish("job-uf", START);
+        row.finishedAt = null;
+        rig.clock.now = START.plus(Duration.ofDays(400));
+        assertInstanceOf(OutputOutcome.OutputReady.class, rig.service.downloadRunOutput("job-uf", "actor-op-1"));
+        assertTrue(rig.service.auditOutputRead("job-uf", "actor-op-1"));
+        assertEquals(2, rig.repo.auditRows.size());
+    }
+
     /**
-     * OBSERVED (PO question 4): {@code auditOutputRead} writes a row for any existing run, also one whose output the
-     * pruner already cleared (the controller calls it only when a tail is present, so no route does this today).
+     * PO 2026-11-30 (B2 clause 2), formerly OBSERVED question 4: {@code auditOutputRead} writes no row for a run whose
+     * output is past 30 days (pruned or not); an unknown run still answers false.
      */
     @Test
-    void OBSERVED_auditOutputReadWritesARowForARunWhoseOutputWasPruned() throws Exception {
-        Rig rig = new Rig("observed-4");
+    void auditOutputReadWritesNoRowForARunWhoseOutputWasPruned() throws Exception {
+        Rig rig = new Rig("contract-4");
         rig.finish("job-o4", START);
-        assertEquals(1, rig.service.pruneExpiredOutputs(START.plus(Duration.ofDays(31))));
-        assertTrue(rig.service.auditOutputRead("job-o4", "actor-op-1"), "observed: true with no output left");
-        assertEquals(List.of("job-o4|actor-op-1"), rig.repo.auditRows);
+        rig.clock.now = START.plus(Duration.ofDays(31));
+        assertEquals(1, rig.service.pruneExpiredOutputs(rig.clock.now));
+        assertFalse(rig.service.auditOutputRead("job-o4", "actor-op-1"), "no row for an expired run");
+        assertTrue(rig.repo.auditRows.isEmpty());
         assertFalse(rig.service.auditOutputRead("job-unknown", "actor-op-1"));
+    }
+
+    // ------------------------------------------------------------------ stuck delete alert (PO 2026-11-30, B2 clause 3)
+
+    /** Captures the ERROR (SEVERE) lines of the service logger. */
+    private static final class ErrorLog extends java.util.logging.Handler {
+        final List<String> lines = new ArrayList<>();
+
+        @Override
+        public void publish(java.util.logging.LogRecord record) {
+            if (record.getLevel() == java.util.logging.Level.SEVERE) {
+                lines.add(java.text.MessageFormat.format(record.getMessage(), record.getParameters()));
+            }
+        }
+
+        @Override
+        public void flush() {
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    private static double stuckCounter() {
+        io.micrometer.core.instrument.Counter c = com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.registry()
+                .find(com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.SCRIPT_OUTPUT_DELETE_STUCK_COUNTER).counter();
+        return c == null ? 0.0 : c.count();
+    }
+
+    private static final java.util.logging.Logger SERVICE_LOGGER =
+            java.util.logging.Logger.getLogger(ScriptExecutionService.class.getName());
+
+    /** Runs {@code passes} prune passes at {@code later}; returns the ERROR lines they logged. */
+    private static List<String> passes(ScriptExecutionService service, Instant later, int passes) {
+        ErrorLog log = new ErrorLog();
+        SERVICE_LOGGER.addHandler(log);
+        try {
+            for (int i = 0; i < passes; i++) {
+                service.pruneExpiredOutputs(later);
+            }
+        } finally {
+            SERVICE_LOGGER.removeHandler(log);
+        }
+        return log.lines;
+    }
+
+    /** A store whose delete always throws, as a permission or storage fault does. */
+    private ScriptExecutionService alwaysFailingDelete(Rig rig) {
+        return serviceWithUndeletable(rig, Set.of());
+    }
+
+    @Test
+    void threeFailingPassesRaiseOneErrorAndOneCounterStepAndAFourthPassNoMore() throws Exception {
+        Rig rig = new Rig("alert-3");
+        rig.finish("job-stuck-a", START);
+        ScriptExecutionService service = alwaysFailingDelete(rig);
+        Instant later = START.plus(Duration.ofDays(45));
+        double before = stuckCounter();
+        assertEquals(List.of(), passes(service, later, 2), "two failing passes: only the per-pass WARNING");
+        assertEquals(before, stuckCounter());
+        assertEquals(List.of("script_output_retention_delete_stuck: job_id=job-stuck-a passes=3"), passes(service, later, 1));
+        assertEquals(before + 1, stuckCounter(), "one counter step on the third pass");
+        assertEquals(List.of(), passes(service, later, 1), "a fourth pass logs no new ERROR");
+        assertEquals(before + 1, stuckCounter());
+    }
+
+    /** A store whose delete throws while {@code failing} is set and deletes for real otherwise. */
+    private ScriptExecutionService switchableDelete(Rig rig, java.util.concurrent.atomic.AtomicBoolean failing) {
+        ArtefactStore store = new RecordingStore(rig.store.delegate, rig.calls, rig.faults) {
+            @Override
+            public boolean delete(ArtefactRef ref) throws IOException {
+                if (failing.get()) {
+                    throw new IOException("permission denied (synthetic)");
+                }
+                return super.delete(ref);
+            }
+        };
+        return new ScriptExecutionService(rig.repo, mock(CredentialReferenceRepository.class), null, store, rig.clock,
+                ScriptExecutionService.MAX_SCRIPT_BYTES);
+    }
+
+    /**
+     * Two failing passes, then a pass whose delete succeeds (the clear after it fails, so the row stays and is offered
+     * again), then failing again: the count restarted, so two more failing passes are quiet and the third alerts.
+     */
+    @Test
+    void aSuccessfulDeleteResetsTheCount() throws Exception {
+        Rig rig = new Rig("alert-reset");
+        rig.finish("job-flaky", START);
+        var failing = new java.util.concurrent.atomic.AtomicBoolean(true);
+        ScriptExecutionService service = switchableDelete(rig, failing);
+        Instant later = START.plus(Duration.ofDays(45));
+        double before = stuckCounter();
+        assertEquals(List.of(), passes(service, later, 2));
+        failing.set(false);
+        rig.faults.armed.add(Fault.CLEAR);
+        assertEquals(List.of(), passes(service, later, 1), "the delete succeeded; the clear failed and the row stays");
+        assertTrue(rig.repo.rows.get("job-flaky").holdsOutput());
+        failing.set(true);
+        assertEquals(List.of(), passes(service, later, 2), "one and two in a row again, not four and five");
+        assertEquals(before, stuckCounter());
+        assertEquals(List.of("script_output_retention_delete_stuck: job_id=job-flaky passes=3"), passes(service, later, 1));
+        assertEquals(before + 1, stuckCounter());
+    }
+
+    @Test
+    void aRunThatLeavesTheExpiredSetForgetsItsCount() throws Exception {
+        Rig rig = new Rig("alert-leave");
+        Row row = rig.finish("job-leaves", START);
+        ScriptExecutionService service = alwaysFailingDelete(rig);
+        Instant later = START.plus(Duration.ofDays(45));
+        assertEquals(List.of(), passes(service, later, 2));
+        assertEquals(List.of(), passes(service, START.plusSeconds(5), 1), "not expired in this pass: not offered");
+        assertEquals(List.of(), passes(service, later, 2), "the count started again from zero");
+        assertEquals(1, passes(service, later, 1).size());
+        assertTrue(row.holdsOutput());
+    }
+
+    @Test
+    void theErrorRepeatsOnEveryTwentyFourthPassAfterTheThird() throws Exception {
+        Rig rig = new Rig("alert-repeat");
+        rig.finish("job-daily", START);
+        ScriptExecutionService service = alwaysFailingDelete(rig);
+        Instant later = START.plus(Duration.ofDays(45));
+        double before = stuckCounter();
+        assertEquals(1, passes(service, later, 3).size(), "pass 3 alerts");
+        assertEquals(List.of(), passes(service, later, 23), "passes 4 to 26 are quiet");
+        assertEquals(List.of("script_output_retention_delete_stuck: job_id=job-daily passes=27"), passes(service, later, 1));
+        assertEquals(List.of(), passes(service, later, 23), "passes 28 to 50 are quiet");
+        assertEquals(List.of("script_output_retention_delete_stuck: job_id=job-daily passes=51"), passes(service, later, 1));
+        assertEquals(before + 3, stuckCounter(), "one counter step per ERROR");
     }
 }

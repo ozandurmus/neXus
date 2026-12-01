@@ -78,8 +78,9 @@ class ScriptOutputExpiredRefusalTest {
 
         assertThat(outcome).isInstanceOf(OutputOutcome.Refused.class);
         OutputOutcome.Refused refused = (OutputOutcome.Refused) outcome;
-        assertThat(refused.status()).isEqualTo(404);
+        assertThat(refused.status()).isEqualTo(410);
         assertThat(refused.code()).isEqualTo("SCRIPT_OUTPUT_EXPIRED");
+        assertThat(refused.message()).doesNotContain(expired.jobId());
         assertThat(recorder.retrievals).as("the artefact store is never opened").isEmpty();
         assertThat(recorder.audits).as("no audit row for a refused expired download").isEmpty();
     }

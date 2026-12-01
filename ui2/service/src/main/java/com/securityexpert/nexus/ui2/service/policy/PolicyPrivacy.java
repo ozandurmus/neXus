@@ -343,11 +343,21 @@ public final class PolicyPrivacy {
         "dynamic or unsupported object type", "empty or dynamic group", "missing address values", "missing service values",
         PolicyHygiene.ACCESS_ROLE_CONSTRAINT, "ambiguous object values", "unsupported object members");
     private static String objectUsageReason(String text) {
-        if (OBJECT_USAGE_REASONS.contains(text)) return text;
+        if (OBJECT_USAGE_REASONS.contains(text) || ENGINE_FIXED_REASON.matcher(text).matches()) return text;
         String prefix = "rule cannot be evaluated: ";
         if (text.startsWith(prefix)) return PolicyLookup.REASONS.contains(text.substring(prefix.length())) || HYGIENE_REASONS.contains(text.substring(prefix.length())) ? text : "rule cannot be evaluated";
         return "UNKNOWN";
     }
+    /**
+     * Object reasons the lookup engine writes that hold no identity and no free text: the ROU-10 sentence with its row count
+     * (a decimal of 1 to 18 digits, never a sign, separator or other character; OfflineAnalysis.Usage ENGINE_OWN_PREFIX/SUFFIX, a test
+     * fails if the two ever differ), the unattributable-flows sentence (Usage LOG_GAP), and the two port-value texts of a service
+     * object. Exact match only, never a prefix.
+     */
+    private static final java.util.regex.Pattern ENGINE_FIXED_REASON = java.util.regex.Pattern.compile(
+        "the log gives [0-9]{1,18} rows to another rule while the lookup engine decides this rule"
+        + "|the log names this rule for flows that could not be attributed \\(IPv6 or a protocol other than TCP or UDP\\)"
+        + "|unsupported port expression|invalid port range");
     private static String safeReason(String text) {
         if (Set.of("INLINE_LAYER_NAME_MISSING", "COLLECTION_PENDING", "THROTTLED", "VENDOR_NAME_NOT_UNIQUE",
             "FGT_CONFIG_UNBALANCED", "FGT_DEFAULTS_UNPROVEN", "FGT_UNSUPPORTED_MODE", "ASA_UNSUPPORTED_MODE", "ASA_NAT_SECTION2_ORDER_UNPROVEN").contains(text)) return text;

@@ -44,6 +44,7 @@ public final class NexusMetrics {
     public static final String QUEUE_DEPTH_GAUGE = "nexus.jobs.queue.depth";
     public static final String READINESS_RUNS_COUNTER = "nexus.readiness.runs";
     public static final String NOTIFICATION_SENDS_COUNTER = "nexus.notifications.sends";
+    public static final String SCRIPT_OUTPUT_DELETE_STUCK_COUNTER = "nexus.script.output.delete.stuck";
     public static final String ARTEFACT_STORE_BYTES_GAUGE = "nexus.artefact.store.bytes";
 
     private static final Pattern SAFE_TYPE_TOKEN = Pattern.compile("[a-z0-9_]{1,48}");
@@ -212,6 +213,21 @@ public final class NexusMetrics {
                 .description("Notification send attempts by type and result")
                 .tag("type", normalizeNotificationType(type))
                 .tag("result", normalizeNotificationResult(result))
+                .register(target)
+                .increment();
+    }
+
+    /**
+     * Script output retention: a run's artefact delete failed three passes in a row, then again every 24th pass
+     * (Prometheus {@code nexus_script_output_delete_stuck_total}). No labels: the run id is only in the ERROR log line.
+     */
+    public static void recordScriptOutputDeleteStuck() {
+        recordScriptOutputDeleteStuck(registry());
+    }
+
+    public static void recordScriptOutputDeleteStuck(MeterRegistry target) {
+        Counter.builder(SCRIPT_OUTPUT_DELETE_STUCK_COUNTER)
+                .description("Script output artefact deletes stuck for three or more retention passes")
                 .register(target)
                 .increment();
     }
