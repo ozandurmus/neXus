@@ -99,7 +99,7 @@ class CpFgtFailoverReadinessTest {
     }
     @Test void switchOnStillRefusesEveryExecutionApprovalAndResumeEntryPoint() {
         single(true);
-        Instant from = Instant.now(), until = from.plusSeconds(600);
+        Instant from = Instant.now(), until = from.plusSeconds(3600);
         clearInvocations(store);
         refused(() -> on.request(CLUSTER_ID, CLUSTER_ID, null, "actor-1", "fortinet", "r", 1, "n", true));
         refused(() -> on.request(CLUSTER_ID, CLUSTER_ID, null, "actor-1", "fortinet"));

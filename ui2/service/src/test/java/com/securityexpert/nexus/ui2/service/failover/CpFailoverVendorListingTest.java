@@ -102,7 +102,7 @@ class CpFailoverVendorListingTest {
     }
     @Test void everyWriteOrSubmitEntryPointRefusesBeforeAnyStoreCall() {
         pair("cisco_asa", "ssh_exec");
-        Instant from = now(), until = from.plusSeconds(600);
+        Instant from = now(), until = from.plusSeconds(3600);
         refused(() -> service.requestReadiness(CLUSTER_ID, CLUSTER_ID, "actor-1", "cisco_asa"));
         refused(() -> service.requestScheduledReadiness(
             new CpFailoverService.ReadinessTarget(CLUSTER_ID, CLUSTER_ID, "cisco_asa")));
@@ -157,7 +157,7 @@ class CpFailoverVendorListingTest {
     }
     @Test void switchOnStillRefusesEveryExecutionApprovalAndResumeEntryPoint() {
         pair("cisco_asa", "ssh_exec");
-        Instant from = now(), until = from.plusSeconds(600);
+        Instant from = now(), until = from.plusSeconds(3600);
         clearInvocations(store);
         refused(() -> asaOn.request(CLUSTER_ID, CLUSTER_ID, null, "actor-1", "cisco_asa", "r", 1, "n", true));
         refused(() -> asaOn.request(CLUSTER_ID, CLUSTER_ID, null, "actor-1", "cisco_asa"));

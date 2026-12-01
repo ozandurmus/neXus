@@ -6,6 +6,7 @@ import com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverReadinessSwitch;
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Comparator;
 import java.util.List;
@@ -75,6 +76,9 @@ public final class CpFailoverService {
             this(unit, vendor, activeWindow, lastRunState, lastRunOutcome, lastRunAt, readiness, canRunReadiness, true);
         }
     }
+    /** Orchestrator decision 2026-12-01 (pilot item P1-1): an approval window lasts 30 to 120 minutes (the screen offers 30, 60, 120). */
+    public static final Duration MIN_APPROVAL_WINDOW = Duration.ofMinutes(30);
+    public static final Duration MAX_APPROVAL_WINDOW = Duration.ofMinutes(120);
     /** Refusal code for a vendor whose pairs are listed but have no readiness or execution yet (Cisco ASA, FortiGate). */
     public static final String VENDOR_NOT_AVAILABLE = "FAILOVER_VENDOR_NOT_AVAILABLE";
     public record ReadinessTarget(String clusterId, String unitId, String vendor) {}
@@ -626,6 +630,8 @@ public final class CpFailoverService {
         }
         if (requestId==null || !requestId.equals(UUID.fromString(requestId).toString())) throw new Refusal("REQUEST_ID_REQUIRED");
         if (from==null || until==null || !until.isAfter(from) || !until.isAfter(Instant.now())
+                || Duration.between(from,until).compareTo(MIN_APPROVAL_WINDOW)<0
+                || Duration.between(from,until).compareTo(MAX_APPROVAL_WINDOW)>0
                 || reason==null || reason.isBlank() || reason.length()>500) throw new Refusal("INVALID_WINDOW");
         return store.createRequestApproval(requestId,u.members().get(0).clusterMemberRef().orElseThrow(),u.vsId(),
             u.id(),u.members().stream().map(DeviceSummaryRecord::deviceId).collect(Collectors.toUnmodifiableSet()),

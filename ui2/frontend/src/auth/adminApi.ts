@@ -2384,12 +2384,13 @@ export interface ReadinessCheck { device_id?: string; checkNo: number; title: st
 export interface CpFailoverSequence { sequenceId: string; state: "RUNNING" | "DONE" | "STOPPED"; outcome: string | null; total: number;
   started: number; vsIds: string[]; currentRunId: string | null; failedVsId: string | null; requestedAt: string; finishedAt: string | null }
 export interface HaPairViewFacts { vendor: string; state: "HEALTHY" | "DEGRADED" | "UNKNOWN"; reason: string | null;
-  sync: "UNKNOWN"; syncReason: string; members: Array<{ device_id: string; role: string }> }
+  sync: "IN_SYNC" | "NOT_IN_SYNC" | "UNKNOWN"; syncReason: string | null; syncObservedAt?: string | null;
+  syncBasis?: "BOTH_MEMBERS" | "PRIMARY_REPORT" | null; members: Array<{ device_id: string; role: string }> }
 export interface CpFailoverSummary extends Pick<CpFailoverUnit, "unitId" | "clusterId" | "cluster_member_ref" | "vendor" | "virtual_system" | "members" | "masked" | "mode" | "refusalReason" | "readinessObservedAt" | "unitKind" | "failoverRefusal" | "configSync" | "chassisMode" | "chassisAction" | "sequenceAction"> {
   activeWindow: boolean; lastRunState: string | null; lastRunOutcome: string | null; lastRunAt: string | null; canRunReadiness: boolean;
   /** False for a listed pair whose vendor has no readiness yet (Cisco ASA while its readiness switch is off): shown, never run. */
   readinessAvailable?: boolean;
-  /** Cisco ASA / FortiGate pairs only: the stored HA roles in cluster-view form; `sync` is UNKNOWN until a read collects it. */
+  /** Cisco ASA / FortiGate pairs only: the stored HA roles in cluster-view form; `sync` comes from the latest stored readiness run's Configuration sync check. */
   haView?: HaPairViewFacts;
   readiness: { status: "READY" | "NOT_READY" | "UNKNOWN"; observedAt: string; failedCheck: string; stopCode?: string; checks: Array<ReadinessCheck & { status: CpFailoverCheckStatus; derived: Record<string, unknown> }> } | null;
 }

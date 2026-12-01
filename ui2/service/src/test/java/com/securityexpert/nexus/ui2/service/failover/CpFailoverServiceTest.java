@@ -159,7 +159,7 @@ class CpFailoverServiceTest {
         ready("ACTIVE","STANDBY");
         roles("principal-b", java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN));
         String id="1d730385-5706-4625-a0e9-23c2f3fe1863";
-        Instant from=Instant.now(),until=from.plusSeconds(600);
+        Instant from=Instant.now(),until=from.plusSeconds(3600);
         var outsideInHours = serviceAt("2026-10-08T13:00:00");
         asRequest("principal-b", false, () -> outsideInHours.createApprovalRequest(id,CLUSTER_ID,CLUSTER_ID,from,until,
             "Synthetic request","principal-b","check_point"));
@@ -169,6 +169,65 @@ class CpFailoverServiceTest {
         // The same request without the administrator's grant (no session role named it) keeps the window refusal.
         assertThrows(JobWindowPolicy.OutsideWindow.class, () -> outsideInHours.createApprovalRequest(id,CLUSTER_ID,CLUSTER_ID,
             from,until,"Synthetic request","principal-b","check_point"));
+    }
+
+    /** One Palo Alto pair the way the unit derivation reads it: vendor hint, XML API transport, active-passive HA fact. */
+    private void readyPalo() {
+        ready("ACTIVE","STANDBY");
+        when(devices.listAll()).thenReturn(List.of(paloSummary(A),paloSummary(B)));
+        when(devices.findMembersByClusterRef(CLUSTER)).thenReturn(List.of(paloSummary(A),paloSummary(B)));
+        for(String id:List.of(A,B)) {
+            when(devices.findSummary(id)).thenReturn(Optional.of(paloSummary(id)));
+            when(devices.find(id)).thenReturn(Optional.of(new DeviceRecord(id,"gateway","palo_alto","manual",
+                Instant.EPOCH,false,DeviceEnrollmentState.ENROLLED,false,"credential-ref")));
+            when(devices.findEndpointByDeviceId(id)).thenReturn(Optional.of(new EndpointRecord("endpoint-"+id,id,
+                "pan_xml_api",A.equals(id)?"192.0.2.11":"192.0.2.12",Instant.EPOCH)));
+            when(inventory.findLatestRun(id)).thenReturn(Optional.of(new InventoryRun("inventory-"+id,id,"job-"+id,
+                Instant.now(),1,List.of(new InventoryContext("physical",List.of(),List.of())),
+                List.of(new InventoryHaFact("ha-"+id,"physical",A.equals(id)?"ACTIVE":"PASSIVE",
+                    Optional.of("active-passive"),InventoryHaFact.SOURCE_PAN_HIGH_AVAILABILITY_STATE)))));
+        }
+    }
+    private static DeviceSummaryRecord paloSummary(String id) {
+        return new DeviceSummaryRecord(id,"gateway","palo_alto",DeviceEnrollmentState.ENROLLED,
+            Optional.empty(),Optional.empty(),Optional.empty(),Optional.empty(),Optional.of(CLUSTER));
+    }
+    private String windowRefusal(String vendor,Instant from,Instant until,String reason) {
+        return assertThrows(CpFailoverService.Refusal.class,() -> service.createApprovalRequest(
+            UUID.randomUUID().toString(),CLUSTER_ID,CLUSTER_ID,from,until,reason,"principal-a",vendor)).code();
+    }
+
+    /** PO 2026-12-01: the server accepts an approval window of 30 to 120 minutes only, for every vendor. */
+    @ParameterizedTest
+    @ValueSource(strings = {"check_point", "palo_alto"})
+    void anApprovalWindowOutsideThirtyToOneHundredTwentyMinutesIsRefusedBeforeAnythingIsStored(String vendor) {
+        if ("palo_alto".equals(vendor)) readyPalo(); else ready("ACTIVE","STANDBY");
+        roles("principal-a",java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN));
+        Instant from=Instant.now();
+        for (Instant until:List.of(from.plus(java.time.Duration.ofMinutes(29)),from.plus(java.time.Duration.ofMinutes(29)).plusSeconds(59),
+                from.plus(java.time.Duration.ofMinutes(121)),from.plus(java.time.Duration.ofDays(3))))
+            assertEquals("INVALID_WINDOW",windowRefusal(vendor,from,until,"Synthetic request"));
+        // The unchanged conditions: until before from, until in the past, an empty or missing reason.
+        assertEquals("INVALID_WINDOW",windowRefusal(vendor,from,from.minusSeconds(60),"Synthetic request"));
+        assertEquals("INVALID_WINDOW",windowRefusal(vendor,from.minusSeconds(7200),from.minusSeconds(3600),"Synthetic request"));
+        assertEquals("INVALID_WINDOW",windowRefusal(vendor,from,from.plus(java.time.Duration.ofMinutes(60)),""));
+        assertEquals("INVALID_WINDOW",windowRefusal(vendor,from,from.plus(java.time.Duration.ofMinutes(60)),null));
+        verify(store,never()).createRequestApproval(any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any(),any());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"check_point", "palo_alto"})
+    void anApprovalWindowOfThirtySixtyAndOneHundredTwentyMinutesIsStored(String vendor) {
+        if ("palo_alto".equals(vendor)) readyPalo(); else ready("ACTIVE","STANDBY");
+        roles("principal-a",java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN));
+        Instant from=Instant.now();
+        for (long minutes:new long[]{30,60,120}) {
+            String id=UUID.randomUUID().toString();
+            Instant until=from.plus(java.time.Duration.ofMinutes(minutes));
+            service.createApprovalRequest(id,CLUSTER_ID,CLUSTER_ID,from,until,"Synthetic request","principal-a",vendor);
+            verify(store).createRequestApproval(eq(id),eq(CLUSTER),any(),eq(CLUSTER_ID),any(),eq(from),eq(until),
+                eq("Synthetic request"),eq("principal-a"),eq(vendor),any(),any(),any());
+        }
     }
 
     @Test void disabledSwitchRefusesBothVendorsBeforeAdmissionAndDueDispatch() {
@@ -234,7 +293,7 @@ class CpFailoverServiceTest {
     @Test void serverRolesSelectAdminAndTwoPersonPolicyAndReplayViewerIsDenied() {
         ready("ACTIVE","STANDBY");
         String id="1d730385-5706-4625-a0e9-23c2f3fe1863";
-        Instant from=Instant.now(),until=from.plusSeconds(600);
+        Instant from=Instant.now(),until=from.plusSeconds(3600);
         roles("principal-a",java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN));
         service.createApprovalRequest(id,CLUSTER_ID,CLUSTER_ID,from,until,"Synthetic request","principal-a","check_point");
         verify(store).createRequestApproval(id,CLUSTER,null,CLUSTER_ID,java.util.Set.of(A,B),from,until,
@@ -442,7 +501,7 @@ class CpFailoverServiceTest {
         vsx();
         chassisReadiness(null,"UNKNOWN","READY");
         String request=UUID.randomUUID().toString();
-        Instant from=Instant.now(), until=from.plusSeconds(600);
+        Instant from=Instant.now(), until=from.plusSeconds(3600);
         assertEquals(CpFailoverService.CHASSIS_MODE_UNKNOWN, assertThrows(CpFailoverService.Refusal.class,
             () -> service.createApprovalRequest(request,CLUSTER_ID,CLUSTER_ID,from,until,"Synthetic","actor-1","check_point")).code());
         when(store.requestOperation(request)).thenReturn(Optional.of(JooqCpFailoverRepository.OPERATION_FAILOVER));
@@ -474,7 +533,7 @@ class CpFailoverServiceTest {
             vsx();
             chassisReadiness(mode,"READY","READY");
             String request=UUID.randomUUID().toString();
-            Instant from=Instant.now(), until=from.plusSeconds(600);
+            Instant from=Instant.now(), until=from.plusSeconds(3600);
             service.createApprovalRequest(request,CLUSTER_ID,CLUSTER_ID,from,until,"Synthetic","actor-1","check_point");
             verify(store).createRequestApproval(eq(request),eq(CLUSTER),isNull(),eq(CLUSTER_ID),eq(java.util.Set.of(A,B)),eq(from),eq(until),
                 eq("Synthetic"),eq("actor-1"),eq("check_point"),eq(JooqCpFailoverRepository.ADMIN_SINGLE),
@@ -535,7 +594,7 @@ class CpFailoverServiceTest {
     @Test void theSequenceIsAChassisOnlyOperationAndAnUnknownOperationIsRefused() {
         vsx();
         chassisReadiness("HA","READY","READY");
-        Instant from=Instant.now(), until=from.plusSeconds(600);
+        Instant from=Instant.now(), until=from.plusSeconds(3600);
         assertEquals(CpFailoverService.OPERATION_NOT_OFFERED, assertThrows(CpFailoverService.Refusal.class,
             () -> service.createApprovalRequest(UUID.randomUUID().toString(),CLUSTER_ID,VS_UNIT,from,until,"Synthetic","actor-1",
                 "check_point",JooqCpFailoverRepository.OPERATION_ALL_VIRTUAL_SYSTEMS)).code());
@@ -548,7 +607,7 @@ class CpFailoverServiceTest {
         vsx();
         chassisReadiness("VSLS","READY","READY");
         String request=UUID.randomUUID().toString();
-        Instant from=Instant.now(), until=from.plusSeconds(600);
+        Instant from=Instant.now(), until=from.plusSeconds(3600);
         service.createApprovalRequest(request,CLUSTER_ID,CLUSTER_ID,from,until,"Synthetic","actor-1","check_point",
             JooqCpFailoverRepository.OPERATION_ALL_VIRTUAL_SYSTEMS);
         verify(store).createRequestApproval(eq(request),eq(CLUSTER),isNull(),eq(CLUSTER_ID),any(),any(),any(),any(),any(),any(),any(),

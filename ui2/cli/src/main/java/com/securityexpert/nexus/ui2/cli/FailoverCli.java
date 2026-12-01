@@ -53,7 +53,7 @@ final class FailoverCli {
             Map.entry("WARNING_CONFIRMATION_REQUIRED", "The failover warning must be confirmed; repeat with --confirm-warning."),
             Map.entry("REASON_REQUIRED", "A reason is required."),
             Map.entry("RELEASE_REASON_REQUIRED", "A reason is required to release an incident."),
-            Map.entry("INVALID_WINDOW", "The approval window is not valid."),
+            Map.entry("INVALID_WINDOW", "The approval window must last 30 to 120 minutes."),
             Map.entry("INVALID_REQUEST", "The server did not accept the request body."),
             Map.entry("UNIT_NOT_FOUND", "No such failover unit."),
             Map.entry("CLUSTER_NOT_FOUND", "No such cluster."),

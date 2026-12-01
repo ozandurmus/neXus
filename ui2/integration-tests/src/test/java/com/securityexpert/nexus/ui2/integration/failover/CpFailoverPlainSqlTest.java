@@ -73,6 +73,9 @@ class CpFailoverPlainSqlTest {
             assertEquals(1, repository.summaryStatuses().size());
             repository.state(immediate.runId(), "DONE", "DONE", "SYNTHETIC", null, null);
             assertTrue(repository.finished(immediate.runId()));
+            // The list carries the stored mutation_possible column of every run (history stop severity): false = nothing sent.
+            assertEquals(Boolean.FALSE, repository.runs(cluster, null).get(0).mutationPossible());
+            assertEquals(Boolean.FALSE, repository.detail(immediate.runId()).orElseThrow().run().mutationPossible());
 
             var scheduled = start(repository,approve(repository,cluster,null,members,actor),members,actor,false);
             assertTrue(repository.due().stream().anyMatch(run -> run.id().equals(scheduled.runId())));

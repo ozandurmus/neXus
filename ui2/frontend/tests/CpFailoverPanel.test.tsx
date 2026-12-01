@@ -459,6 +459,9 @@ it.each([
 ])("a refused chassis request %s reads in words and keeps the code and status", (code, words) => {
   expect(errorText({ status: 409, body: { code } })).toBe(`${words} (${code} (HTTP 409))`);
 });
+it("an invalid approval window reads in words: 30 to 120 minutes", () => {
+  expect(errorText({ status: 422, body: { code: "INVALID_WINDOW" } })).toBe("The approval window must last 30 to 120 minutes.");
+});
 it("a non-chassis refusal keeps the bare code and status", () => {
   expect(errorText({ status: 409, body: { code: "OPEN_INCIDENT" } })).toBe("OPEN_INCIDENT (HTTP 409)");
 });

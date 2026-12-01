@@ -138,7 +138,7 @@ absent from `ACTION_ID_BY_ROUTE`, which `CpFailoverSecurityRouteTest` asserts, s
   DOWN. A long window lets a job queued behind a dead worker run unattended whenever the worker returns, now at any
   hour. Fix: in S/`createApprovalRequest`,
   require `until − now` between 30 and 120 min. Test in `CpFailoverServiceTest`. *Mitigation:* set "Window ends" to
-  start + 60 min.
+  start + 60 min. Fixed 2026-12-01: `createApprovalRequest` refuses a window outside 30 to 120 minutes (INVALID_WINDOW).
 - **P1-2 Abort lever.** `revokeCpFailover` exists in `adminApi.ts` but no button calls it. Add "Revoke approval"
   on an active run, gated on `canApprove`. A revoke before DOWN stops cleanly; a revoke after DOWN prevents UP and
   leaves recovery to the operator. Test in `CpFailoverPanel.test.tsx`.

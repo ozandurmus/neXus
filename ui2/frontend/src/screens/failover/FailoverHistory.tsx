@@ -18,6 +18,17 @@ export function runOutcomeWord(run: CpFailoverRun): string {
 }
 
 /**
+ * What a stopped failover run may have done to a device, beside its outcome word (words of `runOutcomeSentence`): null for a run
+ * that is not a stopped failover. `mutationPossible` null/absent is "not known", never "nothing sent".
+ */
+export function runStopSeverity(run: CpFailoverRun): { text: string; actionNeeded: boolean } | null {
+  if (run.state !== "STOPPED" || run.kind === "READINESS") return null;
+  if (run.mutationPossible === false) return { text: "nothing sent", actionNeeded: false };
+  if (run.mutationPossible === true) return { text: "action needed", actionNeeded: true };
+  return { text: "action needed - not known whether anything was sent", actionNeeded: true };
+}
+
+/**
  * Earlier runs of one unit (REDESIGN section 4): newest first, ten rows, "Show all". Pre-check (READINESS) runs are behind a
  * toggle. "Open run" reads that run's detail and shows it under the row; it changes nothing.
  */
@@ -35,12 +46,16 @@ export function FailoverHistory({ runs, unit }: { runs: readonly CpFailoverRun[]
   };
   return <Box component="section" aria-label="History" data-failover-history>
     <Typography variant="subtitle2">History</Typography>
-    {listed.length === 0 && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>No earlier failover runs of this unit.</Typography>}
+    {listed.length === 0 && <Typography variant="body2" data-history-empty sx={{ color: m3.onSurfaceVar }}>{failoverRuns.length === 0 && preCheckRuns > 0
+      ? `No failover runs of this unit. ${preCheckRuns} pre-check run${preCheckRuns === 1 ? " is" : "s are"} hidden - show them with the button below.`
+      : "No earlier failover runs of this unit."}</Typography>}
     {shown.map(run => <Box key={run.runId} data-history-run={run.runId} sx={{ py: 0.5, borderTop: `1px solid ${m3.outlineVar}` }}>
       <Box sx={{ display: "flex", gap: 1.5, alignItems: "baseline", flexWrap: "wrap" }}>
         <Typography variant="body2" component="time">{run.scheduledFor ? formatStamp(run.scheduledFor) : "Time not recorded"}</Typography>
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{run.kind === "READINESS" ? "Pre-check run" : "Failover"}</Typography>
         <Typography variant="body2" sx={{ fontWeight: 600 }}>{runOutcomeWord(run)}</Typography>
+        {(severity => severity && <Typography variant="body2" data-run-stop-severity={severity.actionNeeded ? "action-needed" : "nothing-sent"}
+          sx={{ fontWeight: severity.actionNeeded ? 600 : undefined, color: severity.actionNeeded ? m3.onWarningContainer : m3.onSurfaceVar }}>{severity.text}</Typography>)(runStopSeverity(run))}
         <Button size="small" aria-expanded={opened?.runId === run.runId} onClick={() => void open(run.runId)} sx={{ textTransform: "none", ml: "auto" }}>Open run</Button>
       </Box>
       {opened?.runId === run.runId && <Box sx={{ mt: 1 }}>

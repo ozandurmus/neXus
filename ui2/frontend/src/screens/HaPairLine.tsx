@@ -1,5 +1,6 @@
 import { Box, Chip, Typography } from "@mui/material";
 import type { CpFailoverSummary } from "../auth/adminApi";
+import { Ts } from "../shell/States";
 import { m3 } from "../theme/m3Theme";
 
 const STATE_WORD = { HEALTHY: "Pair healthy", DEGRADED: "Pair degraded", UNKNOWN: "Pair state unknown" } as const;
@@ -10,6 +11,26 @@ const REASON_WORD: Record<string, string> = {
   ROLE_NOT_RECOGNISED: "A member reports a role this view does not recognise",
   PAIR_INCOMPLETE: "The pair does not have two enrolled members",
 };
+
+/** One short sentence per configuration-sync reason code the readiness checks and this view use; any other code prints as itself. */
+const SYNC_REASON_WORD: Record<string, string> = {
+  NO_READINESS_EVIDENCE: "no readiness run has read it yet",
+  NOT_COLLECTED: "not collected for this pair",
+  READINESS_NOT_READABLE: "the stored readiness run could not be read",
+  SYNC_NOT_PROVEN: "the readiness check did not prove it either way",
+  SYNC_DONE: "the configuration sync is done",
+  SYNC_SKIPPED_CONFIG_MATCH: "the sync was skipped because the configurations match",
+  SYNC_NOT_DONE: "a configuration sync is not done",
+  CONFIGURATION_STATE_MISSING: "a member's configuration state was not read",
+  SYNC_STATE_NOT_RECOGNISED: "the sync state was not recognised",
+  CONFIGURATION_STATUS_MISSING: "a member's configuration status was not reported",
+  CHECKSUM_NOT_READ: "the configuration checksums were not read",
+  CHECKSUM_NOT_RECOGNISED: "the configuration checksums were not recognised",
+  CHECKSUM_DIFFERS: "the configuration checksums differ",
+  HA_STATUS_NOT_RECOGNISED: "the HA status was not recognised",
+  MEMBERS_NOT_RESOLVED: "the members could not be resolved",
+};
+const SYNC_BASIS_WORD = { BOTH_MEMBERS: "both members' own state", PRIMARY_REPORT: "as the primary reports" } as const;
 
 /** Role words as the vendor says them; a missing role is "Unknown", never filled in from the other member. */
 export function haRoleWord(role: string | null | undefined): string {
@@ -34,7 +55,24 @@ export function HaPairLine({ row }: { row: CpFailoverSummary }) {
       sx={{ bgcolor: tone.bg, color: tone.ink }} />
     {view.members.map(m => <Typography key={m.device_id} variant="body2" data-ha-member={m.device_id}>
       {memberName(row, m.device_id)}: {haRoleWord(m.role)}</Typography>)}
-    <Typography variant="caption" title={view.syncReason}>Sync: Unknown (not collected)</Typography>
+    <HaSyncSentence view={view} />
     {view.reason && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{REASON_WORD[view.reason] ?? view.reason}</Typography>}
   </Box>;
+}
+
+/** The configuration-sync sentence; its own tone, never merged with the pair-state chip, and always with the age of the run it came from. */
+function HaSyncSentence({ view }: { view: NonNullable<CpFailoverSummary["haView"]> }) {
+  const sync = view.sync;
+  const reason = view.syncReason ? SYNC_REASON_WORD[view.syncReason] ?? view.syncReason : null;
+  const basis = view.syncBasis ? SYNC_BASIS_WORD[view.syncBasis] : null;
+  const color = sync === "NOT_IN_SYNC" ? m3.onErrorContainer : undefined;
+  const head = sync === "IN_SYNC" ? "Configuration sync: in sync" : sync === "NOT_IN_SYNC" ? "Configuration sync: NOT in sync" : "Configuration sync: unknown";
+  return <Typography variant="caption" data-ha-sync={sync} title={view.syncReason ?? undefined}
+    sx={sync === "NOT_IN_SYNC" ? { color, bgcolor: m3.errorContainer, px: 0.75, borderRadius: 1 } : undefined}>
+    {head}
+    {view.syncObservedAt && sync !== "UNKNOWN" && <> · as of <Ts at={view.syncObservedAt} /></>}
+    {reason && <> · {reason}</>}
+    {basis && <> · {basis}</>}
+    {view.syncObservedAt && sync === "UNKNOWN" && <> · readiness run <Ts at={view.syncObservedAt} /></>}
+  </Typography>;
 }
