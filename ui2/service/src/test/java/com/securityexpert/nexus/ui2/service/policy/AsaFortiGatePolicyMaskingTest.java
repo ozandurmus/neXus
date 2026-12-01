@@ -335,6 +335,7 @@ class AsaFortiGatePolicyMaskingTest {
      * The masked text carries no planted marker (keys included, any case) and no planted literal address; every
      * vocabulary token the unmasked text carries as a whole value is still there.
      */
+    private static String withoutAsOf(String body) { return body.replaceAll("\"schedulesAsOf\":\"[^\"]*\"", "\"schedulesAsOf\":\"\""); }
     private void assertMasked(String what, String unmasked, String masked) {
         assertFalse(masked.toUpperCase(Locale.ROOT).contains(MARK), what + ": a planted name survived the aiview projection");
         assertFalse(masked.contains(PLANTED_ADDRESS), what + ": the planted free-text address survived the aiview projection");
@@ -593,7 +594,8 @@ class AsaFortiGatePolicyMaskingTest {
             assertNotEquals("ALLOWED", mapper.readTree(rawTyped).path("verdict").asText(), "ASA lookup: raw interface names decide for aiview");
             assertTrue(Set.of("ALLOWED", "DENIED", "PARTIAL", "UNKNOWN").contains(mapper.readTree(masked).path("verdict").asText()),
                 "the aiview lookup still answers a closed verdict");
-            assertEquals(masked, json(aiview(body(controller.lookup(asaA.metadata().id(), maskedQuery, request(true))))));
+            // schedulesAsOf is the request instant, so two requests differ in that one field only.
+            assertEquals(withoutAsOf(masked), withoutAsOf(json(aiview(body(controller.lookup(asaA.metadata().id(), maskedQuery, request(true)))))));
         }
         var fgtQuery = Map.<String, Object>of("source", "192.0.2.10", "destination", "192.0.2.140", "service", "tcp/8443",
             "sourceZone", p("FGT-IF-WAN"), "destinationZone", p("FGT-IF-LAN"));
@@ -611,7 +613,7 @@ class AsaFortiGatePolicyMaskingTest {
         assertNotEquals("ALLOWED", mapper.readTree(fgtRaw).path("verdict").asText(), "FGT lookup: raw interface names and addresses decide for aiview");
         assertMasked("FGT lookup", unmasked, masked);
         assertEquals("ALLOWED", mapper.readTree(masked).path("verdict").asText(), "aiview decides in its own (masked) address and name space");
-        assertEquals(masked, json(aiview(body(controller.lookup(fgtA.metadata().id(), maskedQuery, request(true))))));
+        assertEquals(withoutAsOf(masked), withoutAsOf(json(aiview(body(controller.lookup(fgtA.metadata().id(), maskedQuery, request(true)))))));
     }
 
     /** The query aiview types: the addresses it sees (the masked address space of the rule viewer). */

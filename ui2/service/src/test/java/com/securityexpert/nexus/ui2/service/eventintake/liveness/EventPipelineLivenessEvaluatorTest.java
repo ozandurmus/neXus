@@ -223,10 +223,20 @@ class EventPipelineLivenessEvaluatorTest {
             assertEquals(ActivityStatus.EVENT_TIME_UNKNOWN, healthy.status());
             assertEquals(null, healthy.daysSinceLastEvent());
             assertFalse(healthy.operatorMessage().contains("received for"));
+            assertFalse(healthy.informationalOnly());
             ActivitySummary down = evaluator.evaluateActivity(EventPipelineLivenessState.DISCONNECTED, bad, NOW);
             assertEquals(ActivityStatus.LIVENESS_UNVERIFIED, down.status());
             assertFalse(down.operatorMessage().contains("received for"));
+            assertFalse(down.informationalOnly());
         }
+    }
+
+    @Test
+    void connectedWithPastLastEventTimeStaysInformationalOk() {
+        ActivitySummary recent = evaluator.evaluateActivity(
+                EventPipelineLivenessState.CONNECTED, NOW.minus(Duration.ofDays(1)), NOW);
+        assertEquals(ActivityStatus.RECENT_EVENTS, recent.status());
+        assertTrue(recent.informationalOnly());
     }
 
     @Test

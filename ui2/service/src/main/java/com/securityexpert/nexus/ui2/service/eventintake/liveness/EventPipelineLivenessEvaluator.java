@@ -272,14 +272,16 @@ public final class EventPipelineLivenessEvaluator {
                 && elapsed.compareTo(Duration.ofDays(thresholdDays)) >= 0;
 
         if (timeUnknown) {
-            boolean healthy = livenessState.isHealthy();
+            // UNKNOWN event time is never reported as an informational OK summary: the flag is false
+            // for every transport state; only the status and message vary with transport health.
+            boolean transportHealthy = livenessState.isHealthy();
             return new ActivitySummary(
                     livenessState,
-                    healthy ? ActivityStatus.EVENT_TIME_UNKNOWN : ActivityStatus.LIVENESS_UNVERIFIED,
-                    healthy,
+                    transportHealthy ? ActivityStatus.EVENT_TIME_UNKNOWN : ActivityStatus.LIVENESS_UNVERIFIED,
+                    false,
                     thresholdDays,
                     null,
-                    healthy
+                    transportHealthy
                             ? "Last policy-install event time unknown"
                             : "Pipeline state is " + livenessState.name()
                             + " (event delivery not verified; last event time unknown)"
