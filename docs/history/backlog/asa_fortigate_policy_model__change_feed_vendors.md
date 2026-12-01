@@ -1,0 +1,7 @@
+# Change feed: ASA and FortiGate vendors, one device link per event, honest multi-gateway label
+
+status: done (automated validation only) · priority 4 (firewall change tracking)
+
+The rule-history trigger and `ChangeFeedService.policyHistory` are vendor-agnostic, so ASA and FortiGate rule changes already reach `GET /api/v2/changes/feed`; the feed now also filters to them. `vendor` accepts `check_point`, `palo_alto`, `cisco_asa` and `fortinet` (the values the device records carry, as `FailoverCli.READINESS_VENDORS` lists them); anything else stays 400 `VENDOR_INVALID`, and the message names all four. The panel's vendor menu gains "Cisco ASA" and "FortiGate".
+
+A policy event for a policy with one target keeps its vendor, device id and link. With several targets the event has no device id and no device link, its vendor is set only when every target has the same one (else null, which never matches a vendor filter), the name still lists every gateway, and the detail says "installed on N gateways". `policy_change_evidence` events carry the device link of `row.sourceId()` when it is present and not blank. Coverage notes are unchanged. No design document owns the feed's own contract (the only `changes/feed` hit in `docs/design` is an incidental mention); the class comment of `ChangeFeedService` is the contract. Automated validation only: nothing is claimed about ASA or FortiGate real-environment completeness.

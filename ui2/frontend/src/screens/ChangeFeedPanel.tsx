@@ -34,7 +34,7 @@ export const KINDS: readonly { readonly id: ChangeKind; readonly label: string }
   { id: "NEXUS_JOB", label: `${PRODUCT_NAME} job` },
   { id: "DEVICE_EVENT", label: "Device event" },
 ];
-const VENDORS = [["", "All vendors"], ["check_point", "Check Point"], ["palo_alto", "Palo Alto"]] as const;
+const VENDORS = [["", "All vendors"], ["check_point", "Check Point"], ["palo_alto", "Palo Alto"], ["cisco_asa", "Cisco ASA"], ["fortinet", "FortiGate"]] as const;
 /** After this long the loading line says the estate-wide read is still running (it is given up at the 20 s client timeout). */
 export const SLOW_AFTER_MS = 5_000;
 /** Component-level bounded wait so the panel never stays in "Loading changes…" forever. */

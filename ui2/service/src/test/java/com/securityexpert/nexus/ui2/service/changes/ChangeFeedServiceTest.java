@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.changes;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
@@ -242,6 +243,104 @@ class ChangeFeedServiceTest {
         assertEquals("LIMIT_INVALID", refusal(request("", "", 999)));
         assertEquals("TIME_INVALID", refusal(new ChangeFeedService.Request("yesterday", "", "", "", "", "", 10)));
         assertEquals("DEVICE_ID_INVALID", refusal(new ChangeFeedService.Request("", "", "", "", "a b", "", 10)));
+    }
+
+    private static final String ASA_DEVICE = "dev-asa-1";
+    private static final String ASA_DEVICE_2 = "dev-asa-2";
+    private static final String FORTI_DEVICE = "dev-forti-1";
+
+    private ChangeFeedService vendorService() {
+        List<com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord> inventory = new ArrayList<>(FeedFixtures.inventory());
+        inventory.add(FeedFixtures.device(ASA_DEVICE, "cisco_asa", "FW-TANGO-04", null));
+        inventory.add(FeedFixtures.device(ASA_DEVICE_2, "cisco_asa", "FW-TANGO-05", null));
+        inventory.add(FeedFixtures.device(FORTI_DEVICE, "fortinet", "FW-JULIET-06", null));
+        return new ChangeFeedService(repository, policy, reader,
+                () -> new DefaultProjection(false, inventory, FeedFixtures.names(), null, null), FeedFixtures::masked);
+    }
+
+    private static Map<String, Object> policyRowOn(long revision, List<Map<String, Object>> targets) {
+        Map<String, Object> row = policyRow(revision, "2026-10-17T05:00:00Z", "alice");
+        row.put("targets", targets);
+        return row;
+    }
+
+    private ChangeFeedResponse feedForVendor(ChangeFeedService svc, String vendor) {
+        return svc.feed(new ChangeFeedService.Request(FROM.toString(), NOW.toString(), "USER", vendor, "", "", 50), false, all, NOW);
+    }
+
+    @Test
+    void ciscoAsaAndFortinetAreAcceptedVendorsAndFilterPolicyEvents() {
+        ChangeFeedService svc = vendorService();
+        when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of(
+                policyRowOn(1, List.of(Map.of("deviceId", ASA_DEVICE, "name", "FW-TANGO-04"))),
+                policyRowOn(2, List.of(Map.of("deviceId", FORTI_DEVICE, "name", "FW-JULIET-06"))),
+                policyRowOn(3, List.of(Map.of("deviceId", FeedFixtures.CP_DEVICE, "name", "gw-lab-07")))));
+        List<Map<String, Object>> asa = events(feedForVendor(svc, "cisco_asa")).stream()
+                .filter(e -> "policy_rule_history".equals(e.get("source"))).toList();
+        assertEquals(1, asa.size());
+        assertEquals("cisco_asa", asa.get(0).get("vendor"));
+        assertEquals(ASA_DEVICE, asa.get(0).get("device_id"));
+        assertTrue(String.valueOf(((Map<?, ?>) asa.get(0).get("links")).get("device")).contains(ASA_DEVICE));
+        List<Map<String, Object>> forti = events(feedForVendor(svc, "fortinet")).stream()
+                .filter(e -> "policy_rule_history".equals(e.get("source"))).toList();
+        assertEquals(1, forti.size());
+        assertEquals(FORTI_DEVICE, forti.get(0).get("device_id"));
+        assertEquals("VENDOR_INVALID", refusal(new ChangeFeedService.Request("", "", "", "junos", "", "", 10)));
+        var refused = assertThrows(ChangeFeedService.RefusedException.class,
+                () -> service.window(new ChangeFeedService.Request("", "", "", "junos", "", "", 10), NOW));
+        assertTrue(refused.refusal.message().contains("cisco_asa") && refused.refusal.message().contains("fortinet"));
+    }
+
+    @Test
+    void aPolicyOnSeveralGatewaysIsNotOneGatewayAndTheVendorIsKeptOnlyWhenAllTargetsShareIt() {
+        ChangeFeedService svc = vendorService();
+        when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of(
+                policyRowOn(1, List.of(Map.of("deviceId", ASA_DEVICE, "name", "FW-TANGO-04"), Map.of("deviceId", ASA_DEVICE_2, "name", "FW-TANGO-05"))),
+                policyRowOn(2, List.of(Map.of("deviceId", ASA_DEVICE, "name", "FW-TANGO-04"), Map.of("deviceId", FORTI_DEVICE, "name", "FW-JULIET-06")))));
+        List<Map<String, Object>> asa = events(feedForVendor(svc, "cisco_asa"));
+        assertEquals(1, asa.size());
+        Map<String, Object> same = asa.get(0);
+        assertEquals("cisco_asa", same.get("vendor"));
+        assertNull(same.get("device_id"));
+        assertNull(((Map<?, ?>) same.get("links")).get("device"));
+        assertEquals("FW-TANGO-04, FW-TANGO-05", same.get("device_name"));
+        assertEquals("installed on 2 gateways", same.get("detail"));
+        assertTrue(events(feedForVendor(svc, "fortinet")).isEmpty(), "a mixed-vendor event matches no vendor filter");
+        List<Map<String, Object>> everything = events(feedForVendor(svc, ""));
+        assertEquals(2, everything.size());
+        Map<String, Object> mixed = everything.stream().filter(e -> String.valueOf(e.get("key")).equals("policy:2")).findFirst().orElseThrow();
+        assertNull(mixed.get("vendor"));
+        assertNull(mixed.get("device_id"));
+        assertNull(((Map<?, ?>) mixed.get("links")).get("device"));
+        assertEquals("installed on 2 gateways", mixed.get("detail"));
+    }
+
+    @Test
+    void theDeviceFilterKeepsAPolicyEventInstalledOnSeveralGatewaysIncludingTheFilteredOne() {
+        ChangeFeedService svc = vendorService();
+        when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of(
+                policyRowOn(1, List.of(Map.of("deviceId", ASA_DEVICE, "name", "FW-TANGO-04"), Map.of("deviceId", ASA_DEVICE_2, "name", "FW-TANGO-05")))));
+        ChangeFeedResponse r = svc.feed(new ChangeFeedService.Request(FROM.toString(), NOW.toString(), "USER", "", ASA_DEVICE, "", 50), false, all, NOW);
+        List<Map<String, Object>> ev = events(r).stream().filter(e -> "policy_rule_history".equals(e.get("source"))).toList();
+        assertEquals(1, ev.size());
+        assertNull(ev.get(0).get("device_id"));
+        assertEquals("installed on 2 gateways", ev.get(0).get("detail"));
+    }
+
+    @Test
+    void evidenceEventsCarryTheDeviceLinkOfTheirSource() {
+        repository.evidence.add(new ChangeFeedRepository.EvidenceRow("ev1", FeedFixtures.CP_DEVICE, "check_point", "CP_SHOW_CHANGES", "ses-1", "j-1",
+                Instant.parse("2026-10-17T05:00:00Z"), "e1", null, null, null, null, null, 1, 2, 3, false));
+        repository.evidence.add(new ChangeFeedRepository.EvidenceRow("ev2", " ", "palo_alto", "PAN_CONFIG_LOG", null, null,
+                Instant.parse("2026-10-17T04:00:00Z"), "e2", null, null, null, "commit", "Succeeded", null, null, null, false));
+        List<Map<String, Object>> evidence = events(service.feed(request("USER", "", 50), false, all, NOW)).stream()
+                .filter(e -> "policy_change_evidence".equals(e.get("source"))).toList();
+        assertEquals(2, evidence.size());
+        Map<String, Object> withLink = evidence.stream().filter(e -> "evidence:ev1".equals(e.get("key"))).findFirst().orElseThrow();
+        assertTrue(String.valueOf(((Map<?, ?>) withLink.get("links")).get("device")).contains("device_id=" + FeedFixtures.CP_DEVICE));
+        assertEquals("j-1", ((Map<?, ?>) withLink.get("links")).get("job_id"));
+        Map<String, Object> blank = evidence.stream().filter(e -> "evidence:ev2".equals(e.get("key"))).findFirst().orElseThrow();
+        assertNull(((Map<?, ?>) blank.get("links")).get("device"));
     }
 
     private String refusal(ChangeFeedService.Request request) {
