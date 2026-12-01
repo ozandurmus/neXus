@@ -15,6 +15,8 @@ import { StatePanel } from "../../shell/States";
 import { m3 } from "../../theme/m3Theme";
 import { TYPE } from "../../theme/tokens";
 import type { ZoneTabProps } from "./ZoneMatrixScreen";
+import { ZoneDefinitionGaps } from "./ZoneDefinitionGaps";
+import type { ZoneSummaryHandle } from "./zoneMatrixSummaryUi";
 import { decomposeIpRange } from "./cidrDecomposition";
 import { Hash, Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";
 import {
@@ -43,7 +45,11 @@ const CHANGE_WORD: Record<string, string> = { ADDED: "Added in draft", CHANGED: 
  * The Zones tab: the zones of the active version (or, for an editor, of the draft being worked on), their effective
  * sizes, the unassigned space, the blocks when asked for, the address lookup and the zone editor.
  */
-export function ZonesTab({ data, onShowBlocks, refresh, notify, reading }: ZoneTabProps & { readonly onShowBlocks: (next: boolean) => void }) {
+export function ZonesTab({ data, onShowBlocks, refresh, notify, reading, summary }: ZoneTabProps & {
+  readonly onShowBlocks: (next: boolean) => void;
+  /** The stored summary the screen already loads: the zone definition gaps are read from it, no request of the tab's own. */
+  readonly summary: ZoneSummaryHandle;
+}) {
   const { can, draft, diff } = data.draft;
   const active = data.active;
   // An edit always goes to the draft; with no draft yet, the first edit starts one from the active version.
@@ -174,6 +180,7 @@ export function ZonesTab({ data, onShowBlocks, refresh, notify, reading }: ZoneT
         <RedundantBlocks value={viewed.redundant_blocks} showBlocks={can.view_blocks && data.blocks} />
         {can.view_blocks ? <AddressLookup key={viewed.version_id} version={viewed} /> : null}
       </>}
+      <ZoneDefinitionGaps summary={summary} />
 
       {editing !== null ? (
         <ZoneDialog key={editing === "new" ? "new" : editing.zone_id} zone={editing === "new" ? null : editing} revision={revision}

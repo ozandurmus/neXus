@@ -3,18 +3,17 @@ import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/
 import { DISABLED_STYLE } from "../shell/disabledStyle";
 import { statusWord } from "../shell/presenters";
 import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyLookupResult, type PolicyLookupDecision } from "../auth/adminApi";
+import { lookupReasonParts, lookupReasonWords } from "./policyLookupReasonWords";
 import { SnapshotFreshnessChip, isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 
-const LOOKUP_REASON_LABELS: Readonly<Record<string, string>> = {
-  FGT_VIP_PRIORITY_UNPROVEN:
-    "VIP priority unproven (FGT_VIP_PRIORITY_UNPROVEN): a later VIP policy may take precedence over an earlier ordinary rule",
-  FGT_MATCH_VIP_UNPROVEN:
-    "VIP destination match unproven (FGT_MATCH_VIP_UNPROVEN): a deny rule with match-vip could match the mapped destination",
-};
+export function formatLookupReason(reason: string | undefined, vendor?: string): string {
+  return lookupReasonWords(reason, vendor);
+}
 
-export function formatLookupReason(reason: string | undefined): string {
-  if (!reason) return "";
-  return LOOKUP_REASON_LABELS[reason] ?? reason;
+/** The sentence, the raw engine phrase after it in parentheses in its own element (the phrase stays findable as written). */
+function ReasonText({ reason, vendor }: { reason: string | undefined; vendor?: string }) {
+  const { sentence, raw } = lookupReasonParts(reason, vendor);
+  return <>{sentence}{raw !== null && <> (<span>{raw}</span>)</>}</>;
 }
 
 export function policyOptionLabel(p: PolicyMetadata, policies: readonly PolicyMetadata[]): string {
@@ -167,27 +166,27 @@ export function PolicyLookupTab({ policies, policy, selectPolicy, openRule }: {
           {vendorContext && <Typography variant="caption">{vendorContext}</Typography>}
           <SnapshotFreshnessChip at={result.collectedAt} now={new Date()} />
         </Stack>
-        <Decision decision={result} openRule={rule => openRule(result.policyId, rule)} />
+        <Decision decision={result} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
         {result.parts.map((part, n) => <Box key={n} sx={{ mt: 1, pl: 2 }}>
           <Typography variant="body2">{part.querySource} → {part.queryDestination}</Typography>
-          <Decision decision={part} openRule={rule => openRule(result.policyId, rule)} />
+          <Decision decision={part} vendor={resultPolicy?.vendor} openRule={rule => openRule(result.policyId, rule)} />
         </Box>)}
         <Typography variant="body2">{result.limitations}</Typography>
       </Box>;
     })}
   </Box>;
 }
-function Decision({ decision, openRule }: { decision: PolicyLookupDecision; openRule: (id: string) => void }) {
+function Decision({ decision, vendor, openRule }: { decision: PolicyLookupDecision; vendor?: string; openRule: (id: string) => void }) {
   return <Box>
     <Chip label={statusWord(decision.verdict)} color={decision.verdict === "ALLOWED" ? "success" : decision.verdict === "DENIED" ? "error" : "warning"} />
-    <Typography variant="body2">{formatLookupReason(decision.lookupReason)}</Typography>
+    <Typography variant="body2"><ReasonText reason={decision.lookupReason} vendor={vendor} /></Typography>
     {decision.decidingRule && <Box>
       <Typography variant="caption">{decision.verdict === "UNKNOWN" ? "First proven match after uncertainty (not a verdict)" : "Deciding rule"}</Typography>
       <Button onClick={() => openRule(decision.decidingRule!.ruleId)}>{decision.decidingRule.number} · {decision.decidingRule.name || "Unnamed rule"}</Button>
       <Typography variant="body2">{decision.decidingRule.sectionName} · {decision.decidingRule.action}</Typography>
     </Box>}
     {decision.undecidableRules.map(rule => <Typography key={rule.ruleId} variant="body2">
-      UNKNOWN: rule {rule.number} could match ({formatLookupReason(rule.lookupReason)}). <Button onClick={() => openRule(rule.ruleId)}>{rule.name || "View rule"}</Button>
+      UNKNOWN: rule {rule.number} could match (<ReasonText reason={rule.lookupReason} vendor={vendor} />). <Button onClick={() => openRule(rule.ruleId)}>{rule.name || "View rule"}</Button>
     </Typography>)}
   </Box>;
 }

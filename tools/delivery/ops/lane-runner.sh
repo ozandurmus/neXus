@@ -16,6 +16,13 @@
 #  * an exit-0 lane reaches the ship queue only through harness-gate.sh (typed harness exit -> ship entry, one repair turn,
 #    or held); a repair turn that changed nothing (NO_CHANGE) re-runs the gate once on the original lane (second chance).
 #  * with lane-queue/NO_REFILL set, the only refill is the P1 planner (exactly 3 lane briefs), see planner_due.
+# After-key (2026-12-01): a brief's .meta may carry one or more `after=<lane name>` lines (the lane name as in the queue). The
+# brief stays queued, and is skipped when picking the next one, until every named lane has shipped, i.e. ship-queue/done/
+# <lane name>.ship exists (the marker ship-runner.sh writes). Waiting is neither a failure nor an idle alert. A base of
+# origin/main is fetched before the worktree is made, so the dependency's merge is in the base. An after= lane that sits in
+# ship-queue failed/ or superseded/, or that is unknown everywhere (lane queue, started, done, hold, ship queue and its
+# subfolders) for more than NEXUS_AFTER_UNKNOWN_S (default 6 h), logs `ALERT AFTER-BLOCKED <brief> <dep> <reason>` once and the
+# brief stays queued for the orchestrator to decide. status.sh counts waiting briefs as `briefs waiting after=: N`.
 # The file only defines functions when sourced (tests); it runs the loop when executed.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 Q=$OPS_STATE/lane-queue; L=$OPS_STATE/logs; SQ=$OPS_STATE/ship-queue; REPO=$OPS_REPO
@@ -280,7 +287,7 @@ maybe_refill() {
     if agy_only; then
       { echo; agy_state_blob
         if [ "$kind" = p1 ]; then
-          printf '\n## AGY_ONLY output location\nWrite the lane briefs as files in the directory planner-out/ of THIS worktree: <short-name>.brief and\n<short-name>.meta (meta lines: base=origin/main, engine=agy, model=<tier>). Always write an explicit model= in each\nplanner-out/<short-name>.meta picking the minimum required tier:\n- gemini-4-hydrogen-high: docs, checklists, bounded tests, single-file UI components, pure helpers, small ops fixes.\n- gemini-4-neon-medium: standard multi-file P1 features, API routes, sweep expansions, review fixes, ports.\n- gemini-4-neon-high: security/RBAC/masking boundaries, Flyway migrations, persistence/schema contracts, concurrency.\n- gemini-4-carbon-high: ONLY multi-module algorithmic/soundness engines or deep cross-subsystem refactors (rare; never default).\nDo not write into the ops state directory; the lane runner moves planner-out/*.brief and *.meta into the lane queue when\nthis lane ends. Do not commit planner-out/.\n'
+          printf '\n## AGY_ONLY output location\nWrite the lane briefs as files in the directory planner-out/ of THIS worktree: <short-name>.brief and\n<short-name>.meta (meta lines: base=origin/main, engine=agy, model=<tier>). Always write an explicit model= in each\nplanner-out/<short-name>.meta picking the minimum required tier:\n- gemini-4-hydrogen-high: docs, checklists, bounded tests, single-file UI components, pure helpers, small ops fixes.\n- gemini-4-neon-medium: standard multi-file P1 features, API routes, sweep expansions, review fixes, ports.\n- gemini-4-neon-high: security/RBAC/masking boundaries, Flyway migrations, persistence/schema contracts, concurrency.\n- gemini-4-carbon-high: ONLY multi-module algorithmic/soundness engines or deep cross-subsystem refactors (rare; never default).\nDo not write into the ops state directory; the lane runner moves planner-out/*.brief and *.meta into the lane queue when\nthis lane ends. Do not commit planner-out/.\nA brief that builds on a lane still waiting to ship may be queued at once: add one after=<lane name> line per such lane to its\nplanner-out/<short-name>.meta (the lane name as in the queue). The runner starts that brief only once\nthat lane has shipped; a brief without after= starts as soon as a slot is free.\n'
         fi; } >> "$Q/$rn.brief.tmp"
     fi
     mv "$Q/$rn.brief.tmp" "$Q/$rn.brief"
@@ -296,10 +303,50 @@ agy_limited() {
   [ -e "$f" ] && [ $(( $(date +%s) - $(file_mtime "$f") )) -lt "${NEXUS_AGY_MODEL_REST_S:-900}" ]
 }
 
+# after_state <lane>: shipped | failed | superseded | pending (known somewhere in the pipeline) | unknown.
+after_state() {
+  local d=$1 f
+  after_shipped "$d" && { echo shipped; return; }
+  [ -e "$SQ/failed/$d.ship" ] && { echo failed; return; }
+  [ -e "$SQ/superseded/$d.ship" ] && { echo superseded; return; }
+  for f in "$Q/$d.brief" "$Q/started/$d.brief" "$Q/done/$d.brief" "$Q/done/$d.brief".* "$Q/hold/$d.brief" "$SQ/$d.ship" \
+           "$SQ/held/$d.ship" "$SQ"/inflight/*/"$d.ship" "$SQ/done/$d.ship"; do
+    [ -e "$f" ] && { echo pending; return; }
+  done
+  echo unknown
+}
+
+# after_blocked <brief name> <dep> <reason>: one ALERT per brief, dependency and reason (marker file in the lane queue).
+after_blocked() {
+  local m="$Q/.after-$1.alerted-$3.$2"
+  [ -e "$m" ] && return 0
+  touch "$m"; log "ALERT AFTER-BLOCKED $1 $2 $3"
+}
+
+# after_waits <brief file>: succeeds (the brief is skipped) while an after= lane has not shipped; also raises the blocked alerts.
+after_waits() {
+  local n d st u waits=1; n=$(basename "$1" .brief)
+  [ -n "$(after_deps "${1%.brief}.meta")" ] || return 1
+  after_waiting "${1%.brief}.meta" || { rm -f "$Q/.after-$n".*; return 1; }
+  for d in $(after_deps "${1%.brief}.meta"); do
+    st=$(after_state "$d")
+    case "$st" in
+      shipped) ;;
+      failed|superseded) after_blocked "$n" "$d" "dependency-in-ship-queue-$st";;
+      unknown)
+        u="$Q/.after-$n.unknown.$d"; [ -e "$u" ] || touch "$u"
+        [ $(( $(date +%s) - $(file_mtime "$u") )) -gt "${NEXUS_AFTER_UNKNOWN_S:-21600}" ] && after_blocked "$n" "$d" "dependency-unknown-over-$(( ${NEXUS_AFTER_UNKNOWN_S:-21600} / 3600 ))h";;
+      *) rm -f "$Q/.after-$n.unknown.$d";;
+    esac
+  done
+  return 0
+}
+
 # Pick the lowest-numbered brief whose engine has a free slot (qwen: 1 own slot; others: MAX) and start it.
 start_next_lane() {
   local b next="" n meta base model adddir engine agy_now desc tot lbl n2 wt cmodel ceffort explicit_model
   for b in $(ls "$Q"/*.brief 2>/dev/null | sort); do
+    after_waits "$b" && continue   # after=<lane> not shipped yet: stays queued, not a failure
     if grep -q '^engine=qwen' "${b%.brief}.meta" 2>/dev/null; then
       [ "$(qwen_running)" -lt 1 ] && { next=$b; break; }
     else
@@ -386,7 +433,7 @@ start_next_lane() {
   # remove it only when git does not list it as a worktree.
   if [ -d "$wt" ] && ! git -C "$REPO" worktree list --porcelain | grep -qx "worktree $wt"; then rm -rf "$wt"; fi
   if git -C "$REPO" worktree add -q -b "lane/q-$n2" "$wt" "$base" 2>>"$L/lane-runner.err"; then
-    rm -f "$Q/.wtretry-$n"
+    rm -f "$Q/.wtretry-$n" "$Q/.after-$n".*
     [ -d "$REPO/ui2/frontend/node_modules" ] && cp -cR "$REPO/ui2/frontend/node_modules" "$wt/ui2/frontend/" 2>/dev/null
     mv "$next" "$Q/started/$n2.brief"; [ -e "$meta" ] && mv "$meta" "$Q/started/$n2.meta"; [ "$n" != "$n2" ] && log "renamed $n -> $n2"; n=$n2
     touch "$Q/started/$n.brief"  # start time for the fast-fail guard

@@ -16,7 +16,8 @@ WAITER_IDLE_S=${NEXUS_WAITER_IDLE_S:-600}
 
 # lanes_running: engine wrappers alive (the same processes lane-runner.sh counts, plus the local Qwen slot).
 lanes_running() { ps -axo command | grep -E "(^/.*[Pp]ython.* .*argon_task(_neon)?\.py|^/bin/bash .*(claude|qwen)_task\.sh)" | grep -v grep | wc -l | tr -d ' '; }
-briefs_waiting() { ls "$LQ"/*.brief 2>/dev/null | wc -l | tr -d ' '; }
+# A brief that waits for an after=<lane> lane to ship is not startable work: free lanes stay free capacity (IDLE still fires).
+briefs_waiting() { local b n=0; for b in "$LQ"/*.brief; do [ -e "$b" ] && ! after_waiting "${b%.brief}.meta" && n=$((n + 1)); done; echo "$n"; }
 
 # idle_next <idle-seconds-so-far>: the idle counter after one tick (reset as soon as a lane runs or a brief waits).
 idle_next() {

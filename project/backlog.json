@@ -1034,6 +1034,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "change_tracking__config_section_delta_build",
+      "category": "configuration",
+      "title": "Configuration change tracking: read route and device configuration tab for count-only section deltas (after the contract is FROZEN)",
+      "status": "planned",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

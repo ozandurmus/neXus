@@ -741,6 +741,35 @@ export interface ZoneMatrixSummaryResponse {
   readonly cell_counts_returned?: number | null;
   readonly cell_counts_more?: number | null;
   readonly cell_counts_capped?: boolean | null;
+  /**
+   * Zone definition gaps (contract 3.3, 7.1): rules of the latest complete run of each policy whose addresses touch an
+   * unassigned private range, narrowed by `filters.policy_id` and capped by `filters.limit`. `null` when no gap row is
+   * recorded and the recorded set is not known to be complete: that says nothing was stored, never that none was found.
+   */
+  readonly zone_definition_gaps?: readonly SummaryZoneDefinitionGap[] | null;
+  /** True only when the recorded rows are the whole set; false means the rows are partial evidence and every count a lower bound. */
+  readonly zone_definition_gaps_complete?: boolean;
+  /** Recorded gap rows for the selected scope (all of them, before the cap); `null` with the list. */
+  readonly zone_definition_gaps_total?: number | null;
+  readonly zone_definition_gaps_returned?: number | null;
+  readonly zone_definition_gaps_more?: number | null;
+  readonly zone_definition_gaps_capped?: boolean | null;
+  /** `+N more` when the list is capped, else `null`. */
+  readonly zone_definition_gaps_more_text?: string | null;
+}
+
+/** One rule that touches unassigned private ranges, as the summary route returns it. */
+export interface SummaryZoneDefinitionGap {
+  readonly policy_source_id: string;
+  readonly policy_name: string;
+  readonly rule_id: string | null;
+  readonly rule_number: number | null;
+  readonly rule_name: string | null;
+  readonly section_name: string | null;
+  /** How many unassigned private ranges the rule touches; the count only. */
+  readonly range_count: number;
+  /** Always `null` on the summary route: it has no raw address view. */
+  readonly unassigned_private_ranges: readonly string[] | null;
 }
 
 /** The query the summary route accepts; anything else is a 400. */

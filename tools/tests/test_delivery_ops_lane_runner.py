@@ -1,11 +1,12 @@
 """lane-runner.sh (tools/delivery/ops): distinct lane outcomes, exit 3 never silent, FAILED_WORKTREE re-queued once."""
+import os
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from delivery_ops_support import OpsEnv  # noqa: E402
+from delivery_ops_support import OPS as OPS_DIR, OpsEnv  # noqa: E402
 
 LANE = "20261124-1200-G1-D1-p1-sample"
 
@@ -418,3 +419,90 @@ def test_start_next_lane_refuses_to_delete_leftover_branch_with_commits(ops):
     assert "removed zero-commit leftover branch" not in out
     assert "brief stays queued for one retry" in out
     assert "valuable work" in ops.git(ops.repo, "log", "-1", "--pretty=%s", f"lane/q-{name}")
+
+
+# ---- after=<lane name> in a brief's .meta (2026-12-01) -------------------------------------------------------------------
+
+DEP = "20261130-2258-G1339-D175-p1-dependency"
+DEPENDENT = "20261201-0800-G1400-D1-p1-dependent"
+
+
+def ship_marker(ops, folder, name=DEP):
+    d = ops.sq / folder if folder else ops.sq
+    d.mkdir(exist_ok=True)
+    (d / f"{name}.ship").write_text(f"name={name}\n")
+
+
+def test_a_brief_whose_after_lane_has_not_shipped_stays_queued_without_an_alert(ops):
+    ship_marker(ops, "")   # still in the ship queue: known, not shipped
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    assert "started" not in out and "ALERT" not in out
+    assert (ops.lq / f"{DEPENDENT}.brief").exists() and not (ops.lq / "started" / f"{DEPENDENT}.brief").exists()
+
+
+def test_a_brief_starts_once_its_after_lane_is_in_ship_queue_done(ops):
+    ship_marker(ops, "done")
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    assert f"started L20261201-1 #1400 {DEPENDENT}" in out
+    assert (ops.lq / "started" / f"{DEPENDENT}.brief").exists()
+
+
+def test_every_after_line_must_have_shipped(ops):
+    ship_marker(ops, "done")
+    other = "20261130-2300-G1340-D176-p1-second"
+    ship_marker(ops, "", other)   # the second lane is still in the ship queue
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\nafter={other}\n")
+    assert "started" not in out and (ops.lq / f"{DEPENDENT}.brief").exists()
+    (ops.sq / "done" / f"{other}.ship").write_text("x\n")
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\nafter={other}\n")
+    assert f"{DEPENDENT}" in out and "started" in out
+
+
+def test_a_waiting_brief_does_not_block_a_later_brief(ops):
+    ship_marker(ops, "")
+    later = "20261201-0801-G1401-D2-p1-free"
+    (ops.lq / f"{later}.brief").write_text("b\n")
+    (ops.lq / f"{later}.meta").write_text("base=main\n")
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    assert f"started L20261201-2 #1401 {later}" in out and (ops.lq / f"{DEPENDENT}.brief").exists()
+
+
+@pytest.mark.parametrize("folder,reason", [("failed", "dependency-in-ship-queue-failed"),
+                                           ("superseded", "dependency-in-ship-queue-superseded")])
+def test_an_after_lane_in_failed_or_superseded_alerts_once_and_keeps_the_brief(ops, folder, reason):
+    ship_marker(ops, folder)
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    assert f"ALERT AFTER-BLOCKED {DEPENDENT} {DEP} {reason}" in out
+    again = ops.source("lane-runner.sh", "MAX=3; start_next_lane").stdout
+    assert "ALERT" not in again and (ops.lq / f"{DEPENDENT}.brief").exists()
+
+
+def test_an_unknown_after_lane_alerts_only_after_six_hours(ops):
+    out = start(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    assert "ALERT" not in out and (ops.lq / f".after-{DEPENDENT}.unknown.{DEP}").exists()
+    marker = ops.lq / f".after-{DEPENDENT}.unknown.{DEP}"
+    old = marker.stat().st_mtime - 7 * 3600
+    os.utime(marker, (old, old))
+    out = ops.source("lane-runner.sh", "MAX=3; start_next_lane").stdout
+    assert f"ALERT AFTER-BLOCKED {DEPENDENT} {DEP} dependency-unknown-over-6h" in out
+    assert "ALERT" not in ops.source("lane-runner.sh", "MAX=3; start_next_lane").stdout
+    assert (ops.lq / f"{DEPENDENT}.brief").exists()
+
+
+def test_a_dependency_known_in_the_lane_queue_is_pending_not_unknown(ops):
+    queue_brief(ops, DEP, "base=main\n")
+    r = ops.source("lane-runner.sh", f"after_state {DEP}")
+    assert r.stdout.strip() == "pending"
+    assert ops.source("lane-runner.sh", "after_state 20200101-0000-G1-D1-nothing").stdout.strip() == "unknown"
+
+
+def test_status_counts_briefs_waiting_after_and_the_waiter_still_sees_free_lanes_as_idle(ops):
+    queue_brief(ops, DEPENDENT, f"base=main\nafter={DEP}\n")
+    r = ops.bash(f'bash "{OPS_DIR}/status.sh"')
+    assert "briefs waiting after=: 1" in r.stdout
+    ship_marker(ops, "done")
+    assert "briefs waiting after=: 0" in ops.bash(f'bash "{OPS_DIR}/status.sh"').stdout
+    queue_brief(ops, DEPENDENT, f"base=main\nafter=20200101-0000-G1-D1-never\n")
+    ops.fake("ps", "exit 0")
+    r = ops.source("ayyas-waiter.sh", "briefs_waiting")
+    assert r.stdout.strip() == "0"

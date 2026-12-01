@@ -28,7 +28,7 @@ export function PolicyContainerPrompt({ tab, rows, now, open }: {
     <Box component="section" aria-label="Stored containers">
       <StatePanel variant="empty" title={title}
         body={tab === "Hygiene"
-          ? "Open a container to check its rules for shadowed, conflicting, disabled, unused, expired and broad rules. Where the stored evidence is insufficient the finding is UNKNOWN."
+          ? "Open a container to check its rules for shadowed, conflicting, disabled, unused, expired or expiring, and broad rules. Where the stored evidence is insufficient the finding is UNKNOWN."
           : tab === "Insights" ? "Open a Check Point or Palo Alto container to see what the stored policy proves about its rules and objects, each with an evidence grade. Cisco ASA and FortiGate containers are listed but Insights are not evaluated for them in this phase."
           : "Open a container to search its objects and see where each is used."} />
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar, my: 1 }}>{plural(rows.length, "stored container")}.</Typography>
