@@ -207,6 +207,11 @@ public final class ReportService {
             ReportDocument projected = masker.project(doc, mode);
             byte[] bytes = renderers.get(format).render(projected);
             var manifest = writer.write(row.runId(), bytes, row.expiresAt());
+            if (template.zoneMatrixParameters()) {
+                // ZM-28 (PO 2026-12-01, B7): the generate audit row snapshots this column, so it names the stored file and
+                // carries the hash of its bytes (the manifest keeps the same hash). Generated name pattern only.
+                dataAsOf = ReportJson.withArtefact(dataAsOf, fileName(row, format), manifest.plaintextSha256());
+            }
             runs.markSucceeded(row.runId(), manifest, dataAsOf, row.requestedBy());
         } catch (ReportRenderer.TooLarge e) {
             fail(row, "REPORT_TOO_LARGE", dataAsOf);

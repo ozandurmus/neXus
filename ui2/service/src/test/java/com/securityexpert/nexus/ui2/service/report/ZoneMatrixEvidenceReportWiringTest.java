@@ -416,6 +416,10 @@ class ZoneMatrixEvidenceReportWiringTest {
             assertEquals(manifest.artefactId(), generate.get(0).artefactId(), "the audit row names the stored file");
             assertEquals("ZM-01", generate.get(0).templateId());
             assertEquals("RAW", generate.get(0).projection());
+            // B7: the audit row also names the stored file (generated name) and carries its hash.
+            var artefact = JSON.readTree(generate.get(0).dataAsOfJson()).path("artefact");
+            assertEquals("nexus-ZM-01-2026-11-25-raw." + format.extension(), artefact.path("file_name").asText());
+            assertEquals(manifest.plaintextSha256(), artefact.path("sha256").asText(), "audit sha256 = manifest hash");
 
             int before = runs.audit.size();
             byte[] bytes = download(SECADMIN, false, row.runId());
@@ -425,6 +429,10 @@ class ZoneMatrixEvidenceReportWiringTest {
             var audit = runs.audit.get(runs.audit.size() - 1);
             assertEquals(ReportRunStore.ACTION_DOWNLOAD, audit.action());
             assertEquals(manifest.artefactId(), audit.artefactId());
+            var downloadArtefact = JSON.readTree(audit.dataAsOfJson()).path("artefact");
+            assertEquals(artefact.path("file_name").asText(), downloadArtefact.path("file_name").asText());
+            assertEquals(sha256(bytes), downloadArtefact.path("sha256").asText(),
+                    format + ": the audit row hash equals the sha256 of the stored file bytes");
 
             if (format == ReportFormat.CSV) {
                 String csv = new String(bytes, StandardCharsets.UTF_8);
