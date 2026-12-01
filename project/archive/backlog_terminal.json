@@ -747,6 +747,15 @@
       "priority": "P3",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__upgrade_novelty",
+      "category": "engineering",
+      "title": "Log detection: UPGRADE_NOVELTY for a template new after an upgrade and common on the same version (design 6.4, B19)",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
+      "note": ""
     }
   ]
 }

@@ -20,6 +20,7 @@ import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.DayInput;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.ExpectedWindow;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.Prevalence;
 import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.TemplateDay;
+import com.securityexpert.nexus.ui2.service.logdetect.LayerBEvaluator.VersionSegment;
 
 /** Layer-B kinds, gates and severity (design 4.3, 7.1, 7.4) as a pure function. Synthetic template ids only. */
 class LayerBEvaluatorTest {
@@ -325,5 +326,108 @@ class LayerBEvaluatorTest {
         var broken = new ExpectedWindow("dev-tango", "ref", null, null, ExpectedWindow.Kind.UPGRADE);
         FindingRow f = only(runShort(spanDay(RARE, 0.8, null, DAY.atTime(2, 5), DAY.atTime(2, 25)), List.of(broken)), RARE);
         assertEquals("ATTENTION", f.severity());
+    }
+
+    // ------------------------------------------------------------ upgrade novelty (design 6.4, PO 2026-11-30 B19)
+
+    private static DayInput withSegment(DayInput in, VersionSegment segment) {
+        return new DayInput(in.deviceId(), in.sourceKey(), in.day(), in.catalogVersion(), in.historyDays(), in.templates(),
+                in.knownOnDevice(), in.baselineDays(), in.baselineFromCatalog(), in.baselines(), in.prevalence(),
+                in.prevalenceFromCatalog(), in.deviceFirstSeen(), in.fleetFirstSeen(), in.dayFullyEvaluated(), in.coverageState(),
+                in.spanStart(), in.spanEnd(), in.markersOff(), in.expectedWindows(), segment);
+    }
+
+    /** A learning segment of 3 days with a version cohort of 12 devices and {@code onVersion} of them carrying {@link #RARE}. */
+    private static VersionSegment segment(int usableDays, int cohort, int onVersion) {
+        return new VersionSegment("v-two|", usableDays, cohort, Map.of(RARE, onVersion));
+    }
+
+    private static List<FindingRow> novelty(TemplateDay t, VersionSegment segment, Map<String, Baseline> baselines) {
+        return LayerBEvaluator.evaluate(withSegment(input(30, true, List.of(t), Set.of(), baselines), segment));
+    }
+
+    @Test
+    void aTemplateNewAfterAnUpgradeAndCommonOnThatVersionIsUpgradeNoveltyAtInfo() {
+        TemplateDay t = day(RARE, 0.5, null, 10, 2);
+        FindingRow before = only(novelty(t, null, Map.of()), RARE);
+        assertEquals("ATTENTION", before.severity());
+        assertEquals(List.of("FLEET_RARE", "NEW_ON_DEVICE"), before.layerB().kinds());
+        FindingRow f = only(novelty(t, segment(3, 12, 6), Map.of()), RARE);
+        assertEquals(List.of("NEW_ON_DEVICE"), f.layerB().kinds());
+        assertEquals("NEW_ON_DEVICE", f.kind());
+        assertTrue(f.labels().contains("UPGRADE_NOVELTY"));
+        assertEquals("INFO", f.severity());
+        assertEquals("B_UPGRADE_NOVELTY", f.severityRule());
+        assertEquals(LayerBEvaluator.UPGRADE_NOVELTY_RULE, f.severityRule());
+        assertFalse(f.labels().contains("EXPECTED_WINDOW"));
+    }
+
+    @Test
+    void aTemplateRareOnTheVersionCohortStaysFleetRareAttention() {
+        TemplateDay t = day(RARE, 0.5, null, 10, 2);
+        List<FindingRow> same = novelty(t, null, Map.of());
+        assertEquals(same, novelty(t, segment(3, 12, 0), Map.of()), "0 of 12 on the version: rare, nothing changes");
+        FindingRow f = only(novelty(t, segment(3, 12, 0), Map.of()), RARE);
+        assertEquals("ATTENTION", f.severity());
+        assertTrue(f.layerB().kinds().contains("FLEET_RARE"));
+        assertFalse(f.labels().contains("UPGRADE_NOVELTY"));
+    }
+
+    @Test
+    void aVersionCohortUnderTheMinimumOrASegmentThatIsNotLearningChangesNothing() {
+        TemplateDay t = day(RARE, 0.5, null, 10, 2);
+        List<FindingRow> today = novelty(t, null, Map.of());
+        assertEquals(today, novelty(t, segment(3, LogSeverity.MIN_COHORT - 1, LogSeverity.MIN_COHORT - 1), Map.of()),
+                "a version cohort of 9 gives no judgement");
+        assertEquals(today, novelty(t, segment(LogSeverity.MIN_BASELINE_DAYS, 12, 6), Map.of()), "7 usable days: no longer learning");
+        assertEquals(today, novelty(t, segment(20, 12, 6), Map.of()));
+        assertEquals(today, novelty(t, new VersionSegment(null, 3, 12, Map.of(RARE, 6)), Map.of()), "no version key, no judgement");
+    }
+
+    @Test
+    void aMarkerTemplateOfSAtLeast0Point8IsNotSoftenedByAnUpgrade() {
+        TemplateDay t = day(RARE, 0.8, "hw.edac.ce", 10, 2);
+        List<FindingRow> today = novelty(t, null, Map.of());
+        assertEquals(today, novelty(t, segment(3, 12, 6), Map.of()));
+        FindingRow f = only(novelty(t, segment(3, 12, 6), Map.of()), RARE);
+        assertEquals("ATTENTION", f.severity());
+        assertTrue(f.layerB().kinds().contains("FLEET_RARE"));
+        assertFalse(f.labels().contains("UPGRADE_NOVELTY"));
+        // a marker below 0.8 is softened like any other template
+        FindingRow low = only(novelty(day(RARE, 0.7, "hw.edac.ce", 10, 2), segment(3, 12, 6), Map.of()), RARE);
+        assertEquals("B_UPGRADE_NOVELTY", low.severityRule());
+    }
+
+    @Test
+    void aRateSpikeOfAnUpgradeNoveltyTemplateStillStands() {
+        Baseline b = new Baseline(RARE, 1, 0, 0.2, 20, "x", 0.5, null);
+        TemplateDay t = day(RARE, 0.5, null, 500, 400);
+        FindingRow before = only(novelty(t, null, Map.of(RARE, b)), RARE);
+        assertEquals(List.of("FLEET_RARE", "RATE_SPIKE", "NEW_ON_DEVICE"), before.layerB().kinds());
+        FindingRow f = only(novelty(t, segment(3, 12, 6), Map.of(RARE, b)), RARE);
+        assertEquals(List.of("RATE_SPIKE", "NEW_ON_DEVICE"), f.layerB().kinds());
+        assertEquals("RATE_SPIKE", f.kind());
+        assertEquals("ATTENTION", f.severity());
+        assertEquals("B_RATE_SPIKE_S_AT_LEAST_0_3", f.severityRule());
+        assertTrue(f.labels().contains("UPGRADE_NOVELTY"), "the label is kind independent");
+    }
+
+    @Test
+    void anExpectedWindowWinsTheLabelOverUpgradeNovelty() {
+        TemplateDay t = spanDay(RARE, 0.5, null, DAY.atTime(2, 5), DAY.atTime(2, 25));
+        DayInput in = withSegment(withWindows(input(30, true, List.of(t), Set.of(), Map.of()),
+                List.of(after("dev-tango", ExpectedWindow.Kind.UPGRADE, DAY.atTime(2, 0)))), segment(3, 12, 6));
+        FindingRow f = only(LayerBEvaluator.evaluate(in), RARE);
+        assertTrue(f.labels().contains("EXPECTED_WINDOW"));
+        assertFalse(f.labels().contains("UPGRADE_NOVELTY"));
+        assertEquals("B_EXPECTED_WINDOW_UPGRADE", f.severityRule());
+        assertTrue(f.layerB().kinds().contains("FLEET_RARE"), "the statistics are those without a segment");
+    }
+
+    @Test
+    void aTemplateThatIsNotNewOnTheDeviceIsNeverUpgradeNovelty() {
+        TemplateDay t = day(RARE, 0.5, null, 10, 2);
+        DayInput in = withSegment(input(30, true, List.of(t), Set.of(RARE), Map.of()), segment(3, 12, 6));
+        assertEquals(List.of(), LayerBEvaluator.evaluate(in), "known and unchanged: no finding, as before");
     }
 }

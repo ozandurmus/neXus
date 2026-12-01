@@ -155,6 +155,7 @@ const SEVERITY_RULE_WORDS: Record<string, string> = {
   B_EXPECTED_WINDOW_FAILOVER_RUN: "expected: Overwatch ran a failover on this device in this window",
   B_EXPECTED_WINDOW_UPGRADE: "expected: a software install was recorded on this device shortly before (within 30 minutes after)",
   B_EXPECTED_WINDOW_POLICY_INSTALL: "expected: a policy was installed on this device shortly before (within 30 minutes after)",
+  B_UPGRADE_NOVELTY: "expected: new on this device since its software version changed, and common on other devices already on that version",
 };
 
 /** The neutral sentence of an expected window whose rule id this build does not know (never the failover sentence). */
