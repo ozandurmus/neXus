@@ -747,6 +747,15 @@
       "priority": "P3",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "asa_fortigate_policy_model__change_feed_vendors",
+      "category": "policy",
+      "title": "Change feed: ASA and FortiGate vendors",
+      "status": "done",
+      "priority": "P1",
+      "target": "ChangeFeedService vendor filter, device links",
+      "note": ""
     }
   ]
 }

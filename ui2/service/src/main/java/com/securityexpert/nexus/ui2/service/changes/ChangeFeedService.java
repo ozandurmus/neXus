@@ -80,7 +80,7 @@ public final class ChangeFeedService {
     /** Identical jobs submitted in one hour fold into one line from this count on. */
     static final int FOLD_FROM = 3;
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
-    private static final Set<String> VENDORS = Set.of("check_point", "palo_alto");
+    private static final Set<String> VENDORS = Set.of("check_point", "palo_alto", "cisco_asa", "fortinet");
     private static final DateTimeFormatter STORED_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
     static final String ORDERING_NOTE = "Device-clock times (DEVICE_LOCAL) are shown as the device wrote them and ordered "
             + "as Europe/Istanbul; no device prints a zone.";
@@ -171,7 +171,7 @@ public final class ChangeFeedService {
         }
         Optional<String> vendor = Optional.ofNullable(request.vendor()).map(String::strip).filter(s -> !s.isEmpty());
         if (vendor.isPresent() && !VENDORS.contains(vendor.get())) {
-            throw new RefusedException(400, "VENDOR_INVALID", "vendor is check_point or palo_alto.");
+            throw new RefusedException(400, "VENDOR_INVALID", "vendor is check_point, palo_alto, cisco_asa or fortinet.");
         }
         Optional<String> device = Optional.ofNullable(request.device()).map(String::strip).filter(s -> !s.isEmpty());
         if (device.isPresent() && !DEVICE_ID.matcher(device.get()).matches()) {
@@ -262,7 +262,10 @@ public final class ChangeFeedService {
             for (ChangeEvent e : r.events()) {
                 if (!inWindow(e, w)) continue;
                 if (w.vendor().isPresent() && !w.vendor().get().equals(e.vendor())) continue;
-                if (w.device().isPresent() && !w.device().get().equals(e.deviceId())) continue;
+                // policy_rule_history was already filtered by device at the source, which matches any of its targets; a
+                // multi-target event carries no single deviceId, so it must not be re-filtered on that field here.
+                if (w.device().isPresent() && !"policy_rule_history".equals(e.source())
+                        && !w.device().get().equals(e.deviceId())) continue;
                 all.add(e);
             }
             if (r.boundHit() && r.oldest() != null && (horizon == null || r.oldest().isAfter(horizon))) horizon = r.oldest();
@@ -343,7 +346,8 @@ public final class ChangeFeedService {
             }
             @SuppressWarnings("unchecked")
             List<Map<String, Object>> targets = row.get("targets") instanceof List<?> l ? (List<Map<String, Object>>) l : List.of();
-            String deviceId = targets.isEmpty() ? null : String.valueOf(targets.get(0).get("deviceId"));
+            // An event is attributed to one gateway only when exactly one target carries it; several targets are not one gateway.
+            String deviceId = targets.size() == 1 ? String.valueOf(targets.get(0).get("deviceId")) : null;
             String deviceName = targets.isEmpty() ? "Unassigned"
                     : String.join(", ", targets.stream().map(t -> String.valueOf(t.get("name"))).toList());
             String changeType = String.valueOf(row.get("changeType"));
@@ -360,16 +364,32 @@ public final class ChangeFeedService {
                 }
             }
             boolean observed = Boolean.TRUE.equals(row.get("observedAtCollection"));
-            String vendor = deviceId == null ? null : p.vendor(deviceId);
+            String vendor = targetsVendor(targets, deviceId, p);
+            String installedOn = targets.size() > 1 ? "installed on " + targets.size() + " gateways" : null;
+            String detail = observed ? "time observed at collection, not the change time" : null;
+            if (installedOn != null) detail = detail == null ? installedOn : detail + " · " + installedOn;
             events.add(new ChangeEvent("policy:" + row.get("revision"), Kind.USER, "policy_rule_history", time, "UTC", null, vendor,
                     deviceId, deviceName, String.valueOf(row.getOrDefault("changedBy", PolicyChangesService.UNKNOWN_ACTOR)), what,
-                    observed ? "time observed at collection, not the change time" : null,
+                    detail,
                     "removed".equals(changeType) ? Tone.WARN : Tone.NEUTRAL, diff,
                     new Links(deviceId == null ? null : PanConfigEvents.deviceLink(deviceId), String.valueOf(row.get("policyId")),
                             String.valueOf(row.get("ruleId")), null, null)));
         }
         return SourceResult.of("policy_rule_history", Kind.USER, events, rows.size() >= PolicyChangesService.RECENT_BATCH,
                 "stored rule revisions with field diffs; the actor is the vendor's last-modifier where stored, else UNKNOWN");
+    }
+
+    /** The vendor of the one target, or the vendor every target shares; null when there is none or they differ or one is unknown. */
+    private static String targetsVendor(List<Map<String, Object>> targets, String deviceId, DefaultProjection p) {
+        if (deviceId != null) return p.vendor(deviceId);
+        String common = null;
+        for (Map<String, Object> t : targets) {
+            Object id = t.get("deviceId");
+            String v = id == null ? null : p.vendor(String.valueOf(id));
+            if (v == null || (common != null && !common.equals(v))) return null;
+            common = v;
+        }
+        return common;
     }
 
     SourceResult panConfig(Window w, DefaultProjection p, Permissions permissions) {
@@ -474,7 +494,8 @@ public final class ChangeFeedService {
             events.add(new ChangeEvent("evidence:" + row.evidenceId(), Kind.USER, "policy_change_evidence", time, basis, deviceTime,
                     row.vendor(), row.sourceId(), p.device(row.sourceId()), actor, what,
                     row.containerRef() == null ? null : "container " + row.containerRef(), Tone.NEUTRAL, List.of(),
-                    new Links(null, null, null, row.jobId(), null)));
+                    new Links(row.sourceId() == null || row.sourceId().isBlank() ? null : PanConfigEvents.deviceLink(row.sourceId()),
+                            null, null, row.jobId(), null)));
         }
         long cpStored = repository.evidenceCount("CP_SHOW_CHANGES");
         long panStored = repository.evidenceCount("PAN_CONFIG_LOG");
