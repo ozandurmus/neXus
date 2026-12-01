@@ -33,6 +33,14 @@ sed_inplace() { local expr=$1 file=$2 tmp; tmp=$(mktemp) && sed "$expr" "$file" 
 age_label() { local s=$1; if [ "$s" -lt 120 ]; then echo "${s}s"; elif [ "$s" -lt 7200 ]; then echo "$((s / 60))m"; elif [ "$s" -lt 172800 ]; then echo "$((s / 3600))h"; else echo "$((s / 86400))d"; fi; }
 strip_ansi() { sed 's/\x1b\[[0-9;]*m//g' "$@"; }
 
+# ---- after=<lane name> in a lane brief's .meta (lane-runner.sh header): a dependent brief waits until that lane has shipped ----
+# after_deps <meta>: the lane names of every after= line. after_shipped <lane>: ship-runner.sh moves a shipped item to
+# ship-queue/done/<name>.ship (finish_batch and the "already on main" path), and that file is the only shipped marker.
+# after_waiting <meta>: succeeds when at least one after= lane has not shipped yet.
+after_deps() { grep -E '^after=' "$1" 2>/dev/null | cut -d= -f2- | tr -d ' \r' | grep -v '^$' || true; }
+after_shipped() { [ -e "$OPS_STATE/ship-queue/done/$1.ship" ]; }
+after_waiting() { local d; for d in $(after_deps "$1"); do after_shipped "$d" || return 0; done; return 1; }
+
 # ---- flaky allowlist (council item 9 / review 2026-11-24: re-run only listed tests, never security tests) ----------
 # File format: one entry per line, "<kind> <name>", kind = java (simple or fully qualified class name) or vitest (the
 # path as vitest prints it, e.g. tests/Foo.test.tsx). '#' starts a comment. Nothing is re-run unless it is listed.

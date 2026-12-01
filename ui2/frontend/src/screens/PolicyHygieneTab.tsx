@@ -7,8 +7,11 @@ import { m3 } from "../theme/m3Theme";
 
 /** Proven classes first, the coverage view ("not provable") last: it is where the analysis could not decide, not a finding. */
 const classes = ["conflict", "shadowed", "broad", "unused", "expired", "disabled", "unknown"];
-/** The `unknown` class is the analysis saying it could not decide, so its chip says so in words; the request key stays `unknown`. */
-const classLabel = (cls: string) => cls === "unknown" ? "not provable (UNKNOWN)" : cls;
+/**
+ * The `unknown` class is the analysis saying it could not decide, so its chip says so in words; the request key stays `unknown`.
+ * The `expired` class holds a schedule already past its end and one that ends within 14 days, so its chip names both; the request key stays `expired`.
+ */
+const classLabel = (cls: string) => cls === "unknown" ? "not provable (UNKNOWN)" : cls === "expired" ? "expired or expiring (schedule ended or ends within 14 days)" : cls;
 const n = (value: number) => value.toLocaleString("en-US");
 
 export interface HygieneCoverage {

@@ -171,7 +171,7 @@ export function ZoneMatrixScreen() {
           <M3Tabs ariaLabel="Zone matrix views" value={activeTab} onChange={setActiveTab} tabs={[
             { label: "Matrix", panel: <MatrixTab {...common} summary={summary} onOpenCellViolations={openCellViolations} /> },
             { label: "Violations", panel: <ViolationsTab summary={summary} pair={pair} onPairChange={setPair} /> },
-            { label: "Zones", panel: <ZonesTab {...common} onShowBlocks={showBlocks} /> },
+            { label: "Zones", panel: <ZonesTab {...common} summary={summary} onShowBlocks={showBlocks} /> },
             { label: "Versions", panel: <VersionsTab {...common} summary={summary} /> },
             { label: "Evaluate", panel: <EvaluateTab {...common} /> },
             { label: "Coverage", panel: <CoverageTab summary={summary} /> },

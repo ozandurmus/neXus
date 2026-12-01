@@ -23,8 +23,13 @@ export type PolicyHygieneSummaryWithHa = Omit<PolicyHygieneSummary, "containers"
 
 /** The counted classes in display order; UNKNOWN is its own column and is never folded into a clean count. */
 export const HYGIENE_SUMMARY_COLUMNS: readonly (readonly [string, string])[] = [
-  ["shadowed", "Shadowed"], ["conflict", "Conflicting"], ["disabled", "Disabled"], ["unused", "Unused"], ["expired", "Expired"], ["broad", "Broad"], ["unknown", "UNKNOWN"],
+  ["shadowed", "Shadowed"], ["conflict", "Conflicting"], ["disabled", "Disabled"], ["unused", "Unused"], ["expired", "Expired or expiring"], ["broad", "Broad"], ["unknown", "UNKNOWN"],
 ];
+
+/** Hover text per class key (kept out of the `[key, label]` tuples): the expired class counts a stored schedule already past its end and one that ends within 14 days; the screen never splits the number. */
+export const HYGIENE_SUMMARY_COLUMN_TITLES: Readonly<Record<string, string>> = {
+  expired: "Rules whose stored schedule has ended, and rules whose schedule ends within 14 days. A rule counted here may still be active.",
+};
 
 function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
   if (row.haOutcome === "SAME") {
@@ -73,7 +78,7 @@ export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary:
           <TableCell scope="col" sx={cell}>Container</TableCell>
           <TableCell scope="col" sx={cell}>Snapshot</TableCell>
           <TableCell scope="col" align="right" sx={cell}>Rules</TableCell>
-          {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => <TableCell key={key} scope="col" align="right" sx={cell}>{label}</TableCell>)}
+          {HYGIENE_SUMMARY_COLUMNS.map(([key, label]) => <TableCell key={key} scope="col" align="right" sx={cell} title={HYGIENE_SUMMARY_COLUMN_TITLES[key]}>{label}</TableCell>)}
         </TableRow></TableHead>
         <TableBody>
           {summary.containers.map(row => (

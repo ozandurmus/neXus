@@ -141,7 +141,7 @@ it("warns about missing hit counters as their own line, prints a shadow reason o
   expect(screen.getByText("UNKNOWN because earlier rule has unsupported constraints")).toBeInTheDocument();
   expect(screen.getByText(/UNKNOWN because Hit counts were not collected/)).toBeInTheDocument();
   expect(screen.getByText("Earlier rule in this layer not provable", { selector: "[data-reason-group]" })).toBeInTheDocument();
-  const chips = screen.getAllByRole("button", { name: /^(conflict|shadowed|broad|unused|expired|disabled|not provable \(UNKNOWN\)): / }).map(chip => chip.textContent);
+  const chips = screen.getAllByRole("button", { name: /^(conflict|shadowed|broad|unused|expired or expiring \(schedule ended or ends within 14 days\)|disabled|not provable \(UNKNOWN\)): / }).map(chip => chip.textContent);
   expect(chips[0]).toMatch(/^conflict/); expect(chips[chips.length - 1]).toMatch(/^not provable \(UNKNOWN\)/);
   expect(screen.getByText(/rules whose only result is not provable are under/)).toBeInTheDocument();
 });

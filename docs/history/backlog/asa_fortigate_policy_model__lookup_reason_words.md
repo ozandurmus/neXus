@@ -1,0 +1,7 @@
+# Policy lookup: UNKNOWN reasons in words
+
+status: done · target: docs/design/ASA_FORTIGATE_POLICY_DESIGN_2026_11_14.md; PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md (A0-ASA-1..5, A0-FG-3/10/18/20)
+
+2026-12-01: opened. `formatLookupReason` (ui2/frontend/src/screens/PolicyLookupTab.tsx) had sentences for two FortiGate tokens only; every other reason of `PolicyLookup.REASONS` and the rule-level `Unknown` texts of `PolicyNormalization` printed as the raw engine phrase. Wording only: a table in `policyLookupReasonWords.ts` says for each reason what the engine could not decide, whether a refresh may clear it (collection gap), it will not clear (engine limit) or it is a policy fact, and what the operator can do; the raw token stays visible in parentheses and an unknown phrase prints as received.
+
+2026-12-01: done. `ui2/frontend/src/screens/policyLookupReasonWords.ts` holds a 40-entry table (each entry names its Java source line) and `lookupReasonWords(reason, vendor?)`; `formatLookupReason` keeps its signature. The sentence says collection gap, engine limit or policy fact and what to do; the raw phrase follows in its own element in parentheses; the two FortiGate tokens keep their wording; an unknown phrase prints as received. Phrases left to print as received are listed in the file header. Pinned by `ui2/frontend/tests/PolicyLookupReasonWords.test.tsx`. Automated validation only; no real-environment claim.
