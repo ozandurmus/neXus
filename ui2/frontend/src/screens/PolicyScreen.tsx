@@ -48,7 +48,7 @@ import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailur
 const RULE_PAGE_SIZE = 200;
 // The content pane's padding; the sticky rule toolbar extends over it so scrolled rows never show above the toolbar.
 const PANE_PADDING = 16;
-const QUERY_HELP = "Fields: source.ip, destination.ip, service, application, action, name, comment, user, zone.from, zone.to, enabled, expired, time. Hit filters: lasthit.days>90, hits=0. AND / OR / NOT, parentheses; plain text searches names and comments.";
+const QUERY_HELP = "Fields: source.ip, destination.ip, service, application, action, name, comment, user, zone.from, zone.to, enabled, expired, time. Schedule filters: schedule='active' (always, active, upcoming, expired), expiring=true, recurring=true. Hit filters: lasthit.days>90, hits=0. AND / OR / NOT, parentheses; plain text searches names and comments.";
 const runningStates = ["REQUESTED", "CLAIMED", "EXECUTING", "RECONCILING", "RUNNING"];
 const isRunning = (job: PolicyCollectionStatus) => runningStates.includes(job.state);
 // Labels are presentation only; identifiers remain unchanged as request keys.

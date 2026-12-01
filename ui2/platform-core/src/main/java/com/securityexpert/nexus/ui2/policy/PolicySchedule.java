@@ -8,6 +8,11 @@ import org.w3c.dom.Element;
 /** Parsed intent only. Unsupported or incomplete shapes never imply an unrestricted schedule. */
 public record PolicySchedule(String kind, String start, String end, List<Window> windows,
         String timezone, boolean timezoneKnown) {
+    /**
+     * PO decision 2026-12-01 08:25 (Group B item 8, option A): a one-time end with an unknown device timezone is
+     * expired only once it is this far in the past. Shared by Hygiene ({@link #status}) and Zone Matrix.
+     */
+    public static final Duration UNKNOWN_TIMEZONE_EXPIRY_MARGIN = Duration.ofHours(26);
     public record Window(List<Integer> days, List<Integer> monthDays, String start, String end, List<Integer> months) {
         public Window(List<Integer> days, List<Integer> monthDays, String start, String end) { this(days, monthDays, start, end, List.of()); }
         public Window { days = List.copyOf(days); monthDays = List.copyOf(monthDays); months = months == null ? List.of() : List.copyOf(months); }
@@ -38,8 +43,8 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
             if (start != null && now.isBefore(at(start))) return "upcoming";
             if (end != null && now.isAfter(at(end))) {
                 // Without a known timezone the end is a wall-clock time of unknown offset (offsets span 26 h): expiry is
-                // proven only 26 h (the widest offset spread, above the 24 h floor) past the end, so no offset can turn a still-open schedule into "expired".
-                return timezoneKnown || now.toInstant().isAfter(at(end).toInstant().plus(Duration.ofHours(26))) ? "expired" : "unknown";
+                // proven only UNKNOWN_TIMEZONE_EXPIRY_MARGIN past the end, so no offset can turn a still-open schedule into "expired".
+                return timezoneKnown || now.toInstant().isAfter(at(end).toInstant().plus(UNKNOWN_TIMEZONE_EXPIRY_MARGIN)) ? "expired" : "unknown";
             }
             if (kind.equals("one-time")) {
                 if (!windows.isEmpty()) {

@@ -97,6 +97,53 @@ class CpFailoverControllerTest {
         assertFalse(((Map<?,?>)((java.util.List<?>)new CpFailoverController(service).summary(request).getBody()).get(0)).containsKey("haView"));
     }
 
+    /** The pair line's sync state comes from the stored readiness run's own configuration-sync check, with that run's time. */
+    @org.junit.jupiter.api.Test
+    void asaAndFortiGateHaViewCarriesTheSyncStateOfTheStoredReadinessRun() {
+        Object[][] cases={
+            {"cisco_asa","active","standby",5,"PASS","SYNC_DONE","IN_SYNC",null,"BOTH_MEMBERS"},
+            {"cisco_asa","active","standby",5,"FAIL","SYNC_NOT_DONE","NOT_IN_SYNC","SYNC_NOT_DONE","BOTH_MEMBERS"},
+            {"fortinet","primary","secondary",4,"PASS","SYNC_DONE","IN_SYNC",null,"PRIMARY_REPORT"},
+            {"fortinet","primary","secondary",4,"FAIL","CHECKSUM_DIFFERS","NOT_IN_SYNC","CHECKSUM_DIFFERS","PRIMARY_REPORT"},
+            {"fortinet","primary","secondary",5,"PASS","SESSION_PICKUP_ON","UNKNOWN","NO_READINESS_EVIDENCE",null}};
+        for (Object[] c:cases) {
+            var service=mock(CpFailoverService.class);
+            var unit=new CpFailoverService.Unit("opaque-unit","opaque-unit","CLS-ROMEO-02",null,java.util.List.of(
+                pairMember("opaque-1",(String)c[0],(String)c[1]),pairMember("opaque-2",(String)c[0],(String)c[2])));
+            String checks="[{\"memberRef\":\"opaque-1\",\"checkNo\":"+c[3]+",\"status\":\""+c[4]+"\",\"derived\":{\"reason\":\""+c[5]+"\"}}]";
+            var readiness=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+                "CLS-ROMEO-02",null,(String)c[0],"READY",java.time.Instant.parse("2026-11-30T10:15:00Z"),null,checks);
+            when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(new CpFailoverService.Summary(
+                unit,(String)c[0],false,null,null,null,readiness,true,true)));
+            var request=new MockHttpServletRequest();
+            request.setServletPath("/api/v2/cp-failover/summary");
+            request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
+            var body=(java.util.List<?>)new CpFailoverController(service).summary(request).getBody();
+            var view=(Map<?,?>)((Map<?,?>)body.get(0)).get("haView");
+            String label=java.util.Arrays.toString(c);
+            assertEquals(c[6],view.get("sync"),label);
+            assertEquals(c[7],view.get("syncReason"),label);
+            assertEquals(c[8],view.get("syncBasis"),label);
+            assertEquals("2026-11-30T10:15:00Z",view.get("syncObservedAt"),label);
+            assertEquals("HEALTHY",view.get("state"),label);
+        }
+        // No readiness run: UNKNOWN, no time, no basis (the two-argument form).
+        var service=mock(CpFailoverService.class);
+        var unit=new CpFailoverService.Unit("opaque-unit","opaque-unit","CLS-ROMEO-02",null,java.util.List.of(
+            pairMember("opaque-1","cisco_asa","active"),pairMember("opaque-2","cisco_asa","standby")));
+        when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(new CpFailoverService.Summary(
+            unit,"cisco_asa",false,null,null,null,null,false,false)));
+        var request=new MockHttpServletRequest();
+        request.setServletPath("/api/v2/cp-failover/summary");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
+        var view=(Map<?,?>)((Map<?,?>)((java.util.List<?>)new CpFailoverController(service).summary(request).getBody()).get(0)).get("haView");
+        assertEquals("UNKNOWN",view.get("sync"));
+        assertEquals("NOT_COLLECTED",view.get("syncReason"));
+        assertTrue(view.containsKey("syncObservedAt"));
+        assertNull(view.get("syncObservedAt"));
+        assertNull(view.get("syncBasis"));
+    }
+
     /**
      * PO_DECISION_RECORD_2026_11_23_PAN_IDLE_SESSION_SYNC.md: a READY Palo Alto unit whose check 5 is WARN (idle pair) is
      * offered (no refusal); the row keeps WARN and the warning text. A NOT_READY unit stays refused.
@@ -185,5 +232,51 @@ class CpFailoverControllerTest {
         detailReq.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
         var detail=(Map<?,?>)new CpFailoverController(service).detail("run-asa",detailReq).getBody();
         assertEquals(Map.of("opaque-1","STANDBY","opaque-2","ACTIVE"),detail.get("lastConfirmedRoles"));
+    }
+
+    private static com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Run listed(String id,String vendor,String kind,
+            String state,Boolean mutationPossible) {
+        return new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Run(id,"CLS-ROMEO-01",null,"approval-a",
+            "synthetic-actor",java.time.Instant.EPOCH,"job-"+id,state,state,null,null,null,vendor,kind,mutationPossible);
+    }
+
+    /** History stop severity: every run of the list carries the stored mutationPossible (null = not known); no incident. */
+    @org.junit.jupiter.api.Test
+    void runListCarriesMutationPossibleOnEveryRunAndNoIncident() {
+        for (String vendor : new String[]{"check_point", "palo_alto"}) {
+            var service=mock(CpFailoverService.class);
+            when(service.runs("unit-a","unit-a","synthetic-actor",vendor)).thenReturn(java.util.List.of(
+                listed("stopped-false",vendor,"FAILOVER","STOPPED",false),listed("stopped-true",vendor,"FAILOVER","STOPPED",true),
+                listed("stopped-null",vendor,"FAILOVER","STOPPED",null),listed("done",vendor,"FAILOVER","DONE",null),
+                listed("pre-check",vendor,"READINESS","STOPPED",false)));
+            var request=new MockHttpServletRequest();
+            request.setServletPath("/api/v2/"+("check_point".equals(vendor)?"cp":"pan")+"-failover/runs");
+            request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
+            var body=(java.util.List<?>)new CpFailoverController(service).runs("unit-a","unit-a",request).getBody();
+            assertEquals(5,body.size());
+            var expected=new Object[]{false,true,null,null,false};
+            for (int i=0;i<body.size();i++) {
+                var row=(Map<?,?>)body.get(i);
+                assertTrue(row.containsKey("mutationPossible"),vendor+" row "+i);
+                assertEquals(expected[i],row.get("mutationPossible"),vendor+" row "+i);
+                assertFalse(row.containsKey("incidentRef"));
+            }
+        }
+    }
+
+    /** The detail route keeps its fields: without the projection source it adds neither mutationPossible nor an incident. */
+    @org.junit.jupiter.api.Test
+    void runDetailFieldsAreUnchangedByTheListField() {
+        var service=mock(CpFailoverService.class);
+        var run=listed("stopped-true","check_point","READINESS","STOPPED",true);
+        when(service.detail("stopped-true","synthetic-actor")).thenReturn(java.util.Optional.of(
+            new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Detail(run,java.util.List.of())));
+        var request=new MockHttpServletRequest();
+        request.setServletPath("/api/v2/cp-failover/runs/stopped-true");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
+        var detail=(Map<?,?>)new CpFailoverController(service).detail("stopped-true",request).getBody();
+        assertFalse(detail.containsKey("mutationPossible"));
+        assertFalse(detail.containsKey("incidentRef"));
+        assertEquals("STOPPED",detail.get("state"));
     }
 }

@@ -65,6 +65,59 @@ class PolicyRuleQueryTest {
         assertTrue(((List<?>) PolicyRuleMetrics.permissiveness(base, objects).get("reasons")).contains("Any source"));
         assertEquals("Unknown", PolicyRuleMetrics.permissiveness(rule(empty), objects).get("level"));
     }
+    private Rule timedRule(Map<String, PolicyObject> objects, PolicySchedule schedule) {
+        objects.put("time", new PolicyObject("time", "OBJ-TIME-01", "time", List.of(), List.of(), "RESOLVED", schedule));
+        var base = rule(new Cell(List.of("any"), false));
+        return new Rule(base.id(), base.uuid(), 1, base.name(), true, base.source(), base.destination(), base.service(), base.application(), "Accept", "Log", "", Map.of("time", List.of("time")));
+    }
+    private boolean matchTimed(String query, PolicySchedule schedule) {
+        Map<String, PolicyObject> objects = new HashMap<>(objects());
+        Rule timed = timedRule(objects, schedule);
+        return PolicyRuleQuery.compile(query, objects, now).test(timed);
+    }
+    @Test void scheduleStateFieldsFollowTheEvaluatedStatus() {
+        var inWindow = new PolicySchedule("one-time", "2026-10-01T00:00", "2026-12-31T23:59", List.of(), "UTC", true);
+        assertTrue(matchTimed("schedule='active'", inWindow)); assertFalse(matchTimed("schedule='upcoming'", inWindow));
+        assertTrue(matchTimed("NOT schedule='upcoming'", inWindow)); assertTrue(matchTimed("SCHEDULE='active'", inWindow));
+        var later = new PolicySchedule("one-time", "2026-11-01T00:00", "2026-12-31T23:59", List.of(), "UTC", true);
+        assertTrue(matchTimed("schedule='upcoming'", later)); assertFalse(matchTimed("schedule='active'", later));
+        var ended = new PolicySchedule("one-time", null, "2026-09-01T00:00", List.of(), "UTC", true);
+        assertTrue(matchTimed("schedule='expired'", ended)); assertFalse(matchTimed("schedule='expired' AND expiring=true", ended));
+        var soon = new PolicySchedule("one-time", null, "2026-10-09T12:00", List.of(), "UTC", true);
+        assertTrue(matchTimed("expiring=true", soon)); assertFalse(matchTimed("expiring=false", soon));
+        var farEnd = new PolicySchedule("one-time", null, "2026-11-01T12:00", List.of(), "UTC", true);
+        assertFalse(matchTimed("expiring=true", farEnd)); assertTrue(matchTimed("expiring=false", farEnd));
+        assertTrue(matchTimed("schedule='active' AND expiring=true AND enabled=true", soon));
+        assertFalse(matchTimed("schedule='active' AND expiring=true AND enabled=true", farEnd));
+        assertFalse(matchTimed("recurring=true", soon)); assertTrue(matchTimed("recurring=false", soon));
+    }
+    @Test void recurringScheduleOutsideItsWindowReadsUpcomingAndRecurring() {
+        var night = new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "01:00", "02:00")), "UTC", true);
+        assertTrue(matchTimed("schedule='upcoming' AND recurring=true", night));
+        assertFalse(matchTimed("recurring=false", night)); assertFalse(matchTimed("schedule='active'", night));
+    }
+    @Test void ruleWithoutTimeReferenceIsAlwaysOutsideCheckPoint() {
+        var plain = rule(new Cell(List.of("any"), false));
+        assertTrue(match("schedule='always'", plain)); assertTrue(match("recurring=false", plain));
+        assertFalse(match("recurring=true", plain)); assertFalse(match("expiring=true", plain)); assertTrue(match("expiring=false", plain));
+    }
+    @Test void unknownScheduleNeverMatchesAClauseOrItsNegation() {
+        var plain = rule(new Cell(List.of("any"), false));
+        for (String clause : List.of("schedule='always'", "schedule='active'", "expiring=true", "expiring=false", "recurring=true", "recurring=false")) {
+            assertFalse(PolicyRuleQuery.compile(clause, objects(), now, "CP").test(plain), clause);
+            assertFalse(PolicyRuleQuery.compile("NOT " + clause, objects(), now, "CP").test(plain), "NOT " + clause);
+        }
+        // Unknown timezone: the end passed 3 h ago, expiry is not provable until 26 h past it.
+        var unprovable = new PolicySchedule("one-time", null, "2026-10-02T09:00", List.of(), "UTC", false);
+        for (String clause : List.of("schedule='expired'", "schedule='active'", "expiring=true", "expiring=false", "recurring=true", "recurring=false")) {
+            assertFalse(matchTimed(clause, unprovable), clause);
+            assertFalse(matchTimed("NOT " + clause, unprovable), "NOT " + clause);
+        }
+    }
+    @Test void invalidScheduleStateValuesAreRejected() {
+        for (String q : List.of("schedule='sometimes'", "schedule='unknown'", "schedule=true", "expiring='yes'", "recurring='maybe'", "expiring=1"))
+            assertThrows(IllegalArgumentException.class, () -> PolicyRuleQuery.compile(q, objects(), now), q);
+    }
     @Test void broadServiceRangesAndLargeCidrsHaveReasonsAndResolveServiceQueries() {
         Map<String, PolicyObject> objects = new HashMap<>(objects());
         objects.put("service", new PolicyObject("service", "OBJ-SERVICE-01", "service", List.of(),

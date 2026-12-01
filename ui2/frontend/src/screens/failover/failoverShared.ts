@@ -13,6 +13,7 @@ export const errorText = (error: unknown) => {
   const failure = error as { status?: number; body?: { code?: string; error?: string; message?: string } } | null | undefined;
   const body = failure?.body;
   if (body?.code === "BUSINESS_HOURS_CONFIRM_REQUIRED") return body.message ?? "Not started: business hours were not confirmed.";
+  if (body?.code === "INVALID_WINDOW") return "The approval window must last 30 to 120 minutes.";
   if (body?.code === "OUTSIDE_JOB_WINDOW") return body.message ?? "Device jobs are outside the scheduled window.";
   if (body?.code === "DIRECTORY_UNREACHABLE_AT_START") return body.message ?? "Directory unreachable (DIRECTORY_UNREACHABLE_AT_START): directory group membership could not be refreshed. Retry when the directory is reachable.";
   // A VSX chassis refusal (mode, sequence, per-VS readiness) is read in words first; the code and HTTP status stay beside it.

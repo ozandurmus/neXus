@@ -52,20 +52,30 @@ public class JooqCpFailoverRepository {
             r.get("member_set_revision",String.class),r.get("policy",String.class),r.get("policy_version",Integer.class),
             r.get("initiated_by",String.class),r.get("execution_nonce",String.class));
     }
+    /**
+     * {@code mutationPossible} is the run's {@code mutation_possible} column as recorded: {@code true} = a device write
+     * may have happened, {@code false} = nothing was sent, {@code null} = not known (absent from the record).
+     */
     public record Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
             Instant scheduledFor, String jobId, String state, String step, String outcome,
-            String failedCheck, String message, String vendor, String kind) {
+            String failedCheck, String message, String vendor, String kind, Boolean mutationPossible) {
         public Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
                 Instant scheduledFor, String jobId, String state, String step, String outcome,
                 String failedCheck, String message) {
             this(id, clusterRef, vsId, approvalId, requestedBy, scheduledFor, jobId, state, step,
-                outcome, failedCheck, message, "check_point", "FAILOVER");
+                outcome, failedCheck, message, "check_point", "FAILOVER", null);
         }
         public Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
                 Instant scheduledFor, String jobId, String state, String step, String outcome,
                 String failedCheck, String message, String vendor) {
             this(id, clusterRef, vsId, approvalId, requestedBy, scheduledFor, jobId, state, step,
-                outcome, failedCheck, message, vendor, "FAILOVER");
+                outcome, failedCheck, message, vendor, "FAILOVER", null);
+        }
+        public Run(String id, String clusterRef, String vsId, String approvalId, String requestedBy,
+                Instant scheduledFor, String jobId, String state, String step, String outcome,
+                String failedCheck, String message, String vendor, String kind) {
+            this(id, clusterRef, vsId, approvalId, requestedBy, scheduledFor, jobId, state, step,
+                outcome, failedCheck, message, vendor, kind, null);
         }
     }
     public record Check(String phase, String memberRef, String vsId, int checkNo, String status,
@@ -119,7 +129,7 @@ public class JooqCpFailoverRepository {
             r.get("scheduled_for", java.time.OffsetDateTime.class).toInstant(), r.get("job_id", String.class),
             r.get("state", String.class), r.get("step", String.class), r.get("outcome", String.class),
             r.get("failed_check", String.class), r.get("message", String.class), r.get("vendor", String.class),
-            r.get("run_kind", String.class));
+            r.get("run_kind", String.class), r.get("mutation_possible", Boolean.class));
     }
 
     /** Bulk eligibility facts; no device addresses or raw observations leave this projection. */

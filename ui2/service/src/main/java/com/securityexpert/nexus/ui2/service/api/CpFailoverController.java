@@ -105,6 +105,12 @@ public final class CpFailoverController {
         m.put("steps",List.of("PRECHECK","FAILING_OVER","SWITCHED","POSTCHECK","RETURNING","DONE"));
         return m;
     }
+    /** A run of the list: the run view plus {@code mutationPossible} (null = not known); the incident stays in the detail. */
+    private static Map<String,Object> listedRun(JooqCpFailoverRepository.Run r) {
+        Map<String,Object> m=run(r);
+        m.put("mutationPossible",r.mutationPossible());
+        return m;
+    }
     private static Map<String,Object> unit(CpFailoverService.Unit u) {
         Map<String,Object> m=new LinkedHashMap<>();
         m.put("unitId",u.id()); m.put("clusterId",u.clusterId());
@@ -271,7 +277,10 @@ public final class CpFailoverController {
             com.securityexpert.nexus.ui2.service.failover.FailoverVendor.of(s.vendor())
                 .filter(v -> (!s.readinessAvailable() || s.unit().members().size() == 2)
                     && com.securityexpert.nexus.ui2.service.failover.HaPairView.covers(v))
-                .ifPresent(v -> m.put("haView", com.securityexpert.nexus.ui2.service.failover.HaPairView.of(v, s.unit().members()).toMap()));
+                .ifPresent(v -> m.put("haView", (s.readiness() == null
+                    ? com.securityexpert.nexus.ui2.service.failover.HaPairView.of(v, s.unit().members())
+                    : com.securityexpert.nexus.ui2.service.failover.HaPairView.of(v, s.unit().members(),
+                        s.readiness().checks(), s.readiness().observedAt())).toMap()));
             eligibility(m,s.unit(),s.readiness(),incidents);
             if ("cisco_asa".equals(s.vendor()) || "fortinet".equals(s.vendor()))
                 m.put("failoverRefusal", CpFailoverService.VENDOR_NOT_AVAILABLE);
@@ -452,7 +461,7 @@ public final class CpFailoverController {
     }
     @GetMapping("/runs")
     public ResponseEntity<?> runs(@RequestParam String clusterId,@RequestParam String unitId,HttpServletRequest request) {
-        return result(() -> service.runs(clusterId,unitId,actor(request),vendor(request)).stream().map(CpFailoverController::run).toList());
+        return result(() -> service.runs(clusterId,unitId,actor(request),vendor(request)).stream().map(CpFailoverController::listedRun).toList());
     }
     @GetMapping("/runs/{runId}")
     public ResponseEntity<?> detail(@PathVariable String runId,HttpServletRequest request) {

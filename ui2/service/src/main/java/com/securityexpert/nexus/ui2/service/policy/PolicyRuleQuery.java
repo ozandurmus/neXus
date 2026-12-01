@@ -14,7 +14,7 @@ final class PolicyRuleQuery {
         Truth or(Truth b) { return this == YES || b == YES ? YES : this == NO && b == NO ? NO : UNKNOWN; }
     }
     interface Match { Truth test(Rule rule); }
-    private static final Set<String> FIELDS = Set.of("source.ip", "destination.ip", "service", "application", "action", "name", "comment", "user", "zone.from", "zone.to", "enabled", "expired", "time", "hits", "lasthit.days");
+    private static final Set<String> FIELDS = Set.of("source.ip", "destination.ip", "service", "application", "action", "name", "comment", "user", "zone.from", "zone.to", "enabled", "expired", "time", "schedule", "expiring", "recurring", "hits", "lasthit.days");
     private static final Pattern TOKEN = Pattern.compile("\\G\\s*(AND\\b|OR\\b|NOT\\b|[()=<>]|[0-9]+|[a-zA-Z][a-zA-Z.]*|true\\b|false\\b|'(?:[^'\\\\]|\\\\.)*')", Pattern.CASE_INSENSITIVE);
     private final List<String> tokens = new ArrayList<>();
     private final Map<String, PolicyObject> objects;
@@ -80,8 +80,9 @@ final class PolicyRuleQuery {
         require("="); String value = next();
         if (value.startsWith("'")) value = value.substring(1, value.length() - 1).replace("\\'", "'").replace("\\\\", "\\");
         else if (!Set.of("true", "false").contains(value.toLowerCase(Locale.ROOT))) throw invalid();
-        if (Set.of("enabled", "expired").contains(field) && !Set.of("true", "false").contains(value.toLowerCase(Locale.ROOT))) throw invalid();
+        if (Set.of("enabled", "expired", "expiring", "recurring").contains(field) && !Set.of("true", "false").contains(value.toLowerCase(Locale.ROOT))) throw invalid();
         if (field.equals("time") && !Set.of("any", "bound").contains(value)) throw invalid();
+        if (field.equals("schedule") && !Set.of("always", "active", "upcoming", "expired").contains(value)) throw invalid();
         final String expected = value;
         final long[] ip = field.endsWith(".ip") ? interval(value) : null;
         final Map<Cell, Truth> cells = new HashMap<>();
@@ -90,6 +91,9 @@ final class PolicyRuleQuery {
             case "enabled" -> r.enabled() == null ? Truth.UNKNOWN : truth(r.enabled() == Boolean.parseBoolean(expected));
             case "expired" -> { String status = PolicyRuleMetrics.time(r, objects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(status.equals("expired") == Boolean.parseBoolean(expected)); }
             case "time" -> { String status = PolicyRuleMetrics.time(r, objects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(expected.equals("any") == status.equals("always")); }
+            case "schedule" -> { String status = PolicyRuleMetrics.time(r, objects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(status.equals(expected)); }
+            case "expiring" -> { var t = PolicyRuleMetrics.time(r, objects, now, vendor); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.expiring() == Boolean.parseBoolean(expected)); }
+            case "recurring" -> { var t = PolicyRuleMetrics.time(r, objects, now, vendor); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.schedules().stream().anyMatch(s -> s.kind().equals("recurring")) == Boolean.parseBoolean(expected)); }
             case "service", "application" -> cells.computeIfAbsent(field.equals("service") ? r.service() : r.application(), c -> refs(c, expected));
             default -> {
                 List<String> values = switch (field) {
