@@ -10,10 +10,12 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -39,6 +41,7 @@ import com.securityexpert.nexus.ui2.persistence.script.ScriptVersionRecord;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.ScriptCredentialAliases;
 import com.securityexpert.nexus.ui2.platform.ScriptExecutionJob;
+import com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
@@ -67,6 +70,12 @@ public final class ScriptExecutionService {
     /** Raw-evidence retention for captured script_output artefacts and inline output_tail (contract sections 2, 4.3). */
     public static final Duration OUTPUT_RETENTION = Duration.ofDays(30);
     public static final String RETENTION_ACTOR = "system:script_retention";
+    /** Refusal code of a download whose output is past {@link #OUTPUT_RETENTION} (HTTP 410). */
+    public static final String OUTPUT_EXPIRED_CODE = "SCRIPT_OUTPUT_EXPIRED";
+    /** Consecutive failing passes of one run's artefact delete before the first ERROR (PO 2026-11-30, B2 clause 3). */
+    static final int RETENTION_STUCK_PASSES = 3;
+    /** After the first ERROR it repeats on every Nth consecutive failing pass (about daily at the hourly default). */
+    static final int RETENTION_STUCK_REPEAT_PASSES = 24;
     /** Runs read per retention batch. */
     static final int RETENTION_BATCH = 200;
     /** Runs one retention pass attempts at most; a pass that reaches it logs {@code script_output_retention_scan_capped}. */
@@ -197,6 +206,8 @@ public final class ScriptExecutionService {
     private final ArtefactStore artefactStore;
     private final Clock clock;
     private final int maxScriptBytes;
+    /** Consecutive failing retention passes per run id (artefact delete only); in memory, reset by a restart. */
+    private final Map<String, Integer> deleteFailurePasses = new HashMap<>();
     private volatile ScriptCredentialSource credentialSource;
     private volatile BooleanSupplier runnerTokenConfigured = () -> true;
 
@@ -718,10 +729,11 @@ public final class ScriptExecutionService {
         }
         ScriptRunRecord run = runOpt.get();
         // Fail closed before the pruner runs: an output older than the retention is refused even when the artefact is
-        // still stored (contract sections 2 and 4.3). No audit row is written, because no bytes are served.
+        // still stored (PO 2026-11-30, B2 clause 2; contract sections 2 and 4.3). 410 Gone: the output existed and is
+        // permanently not served. No audit row is written, because no bytes are served.
         if (expiredByRetention(run, clock.instant())) {
-            return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_EXPIRED",
-                    "Output of run '" + run.jobId() + "' is older than the 30-day retention");
+            return new OutputOutcome.Refused(410, OUTPUT_EXPIRED_CODE,
+                    "Run output is kept 30 days and this run's output has expired");
         }
         if (run.outputArtefactRef().isEmpty() || run.outputWrappedDataKey() == null) {
             return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_NOT_AVAILABLE",
@@ -768,13 +780,18 @@ public final class ScriptExecutionService {
     /**
      * Records the mandatory {@code audit_script_output_download} row when serving captured script output (full output
      * download or {@code output_tail} on {@code GET /api/v2/scripts/runs/{runId}}). Returns {@code false} if the audit
-     * row could not be written.
+     * row could not be written, and also, writing nothing, for a run whose output is past {@link #OUTPUT_RETENTION}
+     * (no bytes are served for it, so no read is audited; PO 2026-11-30, B2 clause 2).
      */
     public boolean auditOutputRead(String runId, String actorFingerprint) {
         if (runId == null || runId.isBlank() || actorFingerprint == null || actorFingerprint.isBlank()) {
             return false;
         }
         try {
+            Optional<ScriptRunRecord> run = scriptRepository.findRunByJobId(runId.strip());
+            if (run.isPresent() && expiredByRetention(run.get(), clock.instant())) {
+                return false;
+            }
             scriptRepository.auditOutputDownload(runId.strip(), actorFingerprint);
             return true;
         } catch (RuntimeException e) {
@@ -805,18 +822,28 @@ public final class ScriptExecutionService {
      * <p>One pass reads batches of {@value #RETENTION_BATCH} oldest first and never offers a run it already attempted
      * in this pass, so artefacts whose delete keeps failing (kept and retried every pass) cannot hide a later expired
      * run. The pass stops at a short or empty batch, or after {@value #RETENTION_PASS_CAP} attempted runs.</p>
+     *
+     * <p>Stuck delete alert (PO 2026-11-30, B2 clause 3): for each run the service counts, in memory, the consecutive
+     * passes in which the delete of its artefact failed. On the {@value #RETENTION_STUCK_PASSES}rd consecutive failing
+     * pass it logs ERROR {@code script_output_retention_delete_stuck: job_id=... passes=...} and steps the
+     * {@code nexus_script_output_delete_stuck_total} counter once; the ERROR (and the counter step) repeats on every
+     * {@value #RETENTION_STUCK_REPEAT_PASSES}th pass after that, so a stuck file does not flood the log. The count is
+     * reset when the delete succeeds or the run leaves the expired set (it was not offered in a pass). The counts live
+     * in this service instance only: a restart resets them, so a stuck file is announced again three passes after it.
+     * No e-mail, syslog line or table is involved; the counter is the alert hook.</p>
      */
     public int pruneExpiredOutputs(Instant now) {
         Instant reference = now == null ? clock.instant() : now;
         Instant cutoff = reference.minus(OUTPUT_RETENTION);
         Set<String> attempted = new HashSet<>();
+        Set<String> failedThisPass = new HashSet<>();
         int pruned = 0;
         while (true) {
             List<ScriptRepository.ExpiredRunOutput> expired =
                     scriptRepository.findRunsWithOutputOlderThan(cutoff, attempted, RETENTION_BATCH);
             for (ScriptRepository.ExpiredRunOutput item : expired) {
                 attempted.add(item.jobId());
-                if (pruneOne(item)) {
+                if (pruneOne(item, failedThisPass)) {
                     pruned++;
                 }
             }
@@ -828,15 +855,37 @@ public final class ScriptExecutionService {
                 break;
             }
         }
+        recordDeletePasses(failedThisPass);
         return pruned;
     }
 
-    private boolean pruneOne(ScriptRepository.ExpiredRunOutput item) {
+    /**
+     * Advances the consecutive-failing-pass counts after one pass: a run whose delete failed in it moves up by one, any
+     * other run (deleted, left the expired set, or never offered) is forgotten. Alerts on the third pass and then on
+     * every 24th.
+     */
+    private void recordDeletePasses(Set<String> failedThisPass) {
+        synchronized (deleteFailurePasses) {
+            deleteFailurePasses.keySet().retainAll(failedThisPass);
+            for (String jobId : failedThisPass) {
+                int passes = deleteFailurePasses.merge(jobId, 1, Integer::sum);
+                if (passes >= RETENTION_STUCK_PASSES
+                        && (passes - RETENTION_STUCK_PASSES) % RETENTION_STUCK_REPEAT_PASSES == 0) {
+                    LOG.log(Level.SEVERE, "script_output_retention_delete_stuck: job_id={0} passes={1}",
+                            new Object[] {jobId, passes});
+                    NexusMetrics.recordScriptOutputDeleteStuck();
+                }
+            }
+        }
+    }
+
+    private boolean pruneOne(ScriptRepository.ExpiredRunOutput item, Set<String> failedThisPass) {
         if (item.outputArtefactRef().isPresent() && artefactStore != null) {
             try {
                 artefactStore.delete(new ArtefactRef(item.outputArtefactRef().get()));
             } catch (IOException | RuntimeException e) {
                 LOG.log(Level.WARNING, "script_output_retention_file_delete_failed: job_id={0}", item.jobId());
+                failedThisPass.add(item.jobId());
                 return false;
             }
         }

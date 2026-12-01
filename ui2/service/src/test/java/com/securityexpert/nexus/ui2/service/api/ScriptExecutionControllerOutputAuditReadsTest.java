@@ -167,6 +167,7 @@ class ScriptExecutionControllerOutputAuditReadsTest {
         ResponseEntity<Map<String, Object>> answer = controller.getRun(RUN_ID, request(false));
         assertThat(answer.getStatusCode().value()).isEqualTo(200);
         assertThat(answer.getBody()).containsEntry("output_tail", null);
+        assertThat(answer.getBody()).as("an explicit flag, not a silent empty tail").containsEntry("output_expired", true);
         assertThat(answer.getBody().toString()).doesNotContain("synthetic tail");
         assertThat(rows.get()).as("an expired output's read is not audited").isZero();
     }
@@ -178,6 +179,21 @@ class ScriptExecutionControllerOutputAuditReadsTest {
 
         ResponseEntity<Map<String, Object>> answer = controller.getRun(RUN_ID, request(false));
         assertThat(answer.getBody()).containsEntry("output_tail", "synthetic tail");
+        assertThat(answer.getBody()).containsEntry("output_expired", false);
         assertThat(rows.get()).isEqualTo(1);
+    }
+
+    @Test
+    void theTailIsServedAtExactlyThirtyDaysAndWithheldOneSecondLater() {
+        finishedAt = T0.minus(java.time.Duration.ofDays(30));
+        ScriptExecutionController controller = controller();
+        ResponseEntity<Map<String, Object>> atLimit = controller.getRun(RUN_ID, request(false));
+        assertThat(atLimit.getBody()).containsEntry("output_tail", "synthetic tail").containsEntry("output_expired", false);
+        assertThat(rows.get()).isEqualTo(1);
+
+        finishedAt = T0.minus(java.time.Duration.ofDays(30)).minusSeconds(1);
+        ResponseEntity<Map<String, Object>> past = controller.getRun(RUN_ID, request(false));
+        assertThat(past.getBody()).containsEntry("output_tail", null).containsEntry("output_expired", true);
+        assertThat(rows.get()).as("no further row for the expired read").isEqualTo(1);
     }
 }

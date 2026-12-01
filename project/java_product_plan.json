@@ -438,6 +438,7 @@
     "policy_change_event_trigger": "java_feature",
     "script_execution_module__s35c_wording": "java_feature",
     "script_execution_module__run_now_disabled_refusal": "java_feature",
+    "script_execution_module__retention_serve_and_alert": "java_feature",
     "script_execution_module__smtp_relay_credential": "java_feature",
     "script_execution_module__real_env_run": "java_feature",
     "script_execution_module__mail_output_tail_last_4k": "java_feature",
@@ -533,6 +534,7 @@
     "data_sanitizer__splunk_cp_csv_gaps": "java_feature",
     "script_execution_module__retention_prune_no_starvation": "java_feature",
     "policy_collection_gaps__pan_object_inventory_contract": "java_feature",
+    "rule_recertification_campaigns__rou_aiview_reasons": "java_feature",
     "policy_collection_gaps__pan_inventory_storage": "java_feature",
     "policy_collection_gaps__pan_insights_i11_i12": "java_feature",
     "policy_collection_gaps__rule_schedule_filter": "java_feature",
@@ -548,7 +550,10 @@
     "log_detection_engine_design_open_questions__scenario_cards_dimm_disk": "java_feature",
     "failover_controlled_execution__withdraw_request_button": "java_feature",
     "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature",
-    "log_detection_engine_design_open_questions__fleet_not_evaluated_counts": "java_feature"
+    "log_detection_engine_design_open_questions__fleet_not_evaluated_counts": "java_feature",
+    "policy_collection_gaps__asa_fgt_schedule_build": "java_feature",
+    "policy_collection_gaps__asa_fgt_schedule_contract": "java_feature",
+    "rule_recertification_campaigns__rou_reason_words": "java_feature"
   },
   "converted_lessons": [
     {

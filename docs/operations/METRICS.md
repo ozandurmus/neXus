@@ -36,6 +36,7 @@ Prometheus-compatible scraper or an OpenTelemetry collector with a Prometheus re
 | `nexus_jobs_queue_depth` (gauge: jobs in `REQUESTED`, waiting to be claimed) | service | none |
 | `nexus_readiness_runs_total` (counter: readiness runs by outcome) | worker | `outcome`: `READY`, `NOT_READY`, `UNKNOWN` |
 | `nexus_notifications_sends_total` (counter: notification sends by type and result) | service | `type` (closed notification route or syslog channel), `result`: `success`, `failure`, `skipped` |
+| `nexus_script_output_delete_stuck_total` (counter: a script run's output artefact delete failed three retention passes in a row, then every 24th pass; the alert hook, the run id is only in the ERROR log line `script_output_retention_delete_stuck`) | service | none |
 | `nexus_artefact_store_bytes` (gauge: encrypted artefact store bytes) | service, worker | none |
 | `nexus_backup_attempts_total` (counter) | worker | `outcome`: `completed`, `failed`, `rejected`, `cancelled`, `outcome_unknown`, `stopped`, `exception` |
 

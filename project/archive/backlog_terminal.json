@@ -882,6 +882,42 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__asa_fgt_schedule_contract",
+      "category": "policy",
+      "title": "ASA and FortiGate time-range / schedule objects: contract draft (SCH-1..)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__retention_serve_and_alert",
+      "category": "ui2",
+      "title": "Script Execution: no run output served past 30 days (410), alert after three failed delete passes",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30 15:10 B2 clauses 2-3",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_aiview_reasons",
+      "category": "engineering",
+      "title": "ROU: aiview keeps engine-own-rows reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT ROU-3, ROU-6, ROU-10",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_reason_words",
+      "category": "engineering",
+      "title": "ROU object reasons in words",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_CONTRACT section 5, ROU-3",
+      "note": ""
     }
   ]
 }

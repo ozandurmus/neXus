@@ -1025,6 +1025,15 @@
       "priority": "P1",
       "target": "ACIW amendment s7",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__asa_fgt_schedule_build",
+      "category": "policy",
+      "title": "ASA and FortiGate time-range / schedule objects: parse, mapper, rule time status (after the contract is FROZEN)",
+      "status": "planned",
+      "priority": "P1",
+      "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

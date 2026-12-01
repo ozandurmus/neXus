@@ -4839,6 +4839,8 @@ export interface ScriptRunSummary {
   readonly output_sha256: string | null;
   readonly output_size_bytes: number | null;
   readonly output_tail: string | null;
+  /** True once the run finished more than 30 days ago: no output or tail is served for it (PO 2026-11-30). */
+  readonly output_expired?: boolean;
   readonly egress: readonly string[];
   readonly egress_device_targets: readonly string[];
   readonly credential_refs_used: readonly string[];

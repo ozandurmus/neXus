@@ -85,6 +85,50 @@ const OBJECT_REASONS: Readonly<Record<string, string>> = {
   "missing service values": "The object has no port or protocol value in the stored snapshot.",
   "the log names this rule for flows that could not be attributed (IPv6 or a protocol other than TCP or UDP)":
     "The log names this rule for flows that could not be analysed (IPv6, or a protocol other than TCP or UDP), so no object of it is called not seen.",
+  // PO 2026-11-30: a Check Point gateway or cluster object whose address list is not marked complete (PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE).
+  "gateway object address list not marked complete":
+    "A Check Point gateway or cluster object named in the rule has no member list, and its address list is not marked complete in the stored snapshot, so what it holds is not known. This is an evidence limit, not a rule fault; a collection that reads the object's full address list clears it. The object is never called not seen because of it.",
+  // The phrases below are the texts of PolicyNormalization.normalize and its resolver (PolicyHygiene.REASONS); each one arrives as `rule cannot be evaluated: <why>` or as the reason of one object.
+  "unsupported rulebase":
+    "The rule belongs to a rulebase, or to a vendor, that the lookup engine does not evaluate as an access policy. This is a shape the engine does not read, not a rule fault. No object of it is called not seen because of it.",
+  "negated selector":
+    "A source, destination or service cell of the rule is negated in a way the engine does not read here, so what it matches is not known. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "missing selector":
+    "A source, destination or service cell of the rule holds no object in the stored snapshot, so what it matches is not known. This is an evidence limit of the collection, not a rule fault. No object is called not seen because of it.",
+  "enabled state is unknown":
+    "The stored snapshot does not say whether the rule is enabled, so the engine cannot tell whether it can match at all. This is an evidence limit of the collection, not a rule fault. No object is called not seen because of it.",
+  "non-terminal or unknown action":
+    "The action of the rule is not one the engine reads as a final accept or deny, so it cannot say what the rule decides. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "time or content constraint":
+    "The rule carries a time, schedule, VPN or content condition that is not Any, which the engine does not evaluate, so it cannot tell which flows the rule takes. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "user or category constraint":
+    "The rule carries a user, group or category condition, which a log row with addresses and a port cannot prove. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "access-role or identity constraint":
+    "A cell of the rule names an access-role or identity object, which a log row with addresses and a port cannot prove. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "zone rule type constraint":
+    "The rule has a rule type other than universal, which the engine does not read in this analysis, so it cannot tell which flows the rule takes. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "unresolved install-on selector":
+    "An install-on target of the rule is not in the stored snapshot or was not resolved, so where the rule applies is not known. This is an evidence limit of the collection, not a rule fault. No object is called not seen because of it.",
+  "time evidence not collected":
+    "The time column of this Check Point rule was not collected, so the engine cannot tell whether a time condition narrows it. This is an evidence limit of the collection, not a rule fault; a collection that reads it clears it. No object is called not seen because of it.",
+  "zone evidence not collected":
+    "The from or to zone of the rule was not collected, so where the rule applies is not known. This is an evidence limit of the collection, not a rule fault; a collection that reads it clears it. No object is called not seen because of it.",
+  "install-on evidence not collected":
+    "The install-on column of this Check Point rule was not collected, so where the rule applies is not known. This is an evidence limit of the collection, not a rule fault; a collection that reads it clears it. No object is called not seen because of it.",
+  "zone membership not evaluated":
+    "This FortiGate rule is placed on a zone or SD-WAN zone, and the engine does not work out which interfaces belong to a zone. This is a shape the engine does not read, not a rule fault. No object is called not seen because of it.",
+  "unsupported address representation":
+    "An address value of the object is written in a form the engine cannot read, so what it holds is not known. This is a shape the engine does not read, not a rule fault. The object is never called not seen because of it.",
+  "unsupported object members":
+    "The object has members although it is not a group the engine expands, so what it holds is not known. This is a shape the engine does not read, not a rule fault. The object is never called not seen because of it.",
+  "ambiguous object values":
+    "The object stores values that do not name one range, so what it holds is not known. This is a limit of the stored evidence, not a rule fault. The object is never called not seen because of it.",
+  "unsupported service constraint":
+    "The service object carries a condition the engine does not read (a source port, or a protocol other than TCP or UDP), so what it matches is not known. This is a shape the engine does not read, not a rule fault. The object is never called not seen because of it.",
+  "unsupported port expression":
+    "The port of the service object is written in a form the engine cannot read, so what it matches is not known. This is a shape the engine does not read, not a rule fault. The object is never called not seen because of it.",
+  "invalid port range":
+    "The port range stored for the service object is not a valid range, so what it matches is not known. This is a limit of the stored evidence, not a rule fault. The object is never called not seen because of it.",
   [RULE_PROBLEM]: "The lookup engine could not evaluate this rule, so none of its objects is called not seen.",
   "UNKNOWN": "The server gave no reason it could name.",
 };
@@ -98,7 +142,9 @@ export function objectReasonWords(reason: string | null | undefined): string {
   const engineOwn = ENGINE_OWN_ROWS.exec(text);
   if (engineOwn) return `The log gives ${countText(Number(engineOwn[1]))} ${Number(engineOwn[1]) === 1 ? "row" : "rows"} to another rule while the lookup engine decides this rule, so an object those rows could have hit is not called not seen.`;
   if (text.startsWith(`${RULE_PROBLEM}: `)) {
-    const why = flowReasonWords(text.slice(RULE_PROBLEM.length + 2));
+    const phrase = text.slice(RULE_PROBLEM.length + 2).trim();
+    // The words of a flow reason come first; a why only the object table knows is said by its own entry.
+    const why = FLOW_REASONS[phrase] ?? OBJECT_REASONS[phrase] ?? flowReasonWords(phrase);
     return `The lookup engine could not evaluate this rule, so none of its objects is called not seen. ${why}`;
   }
   return sentence(text);

@@ -27,7 +27,13 @@ import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
-import { scriptRunDownloadSizeNote, scriptRunStoredOutput, scriptRunTriggerLine } from "./scriptRunIntegrityLines";
+import {
+  OUTPUT_EXPIRED_SENTENCE,
+  scriptRunDownloadSizeNote,
+  scriptRunOutputExpired,
+  scriptRunStoredOutput,
+  scriptRunTriggerLine,
+} from "./scriptRunIntegrityLines";
 
 function formatDurationMs(durationMs: number | null | undefined): string {
   if (durationMs === null || durationMs === undefined) return "—";
@@ -160,7 +166,7 @@ export function ScriptRunsSection({
   };
 
   const handleDownloadOutput = async (run: ScriptRunSummary) => {
-    if (!canReadOutput || !run.has_output || downloadBusy) return;
+    if (!canReadOutput || !run.has_output || scriptRunOutputExpired(run) || downloadBusy) return;
     setDownloadBusy(true);
     setDownloadError(null);
     setDownloadNote(null);
@@ -428,7 +434,7 @@ export function ScriptRunsSection({
                   </Box>
                   <Box data-testid="script-run-stored-output">
                     <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Stored output</Typography>
-                    {storedOutput === null ? null : storedOutput.kind === "none" ? (
+                    {storedOutput === null ? null : storedOutput.kind !== "stored" ? (
                       <Typography sx={{ ...TYPE.body }}>{storedOutput.sentence}</Typography>
                     ) : (
                       <>
@@ -477,7 +483,11 @@ export function ScriptRunsSection({
                   </Alert>
                 ) : null}
 
-                {canReadOutput && !isMasked && selectedRunDetail.output_tail ? (
+                {canReadOutput && !isMasked && scriptRunOutputExpired(selectedRunDetail) ? (
+                  <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="script-run-output-expired">
+                    {OUTPUT_EXPIRED_SENTENCE}
+                  </Typography>
+                ) : canReadOutput && !isMasked && selectedRunDetail.output_tail ? (
                   <Box>
                     <Typography sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar, mb: 0.5 }}>
                       Captured output tail (masked, up to 4 KiB)
@@ -525,7 +535,7 @@ export function ScriptRunsSection({
                         <Typography sx={{ ...TYPE.body, color: m3.onSurface }} data-testid="script-output-audit-notice">
                           <strong>Audited output download:</strong> Full run output downloads require Operator or above and are audited server-side (one audit entry recorded per download before the first byte).
                         </Typography>
-                        {selectedRunDetail.has_output ? (
+                        {selectedRunDetail.has_output && !scriptRunOutputExpired(selectedRunDetail) ? (
                           <M3Button
                             emphasis="outlined"
                             disabled={downloadBusy}
