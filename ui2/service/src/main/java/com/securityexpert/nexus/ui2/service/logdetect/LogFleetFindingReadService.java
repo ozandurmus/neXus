@@ -134,8 +134,8 @@ public final class LogFleetFindingReadService {
 
         List<Map<String, Object>> rows = new ArrayList<>();
         int total = 0;
-        int unknownDevices = 0;
-        int learningDevices = 0;
+        Integer unknownDevices = null;
+        Integer learningDevices = null;
         if (LogRareTemplateReadService.OK.equals(sit.state())) {
             Found found = find(sit, from, today);
             unknownDevices = found.unknownDevices();
@@ -150,15 +150,18 @@ public final class LogFleetFindingReadService {
         body.put("shown", rows.size());
         body.put("more", total - rows.size());
         body.put("more_text", total > rows.size() ? "+" + (total - rows.size()) + " more" : null);
+        // A state that is not OK never evaluated the devices: no count is invented, so every count is null, never 0.
         body.put("unknown_devices", unknownDevices);
-        body.put("unknown_text", "UNKNOWN: " + unknownDevices + " devices not counted (vendor not confirmed by the inventory)");
+        body.put("unknown_text", unknownDevices == null ? null
+                : "UNKNOWN: " + unknownDevices + " devices not counted (vendor not confirmed by the inventory)");
         body.put("learning_devices", learningDevices);
-        body.put("learning_text", learningDevices + " devices not counted (fewer than " + LogSeverity.MIN_BASELINE_DAYS
+        body.put("learning_text", learningDevices == null ? null
+                : learningDevices + " devices not counted (fewer than " + LogSeverity.MIN_BASELINE_DAYS
                 + " indexed days: every template is new to them)");
         List<String> notes = coverageNotes(sit);
         body.put("coverage_notes", notes);
         body.put("fleet_findings", rows);
-        body.put("summary", summary(sit, total, notes, unknownDevices));
+        body.put("summary", summary(sit, total, notes, unknownDevices == null ? 0 : unknownDevices));
         return Answer.ok(body);
     }
 

@@ -547,7 +547,8 @@
     "policy_time_objects__fortigate_schedule": "java_feature",
     "log_detection_engine_design_open_questions__scenario_cards_dimm_disk": "java_feature",
     "failover_controlled_execution__withdraw_request_button": "java_feature",
-    "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature"
+    "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature",
+    "log_detection_engine_design_open_questions__fleet_not_evaluated_counts": "java_feature"
   },
   "converted_lessons": [
     {
