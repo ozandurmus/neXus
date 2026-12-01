@@ -972,6 +972,42 @@
       "priority": "P3",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__claim_column_and_settings",
+      "category": "policy",
+      "title": "Event trigger safeguards 1 and 4: dedicated claim column (jobs.trigger_window_exemption) and the audited kill-switch settings table, claim SQL",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "change_tracking__feed_config_deviation_source",
+      "category": "policy",
+      "title": "Change feed: device configuration changes for every vendor (stored section deviation) and a per-device last successful read, so a missed change is never shown as no changes",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 4; ChangeFeedService contract",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__cp_gateway_unknown_reason",
+      "category": "java_feature",
+      "title": "CP gateway objects without a completeness marker: fixed UNKNOWN reason GATEWAY_COMPLETENESS_NOT_RECORDED in the rule-level result",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__registry_exhaustion_fail_closed",
+      "category": "privacy",
+      "title": "AIView pseudonym registry fails closed with a named error when every candidate is taken",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO/orchestrator decision 2026-11-30 23:45; aiview_masking_leak_audit",
+      "note": ""
     }
   ]
 }

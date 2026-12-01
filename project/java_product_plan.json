@@ -473,6 +473,7 @@
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run": "agent_operations",
     "policy_change_event_trigger__fact_check": "java_feature",
     "policy_change_event_trigger__scheduling_safeguards": "java_feature",
+    "policy_change_event_trigger__claim_column_and_settings": "java_feature",
     "policy_change_event_trigger__intake_pod": "java_feature",
     "policy_change_event_trigger__cp_pilot": "java_feature",
     "script_execution_module__slices_1_2_runner": "java_feature",
@@ -481,6 +482,7 @@
     "aiview_masking_leak_audit__get_route_sweep": "java_debt",
     "aiview_masking_leak_audit__non_get_sweep": "java_debt",
     "aiview_masking_leak_audit__masker_oracles": "java_debt",
+    "aiview_masking_leak_audit__registry_exhaustion_fail_closed": "java_debt",
     "zone_matrix_delivery__steps_1_3": "java_feature",
     "zone_matrix_delivery__steps_4_5": "java_feature",
     "zone_matrix_delivery__step6_report": "java_feature",
@@ -505,6 +507,7 @@
     "rule_recertification_campaigns__contract_rev2": "java_feature",
     "recertification_council__packet": "java_feature",
     "policy_collection_gaps__cp_gateway_d1": "java_feature",
+    "policy_collection_gaps__cp_gateway_unknown_reason": "java_feature",
     "policy_collection_gaps__pan_app_ports": "java_feature",
     "policy_collection_gaps__pan_vsys_zones": "java_feature",
     "verify_first_scheduled_mds_export_and_asa_saved_state__mds_export": "agent_operations",
@@ -559,7 +562,8 @@
     "rule_recertification_campaigns__rou_reason_words": "java_feature",
     "policy_collection_gaps__hygiene_expiring_words": "java_feature",
     "asa_fortigate_policy_model__lookup_reason_words": "java_feature",
-    "time_schedule_objects__fortigate_schedule_group": "java_feature"
+    "time_schedule_objects__fortigate_schedule_group": "java_feature",
+    "change_tracking__feed_config_deviation_source": "java_feature"
   },
   "converted_lessons": [
     {

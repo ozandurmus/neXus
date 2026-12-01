@@ -8,6 +8,9 @@ import java.util.List;
  */
 public interface PseudonymRegistry {
 
+    /**
+     * @throws PseudonymRegistryExhaustedException when every candidate is held by another raw key (fail closed)
+     */
     String claim(String kind, String rawKey, List<String> candidates);
 
     static PseudonymRegistry inMemory() {
@@ -27,7 +30,7 @@ public interface PseudonymRegistry {
                     return candidate;
                 }
             }
-            return candidates.get(0);
+            throw new PseudonymRegistryExhaustedException(kind);
         }
         };
     }

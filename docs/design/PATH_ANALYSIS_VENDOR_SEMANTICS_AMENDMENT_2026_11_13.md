@@ -51,6 +51,16 @@ list; every address valid; every interface with an address; a classic cluster wi
 Data: a parse-scope extension of the read already issued (gate `cp_policy_collect`, object type
 `gateways-and-servers`); no new command.
 
+Amendment 2026-12-01 (clause A0-G1-R, orchestrator decision 2026-11-30 22:10, "CP gateway object no-completion ->
+fixed UNKNOWN reason"): a gateway-class object (`simple-gateway`, `simple-cluster`, `cluster-member`, `gateway`,
+`checkpoint-host`) that is RESOLVED but whose stored values carry no `gateway-addresses: complete` marker (or carry a
+contradicting `gateway-addresses:` value) is UNKNOWN with the single fixed reason code
+`GATEWAY_COMPLETENESS_NOT_RECORDED`, and every rule that names it, directly or through a group, carries that reason in
+its rule-level result (`PolicyHygiene.REASONS`, the shadow reason, instead of the generic "dynamic or unsupported object
+type"). Such an object is never treated as complete and never as "no blocker"; it gives no bound. An object with the
+marker keeps the former result unchanged (the bound of A0-G1 and the former generic reason for the full match). This
+adds no command, request or gate row and changes no collected field; it only names why the bound is absent.
+
 ## Section D6 (2026-11-14) — application default ports in the legacy analysis
 
 Status: FROZEN — 2026-11-14, PO approval relayed by the PO session, verbatim: "Onaylıyorum" ("I approve"), for the

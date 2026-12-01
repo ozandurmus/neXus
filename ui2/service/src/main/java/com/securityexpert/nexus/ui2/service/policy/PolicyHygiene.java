@@ -25,6 +25,12 @@ public final class PolicyHygiene {
     static final String APPLICATION_OVERLAP_UNKNOWN = "application overlap is unknown";
     /** The reason of a rule whose selector names an access-role or identity object; kept out of {@link CutoverAssessment#NARROWING_REASONS}. */
     public static final String ACCESS_ROLE_CONSTRAINT = "access-role or identity constraint";
+    /**
+     * The fixed reason of a rule that names a Check Point gateway-class object (simple gateway, cluster, member) whose
+     * stored values carry no {@code gateway-addresses: complete} marker (A0-G1, amendment 2026-12-01): what the object
+     * matches is UNKNOWN because its address set was never recorded as complete. Never "complete", never "no blocker".
+     */
+    public static final String GATEWAY_COMPLETENESS_NOT_RECORDED = "GATEWAY_COMPLETENESS_NOT_RECORDED";
     public static final Set<String> CLASSES = Set.of("shadowed", "conflict", "disabled", "unused", "expired", "broad", "unknown");
     public static final Set<String> SEVERITIES = Set.of("HIGH", "MEDIUM", "LOW");
     /** Every shadow reason this class (and PolicyNormalization) can emit; PolicyPrivacy projects these unchanged, so a new reason must be added here. */
@@ -38,7 +44,7 @@ public final class PolicyHygiene {
         APPLICATION_OVERLAP_UNKNOWN,
         "zone or install-on coverage is unproven", "zone evidence not collected", "install-on evidence not collected", "snapshot collection incomplete",
         "earlier sections not analysed", "multiple ordered layers not evaluated", "zone membership not evaluated",
-        PolicyHygiene.ASA_ACL_USE_UNKNOWN);
+        PolicyHygiene.ASA_ACL_USE_UNKNOWN, GATEWAY_COMPLETENESS_NOT_RECORDED);
     /**
      * Evidence for a rule fully covered by an earlier Check Point "Apply Layer" rule: the rule is never reached, but the
      * inline layer's own verdict is not analysed, so the actions are not comparable and this is never a CONFLICT.

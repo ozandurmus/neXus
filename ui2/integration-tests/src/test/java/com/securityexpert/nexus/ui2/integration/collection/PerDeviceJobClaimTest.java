@@ -88,7 +88,7 @@ class PerDeviceJobClaimTest {
                 assertEquals("inventory", db.fetch(ClaimStatementText.SQL, "general-first", "600",
                         INVENTORY, "infinity", "-infinity", "infinity",
                         String.join(",", ScheduledBackupWindowPolicy.FLEET_JOB_TYPES), ScheduledBackupWindowPolicy.ACTOR,
-                        ScheduledBackupWindowPolicy.MDS_ACTOR, ScheduledBackupWindowPolicy.MDS_EXPORT)
+                        ScheduledBackupWindowPolicy.MDS_ACTOR, ScheduledBackupWindowPolicy.MDS_EXPORT, "infinity", "infinity")
                         .getFirst().get("job_id", String.class));
                 var waiter = pool.submit(() -> new JooqJobLeaseDao(transaction(fixture), JobWindowTestPolicy.PERMISSIVE)
                         .claimNext("general-second", List.of(BACKUP), LEASE));
@@ -118,7 +118,7 @@ class PerDeviceJobClaimTest {
                 assertTrue(db.fetch(ClaimStatementText.SQL, "general-second", "600", BACKUP, "-infinity",
                         "-infinity", "infinity", String.join(",", ScheduledBackupWindowPolicy.FLEET_JOB_TYPES),
                         ScheduledBackupWindowPolicy.ACTOR, ScheduledBackupWindowPolicy.MDS_ACTOR,
-                        ScheduledBackupWindowPolicy.MDS_EXPORT).isEmpty());
+                        ScheduledBackupWindowPolicy.MDS_EXPORT, "infinity", "infinity").isEmpty());
                 assertEquals("REQUESTED", db.fetchOne("select state from jobs where job_id='backup'").get(0, String.class));
                 return null;
             });

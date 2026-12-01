@@ -890,6 +890,8 @@ final class PolicyNormalization {
             var o = objects.get(id);
             if (o == null) throw new Unknown("unresolved object");
             if (IDENTITY_OBJECT_TYPES.contains(o.type())) throw new Unknown(PolicyHygiene.ACCESS_ROLE_CONSTRAINT);
+            if (GATEWAY_OBJECT_TYPES.contains(o.type()) && o.status().equals("RESOLVED") && !gatewayCompletenessRecorded(o))
+                throw new Unknown(PolicyHygiene.GATEWAY_COMPLETENESS_NOT_RECORDED);
             if (DYNAMIC_OR_UNSUPPORTED_OBJECT_TYPES.contains(o.type())) throw new Unknown("dynamic or unsupported object type");
             if (!o.status().equals("RESOLVED")) throw new Unknown("unresolved object");
             if (!path.add(id) || path.size() > 32) throw new Unknown("group cycle or depth limit");
@@ -1012,12 +1014,20 @@ final class PolicyNormalization {
          * by {@link PolicyNormalization#partial}, and a partial prior never covers. Fail-closed: without the mapper's
          * completeness marker, with an unparseable address, or with members, it is no bound.
          */
+        /**
+         * True when the mapper recorded the object's address set as complete ({@code gateway-addresses: complete}) and no
+         * other {@code gateway-addresses:} value contradicts it. Without it a gateway-class object is UNKNOWN with the fixed
+         * reason {@link PolicyHygiene#GATEWAY_COMPLETENESS_NOT_RECORDED} (A0-G1 amendment 2026-12-01).
+         */
+        static boolean gatewayCompletenessRecorded(PolicyObject o) {
+            return o.values().contains("gateway-addresses: complete")
+                && o.values().stream().noneMatch(v -> v.startsWith("gateway-addresses: ") && !v.equals("gateway-addresses: complete"));
+        }
         Selector gatewayBound(String id, PolicyObject o) {
             budget.spend(); String key = "gateway-addresses:" + id;
             if (memo.containsKey(key)) return memo.get(key);
-            if (!o.members().isEmpty() || !o.values().contains("gateway-addresses: complete")
-                    || o.values().stream().anyMatch(v -> v.startsWith("gateway-addresses: ") && !v.equals("gateway-addresses: complete")))
-                throw new Unknown("dynamic or unsupported object type");
+            if (!gatewayCompletenessRecorded(o)) throw new Unknown(PolicyHygiene.GATEWAY_COMPLETENESS_NOT_RECORDED);
+            if (!o.members().isEmpty()) throw new Unknown("dynamic or unsupported object type");
             List<Range> ranges = new ArrayList<>();
             for (String value : o.values()) {
                 budget.spend();

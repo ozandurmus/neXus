@@ -289,6 +289,8 @@ class ScriptExecutionControllerAiviewProjectionOracleTest {
         final List<ScriptCase> cases = new ArrayList<>();
         final Map<String, Integer> counts = new TreeMap<>();
         int unenrolledCounter;
+        static final int UNENROLLED_POOL = 60;
+        final List<String> unenrolledPool = new ArrayList<>();
         int markCounter;
         int storedTails;
         String curScript;
@@ -314,8 +316,15 @@ class ScriptExecutionControllerAiviewProjectionOracleTest {
             return raw;
         }
 
+        /**
+         * A host the estate does not know. The registry's per-kind pseudonym pool is finite and an exhausted pool fails
+         * closed, so a seed plants at most {@value #UNENROLLED_POOL} distinct hosts and then reuses them.
+         */
         String unenrolled() {
-            return "build-agent-" + (SEEDS.length * 1000 + unenrolledCounter++) + "-" + hex(4) + ".lab.invalid";
+            if (unenrolledPool.size() >= UNENROLLED_POOL) return unenrolledPool.get(r.nextInt(unenrolledPool.size()));
+            String host = "build-agent-" + (SEEDS.length * 1000 + unenrolledCounter++) + "-" + hex(4) + ".lab.invalid";
+            unenrolledPool.add(host);
+            return host;
         }
 
         String mark() {
@@ -366,7 +375,7 @@ class ScriptExecutionControllerAiviewProjectionOracleTest {
                         raw.add("[" + ip + "]:" + port);
                     }
                     case 3 -> raw.add(plant(field, Kind.HOST, pick(HOSTS), shownTo));
-                    case 4 -> raw.add(plant(field, Kind.HOST, pick(HOSTS), shownTo) + ":" + (port % 100) + ":" + port);
+                    case 4 -> raw.add(plant(field, Kind.HOST, pick(HOSTS), shownTo) + ":7:" + port); // one fixed extra segment: each distinct text takes a domain pseudonym, and the pool is finite
                     case 5 -> raw.add(plant(field, Kind.IPV6, pick(IPV6), shownTo));
                     case 6 -> {
                         withPort.add(raw.size());

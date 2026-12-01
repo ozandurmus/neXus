@@ -80,6 +80,7 @@ const OBJECT_REASONS: Readonly<Record<string, string>> = {
   "excluded by an except operand": "Everything this object holds is inside the except operand of a group with exclusion above it, so it matches nothing of that group.",
   "exclusion operand not resolved": "A group with exclusion above this object has an except operand that could not be worked out, so a flow seen here may be one the group excludes.",
   "dynamic or unsupported object type": "The object is dynamic or of a type the analysis does not read.",
+  "GATEWAY_COMPLETENESS_NOT_RECORDED": "The Check Point gateway or cluster object has no recorded complete address set, so what it matches is not known.",
   "empty or dynamic group": "The group is empty, or its members are decided at run time.",
   "missing address values": "The object has no address value in the stored snapshot.",
   "missing service values": "The object has no port or protocol value in the stored snapshot.",
