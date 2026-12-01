@@ -12,6 +12,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunReposito
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedByVersionFinding;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository.ResolvedFinding;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairing;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.policy.ZoneMatrixPolicyBridge;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvaluator.FindingIdentity;
@@ -57,6 +58,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongUnaryOperator;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -86,8 +88,10 @@ import org.slf4j.LoggerFactory;
  *   <li><b>Triggers</b> ({@code ZM-8}, section 5.1). Publishing an active version submits runs for every evaluable
  *       ({@code CP}, {@code PAN}) policy; {@link #submitCompletedCollections()} polls {@code PolicyCatalog} (which
  *       reflects completed {@code policy_snapshot} writes only, never {@code policy_collection_checkpoint}) and submits
- *       once per new {@code collected_at} against the active version without retrying a {@code FAILED} run on the same
- *       {@code (version_id, snapshot_collected_at)}.</li>
+ *       once per new {@code collected_at} against the active version. A run on the same
+ *       {@code (version_id, snapshot_collected_at)} is not repeated, except that one that ended {@code FAILED}
+ *       {@code POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP} is submitted once more (at most one automatic retry
+ *       per snapshot); any other failure is never retried.</li>
  *   <li><b>Logging</b> ({@code ZM-10}): run id, policy id, version id / number, content sha256, state, failure or
  *       refusal code, counts and duration only; never zone names, blocks, addresses or rule names, and never an
  *       exception message or stack trace.</li>
@@ -160,7 +164,13 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         }
     }
 
-    /** One open or undecided finding from a policy's latest {@code COMPLETE} run, with its version and staleness. */
+    /**
+     * One open or undecided finding from a policy's latest {@code COMPLETE} run, with its version and staleness.
+     * {@code haPairOutcome} is the policy pairing outcome ({@code SAME}, {@code HA_POLICY_DIVERGENT}, {@code UNKNOWN}) of
+     * the HA pair the policy's unit belongs to (Amendment 2026-11-30, A.1 Q2), {@code null} for a unit in no pair or when
+     * the pairing is unavailable. {@code sameContentAsPeer} is true for the member of a {@code SAME} pair that the
+     * headline does not count because its peer, the deterministic representative, carries the same content.
+     */
     public record StoredFinding(
             String runId,
             String versionId,
@@ -169,13 +179,26 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             ZoneMatrixStaleness.Verdict policyStaleness,
             Duration snapshotAge,
             ZoneMatrixRunRepository.Finding finding,
-            Long findingId) {
+            Long findingId,
+            String haPairOutcome,
+            boolean sameContentAsPeer) {
         public StoredFinding {
             Objects.requireNonNull(runId, "runId");
             Objects.requireNonNull(versionId, "versionId");
             Objects.requireNonNull(contentSha256, "contentSha256");
             Objects.requireNonNull(policyStaleness, "policyStaleness");
             Objects.requireNonNull(finding, "finding");
+        }
+
+        /**
+         * A stored finding of a policy that is in no HA pair, or whose pair outcome is not known: it carries no pair
+         * outcome (never a guessed one) and counts as itself.
+         */
+        public StoredFinding(String runId, String versionId, int versionNumber, String contentSha256,
+                ZoneMatrixStaleness.Verdict policyStaleness, Duration snapshotAge, ZoneMatrixRunRepository.Finding finding,
+                Long findingId) {
+            this(runId, versionId, versionNumber, contentSha256, policyStaleness, snapshotAge, finding, findingId,
+                    null, false);
         }
 
         /** A stored finding without its opaque id (a store that keeps none): no per-finding witness read is offered. */
@@ -346,6 +369,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
     private final ScheduledExecutorService watchdog;
     private final Map<String, String> inFlight = new ConcurrentHashMap<>();
     private final Object admission = new Object();
+    /** Source of the stored HA policy pairing outcomes (Q2); {@code null} until wired, then every member counts itself. */
+    private volatile Supplier<List<HaPolicyPairing.Result>> haPairResults;
 
     public ZoneMatrixRunService(ZoneMatrixRunRepository runs, ZoneMatrixRepository versions, PolicyCatalog catalog,
             ObjectMapper mapper, Clock clock, Duration timeLimit) {
@@ -428,6 +453,15 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                 : stalenessThreshold;
         this.pool = Objects.requireNonNull(pool, "pool");
         this.watchdog = Objects.requireNonNull(watchdog, "watchdog");
+    }
+
+    /**
+     * Wires the stored HA policy pairing outcomes ({@link HaPolicyPairing}): the headline counts a {@code SAME} pair once
+     * while both members are {@code CURRENT} (Q2). Without a source, or when it fails, every member counts itself and no
+     * finding carries a pair outcome: a pair is never merged on a guess.
+     */
+    public void setHaPairResults(Supplier<List<HaPolicyPairing.Result>> source) {
+        this.haPairResults = source;
     }
 
     /** The configured staleness threshold (defaults to {@link ZoneMatrixStaleness#INTERIM_PO_2026_11_23}). */
@@ -519,7 +553,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
 
     /**
      * Post-publish trigger (section 5.1, ZM-8): submits durable runs against the newly published version for every
-     * evaluable ({@code CP}, {@code PAN}) policy in {@link PolicyCatalog#catalogViews()}. Best-effort: saturation or
+     * evaluable ({@code CP}, {@code PAN}, {@code ASA}, {@code FGT}) policy in {@link PolicyCatalog#catalogViews()}. Best-effort: saturation or
      * refusal on one policy is logged with safe tokens only (ZM-10) and never rolls back the published version.
      */
     public List<Submission> submitPublishedVersion(String versionId) {
@@ -540,6 +574,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             if (id == null || id.isBlank()) continue;
             String policy = id.strip();
             Instant snapCollectedAt = collectedAt(str(item.get("collectedAt")));
+            if (!mayStartRunOn(vendor, snapCollectedAt)) continue;
             try {
                 out.add(submitInternal(policy, versionId, snapCollectedAt));
             } catch (Refused r) {
@@ -555,10 +590,13 @@ public final class ZoneMatrixRunService implements AutoCloseable {
 
     /**
      * Completed-collection trigger (section 5.1, ZM-8): {@code policy_snapshot} changes only when a {@code CP} or
-     * {@code PAN} policy collection finishes completely (checkpoints stay in {@code policy_collection_checkpoint}).
+     * {@code PAN} policy collection finishes completely (checkpoints stay in {@code policy_collection_checkpoint}); an
+     * {@code ASA} or {@code FGT} policy changes when a new configuration artefact is stored, and its catalog
+     * {@code collectedAt} is that artefact's collection time (A.4, AF-17).
      * Submits a run against the active version when a policy has a parseable {@code collectedAt}, no {@code RUNNING}
      * run, and no finished ({@code COMPLETE} or {@code FAILED}) run for {@code (policyId, activeVersionId)} that
-     * already evaluated that exact {@code snapshot_collected_at}.
+     * already evaluated that exact {@code snapshot_collected_at}; the one exception is the single bounded retry of a
+     * {@code POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP} run ({@link #retryable}).
      */
     public List<Submission> submitCompletedCollections() {
         if (catalog == null) return List.of();
@@ -587,7 +625,9 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                     runs.latestFinishedForVersion(policy, active.versionId());
             if (latestForVersion.isPresent()
                     && snapCollectedAt.equals(latestForVersion.get().snapshotCollectedAt())) {
-                continue;
+                if (!retryable(latestForVersion.get(), policy, active.versionId(), snapCollectedAt)) continue;
+                LOG.info("zone_matrix_collection_retry policy_id={} version_id={} failure_reason={}",
+                        policy, active.versionId(), latestForVersion.get().failureReason());
             }
             try {
                 Submission sub = submitInternal(policy, active.versionId(), snapCollectedAt);
@@ -601,6 +641,22 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             }
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * One automatic retry per snapshot (section 5.1; orchestrator decision 2026-12-01): a run that ended
+     * {@code FAILED POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP} produced no result through no fault of the policy,
+     * so the next collection pass submits it once more. Two finished runs of the same
+     * {@code (policy, version, snapshotCollectedAt)} end the automation; every other failure reason is never retried.
+     */
+    private boolean retryable(ZoneMatrixRunRepository.Run latest, String policy, String versionId, Instant snapshotAt) {
+        if (!ZoneMatrixRunRepository.STATE_FAILED.equals(latest.state())) return false;
+        String reason = latest.failureReason();
+        if (!ZoneMatrixRunRepository.FailureReason.POOL_SATURATED.name().equals(reason)
+                && !ZoneMatrixRunRepository.FailureReason.INTERRUPTED_AT_STARTUP.name().equals(reason)) {
+            return false;
+        }
+        return runs.finishedRunCount(policy, versionId, snapshotAt) < 2;
     }
 
     // ---------------------------------------------------------------- stored projections (step 4b-2a)
@@ -672,6 +728,12 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         Map<CellKey, Set<HeadlineRuleKey>> outsideRulesByCell = new LinkedHashMap<>();
         Map<CellKey, Map<HeadlineRuleKey, String>> severityByCell = new LinkedHashMap<>();
 
+        // Q2: the stored HA policy pairing outcome of each ASA / FortiGate unit and context. The headline tally of a
+        // violation waits until every policy's staleness is known, because a pair counts once only while both are CURRENT.
+        Map<HaSlot, HaPolicyPairing.Result> haBySlot = haPairingBySlot();
+        Map<String, Boolean> currentByPolicy = new HashMap<>();
+        List<PendingHeadlineTally> pendingTally = new ArrayList<>();
+
         for (Map<String, Object> item : evaluableItems) {
             String policyId = str(item.get("id")).strip();
             String collectedAt = str(item.get("collectedAt"));
@@ -698,6 +760,10 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                     ? 0
                     : latestComplete.collectionFailures();
 
+            currentByPolicy.put(policyId, !staleness.isStale());
+            HaSlot haSlot = haSlotOf(str(item.get("vendor")), str(item.get("sourceId")), str(item.get("containerName")));
+            HaPolicyPairing.Result haResult = haSlot == null ? null : haBySlot.get(haSlot);
+            String haPairOutcome = haResult == null ? null : haResult.outcome().name();
             if (staleness.isStale()) stalePolicies++;
             if (!"COMPLETE".equals(coverage)) incompletePolicies++;
             if (latestComplete != null && activeVersionId != null && !activeVersionId.equals(latestComplete.versionId())) {
@@ -745,31 +811,49 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                             staleness.verdict(),
                             staleness.snapshotAge(),
                             f,
-                            identified.findingId()));
+                            identified.findingId(),
+                            haPairOutcome,
+                            false));
                     if (ZoneMatrixEvaluator.OUTCOME_NOT_EVALUABLE.equals(f.outcome())) notEvaluableFindings++;
                     else if (ZoneMatrixEvaluator.OUTCOME_UNKNOWN.equals(f.outcome())) unknownFindings++;
                     if (f.flags().contains(ZoneMatrixFindingLifecycle.FLAG_BECAME_UNDECIDED)) {
                         becameUndecidedFindings++;
                     }
                     if (onActiveVersion && ZoneMatrixEvaluator.OUTCOME_VIOLATION.equals(f.outcome())) {
-                        HeadlineRuleKey rk = new HeadlineRuleKey(f.policySourceId(), f.ruleUid());
-                        boolean outsideHeadline = f.flags().contains("DENIED_BY_OTHER_ORDERED_LAYER")
-                                || f.flags().contains("OTHER_ORDERED_LAYERS_UNKNOWN");
-                        tallyCells(f, rk, outsideHeadline ? outsideRulesByCell : headlineRulesByCell, severityByCell);
-                        if (outsideHeadline) {
-                            outsideHeadlineRules.add(rk);
-                        } else {
-                            headlineByRule.computeIfAbsent(rk, k -> new ArrayList<>()).add(f);
-                            for (ZoneMatrixRunRepository.Cell c : f.violatedCells()) {
-                                headlineZonePairs.add(c.sourceZone() + "->" + c.destinationZone());
-                            }
-                            if (f.violatedCells().isEmpty()) {
-                                headlineZonePairs.addAll(f.violatedPairs());
-                            }
-                        }
+                        pendingTally.add(new PendingHeadlineTally(policyId, haSlot, f));
                     }
                 }
             }
+        }
+
+        // Q2: a SAME pair counts once, through its deterministic representative (member A), while both members are
+        // CURRENT; the other member's findings stay listed ("same content") but are not tallied again. A pair that is
+        // DIVERGENT, UNKNOWN, stale on either side or missing a member counts each member.
+        Set<String> sameContentPolicies = sameContentPolicies(haBySlot, evaluableItems, currentByPolicy);
+        for (PendingHeadlineTally pending : pendingTally) {
+            if (sameContentPolicies.contains(pending.policyId())) continue;
+            ZoneMatrixRunRepository.Finding f = pending.finding();
+            HeadlineRuleKey rk = new HeadlineRuleKey(f.policySourceId(), f.ruleUid());
+            boolean outsideHeadline = f.flags().contains("DENIED_BY_OTHER_ORDERED_LAYER")
+                    || f.flags().contains("OTHER_ORDERED_LAYERS_UNKNOWN");
+            tallyCells(f, rk, outsideHeadline ? outsideRulesByCell : headlineRulesByCell, severityByCell);
+            if (outsideHeadline) {
+                outsideHeadlineRules.add(rk);
+            } else {
+                headlineByRule.computeIfAbsent(rk, k -> new ArrayList<>()).add(f);
+                for (ZoneMatrixRunRepository.Cell c : f.violatedCells()) {
+                    headlineZonePairs.add(c.sourceZone() + "->" + c.destinationZone());
+                }
+                if (f.violatedCells().isEmpty()) {
+                    headlineZonePairs.addAll(f.violatedPairs());
+                }
+            }
+        }
+        if (!sameContentPolicies.isEmpty()) {
+            storedFindings.replaceAll(sf -> sameContentPolicies.contains(sf.finding().policySourceId())
+                    ? new StoredFinding(sf.runId(), sf.versionId(), sf.versionNumber(), sf.contentSha256(),
+                            sf.policyStaleness(), sf.snapshotAge(), sf.finding(), sf.findingId(), sf.haPairOutcome(), true)
+                    : sf);
         }
 
         outsideHeadlineRules.removeAll(headlineByRule.keySet());
@@ -875,6 +959,65 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                 byVersion,
                 cellCounts,
                 storedGaps);
+    }
+
+    /** One unit and context of a stored ASA / FortiGate policy, as {@link HaPolicyPairing} names it (vendor, device, context). */
+    private record HaSlot(String vendor, String sourceId, String context) {}
+
+    /** A violation waiting for the Q2 decision before it is counted in the headline. */
+    private record PendingHeadlineTally(String policyId, HaSlot slot, ZoneMatrixRunRepository.Finding finding) {}
+
+    private static HaSlot haSlotOf(String vendor, String sourceId, String containerName) {
+        if (!isStoredConfigurationVendor(vendor) || sourceId == null || containerName == null) return null;
+        return new HaSlot(vendor, sourceId, containerName);
+    }
+
+    /**
+     * The stored pairing outcome per member slot; empty when the pairing source is not wired or fails (the failure is
+     * logged by class only), so that no pair is ever merged without the stored outcome. A result with no context names
+     * no slot and is skipped.
+     */
+    private Map<HaSlot, HaPolicyPairing.Result> haPairingBySlot() {
+        Supplier<List<HaPolicyPairing.Result>> source = haPairResults;
+        if (source == null) return Map.of();
+        List<HaPolicyPairing.Result> results;
+        try {
+            results = source.get();
+        } catch (RuntimeException e) {
+            LOG.warn("zone_matrix_ha_pairing_unavailable error_class={}", e.getClass().getSimpleName());
+            return Map.of();
+        }
+        if (results == null) return Map.of();
+        Map<HaSlot, HaPolicyPairing.Result> bySlot = new HashMap<>();
+        for (HaPolicyPairing.Result r : results) {
+            if (r == null || r.context() == null || !isStoredConfigurationVendor(r.vendor())) continue;
+            bySlot.put(new HaSlot(r.vendor(), r.memberA(), r.context()), r);
+            bySlot.put(new HaSlot(r.vendor(), r.memberB(), r.context()), r);
+        }
+        return bySlot;
+    }
+
+    /**
+     * Policy ids that the headline does not count again (Q2): the member B policy of every {@code SAME} pair context whose
+     * both members are listed policies and {@code CURRENT}. Member A, the deterministic representative, is the one counted.
+     */
+    private static Set<String> sameContentPolicies(Map<HaSlot, HaPolicyPairing.Result> haBySlot,
+            List<Map<String, Object>> evaluableItems, Map<String, Boolean> currentByPolicy) {
+        if (haBySlot.isEmpty()) return Set.of();
+        Map<HaSlot, String> policyBySlot = new HashMap<>();
+        for (Map<String, Object> item : evaluableItems) {
+            HaSlot slot = haSlotOf(str(item.get("vendor")), str(item.get("sourceId")), str(item.get("containerName")));
+            if (slot != null) policyBySlot.putIfAbsent(slot, str(item.get("id")).strip());
+        }
+        Set<String> out = new LinkedHashSet<>();
+        for (HaPolicyPairing.Result r : new LinkedHashSet<>(haBySlot.values())) {
+            if (r.outcome() != HaPolicyPairing.Outcome.SAME) continue;
+            String a = policyBySlot.get(new HaSlot(r.vendor(), r.memberA(), r.context()));
+            String b = policyBySlot.get(new HaSlot(r.vendor(), r.memberB(), r.context()));
+            if (a == null || b == null) continue;
+            if (Boolean.TRUE.equals(currentByPolicy.get(a)) && Boolean.TRUE.equals(currentByPolicy.get(b))) out.add(b);
+        }
+        return out;
     }
 
     /**
@@ -1296,7 +1439,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
 
         Map<FullKey, RuleEvaluation> violationsByFullKey = new LinkedHashMap<>();
         Map<RuleKey, RuleEvaluation> undecidedByRuleKey = new LinkedHashMap<>();
-        for (RuleEvaluation ev : result.rules()) {
+        // Q4: an ASA ACE of an ACL bound to several interfaces is one finding; its bindings are listed in the section name.
+        for (RuleEvaluation ev : ZoneMatrixFindingLifecycle.collapseAsaBindings(result.rules())) {
             if (ZoneMatrixEvaluator.OUTCOME_VIOLATION.equals(ev.outcome())) {
                 violationsByFullKey.putIfAbsent(fullKey(ev.identity()), ev);
             } else if (ZoneMatrixEvaluator.OUTCOME_NOT_EVALUABLE.equals(ev.outcome())
@@ -1560,8 +1704,26 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         }
     }
 
+    /** Vendors the zone matrix evaluates by runs: Check Point, Palo Alto and, from AFD-3 (Amendment 2026-11-30), ASA and FortiGate. */
     private static boolean isEvaluableVendor(String vendor) {
-        return "CP".equals(vendor) || "PAN".equals(vendor);
+        return "CP".equals(vendor) || "PAN".equals(vendor) || isStoredConfigurationVendor(vendor);
+    }
+
+    /**
+     * Cisco ASA and FortiGate: their policy is derived on read from the stored running configuration of each enrolled
+     * unit, so the catalog's {@code collectedAt} is the stored configuration artefact's collection time (A.4, 5.1).
+     */
+    private static boolean isStoredConfigurationVendor(String vendor) {
+        return ZoneMatrixPolicyBridge.ASA.equals(vendor) || ZoneMatrixPolicyBridge.FGT.equals(vendor);
+    }
+
+    /**
+     * Trigger gate for a catalog row (Amendment 2026-11-30, A.4 reading of 5.1, AF-17): an ASA or FortiGate run starts
+     * on a stored configuration artefact only, so a row whose artefact time is missing or unreadable starts none (the
+     * time is never invented and no other read path is added). Check Point and Palo Alto keep their earlier rule.
+     */
+    private static boolean mayStartRunOn(String vendor, Instant snapshotCollectedAt) {
+        return !isStoredConfigurationVendor(vendor) || snapshotCollectedAt != null;
     }
 
     private static RunState toRunState(String state) {

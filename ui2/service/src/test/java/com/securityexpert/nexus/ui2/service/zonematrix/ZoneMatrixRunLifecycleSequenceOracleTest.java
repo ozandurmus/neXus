@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -395,7 +396,7 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
                 Map<String, Object> fgt = new LinkedHashMap<>();
                 fgt.put("id", FGT_POLICY);
                 fgt.put("name", "PLANTED-FGT-POLICY");
-                fgt.put("vendor", "FGT");
+                fgt.put("vendor", "X");
                 fgt.put("sourceId", "src-fgt");
                 fgt.put("sourceName", "FW-JULIET-06");
                 fgt.put("collectedAt", T0.toString());
@@ -606,7 +607,10 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
             for (String p : policies) {
                 if (runningOf(p) != null) continue;
                 ModelRun finished = latest(p, false, activeVersionId, true);
-                if (finished != null && snapshots.get(p).collectedAt().equals(finished.snapshotAt)) continue;
+                if (finished != null && snapshots.get(p).collectedAt().equals(finished.snapshotAt)
+                        && !retryExpected(p, finished)) {
+                    continue;
+                }
                 expectedPolicies.add(p);
             }
             List<Submission> actual = service.submitCompletedCollections();
@@ -615,6 +619,21 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
                 assertEquals(expectedPolicies.get(i), runs.rows.get(actual.get(i).runId()).policy, where());
                 expectSubmission(expectedPolicies.get(i), activeVersionId, shadow, actual.get(i));
             }
+        }
+
+        /** Section 5.1: one automatic retry of a saturated or interrupted run per (policy, version, snapshot). */
+        boolean retryExpected(String policy, ModelRun finished) {
+            if (!"POOL_SATURATED".equals(finished.failureReason) && !"INTERRUPTED_AT_STARTUP".equals(finished.failureReason)) {
+                return false;
+            }
+            int sameSnapshot = 0;
+            for (ModelRun m : model.values()) {
+                if (m.policy.equals(policy) && !m.running() && m.versionId.equals(finished.versionId)
+                        && finished.snapshotAt.equals(m.snapshotAt)) {
+                    sameSnapshot++;
+                }
+            }
+            return sameSnapshot < 2;
         }
 
         // ---------------------------------------------------------- task execution
@@ -857,7 +876,7 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
                     where() + " covered policies");
             assertEquals(1, s.notEvaluated().size(), where());
             assertEquals(FGT_POLICY, s.notEvaluated().get(0).id(), where());
-            assertEquals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON, s.notEvaluated().get(0).reason(), where());
+            assertEquals(ZoneMatrixEvaluator.POLICY_NOT_COLLECTED_REASON, s.notEvaluated().get(0).reason(), where());
 
             boolean anyStale = false;
             Map<String, List<String>> expectedByPolicy = new TreeMap<>();
@@ -1021,7 +1040,7 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
         return line.substring(at + "run_id=".length(), end < 0 ? line.length() : end);
     }
 
-    // ------------------------------------------------------------------ pinned values and OBSERVED_ judgement calls
+    // ------------------------------------------------------------------ pinned values and the settled run-lifecycle pins (retry: 2026-12-01; DEFECT_ pins name open questions)
 
     @Test
     void poolAndCeilingsAreTheSectionNineValues() {
@@ -1040,9 +1059,8 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
     }
 
     @Test
-    void OBSERVED_collectionTriggerDoesNotRetrySaturatedOrInterruptedRunOfTheSameSnapshot() {
-        // PO: 5.1 leaves open whether a collection-triggered run refused by a full pool or cut off by a pod kill is retried;
-        // today it waits for the next completed collection or a new version (an on-demand submit still runs it).
+    void collectionTriggerRetriesASaturatedRunOnceAtTheNextCollection() {
+        // Section 5.1 is silent; orchestrator decision 2026-12-01 (item 7 = A): one bounded retry per snapshot.
         Sequence seq = scripted(1);
         String p = seq.policies.get(0);
         seq.pool.forcedRejections = 1;
@@ -1051,32 +1069,110 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
         seq.verify();
         ModelRun saturated = seq.latest(p, false, null, false);
         assertEquals("POOL_SATURATED", saturated.failureReason);
+
         seq.collect();
         seq.verify();
-        assertSame(saturated, seq.latest(p, false, null, false), "the saturated snapshot is not retried");
+        ModelRun retry = seq.latest(p, false, null, false);
+        assertNotSame(saturated, retry, "the saturated snapshot is retried at the next collection");
+        assertTrue(retry.running());
+        seq.runTask(seq.pool.executing.get(0), Mode.OK, false);
+        seq.verify();
+        assertTrue(seq.latest(p, false, null, false).complete(), "the retry's result is the latest run");
+        seq.collect();
+        seq.verify();
+        assertEquals(retry.runId, seq.latest(p, false, null, false).runId, "a completed snapshot is not run again");
+    }
+
+    @Test
+    void collectionTriggerDoesNotRetryASnapshotTwice() {
+        Sequence seq = scripted(1);
+        String p = seq.policies.get(0);
+        seq.pool.forcedRejections = 2;
+        seq.collect();
+        seq.verify();
+        seq.collect();
+        seq.verify();
+        seq.pool.forcedRejections = 0;
+        ModelRun second = seq.latest(p, false, null, false);
+        assertEquals("POOL_SATURATED", second.failureReason, "the retry was saturated too");
+        seq.collect();
+        seq.verify();
+        assertSame(second, seq.latest(p, false, null, false), "at most one automatic retry per snapshot");
 
         seq.clock.advance(Duration.ofMinutes(5));
         seq.snapshots.put(p, new Snap(Variant.A, seq.clock.instant()));
         seq.collect();
         seq.verify();
+        assertNotSame(second, seq.latest(p, false, null, false), "a new snapshot starts afresh");
+        assertTrue(seq.latest(p, false, null, false).running());
+    }
+
+    @Test
+    void collectionTriggerRetriesAnInterruptedRunOnceAfterAPodKill() {
+        Sequence seq = scripted(1);
+        String p = seq.policies.get(0);
+        seq.collect();
         seq.restart(RestartKind.POD_KILL);
         seq.verify();
         ModelRun interrupted = seq.latest(p, false, null, false);
         assertEquals("INTERRUPTED_AT_STARTUP", interrupted.failureReason);
+
         seq.collect();
         seq.verify();
-        assertSame(interrupted, seq.latest(p, false, null, false), "the interrupted snapshot is not retried");
+        ModelRun retry = seq.latest(p, false, null, false);
+        assertNotSame(interrupted, retry, "the interrupted snapshot is retried");
+        assertTrue(retry.running());
+        seq.restart(RestartKind.POD_KILL);
+        seq.verify();
+        ModelRun interruptedAgain = seq.latest(p, false, null, false);
+        assertEquals("INTERRUPTED_AT_STARTUP", interruptedAgain.failureReason);
+        seq.collect();
+        seq.verify();
+        assertSame(interruptedAgain, seq.latest(p, false, null, false), "a second interruption is not retried");
 
         seq.submit(p, null, false);
         seq.runTask(seq.pool.executing.get(0), Mode.OK, false);
         seq.verify();
-        assertTrue(seq.latest(p, false, null, false).complete(), "an on-demand submit evaluates it");
+        assertTrue(seq.latest(p, false, null, false).complete(), "an on-demand submit still evaluates it");
     }
 
     @Test
-    void OBSERVED_timeLimitCountsFromExecutionStartNotFromQueueing() {
-        // PO: section 9's 30 s ceiling is enforced from the moment a run starts executing; time spent queued behind the two
-        // workers is not counted, so a run may finish more than 30 s after its RUNNING row was written.
+    void collectionTriggerDoesNotRetryATimeLimitFailure() {
+        Sequence seq = scripted(1);
+        String p = seq.policies.get(0);
+        seq.collect();
+        seq.runTask(seq.pool.executing.get(0), Mode.TIME_LIMIT, false);
+        seq.verify();
+        ModelRun failed = seq.latest(p, false, null, false);
+        assertEquals("TIME_LIMIT", failed.failureReason);
+        seq.collect();
+        seq.verify();
+        assertSame(failed, seq.latest(p, false, null, false), "only saturation and interruption are retried");
+    }
+
+    @Test
+    void collectionTriggerRunsANewVersionOfASaturatedSnapshotAsBefore() {
+        Sequence seq = scripted(1);
+        String p = seq.policies.get(0);
+        seq.pool.forcedRejections = 2;
+        seq.collect();
+        seq.collect();
+        seq.pool.forcedRejections = 0;
+        seq.verify();
+        ModelRun second = seq.latest(p, false, null, false);
+        assertEquals("POOL_SATURATED", second.failureReason);
+        seq.publishNext("new version");
+        seq.collect();
+        seq.verify();
+        ModelRun next = seq.latest(p, false, null, false);
+        assertNotSame(second, next, "a new active version runs the snapshot");
+    }
+
+    @Test
+    void DEFECT_timeLimitCountsFromExecutionStartNotFromQueueing() {
+        // DEFECT pin (orchestrator decision 2026-11-30 22:10). Open question: section 9's 30 s ceiling is not measured from
+        // queueing. It is enforced from the moment a run starts executing; time spent queued behind the two workers is
+        // not counted, so a run may finish more than 30 s after its RUNNING row was written. Assertions record today.
         Sequence seq = scripted(3);
         for (String p : seq.policies) seq.submit(p, null, false);
         seq.verify();
@@ -1091,8 +1187,8 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
     }
 
     @Test
-    void OBSERVED_startupRecoveryFailsRunsAnotherPodIsStillExecuting() {
-        // PO: recovery cannot tell a killed pod from one still shutting down (rolling restart): it fails every RUNNING run;
+    void startupRecoveryFailsRunsAnotherPodIsStillExecuting() {
+        // Ratified fail-closed, orchestrator decision 2026-11-30 22:10. Recovery cannot tell a killed pod from one still shutting down (rolling restart): it fails every RUNNING run;
         // the old pod's late result is then discarded and the policy keeps its previous COMPLETE run until the next trigger.
         Sequence seq = scripted(1);
         String p = seq.policies.get(0);

@@ -57,9 +57,27 @@ public final class ZoneMatrixAsaRuleKey {
         return Collections.unmodifiableMap(keys);
     }
 
-    /** The key of one ACE from its three parts; each part is length-prefixed, so no part can run into another. */
+    /**
+     * The key of one ACE from its three parts: {@code asa-ace/<ACL reference>/<identity>}. Each part of the identity is
+     * length-prefixed, so no part can run into another; the ACL reference is the same length-prefixed digest of the ACL
+     * name alone (never the name), so the finding lifecycle can tell which ACL a key belongs to (Q3: an edited ACE
+     * resolves the old finding as "rule changed") without parsing the identity.
+     */
     public static String key(String aclName, String digest, int occurrence) {
-        return KEY_PREFIX + PolicySnapshot.ref(aclName, digest, String.valueOf(occurrence));
+        return KEY_PREFIX + PolicySnapshot.ref(aclName) + "/" + PolicySnapshot.ref(aclName, digest, String.valueOf(occurrence));
+    }
+
+    /** True when {@code ruleUid} is an ASA ACE key built by {@link #key}. */
+    public static boolean isKey(String ruleUid) {
+        return aclRefOf(ruleUid) != null;
+    }
+
+    /** The opaque ACL reference of an ASA ACE key, or {@code null} when {@code ruleUid} is not one. */
+    public static String aclRefOf(String ruleUid) {
+        if (ruleUid == null || !ruleUid.startsWith(KEY_PREFIX)) return null;
+        int slash = ruleUid.indexOf('/', KEY_PREFIX.length());
+        if (slash <= KEY_PREFIX.length() || slash == ruleUid.length() - 1) return null;
+        return ruleUid.substring(KEY_PREFIX.length(), slash);
     }
 
     /** The snapshot with each {@code access-group} ACE carrying its key where the engine reads the rule identifier. */

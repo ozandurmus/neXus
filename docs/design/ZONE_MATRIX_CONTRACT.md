@@ -830,47 +830,49 @@ migration; a step that finds it needs one stops and asks.
 
 ZM-1 to ZM-42 stay true unchanged. Each row below is `PLANNED` until the delivery step that proves it ships.
 
-- `AF-1` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af1_onDemandEvaluationOfAnAsaPolicyReadsOnlyTheStoredSnapshotAndNeverTheDeviceDirectory` and `Ui2ArchitectureTest.af1_asa_zone_matrix_evaluation_reads_only_the_stored_snapshot`) A run on an ASA or FortiGate policy issues no device command and reads only the stored
+- `AF-1` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af1_onDemandEvaluationOfAnAsaPolicyReadsOnlyTheStoredSnapshotAndNeverTheDeviceDirectory` and `Ui2ArchitectureTest.af1_asa_zone_matrix_evaluation_reads_only_the_stored_snapshot`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af1_onDemandEvaluationOfAFortiGatePolicyReadsOnlyTheStoredSnapshotAndTheListingKeepsItsNotEvaluatedWording` and `Ui2ArchitectureTest.af1_fortigate_zone_matrix_evaluation_reads_only_the_stored_snapshot`) A run on an ASA or FortiGate policy issues no device command and reads only the stored
   configuration artefact through the existing service (architecture test, like ZM-13).
-- `AF-2` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af2_interfaceNamesEqualToZoneNamesGiveTheSameFindingsAsUnrelatedNames`) Interface, `nameif`, FortiGate zone and VDOM names never place an address in a matrix zone: a
+- `AF-2` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af2_interfaceNamesEqualToZoneNamesGiveTheSameFindingsAsUnrelatedNames`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af2_interfaceAndZoneNamesEqualToMatrixZoneNamesGiveTheSameFindingsAsUnrelatedNames`) Interface, `nameif`, FortiGate zone and VDOM names never place an address in a matrix zone: a
   fixture whose interface names equal zone names gives findings identical to one with unrelated names.
-- `AF-3` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af3_permitIsAViolationAndDenyAndInactiveAreCountedNotEvaluated`) An ASA `permit` ACE or FortiGate `accept` policy between a `DENY_ALL` pair is a VIOLATION; ASA
+- `AF-3` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af3_permitIsAViolationAndDenyAndInactiveAreCountedNotEvaluated`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af3_acceptIsAViolationAndDenyAndDisabledAreCountedNotEvaluated`) An ASA `permit` ACE or FortiGate `accept` policy between a `DENY_ALL` pair is a VIOLATION; ASA
   `deny`, `inactive` and FortiGate `deny` or `status disable` produce none and are counted.
-- `AF-4` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af4_timeRangeGivesViolationWithTimeIgnoredAndOnlyThatRule`) An ASA ACE with a `time-range`, or a FortiGate policy with a schedule other than `always`, in a
+- `AF-4` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af4_timeRangeGivesViolationWithTimeIgnoredAndOnlyThatRule`; AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af4_aScheduleOtherThanAlwaysGivesViolationWithTimeIgnoredAndOnlyThatPolicy`) An ASA ACE with a `time-range`, or a FortiGate policy with a schedule other than `always`, in a
   `DENY_ALL` pair is a VIOLATION with `TIME_IGNORED`; a fixture proves the schedule key is read.
-- `AF-5` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af5_userGroupAndSecurityGroupGiveIdentityIgnoredOnAViolation` (ASA half; FortiGate stays AFD-2)) An ASA ACE with `user`, `user-group` or `security-group` gives `IDENTITY_IGNORED`; a FortiGate policy
+- `AF-5` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af5_userGroupAndSecurityGroupGiveIdentityIgnoredOnAViolation` (ASA half); AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af5_usersGroupsAndFssoGroupsGiveDependsOnUserIdentityAndNeverIdentityIgnored` (FortiGate half)) An ASA ACE with `user`, `user-group` or `security-group` gives `IDENTITY_IGNORED`; a FortiGate policy
   with users or groups gives NOT_EVALUABLE "depends on user identity" until the Product Owner decides Q7 option A,
   then `IDENTITY_IGNORED`.
-- `AF-6` `PLANNED` An ASA ACL bound to two interfaces yields one headline entry per ACE (Q4).
-- `AF-7` `PLANNED` Inserting an ACE above an existing violating ACE does not reset its `firstObservedAt` (Q3); editing
+- `AF-6` `AUTOMATED_VALIDATED` (AFD-3: `ZoneMatrixAsaFgtRunsTest.af6_anAsaAclBoundToTwoInterfacesYieldsOneFindingAndOneHeadlineEntryPerAce`) An ASA ACL bound to two interfaces yields one headline entry per ACE (Q4).
+- `AF-7` `AUTOMATED_VALIDATED` (AFD-3: `ZoneMatrixAsaFgtRunsTest.af7_insertingOrMovingAnAceKeepsItsFirstObservedAtAndEditingItResolvesAsRuleChangedAndOpensANewFinding`, `af7_aRemovedAceWithNoNewViolatingAceResolvesAsRemovedOrDisabled` and `af7_aFortiGatePolicyKeepsItsPolicyIdAsAnOpaqueIdentityWhenAPolicyIsInsertedAbove`; an ACE edited into a compliant, denied or disabled one keeps the shared "removed or disabled" reason, because the earlier run's key set is not stored) Inserting an ACE above an existing violating ACE does not reset its `firstObservedAt` (Q3); editing
   the ACE resolves it as "rule changed" and opens a new finding.
-- `AF-8` `PLANNED` An HA pair with outcome `SAME` counts once in the headline; `HA_POLICY_DIVERGENT` and `UNKNOWN`
+- `AF-8` `AUTOMATED_VALIDATED` (AFD-3: `ZoneMatrixAsaFgtRunsTest.af8_aSamePairWithBothMembersCurrentCountsOnceThroughItsRepresentative`, `af8_aSamePairIsNotMergedWhileEitherMemberIsStale`, `af8_divergentAndUnknownPairsCountEachMemberAndEveryFindingCarriesThePairOutcome` and `af8_withoutAPairingOutcomeNoPairIsMergedAndNoOutcomeIsInvented`) An HA pair with outcome `SAME` counts once in the headline; `HA_POLICY_DIVERGENT` and `UNKNOWN`
   pairs count each member and carry the pair outcome on the finding (Q2).
 - `AF-9` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af9_interfaceWithNeitherInboundNorGlobalAclIsACoverageItemAndNeverNoViolations`) An ASA interface with no inbound and no `global` ACL yields coverage item
   `ASA_SECURITY_LEVEL_DEFAULT_ALLOW_NOT_EVALUATED`; the policy never shows "no violations".
 - `AF-10` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af10_aclNamedByAnUnparsedLineIsUseUnknownNeverNotBoundAndOtherAclsAreCounted`) An ACL with an unparsed reference is counted as use `UNKNOWN`, never "unused" and never clean;
   `ACL_NOT_BOUND` only when no recognised or unparsed use exists.
-- `AF-11` `PLANNED` A FortiGate policy whose destination is a VIP is evaluated in the original and the mapped view; a
+- `AF-11` `AUTOMATED_VALIDATED` (AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af11_aViolationProvenOnlyInTheMappedViewCountsWithNatMayApply` and `af11_aVipWhoseMappedAddressDoesNotResolveIsNeverCompliant`) A FortiGate policy whose destination is a VIP is evaluated in the original and the mapped view; a
   mapped-view-only violation carries `NAT_MAY_APPLY`; an unresolved mapped address is never COMPLIANT.
-- `AF-12` `PLANNED` A FortiGate setting absent without a cited default gives NOT_EVALUABLE "default setting unproven"
+- `AF-12` `AUTOMATED_VALIDATED` (AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af12_aMissingScheduleGivesDefaultSettingUnprovenAndIncompleteCoverage`) A FortiGate setting absent without a cited default gives NOT_EVALUABLE "default setting unproven"
   and coverage `INCOMPLETE`.
-- `AF-13` `PLANNED` FortiGate `action ipsec`, ISDB and negated cells give their fixed-list reasons, never COMPLIANT.
-- `AF-14` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af14_anyGivesIpv6NotEvaluatedForCompliantWhileAny4DoesNot` (ASA half; FortiGate stays AFD-2)) An ASA `any` gives "IPv6 not evaluated" for COMPLIANT while `any4` does not; a FortiGate rule with
+- `AF-13` `AUTOMATED_VALIDATED` (AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af13_ipsecIsdbNegatedAndUnreadServicesGiveFixedReasonsAndNeverCompliant`) FortiGate `action ipsec`, ISDB and negated cells give their fixed-list reasons, never COMPLIANT.
+- `AF-14` `AUTOMATED_VALIDATED` (AFD-1: `ZoneMatrixAsaEvaluatorTest.af14_anyGivesIpv6NotEvaluatedForCompliantWhileAny4DoesNot` (ASA half); AFD-2: `ZoneMatrixFortiGateEvaluatorTest.af14_aFortiGateRuleWithAnIpv6AddressCellIsNeverCompliantWhileTheIpv4OnlyRuleIs` (FortiGate half)) An ASA `any` gives "IPv6 not evaluated" for COMPLIANT while `any4` does not; a FortiGate rule with
   an IPv6 address cell is never COMPLIANT while IPv6 is not evaluated.
 - `AF-15` `PLANNED` An `in` or `global` ASA violation on a device with an `out` access-group carries
   `OTHER_ORDERED_LAYERS_UNKNOWN` and is outside the headline; without one it is a plain VIOLATION.
-- `AF-16` `PLANNED` Staleness of an ASA / FortiGate policy uses the artefact's `collected_at`, is labelled interim where
+- `AF-16` `AUTOMATED_VALIDATED` (AFD-3: `ZoneMatrixAsaFgtRunsTest.af16_anAsaPolicyIsStaleOnItsArtefactTimeWithTheInterimThresholdAndNeverCountsAsResolved`) Staleness of an ASA / FortiGate policy uses the artefact's `collected_at`, is labelled interim where
   the 24-hour value applies, and a stale policy never counts as resolved.
-- `AF-17` `PLANNED` A run starts once per new artefact `collected_at` and never twice for the same one.
+- `AF-17` `AUTOMATED_VALIDATED` (AFD-3: `ZoneMatrixAsaFgtRunsTest.af17_aRunStartsOncePerNewArtefactTimeAndNeverTwiceForTheSameOne`, `af17_aCatalogRowWithoutAReadableArtefactTimeStartsNoRunOnAnyTrigger` and `af17_theNewVersionPublishStartsARunForEachStoredAsaAndFortiGatePolicy`) A run starts once per new artefact `collected_at` and never twice for the same one.
 - `AF-18` `PLANNED` Masked views and aiview show pseudonymised interface, VDOM and ACL names; a planted-name log test
   finds none in logs.
-- `AF-19` `PLANNED` Until a delivery step ships, ASA / FortiGate policies stay in the "not evaluated" list with the
+- `AF-19` `AUTOMATED_VALIDATED` (AFD-3: `ZoneMatrixAsaFgtRunsTest.af19_aStoredAsaOrFortiGatePolicyIsEvaluatedAndNoLongerInTheNotEvaluatedList`, `af19_theListingKeepsOnlyUnitsWithNoStoredSnapshotAsNotEvaluated` and `af21_theVendorGateStillLeavesAnUnknownVendorNotEvaluated`; interim wording: `ZoneMatrixRunLifecycleAndTriggersTest`) Until a delivery step ships, ASA / FortiGate policies stay in the "not evaluated" list with the
   reason of A.2; after it, none is listed there while evaluable, and the 5.8 rows match the code (documentation
-  test). The interim reason wording of A.2 ships with this amendment (automated validation only); the row stays
-  `PLANNED` until its second half ships.
+  test). The interim reason wording of A.2 shipped with this amendment (automated validation only). Since AFD-3 an
+  ASA or FortiGate unit that has a stored snapshot is evaluated and never listed as not evaluated; one with no
+  readable stored configuration keeps "not evaluated: policy not collected" (`POLICY_NOT_COLLECTED`), and the
+  `VENDOR_NOT_EVALUATED_IN_PHASE` text is only what runs, findings and reports stored before keep.
 - `AF-20` `PLANNED` The largest ASA and FortiGate snapshot against a 500-zone version at the block cap run within 30
   seconds and 512 MB additional heap.
-- `AF-21` `AUTOMATED_VALIDATED` (AFD-1: the Check Point and Palo Alto oracles `ZoneMatrixAcceptancePinsTest`, `ZoneMatrixEvaluatorTest`, `ZoneMatrixEvaluatorOracleTest` and `ZoneMatrixOrderedLayersOracleTest` pass unchanged for those vendors (AFD-1)) A golden test: findings of a Check Point and a Palo Alto fixture are byte-identical before and
+- `AF-21` `AUTOMATED_VALIDATED` (AFD-1: the Check Point and Palo Alto oracles `ZoneMatrixAcceptancePinsTest`, `ZoneMatrixEvaluatorTest`, `ZoneMatrixEvaluatorOracleTest` and `ZoneMatrixOrderedLayersOracleTest` pass unchanged for those vendors (AFD-1); AFD-2: the same oracles and `ZoneMatrixAsaEvaluatorTest` still pass for Check Point, Palo Alto and ASA, and `ZoneMatrixFortiGateEvaluatorTest.af21_theFortiGateGateOpeningLeavesAnUnknownVendorNotEvaluated` pins that only FortiGate was added to the vendor gate) A golden test: findings of a Check Point and a Palo Alto fixture are byte-identical before and
   after each delivery step.
 
 Synthetic examples for the fixtures of these rows use names like `FW-TANGO-04` and addresses from `192.0.2.0/24` and

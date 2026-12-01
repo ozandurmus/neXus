@@ -9,6 +9,8 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
 import com.securityexpert.nexus.ui2.service.api.ZoneMatrixRequestSizeFilter;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
+import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairService;
+import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairing;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -18,11 +20,14 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.List;
 import java.util.Optional;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.beans.factory.SmartInitializingSingleton;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.boot.web.servlet.FilterRegistrationBean;
@@ -89,6 +94,40 @@ public class ZoneMatrixConfiguration {
         return new ZoneMatrixRunService(runs, versions, ZoneMatrixRunService.catalogOf(policies.getIfAvailable()),
                 new ObjectMapper(), Clock.systemUTC(), Duration.ofSeconds(timeLimitSeconds),
                 Math.multiplyExact(heapCeilingMb, 1024L * 1024L));
+    }
+
+    /**
+     * Amendment 2026-11-30, A.1 Q2: the stored HA policy pairing outcomes decide whether a pair of ASA / FortiGate
+     * members counts once in the headline. Wired after both beans exist; without the pairing service every member counts.
+     */
+    @Bean
+    public SmartInitializingSingleton zoneMatrixHaPairingWiring(
+            ZoneMatrixRunService runs, ObjectProvider<HaPolicyPairService> haPairs) {
+        return () -> runs.setHaPairResults(new RecentHaPairResults(haPairs));
+    }
+
+    /**
+     * The HA policy pairing outcomes, re-read at most once per {@value #TTL_SECONDS} seconds: the comparison hashes every
+     * member policy, and a summary read must not repeat it per request. A failed read is not kept.
+     */
+    private static final class RecentHaPairResults implements Supplier<List<HaPolicyPairing.Result>> {
+        static final long TTL_SECONDS = 30;
+        private record Cached(Instant at, List<HaPolicyPairing.Result> results) {}
+        private final ObjectProvider<HaPolicyPairService> source;
+        private volatile Cached cached;
+
+        RecentHaPairResults(ObjectProvider<HaPolicyPairService> source) { this.source = source; }
+
+        @Override public List<HaPolicyPairing.Result> get() {
+            HaPolicyPairService service = source.getIfAvailable();
+            if (service == null) return null;
+            Instant now = Instant.now();
+            Cached last = cached;
+            if (last != null && now.isBefore(last.at().plusSeconds(TTL_SECONDS))) return last.results();
+            List<HaPolicyPairing.Result> fresh = List.copyOf(service.evaluatePairs());
+            cached = new Cached(now, fresh);
+            return fresh;
+        }
     }
 
     /** Section 5.1: a run left RUNNING by a pod kill is set FAILED at startup; only the count is logged. */
