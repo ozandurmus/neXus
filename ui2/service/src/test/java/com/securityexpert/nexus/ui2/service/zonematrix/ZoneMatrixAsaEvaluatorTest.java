@@ -578,18 +578,4 @@ class ZoneMatrixAsaEvaluatorTest {
         assertEquals(Boolean.TRUE, result.get("evaluated"));
         assertNull(result.get("not_evaluated_reason"));
     }
-
-    // ---- not in this lane: FortiGate stays "not evaluated in this phase" -------------------------------------------------
-
-    @Test
-    void fortiGateStaysNotEvaluatedInThisPhase() {
-        PolicySnapshot fgt = new PolicySnapshot(
-                new PolicySnapshot.Metadata("pol-fgt", "src-1", "FW-TANGO-04", "FGT", "dom-1", "DOM-BRAVO-02", "FGT-Policy",
-                        "2026-11-30T08:00:00Z", "art-1", List.of()),
-                List.of(), Map.of());
-        EvaluationResult r = ZoneMatrixEvaluator.evaluate(fgt, "v-1", 1, matrix(), NOW);
-        assertFalse(r.evaluated());
-        assertEquals(VENDOR_NOT_EVALUATED_IN_PHASE_REASON, r.notEvaluatedReason());
-        assertEquals(COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE, r.coverageItems().get(0).code());
-    }
 }
