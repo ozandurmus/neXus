@@ -468,6 +468,7 @@
     "recertification_council__convene": "java_feature",
     "policy_collection_gaps__pre12_counts": "java_feature",
     "policy_collection_gaps__pre12_widen_po": "java_feature",
+    "policy_collection_gaps__lookup_skips_proven_expired": "java_feature",
     "policy_collection_gaps__object_duplicate_sets": "java_feature",
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run": "agent_operations",
     "policy_change_event_trigger__fact_check": "java_feature",
