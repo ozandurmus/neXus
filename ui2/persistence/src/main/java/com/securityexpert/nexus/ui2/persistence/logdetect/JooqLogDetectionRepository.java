@@ -635,6 +635,21 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                 r.get("ref", String.class), r.get("installed_at_local", LocalDateTime.class))));
     }
 
+    @Override
+    public List<SoftwareStretch> currentSoftwareStretches(java.util.Collection<String> deviceIds) {
+        if (deviceIds.isEmpty()) return List.of();
+        int n = deviceIds.size();
+        Object[] binds = deviceIds.toArray();
+        // the newest stretch per device; the version and the hotfix are joined as opaque text, never parsed
+        String sql = "select distinct on (device_id) device_id, software_version, coalesce(hotfix_level, '') as hotfix_level, "
+                + "first_seen_at, case when previous_software_version is not null and previous_software_version <> software_version "
+                + "then previous_software_version end as previous_software_version from device_software_version_history where device_id in (" + inList(n, 0) + ") "
+                + "order by device_id, first_seen_at desc, history_id desc";
+        return transactions.inTransaction(dsl -> dsl.fetch(sql, binds).map(r -> new SoftwareStretch(r.get("device_id", String.class),
+                r.get("software_version", String.class) + "|" + r.get("hotfix_level", String.class), instant(r, "first_seen_at"),
+                r.get("previous_software_version", String.class))));
+    }
+
     // ------------------------------------------------------------ mapping
 
     static FindingRow finding(Record r) {
