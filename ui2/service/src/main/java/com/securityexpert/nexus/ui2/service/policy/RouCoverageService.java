@@ -1,0 +1,229 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Optional;
+import java.util.Set;
+
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.stereotype.Service;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
+import com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageRow;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.SnapshotBasis;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.StoredUpload;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
+
+/**
+ * Computes and reads the rule-day coverage of the usage ledger (amendment sections 6.4-6.8, 7.3; step L6; acceptance ROU-L4,
+ * ROU-L5, ROU-L8, ROU-L9). {@link #recomputeDay} turns one scope-day (the policy id and a UTC ledger day, D8) into one
+ * coverage word per keyed rule and writes them with one {@code replaceCoverage} call; {@link #coveredDays} is the number D1
+ * uses. No device is contacted and nothing but coverage rows is written.
+ *
+ * <p><b>Inputs.</b> The registry rows of the day ({@code uploadsOfDay}) give the covered gateway sets (the device ids the
+ * day's logs named, L5) and the unattributable-row count of each upload. The registry holds no per-gateway breakdown of
+ * unattributable rows, so an upload's count is charged to <em>every</em> gateway of that upload (the conservative reading of
+ * 6.7: such a row could belong to any rule of any gateway the upload covers); the D9 tolerance, a ratio of an upload's rows,
+ * defaults to zero until the installation setting exists. The snapshot is the one stored snapshot of the policy (a day is
+ * attributed against the latest snapshot, 7.3): {@link SnapshotBasis#SNAPSHOT_IN_FORCE} when it was collected on or before the
+ * day, {@link SnapshotBasis#SNAPSHOT_NEAREST} for a backfilled earlier day (D11) and when its collection time is unreadable.
+ * The rule history (added or modified inside the day, first captures excluded) decides {@code RULE_CHANGED}; a change recorded
+ * after the day was computed is picked up by recomputing the day.</p>
+ *
+ * <p><b>Fail-closed.</b> A snapshot or history that cannot be read writes no coverage and raises
+ * {@link CoverageUnavailableException}; nothing is ever written as {@code COVERED} on a guess. A rule with no ledger key
+ * (7.1: ASA, a Check Point rule without uid) or whose key two rules share gets no row. A day with no upload gets no rows (the
+ * day's old rows are removed).</p>
+ */
+@Service
+public class RouCoverageService {
+    static final String ACTOR = "system:rou-coverage";
+
+    /** Why a day could not be computed; the day's coverage is left untouched. */
+    public enum Unavailable { SNAPSHOT_UNREADABLE, SNAPSHOT_NOT_FOUND, HISTORY_UNREADABLE }
+
+    /** The named error of an unreadable snapshot or history. The message carries the word and the exception class only. */
+    public static final class CoverageUnavailableException extends RuntimeException {
+        private final Unavailable reason;
+
+        CoverageUnavailableException(Unavailable reason, Throwable cause) {
+            super(reason.name() + (cause == null ? "" : " (" + cause.getClass().getSimpleName() + ")"), cause);
+            this.reason = reason;
+        }
+
+        public Unavailable reason() {
+            return reason;
+        }
+    }
+
+    /** Port: the stored snapshot of a policy. */
+    @FunctionalInterface
+    public interface Snapshots {
+        Optional<PolicySnapshot> find(String policyId);
+    }
+
+    /** Port: the rules recorded as added or modified inside one UTC day. */
+    @FunctionalInterface
+    public interface History {
+        List<PolicySnapshotRepository.RuleChange> changesInDay(String policyId, Instant dayStart, Instant dayEnd);
+    }
+
+    /** What one recompute did (counts only). */
+    public record DayResult(LocalDate day, int uploads, int rulesWritten, int rulesWithoutKey, int rulesWithSharedKey,
+            SnapshotBasis basis, Map<CoverageWord, Integer> words) {}
+
+    /** The covered-day count D1 uses, and the calendar span it was counted over (6.8). */
+    public record CoveredDays(int coveredDays, int calendarSpanDays, LocalDate firstDay, LocalDate lastDay) {}
+
+    private final RouLedgerRepository repository;
+    private final Snapshots snapshots;
+    private final History history;
+    private final RouLogSettingTable logTable;
+    private final double unattributableTolerance;
+
+    @Autowired
+    public RouCoverageService(TransactionBoundary transactions, PolicyQueryService policies) {
+        this(new JooqRouLedgerRepository(transactions), policies::find, historyOf(new PolicySnapshotRepository(transactions)),
+            new RouLogSettingTable(), 0.0);
+    }
+
+    public RouCoverageService(RouLedgerRepository repository, Snapshots snapshots, History history, RouLogSettingTable logTable,
+            double unattributableTolerance) {
+        this.repository = Objects.requireNonNull(repository, "repository");
+        this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
+        this.history = Objects.requireNonNull(history, "history");
+        this.logTable = Objects.requireNonNull(logTable, "logTable");
+        if (!(unattributableTolerance >= 0.0 && unattributableTolerance <= 1.0)) throw new IllegalArgumentException("tolerance is a ratio in [0, 1]");
+        this.unattributableTolerance = unattributableTolerance;
+    }
+
+    private static History historyOf(PolicySnapshotRepository repository) {
+        return repository::ruleChangesInDay;
+    }
+
+    public DayResult recomputeDay(String scope, LocalDate day) {
+        return recomputeDay(ACTOR, scope, day);
+    }
+
+    /** Idempotent: the same registry rows, snapshot and history give the same rows, replaced in one call. */
+    public DayResult recomputeDay(String actor, String scope, LocalDate day) {
+        Objects.requireNonNull(actor, "actor");
+        Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(day, "day");
+        List<StoredUpload> uploads = repository.uploadsOfDay(scope, day);
+        if (uploads.isEmpty()) {
+            repository.replaceCoverage(actor, scope, day, List.of());
+            return new DayResult(day, 0, 0, 0, 0, SnapshotBasis.SNAPSHOT_NEAREST, Map.of());
+        }
+        PolicySnapshot snapshot = read(Unavailable.SNAPSHOT_UNREADABLE, () -> snapshots.find(scope))
+            .orElseThrow(() -> new CoverageUnavailableException(Unavailable.SNAPSHOT_NOT_FOUND, null));
+        Instant dayStart = day.atStartOfDay().toInstant(ZoneOffset.UTC);
+        List<PolicySnapshotRepository.RuleChange> changes = read(Unavailable.HISTORY_UNREADABLE,
+            () -> history.changesInDay(scope, dayStart, dayStart.plus(1, ChronoUnit.DAYS)));
+        Set<String> changedKeys = new HashSet<>();
+        Set<String> changedIds = new HashSet<>();
+        for (var change : changes) {
+            changedKeys.add(change.ruleKey());
+            changedIds.add(change.ruleId());
+        }
+        SnapshotBasis basis = basisOf(snapshot, day);
+        RouCoverageEngine.DayEvidence evidence = evidence(uploads);
+        String vendor = snapshot.metadata().vendor();
+
+        Map<String, Integer> keyCount = new LinkedHashMap<>();
+        for (Section section : snapshot.sections()) {
+            for (Rule rule : section.rules()) RouRuleKeys.of(snapshot, section, rule).ifPresent(key -> keyCount.merge(key, 1, Integer::sum));
+        }
+        List<CoverageRow> rows = new ArrayList<>();
+        Map<CoverageWord, Integer> words = new EnumMap<>(CoverageWord.class);
+        int withoutKey = 0, shared = 0;
+        for (Section section : snapshot.sections()) {
+            for (Rule rule : section.rules()) {
+                Optional<String> key = RouRuleKeys.of(snapshot, section, rule);
+                if (key.isEmpty()) { withoutKey++; continue; }
+                if (keyCount.get(key.get()) > 1) { shared++; continue; }
+                boolean changed = changedIds.contains(rule.id())
+                    || rule.uuid() != null && !rule.uuid().isEmpty() && changedKeys.contains("uuid:" + rule.uuid());
+                var verdict = RouCoverageEngine.evaluate(new RouCoverageEngine.RuleFacts(logTable.classify(vendor, rule),
+                    RouEnforcingGateways.of(snapshot, rule), changed), evidence);
+                rows.add(new CoverageRow(key.get(), day, verdict.word(), verdict.missingGateways(), basis));
+                words.merge(verdict.word(), 1, Integer::sum);
+            }
+        }
+        rows.sort(Comparator.comparing(CoverageRow::ruleKey));
+        repository.replaceCoverage(actor, scope, day, rows);
+        return new DayResult(day, uploads.size(), rows.size(), withoutKey, shared, basis, words);
+    }
+
+    /** The covered gateway sets of the day's uploads, and the unattributable rows charged to each gateway above the tolerance. */
+    private RouCoverageEngine.DayEvidence evidence(List<StoredUpload> uploads) {
+        Map<String, Long> unattributable = new LinkedHashMap<>();
+        List<List<String>> covered = new ArrayList<>();
+        for (StoredUpload upload : uploads) {
+            covered.add(upload.gatewaySet());
+            boolean above = upload.unattributableCount() > 0
+                && (double) upload.unattributableCount() > unattributableTolerance * (double) upload.rowCount();
+            if (!above) continue;
+            for (String gateway : upload.gatewaySet()) unattributable.merge(gateway, upload.unattributableCount(), Long::sum);
+        }
+        return RouCoverageEngine.DayEvidence.of(covered, unattributable);
+    }
+
+    private static SnapshotBasis basisOf(PolicySnapshot snapshot, LocalDate day) {
+        try {
+            LocalDate collected = Instant.parse(snapshot.metadata().collectedAt()).atOffset(ZoneOffset.UTC).toLocalDate();
+            return collected.isAfter(day) ? SnapshotBasis.SNAPSHOT_NEAREST : SnapshotBasis.SNAPSHOT_IN_FORCE;
+        } catch (RuntimeException unreadable) {
+            return SnapshotBasis.SNAPSHOT_NEAREST; // a snapshot whose collection time cannot be read is not shown to be in force
+        }
+    }
+
+    private static <T> T read(Unavailable reason, java.util.function.Supplier<T> source) {
+        T value;
+        try {
+            value = source.get();
+        } catch (RuntimeException failure) {
+            throw new CoverageUnavailableException(reason, failure);
+        }
+        if (value == null) throw new CoverageUnavailableException(reason, null);
+        return value;
+    }
+
+    /**
+     * The covered days of one rule on or after {@code since} (a null {@code since} reads every stored day): only
+     * {@code COVERED} days count (section 6.8; {@code COUNTER_COVERED} joins once its contract is frozen), they need not be
+     * consecutive, and no other word ever adds to the count. The calendar span runs from the first to the last day with any
+     * coverage row in the window, inclusive, and is returned beside the count; it is 0 when the window holds no row.
+     */
+    public CoveredDays coveredDays(String scope, String ruleKey, LocalDate since) {
+        List<CoverageRow> rows = repository.coverage(scope, ruleKey).stream()
+            .filter(row -> since == null || !row.day().isBefore(since)).toList();
+        if (rows.isEmpty()) return new CoveredDays(0, 0, null, null);
+        LocalDate first = rows.stream().map(CoverageRow::day).min(Comparator.naturalOrder()).orElseThrow();
+        LocalDate last = rows.stream().map(CoverageRow::day).max(Comparator.naturalOrder()).orElseThrow();
+        int covered = (int) rows.stream().filter(row -> row.word() == CoverageWord.COVERED).map(CoverageRow::day).distinct().count();
+        return new CoveredDays(covered, (int) ChronoUnit.DAYS.between(first, last) + 1, first, last);
+    }
+
+    /** Every stored coverage row of one rule, oldest day first (the read route's days). */
+    public List<CoverageRow> days(String scope, String ruleKey, LocalDate since) {
+        return repository.coverage(scope, ruleKey).stream().filter(row -> since == null || !row.day().isBefore(since))
+            .sorted(Comparator.comparing(CoverageRow::day)).toList();
+    }
+}

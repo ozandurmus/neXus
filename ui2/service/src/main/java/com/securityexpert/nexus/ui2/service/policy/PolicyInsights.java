@@ -36,8 +36,9 @@ import java.util.*;
  * <li>I10 is the hygiene {@code unused} finding, whose Palo Alto counter is the sum over every target of the device group
  * (section 3.3 "every target answered"); a rule whose counter misses a target has no I10 and is counted, by named reason,
  * in {@link Report#notEvaluable()}.</li>
- * <li>I11 and I12 need the object inventory, which is not collected for Palo Alto: both are NOT_EVALUABLE for the
- * package, with a named reason, never an empty result.</li>
+ * <li>I11 and I12 read the stored per-scope object inventory ({@link PanObjectInsights}, PAN_POLICY_OBJECT_INVENTORY_CONTRACT
+ * section 4): I11 is at most INDICATED, I12 is PROVEN inside one scope. Where the package's chain inventory is not RESOLVED
+ * and readable, both stay NOT_EVALUABLE for the package, with a named reason, never an empty result.</li>
  * </ul>
  */
 public final class PolicyInsights {
@@ -90,7 +91,11 @@ public final class PolicyInsights {
     static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
     public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
-        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE);
+        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE, PanObjectInsights.INDICATED_EVIDENCE,
+        PanObjectInsights.SCOPE_FAILED, PanObjectInsights.SCOPE_OLDER_RUN, PanObjectInsights.NO_SNAPSHOT, PanObjectInsights.SNAPSHOT_INCOMPLETE,
+        PanObjectInsights.AMBIGUOUS, PanObjectInsights.PRECEDENCE, PanObjectInsights.DYNAMIC_OBJECT, PanObjectInsights.DYNAMIC_GROUP);
+    /** What the object counts of a Palo Alto package count (the tab prints it); fixed text, the scope names travel as their own fields. */
+    public static final String PAN_OBJECTS_NOTE = PanObjectInsights.NOTE;
     /**
      * An I4 insight lists at most this many overlapping earlier rules (the rest is the {@code moreOverlapping} counter), and
      * an I7 insight at most this many crossed rules (the rest is {@code moreCrossed}).
@@ -180,10 +185,18 @@ public final class PolicyInsights {
      * NOT_EVALUABLE): {@code rules} is the number of enabled security rules it applies to, or null when it applies to the
      * package as a whole (I11, I12). Closed words and a count only.
      */
-    record NotEvaluable(String insightType, String evidence, Integer rules, String raiseGrade, String needs) {}
+    record NotEvaluable(String insightType, String evidence, Integer rules, String raiseGrade, String needs, Integer objects) {
+        NotEvaluable(String insightType, String evidence, Integer rules, String raiseGrade, String needs) { this(insightType, evidence, rules, raiseGrade, needs, null); }
+    }
     /** {@code notEvaluable} is empty for Check Point (P1 behaviour unchanged) and lists the Palo Alto gaps above. */
     record Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
-            UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable) {}
+            UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
+            PanObjectInsights.Result panObjects) {
+        Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
+                UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable) {
+            this(counts, insights, byType, byGrade, complete, collectedAt, unionCover, partialShadow, merge, safeReorder, notEvaluable, null);
+        }
+    }
 
     /**
      * @param index        the package's domain index (objects, where-used, duplicates), or null when not available:
@@ -221,6 +234,16 @@ public final class PolicyInsights {
      */
     static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder) {
+        return analyze(snapshot, hygiene, index, windowDays, thresholdDays, union, partial, merge, reorder, null);
+    }
+    /**
+     * @param panObjects the Palo Alto I11/I12 answer read from the stored object inventory of the package's chain, or null when
+     *                   that inventory is not RESOLVED and readable (or the vendor is not Palo Alto): a Palo Alto package then
+     *                   keeps its two package-level NOT_EVALUABLE rows
+     */
+    static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
+            PanObjectInsights.Result panObjects) {
         var meta = snapshot.metadata();
         List<Insight> insights = new ArrayList<>();
         int rules = 0, decided = 0, notReadable = 0, waiting = 0, logs = 0, collection = 0, notResolvable = 0,
@@ -279,6 +302,7 @@ public final class PolicyInsights {
             }
         }
         if (index != null) objects(meta, index, insights);
+        if (panObjects != null && "PAN".equals(meta.vendor())) panObjects(panObjects, insights);
         List<Blocked> notDecidable = blocked.entrySet().stream().map(e -> {
             String[] key = e.getKey().split("\u0000", -1);
             return new Blocked(key[0], key[1], e.getValue()[0]);
@@ -310,11 +334,14 @@ public final class PolicyInsights {
         if (unknownBreadth[0] > 0) notEvaluable.add(new NotEvaluable("I6", I6_UNKNOWN, unknownBreadth[0], PROVEN, needsOf(reasonClass(I6_UNKNOWN))));
         if (pan) {
             hitsMissingByReason.forEach((reason, n) -> notEvaluable.add(new NotEvaluable("I10", reason, n[0], SUPPORTED, NEW_COLLECTION)));
-            notEvaluable.add(new NotEvaluable("I11", I11_NOT_COLLECTED, null, INDICATED, NEW_COLLECTION));
-            notEvaluable.add(new NotEvaluable("I12", I12_NOT_COMPARABLE, null, PROVEN, NEW_COLLECTION));
+            if (panObjects == null) {
+                notEvaluable.add(new NotEvaluable("I11", I11_NOT_COLLECTED, null, INDICATED, NEW_COLLECTION));
+                notEvaluable.add(new NotEvaluable("I12", I12_NOT_COMPARABLE, null, PROVEN, NEW_COLLECTION));
+            } else panObjects.notEvaluable().forEach((reason, objects) -> notEvaluable.add(new NotEvaluable("I11", reason, null, INDICATED,
+                PanObjectInsights.COLLECTION_REASONS.contains(reason) ? NEW_COLLECTION : NOT_RESOLVABLE_NEEDS, objects)));
         }
         return new Report(counts, List.copyOf(insights), byType, byGrade, snapshot.failures().isEmpty(), meta.collectedAt(), unionCover, partialShadow, mergeReport, safeReorder,
-            List.copyOf(notEvaluable));
+            List.copyOf(notEvaluable), "PAN".equals(meta.vendor()) ? panObjects : null);
     }
 
     /** The need that belongs to a blocking class (design 3.2): logs, a new collection, or nothing in this design. */
@@ -549,6 +576,34 @@ public final class PolicyInsights {
             out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I12", String.valueOf(group.get("id"))), "I12", PROVEN, "domain", List.of(), uids,
                 PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED), List.of(), Map.of("objects", uids.size())));
         }
+    }
+
+    /**
+     * Palo Alto I11 and I12 from the stored inventory (contract 4.1, 4.2). Ids derive from the inventory row ids, which carry
+     * the scope: one object has one insight id in every package that lists it. I11 is never PROVEN: the vendor's unused-object
+     * report is not collected, so the most an unreferenced object can be is an INDICATED lower bound whose uncounted reference
+     * kinds are named; an object that cannot be judged is counted by reason in {@link Report#notEvaluable()}.
+     */
+    private static void panObjects(PanObjectInsights.Result result, List<Insight> out) {
+        for (var unused : result.unused()) {
+            Map<String, Object> counter = scopeCounter(unused.scope(), unused.item().type());
+            counter.put("usageReasons", PanObjectInsights.USAGE_GAPS);
+            out.add(new Insight(PolicySnapshot.ref("insight", "PAN", "I11", unused.id()), "I11", INDICATED, "domain", List.of(), List.of(unused.id()),
+                PROVEN, VENDOR_REPORT, List.of(), List.of(PanObjectInsights.INDICATED_EVIDENCE), Collections.unmodifiableMap(counter)));
+        }
+        for (var set : result.duplicates()) {
+            Map<String, Object> counter = scopeCounter(set.scope(), set.type());
+            counter.put("objects", set.items().size());
+            out.add(new Insight(set.id(), "I12", PROVEN, "domain", List.of(), set.items().stream().map(i -> i.id()).toList(),
+                PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED), List.of(), Collections.unmodifiableMap(counter)));
+        }
+    }
+    private static Map<String, Object> scopeCounter(PanObjectInsights.Scope scope, String type) {
+        Map<String, Object> counter = new LinkedHashMap<>();
+        counter.put("scopeRef", scope.ref()); counter.put("scopeKind", scope.kind()); counter.put("scopeName", scope.name());
+        counter.put("depth", scope.depth()); counter.put("type", type);
+        counter.put("collectedAt", scope.collectedAt() == null ? null : scope.collectedAt().toString());
+        return counter;
     }
 
     /** Some target answered and some did not: the rule's counter misses a target (an empty breakdown is "not collected"). */

@@ -155,12 +155,18 @@ function FleetFindings({ source, onSource }: { readonly source: string; readonly
               </Typography>
             ))}
           </Stack>
-          {data.state === "OK" && (
-            <Stack spacing={0.25} data-testid="fleet-not-counted">
-              <Typography variant="caption" data-testid="fleet-unknown">{data.unknown_text}</Typography>
-              {data.learning_devices > 0 && <Typography variant="caption" data-testid="fleet-learning">{data.learning_text}</Typography>}
-            </Stack>
-          )}
+          <Stack spacing={0.25} data-testid="fleet-not-counted">
+            {data.state === "OK" ? (
+              <>
+                <Typography variant="caption" data-testid="fleet-unknown">{data.unknown_text}</Typography>
+                {(data.learning_devices ?? 0) > 0 && <Typography variant="caption" data-testid="fleet-learning">{data.learning_text}</Typography>}
+              </>
+            ) : (
+              <Typography variant="caption" data-testid="fleet-not-evaluated">
+                {`Devices not counted: not evaluated (state ${data.state}); no device count is available.`}
+              </Typography>
+            )}
+          </Stack>
           {data.state === "OK" && data.fleet_findings.length > 0 && (
             <Table size="small" data-testid="fleet-table">
               <TableHead>

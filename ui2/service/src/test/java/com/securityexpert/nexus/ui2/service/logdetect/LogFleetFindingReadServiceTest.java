@@ -268,6 +268,33 @@ class LogFleetFindingReadServiceTest {
     }
 
     @Test
+    void aNotEvaluatedStateHasNullCountsNotAZero() {
+        Answer off = service.findings(null, null);
+        assertEquals("P2_OFF", off.body().get("state"));
+        assertNull(off.body().get("unknown_devices"));
+        assertNull(off.body().get("learning_devices"));
+        assertNull(off.body().get("unknown_text"));
+        assertNull(off.body().get("learning_text"));
+        assertTrue(String.valueOf(off.body().get("summary")).startsWith("Not evaluated: "));
+    }
+
+    @Test
+    void anOkStateKeepsItsRealCountsInTheTexts() {
+        ready();
+        catalogTemplate(1, CP);
+        for (int d = 1; d <= 3; d++) count(CP, tid(1), d, D19, 1);
+        facts.remove(dev(4));
+        count(CP, tid(1), 4, D19, 1);
+        Answer a = service.findings(null, null);
+        assertTrue(a.isOk(), String.valueOf(a.refusal()));
+        assertEquals(1, a.body().get("unknown_devices"));
+        assertEquals("UNKNOWN: 1 devices not counted (vendor not confirmed by the inventory)", a.body().get("unknown_text"));
+        assertEquals(0, a.body().get("learning_devices"));
+        assertEquals("0 devices not counted (fewer than " + LogSeverity.MIN_BASELINE_DAYS
+                + " indexed days: every template is new to them)", a.body().get("learning_text"));
+    }
+
+    @Test
     void anEmptyListIsNoneOnlyWhenEverySourceIsJudged() {
         ready();
         Answer one = service.findings(CP, null);

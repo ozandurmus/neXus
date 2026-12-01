@@ -1567,6 +1567,20 @@ def job_module_mapping(repo):
     return definitions[-1]
 
 
+def event_trigger_blackout(repo, day):
+    """The event-trigger backup blackout bounds as JooqJobLeaseDao binds them: today's date in the job-window zone
+    at EventTriggerWindowGuard.BACKUP_BLACKOUT_START and BACKUP_BLACKOUT_END (read from the source, never copied)."""
+    source = (repo / "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/platform/eventtrigger/"
+              "EventTriggerWindowGuard.java").read_text()
+    bounds = []
+    for name in ("BACKUP_BLACKOUT_START", "BACKUP_BLACKOUT_END"):
+        match = re.search(r"\b" + name + r"\s*=\s*LocalTime\.of\((\d+),\s*(\d+)\)", source)
+        if not match:
+            raise RuntimeError("Preview cannot read " + name)
+        bounds.append(day.replace(hour=int(match[1]), minute=int(match[2]), second=0, microsecond=0))
+    return bounds
+
+
 def assert_module_claims(repo, workers):
     """Exercise the production atomic claim and DB trigger; roll back every synthetic claim."""
     roles = {c.get("args", ["worker", "general"])[1] if len(c.get("args", [])) > 1 else "general"
@@ -1602,6 +1616,7 @@ def assert_module_claims(repo, workers):
     if "script_runner" not in roles:
         capabilities = [c for c in capabilities if c != "script_run"]
     backup_start = datetime.now(ZoneInfo("Europe/Istanbul")).replace(hour=2, minute=0, second=0, microsecond=0)
+    blackout_start, blackout_end = event_trigger_blackout(repo, backup_start)
     for capability in capabilities:
         # Formatting is limited to repository-owned capability literals; owner identity stays inside SQL.
         statement = (claim.replace("{0}", "quote_literal(instance)").replace("{1}", "quote_literal('60')")
@@ -1612,7 +1627,9 @@ def assert_module_claims(repo, workers):
                               "fgt_config_backup,asa_config_backup,https_vendor_backup,rdw_cc_config_backup'")
                      .replace("{7}", "'system:backup-scheduler'")
                      .replace("{8}", "'system:mds-export-scheduler'")
-                     .replace("{9}", "'cp_mds_export'"))
+                     .replace("{9}", "'cp_mds_export'")
+                     .replace("{10}", "'" + blackout_start.isoformat() + "'")
+                     .replace("{11}", "'" + blackout_end.isoformat() + "'"))
         unresolved = sorted(set(re.findall(r"\{\d+\}", statement)))
         if unresolved:
             raise RuntimeError("Preview claim SQL has unresolved placeholders: " + ", ".join(unresolved))
