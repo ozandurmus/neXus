@@ -146,6 +146,21 @@ describe("LogFleetFindingsPanel", () => {
     expect(screen.getByTestId("fleet-threshold")).toHaveTextContent("PROVISIONAL");
   });
 
+  it("a state that could not be judged says the devices are not counted, and never shows a UNKNOWN 0 count", async () => {
+    api.list.mockResolvedValue({
+      ...okAnswer, state: "P2_OFF", total: 0, shown: 0, more: 0, more_text: null, fleet_findings: [], catalog_version: null,
+      newest_indexed_day: null, unknown_devices: null, unknown_text: null, learning_devices: null, learning_text: null,
+      summary: "Not evaluated: reason",
+    });
+    mount();
+    expect(await screen.findByTestId("fleet-not-evaluated")).toHaveTextContent("Devices not counted: not evaluated (state P2_OFF)");
+    expect(screen.getByTestId("fleet-not-counted")).toHaveTextContent("no device count is available");
+    expect(screen.queryByText(/UNKNOWN: 0/)).toBeNull();
+    expect(screen.queryByText(/0 devices not counted/)).toBeNull();
+    expect(screen.queryByTestId("fleet-unknown")).toBeNull();
+    expect(screen.queryByTestId("fleet-learning")).toBeNull();
+  });
+
   it("re-reads the list for the chosen source", async () => {
     mount();
     await screen.findByTestId("fleet-table");

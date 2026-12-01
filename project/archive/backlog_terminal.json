@@ -873,6 +873,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__fleet_not_evaluated_counts",
+      "category": "engineering",
+      "title": "Fleet log findings: a state that could not be judged says so, never a 0 count",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

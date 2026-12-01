@@ -64,10 +64,10 @@ export interface LogFleetFindingsAnswer extends LogRareEnvelope {
   readonly shown: number;
   readonly more: number;
   readonly more_text: string | null;
-  readonly unknown_devices: number;
-  readonly unknown_text: string;
-  readonly learning_devices: number;
-  readonly learning_text: string;
+  readonly unknown_devices: number | null;
+  readonly unknown_text: string | null;
+  readonly learning_devices: number | null;
+  readonly learning_text: string | null;
   readonly coverage_notes: readonly string[];
   readonly fleet_findings: readonly LogFleetFinding[];
 }
