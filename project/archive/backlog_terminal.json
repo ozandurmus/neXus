@@ -765,6 +765,33 @@
       "priority": "P2",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
+    },
+    {
+      "id": "policy_time_objects__asa_time_range",
+      "category": "policy",
+      "title": "ASA time-range objects: parse absolute and periodic schedules",
+      "status": "done",
+      "priority": "P3",
+      "target": "PO audit 2026-11-30 P3 item 2",
+      "note": ""
+    },
+    {
+      "id": "policy_time_objects__fortigate_schedule",
+      "category": "policy",
+      "title": "FortiGate schedule objects: onetime and recurring schedules",
+      "status": "done",
+      "priority": "P3",
+      "target": "PO audit 2026-11-30 P3 item 3",
+      "note": ""
+    },
+    {
+      "id": "zm_schedule_unknown_tz_margin",
+      "category": "java_debt",
+      "title": "Zone Matrix: unknown-timezone expiry margin is the 26 h proof bound",
+      "status": "done",
+      "priority": "P3",
+      "target": "",
+      "note": ""
     }
   ]
 }

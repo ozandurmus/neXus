@@ -30,6 +30,17 @@ class PolicyScheduleTest {
         assertEquals("unknown", parse("<unsupported/>").status(Instant.now()));
         assertEquals("unknown", parse("<recurring><daily><member>invalid</member></daily></recurring>").status(Instant.now()));
     }
+    @Test void unknownTimezoneExpiryNeedsThe26hMargin() {
+        var end = "2026-11-14T13:00";
+        var unknown = new PolicySchedule("one-time", null, end, List.of(), "UTC", false);
+        // Synthetic: wall-clock end 13:00 on 2026-11-14; 20 h later is still inside the 26 h offset-spread bound.
+        assertEquals("unknown", unknown.status(Instant.parse("2026-11-15T09:00:00Z")));
+        // 27 h later is past the bound, so no offset can keep the schedule open.
+        assertEquals("expired", unknown.status(Instant.parse("2026-11-15T16:00:00Z")));
+        assertEquals(java.time.Duration.ofHours(26), PolicySchedule.UNKNOWN_TIMEZONE_EXPIRY_MARGIN);
+        var known = new PolicySchedule("one-time", null, end, List.of(), "UTC", true);
+        assertEquals("expired", known.status(Instant.parse("2026-11-15T09:00:00Z")));
+    }
     @Test void storedLocalProjectionRetainsScheduleButDropsUnrelatedConfiguration() {
         var xml = "<config><shared><schedule><entry name='OBJ-TIME-01'><schedule-type><recurring><daily><member>08:00-18:00</member></daily></recurring></schedule-type></entry></schedule><unrelated>withheld</unrelated></shared></config>";
         var parsed = PolicyXml.parse(new java.io.ByteArrayInputStream(xml.getBytes(java.nio.charset.StandardCharsets.UTF_8)), true);

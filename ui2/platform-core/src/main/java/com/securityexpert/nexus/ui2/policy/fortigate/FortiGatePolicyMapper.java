@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.policy.fortigate;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure;
@@ -294,6 +295,8 @@ public final class FortiGatePolicyMapper {
                 missingDefaults.add("schedule");
             } else if (!"always".equals(pol.schedule())) {
                 extras.put("time", List.of(pol.schedule()));
+                PolicySchedule resolved = vdom.schedules().getOrDefault(pol.schedule(), PolicySchedule.unknown());
+                extras.put("time-schedule", timeScheduleExtras(resolved));
             }
 
             // Identity criteria: users, groups, fsso-groups -> extras.user (A0-FG-12)
@@ -479,6 +482,21 @@ public final class FortiGatePolicyMapper {
         }
 
         return rules;
+    }
+
+    /** Flat text form of a resolved FortiGate schedule object: kind first, then bounds or windows. */
+    static List<String> timeScheduleExtras(PolicySchedule schedule) {
+        if (schedule.kind().equals("one-time")) {
+            return List.of("one-time", schedule.start(), schedule.end());
+        }
+        if (schedule.kind().equals("recurring")) {
+            List<String> out = new ArrayList<>(List.of("recurring"));
+            for (PolicySchedule.Window w : schedule.windows()) {
+                out.add(w.days().stream().map(String::valueOf).collect(java.util.stream.Collectors.joining(",")) + "|" + w.start() + "-" + w.end());
+            }
+            return out;
+        }
+        return List.of("unknown");
     }
 
     private static Boolean resolveEnableDisable(

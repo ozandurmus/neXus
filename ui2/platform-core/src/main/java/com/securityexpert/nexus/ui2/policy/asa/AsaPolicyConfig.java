@@ -25,7 +25,8 @@ public record AsaPolicyConfig(
         List<AccessGroup> accessGroups,
         List<NatRule> natRules,
         Map<String, Set<String>> aclUses,
-        Counters counters) {
+        Counters counters,
+        Map<String, TimeRange> timeRanges) {
 
     public AsaPolicyConfig {
         version = version == null ? "" : version;
@@ -39,6 +40,29 @@ public record AsaPolicyConfig(
         natRules = natRules == null ? List.of() : List.copyOf(natRules);
         aclUses = copyOrderedSetMap(aclUses);
         counters = counters == null ? new Counters(0, 0, 0, 0, 0, 0, 0) : counters;
+        timeRanges = copyOrderedMap(timeRanges);
+    }
+
+    /**
+     * Time-range block ({@code time-range NAME}, A0-ASA-8). {@code resolved} is false for a block whose lines this reader
+     * does not understand or whose name is duplicated; such a block never reads as an unrestricted schedule.
+     * {@code absoluteStart}/{@code absoluteEnd} are ISO local date-times; periodic windows carry {@code HH:mm} text.
+     */
+    public record TimeRange(String name, boolean resolved, String absoluteStart, String absoluteEnd, List<Periodic> periodics) {
+        public TimeRange {
+            periodics = periodics == null ? List.of() : List.copyOf(periodics);
+        }
+
+        public static TimeRange unresolved(String name) {
+            return new TimeRange(name, false, null, null, List.of());
+        }
+
+        /** Periodic line; an empty {@code days} list means every day ({@code periodic daily}). */
+        public record Periodic(List<Integer> days, String start, String end) {
+            public Periodic {
+                days = days == null ? List.of() : List.copyOf(days);
+            }
+        }
     }
 
     /** Interface block with a configured {@code nameif} (A0-ASA-4/5). */

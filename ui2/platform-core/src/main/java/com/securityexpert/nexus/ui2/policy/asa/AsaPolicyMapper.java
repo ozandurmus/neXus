@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.policy.asa;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure;
@@ -22,8 +23,11 @@ import com.securityexpert.nexus.ui2.policy.asa.AsaPolicyConfig.ServiceObject;
 
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.ref;
 
+import java.time.DayOfWeek;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -258,6 +262,41 @@ public final class AsaPolicyMapper {
         return new PolicySnapshot(metadata, sections, objects, failures);
     }
 
+    /** A0-ASA-8: the schedule of a named time-range; a missing, duplicated or unreadable block is never 'always'. */
+    static PolicySchedule timeSchedule(AsaPolicyConfig c, String name) {
+        AsaPolicyConfig.TimeRange range = c.timeRanges().get(name);
+        if (range == null || !range.resolved()) return PolicySchedule.unknown();
+        List<PolicySchedule.Window> windows = new ArrayList<>();
+        for (AsaPolicyConfig.TimeRange.Periodic p : range.periodics()) {
+            windows.add(new PolicySchedule.Window(p.days(), List.of(), p.start(), p.end()));
+        }
+        if (windows.isEmpty()) {
+            return new PolicySchedule("one-time", range.absoluteStart(), range.absoluteEnd(), List.of(), "UTC", false);
+        }
+        return new PolicySchedule("recurring", range.absoluteStart(), range.absoluteEnd(), windows, "UTC", false);
+    }
+
+    /** Operator-readable text for the schedule kind, bounds and windows; never implies 'always' for unknown. */
+    static String describeSchedule(PolicySchedule schedule) {
+        if (!"one-time".equals(schedule.kind()) && !"recurring".equals(schedule.kind())) return "unknown";
+        StringBuilder text = new StringBuilder(schedule.kind()).append(": ");
+        if (schedule.start() != null || schedule.end() != null) {
+            text.append("from ").append(schedule.start() == null ? "open" : schedule.start())
+                    .append(" until ").append(schedule.end() == null ? "open" : schedule.end()).append("; ");
+        }
+        for (PolicySchedule.Window w : schedule.windows()) {
+            if (w.days().isEmpty()) {
+                text.append("daily");
+            } else {
+                text.append(w.days().stream()
+                        .map(d -> DayOfWeek.of(d).getDisplayName(TextStyle.SHORT, Locale.ENGLISH))
+                        .reduce((a, b) -> a + "," + b).orElse(""));
+            }
+            text.append(' ').append(w.start()).append('-').append(w.end()).append("; ");
+        }
+        return text.toString().replaceAll("; $", "");
+    }
+
     private static List<Rule> mapAclRules(
             String snapshotId,
             String sectionKey,
@@ -289,6 +328,7 @@ public final class AsaPolicyMapper {
             if (ace.timeRange() != null) {
                 // A0-ASA-8: time-ranged ACEs carry 'time' constraint.
                 extras.put("time", List.of(ace.timeRange()));
+                extras.put("time-schedule", List.of(describeSchedule(timeSchedule(c, ace.timeRange()))));
             }
             if (!ace.users().isEmpty()) {
                 // A0-ASA-16: identity firewall criteria.

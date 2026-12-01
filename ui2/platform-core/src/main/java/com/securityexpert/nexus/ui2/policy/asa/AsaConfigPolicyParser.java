@@ -13,10 +13,16 @@ import com.securityexpert.nexus.ui2.policy.asa.AsaPolicyConfig.PortOp;
 import com.securityexpert.nexus.ui2.policy.asa.AsaPolicyConfig.ProtocolSpec;
 import com.securityexpert.nexus.ui2.policy.asa.AsaPolicyConfig.ServiceObject;
 
+import java.time.DayOfWeek;
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.Month;
+import java.time.format.TextStyle;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -476,7 +482,117 @@ public final class AsaConfigPolicyParser {
                 accessGroups,
                 natRules,
                 aclUses,
-                counters);
+                counters,
+                parseTimeRanges(rawLines));
+    }
+
+    /**
+     * A0-ASA-8: {@code time-range NAME} blocks with indented {@code absolute} and {@code periodic} children.
+     * A duplicated name, an unknown child keyword or an unreadable line leaves the block unresolved.
+     */
+    private static Map<String, AsaPolicyConfig.TimeRange> parseTimeRanges(List<RawLine> rawLines) {
+        Map<String, AsaPolicyConfig.TimeRange> out = new LinkedHashMap<>();
+        for (int i = 0; i < rawLines.size(); i++) {
+            RawLine rl = rawLines.get(i);
+            if (rl.indented() || rl.tokens().size() < 2 || !"time-range".equals(rl.tokens().get(0))) continue;
+            String name = rl.tokens().get(1);
+            List<List<String>> children = new ArrayList<>();
+            int j = i + 1;
+            while (j < rawLines.size() && rawLines.get(j).indented()) {
+                children.add(rawLines.get(j).tokens());
+                j++;
+            }
+            i = j - 1;
+            if (out.containsKey(name)) {
+                out.put(name, AsaPolicyConfig.TimeRange.unresolved(name));
+            } else {
+                out.put(name, timeRange(name, children));
+            }
+        }
+        return out;
+    }
+
+    private static AsaPolicyConfig.TimeRange timeRange(String name, List<List<String>> children) {
+        try {
+            if (children.isEmpty()) return AsaPolicyConfig.TimeRange.unresolved(name);
+            boolean sawAbsolute = false;
+            String absStart = null;
+            String absEnd = null;
+            List<AsaPolicyConfig.TimeRange.Periodic> periodics = new ArrayList<>();
+            for (List<String> w : children) {
+                String kw = w.isEmpty() ? "" : w.get(0);
+                if ("absolute".equals(kw) && !sawAbsolute) {
+                    // absolute [start TIME DAY MONTH YEAR] [end TIME DAY MONTH YEAR]
+                    sawAbsolute = true;
+                    int idx = 1;
+                    if (idx < w.size() && "start".equals(w.get(idx))) {
+                        if (idx + 5 > w.size()) return AsaPolicyConfig.TimeRange.unresolved(name);
+                        absStart = absoluteDateTime(w.subList(idx + 1, idx + 5));
+                        idx += 5;
+                    }
+                    if (idx < w.size() && "end".equals(w.get(idx))) {
+                        if (idx + 5 > w.size()) return AsaPolicyConfig.TimeRange.unresolved(name);
+                        absEnd = absoluteDateTime(w.subList(idx + 1, idx + 5));
+                        idx += 5;
+                    }
+                    if (idx != w.size() || (absStart == null && absEnd == null)) return AsaPolicyConfig.TimeRange.unresolved(name);
+                } else if ("periodic".equals(kw)) {
+                    // periodic {daily | weekdays | weekend | DAY [DAY ...]} HH:MM to HH:MM
+                    int n = w.size();
+                    if (n < 5 || !"to".equals(w.get(n - 2))) return AsaPolicyConfig.TimeRange.unresolved(name);
+                    List<Integer> days = periodicDays(w.subList(1, n - 3));
+                    if (days == null) return AsaPolicyConfig.TimeRange.unresolved(name);
+                    String from = LocalTime.parse(w.get(n - 3)).toString();
+                    String to = LocalTime.parse(w.get(n - 1)).toString();
+                    periodics.add(new AsaPolicyConfig.TimeRange.Periodic(days, from, to));
+                } else {
+                    return AsaPolicyConfig.TimeRange.unresolved(name);
+                }
+            }
+            if (!sawAbsolute && periodics.isEmpty()) return AsaPolicyConfig.TimeRange.unresolved(name);
+            return new AsaPolicyConfig.TimeRange(name, true, absStart, absEnd, periodics);
+        } catch (RuntimeException unreadable) {
+            return AsaPolicyConfig.TimeRange.unresolved(name);
+        }
+    }
+
+    /** Returns the days (1 = Monday), an empty list for every day, or null when unreadable. */
+    private static List<Integer> periodicDays(List<String> tokens) {
+        if (tokens.isEmpty()) return null;
+        if (tokens.size() == 1 && "daily".equals(tokens.get(0))) return List.of();
+        if (tokens.size() == 1 && "weekdays".equals(tokens.get(0))) return List.of(1, 2, 3, 4, 5);
+        if (tokens.size() == 1 && "weekend".equals(tokens.get(0))) return List.of(6, 7);
+        List<Integer> days = new ArrayList<>();
+        for (String token : tokens) {
+            int day = dayNumber(token);
+            if (day == 0) return null;
+            days.add(day);
+        }
+        return days;
+    }
+
+    private static int dayNumber(String token) {
+        String t = token.toLowerCase(Locale.ROOT);
+        for (DayOfWeek d : DayOfWeek.values()) {
+            String full = d.getDisplayName(TextStyle.FULL, Locale.ENGLISH).toLowerCase(Locale.ROOT);
+            if (t.equals(full) || t.equals(full.substring(0, 3))) return d.getValue();
+        }
+        return 0;
+    }
+
+    /** Parses {@code TIME DAY MONTH YEAR} (for example {@code 08:00 1 December 2026}) to an ISO local date-time. */
+    private static String absoluteDateTime(List<String> t) {
+        LocalTime time = LocalTime.parse(t.get(0));
+        int day = Integer.parseInt(t.get(1));
+        String monthText = t.get(2).toLowerCase(Locale.ROOT);
+        Month month = null;
+        for (Month m : Month.values()) {
+            String full = m.getDisplayName(TextStyle.FULL, Locale.ENGLISH).toLowerCase(Locale.ROOT);
+            if (monthText.equals(full) || monthText.equals(full.substring(0, 3))) month = m;
+        }
+        if (month == null) throw new IllegalArgumentException("Unsupported time-range month");
+        int year = Integer.parseInt(t.get(3));
+        return LocalDateTime.of(year, month, day, time.getHour(), time.getMinute()).toString();
     }
 
     private static AccessGroup parseAccessGroup(List<String> w) {
