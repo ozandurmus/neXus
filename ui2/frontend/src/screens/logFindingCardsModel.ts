@@ -1,0 +1,92 @@
+import type { LogFindingsAnswer, LogScenarioCard } from "../auth/adminApi";
+import type { Tone } from "../shell/tone";
+
+/**
+ * The reading of the layer C scenario cards (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 5). Pure functions, no fetch:
+ * every number says what it counts, a card that was not evaluated is never worded as "no problem", and a PROVISIONAL cap is
+ * written out in words.
+ */
+
+export const PROVISIONAL_CAP_WORD = "provisional: severity capped at Attention";
+
+const RULE_WORDS: Record<string, string> = {
+  ANY_UE: "any uncorrected memory error (UE) on the day",
+  CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H: "10 or more corrected memory errors (CE) on one slot-label token in one device-local day",
+  FS_READONLY: "a filesystem was remounted read-only",
+  IO_ERROR_AT_LEAST_3_IN_1H: "3 or more disk I/O errors inside one device-local hour",
+};
+
+const REASON_WORDS: Record<string, string> = {
+  GAP: "the log window has a gap, so lines may be missing",
+  NOT_COLLECTED: "the logs of the day were not collected",
+  UNPARSED_HIGH: "too many lines could not be parsed",
+  UNSUPPORTED: "the source is not analysed",
+  MASKING_UNAVAILABLE: "masking was unavailable",
+  EVALUATION_FAILED: "the evaluation failed",
+  UNKNOWN: "the coverage of the day is not known",
+};
+
+/** The cards of the answer; a server that predates them gives none. */
+export function cardsOf(answer: Pick<LogFindingsAnswer, "cards">): readonly LogScenarioCard[] {
+  return answer.cards ?? [];
+}
+
+export function cardKey(card: LogScenarioCard): string {
+  return `${card.card_id}|${card.device_id}|${card.window_day}`;
+}
+
+export function cardTone(card: LogScenarioCard): Tone {
+  if (card.state !== "RAISED") return "unknown";
+  if (card.severity === "CRITICAL") return "bad";
+  return card.severity === "ATTENTION" ? "warn" : "neutral";
+}
+
+export function cardStateWord(card: LogScenarioCard): string {
+  return card.state === "RAISED" ? (card.severity ?? "UNKNOWN") : "NOT EVALUATED";
+}
+
+export function isCapped(card: LogScenarioCard): boolean {
+  return card.labels.includes("PROVISIONAL_CAP");
+}
+
+/** The rule that set the severity; for a capped card it is the rule that wanted CRITICAL. */
+export function severityRuleLine(card: LogScenarioCard): string | null {
+  if (card.state !== "RAISED" || !card.severity_rule) return null;
+  const word = RULE_WORDS[card.severity_rule] ?? card.severity_rule;
+  return isCapped(card) ? `Severity rule: ${word} (would be Critical)` : `Severity rule: ${word}`;
+}
+
+export function provenanceLine(card: LogScenarioCard): string {
+  return card.provenance === "PROVISIONAL"
+    ? "Provenance: PROVISIONAL (no measurement record or vendor citation exists for this card yet)"
+    : `Provenance: ${card.provenance}`;
+}
+
+/** A card that could not be proven says so and why; never "no problem". */
+export function notEvaluatedLine(card: LogScenarioCard): string | null {
+  if (card.state !== "NOT_EVALUATED") return null;
+  const word = (card.reason ?? "").replace(/^COVERAGE_/, "") || "UNKNOWN";
+  return `Card not evaluated: ${REASON_WORDS[word] ?? word} (${word}). This is not a statement that there is no problem.`;
+}
+
+/** What the figures of the card count. */
+export function cardCountsLine(card: LogScenarioCard): string {
+  const n = card.finding_ids.length;
+  return `${card.window_day} (device-local day) · reads ${n} stored finding${n === 1 ? "" : "s"} of that device-day`;
+}
+
+/** The review state of the worst underlying finding stays visible; a suppressed finding never hides its card. */
+export function reviewLine(card: LogScenarioCard): string | null {
+  return card.review_state === "OPEN" ? null : `Worst underlying finding is ${card.review_state}; the card stays listed`;
+}
+
+/** Says when the server's findings read reached its bound, so a card may be missing. */
+export function incompleteNote(answer: Pick<LogFindingsAnswer, "cards_complete">): string | null {
+  return answer.cards_complete === false
+    ? "The findings read reached its bound: a card may be missing or its counts partial. Narrow with the CLI (log-findings)."
+    : null;
+}
+
+export function shortId(id: string): string {
+  return id.slice(0, 8);
+}

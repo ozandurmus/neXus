@@ -107,6 +107,9 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
       {uf.pending && <Typography role="status">Awaiting second approval</Typography>}
       {unit.masked !== true && unit.canApprove && !unit.failoverRefusal && uf.pending?.canApprove && <M3Button emphasis="outlined" disabled={!uf.idle}
         onClick={uf.secondApprove}>Approve request revision {uf.pending.revision}</M3Button>}
+      {uf.withdrawable && unit.masked !== true && unit.canApprove && !uf.executionDisabled && <Box data-failover-withdraw>
+        <M3Button emphasis="text" disabled={uf.busy} onClick={uf.withdraw}>Withdraw request</M3Button>
+        <Typography variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>The request has not started a failover. Withdrawing it ends it now; no device is contacted.</Typography></Box>}
       {sequence && <Typography variant="body2" role="status" data-sequence-state={sequence.state}>
         All virtual systems: {sequence.state === "RUNNING" ? `virtual system ${sequence.started} of ${sequence.total} running`
           : `${readinessReasonLabel(sequence.outcome ?? sequence.state)}${sequence.failedVsId ? ` (VSID ${sequence.failedVsId})` : ""}`}</Typography>}

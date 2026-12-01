@@ -72,6 +72,25 @@ public final class AsaConfigPolicyParser {
             }
         }
 
+        // time-range NAME blocks: the indented body lines of each top-level definition, read in one linear pass.
+        // A name defined twice is recorded as duplicate and never resolves to a schedule.
+        Map<String, List<String>> timeRanges = new LinkedHashMap<>();
+        Set<String> duplicateTimeRanges = new LinkedHashSet<>();
+        String openTimeRange = null;
+        for (RawLine rl : rawLines) {
+            if (!rl.indented()) {
+                openTimeRange = null;
+                if (rl.tokens().size() >= 2 && "time-range".equals(rl.tokens().get(0))) {
+                    String name = rl.tokens().get(1);
+                    if (timeRanges.containsKey(name)) duplicateTimeRanges.add(name);
+                    else timeRanges.put(name, new ArrayList<>());
+                    openTimeRange = name;
+                }
+            } else if (openTimeRange != null) {
+                timeRanges.get(openTimeRange).add(rl.trimmed());
+            }
+        }
+
         String version = "";
         boolean multipleContext = multipleContextHint;
         boolean transparent = false;
@@ -476,6 +495,8 @@ public final class AsaConfigPolicyParser {
                 accessGroups,
                 natRules,
                 aclUses,
+                timeRanges,
+                duplicateTimeRanges,
                 counters);
     }
 

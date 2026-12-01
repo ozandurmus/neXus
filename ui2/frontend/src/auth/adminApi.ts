@@ -2433,6 +2433,9 @@ export const approveCpFailover = (unit: CpFailoverUnit, from: string, until: str
 export type CpFailoverOperation = "FAILOVER" | "FAILOVER_ALL_VIRTUAL_SYSTEMS";
 export const secondApproveCpFailover = (unit: CpFailoverUnit, requestId: string, revision: number) =>
   call<CpFailoverApproval>(`${failoverPath(unit.vendor)}/approvals/${encodeURIComponent(requestId)}/approve`, "POST", { clusterId: unit.clusterId, unitId: unit.unitId, revision });
+/** Withdraw a request that has not started a run; `revoked: false` = it was already withdrawn or used. */
+export const revokeCpFailoverApproval = (unit: CpFailoverUnit, approvalId: string) =>
+  call<{ revoked: boolean }>(`${failoverPath(unit.vendor)}/approvals/${encodeURIComponent(approvalId)}/revoke`, "POST", {});
 export const startCpFailover = (unit: CpFailoverUnit, binding: { requestId: string; revision: number; executionNonce: string; warningConfirmed: true }) =>
   call<{ runId: string }>(`${failoverPath(unit.vendor)}/runs`, "POST", { clusterId: unit.clusterId, unitId: unit.unitId, scheduledFor: null, ...binding });
 /** {@code scope}: only the bulk readiness run passes one, so its units share one business-hours confirmation. */
@@ -3463,11 +3466,40 @@ export interface LogFindingEnvelope {
   readonly time_basis: string;
 }
 
+/** One evidence line of a scenario card: what is counted, and its value (design section 5). */
+export interface LogScenarioCardLine {
+  readonly label: string;
+  readonly value: string;
+}
+
+/** A layer C scenario card of one device-day, derived by the server from the stored layer A findings (`card.memory.dimm`, `card.disk`). */
+export interface LogScenarioCard {
+  readonly card_id: string;
+  readonly name: string;
+  readonly device_id: string;
+  readonly window_day: string;
+  readonly state: "RAISED" | "NOT_EVALUATED";
+  readonly severity: LogFindingSeverity | null;
+  readonly severity_rule: string | null;
+  readonly provenance: string;
+  readonly labels: readonly string[];
+  readonly evidence: readonly LogScenarioCardLine[];
+  readonly action_text: string | null;
+  readonly finding_ids: readonly string[];
+  readonly review_state: string;
+  readonly reason: string | null;
+}
+
 export interface LogFindingsAnswer extends LogFindingEnvelope {
   readonly device_id: string | null;
   readonly days: number;
   readonly truncated: boolean;
   readonly findings: readonly LogFinding[];
+  /** Absent from a server that predates the cards. */
+  readonly cards?: readonly LogScenarioCard[];
+  /** False when the findings read reached its bound: a card may be missing or its counts partial. */
+  readonly cards_complete?: boolean;
+  readonly cards_counts?: string;
 }
 
 export interface LogCoverageSummary {

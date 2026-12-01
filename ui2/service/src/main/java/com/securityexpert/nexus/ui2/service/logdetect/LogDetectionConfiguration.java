@@ -131,6 +131,28 @@ public class LogDetectionConfiguration {
         }, Clock.systemUTC());
     }
 
+    /** The fleet log findings read side (design sections 3.4 and 9); names and vendor/model facts come from the device read port. */
+    @Bean
+    public LogFleetFindingReadService logFleetFindingReadService(LogDetectionRepository detection, LogTemplateRepository templates,
+            DeviceReadRepository devices) {
+        return new LogFleetFindingReadService(detection, templates, ids -> {
+            Map<String, String> names = new HashMap<>();
+            Set<String> wanted = new HashSet<>(ids);
+            for (var identity : devices.listNameIdentities()) {
+                if (wanted.contains(identity.deviceId()) && identity.hostname().isPresent()) names.put(identity.deviceId(), identity.hostname().get());
+            }
+            return names;
+        }, ids -> {
+            Map<String, LogFleetFindingReadService.DeviceFact> facts = new HashMap<>();
+            Set<String> wanted = new HashSet<>(ids);
+            for (var d : devices.listAll()) {
+                if (wanted.contains(d.deviceId())) facts.put(d.deviceId(), new LogFleetFindingReadService.DeviceFact(d.vendorHint(),
+                        d.observedModel().orElse(null)));
+            }
+            return facts;
+        }, Clock.systemUTC());
+    }
+
     @Bean
     public LogSuppressionRepository logSuppressionRepository(TransactionBoundary transactions) {
         return new JooqLogSuppressionRepository(transactions);

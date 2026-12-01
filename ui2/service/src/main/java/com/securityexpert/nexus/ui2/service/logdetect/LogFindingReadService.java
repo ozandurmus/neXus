@@ -46,6 +46,8 @@ public final class LogFindingReadService {
     private static final Pattern FINDING_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final int MAX_NOTE = 500;
+    /** Rows read for the cards of one device-day on the detail route. */
+    private static final int DAY_ROWS = 500;
 
     /** A refusal: HTTP status, stable code, sentence. */
     public record Refusal(int status, String code, String message) {
@@ -131,7 +133,35 @@ public final class LogFindingReadService {
         for (FindingRow r : rows) list.add(finding(r));
         attachSuppressions(list);
         body.put("findings", list);
+        // Layer C cards (design section 5) are read from the stored rows of the device, never from the filtered list: a
+        // severity or state filter must not remove the evidence a card counts.
+        boolean filtered = severity != null || state != null;
+        List<FindingRow> cardRows = filtered
+                ? repository.findings(new FindingQuery(deviceId, null, null, today().minusDays(boundedDays), bounded))
+                : rows;
+        putCards(body, cardRows, cardRows.size() < bounded, bootLookup(today().minusDays(boundedDays)), null);
         return Answer.ok(body);
+    }
+
+    /** {@code cards}: additive; {@code cards_complete} is false when the read of the rows reached its bound. */
+    private static void putCards(Map<String, Object> body, List<FindingRow> rows, boolean complete, LogScenarioCards.RebootLookup boots,
+            LogScenarioCards.PeerLookup peers) {
+        List<Map<String, Object>> cards = new ArrayList<>();
+        for (LogScenarioCards.Card c : LogScenarioCards.derive(rows, new LogScenarioCards.Lookups(boots, peers))) cards.add(c.toMap());
+        body.put("cards", cards);
+        body.put("cards_complete", complete);
+        body.put("cards_counts", "scenario cards derived from the stored layer A findings of the same device-day; a card names the findings it reads"
+                + (complete ? "" : "; the findings read reached its bound, so a card may be missing or its counts partial"));
+    }
+
+    /** Reboots per device-day from the stored kern.boot anchors, read once per device; a failed read is "not read". */
+    private LogScenarioCards.RebootLookup bootLookup(LocalDate since) {
+        Map<String, List<java.time.LocalDateTime>> byDevice = new LinkedHashMap<>();
+        return (device, day) -> {
+            List<java.time.LocalDateTime> anchors = byDevice.computeIfAbsent(device, d -> repository.bootAnchors(d, since));
+            int n = (int) anchors.stream().filter(t -> t.toLocalDate().equals(day)).count();
+            return Optional.of(new LogScenarioCards.Reboots(n, anchors.size() >= LogDetectionRepository.BOOT_ANCHOR_LIMIT));
+        };
     }
 
     public Answer finding(String findingId) {
@@ -145,7 +175,26 @@ public final class LogFindingReadService {
         attachSuppressions(List.of(shaped));
         peerOf(row.get()).ifPresent(p -> shaped.put("peer", p));
         body.put("finding", shaped);
+        FindingRow r = row.get();
+        List<FindingRow> dayRows = new ArrayList<>();
+        dayRows.add(r);
+        List<FindingRow> stored = repository.findings(new FindingQuery(r.deviceId(), null, null, r.windowDay(), DAY_ROWS));
+        for (FindingRow o : stored) {
+            if (o.windowDay().equals(r.windowDay()) && !o.findingId().equals(r.findingId())) dayRows.add(o);
+        }
+        putCards(body, dayRows, stored.size() < DAY_ROWS, bootLookup(r.windowDay()), this::cardPeer);
         return Answer.ok(body);
+    }
+
+    /** The peer of a card (detail route): the same answer as {@link #peerOf}; no registry wired is an UNKNOWN, never "no peer". */
+    private Optional<Map<String, Object>> cardPeer(FindingRow row) {
+        if (peer == null) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("state", LogFindingPeer.UNKNOWN);
+            m.put("reason", LogFindingPeer.PEER_NOT_RESOLVED);
+            return Optional.of(m);
+        }
+        return peerOf(row);
     }
 
     /**
