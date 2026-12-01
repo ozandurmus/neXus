@@ -2,6 +2,7 @@ import { useRef, useState } from "react";
 import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/material";
 import { DISABLED_STYLE } from "../shell/disabledStyle";
 import { statusWord } from "../shell/presenters";
+import { formatStamp } from "../shell/time";
 import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyLookupResult, type PolicyLookupDecision } from "../auth/adminApi";
 import { SnapshotFreshnessChip, isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 
@@ -168,6 +169,7 @@ export function PolicyLookupTab({ policies, policy, selectPolicy, openRule }: {
           <SnapshotFreshnessChip at={result.collectedAt} now={new Date()} />
         </Stack>
         <Decision decision={result} openRule={rule => openRule(result.policyId, rule)} />
+        <ExpiredScheduleNotes result={result} openRule={rule => openRule(result.policyId, rule)} />
         {result.parts.map((part, n) => <Box key={n} sx={{ mt: 1, pl: 2 }}>
           <Typography variant="body2">{part.querySource} → {part.queryDestination}</Typography>
           <Decision decision={part} openRule={rule => openRule(result.policyId, rule)} />
@@ -175,6 +177,30 @@ export function PolicyLookupTab({ policies, policy, selectPolicy, openRule }: {
         <Typography variant="body2">{result.limitations}</Typography>
       </Box>;
     })}
+  </Box>;
+}
+/** UTC reading of an instant (`2026-12-01 12:00`); an unparseable value is shown as it came. */
+function utcStamp(iso: string): string {
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? iso : d.toISOString().slice(0, 16).replace("T", " ");
+}
+/**
+ * Under the verdict: when rule schedules were judged, and the rules skipped because every schedule they name had provably
+ * ended. A rule whose schedule is not proven expired is not here; it keeps its UNKNOWN row above.
+ */
+export function ExpiredScheduleNotes({ result, openRule }: { result: Pick<PolicyLookupResult, "schedulesAsOf" | "skippedExpiredRules" | "skippedExpiredTotal">; openRule: (id: string) => void }) {
+  const skipped = result.skippedExpiredRules ?? [];
+  const total = Math.max(result.skippedExpiredTotal ?? 0, skipped.length);
+  if (!result.schedulesAsOf && total === 0) return null;
+  return <Box data-testid="lookup-schedules">
+    {result.schedulesAsOf && <Typography variant="body2">
+      Schedules evaluated as of {formatStamp(result.schedulesAsOf)} (UTC {utcStamp(result.schedulesAsOf)}).
+    </Typography>}
+    {total > 0 && <Typography variant="body2" component="div">
+      {total} {total === 1 ? "rule" : "rules"} skipped: their schedule had ended (proven).{" "}
+      {skipped.map(rule => <Button key={rule.ruleId} size="small" onClick={() => openRule(rule.ruleId)}>{rule.number} · {rule.name || "Unnamed rule"}</Button>)}
+      {total > skipped.length && <span>+{total - skipped.length} more</span>}
+    </Typography>}
   </Box>;
 }
 function Decision({ decision, openRule }: { decision: PolicyLookupDecision; openRule: (id: string) => void }) {

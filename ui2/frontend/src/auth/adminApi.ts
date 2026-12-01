@@ -2784,8 +2784,12 @@ export interface PolicyLookupDecision {
   verdict: "ALLOWED" | "DENIED" | "PARTIAL" | "UNKNOWN"; lookupReason: string;
   decidingRule: PolicyLookupRule | null; undecidableRules: PolicyLookupRule[];
 }
+/** A rule the lookup left out because every schedule it names is proven expired (skippedExpiredTotal counts all of them; the rows are capped). */
+export interface PolicyLookupSkippedRule { ruleId: string; number: number; name: string }
 export interface PolicyLookupResult extends PolicyLookupDecision {
   policyId: string; collectedAt: string; limitations: string;
+  /** The instant rule schedules were judged at (absent from a result stored before it existed). */
+  schedulesAsOf?: string; skippedExpiredRules?: PolicyLookupSkippedRule[]; skippedExpiredTotal?: number;
   query: { querySource: string; queryDestination: string; queryService: string };
   parts: (PolicyLookupDecision & { querySource: string; queryDestination: string })[];
 }
@@ -3567,7 +3571,13 @@ export interface LogSuppression {
   readonly suppression_id: string;
   readonly rule_kind: "MARKER" | "TEMPLATE";
   readonly rule_key: string;
+  /** DEVICES: `device_ids` lists 1 to 20 devices. COHORT: no devices; every device of `cohort_vendor` with log source `cohort_source_key`. */
+  readonly scope?: "DEVICES" | "COHORT";
   readonly device_ids: readonly string[];
+  readonly cohort_vendor?: string;
+  readonly cohort_source_key?: string;
+  /** "Cohort: Check Point, source cp messages" (closed words; no device name). */
+  readonly cohort_label?: string;
   readonly state: "ACTIVE" | "EXPIRED" | "REVOKED";
   readonly reason: string;
   readonly created_at: string;
@@ -3576,8 +3586,24 @@ export interface LogSuppression {
   readonly revoke_reason: string | null;
 }
 
+/** The cohort a suppression of one device's finding would name (design 6.4: same vendor and same source). */
+export interface LogCohortPreview {
+  /** False when the device's vendor is not stored or no stored device of that vendor has coverage of the source. */
+  readonly available: boolean;
+  readonly vendor?: string;
+  readonly vendor_words?: string;
+  readonly source_key?: string;
+  readonly source_words?: string;
+  /** Stored devices of the vendor with log coverage of the source today. */
+  readonly devices?: number;
+  readonly counts?: string;
+  readonly note?: string;
+}
+
 export interface LogSuppressionsAnswer {
   readonly suppressions: readonly LogSuppression[];
+  /** Present when the request named a device and a source (see {@link getLogCohortPreview}). */
+  readonly cohort_preview?: LogCohortPreview;
   readonly include: "active" | "expired";
   readonly counts: string;
   /** Whether this session may create and revoke; decided by the server, so no role is read here. */
@@ -3587,7 +3613,15 @@ export interface LogSuppressionsAnswer {
 export const getLogSuppressions = (includeExpired = false) =>
   call<LogSuppressionsAnswer>(`/api/v2/log-suppressions${includeExpired ? "?include=expired" : ""}`, "GET");
 
-export const createLogSuppression = (body: { readonly rule_key: string; readonly device_ids: readonly string[]; readonly days: number; readonly reason: string }) =>
+export const getLogCohortPreview = (deviceId: string, sourceKey: string) =>
+  call<LogSuppressionsAnswer>(
+    `/api/v2/log-suppressions?cohort_device_id=${encodeURIComponent(deviceId)}&cohort_source_key=${encodeURIComponent(sourceKey)}`, "GET");
+
+export type LogSuppressionRequest =
+  | { readonly rule_key: string; readonly device_ids: readonly string[]; readonly days: number; readonly reason: string }
+  | { readonly rule_key: string; readonly scope: "COHORT"; readonly vendor: string; readonly source_key: string; readonly days: number; readonly reason: string };
+
+export const createLogSuppression = (body: LogSuppressionRequest) =>
   call<{ readonly suppression: LogSuppression }>("/api/v2/log-suppressions", "POST", body);
 
 export const revokeLogSuppression = (suppressionId: string, reason: string) =>

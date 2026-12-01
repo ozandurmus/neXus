@@ -155,6 +155,8 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
             Map.entry("GET /api/v2/policy/policies/*/insights.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/proposal", ActionRegistry.POLICY_READ),
+            // Rule object usage ledger step L6 (amendment 6.4, 6.8): the rule-day coverage words of one rule; read-only, the existing action.
+            Map.entry("GET /api/v2/policy/policies/*/rule-usage-coverage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rules", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes.csv", ActionRegistry.POLICY_READ),
