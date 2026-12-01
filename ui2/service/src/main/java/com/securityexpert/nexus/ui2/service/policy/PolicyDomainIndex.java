@@ -18,7 +18,10 @@ final class PolicyDomainIndex {
     static final String RULES_INCOMPLETE = "Rule collection is incomplete for this domain.";
     static final String UNRESOLVED = "Some rule or group references could not be resolved.";
     static final String DYNAMIC = "Dynamic group membership is not evaluated.";
-    static final String PAN_RULEBASES = "NAT, decryption and other non-security rulebases are not collected.";
+    /** Security, NAT and default rules are collected and counted; every other rulebase of the same responses is not (PANINV-21). */
+    static final String PAN_RULEBASES = "Decryption, application override, policy-based forwarding, QoS, DoS and authentication rulebases are not collected.";
+    static final String PAN_OBJECT_TAGS = "Object tags and dynamic address group filters are not counted.";
+    static final String PAN_OUTSIDE_READS = "References from templates, template stacks, Panorama settings and firewall-local rules are not collected.";
     static final String PAN_OTHER_GROUPS = "References from other device groups are not counted.";
     static final String CP_OUTSIDE = "VPN, gateway topology and threat prevention references are not collected.";
     static final String ASA_OUTSIDE = "NAT, VPN filter, class-map and non-access-group references are not collected.";
@@ -30,7 +33,8 @@ final class PolicyDomainIndex {
     static final String TAG_REFERENCES = "Tag references are not counted.";
     /** Fixed vocabulary: the only reason texts that may pass the AIView projection. */
     static final Set<String> REASONS = Set.of(NO_RULES, RULES_INCOMPLETE, UNRESOLVED, DYNAMIC, PAN_RULEBASES, PAN_OTHER_GROUPS,
-        CP_OUTSIDE, ASA_OUTSIDE, FGT_OUTSIDE, UNUSED_NOT_COLLECTED, NOT_IN_INVENTORY, MANAGEMENT_IN_USE, CONTRADICTION, TAG_REFERENCES);
+        CP_OUTSIDE, ASA_OUTSIDE, FGT_OUTSIDE, UNUSED_NOT_COLLECTED, NOT_IN_INVENTORY, MANAGEMENT_IN_USE, CONTRADICTION, TAG_REFERENCES,
+        PAN_OBJECT_TAGS, PAN_OUTSIDE_READS);
 
     final List<Map<String, Object>> objects = new ArrayList<>();
     final List<Map<String, Object>> duplicates = new ArrayList<>();

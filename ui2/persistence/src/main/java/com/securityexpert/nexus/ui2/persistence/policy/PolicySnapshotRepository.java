@@ -64,6 +64,15 @@ public final class PolicySnapshotRepository {
             return List.copyOf(entries);
         });
     }
+    /** One stored Palo Alto device-group snapshot of a source, without its document: the container and the row version. */
+    public record SourceSnapshot(String policyId, String containerId, String collectedAt, String version) {}
+    /** The stored Palo Alto snapshots of one source (one per device group), by id; the version changes whenever the content does. */
+    public List<SourceSnapshot> panSnapshots(String sourceId) {
+        return transactions.inTransaction(db -> db.fetch("select policy_id, metadata->>'containerId' as container, metadata->>'collectedAt' as collected, "
+                + VERSION + " as version from policy_snapshot where metadata->>'sourceId' = {0} and metadata->>'vendor' = 'PAN' order by policy_id", sourceId)
+            .map(row -> new SourceSnapshot(row.get("policy_id", String.class), row.get("container", String.class),
+                row.get("collected", String.class), row.get("version", String.class))));
+    }
     public Optional<String> find(String id) {
         return transactions.inTransaction(db -> db.fetch("select snapshot::text as snapshot from policy_snapshot where policy_id = {0}", id)
                 .stream().findFirst().map(row -> row.get("snapshot", String.class)));
@@ -157,6 +166,21 @@ public final class PolicySnapshotRepository {
                 + "(select rule_key from policy_rule_history where policy_id = {0} and rule_id = {1})) "
                 + "order by collected_at desc, revision_id desc limit 200 offset {2}", policyId, ruleId, (long) page * 200)
                 .map(row -> row.get("revision", String.class)));
+    }
+    /** One recorded rule change (added or modified): the history rule key and the snapshot rule id; no field content. */
+    public record RuleChange(String ruleKey, String ruleId) {}
+    /**
+     * The rules recorded as added or modified inside {@code [dayStart, dayEnd)} (amendment ROU section 6.4, RULE_CHANGED). An
+     * entry's time is the rule's own last-modified time when it is readable, else the collection time (the same clock as the
+     * change report); the first capture of a policy is not a change and is left out, as are removed entries and every field value.
+     */
+    public List<RuleChange> ruleChangesInDay(String policyId, java.time.Instant dayStart, java.time.Instant dayEnd) {
+        return transactions.inTransaction(db -> db.fetch("select distinct rule_key, rule_id from policy_rule_history "
+                + "where policy_id = {0} and change_type in ('added', 'modified') and not initial_capture "
+                + "and coalesce(fn_policy_change_time(changed_on), collected_at) >= {1}::timestamptz "
+                + "and coalesce(fn_policy_change_time(changed_on), collected_at) < {2}::timestamptz "
+                + "order by rule_key, rule_id", policyId, dayStart.toString(), dayEnd.toString())
+                .map(row -> new RuleChange(row.get("rule_key", String.class), row.get("rule_id", String.class))));
     }
     /**
      * SQL twin of {@code PolicySnapshot#ruleComplete} over a stored snapshot document: true when some failure is neither

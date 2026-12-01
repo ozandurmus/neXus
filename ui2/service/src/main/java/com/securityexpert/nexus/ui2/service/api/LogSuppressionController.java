@@ -26,10 +26,12 @@ import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 /**
- * Suppression of a finding rule on chosen devices (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 7.3 and 9). The list is
+ * Suppression of a finding rule on chosen devices or on a cohort of one vendor and one log source (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 7.3 and 9). The list is
  * {@code system_log_read} (aiview included, masked like every other read: its free text passes both text maskers); creating
  * and revoking are {@code log_finding_suppress} and {@code log_finding_unsuppress}: security_admin only, never aiview, never a
- * machine session, audited. Errors carry a closed code and a fixed sentence, never the input.
+ * machine session, audited. The list also answers, for {@code cohort_device_id} and {@code cohort_source_key}, the cohort a
+ * suppression of that device's finding would name (the stored vendor words and the device count; never a device name).
+ * Errors carry a closed code and a fixed sentence, never the input.
  */
 @RestController
 public final class LogSuppressionController {
@@ -45,11 +47,12 @@ public final class LogSuppressionController {
 
     @GetMapping("/api/v2/log-suppressions")
     public ResponseEntity<Map<String, Object>> list(@RequestParam(value = "include", required = false) String include,
-            HttpServletRequest request) {
+            @RequestParam(value = "cohort_device_id", required = false) String cohortDeviceId,
+            @RequestParam(value = "cohort_source_key", required = false) String cohortSourceKey, HttpServletRequest request) {
         if (include != null && !include.equals("expired")) {
             return error(new LogFindingReadService.Refusal(400, "SUPPRESSION_INCLUDE_INVALID", "include is expired or absent."));
         }
-        var answer = service.list(include != null);
+        var answer = service.list(include != null, cohortDeviceId, cohortSourceKey);
         if (answer.isOk()) {
             // Whether this session may create and revoke, decided here by the same check the writes make, so a client offers the
             // action only to a session that holds it and never has to read a role token.

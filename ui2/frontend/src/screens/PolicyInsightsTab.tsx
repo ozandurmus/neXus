@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
-import { downloadPolicyInsights, getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage } from "../auth/adminApi";
+import { downloadPolicyInsights, getPolicyInsights, responsesAreMasked, type InsightGrade, type InsightType, type PolicyInsight, type PolicyInsightCounts, type PolicyInsightNotEvaluable, type PolicyInsightsPage, type PolicyPanObjects } from "../auth/adminApi";
 import { downloadText } from "./DeviceShared";
 import { ChangeListPanel, InsightDetail } from "./PolicyInsightDetail";
 import { PolicyProposalPanel } from "./PolicyProposalPanel";
 import { vendorWord } from "./policyHaPairsModel";
-import { policyFailureText } from "./PolicyRuleViewer";
+import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import { GRADE_EXPLAIN, TYPE_LABEL, changeItem, changeListCsv, changeListText, insightGradeColor, insightSuggestion, loadChangeList, raiseText, saveChangeList, withChange, withoutChange,
   type ChangeItem, type SuggestedAction } from "./policyInsightActions";
 import { formatStamp } from "../shell/time";
@@ -36,6 +36,41 @@ export function packageNumbers(counts: PolicyInsightCounts): PackageNumbers {
 }
 
 const MAX_WAITING_ROWS = 10;
+/** Chain scopes listed before "+N more": a chain is a handful of levels, the cap only guards a very deep hierarchy. */
+export const MAX_SCOPE_ROWS = 6;
+
+/** The scope word of a Palo Alto object row: Shared by its fixed word, a device group by its name (masked by the service in AIView), never a guessed name. */
+export const scopeWord = (scope: { scopeKind?: string; scopeName?: string | null }) =>
+  scope.scopeKind === "SHARED" ? "Shared" : scope.scopeName ? scope.scopeName : "an unnamed device group";
+
+/**
+ * What the Palo Alto I11 and I12 counts count (contract 4.3): the fixed sentence, the scopes the objects are defined in with
+ * their own counts, "+N more" when the scope list is capped, and the age of the oldest evidence used. Server words and counts only.
+ */
+export function PanObjectsBlock({ panObjects }: { panObjects: PolicyPanObjects }) {
+  const shown = panObjects.scopes.slice(0, MAX_SCOPE_ROWS), rest = panObjects.scopes.length - shown.length;
+  const totals = panObjects.scopes.reduce((sum, s) => ({ objects: sum.objects + s.objects, indicated: sum.indicated + s.indicated, notEvaluable: sum.notEvaluable + s.notEvaluable, duplicateSets: sum.duplicateSets + s.duplicateSets }),
+    { objects: 0, indicated: 0, notEvaluable: 0, duplicateSets: 0 });
+  return <Box role="region" aria-label="What the object counts count" data-pan-objects sx={{ my: 2, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2, bgcolor: m3.scLowest }}>
+    <Typography variant="body2" sx={{ fontWeight: 600 }}>Objects counted by I11 and I12</Typography>
+    <Typography variant="caption" display="block" data-pan-objects-note sx={{ color: m3.onSurfaceVar }}>{panObjects.countsNote}</Typography>
+    <Typography variant="caption" display="block" data-pan-objects-totals>
+      {n(totals.objects)} {totals.objects === 1 ? "object" : "objects"} defined in {n(panObjects.scopes.length)} {panObjects.scopes.length === 1 ? "scope" : "scopes"} · {n(totals.indicated)} unreferenced (I11, INDICATED)
+      · {n(totals.notEvaluable)} could not be judged (I11, NOT_EVALUABLE) · {n(totals.duplicateSets)} duplicate {totals.duplicateSets === 1 ? "set" : "sets"} (I12)</Typography>
+    <Box component="ul" aria-label="Objects by scope" sx={{ m: 0, mt: 0.5, pl: 2.5, display: "grid", gap: 0.25 }}>
+      {shown.map(s => <Box component="li" key={s.scopeRef} data-pan-scope={s.scopeKind} sx={{ fontSize: 12 }}>
+        <b>{scopeWord(s)}</b> · {n(s.objects)} {s.objects === 1 ? "object" : "objects"} defined · {n(s.referenced)} referenced · {n(s.indicated)} unreferenced
+        · {n(s.notEvaluable)} not evaluable · {n(s.duplicateSets)} duplicate {s.duplicateSets === 1 ? "set" : "sets"}
+        {s.collectedAt ? <> · collected {formatStamp(s.collectedAt)}</> : " · collection time UNKNOWN"}</Box>)}
+      {rest > 0 && <Box component="li" data-pan-scope-more sx={{ fontSize: 12, color: m3.onSurfaceVar }}>+{n(rest)} more {rest === 1 ? "scope" : "scopes"}</Box>}
+    </Box>
+    {panObjects.oldestCollectedAt
+      ? <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-pan-objects-age>
+        <Typography variant="caption">Oldest evidence used was collected {formatStamp(panObjects.oldestCollectedAt)}:</Typography>
+        <SnapshotFreshnessChip at={panObjects.oldestCollectedAt} now={new Date()} /></Stack>
+      : <Typography variant="caption" display="block" data-pan-objects-age>Evidence age: UNKNOWN</Typography>}
+  </Box>;
+}
 
 function PackageOverview({ counts, complete, collectedAt }: { counts: PolicyInsightCounts; complete: boolean | undefined; collectedAt: string | undefined }) {
   const p = packageNumbers(counts);
@@ -90,7 +125,7 @@ function NotEvaluableBlock({ rows }: { rows: readonly PolicyInsightNotEvaluable[
     <Box component="ul" sx={{ m: 0, mt: 0.5, pl: 2.5, display: "grid", gap: 0.5 }}>
       {rows.map(r => <Box component="li" key={`${r.insightType}:${r.evidence.join("|")}`} data-not-evaluable-type={r.insightType} sx={{ fontSize: 13 }}>
         <b>{r.insightType} {TYPE_LABEL[r.insightType] ?? "UNKNOWN"}</b>: {r.evidence.join(" ")} ·{" "}
-        {r.rules === null ? "the whole package" : `${n(r.rules)} ${r.rules === 1 ? "rule" : "rules"}`} · Raise to: {raiseText(r)}</Box>)}
+        {r.objects != null ? `${n(r.objects)} ${r.objects === 1 ? "object" : "objects"}` : r.rules === null ? "the whole package" : `${n(r.rules)} ${r.rules === 1 ? "rule" : "rules"}`} · Raise to: {raiseText(r)}</Box>)}
     </Box>
   </Box>;
 }
@@ -146,7 +181,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   };
   // A type with a null rule count was not evaluated for the whole package: its chip says so instead of a number.
   const notEvaluable = data?.notEvaluable ?? [];
-  const wholePackage = new Set(notEvaluable.filter(r => r.rules === null).map(r => r.insightType));
+  const wholePackage = new Set(notEvaluable.filter(r => r.rules === null && r.objects == null).map(r => r.insightType));
   if (!policy) return <Typography role="status">Select a stored policy to view insights.</Typography>;
   return <Box role="tabpanel" aria-label="Insights">
     {data && !data.supported
@@ -180,6 +215,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
         · {n(data.safeReorder.notProven)} not proven (work budget){data.safeReorder.notEvaluable.length > 0
           ? ` · not evaluated: ${data.safeReorder.notEvaluable.map(r => `${n(r.rules)} ${r.reorderReason}`).join(", ")}` : ""}</Typography>}
       <NotEvaluableBlock rows={notEvaluable} />
+      {data.panObjects && <PanObjectsBlock panObjects={data.panObjects} />}
       <Stack direction="row" gap={1} flexWrap="wrap" sx={{ my: 2 }} aria-label="Insights by type">
         {INSIGHT_TYPES.map(t => <Chip key={t} label={`${t} ${TYPE_LABEL[t]}: ${wholePackage.has(t) ? "not evaluated" : data.byType?.[t] ?? 0}`} title={wholePackage.has(t) ? "Not evaluated for this package; see the list below. This is not a count of zero." : undefined} color={type === t ? "primary" : "default"} onClick={() => { setType(type === t ? "" : t); setPage(0); }} />)}
       </Stack>
@@ -215,7 +251,9 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
           <TableCell><Button size="small" tabIndex={-1} aria-label={`Open ${insight.insightType} detail`}>{insight.insightType} · {TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}</Button></TableCell>
           <TableCell>{insight.rules.length > 0
             ? insight.rules.map(r => `#${r.number || "?"} ${r.name}`).join(" · ")
-            : `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} (${insight.insightScope === "domain" ? "domain-wide" : "package"})`}</TableCell>
+            : typeof insight.counter?.scopeKind === "string"
+              ? `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} defined in ${scopeWord({ scopeKind: insight.counter.scopeKind, scopeName: typeof insight.counter.scopeName === "string" ? insight.counter.scopeName : null })}`
+              : `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} (${insight.insightScope === "domain" ? "domain-wide" : "package"})`}</TableCell>
           <TableCell>{insightSuggestion(insight)}</TableCell>
           <TableCell><Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} title={GRADE_EXPLAIN[insight.evidenceGrade]} /></TableCell>
           <TableCell><Typography variant="caption">{raiseText(insight)}</Typography></TableCell>

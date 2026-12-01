@@ -472,6 +472,7 @@
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run": "agent_operations",
     "policy_change_event_trigger__fact_check": "java_feature",
     "policy_change_event_trigger__scheduling_safeguards": "java_feature",
+    "policy_change_event_trigger__claim_column_and_settings": "java_feature",
     "policy_change_event_trigger__intake_pod": "java_feature",
     "policy_change_event_trigger__cp_pilot": "java_feature",
     "script_execution_module__slices_1_2_runner": "java_feature",
@@ -547,7 +548,9 @@
     "policy_time_objects__fortigate_schedule": "java_feature",
     "log_detection_engine_design_open_questions__scenario_cards_dimm_disk": "java_feature",
     "failover_controlled_execution__withdraw_request_button": "java_feature",
-    "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature"
+    "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature",
+    "log_detection_engine_design_open_questions__suppress_cohort_scope": "java_feature",
+    "log_detection_engine_design_open_questions__fleet_not_evaluated_counts": "java_feature"
   },
   "converted_lessons": [
     {

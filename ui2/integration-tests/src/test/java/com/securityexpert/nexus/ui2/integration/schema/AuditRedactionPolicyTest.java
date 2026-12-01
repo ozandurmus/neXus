@@ -348,6 +348,7 @@ class AuditRedactionPolicyTest {
             "jobs.state", "jobs.submitted_at", "jobs.submitted_by_actor_fingerprint",
             "jobs.submitted_in_business_hours",
             "jobs.target_device_id", "jobs.target_kind", "jobs.target_ref", "jobs.terminal_reason",
+            "jobs.trigger_event_id", "jobs.trigger_event_source_id", "jobs.trigger_vendor", "jobs.trigger_window_exemption",
             "jobs.window_bypass_role",
             // lifecycle_catalog
             "lifecycle_catalog.catalog_id", "lifecycle_catalog.end_of_engineering",
@@ -928,6 +929,8 @@ class AuditRedactionPolicyTest {
             "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
+            // V289: the cohort scope's closed words, classified in the policy (tier 2) rather than in the presentation register
+            "log_finding_suppression.scope", 2, "log_finding_suppression.cohort_vendor", 2, "log_finding_suppression.cohort_source_key", 2,
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,
             "rou_ledger_gateway_alias.log_value", 2, "rou_ledger_gateway_alias.confirmed_by", 2,
             "rou_ledger_value_set.sealed_payload", 1, "rou_ledger_value_set.wrapped_data_key", 1,
@@ -936,6 +939,7 @@ class AuditRedactionPolicyTest {
             "pan_policy_object_inventory.scope_name", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
+            "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
             // V161: keyed content identities are redacted like the anchors.
             "system_log_chunk.plaintext_hmac", 2, "system_log_file.content_hmac", 2,
             // V184: a device virtual-router name.
