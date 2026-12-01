@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.policy.fortigate;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.Address6Object;
 import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.AddressGroup;
 import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.AddressGroup6;
@@ -21,6 +22,7 @@ import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.VipGr
 import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.VipObject;
 import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.Zone;
 
+import java.time.DayOfWeek;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
@@ -411,6 +413,8 @@ public final class FortiGateConfigPolicyParser {
                         entry.scalar("description"));
                 vb.zones.put(z.name(), z);
             }
+            case "firewall schedule onetime" -> vb.addSchedule(entry.name, oneTimeSchedule(entry));
+            case "firewall schedule recurring" -> vb.addSchedule(entry.name, recurringSchedule(entry));
             case "firewall address" -> {
                 AddressObject addr = parseAddressObject(entry);
                 vb.addresses.put(addr.name(), addr);
@@ -777,6 +781,69 @@ public final class FortiGateConfigPolicyParser {
                 unparsed);
     }
 
+    /**
+     * FortiOS one-time schedule (A0-FG-5 schedule objects): {@code set start "HH:MM YYYY/MM/DD"} and the same for end.
+     * Any value that does not read is UNKNOWN, never an open or always-on schedule.
+     */
+    static PolicySchedule oneTimeSchedule(EntryBuffer entry) {
+        try {
+            String start = onetimeDate(entry.list("start"));
+            String end = onetimeDate(entry.list("end"));
+            if (start == null || end == null || start.compareTo(end) > 0) return PolicySchedule.unknown();
+            return new PolicySchedule("one-time", start, end,
+                    List.of(new PolicySchedule.Window(List.of(), List.of(), start, end)), "UTC", false);
+        } catch (RuntimeException unreadable) {
+            return PolicySchedule.unknown();
+        }
+    }
+
+    private static String onetimeDate(List<String> value) {
+        if (value.size() != 2) return null;
+        String[] hm = value.get(0).split(":", 2);
+        String[] ymd = value.get(1).split("/", 3);
+        if (hm.length != 2 || ymd.length != 3) return null;
+        return PolicySchedule.date(ymd[0] + "-" + ymd[1] + "-" + ymd[2] + "T" + PolicySchedule.hour(value.get(0)));
+    }
+
+    /**
+     * FortiOS recurring schedule: {@code set day <names>}, {@code set start HH:MM}, {@code set end HH:MM}. An empty or
+     * unknown day list is UNKNOWN: no default day set is assumed.
+     */
+    static PolicySchedule recurringSchedule(EntryBuffer entry) {
+        try {
+            List<String> names = entry.list("day");
+            String start = entry.scalar("start");
+            String end = entry.scalar("end");
+            if (names.isEmpty() || start == null || end == null) return PolicySchedule.unknown();
+            List<Integer> days = new ArrayList<>();
+            for (String n : names) {
+                DayOfWeek d = dayOfWeek(n);
+                if (d == null) return PolicySchedule.unknown();
+                days.add(d.getValue());
+            }
+            String from = PolicySchedule.hour(start);
+            String to = PolicySchedule.hour(end);
+            if (from.compareTo(to) > 0) return PolicySchedule.unknown();
+            return new PolicySchedule("recurring", null, null,
+                    List.of(new PolicySchedule.Window(days, List.of(), from, to)), "UTC", false);
+        } catch (RuntimeException unreadable) {
+            return PolicySchedule.unknown();
+        }
+    }
+
+    private static DayOfWeek dayOfWeek(String name) {
+        return switch (name.toLowerCase(Locale.ROOT)) {
+            case "monday" -> DayOfWeek.MONDAY;
+            case "tuesday" -> DayOfWeek.TUESDAY;
+            case "wednesday" -> DayOfWeek.WEDNESDAY;
+            case "thursday" -> DayOfWeek.THURSDAY;
+            case "friday" -> DayOfWeek.FRIDAY;
+            case "saturday" -> DayOfWeek.SATURDAY;
+            case "sunday" -> DayOfWeek.SUNDAY;
+            default -> null;
+        };
+    }
+
     private static int sectionConfigDepth(Deque<String> stack) {
         if (stack.isEmpty()) return 1;
         String outermost = stack.peekLast();
@@ -968,6 +1035,7 @@ public final class FortiGateConfigPolicyParser {
         final Map<String, Zone> zones = new LinkedHashMap<>();
         final Map<String, Set<String>> sdwanZoneMembers = new LinkedHashMap<>();
         final Map<String, AddressObject> addresses = new LinkedHashMap<>();
+        final Map<String, PolicySchedule> schedules = new LinkedHashMap<>();
         final Map<String, AddressGroup> addressGroups = new LinkedHashMap<>();
         final Map<String, Address6Object> addresses6 = new LinkedHashMap<>();
         final Map<String, AddressGroup6> addressGroups6 = new LinkedHashMap<>();
@@ -1010,6 +1078,11 @@ public final class FortiGateConfigPolicyParser {
                             incoming.role() != null ? incoming.role() : existing.role()));
         }
 
+        void addSchedule(String name, PolicySchedule schedule) {
+            // A name defined twice in the VDOM is ambiguous: neither definition is trusted.
+            schedules.put(name, schedules.containsKey(name) ? PolicySchedule.unknown() : schedule);
+        }
+
         VdomConfig build() {
             Map<String, SdwanZone> builtSdwan = new LinkedHashMap<>();
             for (var e : sdwanZoneMembers.entrySet()) {
@@ -1033,6 +1106,7 @@ public final class FortiGateConfigPolicyParser {
                     centralSnatRules,
                     policies,
                     nonEvaluatedPolicies,
+                    schedules,
                     new VdomCounters(
                             parsedPolicies,
                             unparsedPolicies,

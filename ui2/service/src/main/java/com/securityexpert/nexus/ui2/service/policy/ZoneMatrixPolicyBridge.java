@@ -22,7 +22,7 @@ public final class ZoneMatrixPolicyBridge {
 
     public static final int RULE_WORK_BUDGET = PolicyHygiene.RULE_WORK;
     public static final int HYGIENE_WORK_BUDGET = PolicyHygiene.TOTAL_WORK;
-    public static final Duration SCHEDULE_TIMEZONE_MARGIN = Duration.ofHours(14);
+    public static final Duration SCHEDULE_TIMEZONE_MARGIN = PolicySchedule.UNKNOWN_TIMEZONE_EXPIRY_MARGIN;
 
     static final long IPV4_MAX_LONG = 0xFFFF_FFFFL;
 

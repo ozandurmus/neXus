@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvaluator.*;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.*;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.*;
@@ -246,7 +247,7 @@ class ZoneMatrixEvaluatorTest {
         objects.put("https", svc("https", "HTTPS", "tcp/443"));
         objects.put("sched-ended", new PolicyObject("sched-ended", "OLD-MAINT", "schedule", List.of(), List.of(), "RESOLVED",
                 new PolicySchedule("one-time", "2026-10-01T00:00:00Z", "2026-10-02T00:00:00Z", List.of(), "UTC", true)));
-        // Unknown timezone ended only 2 hours ago (< 14h margin) -> NOT ended yet, stays TIME_IGNORED!
+        // Unknown timezone ended only 2 hours ago (< 26h margin) -> NOT ended yet, stays TIME_IGNORED!
         objects.put("sched-recent-unknown-tz", new PolicyObject("sched-recent-unknown-tz", "RECENT-LOCAL", "schedule", List.of(), List.of(), "RESOLVED",
                 new PolicySchedule("one-time", "2026-11-15T01:00", "2026-11-15T07:00", List.of(), "UTC", false)));
 
@@ -283,6 +284,36 @@ class ZoneMatrixEvaluatorTest {
         RuleEvaluation marginRule = res.rules().stream().filter(r -> "r-margin".equals(r.ruleId())).findFirst().orElseThrow();
         assertEquals(OUTCOME_VIOLATION, marginRule.outcome());
         assertTrue(marginRule.flags().contains("TIME_IGNORED"));
+    }
+
+    @Test
+    void unknownTimezoneOneTimeScheduleEndsOnlyPast26hMarginLikeHygiene() {
+        // Synthetic one-time end, wall-clock text with unknown offset: 20 h before NOW is still inside the 26 h proof bound.
+        assertEquals(0, unknownTzScheduleEndedAgo(Duration.ofHours(20)).notApplicable().scheduleEnded());
+        RuleEvaluation stillOpen = unknownTzScheduleEndedAgo(Duration.ofHours(20)).rules().get(0);
+        assertTrue(stillOpen.flags().contains("TIME_IGNORED"));
+        // 27 h before NOW is past the bound: the schedule counts as ended, as PolicySchedule.status reports "expired".
+        assertEquals(1, unknownTzScheduleEndedAgo(Duration.ofHours(27)).notApplicable().scheduleEnded());
+    }
+
+    private static EvaluationResult unknownTzScheduleEndedAgo(Duration ago) {
+        var fx = buildStandardMatrix(null);
+        String endText = java.time.LocalDateTime.ofInstant(NOW.minus(ago), ZoneOffset.UTC)
+                .truncatedTo(java.time.temporal.ChronoUnit.MINUTES).toString();
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        objects.put("obj-any", OBJ_ANY);
+        objects.put("u1", addr("u1", "USER", "192.0.2.0/26"));
+        objects.put("d1", addr("d1", "DB", "203.0.113.0/26"));
+        objects.put("https", svc("https", "HTTPS", "tcp/443"));
+        objects.put("sched-unknown-tz", new PolicyObject("sched-unknown-tz", "LOCAL-MAINT", "schedule", List.of(), List.of(), "RESOLVED",
+                new PolicySchedule("one-time", null, endText, List.of(), "UTC", false)));
+        Map<String, List<String>> zonesAny = Map.of("from", List.of("any"), "to", List.of("any"));
+        Rule rule = rule("r-tz", 1, "UnknownTzWindow", true,
+                new Cell(List.of("u1"), false), new Cell(List.of("d1"), false), new Cell(List.of("https"), false), ANY_CELL, "allow",
+                Map.of("from", List.of("any"), "to", List.of("any"), "schedule", List.of("sched-unknown-tz")));
+        PolicySnapshot snap = new PolicySnapshot(meta("pol-tz", "PAN", "PAN-Schedules"),
+                List.of(panSection("pol-tz", "pre-rulebase", "Pre rules", List.of(rule))), objects);
+        return ZoneMatrixEvaluator.evaluate(snap, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
     }
 
     @Test

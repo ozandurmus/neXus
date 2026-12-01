@@ -785,6 +785,89 @@ class FortiGatePolicyParserAndMapperTest {
 
     // ---- FGT_CONFIG_UNBALANCED: block-structure damage must leave a collection failure on every VDOM snapshot ----
 
+    @Test
+    void resolvesOneTimeScheduleObjectToBoundedOneTimeKind() {
+        Rule rule = scheduleRule(scheduleConfig("SCH-MAINT-STYLE", ""));
+        assertEquals(List.of("SCH-MAINT-STYLE"), rule.extras().get("time"));
+        assertEquals(List.of("one-time", "2026-11-01T08:00", "2026-11-30T18:00"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void resolvesRecurringScheduleObjectToWindowsOfNamedDays() {
+        Rule rule = scheduleRule(scheduleConfig("SCH-WORK-192", ""));
+        assertEquals(List.of("recurring", "1,2,3,4,5|08:00-17:00"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void missingScheduleObjectResolvesToUnknownNeverActive() {
+        Rule rule = scheduleRule(scheduleConfig("SCH-NOT-DEFINED-192", ""));
+        assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void scheduleGroupIsNotResolvedAndReadsUnknown() {
+        String groupBlock = """
+                config firewall schedule group
+                    edit "SCH-GROUP-192"
+                        set member "SCH-WORK-192"
+                    next
+                end
+                """;
+        Rule rule = scheduleRule(scheduleConfig("SCH-GROUP-192", groupBlock));
+        assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void alwaysScheduleKeepsNoTimeScheduleKey() {
+        Rule rule = scheduleRule(scheduleConfig("always", ""));
+        assertNull(rule.extras().get("time"));
+        assertFalse(rule.extras().containsKey("time-schedule"));
+    }
+
+    private static String scheduleConfig(String policySchedule, String extraBlock) {
+        return """
+                #config-version=FGVM64-7.4.8-FW-build2795-250521:opmode=0:vdom=0:user=admin
+                config firewall schedule onetime
+                    edit "SCH-MAINT-STYLE"
+                        set start 08:00 2026/11/01
+                        set end 18:00 2026/11/30
+                    next
+                end
+                config firewall schedule recurring
+                    edit "SCH-WORK-192"
+                        set day monday tuesday wednesday thursday friday
+                        set start 08:00
+                        set end 17:00
+                    next
+                end
+                """ + extraBlock + """
+                config firewall policy
+                    edit 1
+                        set name "P-SCHED-192"
+                        set srcintf "port1"
+                        set dstintf "port2"
+                        set srcaddr "all"
+                        set dstaddr "all"
+                        set action accept
+                        set schedule "%s"
+                        set service "ALL"
+                    next
+                end
+                """.formatted(policySchedule);
+    }
+
+    private static Rule scheduleRule(String text) {
+        Section main = null;
+        for (PolicySnapshot s : mapText(text)) {
+            for (Section sec : s.sections()) {
+                if (sec.name().equals("root policy")) main = sec;
+            }
+        }
+        assertNotNull(main);
+        assertEquals(1, main.rules().size());
+        return main.rules().get(0);
+    }
+
     private static String vdomBody(String intf, String zoneIn, String zoneOut) {
         return """
                 config firewall address

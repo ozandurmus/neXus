@@ -931,4 +931,73 @@ class AsaPolicyParserAndMapperTest {
                 """);
         assertNull(parsed.aclUses().get("ACL-OUT"));
     }
+
+    private static Rule timeRangeRule(String timeBlocks, String timeRangeName) {
+        String config = "ASA Version 9.18(4)22\n!\n"
+                + "interface GigabitEthernet0/1\n nameif inside\n security-level 100\n!\n"
+                + timeBlocks
+                + "!\naccess-list ACL-IN extended permit ip host 192.0.2.10 any time-range " + timeRangeName + "\n"
+                + "access-list ACL-IN extended permit ip host 192.0.2.11 any\n"
+                + "access-group ACL-IN in interface inside\n";
+        PolicySnapshot snapshot = AsaPolicyMapper.map(
+                "dev-asa-01", "FW-TANGO-04", "2026-11-14T10:00:00Z", "artefact-01", AsaConfigPolicyParser.parse(config));
+        return snapshot.sections().get(0).rules().get(0);
+    }
+
+    @Test
+    void timeRangeAbsoluteResolvesToOneTimeWithStartAndEnd() {
+        Rule rule = timeRangeRule("""
+                time-range TR-MAINT-STYLE
+                 absolute start 00:00 1 December 2026 end 23:59 31 December 2026
+                !
+                """, "TR-MAINT-STYLE");
+        assertEquals(List.of("TR-MAINT-STYLE"), rule.extras().get("time"));
+        assertEquals(List.of("one-time: from 2026-12-01T00:00 until 2026-12-31T23:59"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void timeRangePeriodicWeekdaysAndDailyResolveToRecurringWindows() {
+        String blocks = """
+                time-range TR-WORKDAY
+                 periodic weekdays 08:00 to 18:00
+                !
+                time-range TR-NIGHTLY
+                 periodic daily 06:00 to 22:00
+                !
+                """;
+        assertEquals(List.of("recurring: Mon,Tue,Wed,Thu,Fri 08:00-18:00"),
+                timeRangeRule(blocks, "TR-WORKDAY").extras().get("time-schedule"));
+        assertEquals(List.of("recurring: daily 06:00-22:00"),
+                timeRangeRule(blocks, "TR-NIGHTLY").extras().get("time-schedule"));
+    }
+
+    @Test
+    void timeRangeMissingBlockIsUnknownNeverAlways() {
+        Rule rule = timeRangeRule("", "TR-ABSENT");
+        assertEquals(List.of("TR-ABSENT"), rule.extras().get("time"));
+        assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void timeRangeDuplicatedBlockNameIsUnknown() {
+        Rule rule = timeRangeRule("""
+                time-range TR-DUP
+                 periodic daily 06:00 to 22:00
+                !
+                time-range TR-DUP
+                 periodic daily 07:00 to 09:00
+                !
+                """, "TR-DUP");
+        assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void timeRangeUnparseablePeriodicLineIsUnknown() {
+        Rule rule = timeRangeRule("""
+                time-range TR-BAD
+                 periodic weekdays 8am to 18:00
+                !
+                """, "TR-BAD");
+        assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
+    }
 }
