@@ -240,14 +240,61 @@ public final class ReportService {
 
     // ---- history and download -------------------------------------------------------------------------------
 
+    /** The run states a report run can be in; the history {@code state} filter accepts exactly these. */
+    public static final List<String> RUN_STATES = List.of("QUEUED", "RUNNING", "SUCCEEDED", "FAILED");
+
+    public static final int HISTORY_DEFAULT_LIMIT = 100;
+    public static final int HISTORY_MAX_LIMIT = 200;
+
+    /** One history page: its rows, the cursor of the next page (null at the end) and the count of all matching rows. */
+    public record HistoryPage(List<RunRow> rows, String nextCursor, long totalMatching) {
+    }
+
     /** History: a session without RAW authority (every replay viewer) sees only MASKED runs. */
     public List<RunRow> history(String actor, boolean replayViewer, int limit) {
-        boolean raw = access.mayRaw(actor, replayViewer);
-        List<RunRow> out = new ArrayList<>();
-        for (RunRow r : runs.list(limit)) {
-            if (raw || "MASKED".equals(r.projectionMode())) out.add(r);
+        return history(actor, replayViewer, null, null, null, limit).rows();
+    }
+
+    /**
+     * One page of the history. Visibility (RAW runs only for a session that may see them) and the optional template
+     * and state filters are applied inside the store query, so a page is full and {@code totalMatching} counts only
+     * rows this caller may see. {@code limit} is clamped to 1..{@value #HISTORY_MAX_LIMIT}; {@code before} is the
+     * opaque cursor of a previous page.
+     */
+    public HistoryPage history(String actor, boolean replayViewer, String templateId, String state, String before,
+            int limit) {
+        if (templateId != null && ReportTemplate.fromId(templateId).isEmpty()) {
+            throw new Refusal(400, "INVALID_TEMPLATE", "Unknown report template");
         }
-        return out;
+        if (state != null && !RUN_STATES.contains(state)) {
+            throw new Refusal(400, "INVALID_STATE", "State is one of " + String.join(", ", RUN_STATES));
+        }
+        Instant beforeAt = null;
+        UUID beforeId = null;
+        if (before != null) {
+            try {
+                String[] parts = new String(java.util.Base64.getUrlDecoder().decode(before),
+                        java.nio.charset.StandardCharsets.UTF_8).split("\\|", -1);
+                if (parts.length != 2) throw new IllegalArgumentException("shape");
+                beforeAt = Instant.parse(parts[0]);
+                beforeId = UUID.fromString(parts[1]);
+            } catch (RuntimeException e) {
+                throw new Refusal(400, "INVALID_CURSOR", "The paging cursor is not valid");
+            }
+        }
+        int bounded = Math.max(1, Math.min(limit, HISTORY_MAX_LIMIT));
+        boolean maskedOnly = !access.mayRaw(actor, replayViewer);
+        ReportRunStore.RunQuery query = new ReportRunStore.RunQuery(templateId, state, maskedOnly, beforeAt, beforeId);
+        List<RunRow> fetched = runs.search(query, bounded + 1);
+        boolean more = fetched.size() > bounded;
+        List<RunRow> rows = more ? List.copyOf(fetched.subList(0, bounded)) : List.copyOf(fetched);
+        String next = null;
+        if (more) {
+            RunRow last = rows.get(rows.size() - 1);
+            next = java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(
+                    (last.requestedAt() + "|" + last.runId()).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        return new HistoryPage(rows, next, runs.count(query));
     }
 
     public RunRow run(String actor, boolean replayViewer, UUID runId) {

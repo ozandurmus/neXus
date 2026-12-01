@@ -8,7 +8,17 @@ import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 
 /** One latest parsed snapshot per management policy; no raw vendor response or HTTP write surface. */
 public final class PolicySnapshotRepository {
-    public record Stored(String id, String collectedAt, String metadataJson, String snapshotJson) {}
+    /**
+     * {@code links}: the inventory generations a Palo Alto device-group snapshot was mapped with (contract 3.3); empty for
+     * every other snapshot and for a snapshot that still holds its full object map.
+     */
+    public record Stored(String id, String collectedAt, String metadataJson, String snapshotJson,
+            List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links) {
+        public Stored(String id, String collectedAt, String metadataJson, String snapshotJson) {
+            this(id, collectedAt, metadataJson, snapshotJson, List.of());
+        }
+        public Stored { links = links == null ? List.of() : List.copyOf(links); }
+    }
     public record CatalogEntry(String metadataJson, int ruleCount) {}
     private final TransactionBoundary transactions;
     public PolicySnapshotRepository(TransactionBoundary transactions) { this.transactions = transactions; }
@@ -168,12 +178,22 @@ public final class PolicySnapshotRepository {
     public boolean save(Stored stored, String actorFingerprint, String actionId) {
         return PolicyJsonWrite.guarded("PolicySnapshotRepository.save", "SNAPSHOT_UPSERT_HISTORY_TRIGGER",
             PolicyJsonWrite.bytes(stored.metadataJson(), stored.snapshotJson()),
-            () -> new AuditedTransactionBoundary(transactions).inTransaction(actorFingerprint, actionId, db ->
-            db.execute("insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values ({0}, {1}::timestamptz, {2}::jsonb, {3}::jsonb) "
+            () -> new AuditedTransactionBoundary(transactions).inTransaction(actorFingerprint, actionId, db -> {
+                boolean wrote = db.execute("insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values ({0}, {1}::timestamptz, {2}::jsonb, {3}::jsonb) "
                     + "on conflict (policy_id) do update set collected_at = excluded.collected_at, metadata = excluded.metadata, snapshot = excluded.snapshot "
                     + "where policy_snapshot.collected_at < excluded.collected_at "
                     + "and (not " + gap("excluded.snapshot") + " or " + gap("policy_snapshot.snapshot") + ")",
-                    stored.id(), stored.collectedAt(), PolicyJsonWrite.json(db, stored.metadataJson()), PolicyJsonWrite.json(db, stored.snapshotJson())) > 0));
+                    stored.id(), stored.collectedAt(), PolicyJsonWrite.json(db, stored.metadataJson()), PolicyJsonWrite.json(db, stored.snapshotJson())) > 0;
+                // Contract R-S4: the links of a Palo Alto snapshot are replaced in the same transaction, and only when the
+                // snapshot row itself was written. A snapshot written without links (a full object map) drops stale ones.
+                if (wrote) {
+                    db.execute("delete from pan_policy_snapshot_scope where policy_id = {0}", stored.id());
+                    for (var link : stored.links())
+                        db.execute("insert into pan_policy_snapshot_scope(policy_id, depth, scope_ref, chunk_generation, content_hash) "
+                            + "values ({0},{1},{2},{3},{4})", stored.id(), (short) link.depth(), link.scopeRef(), link.generation(), link.contentHash());
+                }
+                return wrote;
+            }));
     }
     /** Rule count of the stored snapshot and whether it has every rule; empty when none is stored. */
     public record RuleFacts(int rules, boolean ruleComplete) {}

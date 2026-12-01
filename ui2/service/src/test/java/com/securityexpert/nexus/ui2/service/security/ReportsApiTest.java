@@ -106,7 +106,16 @@ class ReportsApiTest {
     }
 
     private static MockHttpServletRequestBuilder read(String path, String actor) {
-        return get(path).servletPath(path).cookie(cookie(actor));
+        int q = path.indexOf('?');
+        String route = q < 0 ? path : path.substring(0, q);
+        var builder = get(route).servletPath(route).cookie(cookie(actor));
+        if (q >= 0) {
+            for (String pair : path.substring(q + 1).split("&")) {
+                int eq = pair.indexOf('=');
+                builder.queryParam(pair.substring(0, eq), pair.substring(eq + 1));
+            }
+        }
+        return builder;
     }
 
     private static MockHttpServletRequestBuilder post(String path, String actor, String body) {
@@ -314,6 +323,61 @@ class ReportsApiTest {
         // an operator without report_raw_view is refused the same way
         mvc.perform(read(download, "synthetic-operator")).andExpect(status().isForbidden());
         mvc.perform(post(BASE + "/preview", "synthetic-operator", body("RPT-03", "RAW", null))).andExpect(status().isForbidden());
+    }
+
+    @Test
+    void theHistoryRouteFiltersPagesAndNeverShowsAMaskedSessionARawRun() throws Exception {
+        for (String projection : List.of("RAW", "MASKED", "MASKED")) {
+            mvc.perform(post(BASE + "/runs", "synthetic-secadmin", body("RPT-03", projection, "CSV"))).andExpect(status().isAccepted());
+        }
+        mvc.perform(post(BASE + "/runs", "synthetic-secadmin", body("RPT-01", "MASKED", "CSV"))).andExpect(status().isAccepted());
+        JsonNode all = jsonOf(mvc.perform(read(BASE + "/runs", "synthetic-secadmin")).andReturn());
+        assertEquals(4, all.path("runs").size());
+        assertEquals(4, all.path("total_matching").asLong());
+        assertTrue(all.path("next_cursor").isNull());
+        // template and state filters, and both
+        JsonNode rpt03 = jsonOf(mvc.perform(read(BASE + "/runs?template=RPT-03", "synthetic-secadmin")).andReturn());
+        assertEquals(3, rpt03.path("total_matching").asLong());
+        JsonNode none = jsonOf(mvc.perform(read(BASE + "/runs?template=RPT-03&state=FAILED", "synthetic-secadmin")).andReturn());
+        assertEquals(0, none.path("runs").size());
+        assertEquals(0, none.path("total_matching").asLong());
+        // paging: one row per page, the cursor is opaque and the walk ends with a null cursor
+        JsonNode first = jsonOf(mvc.perform(read(BASE + "/runs?limit=1", "synthetic-secadmin")).andReturn());
+        assertEquals(1, first.path("runs").size());
+        assertEquals(4, first.path("total_matching").asLong());
+        String cursor = first.path("next_cursor").asText();
+        int walked = 1;
+        while (!cursor.isEmpty()) {
+            JsonNode page = jsonOf(mvc.perform(read(BASE + "/runs?limit=1&before=" + cursor, "synthetic-secadmin")).andReturn());
+            walked += page.path("runs").size();
+            cursor = page.path("next_cursor").isNull() ? "" : page.path("next_cursor").asText();
+        }
+        assertEquals(4, walked);
+        // a masked session never sees the RAW run, under any filter combination, and its total counts only what it sees
+        for (String query : List.of("", "?template=RPT-03", "?state=SUCCEEDED", "?template=RPT-03&state=SUCCEEDED", "?limit=200")) {
+            for (String actor : List.of("synthetic-aiview", "synthetic-aiview-and-secadmin")) {
+                JsonNode page = jsonOf(mvc.perform(read(BASE + "/runs" + query, actor)).andReturn());
+                for (JsonNode run : page.path("runs")) assertEquals("MASKED", run.path("projection").asText(), query);
+                assertEquals(page.path("runs").size(), page.path("total_matching").asLong(), query);
+            }
+        }
+        assertEquals(3, jsonOf(mvc.perform(read(BASE + "/runs?template=RPT-03", "synthetic-aiview")).andReturn())
+                .path("total_matching").asLong() + 1);
+    }
+
+    @Test
+    void theHistoryRouteRefusesAnUnknownTemplateStateOrCursorWith400() throws Exception {
+        var template = mvc.perform(read(BASE + "/runs?template=RPT-99", "synthetic-operator")).andReturn();
+        assertEquals(400, template.getResponse().getStatus());
+        assertEquals("INVALID_TEMPLATE", jsonOf(template).path("error").asText());
+        var state = mvc.perform(read(BASE + "/runs?state=DONE", "synthetic-operator")).andReturn();
+        assertEquals(400, state.getResponse().getStatus());
+        assertEquals("INVALID_STATE", jsonOf(state).path("error").asText());
+        var cursor = mvc.perform(read(BASE + "/runs?before=garbage", "synthetic-operator")).andReturn();
+        assertEquals(400, cursor.getResponse().getStatus());
+        assertEquals("INVALID_CURSOR", jsonOf(cursor).path("error").asText());
+        // an empty filter value is no filter; an over-large limit is clamped, not refused
+        mvc.perform(read(BASE + "/runs?template=&state=&before=&limit=100000", "synthetic-operator")).andExpect(status().isOk());
     }
 
     @Test

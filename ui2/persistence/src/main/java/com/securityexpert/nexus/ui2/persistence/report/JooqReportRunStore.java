@@ -91,6 +91,46 @@ public final class JooqReportRunStore implements ReportRunStore {
     }
 
     @Override
+    public List<RunRow> search(RunQuery query, int limit) {
+        int bounded = Math.max(1, Math.min(limit, 500));
+        List<Object> args = new java.util.ArrayList<>();
+        String where = where(query, true, args);
+        args.add(bounded);
+        return tx.inTransaction(dsl -> dsl.fetch(COLUMNS + where + "order by requested_at desc, run_id limit {" + (args.size() - 1)
+                + "}", args.toArray()).map(JooqReportRunStore::toRow));
+    }
+
+    @Override
+    public long count(RunQuery query) {
+        List<Object> args = new java.util.ArrayList<>();
+        String where = where(query, false, args);
+        return tx.inTransaction(dsl -> dsl.fetchOne("select count(*) as n from report_run " + where, args.toArray())
+                .get("n", Long.class));
+    }
+
+    /** The WHERE clause (with a trailing space, or empty); values are bound, never concatenated. */
+    private static String where(RunQuery q, boolean withCursor, List<Object> args) {
+        List<String> parts = new java.util.ArrayList<>();
+        if (q.maskedOnly()) parts.add("projection_mode = 'MASKED'");
+        if (q.templateId() != null) {
+            args.add(q.templateId());
+            parts.add("template_id = {" + (args.size() - 1) + "}");
+        }
+        if (q.state() != null) {
+            args.add(q.state());
+            parts.add("state = {" + (args.size() - 1) + "}");
+        }
+        if (withCursor && q.beforeRequestedAt() != null && q.beforeRunId() != null) {
+            args.add(Timestamp.from(q.beforeRequestedAt()));
+            int t = args.size() - 1;
+            args.add(q.beforeRunId().toString());
+            int id = args.size() - 1;
+            parts.add("(requested_at < {" + t + "} or (requested_at = {" + t + "} and run_id > {" + id + "}::uuid))");
+        }
+        return parts.isEmpty() ? "" : "where " + String.join(" and ", parts) + " ";
+    }
+
+    @Override
     public Optional<ArtefactLocation> artefact(String artefactId) {
         return tx.inTransaction(dsl -> dsl.fetchOptional("select a.artefact_id, a.recovery_volume_path, a.wrapped_data_key, "
                 + "a.plaintext_bytes from backup_artefact a where a.artefact_id = {0} and a.artefact_class = 'report'"

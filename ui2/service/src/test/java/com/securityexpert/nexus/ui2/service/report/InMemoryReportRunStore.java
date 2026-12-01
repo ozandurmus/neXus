@@ -84,6 +84,32 @@ final class InMemoryReportRunStore implements ReportRunStore {
     }
 
     @Override
+    public synchronized List<RunRow> search(RunQuery q, int limit) {
+        return matching(q, true).stream().limit(Math.max(1, Math.min(limit, 500))).toList();
+    }
+
+    @Override
+    public synchronized long count(RunQuery q) {
+        return matching(q, false).size();
+    }
+
+    private List<RunRow> matching(RunQuery q, boolean withCursor) {
+        List<RunRow> out = new ArrayList<>();
+        for (RunRow r : rows.values()) {
+            if (q.maskedOnly() && !"MASKED".equals(r.projectionMode())) continue;
+            if (q.templateId() != null && !q.templateId().equals(r.templateId())) continue;
+            if (q.state() != null && !q.state().equals(r.state())) continue;
+            if (withCursor && q.beforeRequestedAt() != null && q.beforeRunId() != null) {
+                int c = r.requestedAt().compareTo(q.beforeRequestedAt());
+                if (c > 0 || (c == 0 && r.runId().toString().compareTo(q.beforeRunId().toString()) <= 0)) continue;
+            }
+            out.add(r);
+        }
+        out.sort(Comparator.comparing(RunRow::requestedAt).reversed().thenComparing(r -> r.runId().toString()));
+        return out;
+    }
+
+    @Override
     public synchronized Optional<ArtefactLocation> artefact(String artefactId) {
         var m = artefacts.get(artefactId);
         if (m == null || removed.contains(artefactId)) return Optional.empty();

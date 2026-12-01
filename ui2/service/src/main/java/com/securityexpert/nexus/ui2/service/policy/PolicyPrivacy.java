@@ -7,7 +7,7 @@ import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 /** Fail-closed policy projection: unfamiliar fields and free-form extensions never pass through AIView. */
 public final class PolicyPrivacy {
     private PolicyPrivacy() {}
-    private static final Set<String> OPAQUE = Set.of("id", "sourceId", "containerId", "deviceId", "artefactRef", "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "coveringRuleId", "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds");
+    private static final Set<String> OPAQUE = Set.of("id", "sourceId", "containerId", "deviceId", "artefactRef", "parentRuleId", "layerRef", "jobId", "ruleId", "policyId", "uid", "duplicateId", "sectionId", "scopeRef", "coveringRuleId", "blockingRuleId", "pairRef", "insightId", "ruleIds", "objectIds");
     private static final Set<String> ENUMS = Set.of("CP", "PAN", "ASA", "FGT", "permit", "accept", "log", "asa-interfaces", "fgt-interfaces", "zone", "sdwan-zone", "static", "hide", "any", "address", "group", "service", "service-group", "address-group",
             "simple-gateway", "simple-cluster", "cluster", "gateway", "checkpoint-host", "vsx-cluster", "vsx-gateway", "vsx-cluster-member", "CpmiGatewayCluster", "CpmiVsClusterNetobj", "CpmiVsxClusterNetobj", "CpmiVsxNetobj", "CpmiVsxClusterMember",
             "COLLECTION_FAILED", "host", "network", "address-range", "group-with-exclusion", "service-tcp", "service-udp", "service-icmp", "service-icmp6", "service-other", "service-sctp", "service-dce-rpc", "service-rpc", "access-role", "dynamic-object", "dns-domain", "security-zone",
@@ -181,7 +181,8 @@ public final class PolicyPrivacy {
         if (key.equals("evidence")) return HYGIENE_EVIDENCE.contains(text) || PolicyInsights.EVIDENCE.contains(text) || HYGIENE_REASONS.stream().anyMatch(r -> text.equals("Shadowing: " + r + ".")) || permissivenessReason(text)
             ? text : "Evidence withheld in AIView.";
 
-        if (OPAQUE.contains(key) || key.equals("refs") || key.equals("members") || key.equals("collectedAt")) return text;
+        if (OPAQUE.contains(key) || key.equals("refs") || key.equals("members") || key.equals("collectedAt")
+                || key.equals("attemptedAt") || key.equals("oldestCollectedAt")) return text;
         if (key.equals("status") && Set.of("COLLECTING", "COLLECTED", "REUSED").contains(text)) return text;
         if (key.equals("mode")) return Set.of("ONE_RULE", "WHOLE_POLICY").contains(text) ? text : "UNKNOWN";
         if (key.equals("state") && Set.of("USED", "NOT_SEEN", "NOT_AUDITABLE").contains(text)) return text;
@@ -221,6 +222,13 @@ public final class PolicyPrivacy {
         if (key.equals("comment")) return "Withheld in AIView";
         if (key.equals("sourceName")) return names.maskDeviceName(text, null);
         if (key.equals("containerName")) return names.maskDomainName(text);
+        // Palo Alto inventory scopes (contract 3.8): the kind is a closed word, the name is a device-group name except the fixed word.
+        if (key.equals("scopeKind")) return Set.of("SHARED", "DEVICE_GROUP").contains(text) ? text : "UNKNOWN";
+        if (key.equals("scopeName")) return text.equals("Shared") ? text : names.maskDomainName(text);
+        if (key.equals("inventoryReason")) return PolicyQueryService.PAN_INVENTORY_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("inventoryNote")) return PolicyQueryService.PAN_INVENTORY_NOTE.equals(text) ? text : "UNKNOWN";
+        if (key.equals("attemptStatus") || key.equals("inventoryStatus"))
+            return Set.of("RESOLVED", "COLLECTION_FAILED", "UNKNOWN").contains(text) ? text : "UNKNOWN";
         if (key.equals("permissivenessLevel")) return Set.of("Low", "Medium", "High", "Unknown").contains(text) ? text : "Unknown";
         if (key.equals("level")) return Set.of("zero", "low", "medium", "high").contains(text) ? text : "UNKNOWN";
         if (key.equals("source")) return Set.of("device", "mds", "Shared", "CP access layer", "CP NAT rulebase",

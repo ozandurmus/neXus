@@ -125,14 +125,25 @@ public final class ReportsController {
 
     @GetMapping(BASE + "/runs")
     public ResponseEntity<Object> history(@RequestParam(required = false, defaultValue = "100") int limit,
-            HttpServletRequest request) {
+            @RequestParam(required = false) String template, @RequestParam(required = false) String state,
+            @RequestParam(required = false) String before, HttpServletRequest request) {
         String actor = actor(request);
-        List<Map<String, Object>> rows = service.history(actor, masked(request), limit).stream()
-                .map(r -> run(r, actor)).toList();
-        Map<String, Object> body = new LinkedHashMap<>();
-        body.put("runs", rows);
-        body.put("permissions", permissions(request));
-        return ok(body, true);
+        try {
+            ReportService.HistoryPage page = service.history(actor, masked(request), blankToNull(template),
+                    blankToNull(state), blankToNull(before), limit);
+            Map<String, Object> body = new LinkedHashMap<>();
+            body.put("runs", page.rows().stream().map(r -> run(r, actor)).toList());
+            body.put("next_cursor", page.nextCursor());
+            body.put("total_matching", page.totalMatching());
+            body.put("permissions", permissions(request));
+            return ok(body, true);
+        } catch (ReportService.Refusal e) {
+            return error(e.status(), e.code(), e.getMessage());
+        }
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.trim();
     }
 
     @GetMapping(BASE + "/runs/{runId}")

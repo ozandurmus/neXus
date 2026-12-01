@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.policy.fortigate;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -43,6 +44,7 @@ public record FortiGatePolicyConfig(
             List<CentralSnatRule> centralSnatRules,
             List<FirewallPolicy> policies,
             List<NonEvaluatedPolicy> nonEvaluatedPolicies,
+            Map<String, PolicySchedule> schedules,
             VdomCounters counters) {
 
         public VdomConfig {
@@ -63,6 +65,7 @@ public record FortiGatePolicyConfig(
             centralSnatRules = centralSnatRules == null ? List.of() : List.copyOf(centralSnatRules);
             policies = policies == null ? List.of() : List.copyOf(policies);
             nonEvaluatedPolicies = nonEvaluatedPolicies == null ? List.of() : List.copyOf(nonEvaluatedPolicies);
+            schedules = schedules == null ? Map.of() : Map.copyOf(schedules);
             counters = counters == null ? new VdomCounters(0, 0, 0, 0, 0, 0, 0) : counters;
         }
     }

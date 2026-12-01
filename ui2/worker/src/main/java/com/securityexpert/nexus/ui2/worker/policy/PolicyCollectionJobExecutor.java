@@ -148,9 +148,9 @@ public final class PolicyCollectionJobExecutor {
         PolicySnapshotRepository.Stored[] latest = {null};
         // Rule-complete snapshots that dropped sharply against the stored one wait for the run's change evidence.
         Map<String, Held> held = new LinkedHashMap<>();
-        java.util.function.Consumer<com.securityexpert.nexus.ui2.policy.PolicySnapshot> publish = snapshot -> {
+        PanoramaPolicyCollector.LinkedPublish publish = (snapshot, links) -> {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.checkPublication();
-            var stored = stored(snapshot);
+            var stored = stored(snapshot, links);
             if (snapshot.ruleComplete()) {
                 var before = repository.ruleFacts(snapshot.metadata().id());
                 int after = snapshot.ruleCount();
@@ -306,10 +306,11 @@ public final class PolicyCollectionJobExecutor {
         return new JobOutcome.Completed();
     }
 
-    private PolicySnapshotRepository.Stored stored(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot) {
+    private PolicySnapshotRepository.Stored stored(com.securityexpert.nexus.ui2.policy.PolicySnapshot snapshot,
+            List<com.securityexpert.nexus.ui2.policy.PanScopeLink> links) {
         try {
             return new PolicySnapshotRepository.Stored(snapshot.metadata().id(), snapshot.metadata().collectedAt(),
-                json.writeValueAsString(snapshot.metadata()), json.writeValueAsString(snapshot));
+                json.writeValueAsString(snapshot.metadata()), json.writeValueAsString(snapshot), links);
         } catch (com.fasterxml.jackson.core.JsonProcessingException invalid) {
             throw PolicyCollectionTrace.failure("INVALID_OR_INCOMPLETE_RESPONSE");
         }

@@ -2711,7 +2711,15 @@ export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
   usageComplete?: boolean; managementInUse?: boolean; usageReasons?: string[]; unusedReasons?: string[];
 }
 export interface PolicyTypeState { type: string; status: string; collectedAt: string; objects: number }
-export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; types: PolicyTypeState[]; usageGaps?: string[] }
+/**
+ * What a Palo Alto device group's object list was built from (PAN_POLICY_OBJECT_INVENTORY_CONTRACT 3.8): one row per chain scope
+ * (Shared first) with the age of its evidence and its latest attempt. Present only when the stored snapshot has inventory links.
+ */
+export interface PolicyPanScope { scopeRef: string; scopeKind: "SHARED" | "DEVICE_GROUP" | "UNKNOWN"; scopeName: string | null; depth: number;
+  collectedAt: string | null; attemptedAt: string | null; attemptStatus: string; objectCount: number | null }
+export interface PolicyPanInventory { inventoryStatus: string; inventoryReason: string | null; scopes: PolicyPanScope[];
+  oldestCollectedAt: string | null; inventoryNote: string }
+export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; types: PolicyTypeState[]; usageGaps?: string[]; inventory?: PolicyPanInventory }
 export interface PolicyUsage {
   object: PolicyInventoryObject; rules: { policyId: string; policyName: string; layerRef: string; layerName: string; ruleId: string; number: number }[];
   groups: { id: string; uid: string; name: string; type: string }[]; ruleCount: number; groupCount: number; page: number; pageSize: number;
@@ -4315,8 +4323,36 @@ export interface ReportRequest {
 export const getReportCatalogue = () => call<ReportCatalogue>("/api/v2/reports/catalogue", "GET");
 export const previewReport = (request: ReportRequest) => call<ReportDocumentView>("/api/v2/reports/preview", "POST", request);
 export const generateReport = (request: ReportRequest) => call<ReportRunView>("/api/v2/reports/runs", "POST", request);
-export const listReportRuns = () => call<{ readonly runs: readonly ReportRunView[]; readonly permissions: ReportPermissions }>(
-  "/api/v2/reports/runs", "GET");
+/**
+ * One page of the report history. `next_cursor` (null at the end) and `total_matching` (the rows matching the filters
+ * that this session may see) are always sent by the server; they stay optional here so a caller built before them
+ * (the Estate reports screen and its fixtures) keeps compiling.
+ */
+export interface ReportRunPage {
+  readonly runs: readonly ReportRunView[];
+  readonly permissions: ReportPermissions;
+  readonly next_cursor?: string | null;
+  readonly total_matching?: number;
+}
+export interface ReportRunsParams {
+  /** A catalogue template id; the server answers 400 INVALID_TEMPLATE for an unknown one. */
+  readonly template?: string;
+  readonly state?: ReportRunView["state"];
+  /** The `next_cursor` of the previous page. */
+  readonly before?: string;
+  /** Default 100 on the server; above 200 it is clamped. */
+  readonly limit?: number;
+}
+/** No argument: the unfiltered first page, the same request as before the filters existed. */
+export const listReportRuns = (params?: ReportRunsParams) => {
+  const query = new URLSearchParams();
+  if (params?.template) query.set("template", params.template);
+  if (params?.state) query.set("state", params.state);
+  if (params?.before) query.set("before", params.before);
+  if (params?.limit !== undefined) query.set("limit", String(params.limit));
+  const text = query.toString();
+  return call<ReportRunPage>(`/api/v2/reports/runs${text ? `?${text}` : ""}`, "GET");
+};
 export const getReportRun = (runId: string) => call<ReportRunView>(`/api/v2/reports/runs/${encodeURIComponent(runId)}`, "GET");
 /** A plain GET with the session cookie: the server audits the download before the first byte. */
 export const reportDownloadHref = (runId: string) => `/api/v2/reports/runs/${encodeURIComponent(runId)}/download`;

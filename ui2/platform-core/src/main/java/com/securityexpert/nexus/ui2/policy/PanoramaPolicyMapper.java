@@ -7,7 +7,6 @@ import java.util.*;
 
 /** Offline management-intent mapper, with a separate stored local-firewall projection. */
 public final class PanoramaPolicyMapper {
-    private record Definition(Element element, String type, String scope) {}
     /**
      * Object elements read from a shared or device-group scope. The first seven are the original set; the rest were
      * added by the policy-completeness plan (G9) and are parsed from the same approved shared/device-group reads.
@@ -67,21 +66,17 @@ public final class PanoramaPolicyMapper {
          * built-in lists (it gives display names only), and the App-ID set is content-release data. Only names the
          * documentation proves are resolved without a definition (see object()).
          */
-        Map<String, Definition> definitions = new LinkedHashMap<>();
+        Map<String, PanScopeItem> definitions = new LinkedHashMap<>();
         for (Element scope : scopes) {
-            for (String type : OBJECT_TYPES) {
-                for (Element entry : PolicyXml.selectRelative(scope, type + "/entry")) {
-                    String key = family(type) + ":" + entry.getAttribute("name");
-                    var definition = new Definition(entry, type, scopeName(scope));
-                    if (ancestorObjectsTakePrecedence) definitions.putIfAbsent(key, definition);
-                    else definitions.put(key, definition);
-                }
+            for (PanScopeItem item : definitions(scope, OBJECT_TYPES, true, null, null)) {
+                String key = item.family() + ":" + item.name();
+                if (ancestorObjectsTakePrecedence) definitions.putIfAbsent(key, item);
+                else definitions.put(key, item);
             }
         }
         Map<String, PolicyObject> objects = new LinkedHashMap<>();
         for (var entry : definitions.entrySet()) {
-            String family = family(entry.getValue().type());
-            object(metadata, family, entry.getValue().element().getAttribute("name"), definitions, objects, 0);
+            object(metadata, entry.getValue().family(), entry.getValue().name(), definitions, objects, 0);
         }
         List<Section> sections = new ArrayList<>();
         for (Element scope : scopes) section(metadata, scope, "pre-rulebase", definitions, objects, sections);
@@ -149,12 +144,12 @@ public final class PanoramaPolicyMapper {
             String id = ref(deviceId, "local-firewall-policy", context);
             var metadata = new Metadata(id, deviceId, "Local firewall " + deviceId, "PAN", ref(deviceId, context), context,
                     "Local firewall policy", collectedAt, artefactRef, List.of(new Target(deviceId, "Local firewall " + deviceId, context, "UNKNOWN")));
-            Map<String, Definition> definitions = new LinkedHashMap<>();
+            Map<String, PanScopeItem> definitions = new LinkedHashMap<>();
             var scopes = new ArrayList<>(PolicyXml.selectRelative(root, "shared"));
             scopes.add(vsys);
-            for (Element scope : scopes) for (String type : LOCAL_OBJECT_TYPES)
-                for (Element entry : PolicyXml.selectRelative(scope, type + "/entry"))
-                    definitions.put(family(type) + ":" + entry.getAttribute("name"), new Definition(entry, type, scopeName(scope)));
+            for (Element scope : scopes)
+                for (PanScopeItem item : definitions(scope, LOCAL_OBJECT_TYPES, false, null, null))
+                    definitions.put(item.family() + ":" + item.name(), item);
             Element localScope = (Element) vsys.cloneNode(true);
             // An unmanaged effective-running document can still carry provenance; exclude explicit manager sources.
             for (String rulebase : List.of("security", "nat", "default-security-rules")) {
@@ -178,7 +173,7 @@ public final class PanoramaPolicyMapper {
         return snapshots;
     }
 
-    private void section(Metadata meta, Element scope, String phase, Map<String, Definition> definitions,
+    private void section(Metadata meta, Element scope, String phase, Map<String, PanScopeItem> definitions,
             Map<String, PolicyObject> objects, List<Section> sections) {
         String source = scopeName(scope);
         String id = ref(meta.id(), source, phase);
@@ -216,7 +211,7 @@ public final class PanoramaPolicyMapper {
      * (secondary source) except the ones marked UNVERIFIED. Nothing is inferred: a missing leaf stays
      * empty and a section with no entries is not emitted.
      */
-    private void natSection(Metadata meta, Element scope, String phase, Map<String, Definition> definitions,
+    private void natSection(Metadata meta, Element scope, String phase, Map<String, PanScopeItem> definitions,
             Map<String, PolicyObject> objects, List<Section> sections) {
         List<Element> entries = PolicyXml.selectRelative(scope, phase + "/nat/rules/entry");
         if (entries.isEmpty()) return;
@@ -388,22 +383,27 @@ public final class PanoramaPolicyMapper {
         String value = text(entry, path);
         if (!value.isEmpty()) extras.put(key, List.of(value));
     }
-    private void putRefs(Map<String, List<String>> extras, String key, Metadata meta, Map<String, Definition> definitions,
+    private void putRefs(Map<String, List<String>> extras, String key, Metadata meta, Map<String, PanScopeItem> definitions,
             Map<String, PolicyObject> objects, List<String> names) {
         if (names.isEmpty()) return;
         extras.put(key, names.stream().map(name -> object(meta, "address", name, definitions, objects, 0)).toList());
     }
     private Cell cell(Metadata meta, Element entry, String field, String family,
-            Map<String, Definition> definitions, Map<String, PolicyObject> objects) {
+            Map<String, PanScopeItem> definitions, Map<String, PolicyObject> objects) {
         return new Cell(members(entry, field).stream().map(name -> object(meta, family, name, definitions, objects, 0)).toList(),
                 text(entry, "negate-" + field).equals("yes"));
     }
-    private String object(Metadata meta, String family, String name, Map<String, Definition> definitions,
+    private String object(Metadata meta, String family, String name, Map<String, PanScopeItem> definitions,
             Map<String, PolicyObject> objects, int depth) {
-        String id = ref(meta.id(), family, name);
+        return resolve(meta.id(), family, name, definitions, objects, depth);
+    }
+    /** The one resolution step shared by the mapper and the inventory reconstruction (contract R-S3). */
+    private static String resolve(String snapshotId, String family, String name, Map<String, PanScopeItem> definitions,
+            Map<String, PolicyObject> objects, int depth) {
+        String id = ref(snapshotId, family, name);
         if (objects.containsKey(id)) return id;
         if (depth > 32) throw new IllegalArgumentException("Policy object nesting limit exceeded");
-        Definition definition = definitions.get(family + ":" + name);
+        PanScopeItem definition = definitions.get(family + ":" + name);
         // Rules reference EDLs and regions in their address selectors; they live in their own definition families so
         // they can never overwrite an address object of the same name.
         if (definition == null && family.equals("address"))
@@ -418,18 +418,131 @@ public final class PanoramaPolicyMapper {
             if (predefined != null) objects.put(id, new PolicyObject(id, name, "service", List.of(), predefined, "RESOLVED"));
             else objects.put(id, new PolicyObject(id, name, defaultService ? "service" : literal ? "address" : "unresolved",
                     List.of(), literal ? List.of(name) : List.of(), literal || defaultService ? "RESOLVED" : "UNRESOLVED"));
+        } else if (definition.status().equals(AMBIGUOUS)) {
+            // Two definitions of one family and name in one scope: which one applies is UNKNOWN (contract S12).
+            objects.put(id, new PolicyObject(id, name, definition.type(), List.of(), List.of(), "UNKNOWN"));
         } else {
-            var entry = definition.element();
             String type = definition.type();
             objects.put(id, new PolicyObject(id, name, type, List.of(), List.of(), "UNRESOLVED")); // cycle guard
-            List<String> memberNames = type.equals("address-group") ? members(entry, "static") : members(entry, "members");
-            List<String> refs = memberNames.stream().map(member -> object(meta, family, member, definitions, objects, depth + 1)).toList();
-            List<String> values = objectValues(entry, type);
-            String status = !text(entry, "dynamic/filter").isEmpty()
-                    || Set.of("application-filter", "external-list", "dynamic-user-group").contains(type) ? "DYNAMIC" : "RESOLVED";
-            objects.put(id, new PolicyObject(id, name, type, refs, values, status, type.equals("schedule") ? PolicySchedule.panorama(entry) : null));
+            List<String> refs = definition.members().stream()
+                    .map(member -> resolve(snapshotId, family, member, definitions, objects, depth + 1)).toList();
+            objects.put(id, new PolicyObject(id, name, type, refs, definition.values(), definition.status(), definition.schedule()));
         }
         return id;
+    }
+
+    /** Status of an item whose family and name two definitions of one scope share (contract S12). */
+    static final String AMBIGUOUS = "UNKNOWN";
+    private static final Set<String> DYNAMIC_TYPES = Set.of("application-filter", "external-list", "dynamic-user-group");
+
+    /**
+     * The object definitions of one scope, in the document order the mapper walks them (type by type, as
+     * {@code types} lists them). With {@code markAmbiguous}, every definition of a family and name that the scope defines
+     * more than once becomes an {@code UNKNOWN} item without members or values. Ids are scope-qualified when
+     * {@code sourceId} is given; the snapshot mapper does not use them.
+     */
+    private static List<PanScopeItem> definitions(Element scope, List<String> types, boolean markAmbiguous,
+            String sourceId, String scopeRef) {
+        List<PanScopeItem> items = new ArrayList<>();
+        Map<String, Integer> counts = new HashMap<>();
+        for (String type : types) {
+            for (Element entry : PolicyXml.selectRelative(scope, type + "/entry")) {
+                String name = entry.getAttribute("name");
+                String family = family(type);
+                String status = !text(entry, "dynamic/filter").isEmpty() || DYNAMIC_TYPES.contains(type) ? "DYNAMIC" : "RESOLVED";
+                items.add(new PanScopeItem(sourceId == null ? "" : ref(sourceId, scopeRef, type, name), name, type, family,
+                        type.equals("address-group") ? members(entry, "static") : members(entry, "members"),
+                        objectValues(entry, type), status, type.equals("schedule") ? PolicySchedule.panorama(entry) : null));
+                counts.merge(family + ":" + name, 1, Integer::sum);
+            }
+        }
+        if (!markAmbiguous) return items;
+        List<PanScopeItem> out = new ArrayList<>(items.size());
+        for (PanScopeItem item : items)
+            out.add(counts.get(item.family() + ":" + item.name()) > 1
+                    ? new PanScopeItem(item.id(), item.name(), item.type(), item.family(), List.of(), List.of(), AMBIGUOUS, null)
+                    : item);
+        return out;
+    }
+
+    /**
+     * The inventory items of one scope element (a {@code shared} element or one device-group entry): every object
+     * definition the approved read returned for it, scope-qualified ids, canonical order (contract 3.2). The values are
+     * exactly the ones {@link #objectValues} produces: external-list credentials and certificate profiles are never read,
+     * URLs keep scheme, host, port and path only, and no description text is taken.
+     */
+    public List<PanScopeItem> scopeItems(String sourceId, String scopeRef, Element scope) {
+        return PanScopeInventory.canonical(definitions(scope, OBJECT_TYPES, true, sourceId, scopeRef));
+    }
+
+    /**
+     * The {@code objects} map of a device-group snapshot rebuilt from its chain's inventory (contract R-S3):
+     * {@code chain} is the items of Shared, then each ancestor top-down, then the group itself, and {@code pruned} is
+     * the stored rule-closure map. Both precedence orders are resolved by the mapper's own step and every object they
+     * disagree on is {@code UNKNOWN} (as {@link #mapUnverifiedPrecedence}); an id the stored closure holds keeps the
+     * stored object, because that one also saw the rules' own references.
+     */
+    public static Map<String, PolicyObject> reconstruct(String snapshotId, List<List<PanScopeItem>> chain,
+            Map<String, PolicyObject> pruned) {
+        return reconstruct(snapshotId, chain, pruned, null);
+    }
+    /**
+     * As above for one explicit precedence order ({@code true}: ancestors win), the order of {@link #map}; {@code null}
+     * resolves both and marks the disagreements UNKNOWN, the order of {@link #mapUnverifiedPrecedence}.
+     */
+    public static Map<String, PolicyObject> reconstruct(String snapshotId, List<List<PanScopeItem>> chain,
+            Map<String, PolicyObject> pruned, Boolean ancestorObjectsTakePrecedence) {
+        Map<String, PolicyObject> full;
+        if (ancestorObjectsTakePrecedence != null) {
+            full = new LinkedHashMap<>(definitionObjects(snapshotId, chain, ancestorObjectsTakePrecedence));
+        } else {
+            Map<String, PolicyObject> descendant = definitionObjects(snapshotId, chain, false);
+            Map<String, PolicyObject> ancestor = definitionObjects(snapshotId, chain, true);
+            full = new LinkedHashMap<>(descendant);
+            full.replaceAll((id, object) -> object.equals(ancestor.get(id)) ? object :
+                    new PolicyObject(id, object.name(), object.type(), List.of(), List.of(), "UNKNOWN"));
+        }
+        full.putAll(pruned);
+        return full;
+    }
+    private static Map<String, PolicyObject> definitionObjects(String snapshotId, List<List<PanScopeItem>> chain,
+            boolean ancestorObjectsTakePrecedence) {
+        Map<String, PanScopeItem> definitions = new LinkedHashMap<>();
+        for (List<PanScopeItem> scope : chain) for (PanScopeItem item : scope) {
+            String key = item.family() + ":" + item.name();
+            if (ancestorObjectsTakePrecedence) definitions.putIfAbsent(key, item);
+            else definitions.put(key, item);
+        }
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        for (PanScopeItem item : definitions.values()) resolve(snapshotId, item.family(), item.name(), definitions, objects, 0);
+        return objects;
+    }
+
+    /**
+     * The snapshot with its {@code objects} reduced to the rule closure (contract R-S1): every object a rule cell or a
+     * ref-valued extra names, the members of those objects transitively, and every predefined-application object (the
+     * App-ID catalogue is not stored per scope, so reconstruction cannot derive them). Ids, values and statuses are
+     * unchanged, so rule evaluation, the history trigger and every per-rule reader see what they saw before.
+     */
+    public static PolicySnapshot pruneToRuleClosure(PolicySnapshot full) {
+        Map<String, PolicyObject> objects = full.objects();
+        Set<String> keep = new LinkedHashSet<>();
+        ArrayDeque<String> work = new ArrayDeque<>();
+        for (Section section : full.sections()) for (Rule rule : section.rules()) {
+            for (Cell cell : List.of(rule.source(), rule.destination(), rule.service(), rule.application())) work.addAll(cell.refs());
+            // Ref-valued extras are object ids; name-valued extras (tag, profile group, ...) are never keys of the map.
+            for (List<String> values : rule.extras().values()) for (String value : values) if (objects.containsKey(value)) work.add(value);
+        }
+        for (PolicyObject object : objects.values()) if (object.type().equals("application-defaults")) work.add(object.id());
+        while (!work.isEmpty()) {
+            String id = work.removeFirst();
+            PolicyObject object = objects.get(id);
+            if (object == null || !keep.add(id)) continue;
+            work.addAll(object.members());
+        }
+        Map<String, PolicyObject> pruned = new LinkedHashMap<>();
+        for (var entry : objects.entrySet()) if (keep.contains(entry.getKey())) pruned.put(entry.getKey(), entry.getValue());
+        return new PolicySnapshot(full.metadata(), full.sections(), pruned, full.failures());
     }
     /**
      * PAN-OS built-in services, used only when the configuration defines no object of that name (a configured object

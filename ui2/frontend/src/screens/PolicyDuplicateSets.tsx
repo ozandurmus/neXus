@@ -1,7 +1,7 @@
 import { useRef, useState } from "react";
 import { Box, Button, Drawer, Typography } from "@mui/material";
 import { getPolicyObjectDuplicates, type PolicyDuplicateSet } from "../auth/adminApiPolicyDuplicates";
-import type { PolicyTypeState } from "../auth/adminApi";
+import type { PolicyPanInventory, PolicyTypeState } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
 import { formatStamp } from "../shell/time";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
@@ -58,5 +58,31 @@ export function ObjectEvidenceAge({ types }: { types: readonly PolicyTypeState[]
   return <Box role="note" aria-label="Object evidence age" sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, my: 1 }}>
     <Typography variant="caption">Inventory collected {span} ({range.withTime} object types with a collection time{range.withoutTime ? `, ${range.withoutTime} without` : ""}); oldest:</Typography>
     <SnapshotFreshnessChip at={range.oldest} now={new Date()} />
+  </Box>;
+}
+
+/** The words for a Palo Alto inventory state: never a green word for a state that is not RESOLVED. */
+const PAN_INVENTORY_REASON: Record<string, string> = {
+  PAN_OBJECT_INVENTORY_UNREADABLE: "the stored object inventory of this device group could not be read; only the objects its rules use are listed",
+  PAN_SCOPE_READ_FAILED: "the latest read of a scope failed; the retained evidence is shown with its own age",
+  PAN_SCOPE_NOT_STORED: "a scope of this device group has no stored inventory",
+};
+/** What the object list counts and how old each scope's evidence is (the oldest decides the freshness chip). */
+export function PanScopeInventoryNote({ inventory }: { inventory: PolicyPanInventory }) {
+  const reason = inventory.inventoryReason ? PAN_INVENTORY_REASON[inventory.inventoryReason] ?? "UNKNOWN" : null;
+  return <Box role="note" aria-label="Palo Alto object inventory" sx={{ my: 1 }}>
+    <Typography variant="caption" display="block">{inventory.inventoryNote}</Typography>
+    {inventory.inventoryStatus !== "RESOLVED" && <Typography variant="caption" display="block" role="status">
+      Inventory state: {inventory.inventoryStatus === "COLLECTION_FAILED" ? "COLLECTION_FAILED" : "UNKNOWN"}{reason ? ` (${reason})` : ""}</Typography>}
+    {inventory.oldestCollectedAt && <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+      <Typography variant="caption">Oldest scope evidence collected {formatStamp(inventory.oldestCollectedAt)}:</Typography>
+      <SnapshotFreshnessChip at={inventory.oldestCollectedAt} now={new Date()} />
+    </Box>}
+    <Box component="ul" aria-label="Inventory scopes" sx={{ m: 0, pl: 3 }}>
+      {inventory.scopes.map(scope => <li key={scope.scopeRef}><Typography variant="caption">
+        {scope.scopeKind === "SHARED" ? "Shared" : scope.scopeName ?? "Device group"} · {scope.objectCount ?? "UNKNOWN"} objects ·
+        {" "}collected {scope.collectedAt ? formatStamp(scope.collectedAt) : "UNKNOWN"}
+        {scope.attemptStatus === "RESOLVED" ? "" : ` · latest read ${scope.attemptStatus === "COLLECTION_FAILED" ? "failed" : "UNKNOWN"}`}</Typography></li>)}
+    </Box>
   </Box>;
 }

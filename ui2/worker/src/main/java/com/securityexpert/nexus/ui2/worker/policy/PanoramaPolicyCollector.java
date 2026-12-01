@@ -15,6 +15,7 @@ import com.securityexpert.nexus.ui2.jobs.policy.PolicyCompletenessGates;
 import com.securityexpert.nexus.ui2.jobs.policy.PolicyHitGates;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
 import com.securityexpert.nexus.ui2.persistence.discovery.DiscoveryRun;
+import com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.*;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
@@ -38,6 +39,22 @@ public final class PanoramaPolicyCollector {
     private com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows = com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM;
     private com.securityexpert.nexus.ui2.worker.diagnostic.PanoramaConfigLogReader configLog;
     private com.securityexpert.nexus.ui2.worker.diagnostic.PolicyChangeActorResolver actorResolver;
+    // Palo Alto policy object inventory (PAN_POLICY_OBJECT_INVENTORY_CONTRACT 3.3): null keeps today's full snapshots.
+    private PanPolicyInventoryRepository inventory;
+    /**
+     * Stores every Shared and device-group object definition once per scope and publishes each device-group snapshot with
+     * its rule closure only, when the publisher can carry the links ({@link LinkedPublish}). Without it, or with a plain
+     * {@link Consumer}, the snapshot keeps its full object map and no link is written.
+     */
+    public PanoramaPolicyCollector withInventory(PanPolicyInventoryRepository repository) {
+        this.inventory = repository; return this;
+    }
+    /** A snapshot publisher that also takes the inventory links of the snapshot (empty when it holds a full object map). */
+    @FunctionalInterface
+    public interface LinkedPublish extends Consumer<PolicySnapshot> {
+        void accept(PolicySnapshot snapshot, List<PanScopeLink> links);
+        @Override default void accept(PolicySnapshot snapshot) { accept(snapshot, List.of()); }
+    }
 
     /** Links the history rows of the config-log trial Panorama to the administrator of their change (PO 2026-11-12). */
     public PanoramaPolicyCollector withActorResolver(com.securityexpert.nexus.ui2.worker.diagnostic.PolicyChangeActorResolver resolver) {
@@ -183,6 +200,15 @@ public final class PanoramaPolicyCollector {
             PolicyCollectionTrace.packages((int) order.stream().filter(name -> scope.domainRef().isEmpty()
                 || scope.domainRef().equals(ref(scope.sourceId(), "device-group", name))).count());
             String collectedAt = Instant.now().toString();
+            // Contract 3.4 G-1: each scope is mapped right after its read, Shared once and every group once; no new request.
+            boolean linked = inventory != null && publish instanceof LinkedPublish;
+            Map<String, PanScopeLink> scopeLinks = new HashMap<>();
+            String sharedRef = PanScopeInventory.sharedRef(scope.sourceId());
+            if (linked) {
+                PanScopeLink link = storeScope(scope.sourceId(), new PanPolicyInventoryRepository.Scope(sharedRef, "SHARED", null, 0, "Shared"),
+                        collectedAt, shared, failures);
+                if (link != null) scopeLinks.put("", link);
+            }
             Map<String, Map<String, FirewallHits>> hitCache = new HashMap<>();
             Target[] natTrial = {null};
             int published = 0, rulesFetched = 0;
@@ -191,12 +217,24 @@ public final class PanoramaPolicyCollector {
                 String container = ref(scope.sourceId(), "device-group", name);
                 long before = bytes[0];
                 boolean unitFinished = false;
+                boolean groupRead = false;
                 String observedVersion = null;
                 PolicyCollectionTrace.unit("pan-groups");
                 PolicyCollectionTrace.layer(0, 0, rulesFetched);
                 try {
                     Element group = read(target, checked(1, name, key, lease), timer, deadline, bytes, name);
+                    groupRead = true;
                     deviceGroups.appendChild(document.importNode(group, true));
+                    if (linked) {
+                        List<String> lineage = lineage(parents, name);
+                        if (lineage != null) {
+                            String parent = parents.get(name);
+                            String parentRef = parent == null || parent.isEmpty() ? sharedRef : ref(scope.sourceId(), "device-group", parent);
+                            PanScopeLink link = storeScope(scope.sourceId(), new PanPolicyInventoryRepository.Scope(container, "DEVICE_GROUP",
+                                    parentRef, lineage.size(), name), collectedAt, group, failures);
+                            if (link != null) scopeLinks.put(name, link);
+                        }
+                    }
                     if (!scope.domainRef().isEmpty() && !scope.domainRef().equals(container)) continue;
                     com.securityexpert.nexus.ui2.worker.JobCancellationScope.check();
                     if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
@@ -206,12 +244,15 @@ public final class PanoramaPolicyCollector {
                     observedVersion = lineageVersion(config, parents, name);
                     // The resumed-unit check cannot move before this DG's download: its checkpoint key hashes the DG's
                     // own XML, and descendants need that XML for inheritance (deploy-freeze Phase 1 review, 2026-11-23).
-                    var resumed = repository.resumedUnit(scope, container, version);
-                    if (resumed.isPresent()) {
-                        var previous = checkpoint(resumed.get());
+                    var resumed = repository.resumedUnitLinked(scope, container, version);
+                    // G-4: a checkpoint publishes its own links only while every linked generation still exists and the
+                    // publisher can carry them; otherwise the unit is mapped again from this run.
+                    if (resumed.isPresent() && (resumed.get().links().isEmpty()
+                            || (linked && inventory.generationsPresent(resumed.get().links().stream().map(PanScopeLink::generation).toList())))) {
+                        var previous = checkpoint(resumed.get().snapshot());
                         if (!previous.metadata().sourceId().equals(scope.sourceId()) || !previous.metadata().containerId().equals(container))
                             throw PolicyCollectionTrace.failure("CHECKPOINT_IDENTITY_MISMATCH");
-                        publish.accept(previous); published++; unitFinished = true;
+                        publishSnapshot(publish, previous, resumed.get().links()); published++; unitFinished = true;
                         observations.add(new PolicyObservations.Pan(container, observedVersion, previous.failures().isEmpty(), null,
                             (int) previous.sections().stream().mapToLong(section -> section.rules().size()).sum()));
                         continue;
@@ -243,8 +284,11 @@ public final class PanoramaPolicyCollector {
                     if (!lease.getAsBoolean()) throw PolicyCollectionTrace.failure("LEASE_LOST");
                     if (clock.getAsLong() >= deadline) throw PolicyCollectionTrace.failure("JOB_DEADLINE");
                     if (Thread.currentThread().isInterrupted()) throw PolicyCollectionTrace.failure("INTERRUPTED");
-                    publish.accept(snapshot);
-                    if (!scope.jobId().isEmpty() && snapshot.failures().isEmpty() && !repository.saveUnit(scope, container, version, checkpoint(snapshot)))
+                    // R-S1: with every chain scope stored, the snapshot keeps only its rule closure and carries the links.
+                    List<PanScopeLink> chainLinks = linked ? chainLinks(parents, name, scopeLinks) : List.of();
+                    if (!chainLinks.isEmpty()) snapshot = PanoramaPolicyMapper.pruneToRuleClosure(snapshot);
+                    publishSnapshot(publish, snapshot, chainLinks);
+                    if (!scope.jobId().isEmpty() && snapshot.failures().isEmpty() && !repository.saveUnit(scope, container, version, checkpoint(snapshot), chainLinks))
                         throw PolicyCollectionTrace.failure("LEASE_LOST");
                     published++;
                     unitFinished = true;
@@ -253,6 +297,8 @@ public final class PanoramaPolicyCollector {
                     if (invalid instanceof PolicyCollectionTrace.Failure traced && PolicyCollectionTrace.fatal(traced)) throw traced;
                     unitFinished = true;
                     String reason = PolicyCollectionTrace.reason(invalid);
+                    // G-2: a scope whose read failed keeps its stored generation and age; only the attempt is recorded.
+                    if (!groupRead && linked) markScopeFailed(scope.sourceId(), container, collectedAt, failureCode(reason));
                     if (reason.endsWith(": SIZE_LIMIT")) reason = "bytes=" + (bytes[0] - before) + " " + reason;
                     failures.add(new CollectionFailure(container, reason));
                     observations.add(new PolicyObservations.Pan(container, observedVersion, false, failureCode(reason), 0));
@@ -280,6 +326,64 @@ public final class PanoramaPolicyCollector {
             timer.shutdownNow();
             if (key != null) Arrays.fill(key, '\0');
             Arrays.fill(credential.password(), '\0');
+        }
+    }
+
+    /** The group names from the top group down to {@code name} (the chain without Shared), or null when it is too deep or cyclic. */
+    private static List<String> lineage(Map<String, String> parents, String name) {
+        List<String> chain = new ArrayList<>();
+        Set<String> seen = new HashSet<>();
+        for (String group = name; group != null && !group.isEmpty(); group = parents.get(group)) {
+            if (!seen.add(group) || chain.size() >= 32 || !parents.containsKey(group)) return null;
+            chain.add(0, group);
+        }
+        return chain;
+    }
+
+    /** The links of Shared, each ancestor top-down and the group itself; empty when any scope of the chain was not stored. */
+    private static List<PanScopeLink> chainLinks(Map<String, String> parents, String name, Map<String, PanScopeLink> scopeLinks) {
+        List<String> lineage = lineage(parents, name);
+        PanScopeLink shared = scopeLinks.get("");
+        if (lineage == null || shared == null) return List.of();
+        List<PanScopeLink> chain = new ArrayList<>(List.of(shared));
+        for (String group : lineage) {
+            PanScopeLink link = scopeLinks.get(group);
+            if (link == null) return List.of();
+            chain.add(link);
+        }
+        return List.copyOf(chain);
+    }
+
+    private static void publishSnapshot(Consumer<PolicySnapshot> publish, PolicySnapshot snapshot, List<PanScopeLink> links) {
+        if (publish instanceof LinkedPublish linked) linked.accept(snapshot, links);
+        else publish.accept(snapshot);
+    }
+
+    /**
+     * Maps one scope and stores it (G-1). A database failure never fails the collection: the group is then published with
+     * its full object map and no link, and the run notes an advisory {@code POLICY_DB_INVENTORY_WRITE_FAILED} gap.
+     */
+    private PanScopeLink storeScope(String sourceId, PanPolicyInventoryRepository.Scope target, String collectedAt, Element element,
+            List<CollectionFailure> failures) {
+        try {
+            var items = new PanoramaPolicyMapper().scopeItems(sourceId, target.ref(), element);
+            return inventory.publish(sourceId, target, collectedAt, collectedAt, items);
+        } catch (RuntimeException unavailable) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
+            if (completenessFatal(unavailable)) throw unavailable;
+            failures.add(new CollectionFailure(target.ref(), "POLICY_DB_INVENTORY_WRITE_FAILED"));
+            com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note",
+                    "PAN_INVENTORY_NOT_STORED scope=" + target.ref() + " reason=" + failureCode(PolicyCollectionTrace.reason(unavailable)));
+            return null;
+        }
+    }
+
+    private void markScopeFailed(String sourceId, String scopeRef, String attemptedAt, String code) {
+        try { inventory.markFailed(sourceId, scopeRef, attemptedAt, code); }
+        catch (RuntimeException unavailable) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unavailable);
+            com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("job", "note",
+                    "PAN_INVENTORY_ATTEMPT_NOT_STORED scope=" + scopeRef);
         }
     }
 

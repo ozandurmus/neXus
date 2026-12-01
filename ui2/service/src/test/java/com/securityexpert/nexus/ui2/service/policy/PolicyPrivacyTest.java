@@ -156,4 +156,34 @@ class PolicyPrivacyTest {
         assertEquals(List.of("level", "reasons", "score"), new ArrayList<>(projected.keySet()));
         assertEquals("High", projected.get("level")); assertEquals(5, projected.get("score"));
     }
+
+    /** PANINV-10: the Palo Alto inventory scopes. scopeRef is opaque, scopeKind a closed word, scopeName a masked group name. */
+    @Test void paloAltoInventoryScopesPassOnlyTheirOpaqueClosedAndMaskedFields() {
+        String group = "DG-ALPHA-CHILD";
+        var scopes = List.of(
+            new LinkedHashMap<String, Object>(Map.of("scopeRef", "opaque-scope-1", "scopeKind", "SHARED", "scopeName", "Shared", "depth", 0,
+                "collectedAt", "2026-11-30T09:00:00Z", "attemptedAt", "2026-11-30T09:00:00Z", "attemptStatus", "RESOLVED", "objectCount", 12)),
+            new LinkedHashMap<String, Object>(Map.of("scopeRef", "opaque-scope-2", "scopeKind", "DEVICE_GROUP", "scopeName", group, "depth", 1,
+                "collectedAt", "2026-11-30T10:00:00Z", "attemptedAt", "2026-11-30T12:00:00Z", "attemptStatus", "COLLECTION_FAILED", "objectCount", 3)));
+        var inventory = new LinkedHashMap<String, Object>();
+        inventory.put("inventoryStatus", "COLLECTION_FAILED"); inventory.put("inventoryReason", PolicyQueryService.PAN_INVENTORY_REASONS.iterator().next());
+        inventory.put("scopes", scopes); inventory.put("oldestCollectedAt", "2026-11-30T09:00:00Z"); inventory.put("inventoryNote", PolicyQueryService.PAN_INVENTORY_NOTE);
+        var masked = new com.fasterxml.jackson.databind.ObjectMapper().valueToTree(PolicyPrivacy.mask(Map.of("inventory", inventory), "", names, ips)).path("inventory");
+        assertEquals("opaque-scope-2", masked.path("scopes").get(1).path("scopeRef").asText());
+        assertEquals("SHARED", masked.path("scopes").get(0).path("scopeKind").asText());
+        assertEquals("Shared", masked.path("scopes").get(0).path("scopeName").asText());
+        assertEquals(names.maskDomainName(group), masked.path("scopes").get(1).path("scopeName").asText());
+        assertEquals("COLLECTION_FAILED", masked.path("scopes").get(1).path("attemptStatus").asText());
+        assertEquals("2026-11-30T09:00:00Z", masked.path("oldestCollectedAt").asText());
+        assertEquals(PolicyQueryService.PAN_INVENTORY_NOTE, masked.path("inventoryNote").asText());
+        assertFalse(masked.toString().contains(group), "no synthetic group name appears in the masked output");
+        // Anything outside the closed vocabularies reads UNKNOWN, never the value.
+        assertEquals("UNKNOWN", PolicyPrivacy.mask("SOMETHING-ELSE", "scopeKind", names, ips));
+        assertEquals("UNKNOWN", PolicyPrivacy.mask(group, "inventoryReason", names, ips));
+        assertEquals("UNKNOWN", PolicyPrivacy.mask(group, "inventoryNote", names, ips));
+        assertEquals("UNKNOWN", PolicyPrivacy.mask(group, "attemptStatus", names, ips));
+        assertNotEquals(group, PolicyPrivacy.mask(group, "scopeName", names, ips));
+        // The fixed word is the only name that passes; a group named like it still reads as that word, not as a group.
+        assertEquals("Shared", PolicyPrivacy.mask("Shared", "scopeName", names, ips));
+    }
 }

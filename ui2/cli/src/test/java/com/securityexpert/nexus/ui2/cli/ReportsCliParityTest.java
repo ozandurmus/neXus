@@ -146,6 +146,10 @@ class ReportsCliParityTest {
             assertNull(one(cli, seen, "report-catalogue").query());
             assertNull(one(cli, seen, "report-runs").query());
             assertEquals("limit=25", one(cli, seen, "report-runs", "25").query());
+            assertEquals("limit=50&template=ZM-01&state=FAILED&before=abc-_123",
+                    one(cli, seen, "report-runs", "--before", "abc-_123", "--state", "FAILED", "--template", "ZM-01", "--limit", "50").query());
+            assertEquals("template=RPT-03", one(cli, seen, "report-runs", "--template", "RPT-03").query());
+            assertEquals("limit=7&state=SUCCEEDED", one(cli, seen, "report-runs", "7", "--state", "SUCCEEDED").query());
             Seen detail = one(cli, seen, "report-run", RUN);
             assertNull(detail.query());
             assertEquals("", detail.body());
@@ -169,6 +173,10 @@ class ReportsCliParityTest {
                 new String[] {"report-runs", "many"},
                 new String[] {"report-runs", "-1"},
                 new String[] {"report-runs", "10", "extra"},
+                new String[] {"report-runs", "--template"},
+                new String[] {"report-runs", "--bogus", "x"},
+                new String[] {"report-runs", "--limit", "many"},
+                new String[] {"report-runs", "5", "--limit", "6"},
                 new String[] {"report-run"},
                 new String[] {"report-run", "not-an-id"},
                 new String[] {"report-run", "../runs"},
