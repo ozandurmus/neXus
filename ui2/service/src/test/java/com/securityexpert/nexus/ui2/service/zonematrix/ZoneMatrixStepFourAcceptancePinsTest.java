@@ -202,8 +202,9 @@ class ZoneMatrixStepFourAcceptancePinsTest {
         env.catalog.view("pol-no-time", "PAN", null);
         env.catalog.view("pol-blank-time", "PAN", "  ");
         env.catalog.view("pol-bad-time", "CP", "not-a-timestamp");
-        env.catalog.view("pol-asa", "ASA", collected);
-        env.catalog.view("pol-fgt", "FGT", collected);
+        // Since AFD-3 an ASA or FortiGate entry with a readable time is run-capable (ZoneMatrixAsaFgtRunsTest).
+        env.catalog.view("pol-other-x", "X", collected);
+        env.catalog.view("pol-other-y", "Y", collected);
         env.catalog.view("  ", "PAN", collected);
         assertEquals(List.of(), env.runService.submitCompletedCollections());
         assertTrue(env.runs.rows.isEmpty(), "no run row was written for an entry that is not a completed collection");

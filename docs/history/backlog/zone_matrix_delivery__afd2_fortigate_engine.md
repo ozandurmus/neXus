@@ -1,0 +1,5 @@
+# Zone matrix AFD-2: FortiGate policy evaluated on demand (engine, automated validation)
+
+status: planned · target: ZONE_MATRIX_CONTRACT Amendment 2026-11-30 A.5 AFD-2
+
+2026-11-30: delivery step AFD-2 of ZONE_MATRIX_CONTRACT Amendment 2026-11-30 (A.5). Engine only: a stored FortiGate policy is evaluated on demand against the active zone matrix version from the Evaluate tab (violations, NOT_EVALUABLE reasons, coverage items), read from the stored configuration only. Automated validation only (ZoneMatrixFortiGateEvaluatorTest, synthetic configurations); real-environment corroboration stays open and the residual semantics stay UNKNOWN (contract Q11: VIP policy priority, whether a VIP destination matches the external address, interface-subnet resolution). FortiGate is still listed as 'not evaluated in this phase' and no run trigger, HA counting, masking work or evidence-report scope is added (AFD-3, AFD-4, AFD-6). A.6 rows AF-1 to AF-5, AF-11 to AF-14 (FortiGate halves), AF-2 and AF-21 read AUTOMATED_VALIDATED.

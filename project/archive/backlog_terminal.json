@@ -954,6 +954,33 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd2_fortigate_engine",
+      "category": "policy",
+      "title": "Zone matrix AFD-2: FortiGate policy evaluated on demand (engine, automated validation)",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT Amendment 2026-11-30 A.5 AFD-2",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd3_asa_fgt_runs",
+      "category": "policy",
+      "title": "Zone matrix AFD-3: ASA and FortiGate runs, triggers, listing, HA counting, ACE identity",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT Amendment 2026-11-30 A.5 AFD-3",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd4_tabs_masking",
+      "category": "engineering",
+      "title": "Zone matrix AFD-4: Coverage vendor filter, ASA / FortiGate coverage texts, AF-18 masking",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/ZONE_MATRIX_CONTRACT.md A.5 step 4",
+      "note": ""
     }
   ]
 }

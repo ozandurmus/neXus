@@ -55,8 +55,52 @@ final class ZoneMatrixNatBounds {
                     }
                 }
             }
+        } else if (FGT.equals(vendor)) {
+            // A.4 5.6: the FortiGate VIP section is the "mapped" side of the dual view; central SNAT is not analysed.
+            for (Section section : snapshot.sections()) {
+                if (!"FGT NAT".equals(section.source()) || !"FGT VIP".equals(section.name())) continue;
+                for (Rule rule : section.rules()) {
+                    if (Boolean.FALSE.equals(rule.enabled())) continue;
+                    if (!"destination-nat".equals(rule.action())) continue;
+                    out.add(buildFgtVipBound(snapshot, rule));
+                }
+            }
         }
         return out;
+    }
+
+    /**
+     * One FortiGate VIP as a destination-NAT bound: original destination = the VIP's external address (and external
+     * port when it forwards one port), translated destination = its mapped address. Anything that does not resolve to
+     * a plain static IPv4 pair is {@code unresolved}, which never lets a policy read as COMPLIANT (AF-11). Whether a
+     * VIP destination matches the external address, and the VIP policy priority, stay UNKNOWN (Q11).
+     */
+    private static NatRuleBound buildFgtVipBound(PolicySnapshot snapshot, Rule rule) {
+        Budget budget = new Budget(RULE_WORK_BUDGET);
+        try {
+            ServiceBound svc = resolveServiceAndApplication(snapshot, rule.service(), new Cell(List.of(), false), FGT, budget);
+            boolean svcAny = svc.notEvaluableReason() != null || svc.upperAny();
+            Map<String, List<PortRange>> svcPorts = svcAny ? allPorts() : svc.upperPorts();
+
+            AddressBound origDst = resolveAddressCell(snapshot, rule.destination(), false, budget);
+            boolean origUnresolved = origDst.notEvaluableReason() != null || origDst.dynamicAddress()
+                    || origDst.hasIpv6() || origDst.upperIpv4().isEmpty();
+            List<IpRange> origRanges = origUnresolved ? List.of(new IpRange(0, IPV4_MAX_LONG)) : origDst.upperIpv4();
+
+            List<String> transDstRefs = rule.extras().getOrDefault("translated-destination", List.of());
+            if (rule.enabled() == null || origUnresolved || transDstRefs.isEmpty()) {
+                return new NatRuleBound(rule.id(), rule.number(), origRanges, List.of(), svcAny, svcPorts, List.of(), true);
+            }
+            AddressBound transDst = resolveAddressCell(snapshot, new Cell(transDstRefs, false), false, budget);
+            if (transDst.notEvaluableReason() != null || transDst.hasIpv6() || transDst.upperIpv4().isEmpty()) {
+                return new NatRuleBound(rule.id(), rule.number(), origRanges, List.of(), svcAny, svcPorts, List.of(), true);
+            }
+            return new NatRuleBound(rule.id(), rule.number(), origRanges, transDst.explicitIpv4(),
+                    svcAny, svcPorts, transDst.upperIpv4(), false);
+        } catch (Unknown u) {
+            return new NatRuleBound(rule.id(), rule.number(), List.of(new IpRange(0, IPV4_MAX_LONG)),
+                    List.of(), true, allPorts(), List.of(), true);
+        }
     }
 
     private static NatRuleBound buildCpNatBound(PolicySnapshot snapshot, Rule rule, List<String> transDstRefs) {

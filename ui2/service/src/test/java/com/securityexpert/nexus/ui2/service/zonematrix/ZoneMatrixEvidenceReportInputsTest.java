@@ -202,7 +202,7 @@ class ZoneMatrixEvidenceReportInputsTest {
         policy("P-STALE", "PAN", hoursAgo(30));
         policy("P-INC", "CP", hoursAgo(2));
         policy("P-NONE", "CP", hoursAgo(1));
-        policy("P-ASA", "ASA", hoursAgo(1));
+        policy("P-ASA", "X", hoursAgo(1));
         completeRun("P-CUR", "COMPLETE", 0, List.of(
                 finding("P-CUR", "u-low", 2, RULE_NAME, "VIOLATION", "LOW", List.of(), zoneB, zoneA),
                 finding("P-CUR", "u-crit", 7, RULE_NAME, "VIOLATION", "CRITICAL", List.of("COVERED_BY_EARLIER_DENY"),
@@ -386,13 +386,14 @@ class ZoneMatrixEvidenceReportInputsTest {
         assertEquals("UNKNOWN", headerValue(built, "Findings in the whole scope"));
         assertEquals("UNKNOWN", headerValue(built, "Findings in the filtered scope"));
         assertTrue(in.notEvaluated().stream().anyMatch(n -> n.reason().startsWith("no COMPLETE evaluation run")));
-        assertTrue(in.notEvaluated().stream().anyMatch(n -> n.reason().equals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON)),
-                "the ASA policy is listed as stored but not read yet (Amendment 2026-11-30)");
-        assertTrue(in.notEvaluated().stream().noneMatch(n -> n.reason().equals(ZoneMatrixRunService.NOT_EVALUATED_REASON)),
-                "a stored ASA policy is never reported as not collected");
+        // Delivery step AFD-3: ASA and FortiGate policies are evaluated; the not-evaluated sample is another vendor.
+        assertTrue(in.notEvaluated().stream().anyMatch(n -> n.reason().equals(ZoneMatrixRunService.NOT_EVALUATED_REASON)),
+                "a source of a vendor the zone matrix does not evaluate is listed as not collected");
+        assertTrue(in.notEvaluated().stream().noneMatch(n -> n.reason().equals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON)),
+                "no source carries the interim 'not read yet' reason any more");
         assertTrue(table(built, "scope-not-evaluated").stream().anyMatch(r -> r.contains(
-                "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet")),
-                "the report table of sources not evaluated prints the new reason for the ASA policy");
+                ZoneMatrixRunService.NOT_EVALUATED_REASON)),
+                "the report table of sources not evaluated prints the reason");
 
         // A filter on a fully evaluated policy gives exact counts.
         Input cur = assemble(summary, raw(), new Request("9.9.9-test", CALLER, null, null, "P-CUR", null, null, null));
@@ -448,7 +449,7 @@ class ZoneMatrixEvidenceReportInputsTest {
 
         // No evaluable policy at all: nothing was evaluated, so 0 is not a count.
         catalog.clear();
-        policy("P-ASA", "ASA", hoursAgo(1));
+        policy("P-ASA", "X", hoursAgo(1));
         StoredSummary none = runService().storedSummary();
         assertTrue(none.policies().isEmpty());
         Input empty = assemble(none, raw(), request());
