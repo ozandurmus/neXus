@@ -446,6 +446,7 @@
     "zone_matrix_delivery__exception_record": "java_feature",
     "zone_matrix_delivery__real_env_checklist": "java_feature",
     "zone_matrix_delivery__afd1_asa_engine": "java_feature",
+    "zone_matrix_delivery__afd2_fortigate_engine": "java_feature",
     "zone_matrix_step_4b2__scale_run": "java_feature",
     "zone_matrix_step_4b2__observed_pins_po": "java_feature",
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
@@ -475,6 +476,7 @@
     "aiview_masking_leak_audit__get_route_sweep": "java_debt",
     "aiview_masking_leak_audit__non_get_sweep": "java_debt",
     "aiview_masking_leak_audit__masker_oracles": "java_debt",
+    "aiview_masking_leak_audit__pseudonym_exhaustion": "java_debt",
     "zone_matrix_delivery__steps_1_3": "java_feature",
     "zone_matrix_delivery__steps_4_5": "java_feature",
     "zone_matrix_delivery__step6_report": "java_feature",
@@ -536,7 +538,8 @@
     "aci_segmentation_step1__step2a_marker_attribution": "java_feature",
     "aci_segmentation_step1__step2a_watch_view": "java_feature",
     "aci_segmentation_step1__step2a_pa_link": "java_feature",
-    "aci_segmentation_step1__step2a_pan_state_setting": "java_feature"
+    "aci_segmentation_step1__step2a_pan_state_setting": "java_feature",
+    "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature"
   },
   "converted_lessons": [
     {

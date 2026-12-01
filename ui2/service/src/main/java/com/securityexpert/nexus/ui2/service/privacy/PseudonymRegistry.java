@@ -4,7 +4,7 @@ import java.util.List;
 
 /**
  * Makes pseudonyms unique per kind: a raw name (by its keyed hash) claims the first free candidate once, and
- * keeps it. {@link #inMemory()} is the process-local fallback for tests and for a service without a database.
+ * keeps it; when no candidate is free it throws {@link PseudonymRegistryExhaustedException}. {@link #inMemory()} is the process-local fallback for tests and for a service without a database.
  */
 public interface PseudonymRegistry {
 
@@ -27,7 +27,7 @@ public interface PseudonymRegistry {
                     return candidate;
                 }
             }
-            return candidates.get(0);
+            throw new PseudonymRegistryExhaustedException(kind);
         }
         };
     }
