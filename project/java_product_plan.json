@@ -254,6 +254,7 @@
     "pan_collection_contract_from_measurement": "java_debt",
     "ui2_password_policy_configurable": "java_debt",
     "device_admin_accounts_and_privileges": "java_feature",
+    "device_admin_accounts_and_privileges__config_failure_keeps_list": "java_feature",
     "antigravity_provider_adapter": "agent_operations",
     "gov_orch_budget_ceiling_not_persisted_or_enforced": "agent_operations",
     "gov_orch_turn_counter_blind_to_codex_stream": "agent_operations",

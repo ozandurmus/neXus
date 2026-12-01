@@ -1,5 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
@@ -14,7 +14,16 @@ import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer, LogSuppressionsA
  */
 const DEVICE = "FW-TANGO-04";
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-afterEach(() => vi.unstubAllGlobals());
+// The timeline draws the last seven days from the clock; pin the clock to the fixture's week so the test does not expire
+// (it failed on 2026-12-01 once 2026-11-24 fell out of the drawn week). Only Date is faked; timers stay real.
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-11-25T12:00:00Z"));
+});
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
 
 const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
 const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
