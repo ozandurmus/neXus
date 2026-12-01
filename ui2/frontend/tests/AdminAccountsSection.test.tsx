@@ -96,3 +96,28 @@ it('shows a refusal as its reason with a retry, not as an empty list', async () 
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument();
   expect(screen.queryByText(/No administrator account is stored/)).toBeNull();
 });
+
+const CONFIG_UNAVAILABLE = 'could not be read just now';
+
+it('keeps the loaded account table when the configuration read fails, with an UNKNOWN configuration caption', async () => {
+  stub((url) => url.endsWith('/configuration/admin-accounts')
+    ? new Response(JSON.stringify(body([account()])))
+    : new Response(JSON.stringify({ error: 'SERVER_ERROR' }), { status: 500 }));
+  renderSection();
+  const table = await screen.findByRole('table', { name: 'Administrator accounts table' });
+  expect(within(table).getByText('USR-0123456789')).toBeInTheDocument();
+  expect(screen.getByText(new RegExp(`Stored configuration state UNKNOWN: it ${CONFIG_UNAVAILABLE}`))).toBeInTheDocument();
+  expect(screen.queryByText(/not collected|not readable/)).toBeNull();
+  expect(screen.queryByText(/Administrator accounts unavailable/)).toBeNull();
+});
+
+it('reads UNKNOWN, never zero, when the account list is empty and the configuration read fails', async () => {
+  stub((url) => url.endsWith('/configuration/admin-accounts')
+    ? new Response(JSON.stringify(body([])))
+    : new Response(JSON.stringify({ error: 'SERVER_ERROR' }), { status: 500 }));
+  renderSection();
+  expect(await screen.findByText(new RegExp(`Administrator accounts UNKNOWN: the stored configuration ${CONFIG_UNAVAILABLE}`))).toBeInTheDocument();
+  expect(screen.getByText('UNKNOWN')).toBeInTheDocument();
+  expect(screen.queryByText(/No administrator account is stored/)).toBeNull();
+  expect(screen.queryByRole('table')).toBeNull();
+});

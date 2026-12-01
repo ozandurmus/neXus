@@ -52,28 +52,43 @@ function sourceLabel(auth: string): string {
  * shown. A flag the configuration does not state reads UNKNOWN. In the AIView session the names are keyed pseudonyms.
  */
 export function AdminAccountsSection({ deviceId }: { readonly deviceId: string }) {
-  const fetched = useFetchOnMount<{ accounts: DeviceAdminAccounts; configuration: DeviceConfiguration }>(
-    () => Promise.all([getDeviceAdminAccounts(deviceId), getDeviceConfiguration(deviceId)]).then(([accounts, configuration]) => ({ accounts, configuration })),
-    describeApiError,
-  );
-  const accounts: readonly AdminAccountRow[] = fetched.data?.accounts.accounts ?? [];
-  const collected = fetched.data?.accounts.collected_at ?? null;
-  const reason = fetched.data ? emptyReason(fetched.data.configuration) : null;
+  // The account list and the configuration load independently: the list alone decides the table, the empty state and
+  // its error line; a failed configuration read only changes the UNKNOWN wording (never hides loaded rows).
+  const fetched = useFetchOnMount<DeviceAdminAccounts>(() => getDeviceAdminAccounts(deviceId), describeApiError);
+  const config = useFetchOnMount<DeviceConfiguration>(() => getDeviceConfiguration(deviceId), describeApiError);
+  const refreshBoth = () => {
+    fetched.refresh();
+    config.refresh();
+  };
+  const accounts: readonly AdminAccountRow[] = fetched.data?.accounts ?? [];
+  const collected = fetched.data?.collected_at ?? null;
+  const reason = config.data ? emptyReason(config.data) : null;
   return (
     <Box component="section" aria-label="Administrator accounts" data-admin-accounts>
       <Stack direction="row" alignItems="center" justifyContent="space-between" sx={{ mb: 0.5 }}>
         <Typography variant="subtitle1">Administrator accounts</Typography>
-        {fetched.error && <M3Button emphasis="outlined" onClick={fetched.refresh}>Retry</M3Button>}
+        {fetched.error && <M3Button emphasis="outlined" onClick={refreshBoth}>Retry</M3Button>}
       </Stack>
       {fetched.error ? (
         <Typography variant="body2" color="text.secondary">Administrator accounts unavailable: {fetched.error}</Typography>
       ) : !fetched.data ? (
         <Typography variant="body2" color="text.secondary">Loading administrator accounts…</Typography>
       ) : accounts.length === 0 ? (
-        <Stack direction="row" alignItems="center" spacing={1}>
-          <StatusChip tone="neutral" label="UNKNOWN" dense />
-          <Typography variant="body2" color="text.secondary">{EMPTY_TEXT[reason ?? "NOT_COLLECTED"]}</Typography>
-        </Stack>
+        config.error ? (
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <StatusChip tone="neutral" label="UNKNOWN" dense />
+            <Typography variant="body2" color="text.secondary">
+              Administrator accounts UNKNOWN: the stored configuration could not be read just now ({config.error}).
+            </Typography>
+          </Stack>
+        ) : !config.data ? (
+          <Typography variant="body2" color="text.secondary">Loading administrator accounts…</Typography>
+        ) : (
+          <Stack direction="row" alignItems="center" spacing={1}>
+            <StatusChip tone="neutral" label="UNKNOWN" dense />
+            <Typography variant="body2" color="text.secondary">{EMPTY_TEXT[reason ?? "NOT_COLLECTED"]}</Typography>
+          </Stack>
+        )
       ) : (
         <>
           <Typography variant="body2" color="text.secondary" sx={{ mb: 0.5 }}>
@@ -106,6 +121,11 @@ export function AdminAccountsSection({ deviceId }: { readonly deviceId: string }
               ))}
             </TableBody>
           </Table>
+          {config.error && (
+            <Typography variant="body2" color="text.secondary" sx={{ mt: 0.5 }}>
+              Stored configuration state UNKNOWN: it could not be read just now ({config.error}).
+            </Typography>
+          )}
         </>
       )}
     </Box>
