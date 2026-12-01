@@ -160,6 +160,25 @@ describe("ChangeFeedPanel", () => {
     expect(screen.getByRole("button", { name: "Newer changes" })).toBeEnabled();
   });
 
+  it("lists four vendors and sends vendor=cisco_asa and vendor=fortinet", async () => {
+    const calls = stub(() => response(page));
+    mount();
+    await screen.findByRole("list", { name: "Change timeline" });
+    const feedCalls = () => calls.filter((u) => u.startsWith("/api/v2/changes/feed"));
+    fireEvent.mouseDown(screen.getByLabelText("Vendor"));
+    const options = (await screen.findAllByRole("option")).map((o) => o.textContent);
+    expect(options).toEqual(expect.arrayContaining(["All vendors", "Check Point", "Palo Alto", "Cisco ASA", "FortiGate"]));
+    fireEvent.click(screen.getByRole("option", { name: "Cisco ASA" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply feed filters" }));
+    await waitFor(() => expect(feedCalls().length).toBe(2));
+    expect(feedCalls()[1]).toContain("vendor=cisco_asa");
+    fireEvent.mouseDown(screen.getByLabelText("Vendor"));
+    fireEvent.click(await screen.findByRole("option", { name: "FortiGate" }));
+    fireEvent.click(screen.getByRole("button", { name: "Apply feed filters" }));
+    await waitFor(() => expect(feedCalls().length).toBe(3));
+    expect(feedCalls()[2]).toContain("vendor=fortinet");
+  });
+
   it("shows the empty state as a state panel, never zero events as silence", async () => {
     stub(() => response({ ...page, events: [], next_cursor: "" }));
     mount();

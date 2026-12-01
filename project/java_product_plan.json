@@ -455,6 +455,7 @@
     "asa_fortigate_policy_model__fortios_read_po": "java_feature",
     "asa_fortigate_policy_model__hapol1_comment_po": "java_feature",
     "asa_fortigate_policy_model__real_env_checklist": "java_feature",
+    "asa_fortigate_policy_model__change_feed_vendors": "java_feature",
     "rule_recertification_campaigns__bank_q6_q16": "java_feature",
     "rule_recertification_campaigns__rev3_freeze": "java_feature",
     "recertification_council__convene": "java_feature",
