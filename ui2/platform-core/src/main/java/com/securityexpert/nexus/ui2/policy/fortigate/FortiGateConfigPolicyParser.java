@@ -415,6 +415,7 @@ public final class FortiGateConfigPolicyParser {
             }
             case "firewall schedule onetime" -> vb.addSchedule(entry.name, oneTimeSchedule(entry));
             case "firewall schedule recurring" -> vb.addSchedule(entry.name, recurringSchedule(entry));
+            case "firewall schedule group" -> vb.addScheduleGroup(entry.name, entry.list("member"));
             case "firewall address" -> {
                 AddressObject addr = parseAddressObject(entry);
                 vb.addresses.put(addr.name(), addr);
@@ -831,6 +832,42 @@ public final class FortiGateConfigPolicyParser {
         }
     }
 
+    /**
+     * FortiOS schedule group ({@code config firewall schedule group}, {@code set member <names>}): the policy that uses
+     * the group is active when ANY member is active. Fortinet Community article "How to configure two or more firewall
+     * schedules into a firewall policy" (https://community.fortinet.com/fortigate-3/how-to-configure-two-or-more-firewall-schedules-into-a-firewall-policy-98384):
+     * "While evaluating the schedule group, the FortiGate performs an "OR" operation of the member schedules in the
+     * schedule group." and "So if any one of the schedules is active in the schedule group, the policy that uses the
+     * schedule group will be active." The union is the window list of {@link PolicySchedule}, whose status is "any
+     * window active".
+     *
+     * <p>The group resolves only when EVERY member is a one-time or recurring schedule of this VDOM that itself
+     * reads, and all members are of one kind (one {@link PolicySchedule} carries one kind; a mixed group is not
+     * represented). An empty group, a missing, unreadable or non-schedule member (a group named as a member is not
+     * a schedule object here) or a mixed group is UNKNOWN for the whole group, never the readable members alone.
+     */
+    static PolicySchedule scheduleGroup(List<String> members, Map<String, PolicySchedule> objects) {
+        if (members == null || members.isEmpty()) return PolicySchedule.unknown();
+        String kind = null;
+        List<PolicySchedule.Window> windows = new ArrayList<>();
+        String start = null;
+        String end = null;
+        for (String member : members) {
+            PolicySchedule m = objects.get(member);
+            if (m == null || m.windows().isEmpty()) return PolicySchedule.unknown();
+            if (!m.kind().equals("one-time") && !m.kind().equals("recurring")) return PolicySchedule.unknown();
+            if (kind == null) kind = m.kind();
+            else if (!kind.equals(m.kind())) return PolicySchedule.unknown();
+            windows.addAll(m.windows());
+            if (kind.equals("one-time")) {
+                if (m.start() == null || m.end() == null) return PolicySchedule.unknown();
+                if (start == null || m.start().compareTo(start) < 0) start = m.start();
+                if (end == null || m.end().compareTo(end) > 0) end = m.end();
+            }
+        }
+        return new PolicySchedule(kind, start, end, windows, "UTC", false);
+    }
+
     private static DayOfWeek dayOfWeek(String name) {
         return switch (name.toLowerCase(Locale.ROOT)) {
             case "monday" -> DayOfWeek.MONDAY;
@@ -1036,6 +1073,8 @@ public final class FortiGateConfigPolicyParser {
         final Map<String, Set<String>> sdwanZoneMembers = new LinkedHashMap<>();
         final Map<String, AddressObject> addresses = new LinkedHashMap<>();
         final Map<String, PolicySchedule> schedules = new LinkedHashMap<>();
+        /** Group name to its members; a null value marks a name defined twice. Resolved in {@link #build()}. */
+        final Map<String, List<String>> scheduleGroups = new LinkedHashMap<>();
         final Map<String, AddressGroup> addressGroups = new LinkedHashMap<>();
         final Map<String, Address6Object> addresses6 = new LinkedHashMap<>();
         final Map<String, AddressGroup6> addressGroups6 = new LinkedHashMap<>();
@@ -1083,6 +1122,21 @@ public final class FortiGateConfigPolicyParser {
             schedules.put(name, schedules.containsKey(name) ? PolicySchedule.unknown() : schedule);
         }
 
+        void addScheduleGroup(String name, List<String> members) {
+            scheduleGroups.put(name, scheduleGroups.containsKey(name) ? null : members);
+        }
+
+        /** Resolved against the one-time and recurring objects whatever the order of the stanzas. */
+        private Map<String, PolicySchedule> resolvedSchedules() {
+            Map<String, PolicySchedule> out = new LinkedHashMap<>(schedules);
+            for (var g : scheduleGroups.entrySet()) {
+                // A group named like a schedule object, or defined twice, is ambiguous: no definition is trusted.
+                boolean ambiguous = g.getValue() == null || schedules.containsKey(g.getKey());
+                out.put(g.getKey(), ambiguous ? PolicySchedule.unknown() : scheduleGroup(g.getValue(), schedules));
+            }
+            return out;
+        }
+
         VdomConfig build() {
             Map<String, SdwanZone> builtSdwan = new LinkedHashMap<>();
             for (var e : sdwanZoneMembers.entrySet()) {
@@ -1106,7 +1160,7 @@ public final class FortiGateConfigPolicyParser {
                     centralSnatRules,
                     policies,
                     nonEvaluatedPolicies,
-                    schedules,
+                    resolvedSchedules(),
                     new VdomCounters(
                             parsedPolicies,
                             unparsedPolicies,

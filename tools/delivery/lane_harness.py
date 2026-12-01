@@ -31,6 +31,7 @@ import dataclasses
 import fcntl
 import glob
 import hashlib
+import importlib.util
 import io
 import json
 import os
@@ -1149,7 +1150,7 @@ def step_accept(ctx: Context, step: dict) -> Out:
 # -- the HOST-A carrier (--carrier hosta) ------------------------------------------------------------------------------
 
 # builtin -> the hosta_test_run.py phase that carries it
-CARRIED = {"java_scoped": "java", "integration": "integration", "frontend_vitest": "vitest"}
+CARRIED = {"java_scoped": "java", "module_tests": "java", "integration": "integration", "frontend_vitest": "vitest"}
 HOSTA_CARRIER_CMD = ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
 
@@ -1172,12 +1173,16 @@ def hosta_plan(ctx: Context) -> dict:
         step = steps.get(builtin)
         return step is not None and step_selected(ctx, step, ctx.args.profile) is None and not _reusable(ctx, step)
 
-    java = "none"
+    java, tasks = "none", []
     if wanted("java_scoped") and (ctx.worktree / "ui2" / "gradlew").exists():
         java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
+    elif wanted("module_tests") and (ctx.worktree / "ui2" / "gradlew").exists():
+        # The quick profile skips java_scoped; the changed modules' own tests are still carried (one Java phase per run).
+        tasks, _ = module_test_tasks(ctx)
+        java = "scoped" if tasks else "full"
     integration = wanted("integration") and ctx.args.integration == "hosta"
     vitest = wanted("frontend_vitest") and _frontend(ctx) is not None and _frontend_needed(ctx)
-    return {"java": java, "integration": integration, "vitest": vitest}
+    return {"java": java, "integration": integration, "vitest": vitest, "tasks": tasks}
 
 
 def _last_json(text: str) -> dict | None:
@@ -1202,6 +1207,7 @@ def _call_hosta(ctx: Context) -> dict:
     timeout = int(ctx.manifest.get("hosta_carrier_timeout_s", 2700))
     argv = ctx.expand(ctx.manifest.get("hosta_carrier_cmd") or HOSTA_CARRIER_CMD)
     argv += ["--commit", ctx.head, "--base", ctx.base_sha, "--java", plan["java"], "--timeout", str(timeout)]
+    argv += ["--tasks", ",".join(plan["tasks"])] if plan["tasks"] else []
     argv += ["--integration"] if plan["integration"] else []
     argv += ["--vitest"] if plan["vitest"] else []
     ctx.say("[carrier] HOST-A run: %s" % ", ".join(asked))
@@ -1224,7 +1230,8 @@ def _call_hosta(ctx: Context) -> dict:
     run["phases"] = {p.get("name"): p for p in summary["phases"] if isinstance(p, dict)}
     host_scope = result.get("scope") or {}
     if plan["java"] == "scoped":
-        run["scope_tasks_match"] = host_scope.get("tasks") == list(get_scope(ctx).get("gradle_tasks") or [])
+        expected = plan["tasks"] or list(get_scope(ctx).get("gradle_tasks") or [])
+        run["scope_tasks_match"] = host_scope.get("tasks") == expected
     return run
 
 
@@ -1246,7 +1253,8 @@ def _phase_out(name: str, phase: dict, run: dict) -> Out:
     counts = "%d tests, %d failure(s), %d error(s), %d skipped" % (phase["tests"], phase["failures"], phase["errors"],
                                                                    phase["skipped"])
     if name == "java":
-        counts = "%s scope: %s" % (run["plan"]["java"], counts)
+        counts = ("module tests (%s): %s" % (", ".join(run["plan"]["tasks"]), counts) if run["plan"]["tasks"]
+                  else "%s scope: %s" % (run["plan"]["java"], counts))
     extra = {"carrier": "hosta", "run": run.get("run", ""), "tests": phase["tests"], "phase_reason": phase["reason"]}
     if name == "java" and "scope_tasks_match" in run:
         extra["scope_tasks_match"] = run["scope_tasks_match"]
@@ -1291,12 +1299,79 @@ def step_vitest(ctx: Context, step: dict) -> Out:
     return on_carrier(ctx, step, "vitest", step_frontend_vitest)
 
 
+# -- module_tests: every test of each Java module whose production code changed ---------------------------------------
+# 2026-12-01 (G1356): a branch that passed the quick profile broke six existing tests of the service module, and the
+# failure showed up only 25 minutes into a ship batch. java_scoped already runs `:<module>:test` in the lane and pretest
+# profiles; the quick profile leaves it out, so this step runs exactly the changed modules' full test tasks there, on the
+# same carrier (HOST-A's ui2-test namespace under `--carrier hosta`; the Mac only as the carrier's own fallback).
+
+MODULE_MAIN_JAVA = re.compile(r"^ui2/([a-z0-9-]+)/src/main/java/")
+
+
+def _pretest_scope():
+    """tools/delivery/pretest_scope.py by path: this file runs as a script and is imported as tools.delivery.*."""
+    spec = importlib.util.spec_from_file_location("lane_harness_pretest_scope", Path(__file__).with_name("pretest_scope.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def module_test_tasks(ctx: Context) -> tuple:
+    """([`:<module>:test`, ...], why) for every Gradle module with a changed file under src/main/java. A module the
+    settings file does not list is not guessed at: the list is then empty and the caller runs every test task."""
+    try:
+        pretest_scope = _pretest_scope()
+        known = pretest_scope.modules_of(ctx.worktree)
+    except (OSError, ValueError, ImportError) as error:
+        return [], "module list unreadable (%s); every test task" % str(error)[:80]
+    changed = sorted({m.group(1) for m in map(MODULE_MAIN_JAVA.match, ctx.changed) if m})
+    changed = [m for m in changed if m not in pretest_scope.NOT_IN_PRESHIP]
+    unknown = [m for m in changed if m not in known]
+    if unknown:
+        return [], "unknown module %s; every test task" % unknown[0]
+    return [":%s:test" % m for m in changed], "changed production code in: " + ", ".join(changed)
+
+
+def step_module_tests_local(ctx: Context, step: dict) -> Out:
+    ui2 = ctx.worktree / "ui2"
+    if not (ui2 / "gradlew").exists():
+        return Out("skipped", "no ui2/gradlew in this tree")
+    tasks, why = module_test_tasks(ctx)
+    prebuilt, problem = _gradle_frontend_flags(ctx)
+    if problem:
+        return problem
+    for stale in ui2.glob("*/build/test-results/test/*.xml"):
+        stale.unlink(missing_ok=True)
+    flags = ctx.gradle_flags() + prebuilt
+    argv = ["./gradlew", *flags, *(tasks or ["test", "-x", ":integration-tests:test"]), "--continue", "-q"]
+    rc, tail, timed_out = ctx.run(argv, step_id="module-tests", cwd=ui2, timeout=step.get("timeout_s", 3000))
+    total, failures = parse_junit(ui2)
+    summary = "%s: %d tests, %d failure(s)" % (why, total, len(failures))
+    if rc == 0:
+        return Out("pass", summary, extra={"tests": total})
+    listing = "\n".join("FAIL %s.%s | %s" % (c.split(".")[-1], n, m) for _, c, n, m in failures[:30])
+    return Out("fail", "%s; %s" % ("timed out" if timed_out else "gradle exit %s" % rc, summary), listing or tail,
+               {"tests": total})
+
+
+def step_module_tests(ctx: Context, step: dict) -> Out:
+    started = time.time()
+    out = on_carrier(ctx, step, "java", step_module_tests_local)
+    tasks, why = module_test_tasks(ctx)
+    # The added duration, readable without walking the checks: how long the changed modules' tests took, where, how many.
+    ctx.extras["module_tests"] = {"tasks": tasks or ["test"], "why": why, "status": out.status,
+                                  "duration_s": round(time.time() - started if out.duration_s is None else out.duration_s, 1),
+                                  "carrier": (out.extra or {}).get("carrier", "mac")}
+    out.extra = dict(out.extra or {}, tasks=tasks)
+    return out
+
+
 BUILTINS = {
     "agent_outcome": step_agent_outcome, "preconditions": step_preconditions, "main_conflict": step_main_conflict,
     "guarded_paths": step_guarded_paths, "declared_paths": step_declared_paths, "derived_files": step_derived_files,
     "whitespace": step_whitespace, "secret_scan": step_secret_scan, "forbidden_tokens": step_forbidden_tokens,
     "migration_rule": step_migration_rule, "test_integrity": step_test_integrity, "queue_overlap": step_queue_overlap,
-    "java_scoped": step_java, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
+    "java_scoped": step_java, "module_tests": step_module_tests, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
     "frontend_build": step_frontend_build, "integration": step_integration, "accept": step_accept,
 }
 
@@ -1362,10 +1437,15 @@ QUICK_SKIPPED = ("java_scoped", "java_project_plan_reader", "frontend_build", "f
 def step_selected(ctx: Context, step: dict, profile: str) -> str | None:
     """None when the step runs, else the reason it is skipped."""
     if profile == "quick":
-        if step["id"] in QUICK_SKIPPED or step.get("builtin") in QUICK_SKIPPED:
+        if "quick" in step.get("profiles", ()):         # a step written for the quick profile (module_tests)
+            profile = "quick"
+        elif step["id"] in QUICK_SKIPPED or step.get("builtin") in QUICK_SKIPPED:
             return "heavy step: the quick profile leaves it to the ship pretest"
-        profile = "lane"
+        else:
+            profile = "lane"
     if profile not in step.get("profiles", ["lane"]):
+        if step.get("builtin") == "module_tests":
+            return "java_scoped already runs the changed modules' tests in profile %s" % profile
         return "not in profile %s" % profile
     if step.get("when") and not ctx.any_changed(step["when"], step.get("when_not")):
         return "no changed path matches its `when`"

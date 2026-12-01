@@ -775,15 +775,6 @@
       "note": ""
     },
     {
-      "id": "zone_matrix_delivery__zm28_reading",
-      "category": "policy",
-      "title": "[PO] ZM-28 reading (audit row names the artefact, manifest has the sha256) - done when ZM-28 is not PARTIAL",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ZONE_MATRIX_CONTRACT 10.1",
-      "note": ""
-    },
-    {
       "id": "zone_matrix_delivery__exception_record",
       "category": "policy",
       "title": "[PO] Exception record (contract 8.6) - done when its contract amendment is FROZEN",

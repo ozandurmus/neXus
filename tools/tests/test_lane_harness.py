@@ -805,6 +805,106 @@ def test_carrier_hosta_passes_the_mac_scope(carrier):
     assert code == 0 and "--integration" not in calls[0] and statuses(report)["integration"] == "skipped"
 
 
+SETTINGS = 'rootProject.name = "ui2"\ninclude(\n    "platform-core",\n    "service",\n    "worker",\n    "architecture-tests",\n    "integration-tests",\n)\n'
+
+
+def module_repo(carrier):
+    repo = carrier["repo"]
+    write(repo, "ui2/settings.gradle.kts", SETTINGS)
+    commit(repo, "Module list")
+    git(repo, "branch", "-f", "main", "HEAD")
+    return repo
+
+
+def test_module_tests_run_the_changed_modules_full_test_tasks_on_the_carrier_in_the_quick_profile(carrier):
+    repo = module_repo(carrier)
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    write(repo, "ui2/worker/src/main/java/W.java", "class W {}\n")
+    write(repo, "ui2/worker/src/test/java/WTest.java", "class WTest {}\n")
+    commit(repo)
+    tasks = [":service:test", ":worker:test"]
+    answer = host_answer("PASS", [phase("java", duration=321, tests=4100)], {"java": "scoped", "tasks": tasks})
+    steps = CARRIED_STEPS + [real_step("module_tests")]
+    code, report, calls = carrier["run"](0, answer, "--profile", "quick", "--jobs", "1", steps=steps)
+    checks = checks_by_id(report)
+    assert code == 0 and len(calls) == 1 and report["carrier"] == "hosta"
+    argv = calls[0]
+    assert argv[argv.index("--java") + 1] == "scoped" and argv[argv.index("--tasks") + 1] == ",".join(tasks)
+    assert "--integration" not in argv and "--vitest" not in argv
+    check = checks["module_tests"]
+    assert check["status"] == "pass" and check["duration_s"] == 321 and check["extra"]["carrier"] == "hosta"
+    assert check["extra"]["tasks"] == tasks and check["extra"]["scope_tasks_match"] is True
+    assert "4100 tests" in check["detail"] and ":service:test" in check["detail"]
+    assert report["module_tests"]["duration_s"] == 321 and report["module_tests"]["tasks"] == tasks
+    assert report["module_tests"]["carrier"] == "hosta"
+    assert checks["java_scoped"]["status"] == "skipped" and checks["integration"]["status"] == "skipped"
+
+
+def test_module_tests_failure_fails_the_harness_and_names_the_failing_tests(carrier):
+    repo = module_repo(carrier)
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    commit(repo)
+    failed = ["com.example.AsaPolicyEvaluationTest > timeRangeIsHonoured()", "com.example.AsaLookupOracleTest > oracle()"]
+    answer = host_answer("FAIL", [phase("java", "FAIL", tests=900, failed=failed)])
+    code, report, _ = carrier["run"](1, answer, "--profile", "quick", "--jobs", "1", steps=[real_step("module_tests")])
+    check = checks_by_id(report)["module_tests"]
+    assert code == 10 and check["status"] == "fail" and check["extra"]["failed"] == failed
+    assert "AsaPolicyEvaluationTest > timeRangeIsHonoured()" in check["detail"]
+    assert "FAIL com.example.AsaLookupOracleTest > oracle()" in check["output_tail"]
+    assert "module_tests" in report["repair_hint"] and report["module_tests"]["status"] == "fail"
+
+
+def test_module_tests_skip_without_main_java_and_in_the_lane_and_pretest_profiles(carrier):
+    repo = module_repo(carrier)
+    write(repo, "ui2/service/src/test/java/ATest.java", "class ATest {}\n")      # test code only: java_scoped's business
+    commit(repo)
+    code, report, calls = carrier["run"](0, None, "--profile", "quick", "--jobs", "1", steps=[real_step("module_tests")])
+    assert code == 0 and not calls and "when" in checks_by_id(report)["module_tests"]["detail"]
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    commit(repo)
+    for profile in ("lane", "pretest"):
+        code, report, calls = carrier["run"](0, None, "--profile", profile, "--jobs", "1", steps=[real_step("module_tests")])
+        check = checks_by_id(report)["module_tests"]
+        assert code == 0 and not calls and check["status"] == "skipped" and "java_scoped" in check["detail"]
+
+
+def test_module_tests_never_pick_the_database_suite_and_fall_back_to_the_whole_run_for_an_unknown_module(carrier):
+    repo = module_repo(carrier)
+    ctx = type("C", (), {})()
+    ctx.worktree = repo
+    ctx.changed = ["ui2/integration-tests/src/main/java/I.java", "ui2/worker/src/main/java/W.java", "ui2/frontend/src/a.ts"]
+    assert lh.module_test_tasks(ctx)[0] == [":worker:test"]
+    ctx.changed = ["ui2/mystery/src/main/java/M.java", "ui2/worker/src/main/java/W.java"]
+    tasks, why = lh.module_test_tasks(ctx)
+    assert tasks == [] and "unknown module mystery" in why
+
+
+def test_module_tests_mac_fallback_runs_the_module_tasks_on_the_mac(carrier):
+    repo = module_repo(carrier)
+    write(repo, "ui2/gradlew", "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/gradle-calls.txt\"\nexit 0\n")
+    commit(repo, "Recording gradlew")
+    git(repo, "branch", "-f", "main", "HEAD")
+    write(repo, "ui2/worker/src/main/java/W.java", "class W {}\n")
+    commit(repo)
+    code, report, calls = carrier["run"](2, {"status": "ERROR", "reason": "runner"}, "--profile", "quick", "--jobs", "1",
+                                         steps=[real_step("module_tests")])
+    check = checks_by_id(report)["module_tests"]
+    assert code == 0 and len(calls) == 1 and check["status"] == "pass"
+    assert check["detail"].startswith("carrier=mac-fallback") and report["module_tests"]["carrier"] == "mac-fallback"
+    assert ":worker:test" in (repo / "ui2/gradle-calls.txt").read_text()
+
+
+def test_the_manifest_runs_module_tests_only_in_the_quick_profile_inside_the_java_group():
+    step = real_step("module_tests")
+    assert step["builtin"] == "module_tests" and step["profiles"] == ["quick"] and step["group"] == "java"
+    assert re.search(step["when"], "ui2/service/src/main/java/com/x/A.java")
+    assert not re.search(step["when"], "ui2/service/src/test/java/com/x/ATest.java")
+    assert not re.search(step["when"], "ui2/frontend/src/a.ts")
+    ids = [s["id"] for s in REAL_MANIFEST["steps"]]
+    assert ids.index("java_scoped") < ids.index("module_tests") < ids.index("frontend_build")
+    assert "module_tests" not in lh.QUICK_SKIPPED and "module_tests" in lh.BUILTINS and lh.CARRIED["module_tests"] == "java"
+
+
 def test_carrier_mac_is_the_default_and_never_calls_the_runner(carrier, tmp_path):
     repo = carrier["repo"]
     write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")

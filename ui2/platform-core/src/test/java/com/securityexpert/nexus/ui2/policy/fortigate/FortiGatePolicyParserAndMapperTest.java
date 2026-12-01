@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.policy.fortigate;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
@@ -9,6 +10,7 @@ import com.securityexpert.nexus.ui2.policy.fortigate.FortiGateDefaults.CitedDefa
 import com.securityexpert.nexus.ui2.policy.fortigate.FortiGatePolicyConfig.VdomConfig;
 import org.junit.jupiter.api.Test;
 
+import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -804,17 +806,121 @@ class FortiGatePolicyParserAndMapperTest {
         assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
     }
 
-    @Test
-    void scheduleGroupIsNotResolvedAndReadsUnknown() {
-        String groupBlock = """
+    private static String groupBlock(String name, String members) {
+        return """
                 config firewall schedule group
-                    edit "SCH-GROUP-192"
+                    edit "%s"
+                %s
+                    next
+                end
+                """.formatted(name, members == null ? "" : "        set member " + members);
+    }
+
+    @Test
+    void scheduleGroupOfTwoRecurringMembersResolvesToTheUnionOfTheirWindows() {
+        String block = groupBlock("FG-SCHED-GRP", "\"SCH-WORK-192\" \"FG-SCHED-REC\"")
+                .replace("config firewall schedule group", """
+                config firewall schedule recurring
+                    edit "FG-SCHED-REC"
+                        set day saturday
+                        set start 10:00
+                        set end 12:00
+                    next
+                end
+                config firewall schedule group""");
+        Rule rule = scheduleRule(scheduleConfig("FG-SCHED-GRP", block));
+        assertEquals(List.of("FG-SCHED-GRP"), rule.extras().get("time"));
+        assertEquals(List.of("recurring", "1,2,3,4,5|08:00-17:00", "6|10:00-12:00"), rule.extras().get("time-schedule"));
+    }
+
+    @Test
+    void scheduleGroupOfTwoOneTimeMembersKeepsEveryWindowAndIsActiveWhenAnyIsOpen() {
+        String block = """
+                config firewall schedule onetime
+                    edit "FG-SCHED-ONE"
+                        set start 08:00 2026/12/10
+                        set end 18:00 2026/12/12
+                    next
+                end
+                """ + groupBlock("FG-SCHED-GRP", "\"SCH-MAINT-STYLE\" \"FG-SCHED-ONE\"");
+        Rule rule = scheduleRule(scheduleConfig("FG-SCHED-GRP", block));
+        assertEquals(List.of("one-time", "2026-11-01T08:00", "2026-11-30T18:00",
+                "2026-12-10T08:00", "2026-12-12T18:00"), rule.extras().get("time-schedule"));
+
+        PolicySchedule group = groupOf(scheduleConfig("FG-SCHED-GRP", block), "FG-SCHED-GRP");
+        assertEquals("one-time", group.kind());
+        // The clock is pinned: each probe is an explicit instant, none reads the wall clock.
+        assertEquals("active", group.status(Instant.parse("2026-11-15T10:00:00Z")));
+        assertEquals("upcoming", group.status(Instant.parse("2026-12-05T10:00:00Z")), "between the windows");
+        assertEquals("active", group.status(Instant.parse("2026-12-11T10:00:00Z")));
+        assertEquals("expired", group.status(Instant.parse("2027-01-20T10:00:00Z")));
+    }
+
+    @Test
+    void scheduleGroupWithAnUnknownMemberIsUnknownForTheWholeGroup() {
+        for (String members : List.of(
+                "\"SCH-WORK-192\" \"FG-SCHED-MISSING\"",
+                "\"SCH-WORK-192\" \"FG-SCHED-BAD\"",
+                "\"SCH-WORK-192\" \"SCH-MAINT-STYLE\"",
+                "\"SCH-WORK-192\" \"FG-SCHED-OTHER-GRP\"")) {
+            String block = """
+                    config firewall schedule onetime
+                        edit "FG-SCHED-BAD"
+                            set start 08:00 2026/12/12
+                            set end 18:00 2026/12/10
+                        next
+                    end
+                    """ + groupBlock("FG-SCHED-OTHER-GRP", "\"SCH-WORK-192\"")
+                    + groupBlock("FG-SCHED-GRP", members);
+            Rule rule = scheduleRule(scheduleConfig("FG-SCHED-GRP", block));
+            assertEquals(List.of("unknown"), rule.extras().get("time-schedule"), members);
+        }
+    }
+
+    @Test
+    void emptyOrRepeatedScheduleGroupIsUnknown() {
+        Rule empty = scheduleRule(scheduleConfig("FG-SCHED-GRP", groupBlock("FG-SCHED-GRP", null)));
+        assertEquals(List.of("unknown"), empty.extras().get("time-schedule"));
+        String twice = groupBlock("FG-SCHED-GRP", "\"SCH-WORK-192\"") + groupBlock("FG-SCHED-GRP", "\"SCH-WORK-192\"");
+        assertEquals(List.of("unknown"), scheduleRule(scheduleConfig("FG-SCHED-GRP", twice)).extras().get("time-schedule"));
+        String clash = groupBlock("SCH-WORK-192", "\"SCH-WORK-192\"");
+        assertEquals(List.of("unknown"), scheduleRule(scheduleConfig("SCH-WORK-192", clash)).extras().get("time-schedule"));
+    }
+
+    @Test
+    void scheduleGroupInStanzaBeforeItsMembersStillResolves() {
+        String text = """
+                #config-version=FGVM64-7.4.8-FW-build2795-250521:opmode=0:vdom=0:user=admin
+                config firewall schedule group
+                    edit "FG-SCHED-GRP"
                         set member "SCH-WORK-192"
                     next
                 end
+                config firewall schedule recurring
+                    edit "SCH-WORK-192"
+                        set day monday
+                        set start 08:00
+                        set end 17:00
+                    next
+                end
+                config firewall policy
+                    edit 1
+                        set name "P-SCHED-192"
+                        set srcintf "port1"
+                        set dstintf "port2"
+                        set srcaddr "all"
+                        set dstaddr "all"
+                        set action accept
+                        set schedule "FG-SCHED-GRP"
+                        set service "ALL"
+                    next
+                end
                 """;
-        Rule rule = scheduleRule(scheduleConfig("SCH-GROUP-192", groupBlock));
-        assertEquals(List.of("unknown"), rule.extras().get("time-schedule"));
+        assertEquals(List.of("recurring", "1|08:00-17:00"), scheduleRule(text).extras().get("time-schedule"));
+    }
+
+    private static PolicySchedule groupOf(String text, String name) {
+        return FortiGateConfigPolicyParser.parse(text).vdoms().get("root").schedules().get(name);
     }
 
     @Test

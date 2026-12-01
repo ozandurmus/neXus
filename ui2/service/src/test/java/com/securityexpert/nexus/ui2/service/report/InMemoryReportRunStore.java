@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.report.ReportRunStore;
 final class InMemoryReportRunStore implements ReportRunStore {
 
     record AuditRow(String action, UUID runId, String actor, String templateId, String format, String projection,
-            String parametersJson, String artefactId, String state) {
+            String parametersJson, String artefactId, String state, String dataAsOfJson) {
     }
 
     final Map<UUID, RunRow> rows = new LinkedHashMap<>();
@@ -125,7 +125,7 @@ final class InMemoryReportRunStore implements ReportRunStore {
 
     private void record(String action, RunRow r, String actor) {
         audit.add(new AuditRow(action, r.runId(), actor, r.templateId(), r.format(), r.projectionMode(), r.parametersJson(),
-                r.artefactId(), r.state()));
+                r.artefactId(), r.state(), r.dataAsOfJson()));
     }
 
     private static RunRow with(RunRow r, String state, String artefactId, Long bytes, String error, String dataAsOf,

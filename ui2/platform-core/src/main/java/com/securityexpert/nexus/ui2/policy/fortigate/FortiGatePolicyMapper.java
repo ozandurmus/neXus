@@ -487,7 +487,14 @@ public final class FortiGatePolicyMapper {
     /** Flat text form of a resolved FortiGate schedule object: kind first, then bounds or windows. */
     static List<String> timeScheduleExtras(PolicySchedule schedule) {
         if (schedule.kind().equals("one-time")) {
-            return List.of("one-time", schedule.start(), schedule.end());
+            // One start/end pair per window: a single object keeps its three-element form, a schedule group adds pairs.
+            if (schedule.windows().isEmpty()) return List.of("one-time", schedule.start(), schedule.end());
+            List<String> out = new ArrayList<>(List.of("one-time"));
+            for (PolicySchedule.Window w : schedule.windows()) {
+                out.add(w.start());
+                out.add(w.end());
+            }
+            return out;
         }
         if (schedule.kind().equals("recurring")) {
             List<String> out = new ArrayList<>(List.of("recurring"));

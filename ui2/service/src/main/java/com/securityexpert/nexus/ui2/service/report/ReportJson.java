@@ -88,6 +88,23 @@ public final class ReportJson {
         }
     }
 
+    /**
+     * Adds the stored file's generated name and plaintext sha256 to {@code report_run.data_as_of_json} (ZM-28). The
+     * name is the download name ({@code nexus-ZM-01-<day>-<projection>.<ext>}): no hostname, address, serial or actor.
+     */
+    public static String withArtefact(String dataAsOfJson, String fileName, String sha256) {
+        try {
+            var root = dataAsOfJson == null || dataAsOfJson.isBlank() ? JSON.createObjectNode()
+                    : (com.fasterxml.jackson.databind.node.ObjectNode) JSON.readTree(dataAsOfJson);
+            var artefact = root.putObject("artefact");
+            artefact.put("file_name", fileName);
+            artefact.put("sha256", sha256);
+            return JSON.writeValueAsString(root);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
     static String iso(Instant at) {
         return at == null ? null : at.toString();
     }

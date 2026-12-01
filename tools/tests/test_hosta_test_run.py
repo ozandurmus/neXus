@@ -312,6 +312,18 @@ def test_scope_follows_pretest_scope_and_falls_back_to_full():
         driver.build_scope(ROOT, "origin/main", "none", False, False)
 
 
+def test_explicit_tasks_name_the_module_tests_and_skip_pretest_scope():
+    boom = lambda repo, base: pytest.fail("pretest_scope.py must not be asked for explicit tasks")
+    s, why = driver.build_scope(ROOT, "origin/main", "scoped", False, False, scope_of=boom,
+                                tasks=[":service:test", ":worker:test"])
+    assert s == {"java": "scoped", "tasks": [":service:test", ":worker:test"], "integration": False, "vitest": False}
+    assert why == "explicit tasks"
+    for java, tasks in (("full", [":service:test"]), ("none", [":service:test"]), ("scoped", [":integration-tests:test"]),
+                        ("scoped", ["test"]), ("scoped", [":service:test", ":service:test"])):
+        with pytest.raises(ValueError):
+            driver.build_scope(ROOT, "origin/main", java, False, False, tasks=tasks)
+
+
 # ------------------------------------------------------------------------------------------------ end to end
 
 SSH_STUB = '''#!/usr/bin/env bash

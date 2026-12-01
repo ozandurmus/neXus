@@ -184,6 +184,15 @@ steps:
     timeout_s: 1800
   # 7. Java: scoped by pretest_scope.py (module, dependents, architecture tests), the full suite when unsure.
   - {id: java_scoped, builtin: java_scoped, group: java, profiles: [lane, pretest], tree_bound: true, timeout_s: 3000}
+  # The quick profile leaves java_scoped to the ship pretest; a changed module's own tests still run (2026-12-01, G1356: six
+  # service tests broke 25 minutes into a ship batch). In lane/pretest java_scoped already covers them, so only `quick`.
+  - id: module_tests
+    builtin: module_tests
+    when: '^ui2/[a-z0-9-]+/src/main/java/'
+    group: java
+    profiles: [quick]
+    tree_bound: true
+    timeout_s: 3000
   # A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main).
   - id: java_project_plan_reader
     when: '^project/'

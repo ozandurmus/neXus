@@ -954,6 +954,24 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__zm28_reading",
+      "category": "policy",
+      "title": "[PO] ZM-28 reading (audit row names the artefact, manifest has the sha256) - done when ZM-28 is not PARTIAL",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 10.1",
+      "note": ""
+    },
+    {
+      "id": "time_schedule_objects__fortigate_schedule_group",
+      "category": "policy",
+      "title": "FortiGate schedule groups resolve to a time schedule (fail closed on any unknown member)",
+      "status": "done",
+      "priority": "P3",
+      "target": "",
+      "note": ""
     }
   ]
 }

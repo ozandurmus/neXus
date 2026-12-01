@@ -11,7 +11,7 @@ the prebuilt test-runner image: Java scoped by pretest_scope.py (or full), :inte
   3 NOT_CONFIGURED / IMAGE_STALE (the host cannot run this tree yet: run the same scope on the Mac instead)
 
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
-                    [--integration] [--vitest] [--timeout 2700]
+                    [--tasks :<module>:test,...] [--integration] [--vitest] [--timeout 2700]
 
 Bounded: --timeout (300..3600 s) ends the session; the host side has its own deadline 60 s earlier and the Job its own
 activeDeadlineSeconds. On HUP/INT/TERM, a timeout or a missing answer the session is closed (the host side deletes its
@@ -67,10 +67,17 @@ def git(repo, *args, **kwargs):
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120, **kwargs)
 
 
-def build_scope(repo, base, java, integration, vitest, scope_of=None):
+def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None):
     """The host-side scope object. `java scoped` follows pretest_scope.py and falls back to full exactly as it says;
-    its frontend verdict turns vitest on (never off)."""
+    its frontend verdict turns vitest on (never off). `tasks` (the lane harness's module_tests check) names the Gradle
+    test tasks outright: pretest_scope.py is not asked and the scope check below still refuses anything but
+    `:<module>:test` and `:integration-tests:test`."""
     task_scope = None
+    if tasks:
+        if java != "scoped":
+            raise ValueError("explicit tasks need a scoped java run")
+        return remote.validate_scope({"java": "scoped", "tasks": list(tasks), "integration": bool(integration),
+                                      "vitest": bool(vitest)}), "explicit tasks"
     if java == "scoped":
         if scope_of is None:
             paths = pretest_scope.changed_paths(Path(repo), base, "HEAD")
@@ -226,6 +233,8 @@ def main(argv=None):
     parser.add_argument("--commit", default="HEAD")
     parser.add_argument("--base", default="origin/main", help="base for the pretest_scope.py diff")
     parser.add_argument("--java", choices=("scoped", "full", "none"), default="scoped")
+    parser.add_argument("--tasks", default="", help="comma-separated Gradle test tasks (:<module>:test) for a scoped run, "
+                        "instead of the pretest_scope.py ones")
     parser.add_argument("--integration", action="store_true", help="run :integration-tests:test (PostgreSQL 16)")
     parser.add_argument("--vitest", action="store_true", help="run vitest even when the scope has no frontend change")
     parser.add_argument("--timeout", type=int, default=2700, help="whole-run bound in seconds (300..3600)")
@@ -241,7 +250,8 @@ def main(argv=None):
     if not remote.SHA.fullmatch(commit):
         return fail("bad_commit")
     try:
-        scope, _ = build_scope(args.repo, args.base, args.java, args.integration, args.vitest)
+        scope, _ = build_scope(args.repo, args.base, args.java, args.integration, args.vitest,
+                               tasks=[t for t in args.tasks.split(",") if t])
     except ValueError:
         return fail("empty_scope")
     host = host_name()
