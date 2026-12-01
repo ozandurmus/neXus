@@ -23,14 +23,17 @@ import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answ
  * and revoke. The caller (the controller) has already checked that the session holds the security_admin action and is not
  * aiview; this class checks the content. Every refusal is a closed code with a fixed sentence: nothing of the input is echoed.
  *
- * <p>Scope: one device or a list of 1 to 20 device ids. The design's third scope, "the cohort", is not built: it needs a
- * cohort definition the design leaves to P2 question 10, so it is refused as {@code SCOPE_NOT_SUPPORTED}. A device id is
- * checked for form only, never against the inventory (an id that names no device suppresses nothing).</p>
+ * <p>Scope {@code DEVICES}: one device or a list of 1 to 20 device ids. A device id is checked for form only, never against
+ * the inventory (an id that names no device suppresses nothing). Scope {@code COHORT}: the devices of one vendor and one log
+ * source (design 6.4; PO record 2026-11-24 row 10: vendor and source, model family later), named by the closed words
+ * {@code vendor} and {@code source_key} and no device ids; it is refused as {@code SUPPRESSION_COHORT_INVALID} when a word is
+ * not a closed word and as {@code SUPPRESSION_COHORT_EMPTY} when no stored device of that vendor has coverage of that source.
+ * A cohort also covers devices that join it later.</p>
  */
 public final class LogSuppressionService {
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Pattern SUPPRESSION_ID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
-    private static final Set<String> CREATE_KEYS = Set.of("rule_key", "device_ids", "days", "reason", "scope");
+    private static final Set<String> CREATE_KEYS = Set.of("rule_key", "device_ids", "days", "reason", "scope", "vendor", "source_key");
 
     private final LogSuppressionRepository repository;
     private final Clock clock;
@@ -44,8 +47,9 @@ public final class LogSuppressionService {
         if (actorFingerprint == null || actorFingerprint.isBlank()) return refused(403, "SUPPRESSION_NOT_PERMITTED", "No authenticated session.");
         if (body == null || body.isEmpty()) return refused(400, "SUPPRESSION_INVALID", "The body must name a rule, devices, days and a reason.");
         Object scope = body.get("scope");
-        if (scope != null && !"DEVICES".equals(scope)) {
-            return refused(400, "SCOPE_NOT_SUPPORTED", "Only a list of devices is supported; a suppression for the cohort is not built.");
+        boolean cohort = "COHORT".equals(scope);
+        if (scope != null && !cohort && !"DEVICES".equals(scope)) {
+            return refused(400, "SCOPE_NOT_SUPPORTED", "The scope is DEVICES (a list of devices) or COHORT (one vendor and one log source).");
         }
         for (String key : body.keySet()) {
             if (!CREATE_KEYS.contains(key)) return refused(400, "SUPPRESSION_INVALID", "The body holds a field that is not part of a suppression.");
@@ -57,18 +61,38 @@ public final class LogSuppressionService {
             return refused(409, "MARKER_NOT_SUPPRESSIBLE",
                     "A marker with severity weight 1.0 can be acknowledged but never suppressed by rule.");
         }
-        if (!(body.get("device_ids") instanceof List<?> raw) || raw.isEmpty()) {
-            return refused(400, "SUPPRESSION_DEVICES_INVALID", "Name 1 to " + LogSuppressionRules.MAX_DEVICES + " devices.");
-        }
-        if (raw.size() > LogSuppressionRules.MAX_DEVICES) {
-            return refused(400, "SUPPRESSION_DEVICES_TOO_MANY", "At most " + LogSuppressionRules.MAX_DEVICES + " devices per suppression.");
-        }
         Set<String> devices = new LinkedHashSet<>();
-        for (Object o : raw) {
-            if (!(o instanceof String d) || !DEVICE_ID.matcher(d).matches()) {
-                return refused(400, "SUPPRESSION_DEVICES_INVALID", "A device id is not a valid opaque identifier.");
+        String vendor = null;
+        String sourceKey = null;
+        if (cohort) {
+            if (body.get("device_ids") != null) {
+                return refused(400, "SUPPRESSION_INVALID", "A cohort suppression names a vendor and a log source, not devices.");
             }
-            devices.add(d);
+            if (!(body.get("vendor") instanceof String v) || !LogSuppressionRules.validVendor(v)
+                    || !(body.get("source_key") instanceof String sk) || !LogSuppressionRules.validSourceKey(sk)) {
+                return refused(400, "SUPPRESSION_COHORT_INVALID", "A cohort is one vendor word and one log source key.");
+            }
+            vendor = v;
+            sourceKey = sk;
+            if (repository.cohortDevices(vendor, sourceKey) < 1) {
+                return refused(409, "SUPPRESSION_COHORT_EMPTY", "No stored device of this vendor has coverage of this log source.");
+            }
+        } else {
+            if (body.get("vendor") != null || body.get("source_key") != null) {
+                return refused(400, "SUPPRESSION_INVALID", "A vendor and a log source belong to the cohort scope only.");
+            }
+            if (!(body.get("device_ids") instanceof List<?> raw) || raw.isEmpty()) {
+                return refused(400, "SUPPRESSION_DEVICES_INVALID", "Name 1 to " + LogSuppressionRules.MAX_DEVICES + " devices.");
+            }
+            if (raw.size() > LogSuppressionRules.MAX_DEVICES) {
+                return refused(400, "SUPPRESSION_DEVICES_TOO_MANY", "At most " + LogSuppressionRules.MAX_DEVICES + " devices per suppression.");
+            }
+            for (Object o : raw) {
+                if (!(o instanceof String d) || !DEVICE_ID.matcher(d).matches()) {
+                    return refused(400, "SUPPRESSION_DEVICES_INVALID", "A device id is not a valid opaque identifier.");
+                }
+                devices.add(d);
+            }
         }
         if (!(body.get("days") instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue())
                 || n.longValue() < 1 || n.longValue() > LogSuppressionRules.MAX_DAYS) {
@@ -77,12 +101,33 @@ public final class LogSuppressionService {
         String reason = reason(body.get("reason"));
         if (reason == null) return refused(400, "SUPPRESSION_REASON_INVALID", "A reason of 1 to " + LogSuppressionRules.MAX_REASON + " characters is required.");
         Instant now = clock.instant();
-        SuppressionRow row = new SuppressionRow(UUID.randomUUID().toString(), LogSuppressionRules.ruleKind(ruleKey), ruleKey,
-                new ArrayList<>(devices), reason, actorFingerprint, now, now.plus(Duration.ofDays(n.intValue())), null, null, null);
+        Instant expires = now.plus(Duration.ofDays(n.intValue()));
+        SuppressionRow row = cohort
+                ? SuppressionRow.cohort(UUID.randomUUID().toString(), LogSuppressionRules.ruleKind(ruleKey), ruleKey, vendor, sourceKey,
+                        reason, actorFingerprint, now, expires, null, null, null)
+                : new SuppressionRow(UUID.randomUUID().toString(), LogSuppressionRules.ruleKind(ruleKey), ruleKey,
+                        new ArrayList<>(devices), reason, actorFingerprint, now, expires, null, null, null);
         return Answer.ok(single(repository.create(actorFingerprint, row), now));
     }
 
     public Answer list(boolean includeInactive) {
+        return list(includeInactive, null, null);
+    }
+
+    /**
+     * The list, and, when {@code cohortDeviceId} and {@code cohortSourceKey} are given, the cohort a suppression of that device's
+     * finding would name: the device's stored vendor, the log source and how many devices the cohort has today. The device is
+     * never echoed; a device whose vendor is not stored gets no cohort ({@code available} false), never a guessed one.
+     */
+    public Answer list(boolean includeInactive, String cohortDeviceId, String cohortSourceKey) {
+        if (cohortDeviceId != null || cohortSourceKey != null) {
+            if (cohortDeviceId == null || !DEVICE_ID.matcher(cohortDeviceId).matches()) {
+                return refused(400, "SUPPRESSION_DEVICES_INVALID", "A device id is not a valid opaque identifier.");
+            }
+            if (!LogSuppressionRules.validSourceKey(cohortSourceKey)) {
+                return refused(400, "SUPPRESSION_COHORT_INVALID", "A cohort is one vendor word and one log source key.");
+            }
+        }
         Instant now = clock.instant();
         List<Map<String, Object>> rows = new ArrayList<>();
         for (SuppressionRow r : repository.list(includeInactive, now)) rows.add(shape(r, now));
@@ -91,7 +136,28 @@ public final class LogSuppressionService {
         body.put("include", includeInactive ? "expired" : "active");
         body.put("counts", (includeInactive ? "active, expired and revoked suppressions" : "active suppressions (not revoked, not expired)")
                 + "; at most 500, newest first");
+        if (cohortDeviceId != null) body.put("cohort_preview", cohortPreview(cohortDeviceId, cohortSourceKey));
         return Answer.ok(body);
+    }
+
+    private Map<String, Object> cohortPreview(String deviceId, String sourceKey) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        Optional<String> vendor = repository.deviceVendor(deviceId).filter(LogSuppressionRules::validVendor);
+        if (vendor.isEmpty()) {
+            m.put("available", false);
+            m.put("note", "The vendor of this device is not stored, so its cohort is unknown; a suppression for the cohort is not offered.");
+            return m;
+        }
+        int devices = repository.cohortDevices(vendor.get(), sourceKey);
+        m.put("available", devices > 0);
+        m.put("vendor", vendor.get());
+        m.put("vendor_words", LogSuppressionRules.vendorWords(vendor.get()));
+        m.put("source_key", sourceKey);
+        m.put("source_words", LogSuppressionRules.sourceWords(sourceKey));
+        m.put("devices", devices);
+        m.put("counts", "stored devices of this vendor with log coverage of this source today (any coverage state); devices that join later are covered too");
+        if (devices < 1) m.put("note", "No stored device of this vendor has coverage of this log source.");
+        return m;
     }
 
     public Answer revoke(String actorFingerprint, String suppressionId, Object reasonValue) {
@@ -127,7 +193,13 @@ public final class LogSuppressionService {
         m.put("suppression_id", r.suppressionId());
         m.put("rule_kind", r.ruleKind());
         m.put("rule_key", r.ruleKey());
+        m.put("scope", r.scope());
         m.put("device_ids", r.deviceIds());
+        if (r.isCohort()) {
+            m.put("cohort_vendor", r.cohortVendor());
+            m.put("cohort_source_key", r.cohortSourceKey());
+            m.put("cohort_label", LogSuppressionRules.cohortLabel(r.cohortVendor(), r.cohortSourceKey()));
+        }
         m.put("state", r.state(now));
         m.put("reason", r.reason());
         m.put("created_by_actor_fingerprint", r.createdBy());
