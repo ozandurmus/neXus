@@ -26,6 +26,7 @@ delivery: the same steps run on the Mac and the report says `carrier: mac-fallba
 from __future__ import annotations
 
 import argparse
+import collections
 import csv
 import dataclasses
 import fcntl
@@ -33,6 +34,7 @@ import glob
 import hashlib
 import io
 import json
+import math
 import os
 import platform
 import re
@@ -720,18 +722,127 @@ def added_lines(ctx: Context, paths: list | None = None) -> list:
     return rows
 
 
+# The gitleaks `generic-api-key` rule, run on the lines a lane adds. gitleaks is not installed on the lane carrier, and
+# two ship batches on 2026-12-01 failed the HOST-A pre-merge gate on secret-shaped test literals this built-in scan did
+# not know. The rule data (regex, entropy 3.5, keywords, the four rule allowlists with their stopword list, and the
+# global allowlist) is copied verbatim from the gitleaks default config, tag v8.30.1 (config/gitleaks.toml; v8.30.0 is
+# identical), into gitleaks_generic_api_key.json. gitleaks' own detect order is kept: keyword prefilter, regex, secret =
+# capture group 1, entropy <= threshold skips, then the allowlists (OR by default, AND where the config says so; target
+# secret/match/line). The repository's own `.gitleaks.toml` [[allowlists]] naming this rule are honoured as the gate does.
+# Limits: line by line (gitleaks scans a whole patch, so a match that spans two lines is not seen) and RE2 -> Python
+# regex dialect (translated in _re2_to_python); the deploy gate stays the authority.
+GENERIC_KEY_RULE_FILE = Path(__file__).with_name("gitleaks_generic_api_key.json")
+GENERIC_KEY_RULE_ID = "generic-api-key"
+
+
+def _re2_to_python(pattern: str) -> str:
+    """The two RE2 spellings Python rejects: `\\z` (end of text) and a mid-pattern `(?i)` (applies to the rest)."""
+    pattern = pattern.replace("\\z", "\\Z")
+    at = pattern.find("(?i)", 1)
+    if at > 0:
+        pattern = pattern[:at] + "(?i:" + pattern[at + 4:] + ")"
+    return pattern
+
+
+def _shannon_entropy(text: str) -> float:
+    if not text:
+        return 0.0
+    total = len(text)
+    return -sum((n / total) * math.log2(n / total) for n in collections.Counter(text).values())
+
+
+@dataclasses.dataclass
+class _Allow:
+    """One gitleaks allowlist: criteria are OR-ed unless `condition` is AND (then every criterion given must hold)."""
+    condition: str = "OR"
+    target: str = "secret"
+    paths: tuple = ()
+    regexes: tuple = ()
+    stopwords: tuple = ()
+
+    @classmethod
+    def build(cls, raw: dict) -> "_Allow":
+        return cls(condition=str(raw.get("condition", "OR")).upper(), target=str(raw.get("regexTarget") or "secret"),
+                   paths=tuple(re.compile(_re2_to_python(p), re.ASCII) for p in raw.get("paths", [])),
+                   regexes=tuple(re.compile(_re2_to_python(p), re.ASCII) for p in raw.get("regexes", [])),
+                   stopwords=tuple(w.lower() for w in raw.get("stopwords", [])))
+
+    def allows(self, path: str, secret: str, match: str, line: str) -> bool:
+        subject = {"match": match, "line": line}.get(self.target, secret)
+        lowered = secret.lower()
+        checks = []
+        if self.paths:
+            checks.append(any(p.search(path) for p in self.paths))
+        if self.regexes:
+            checks.append(any(r.search(subject) for r in self.regexes))
+        if self.stopwords:
+            checks.append(any(w in lowered for w in self.stopwords))
+        if not checks:
+            return False
+        return all(checks) if self.condition == "AND" else any(checks)
+
+
+@dataclasses.dataclass
+class GenericKeyRule:
+    regex: re.Pattern
+    entropy: float
+    keywords: tuple
+    allowlists: tuple     # rule allowlists, then the global one, then the repository's own for this rule
+
+    @classmethod
+    def load(cls, repo_config: Path | None = None) -> "GenericKeyRule":
+        data = json.loads(GENERIC_KEY_RULE_FILE.read_text(encoding="utf-8"))
+        rule, allowlists = data["rule"], [_Allow.build(a) for a in data["rule"]["allowlists"]]
+        allowlists.append(_Allow.build(data["global_allowlist"]))
+        if repo_config is not None and repo_config.is_file():
+            try:
+                import tomllib
+                extra = tomllib.loads(repo_config.read_text(encoding="utf-8")).get("allowlists", [])
+            except (ImportError, ValueError):   # no tomllib or an unreadable file: fewer exemptions, never more
+                extra = []
+            allowlists += [_Allow.build(a) for a in extra if not a.get("targetRules") or GENERIC_KEY_RULE_ID in a["targetRules"]]
+        return cls(regex=re.compile(_re2_to_python(rule["regex"]), re.ASCII), entropy=float(rule["entropy"]),
+                   keywords=tuple(rule["keywords"]), allowlists=tuple(allowlists))
+
+    def matches(self, path: str, text: str) -> bool:
+        """True when gitleaks' generic-api-key rule would report this added line (the value is never returned)."""
+        line = text + "\n"                      # a real file line ends in a newline, which the rule's terminator accepts
+        lowered = line.lower()
+        if not any(word in lowered for word in self.keywords):
+            return False
+        for found in self.regex.finditer(line):
+            secret = found.group(1)
+            if not secret or _shannon_entropy(secret) <= self.entropy:
+                continue
+            if any(a.allows(path, secret, found.group(0), text) for a in self.allowlists):
+                continue
+            return True
+        return False
+
+
+def generic_key_findings(rule: GenericKeyRule, lines: list) -> list:
+    """`path:line` of each added line that is a generic-api-key finding; the matched value is never reported."""
+    return ["%s:%d" % (path, line_no) for path, line_no, text in lines if rule.matches(path, text)]
+
+
 def step_secret_scan(ctx: Context, step: dict) -> Out:
     findings, lines = [], added_lines(ctx)
+    flagged = set()
     for label, pattern in _secret_patterns():
         for path, line_no, text in lines:
             if pattern.search(text):
                 findings.append("%s:%d (%s)" % (path, line_no, label))
+                flagged.add("%s:%d" % (path, line_no))
+    rule = GenericKeyRule.load(ctx.worktree / ".gitleaks.toml")
+    for where in generic_key_findings(rule, lines):
+        if where not in flagged:
+            findings.append("%s (%s)" % (where, GENERIC_KEY_RULE_ID))
     if findings:
         return Out("fail", "secret-shaped content added (file:line, value withheld): " + "; ".join(findings[:10]),
                    extra={"findings": findings[:50]})
     scanner = shutil.which("gitleaks")
     if scanner is None:
-        return Out("pass", "built-in scan clean; gitleaks is not installed here (the deploy gate runs it)",
+        return Out("pass", "built-in scan and generic-api-key check clean; gitleaks is not installed here (the deploy gate runs it)",
                    extra={"gitleaks": "unavailable"})
     config = ctx.worktree / ".gitleaks.toml"
     argv = [scanner, "git", "--redact=100", "--no-banner", "--log-opts=%s..HEAD" % ctx.merge_base]

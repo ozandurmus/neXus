@@ -60,7 +60,7 @@ it.each([false, true, undefined])("reports stopped mutation certainty %s without
 });
 it.each(["UNSUPPORTED_MODE", "IDENTITY_NOT_RECORDED", "OPEN_INCIDENT", "INSUFFICIENT_EVIDENCE"])("lists refusal %s and prevents starting", async refusalReason => {
   api.units.mockResolvedValue([{ ...unit, refusalReason }]); setup(); await screen.findByLabelText("Failover detail CLS-ROMEO-01");
-  expect(screen.getByText(refusalReason)).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Fail over" })).toBeDisabled(); expect(api.start).not.toHaveBeenCalled();
+  expect(screen.getByTitle(refusalReason)).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Fail over" })).toBeDisabled(); expect(api.start).not.toHaveBeenCalled();
 });
 it("aiview remains read-only even with inconsistent server permission flags", async () => {
   api.units.mockResolvedValue([{ ...unit, masked: true }]); setup(); await screen.findByLabelText("Failover detail CLS-ROMEO-01");

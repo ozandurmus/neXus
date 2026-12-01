@@ -965,8 +965,8 @@ public final class ZoneMatrixService {
     // ---------------------------------------------------------------- step 3: stored-policy evaluation
 
     /**
-     * Lists stored policies eligible for an on-demand evaluation ({@code CP}, {@code PAN}, and {@code ASA} since delivery
-     * step AFD-1, which stays in the next list too until AFD-3) and explicitly lists non-evaluated
+     * Lists stored policies eligible for an on-demand evaluation ({@code CP}, {@code PAN}, and {@code ASA} / {@code FGT}
+     * since delivery steps AFD-1 / AFD-2, which stay in the next list too until AFD-3) and explicitly lists non-evaluated
      * {@code ASA} / {@code FGT} snapshots (stored but not read yet, Amendment 2026-11-30) and enrolled ASA / FGT devices
      * with no listed snapshot ({@code not evaluated: policy not collected}).
      */
@@ -990,7 +990,9 @@ public final class ZoneMatrixService {
 
             // Delivery step AFD-1 (Amendment 2026-11-30): a stored Cisco ASA policy can be picked for an on-demand
             // evaluation; the "not evaluated" list below and its wording are unchanged until AFD-3 (A.2).
-            if ("CP".equals(vendor) || "PAN".equals(vendor) || ZoneMatrixPolicyBridge.ASA.equals(vendor)) {
+            // Delivery step AFD-2 adds a stored FortiGate policy to the picker the same way.
+            if ("CP".equals(vendor) || "PAN".equals(vendor) || ZoneMatrixPolicyBridge.ASA.equals(vendor)
+                    || ZoneMatrixPolicyBridge.FGT.equals(vendor)) {
                 Map<String, Object> row = new LinkedHashMap<>();
                 row.put("id", id);
                 row.put("name", policyName);

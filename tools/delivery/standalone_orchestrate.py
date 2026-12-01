@@ -1091,6 +1091,22 @@ def _security_pregate_line(stdout: str, returncode: int) -> str:
     return lines[0]
 
 
+def _compact_security_summary(summary: str) -> str:
+    """One short JSON line for the ship log: passed, scan_errors, blocking and only the non-zero `new` counts per scanner
+    and severity. The full gate summary is several KB of zero counts; cut at 600 characters it hid which scanner blocked
+    (2026-12-01: two batches). Keys and spacing stay what ship-runner.sh greps (`"passed": false`, `"scan_errors": 0`,
+    `"blocking": N`). A summary that is not the expected shape is printed as it is (first 2000 characters), never dropped."""
+    try:
+        data = json.loads(summary)
+        new = {tool: {sev: row["new"] for sev, row in sorted(sevs.items()) if row.get("new")}
+               for tool, sevs in sorted(data["counts"].items())}
+        compact = {"passed": data["passed"], "scan_errors": data["scan_errors"], "blocking": data["blocking"],
+                   "new": {tool: sevs for tool, sevs in new.items() if sevs}}
+        return json.dumps(compact, separators=(", ", ": "))
+    except (ValueError, TypeError, KeyError, AttributeError):
+        return summary[:2000]
+
+
 def _security_pregate_marker() -> Path:
     return STATE_DIR / "security-pregate-enabled"
 
@@ -1272,7 +1288,7 @@ def _start_security_pregate(repo: Path, commit: str, tree: str, verdict_path: Pa
                         line = _security_pregate_line(stdout or "", proc.returncode)
                 for summary in (stdout or "").splitlines():
                     if summary.startswith('{"passed":'):
-                        print("SECURITY PREGATE SUMMARY: " + summary[:600], flush=True)
+                        print("SECURITY PREGATE SUMMARY: " + _compact_security_summary(summary), flush=True)
         except Exception as error:  # noqa: BLE001 -- any failure is a FAIL verdict, never a silent thread death
             line = "FAIL (pre-merge security gate error: " + type(error).__name__ + ")"
         finally:

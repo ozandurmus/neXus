@@ -3,6 +3,7 @@ fail-closed merge, verdict binding (commit, tree, policy, digests, gate day), re
 scripts judging the candidate, the Git bundle round trip, SIGPIPE, unique temp names, and cancellation/cleanup."""
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -300,6 +301,38 @@ def test_pregate_runner_writes_the_verdict_file(tmp_path):
     assert seen["argv"][-6:] == ["--repo", str(tmp_path), "--commit", COMMIT, "--tree", TREE]
     assert seen["kw"]["start_new_session"] is True and seen["kw"]["errors"] == "replace"
     assert not list((tmp_path / "state").glob("*.tmp"))
+
+
+def full_gate_summary(**new_counts):
+    """The security_summary.py shape: every scanner x severity with all four counters, zeros included."""
+    severities = ("UNKNOWN", "CRITICAL", "HIGH", "MEDIUM", "LOW")
+    counts = {tool: {sev: dict(new=0, fixed=0, accepted=0, existing=0) for sev in severities}
+              for tool in ("semgrep", "gitleaks", "trivy", "zap")}
+    for key, number in new_counts.items():
+        tool, sev = key.split("__")
+        counts[tool][sev]["new"] = number
+    blocking = sum(n for k, n in new_counts.items() if k.split("__")[1] in ("UNKNOWN", "HIGH", "CRITICAL"))
+    return json.dumps({"passed": blocking == 0, "scan_errors": 0, "blocking": blocking, "counts": counts})
+
+
+def test_pregate_summary_line_is_compact_and_names_scanner_and_severity(tmp_path, capsys):
+    full = full_gate_summary(gitleaks__CRITICAL=2, trivy__MEDIUM=1)
+    assert len(full) > 600                                   # the old cut hid the scanner behind the zero counts
+    out = run_pregate(tmp_path, lambda argv, **kw: FakeProc(full + "\n" + f"FAIL {COMMIT} {TREE}\n"))
+    line = [l for l in capsys.readouterr().out.splitlines() if l.startswith("SECURITY PREGATE SUMMARY: ")][0]
+    assert line == ('SECURITY PREGATE SUMMARY: {"passed": false, "scan_errors": 0, "blocking": 2, '
+                    '"new": {"gitleaks": {"CRITICAL": 2}, "trivy": {"MEDIUM": 1}}}')
+    assert out.startswith("FAIL") and len(line) < 200
+
+
+def test_pregate_summary_line_for_a_clean_gate_and_for_a_shape_it_does_not_know():
+    clean = so._compact_security_summary(full_gate_summary())
+    assert clean == '{"passed": true, "scan_errors": 0, "blocking": 0, "new": {}}'
+    odd = '{"passed": false, "note": "unexpected"}'
+    assert so._compact_security_summary(odd) == odd
+    # ship-runner.sh classifies a batch from exactly these three keys
+    blocked = so._compact_security_summary(full_gate_summary(gitleaks__CRITICAL=2))
+    assert re.search(r'"passed":\s*false', blocked) and re.search(r'"scan_errors":\s*0', blocked) and re.search(r'"blocking":\s*[1-9]', blocked)
 
 
 @pytest.mark.parametrize("popen", [

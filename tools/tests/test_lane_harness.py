@@ -397,6 +397,51 @@ def test_secret_shaped_content_fails_without_echoing_the_value(repo, tmp_path):
     assert "app/leak.txt:1" in detail and secret not in json.dumps(report)
 
 
+def secret_scan_detail(repo, tmp_path):
+    code, report = run_harness(repo, tmp_path, PRE + [{"id": "secret_scan", "builtin": "secret_scan"}])
+    return code, report["checks"][1]["detail"], json.dumps(report)
+
+
+def test_generic_api_key_shaped_key_material_fails_with_file_and_line_but_no_value(repo, tmp_path):
+    material = "syn" + "thetic-webhook-current-key-material-01"       # runtime-built: this file holds no literal
+    emitter = "relay-" + "secondary.02"
+    write(repo, "app/KeyTest.java", 'class T {\n    static final String KEY = "%s";\n}\n' % material)
+    write(repo, "app/emit.txt", 'x = 1\nopaque_emitter_key=%s\n' % emitter)
+    commit(repo)
+    code, detail, dump = secret_scan_detail(repo, tmp_path)
+    assert code == 10
+    assert "app/KeyTest.java:2 (generic-api-key)" in detail and "app/emit.txt:2 (generic-api-key)" in detail
+    assert material not in dump and emitter not in dump
+
+
+def test_reason_codes_and_plain_identifier_assignments_pass_the_generic_key_check(repo, tmp_path):
+    write(repo, "app/ok.py", 'KEY = "REASON_CODE_NOT_AVAILABLE"\nkey = some_identifier_value\n'
+                             'token_kind = "WEBHOOK_SIGNATURE_MISMATCH"\nsecret_name = "relay-secondary"\n')
+    commit(repo)
+    code, detail, _ = secret_scan_detail(repo, tmp_path)
+    assert code == 0 and "generic-api-key check clean" in detail
+
+
+def test_generic_api_key_check_reads_added_lines_only_and_honours_repository_allowlists(repo, tmp_path):
+    material = "syn" + "thetic-webhook-next-key-material-02"
+    write(repo, "app/old.txt", 'KEY = "%s"\n' % material)               # already on the base branch: not this lane's line
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Base two")
+    git(repo, "branch", "-f", "main")
+    write(repo, "app/old.txt", 'KEY = "%s"\n# comment\n' % material)
+    write(repo, "fixtures/exempt.txt", 'KEY = "%s"\n' % material)
+    write(repo, ".gitleaks.toml", '[[allowlists]]\ntargetRules = ["generic-api-key"]\npaths = [\'\'\'^fixtures/exempt\\.txt$\'\'\']\n')
+    commit(repo)
+    code, detail, _ = secret_scan_detail(repo, tmp_path)
+    assert code == 0, detail
+
+
+def test_generic_key_rule_data_compiles_and_keeps_the_upstream_entropy():
+    rule = lh.GenericKeyRule.load()
+    assert rule.entropy == 3.5 and "password" in rule.keywords and len(rule.allowlists) == 5
+    assert lh._shannon_entropy("aaaa") == 0.0 and abs(lh._shannon_entropy("abcd") - 2.0) < 1e-9
+
+
 def test_private_key_header_is_found(repo, tmp_path):
     header = "-----BEGIN " + "RSA PRIVATE " + "KEY-----"
     write(repo, "app/k.pem", header + "\nAAAA\n")

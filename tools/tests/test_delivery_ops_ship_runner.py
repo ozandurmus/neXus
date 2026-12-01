@@ -97,7 +97,7 @@ def test_github_5xx_and_registry_429_are_infrastructure_not_the_lanes_fault(ops,
 
 
 def test_security_pregate_blocking_with_zero_scan_errors_is_not_infra_and_queues_fix_brief(ops):
-    summary = 'SECURITY PREGATE SUMMARY: {"passed": false, "scan_errors": 0, "blocking": 2, "counts": {"gitleaks": {"CRITICAL": {"new": 2}}}}'
+    summary = 'SECURITY PREGATE SUMMARY: {"passed": false, "scan_errors": 0, "blocking": 2, "new": {"gitleaks": {"CRITICAL": 2}}}'
     for batch, suffix in (("B7", "a"), ("B8", "b")):
         (ops.logs / f"ship-{batch}.log").write_text(summary + "\n")
         inflight(ops, batch, [f"{LANE}-{suffix}"], [f"FAILED batch/{batch}: security gate FAIL"])
@@ -109,7 +109,10 @@ def test_security_pregate_blocking_with_zero_scan_errors_is_not_infra_and_queues
     briefs = sorted(ops.lq.glob("*-fix-*.brief"))
     assert len(briefs) == 2
     for brief in briefs:
-        assert summary in brief.read_text()
+        text = brief.read_text()
+        assert summary in text
+        # the footer rule that tells a lane which test values count as secret-shaped (2026-12-01 gitleaks failures)
+        assert "quoted value of 10+ characters counts as secret-shaped, including emitter or relay key names" in text
 
 
 @pytest.mark.parametrize("out_line,log_text", [

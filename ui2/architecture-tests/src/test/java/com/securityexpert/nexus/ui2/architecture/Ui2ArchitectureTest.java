@@ -225,6 +225,24 @@ class Ui2ArchitectureTest {
         rule.check(classes);
     }
 
+    /**
+     * AF-1, FortiGate half (Amendment 2026-11-30, A.6, delivery step AFD-2): an evaluation of a stored FortiGate policy
+     * issues no device command and reads only the stored policy snapshot it is handed. The evaluating classes do not
+     * depend on the FortiGate configuration parser or its raw configuration model, on the persistence layer, or on any
+     * network or process API.
+     */
+    @Test
+    void af1_fortigate_zone_matrix_evaluation_reads_only_the_stored_snapshot() {
+        assertPackageNonEmpty("..service.zonematrix..");
+        ArchRule rule = noClasses().that().haveSimpleName("ZoneMatrixEvaluator")
+                .or().haveSimpleName("ZoneMatrixPolicyBridge")
+                .or().haveSimpleName("ZoneMatrixNatBounds")
+                .should().dependOnClassesThat().resideInAnyPackage(
+                        "..policy.fortigate..", PERSISTENCE, "java.net..", "javax.net..", "java.nio.channels..",
+                        "org.springframework.web.client..", "com.jcraft..", "org.apache.sshd..");
+        rule.check(classes);
+    }
+
     @Test
     void dir10_no_line1_or_python_runtime_dependency() {
         Path ui2Root = ui2Root();
