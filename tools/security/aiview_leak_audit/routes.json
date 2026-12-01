@@ -122,6 +122,7 @@
   "/api/v2/policy/policies/synthetic-ref/insights.csv",
   "/api/v2/policy/policies/synthetic-ref/offline-analyses",
   "/api/v2/policy/policies/synthetic-ref/proposal",
+  "/api/v2/policy/policies/synthetic-ref/rule-usage-coverage",
   "/api/v2/policy/policies/synthetic-ref/rules",
   "/api/v2/policy/sources",
   "/api/v2/policy/tree",
