@@ -68,6 +68,14 @@ class PolicyCliParityTest {
         return table;
     }
 
+    /** Policy commands whose route lives in another controller: command line -> controller file and the mapping it must carry. */
+    private record Extra(String[] command, String controller, String route) {}
+
+    private static List<Extra> extraCommands() {
+        return List.of(new Extra(new String[] {"policy-rule-usage-coverage", POLICY, "K1"}, "RuleUsageCoverageController.java",
+            "/api/v2/policy/policies/{id}/rule-usage-coverage"));
+    }
+
     private static String normalised(String method, String uri) {
         String route = uri.contains("?") ? uri.substring(0, uri.indexOf('?')) : uri;
         return method + " " + UUID.matcher(route.substring(PolicyCli.BASE.length())).replaceAll("{id}");
@@ -133,6 +141,13 @@ class PolicyCliParityTest {
             for (Map.Entry<String, String[]> row : table.entrySet()) {
                 assertEquals(row.getKey(), one(cli, seen, row.getValue()).route(), "the command for " + row.getKey() + " must send exactly that route");
             }
+            for (Extra extra : extraCommands()) {
+                String source = Files.readString(Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api", extra.controller()),
+                        StandardCharsets.UTF_8);
+                assertTrue(source.contains("@GetMapping(\"" + extra.route() + "\")"), extra.controller() + " no longer maps " + extra.route());
+                assertEquals("GET " + extra.route().substring(PolicyCli.BASE.length()), one(cli, seen, extra.command()).route(),
+                    "the command " + extra.command()[0] + " must send exactly the route of " + extra.controller());
+            }
         });
     }
 
@@ -154,6 +169,9 @@ class PolicyCliParityTest {
             assertNull(one(cli, seen, "policy-proposal", POLICY).query());
             assertEquals("days=30", one(cli, seen, "policy-proposal", POLICY, "30").query());
             assertNull(one(cli, seen, "policy-proposal", POLICY, "-").query());
+            // The ledger coverage route lives in RuleUsageCoverageController (see extraCommands); its query names are checked here.
+            assertEquals("rule=K1", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1").query());
+            assertEquals("rule=K1&since=2026-11-01", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1", "2026-11-01").query());
             assertEquals("ruleId=a%26b%3Dc", one(cli, seen, "policy-rule", POLICY, "a&b=c").query());
             assertEquals("ruleId=R1&days=5", one(cli, seen, "policy-rule", POLICY, "R1", "5").query());
             assertEquals("findingClass=SHADOWED&days=9", one(cli, seen, "policy-hygiene-csv", POLICY, "SHADOWED", "-", "9").query());
@@ -195,6 +213,8 @@ class PolicyCliParityTest {
                 new String[] {"policy-proposal", "not-an-id"},
                 new String[] {"policy-proposal", POLICY, "30", "extra"},
                 new String[] {"policy-rule", POLICY},
+                new String[] {"policy-rule-usage-coverage", POLICY},
+                new String[] {"policy-rule-usage-coverage", "not-an-id", "K1"},
                 new String[] {"policy-device"},
                 new String[] {"policy-device", "not-an-id"},
                 new String[] {"policy-object", "not-an-id"},
@@ -257,7 +277,7 @@ class PolicyCliParityTest {
         }
         String usage = stdout.toString(StandardCharsets.UTF_8);
         List<String> names = PolicyCli.names();
-        assertEquals(commands().size(), names.size());
+        assertEquals(commands().size() + extraCommands().size(), names.size());
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name");
         for (String name : names) {
             assertTrue(name.startsWith("policy-"), name);
