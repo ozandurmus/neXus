@@ -932,6 +932,8 @@ class AuditRedactionPolicyTest {
             "rou_ledger_gateway_alias.log_value", 2, "rou_ledger_gateway_alias.confirmed_by", 2,
             "rou_ledger_value_set.sealed_payload", 1, "rou_ledger_value_set.wrapped_data_key", 1,
             "device_admin_account.account_name", 2, "device_admin_account.role_profile", 2, "device_admin_account.detail", 2,
+            // V288: the presentation name of a Panorama scope (a device-group name).
+            "pan_policy_object_inventory.scope_name", 2,
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             // V161: keyed content identities are redacted like the anchors.

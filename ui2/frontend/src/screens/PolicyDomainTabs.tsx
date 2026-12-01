@@ -3,7 +3,7 @@ import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell
 import { getPolicyObjects, getPolicyUsage, getPolicyInstallations, type PolicyInventoryObject, type PolicyMetadata, type PolicyObjectPage, type PolicyInstallationPage, type PolicyUsage } from "../auth/adminApi";
 import { scheduleLabel, reportPolicyLoadError, policyFailureText } from "./PolicyRuleViewer";
 import { statusWord } from "../shell/presenters";
-import { PolicyDuplicateSetButton, ObjectEvidenceAge } from "./PolicyDuplicateSets";
+import { PolicyDuplicateSetButton, ObjectEvidenceAge, PanScopeInventoryNote } from "./PolicyDuplicateSets";
 import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
 
 const objectTypes = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone", "address", "schedule"];
@@ -124,6 +124,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
       : !data ? <Typography role="status">Loading {tab.toLowerCase()}…</Typography> : <>
         {!data.types.length && <Typography role="status">Object inventory not collected for this domain. Objects are listed from the stored policy.</Typography>}
         <ObjectEvidenceAge types={data.types} />
+        {"objects" in data && data.inventory && <PanScopeInventoryNote inventory={data.inventory} />}
         {data.types.filter(t => t.status !== "RESOLVED").map(t => <Chip key={t.type} size="small" color="warning" label={`${t.type}: ${statusWord(t.status)}`} sx={{ mr: 1, mb: 1 }} />)}
         {tab === "Objects" && <Typography variant="caption" display="block">{gateway ? gatewayObjectsCaption
           : "Unused comes only from the management unused-object report. Where used counts references in collected rules and groups; when that evidence is incomplete it shows UNKNOWN or a lower bound (hover for reasons)."}</Typography>}

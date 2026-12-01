@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.policy.asa;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Cell;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.CollectionFailure;
@@ -22,11 +23,15 @@ import com.securityexpert.nexus.ui2.policy.asa.AsaPolicyConfig.ServiceObject;
 
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.ref;
 
+import java.time.LocalDateTime;
+import java.time.LocalTime;
+import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -289,6 +294,9 @@ public final class AsaPolicyMapper {
             if (ace.timeRange() != null) {
                 // A0-ASA-8: time-ranged ACEs carry 'time' constraint.
                 extras.put("time", List.of(ace.timeRange()));
+                // Same rule-to-schedule link as Panorama and Check Point: the rule carries a schedule object id.
+                String scheduleId = ensureTimeRangeSchedule(snapshotId, ace.timeRange(), c, objects);
+                extras.put("schedule", List.of(scheduleId));
             }
             if (!ace.users().isEmpty()) {
                 // A0-ASA-16: identity firewall criteria.
@@ -1141,6 +1149,65 @@ public final class AsaPolicyMapper {
                 id, "any4", "network", List.of(), List.of("ip-netmask: 0.0.0.0/0"), "RESOLVED"));
         return id;
     }
+
+    /**
+     * Resolves {@code time-range NAME} to one schedule object. Only the absolute form documented in the Cisco ASA
+     * time-range command reference is mapped ({@code absolute start <time> <day> <month> <year> [end <time> <day> <month> <year>]});
+     * a periodic form, a duplicate or missing definition, or any other shape is {@link PolicySchedule#unknown()}.
+     */
+    private static String ensureTimeRangeSchedule(
+            String snapshotId, String name, AsaPolicyConfig c, Map<String, PolicyObject> objects) {
+        String id = ref(snapshotId, "time-range", name);
+        if (!objects.containsKey(id)) {
+            PolicySchedule schedule = c.duplicateTimeRanges().contains(name) || !c.timeRanges().containsKey(name)
+                    ? PolicySchedule.unknown()
+                    : absoluteTimeRange(c.timeRanges().get(name));
+            objects.put(id, new PolicyObject(id, name, "schedule", List.of(), List.of(),
+                    schedule.kind().equals("unknown") ? "UNKNOWN" : "RESOLVED", schedule));
+        }
+        return id;
+    }
+
+    private static final List<String> MONTHS = List.of(
+            "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec");
+
+    /** Only one body line in the absolute form; a second line (for example a periodic entry) is not mapped. */
+    private static PolicySchedule absoluteTimeRange(List<String> body) {
+        if (body.size() != 1) return PolicySchedule.unknown();
+        String[] t = body.get(0).split(" +");
+        // absolute start T D M Y [end T D M Y]
+        if (t.length < 6 || !"absolute".equals(t[0]) || !"start".equals(t[1])) return PolicySchedule.unknown();
+        if (t.length != 6 && !(t.length == 11 && "end".equals(t[6]))) return PolicySchedule.unknown();
+        try {
+            String start = absoluteDate(t, 2);
+            String end = t.length == 11 ? absoluteDate(t, 7) : null;
+            if (end != null && LocalDateTime.parse(start).isAfter(LocalDateTime.parse(end))) return PolicySchedule.unknown();
+            return new PolicySchedule("one-time", start, end, List.of(), "UTC", false);
+        } catch (RuntimeException invalid) {
+            return PolicySchedule.unknown();
+        }
+    }
+
+    /** Reads {@code <time> <day> <month> <year>} at {@code at} and returns the local ISO date-time text. */
+    private static String absoluteDate(String[] t, int at) {
+        String time = LocalTime.parse(t[at], DateTimeFormatter.ofPattern("H:mm", Locale.ENGLISH)).toString();
+        int day = Integer.parseInt(t[at + 1]);
+        int month = monthIndex(t[at + 2]);
+        int year = Integer.parseInt(t[at + 3]);
+        return PolicySchedule.date(day + "-" + MONTHS.get(month) + "-" + year + " " + time);
+    }
+
+    private static int monthIndex(String word) {
+        String lower = word.toLowerCase(Locale.ROOT);
+        for (int i = 0; i < MONTHS.size(); i++) {
+            String short3 = MONTHS.get(i).toLowerCase(Locale.ROOT);
+            if (lower.equals(short3) || lower.equals(FULL_MONTHS.get(i))) return i;
+        }
+        throw new IllegalArgumentException("Unsupported month");
+    }
+
+    private static final List<String> FULL_MONTHS = List.of(
+            "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december");
 
     private static String ensureUnresolvedObject(
             String snapshotId, String kind, String name, Map<String, PolicyObject> objects) {

@@ -173,11 +173,13 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "failover_controlled_execution__withdraw_request_button": "java_feature",
     "rule_object_usage__other_rule_rows_unknown": "java_feature",
     "rule_object_usage__log_time_zone_offsets": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
     "rule_object_usage__object_states_ignore_rule_selection_reasons": "java_feature",
     "policy_insights_p1_checkpoint": "java_feature",
+    "asa_time_range_schedule": "java_feature",
     "policy_insights_design_followups": "java_debt",
     "add_device_discovery_failure_class_visible": "java_feature",
     "CP-SHELL-M2-LAB-READ": "java_debt",
@@ -536,7 +538,9 @@
     "aci_segmentation_step1__step2a_marker_attribution": "java_feature",
     "aci_segmentation_step1__step2a_watch_view": "java_feature",
     "aci_segmentation_step1__step2a_pa_link": "java_feature",
-    "aci_segmentation_step1__step2a_pan_state_setting": "java_feature"
+    "aci_segmentation_step1__step2a_pan_state_setting": "java_feature",
+    "log_detection_engine_design_open_questions__scenario_cards_dimm_disk": "java_feature",
+    "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature"
   },
   "converted_lessons": [
     {

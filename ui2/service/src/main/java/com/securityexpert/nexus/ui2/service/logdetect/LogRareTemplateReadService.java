@@ -83,7 +83,7 @@ public final class LogRareTemplateReadService {
         this.clock = Objects.requireNonNull(clock, "clock");
     }
 
-    private LocalDate today() {
+    LocalDate today() {
         return LocalDate.now(clock.withZone(LogDetectionP2Service.DEVICE_ZONE));
     }
 
@@ -105,18 +105,18 @@ public final class LogRareTemplateReadService {
                 judged, cohort, new TreeSet<>(days));
     }
 
-    private List<String> sources(String source) {
+    static List<String> sources(String source) {
         return source == null ? new ArrayList<>(new TreeSet<>(LogEvidenceExtractor.ANALYSED_SOURCES)) : List.of(source);
     }
 
     /** The state words and the coverage of the answer. */
-    private record Situation(String state, CatalogRow catalog, List<SourceCoverage> sources, boolean p2Enabled, boolean stored) {
+    record Situation(String state, CatalogRow catalog, List<SourceCoverage> sources, boolean p2Enabled, boolean stored) {
         List<SourceCoverage> judged() {
             return sources.stream().filter(SourceCoverage::judged).toList();
         }
     }
 
-    private Situation situation(String source, LocalDate from, LocalDate today) {
+    Situation situation(String source, LocalDate from, LocalDate today) {
         boolean p2 = detection.settings().p2Enabled();
         Optional<CatalogRow> active = templates.activeCatalog();
         if (active.isEmpty()) return new Situation(p2 ? NO_FROZEN_CATALOG : P2_OFF, null, List.of(), p2, false);
@@ -290,7 +290,7 @@ public final class LogRareTemplateReadService {
 
     // ------------------------------------------------------------------ the envelope
 
-    private Map<String, Object> envelope(Situation sit, int window, LocalDate from, LocalDate today) {
+    Map<String, Object> envelope(Situation sit, int window, LocalDate from, LocalDate today) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("state", sit.state());
         m.put("p2_enabled", sit.p2Enabled());
@@ -330,7 +330,7 @@ public final class LogRareTemplateReadService {
         return m;
     }
 
-    private static String summary(Situation sit, int total) {
+    static String summary(Situation sit, int total) {
         switch (sit.state()) {
             case P2_OFF:
                 return "The layer B engine is switched off and nothing is stored: there is nothing to show.";

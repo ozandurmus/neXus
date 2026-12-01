@@ -8,7 +8,7 @@ import { SessionContext } from "../src/auth/SessionContext";
 import { InventoryScreen } from "../src/screens/InventoryScreen";
 import { LogFindingChip } from "../src/screens/LogFindingChip";
 import { LogFindingsPanel, chipFromAnswers } from "../src/screens/LogFindingsPanel";
-import type { LogCoverageAnswer, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
+import type { LogCoverageAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /**
  * The log findings panel and chip of the detection engine's phase P1. Masked synthetic state only (FW-TANGO-04): the
@@ -70,6 +70,47 @@ describe("LogFindingsPanel", () => {
     // evidence is a pointer, never text
     expect(screen.getByText(/evidence: 1 pointer \(chunk chunk-1, offset 120\)/)).toBeTruthy();
     expect(document.body.textContent).not.toMatch(/memory read error/);
+  });
+
+  it("shows the scenario cards above the findings table, with the PROVISIONAL cap in words, the evidence and the finding ids", async () => {
+    const card: LogScenarioCard = {
+      card_id: "card.memory.dimm", name: "DIMM memory errors", device_id: DEVICE, window_day: "2026-11-24", state: "RAISED", severity: "ATTENTION",
+      severity_rule: "ANY_UE", provenance: "PROVISIONAL", labels: ["PROVISIONAL_CAP"], action_text: "Corrected memory errors are concentrated on one memory slot.",
+      evidence: [{ label: "CE lines (hw.edac.ce) on slot DIMM_A1", value: "45" }, { label: "UE lines (hw.edac.ue)", value: "0" }, { label: "Peer member", value: "peer: see the finding detail" }],
+      finding_ids: ["a".repeat(32)], review_state: "SUPPRESSED", reason: null,
+    };
+    const notEvaluated: LogScenarioCard = { ...card, card_id: "card.disk", name: "Disk I/O errors or read-only filesystem", state: "NOT_EVALUATED", severity: null, severity_rule: null, labels: [], evidence: [], action_text: null, reason: "COVERAGE_GAP", review_state: "OPEN" };
+    stub(findings([finding()], { cards: [card, notEvaluated] }), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    const cards = screen.getAllByTestId("log-finding-card");
+    expect(cards).toHaveLength(2);
+    const first = cards[0];
+    expect(first.textContent).toContain("provisional: severity capped at Attention");
+    expect(first.textContent).toContain("any uncorrected memory error (UE) on the day (would be Critical)");
+    expect(first.textContent).toContain("UE lines (hw.edac.ue)");
+    expect(first.textContent).toContain("Worst underlying finding is SUPPRESSED");
+    expect(first.textContent).toContain("Findings read (1)");
+    expect(first.textContent).toContain("peer: see the finding detail");
+    expect(cards[1].textContent).toContain("Card not evaluated");
+    expect(cards[1].textContent).toContain("not a statement that there is no problem");
+    expect(cards[1].getAttribute("data-state")).toBe("NOT_EVALUATED");
+    // above the findings table
+    const firstFinding = document.getElementById(`log-finding-${"a".repeat(32)}`) as HTMLElement;
+    expect(screen.getByTestId("log-finding-cards").compareDocumentPosition(firstFinding) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(document.body.textContent?.toLowerCase()).not.toMatch(/\b(healthy|all clear)\b/);
+  });
+
+  it("shows no cards block for a server without cards, and says when the card read was bounded", async () => {
+    stub(findings([finding()]), coverage(4, 4));
+    const first = view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByTestId("log-finding-cards")).toBeNull();
+    first.unmount();
+    stub(findings([finding()], { cards: [], cards_complete: false }), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.getByTestId("log-finding-cards-incomplete").textContent).toContain("may be missing");
   });
 
   it("mounts the device timeline under the coverage block from the two answers already read, and anchors each card by its finding id", async () => {
