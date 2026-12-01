@@ -1,0 +1,74 @@
+import { describe, expect, it } from "vitest";
+
+import type { LogScenarioCard } from "../src/auth/adminApi";
+import {
+  PROVISIONAL_CAP_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, cardsOf, incompleteNote, isCapped, notEvaluatedLine, provenanceLine,
+  reviewLine, severityRuleLine, shortId,
+} from "../src/screens/logFindingCardsModel";
+
+const card = (over: Partial<LogScenarioCard> = {}): LogScenarioCard => ({
+  card_id: "card.memory.dimm", name: "DIMM memory errors", device_id: "FW-TANGO-04", window_day: "2026-11-24", state: "RAISED",
+  severity: "ATTENTION", severity_rule: "CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H", provenance: "PROVISIONAL", labels: [],
+  evidence: [{ label: "CE lines (hw.edac.ce) on slot DIMM_A1", value: "12" }], action_text: "Open a hardware case.", finding_ids: ["a".repeat(32)],
+  review_state: "OPEN", reason: null, ...over,
+});
+
+describe("logFindingCardsModel", () => {
+  it("reads no cards from a server that predates them", () => {
+    expect(cardsOf({})).toEqual([]);
+    expect(cardsOf({ cards: [card()] })).toHaveLength(1);
+  });
+
+  it("colours a raised card by its severity and a card that was not evaluated as unknown, never ok", () => {
+    expect(cardTone(card())).toBe("warn");
+    expect(cardTone(card({ severity: "CRITICAL" }))).toBe("bad");
+    expect(cardTone(card({ state: "NOT_EVALUATED", severity: null }))).toBe("unknown");
+    expect(cardStateWord(card({ state: "NOT_EVALUATED", severity: null }))).toBe("NOT EVALUATED");
+    expect(cardStateWord(card())).toBe("ATTENTION");
+  });
+
+  it("writes the PROVISIONAL cap in words and names the rule that wanted Critical", () => {
+    const capped = card({ labels: ["PROVISIONAL_CAP"], severity_rule: "ANY_UE" });
+    expect(isCapped(capped)).toBe(true);
+    expect(PROVISIONAL_CAP_WORD).toBe("provisional: severity capped at Attention");
+    expect(severityRuleLine(capped)).toBe("Severity rule: any uncorrected memory error (UE) on the day (would be Critical)");
+    expect(isCapped(card())).toBe(false);
+    expect(severityRuleLine(card())).not.toContain("would be Critical");
+    expect(provenanceLine(capped)).toContain("no measurement record or vendor citation");
+    expect(provenanceLine(card({ provenance: "VENDOR_DOC" }))).toBe("Provenance: VENDOR_DOC");
+  });
+
+  it("says why a card was not evaluated and that this is not a statement of health", () => {
+    const n = card({ state: "NOT_EVALUATED", severity: null, severity_rule: null, reason: "COVERAGE_GAP", action_text: null });
+    const line = notEvaluatedLine(n) ?? "";
+    expect(line).toContain("Card not evaluated");
+    expect(line).toContain("(GAP)");
+    expect(line).toContain("not a statement that there is no problem");
+    expect(severityRuleLine(n)).toBeNull();
+    expect(notEvaluatedLine(card())).toBeNull();
+    expect(notEvaluatedLine(card({ state: "NOT_EVALUATED", reason: null }))).toContain("(UNKNOWN)");
+  });
+
+  it("counts what it counts and keeps a suppressed underlying finding visible", () => {
+    expect(cardCountsLine(card())).toBe("2026-11-24 (device-local day) · reads 1 stored finding of that device-day");
+    expect(cardCountsLine(card({ finding_ids: ["a", "b"] }))).toContain("reads 2 stored findings");
+    expect(reviewLine(card())).toBeNull();
+    expect(reviewLine(card({ review_state: "SUPPRESSED" }))).toBe("Worst underlying finding is SUPPRESSED; the card stays listed");
+  });
+
+  it("says when the findings read reached its bound", () => {
+    expect(incompleteNote({ cards_complete: false })).toContain("may be missing");
+    expect(incompleteNote({ cards_complete: true })).toBeNull();
+    expect(incompleteNote({})).toBeNull();
+  });
+
+  it("keys a card by id, device and day, and shortens a finding id", () => {
+    expect(cardKey(card())).toBe("card.memory.dimm|FW-TANGO-04|2026-11-24");
+    expect(shortId("0123456789abcdef")).toBe("01234567");
+  });
+
+  it("never words a card as safe, ok or healthy", () => {
+    const words = [notEvaluatedLine(card({ state: "NOT_EVALUATED", reason: "COVERAGE_GAP" })), provenanceLine(card()), severityRuleLine(card())].join(" ");
+    expect(words.toLowerCase()).not.toMatch(/\b(safe|healthy|all clear)\b/);
+  });
+});

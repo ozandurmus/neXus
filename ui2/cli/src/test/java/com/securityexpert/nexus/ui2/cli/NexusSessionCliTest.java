@@ -352,6 +352,35 @@ class NexusSessionCliTest {
         }
     }
 
+    /** The log findings body is printed as served, so the additive {@code cards} array reaches the operator (PO P1 CLI parity). */
+    @Test
+    void logFindingsPrintsTheCardsArrayOfTheBody(@TempDir Path home) throws Exception {
+        String served = "{\"findings\":[],\"cards\":[{\"card_id\":\"card.memory.dimm\",\"state\":\"RAISED\",\"severity\":\"ATTENTION\","
+                + "\"labels\":[\"PROVISIONAL_CAP\"],\"finding_ids\":[\"a\"]}],\"cards_complete\":true}";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] out = served.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        java.io.PrintStream realOut = System.out;
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            System.setOut(new java.io.PrintStream(captured, true, StandardCharsets.UTF_8));
+            assertEquals(0, cli.run(new String[] {"log-findings", "FW-TANGO-04"}));
+        } finally {
+            System.setOut(realOut);
+            server.stop(0);
+        }
+        String printed = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(printed.contains("\"cards\":[{\"card_id\":\"card.memory.dimm\""), printed);
+        assertTrue(printed.contains("PROVISIONAL_CAP"), printed);
+    }
+
     @Test
     void systemLogReadCommandsCallTheScreenRoutes(@TempDir Path home) throws Exception {
         java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();

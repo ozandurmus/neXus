@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { approveCpFailover, getCpFailoverRun, listCpFailoverApprovals, listCpFailoverRuns, secondApproveCpFailover, startCpFailover, runCpFailoverReadiness,
+import { approveCpFailover, getCpFailoverRun, listCpFailoverApprovals, listCpFailoverRuns, revokeCpFailoverApproval, secondApproveCpFailover, startCpFailover, runCpFailoverReadiness,
   type CpFailoverApproval, type CpFailoverOperation, type CpFailoverRun, type CpFailoverRunDetail, type CpFailoverUnit } from "../../auth/adminApi";
 import { failoverExecutionDisabled } from "./failoverRowModel";
 import { DEFAULT_VALIDITY_MINUTES, activeStates, errorText, failoverReadinessVerdict, isDirectoryUnreachable, type Draft } from "./failoverShared";
@@ -61,6 +61,9 @@ export function useFailoverUnit({ unit, shown, singleAdmin, onRefreshUnits }: { 
   useEffect(() => { if (shown) void refresh(); }, [shown, refresh]);
   const pending = approvals.find(a => !a.revokedAt && Date.parse(a.windowUntil) > Date.now() && a.policy === "OPERATION_ADMIN_TWO_PERSON" && !a.approved);
   const bound = approvals.find(a => a.requestId === draft?.requestId && !a.revokedAt && Date.parse(a.windowUntil) > Date.now());
+  // The request this screen treats as current (the remembered one, else the one waiting for a second administrator), while no run has used it.
+  const withdrawable = [bound, pending].find(a => a && !a.revokedAt && Date.parse(a.windowUntil) > Date.now()
+    && !runs.some(r => r.approvalId === a.approvalId));
   const active = Boolean(run && activeStates.includes(run.state));
   const resuming = resumePolls(run?.resume?.state);
   const readinessActive = Boolean(readinessRun && activeStates.includes(readinessRun.state));
@@ -147,9 +150,17 @@ export function useFailoverUnit({ unit, shown, singleAdmin, onRefreshUnits }: { 
     }
   });
   const secondApprove = () => pending && void act(() => secondApproveCpFailover(unit, pending.requestId!, pending.revision!));
+  // A request that has not started a run only; the server refuses (or answers revoked: false) for one already withdrawn or used.
+  const withdraw = () => withdrawable && void act(async () => {
+    if (!(await revokeCpFailoverApproval(unit, withdrawable.approvalId)).revoked) {
+      await refresh();
+      throw new Error("The request was already withdrawn or used.");
+    }
+    sessionStorage.removeItem(storageKey); setDraft(null);
+  });
   const runChecks = () => void act(() => runCpFailoverReadiness(unit));
   const retry = () => { if (lastAction.current) void act(lastAction.current); };
   return { approvals, runs, run, readinessRun, dialog, setDialog, minutes, setMinutes, note, setNote, error, canRetry, armed, busy, loaded, draft,
-    pending, bound, active, readinessActive, resuming, idle, canOperate, canRunChecks, failoverOffered, sequenceOffered, allVirtualSystems, vs0Refused, sequenceRefused, chassis, single, verdict, readinessAt, refused,
-    noteText, executionDisabled, requestFailover, confirm, secondApprove, runChecks, retry, refresh };
+    pending, bound, withdrawable, active, readinessActive, resuming, idle, canOperate, canRunChecks, failoverOffered, sequenceOffered, allVirtualSystems, vs0Refused, sequenceRefused, chassis, single, verdict, readinessAt, refused,
+    noteText, executionDisabled, requestFailover, confirm, secondApprove, withdraw, runChecks, retry, refresh };
 }

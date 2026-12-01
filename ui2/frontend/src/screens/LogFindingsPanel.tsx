@@ -13,6 +13,7 @@ import { describeApiError } from "../shell/apiErrorText";
 import { StatePanel } from "../shell/States";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
+import { LogFindingCards } from "./LogFindingCards";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
 import { LogFindingPeerLine } from "./LogFindingPeerLine";
@@ -22,6 +23,7 @@ import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
   layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
 } from "./logFindingsModel";
+import { cardsOf } from "./logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
 import { sourceLabel } from "./DeviceLogsPanel";
 
@@ -192,6 +194,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
         </Stack>
       </Box>
       <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
+      <LogFindingCards cards={cardsOf(f)} complete={f.cards_complete} />
       {f.findings.length === 0 ? (
         <Typography variant="body2" data-testid="log-findings-empty">
           {chip.state === "NO_FINDINGS"

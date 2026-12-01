@@ -1,0 +1,353 @@
+package com.securityexpert.nexus.ui2.service.logdetect;
+
+import java.time.Duration;
+import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+import java.util.TreeMap;
+import java.util.TreeSet;
+
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
+
+/**
+ * Layer C, the first two scenario cards (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 5): {@code card.memory.dimm}
+ * and {@code card.disk}, derived at read time from the stored layer A finding rows of a device. Nothing is stored and no
+ * line is read: a card never sees a line the stored findings did not count, and removing a card removes no finding.
+ *
+ * <p><b>Severity (design 5 and 7.1).</b> A card holds one provenance constant ({@link #DIMM_PROVENANCE},
+ * {@link #DISK_PROVENANCE}). While it is {@link LogProvenance#PROVISIONAL} (no measurement record or vendor citation
+ * exists for the card) the effective severity is {@code min(rule result, ATTENTION)}: the card carries the label
+ * {@code PROVISIONAL_CAP} and {@code severity_rule} names the rule that wanted CRITICAL. A later lane that records a
+ * citation changes the one constant.</p>
+ *
+ * <p><b>Coverage (design 7).</b> A row whose coverage state is not evaluated gives no card, only a
+ * {@code NOT_EVALUATED} entry that says why; it is never read as "no problem". A SUPPRESSED or ACKNOWLEDGED underlying
+ * finding keeps its review state on the card ({@code review_state} of the worst underlying finding): a card is never
+ * hidden because a finding is suppressed.</p>
+ */
+public final class LogScenarioCards {
+    public static final String CARD_DIMM = "card.memory.dimm";
+    public static final String CARD_DISK = "card.disk";
+    /** No measurement record or vendor citation exists for the card (design 5): PROVISIONAL until a lane records one. */
+    static final LogProvenance DIMM_PROVENANCE = LogProvenance.PROVISIONAL;
+    static final LogProvenance DISK_PROVENANCE = LogProvenance.PROVISIONAL;
+
+    public static final String RAISED = "RAISED";
+    public static final String NOT_EVALUATED = "NOT_EVALUATED";
+    public static final String CAP_LABEL = "PROVISIONAL_CAP";
+    public static final String RULE_UE = "ANY_UE";
+    public static final String RULE_CE = "CE_AT_LEAST_10_ON_ONE_SLOT_IN_24H";
+    public static final String RULE_FS_READONLY = "FS_READONLY";
+    public static final String RULE_IO_ERROR = "IO_ERROR_AT_LEAST_3_IN_1H";
+    /** CE lines of one slot-label token on the device-local day (a calendar day lies inside 24 h). */
+    static final long CE_THRESHOLD = 10;
+    /** io.error lines in one stored bucket, which is one device-local hour (LogEvidenceExtractor, design 3.4 rule 1). */
+    static final int IO_PEAK_THRESHOLD = 3;
+    static final int MAX_TOKEN_LINES = 10;
+    public static final String DIMM_ACTION = "Corrected memory errors are concentrated on one memory slot. Open a hardware case with the vendor; "
+            + "plan a controlled failover and replacement; check whether the peer member shows the same.";
+    public static final String DISK_ACTION = "Disk I/O errors or a read-only filesystem. Check the disk health and the hardware status; plan replacement.";
+    static final String NO_SLOT = "(no slot label)";
+
+    /** The reboot count of a device-day from the stored {@code kern.boot} anchors; {@code atLeast} when the read was capped. */
+    public record Reboots(int count, boolean atLeast) {
+    }
+
+    /** Reads the reboot count of one device-day; may throw (a failed read is "not read", never 0). */
+    @FunctionalInterface
+    public interface RebootLookup {
+        Optional<Reboots> of(String deviceId, LocalDate day);
+    }
+
+    /** The peer member's answer (the {@code peer} object of the finding detail); empty = the device is no cluster member. */
+    @FunctionalInterface
+    public interface PeerLookup {
+        Optional<Map<String, Object>> of(FindingRow row);
+    }
+
+    /** What the read route can add: both null on the list route (one query), set on the detail route. */
+    public record Lookups(RebootLookup reboots, PeerLookup peers) {
+        public static final Lookups NONE = new Lookups(null, null);
+    }
+
+    /** One evidence line of a card: a label that says what is counted, and its value. */
+    public record Line(String label, String value) {
+    }
+
+    /** One card of one device-day. {@code severity} and {@code severityRule} are null for a NOT_EVALUATED card. */
+    public record Card(String cardId, String name, String deviceId, LocalDate windowDay, String severity, String severityRule,
+            String provenance, List<String> labels, List<Line> evidence, String actionText, List<String> findingIds, String state,
+            String reason, String reviewState) {
+        public Card {
+            labels = List.copyOf(labels);
+            evidence = List.copyOf(evidence);
+            findingIds = List.copyOf(findingIds);
+        }
+
+        public Map<String, Object> toMap() {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("card_id", cardId);
+            m.put("name", name);
+            m.put("device_id", deviceId);
+            m.put("window_day", windowDay.toString());
+            m.put("state", state);
+            m.put("severity", severity);
+            m.put("severity_rule", severityRule);
+            m.put("provenance", provenance);
+            m.put("labels", labels);
+            List<Map<String, Object>> lines = new ArrayList<>();
+            for (Line l : evidence) {
+                Map<String, Object> lm = new LinkedHashMap<>();
+                lm.put("label", l.label());
+                lm.put("value", l.value());
+                lines.add(lm);
+            }
+            m.put("evidence", lines);
+            m.put("action_text", actionText);
+            m.put("finding_ids", findingIds);
+            m.put("review_state", reviewState);
+            m.put("reason", reason);
+            return m;
+        }
+    }
+
+    private LogScenarioCards() {
+    }
+
+    /** The cards of {@code rows} (any number of devices and days, any order) with the stored provenance constants. */
+    public static List<Card> derive(List<FindingRow> rows, Lookups lookups) {
+        return derive(rows, lookups, DIMM_PROVENANCE, DISK_PROVENANCE);
+    }
+
+    static List<Card> derive(List<FindingRow> rows, Lookups lookups, LogProvenance dimm, LogProvenance disk) {
+        Map<String, Map<LocalDate, List<FindingRow>>> byDeviceDay = new TreeMap<>();
+        for (FindingRow r : rows) {
+            if (r.layerB() != null || r.markerId() == null) continue; // layer A rows only
+            byDeviceDay.computeIfAbsent(r.deviceId(), k -> new TreeMap<>(Comparator.reverseOrder()))
+                    .computeIfAbsent(r.windowDay(), k -> new ArrayList<>()).add(r);
+        }
+        List<Card> out = new ArrayList<>();
+        for (var device : byDeviceDay.entrySet()) {
+            for (var day : device.getValue().entrySet()) {
+                List<FindingRow> dayRows = new ArrayList<>(day.getValue());
+                dayRows.sort(Comparator.comparing(FindingRow::findingId));
+                memoryDimm(device.getKey(), day.getKey(), dayRows, lookups == null ? Lookups.NONE : lookups, dimm).ifPresent(out::add);
+                disk(device.getKey(), day.getKey(), dayRows, disk).ifPresent(out::add);
+            }
+        }
+        return out;
+    }
+
+    // ------------------------------------------------------------ card.memory.dimm
+
+    private static Optional<Card> memoryDimm(String device, LocalDate day, List<FindingRow> dayRows, Lookups lookups, LogProvenance provenance) {
+        List<FindingRow> ce = marker(dayRows, "hw.edac.ce");
+        List<FindingRow> ue = marker(dayRows, "hw.edac.ue");
+        if (ce.isEmpty() && ue.isEmpty()) return Optional.empty();
+        List<FindingRow> mce = marker(dayRows, "hw.mce");
+        List<FindingRow> oom = marker(dayRows, "kern.oom");
+        List<FindingRow> read = concat(ce, ue, mce, oom);
+        Optional<String> unevaluated = unevaluatedCoverage(concat(ce, ue));
+        if (unevaluated.isPresent()) return Optional.of(notEvaluated(CARD_DIMM, "DIMM memory errors", device, day, provenance, read, unevaluated.get()));
+
+        Map<String, Long> cePerToken = new TreeMap<>();
+        for (FindingRow r : ce) cePerToken.merge(slotOrNone(r.keyToken()), r.eventCount(), Long::sum);
+        long ueLines = ue.stream().mapToLong(FindingRow::eventCount).sum();
+        boolean ceTrigger = cePerToken.values().stream().anyMatch(n -> n >= CE_THRESHOLD);
+        boolean ueTrigger = !ue.isEmpty();
+        if (!ceTrigger && !ueTrigger) return Optional.empty();
+
+        String wantedRule = ueTrigger ? RULE_UE : RULE_CE;
+        String wanted = ueTrigger ? LogSeverity.FINDING_CRITICAL : LogSeverity.FINDING_ATTENTION;
+        Capped capped = cap(wanted, wantedRule, provenance);
+
+        List<Line> ev = new ArrayList<>();
+        int shown = 0;
+        for (var e : cePerToken.entrySet()) {
+            if (shown++ == MAX_TOKEN_LINES) {
+                ev.add(new Line("more slot tokens with CE lines", "+" + (cePerToken.size() - MAX_TOKEN_LINES) + " more"));
+                break;
+            }
+            ev.add(new Line("CE lines (hw.edac.ce) on slot " + e.getKey(), Long.toString(e.getValue())));
+        }
+        if (ce.isEmpty()) ev.add(new Line("CE lines (hw.edac.ce)", "0"));
+        times(ce.isEmpty() ? ue : ce, "CE", ev);
+        shown = 0;
+        for (var e : cePerToken.entrySet()) {
+            if (shown++ == MAX_TOKEN_LINES) break;
+            ev.add(new Line("CE per hour on slot " + e.getKey() + " (lines / hours of the row window)", perHour(ce, e.getKey())));
+        }
+        ev.add(new Line("UE lines (hw.edac.ue)", Long.toString(ueLines)));
+        ev.add(new Line("Machine check lines (hw.mce), same device-day, context only", Long.toString(count(mce))));
+        ev.add(new Line("OOM-kill lines (kern.oom), same device-day, context only", Long.toString(count(oom))));
+        ev.add(new Line("Reboots (kern.boot anchors), same device-day, context only", rebootText(lookups, device, day)));
+        ev.add(new Line("Peer member", peerText(lookups, ce.stream().max(Comparator.comparingLong(FindingRow::eventCount)
+                .thenComparing(FindingRow::findingId)).orElse(null))));
+        ev.add(new Line(CARD_REBOOT_UNEXPECTED, "reboot corroboration not evaluated"));
+
+        List<FindingRow> triggers = new ArrayList<>(ue);
+        for (FindingRow r : ce) if (r.eventCount() >= CE_THRESHOLD) triggers.add(r);
+        return Optional.of(raised(CARD_DIMM, "DIMM memory errors", device, day, capped, provenance, ev, DIMM_ACTION, read, triggers));
+    }
+
+    private static final String CARD_REBOOT_UNEXPECTED = "card.reboot.unexpected";
+
+    // ------------------------------------------------------------ card.disk
+
+    private static Optional<Card> disk(String device, LocalDate day, List<FindingRow> dayRows, LogProvenance provenance) {
+        List<FindingRow> ro = marker(dayRows, "fs.readonly");
+        List<FindingRow> io = marker(dayRows, "io.error");
+        List<FindingRow> ioTriggers = io.stream().filter(r -> r.peakBucketCount() >= IO_PEAK_THRESHOLD).toList();
+        if (ro.isEmpty() && ioTriggers.isEmpty() && !hasUnevaluated(io)) return Optional.empty();
+        List<FindingRow> read = concat(ro, io);
+        Optional<String> unevaluated = unevaluatedCoverage(read);
+        if (unevaluated.isPresent()) {
+            return Optional.of(notEvaluated(CARD_DISK, "Disk I/O errors or read-only filesystem", device, day, provenance, read, unevaluated.get()));
+        }
+        if (ro.isEmpty() && ioTriggers.isEmpty()) return Optional.empty();
+
+        boolean readonly = !ro.isEmpty();
+        Capped capped = readonly ? cap(LogSeverity.FINDING_CRITICAL, RULE_FS_READONLY, provenance)
+                : cap(LogSeverity.FINDING_ATTENTION, RULE_IO_ERROR, provenance);
+        List<Line> ev = new ArrayList<>();
+        ev.add(new Line("Read-only filesystem lines (fs.readonly)", Long.toString(count(ro))));
+        ev.add(new Line("Disk I/O error lines (io.error)", Long.toString(count(io))));
+        for (FindingRow r : sortedByToken(ro)) ev.add(new Line("fs.readonly lines, device token " + slotOrNone(r.keyToken()), Long.toString(r.eventCount())));
+        for (FindingRow r : sortedByToken(io)) {
+            ev.add(new Line("io.error lines, device token " + slotOrNone(r.keyToken()),
+                    r.eventCount() + " (most in one device-local hour: " + r.peakBucketCount() + ")"));
+        }
+        times(read, "disk", ev);
+        ev.add(new Line("Disk context", "disk context not read"));
+        List<FindingRow> triggers = new ArrayList<>(ro);
+        triggers.addAll(ioTriggers);
+        return Optional.of(raised(CARD_DISK, "Disk I/O errors or read-only filesystem", device, day, capped, provenance, ev, DISK_ACTION, read, triggers));
+    }
+
+    // ------------------------------------------------------------ shared
+
+    private record Capped(String severity, String rule, List<String> labels) {
+    }
+
+    /** design 5 + 7.1: a PROVISIONAL card never exceeds ATTENTION; the rule that wanted CRITICAL stays named. */
+    private static Capped cap(String wanted, String rule, LogProvenance provenance) {
+        if (LogSeverity.FINDING_CRITICAL.equals(wanted) && !provenance.supportsCritical()) {
+            return new Capped(LogSeverity.FINDING_ATTENTION, rule, List.of(CAP_LABEL));
+        }
+        return new Capped(wanted, rule, List.of());
+    }
+
+    private static Card raised(String id, String name, String device, LocalDate day, Capped capped, LogProvenance provenance,
+            List<Line> evidence, String action, List<FindingRow> read, List<FindingRow> triggers) {
+        return new Card(id, name, device, day, capped.severity(), capped.rule(), provenance.name(), capped.labels(), evidence, action,
+                ids(read), RAISED, null, worstReviewState(triggers));
+    }
+
+    private static Card notEvaluated(String id, String name, String device, LocalDate day, LogProvenance provenance,
+            List<FindingRow> read, String coverageWord) {
+        return new Card(id, name, device, day, null, null, provenance.name(), List.of(),
+                List.of(new Line("card not evaluated", "card not evaluated: " + coverageWord)), null, ids(read), NOT_EVALUATED,
+                "COVERAGE_" + coverageWord, worstReviewState(read));
+    }
+
+    /** The first (alphabetical, so deterministic) coverage word of a row that was not evaluated; a missing state is UNKNOWN. */
+    private static Optional<String> unevaluatedCoverage(List<FindingRow> rows) {
+        TreeSet<String> words = new TreeSet<>();
+        for (FindingRow r : rows) {
+            String s = r.coverageState();
+            if (s == null || !LogCoverage.evaluated(s)) words.add(s == null ? "UNKNOWN" : s);
+        }
+        return words.isEmpty() ? Optional.empty() : Optional.of(words.first());
+    }
+
+    private static boolean hasUnevaluated(List<FindingRow> rows) {
+        return unevaluatedCoverage(rows).isPresent();
+    }
+
+    /** The review state of the worst underlying finding: highest severity, then most lines, then the id. */
+    private static String worstReviewState(List<FindingRow> rows) {
+        return rows.stream().max(Comparator.comparingInt((FindingRow r) -> LogSeverity.rank(r.severity()))
+                .thenComparingLong(FindingRow::eventCount).thenComparing(FindingRow::findingId, Comparator.reverseOrder()))
+                .map(FindingRow::reviewState).orElse("OPEN");
+    }
+
+    private static void times(List<FindingRow> rows, String what, List<Line> ev) {
+        LocalDateTime first = rows.stream().map(FindingRow::windowStart).min(Comparator.naturalOrder()).orElse(null);
+        LocalDateTime last = rows.stream().map(FindingRow::windowEnd).max(Comparator.naturalOrder()).orElse(null);
+        ev.add(new Line("First " + what + " time (start of the row window, device-local)", first == null ? "not recorded" : first.toString()));
+        ev.add(new Line("Last " + what + " time (end of the row window, device-local)", last == null ? "not recorded" : last.toString()));
+    }
+
+    private static String perHour(List<FindingRow> ce, String token) {
+        long lines = 0;
+        long seconds = 0;
+        for (FindingRow r : ce) {
+            if (!slotOrNone(r.keyToken()).equals(token)) continue;
+            lines += r.eventCount();
+            seconds += Math.max(0, Duration.between(r.windowStart(), r.windowEnd()).getSeconds());
+        }
+        if (seconds <= 0) return "not computed (the row window is 0 seconds long)";
+        return String.format(Locale.ROOT, "%.2f", lines * 3600.0 / seconds);
+    }
+
+    private static String rebootText(Lookups lookups, String device, LocalDate day) {
+        if (lookups.reboots() == null) return "not read";
+        try {
+            Optional<Reboots> r = lookups.reboots().of(device, day);
+            if (r.isEmpty()) return "not read";
+            return r.get().atLeast() ? r.get().count() + " or more (the anchor read reached its cap)" : Integer.toString(r.get().count());
+        } catch (RuntimeException e) {
+            return "not read";
+        }
+    }
+
+    private static String peerText(Lookups lookups, FindingRow ceRow) {
+        if (lookups.peers() == null) return "peer: see the finding detail";
+        if (ceRow == null) return "peer: not evaluated (no CE row of this device-day to compare)";
+        Optional<Map<String, Object>> p;
+        try {
+            p = lookups.peers().of(ceRow);
+        } catch (RuntimeException e) {
+            return "peer: UNKNOWN (" + LogFindingPeer.PEER_READ_FAILED + ")";
+        }
+        if (p.isEmpty()) return "peer: the device is not a cluster member";
+        Map<String, Object> m = p.get();
+        if (LogFindingPeer.COUNT.equals(m.get("state"))) {
+            return "peer member's hw.edac.ce lines the same day (all slot tokens): " + m.get("lines") + "; its own count, not corroboration";
+        }
+        return "peer: UNKNOWN (" + m.get("reason") + ")";
+    }
+
+    private static List<FindingRow> marker(List<FindingRow> rows, String marker) {
+        return rows.stream().filter(r -> marker.equals(r.markerId())).toList();
+    }
+
+    private static long count(List<FindingRow> rows) {
+        return rows.stream().mapToLong(FindingRow::eventCount).sum();
+    }
+
+    @SafeVarargs
+    private static List<FindingRow> concat(List<FindingRow>... lists) {
+        List<FindingRow> out = new ArrayList<>();
+        for (List<FindingRow> l : lists) out.addAll(l);
+        return out;
+    }
+
+    private static List<String> ids(List<FindingRow> rows) {
+        return rows.stream().map(FindingRow::findingId).sorted().distinct().toList();
+    }
+
+    private static List<FindingRow> sortedByToken(List<FindingRow> rows) {
+        return rows.stream().sorted(Comparator.comparing(FindingRow::keyToken).thenComparing(FindingRow::findingId)).toList();
+    }
+
+    private static String slotOrNone(String token) {
+        return token == null || token.isEmpty() ? NO_SLOT : token;
+    }
+}

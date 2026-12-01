@@ -365,4 +365,116 @@ class LogFindingReadServiceTest {
             assertTrue(((String) a.get("day")).matches("\\d{4}-\\d{2}-\\d{2}"));
         }
     }
+
+    // ------------------------------------------------------------ layer C cards (design section 5)
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theListCarriesCardsAdditivelyAndAFilterNeverRemovesTheirEvidence() {
+        String ce = "a".repeat(32);
+        String mce = "b".repeat(32);
+        repo.findings.put(ce, finding(ce, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        repo.findings.put(mce, finding(mce, "FW-TANGO-04", "hw.mce", "INFO", "OPEN"));
+        boot("FW-TANGO-04", "kern.boot", LocalDateTime.of(2026, 11, 24, 8, 5, 9));
+        var body = service.findings("FW-TANGO-04", null, null, 7, 50).body();
+        assertTrue(body.containsKey("findings") && body.containsKey("enabled"), "the existing envelope is unchanged");
+        var cards = (List<Map<String, Object>>) body.get("cards");
+        assertEquals(1, cards.size());
+        assertEquals("card.memory.dimm", cards.get(0).get("card_id"));
+        assertEquals("RAISED", cards.get(0).get("state"));
+        assertEquals(true, body.get("cards_complete"));
+        var evidence = (List<Map<String, Object>>) cards.get(0).get("evidence");
+        assertTrue(evidence.stream().anyMatch(l -> l.get("label").toString().startsWith("Reboots") && "1".equals(l.get("value"))), evidence.toString());
+        assertTrue(evidence.stream().anyMatch(l -> l.get("label").toString().startsWith("Machine check") && "45".equals(l.get("value"))));
+        assertTrue(evidence.stream().anyMatch(l -> "peer: see the finding detail".equals(l.get("value"))));
+        // a state or severity filter narrows the findings, never the evidence a card counts
+        var filtered = service.findings("FW-TANGO-04", "INFO", null, 7, 50).body();
+        assertEquals(1, ((List<?>) filtered.get("findings")).size());
+        assertEquals(1, ((List<?>) filtered.get("cards")).size());
+        assertEquals(List.of(), service.findings("FW-JULIET-06", null, null, 7, 50).body().get("cards"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDeviceWithoutCardEvidenceGetsAnEmptyCardsArrayNotMissingAndNotAnOkWord() {
+        var body = service.findings(null, null, null, 7, 50).body();
+        assertEquals(List.of(), body.get("cards"));
+        assertFalse(body.toString().toLowerCase().contains("healthy"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aTruncatedReadSaysTheCardsMayBePartial() {
+        String a = "a".repeat(32);
+        String b = "b".repeat(32);
+        repo.findings.put(a, finding(a, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        repo.findings.put(b, finding(b, "FW-TANGO-04", "hw.mce", "ATTENTION", "OPEN"));
+        var body = service.findings("FW-TANGO-04", null, null, 7, 2).body();
+        assertEquals(false, body.get("cards_complete"));
+        assertTrue(body.get("cards_counts").toString().contains("may be missing"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theDetailCarriesTheCardsOfItsDeviceDayWithThePeerCount() {
+        String id = "a".repeat(32);
+        repo.findings.put(id, finding(id, "dev-self", "hw.edac.ce", "ATTENTION", "OPEN"));
+        String other = "c".repeat(32);
+        repo.findings.put(other, finding(other, "dev-self", "hw.edac.ce", "ATTENTION", "OPEN", DAY.minusDays(1)));
+        var port = new LogFindingPeer.Port() {
+            @Override
+            public java.util.Optional<LogFindingPeer.Cluster> clusterOf(String deviceId) {
+                return java.util.Optional.of(new LogFindingPeer.Cluster("CLS-ROMEO-01", List.of(new LogFindingPeer.Member("dev-peer", "FW-TANGO-04"))));
+            }
+
+            @Override
+            public com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay markerDay(String p, String s,
+                    String m, LocalDate d) {
+                return new com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay(12, 2, true, List.of("EVALUATED"));
+            }
+
+            @Override
+            public com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PeerDay templateDay(String p, String s,
+                    String t, String c, LocalDate d) {
+                throw new IllegalStateException("not a layer B finding");
+            }
+        };
+        var withPeer = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC), new LogFindingPeer(port));
+        var body = withPeer.finding(id).body();
+        assertTrue(body.containsKey("finding"), "the existing field stays");
+        var cards = (List<Map<String, Object>>) body.get("cards");
+        assertEquals(1, cards.size(), "the cards of this device-day only");
+        assertEquals(DAY.toString(), cards.get(0).get("window_day"));
+        var evidence = (List<Map<String, Object>>) cards.get(0).get("evidence");
+        assertTrue(evidence.stream().anyMatch(l -> l.get("value").toString().contains("12") && l.get("value").toString().contains("not corroboration")),
+                evidence.toString());
+        // without a registry the peer line is UNKNOWN, never "no peer"
+        var plain = (List<Map<String, Object>>) service.finding(id).body().get("cards");
+        assertTrue(((List<Map<String, Object>>) plain.get(0).get("evidence")).stream()
+                .anyMatch(l -> "peer: UNKNOWN (PEER_NOT_RESOLVED)".equals(l.get("value"))));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theCardsPassTheAiviewMaskingWithTheSameClosedKeys() {
+        String id = "a".repeat(32);
+        repo.findings.put(id, finding(id, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        var raw = service.findings("FW-TANGO-04", null, null, 7, 50).body();
+        byte[] key = new byte[32];
+        byte[] seed = String.join("-", "synth", "cards", "mask", "key").getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        System.arraycopy(seed, 0, key, 0, seed.length);
+        var advice = new com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice(
+                new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(key),
+                new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(key));
+        Map<String, Object> masked = (Map<String, Object>) advice.maskObject(raw, null);
+        assertEquals(raw.keySet(), masked.keySet());
+        var card = ((List<Map<String, Object>>) masked.get("cards")).get(0);
+        assertEquals(((List<Map<String, Object>>) raw.get("cards")).get(0).keySet(), card.keySet());
+        // The card has one identity field and it takes the same masking path as the finding's; evidence lines hold counts and
+        // closed-vocabulary tokens only, never a device name.
+        for (Map<String, Object> line : (List<Map<String, Object>>) card.get("evidence")) {
+            assertFalse(line.toString().contains("FW-"), "no device name in an evidence line: " + line);
+        }
+        assertEquals(card.get("device_id"), ((List<Map<String, Object>>) masked.get("findings")).get(0).get("device_id"));
+    }
 }

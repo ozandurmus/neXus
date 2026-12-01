@@ -25,6 +25,8 @@ public record AsaPolicyConfig(
         List<AccessGroup> accessGroups,
         List<NatRule> natRules,
         Map<String, Set<String>> aclUses,
+        Map<String, List<String>> timeRanges,
+        Set<String> duplicateTimeRanges,
         Counters counters) {
 
     public AsaPolicyConfig {
