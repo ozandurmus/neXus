@@ -481,7 +481,7 @@ def review_run(ops, agy_only, agy_reply):
         (ops.lq / "AGY_ONLY").touch()
     ops.fake("claude", f'echo CLAUDE-CALLED >> "{ops.tmp}/calls"; echo "VERDICT: PASS"')
     ops.fake("agy", f'echo "AGY $*" >> "{ops.tmp}/calls"; ls .review-* >> "{ops.tmp}/calls" 2>&1; echo "{agy_reply}"')
-    r = ops.source("b-review.sh", f'review_main {LANE}', extra_env={"NEXUS_REVIEW_RETRY_S": "0"})
+    r = ops.source("b-review.sh", f'review_main {LANE}')
     assert r.returncode == 0, r.stderr
     calls = (ops.tmp / "calls").read_text() if (ops.tmp / "calls").exists() else ""
     return calls
@@ -527,10 +527,60 @@ def test_b_review_without_agy_only_still_uses_claude(ops):
     assert "CLAUDE-CALLED" in calls and "reviewed=sonnet" in (ops.sq / f"{LANE}.ship").read_text()
 
 
-def test_b_review_under_agy_only_retries_three_times_then_holds(ops):
+def test_b_review_without_a_verdict_holds_at_once_with_an_alert_and_never_sleeps(ops):
+    # 2026-12-02 (Fable delivery A.7): one attempt, no 20-minute sleeps; the entry is held for a person immediately.
     calls = review_run(ops, True, "no verdict")
-    assert calls.count("AGY ") == 3 and "CLAUDE-CALLED" not in calls
+    assert calls.count("AGY ") == 1 and "CLAUDE-CALLED" not in calls
     assert (ops.sq / "held" / f"{LANE}.ship").exists()
+    log = (ops.logs / "ship-runner.log").read_text()
+    assert "ALERT B-REVIEW UNAVAILABLE" in log
+
+
+def test_b_review_sonnet_and_second_reviewer_run_concurrently(ops):
+    # Each fake reviewer waits for the other's marker: sequential execution would deadlock into the 10 s cap.
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(ops.repo, "checkout", "-q", "-b", f"lane/q-{LANE}")
+    (ops.repo / "a.txt").write_text("a\n")
+    ops.git(ops.repo, "add", "-A"); ops.git(ops.repo, "commit", "-q", "-m", "change")
+    ops.git(ops.repo, "checkout", "-q", "main")
+    ship_entry(ops)
+    meet = (
+        'wait_for() { i=0; while [ ! -e "%s/$1" ] && [ $i -lt 100 ]; do sleep 0.1; i=$((i+1)); done; [ -e "%s/$1" ]; }; '
+    ) % (ops.tmp, ops.tmp)
+    ops.fake("claude", f'{meet} touch "{ops.tmp}/claude-up"; wait_for agy-up && echo "VERDICT: PASS" || echo "no verdict"')
+    ops.fake("agy", f'{meet} touch "{ops.tmp}/agy-up"; wait_for claude-up && echo "VERDICT: PASS" || echo "no verdict"')
+    r = ops.source("b-review.sh", f"review_main {LANE}")
+    assert r.returncode == 0, r.stderr
+    assert "reviewed=sonnet" in (ops.sq / f"{LANE}.ship").read_text()
+
+
+def test_b_review_second_reviewer_block_overrides_a_sonnet_pass(ops):
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(ops.repo, "checkout", "-q", "-b", f"lane/q-{LANE}")
+    (ops.repo / "a.txt").write_text("a\n")
+    ops.git(ops.repo, "add", "-A"); ops.git(ops.repo, "commit", "-q", "-m", "change")
+    ops.git(ops.repo, "checkout", "-q", "main")
+    ship_entry(ops)
+    ops.fake("claude", 'echo "VERDICT: PASS"')
+    ops.fake("agy", 'echo "Foo.java:3 swallows the failure"; echo "VERDICT: BLOCK"')
+    r = ops.source("b-review.sh", f"review_main {LANE}")
+    assert r.returncode == 0, r.stderr
+    assert (ops.sq / "returned" / f"{LANE}.ship").exists()
+    assert "BLOCK (Neon)" in (ops.logs / f"review-{LANE}.md").read_text()
+
+
+def test_b_review_second_reviewer_without_verdict_does_not_hold_a_sonnet_pass(ops):
+    ops.git(ops.repo, "update-ref", "refs/remotes/origin/main", "HEAD")
+    ops.git(ops.repo, "checkout", "-q", "-b", f"lane/q-{LANE}")
+    (ops.repo / "a.txt").write_text("a\n")
+    ops.git(ops.repo, "add", "-A"); ops.git(ops.repo, "commit", "-q", "-m", "change")
+    ops.git(ops.repo, "checkout", "-q", "main")
+    ship_entry(ops)
+    ops.fake("claude", 'echo "VERDICT: PASS"')
+    ops.fake("agy", 'echo "quota exhausted"')
+    r = ops.source("b-review.sh", f"review_main {LANE}")
+    assert r.returncode == 0, r.stderr
+    assert "reviewed=sonnet" in (ops.sq / f"{LANE}.ship").read_text()
 
 
 def test_b_review_block_under_agy_only_queues_a_fix_lane_without_pin_claude(ops):
