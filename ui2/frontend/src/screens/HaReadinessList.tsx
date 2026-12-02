@@ -342,6 +342,7 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
             {reason.more > 0 && <Chip size="small" label={`+${reason.more} more`} sx={{ ml: 0.75, height: 20, fontSize: 11 }} />}
             {reason.code && <Typography component="span" variant="caption" sx={{ color: m3.onSurfaceVar }}> · {reason.code}</Typography>}
           </Box>
+          {!nested && row?.haView && row.readinessAvailable !== false && row.haView.state !== "HEALTHY" && <HaPairLine row={row} />}
         </TableCell>
         <TableCell onClick={event => event.stopPropagation()}>
           {at ? <>
