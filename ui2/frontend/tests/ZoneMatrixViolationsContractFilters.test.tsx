@@ -222,10 +222,10 @@ describe("violationFilters pure helpers", () => {
       expect(matchesFirstObserved(bad, "OLDER_THAN_7_DAYS", FIXED_NOW_MS)).toBe(false);
     }
 
-    // A future timestamp is not "Not recorded" and never enters a past range.
+    // A future timestamp (clock skew) is read as age zero: both recent ranges match, "Older" and "Not recorded" never do.
     expect(matchesFirstObserved(futureIso, "NOT_RECORDED", FIXED_NOW_MS)).toBe(false);
-    expect(matchesFirstObserved(futureIso, "LAST_24_HOURS", FIXED_NOW_MS)).toBe(false);
-    expect(matchesFirstObserved(futureIso, "LAST_7_DAYS", FIXED_NOW_MS)).toBe(false);
+    expect(matchesFirstObserved(futureIso, "LAST_24_HOURS", FIXED_NOW_MS)).toBe(true);
+    expect(matchesFirstObserved(futureIso, "LAST_7_DAYS", FIXED_NOW_MS)).toBe(true);
     expect(matchesFirstObserved(futureIso, "OLDER_THAN_7_DAYS", FIXED_NOW_MS)).toBe(false);
   });
 });
@@ -375,6 +375,20 @@ describe("Zone matrix Violations tab: contract 7.1 filters", () => {
     expect(within(table).getByText(/RULE-ECHO/)).toBeInTheDocument();
     expect(within(table).queryByText(/RULE-ALFA/)).not.toBeInTheDocument();
     expect(summaryGets(s)).toEqual(["/api/v2/zone-matrix/summary"]);
+  });
+
+  it("lists a finding whose first-observed time is one hour ahead under Last 24 hours and prints the stored time unchanged", async () => {
+    vi.spyOn(Date, "now").mockReturnValue(FIXED_NOW_MS);
+    const futureStored = "2026-11-25T13:00:00Z"; // one hour after FIXED_NOW_ISO (clock skew)
+    serve(summary({
+      findings: [finding({ rule_uid: "uid-9", rule_id: "rule-9", rule_number: 9, rule_name: "RULE-SKEWED", first_observed_at: futureStored })],
+    }));
+    const table = await openViolations();
+    await chooseOption(/First observed/, "Last 24 hours");
+    expect(within(table).getByText(/RULE-SKEWED/)).toBeInTheDocument();
+    expect(table.querySelector(`time[datetime="${futureStored}"]`)).not.toBeNull();
+    await chooseOption(/First observed/, "Older than 7 days");
+    expect(within(table).queryByText(/RULE-SKEWED/)).not.toBeInTheDocument();
   });
 
   it("narrows by Staleness (unrecognised values as Unknown), combines filters with AND, and preserves the headline on an empty match", async () => {

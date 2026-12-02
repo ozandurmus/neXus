@@ -212,7 +212,8 @@ export function parseObservedInstantMs(value: string | null | undefined): number
 
 /**
  * Evaluates a finding's `first_observed_at` against a fixed range relative to `nowMs`. Null or unparsable timestamps
- * match only `"NOT_RECORDED"` and are never placed into a time range.
+ * match only `"NOT_RECORDED"` and are never placed into a time range. A time ahead of `nowMs` (clock skew) is read as
+ * age zero for the choice only, so it stays filterable under the two recent ranges; the stored time is never rewritten.
  */
 export function matchesFirstObserved(
   firstObservedAt: string | null | undefined,
@@ -226,10 +227,7 @@ export function matchesFirstObserved(
   if (observedMs === null || !Number.isFinite(nowMs)) {
     return false;
   }
-  const ageMs = nowMs - observedMs;
-  if (ageMs < 0) {
-    return false;
-  }
+  const ageMs = Math.max(0, nowMs - observedMs);
   switch (choice) {
     case "LAST_24_HOURS":
       return ageMs <= DAY_MS;

@@ -569,7 +569,8 @@
     "failover_controlled_execution__history_filters_switch_state": "java_feature",
     "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature",
     "failover_controlled_execution__run_view_words": "java_feature",
-    "failover_controlled_execution__fortigate_execution": "java_feature"
+    "failover_controlled_execution__fortigate_execution": "java_feature",
+    "zone_matrix_delivery__first_observed_future_filter": "java_feature"
   },
   "converted_lessons": [
     {
