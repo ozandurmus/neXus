@@ -48,7 +48,7 @@ async function openVendor(vendor: string) {
 const usageSelect = () => screen.getByRole("combobox", { name: "Usage filter" });
 const usageValue = () => (usageSelect().parentElement?.querySelector("input.MuiSelect-nativeInput") as HTMLInputElement).value;
 const policyUrls = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls.map(([url]) => String(url)).filter(url => url.includes("/api/v2/policy/policies/"));
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
 
 it.each([["ASA", "Cisco ASA"], ["FGT", "FortiGate"]])("disables the Usage filter for a %s container and names the vendor", async (vendor, name) => {
   const fetch = mockEstate([vendor]);
@@ -73,6 +73,9 @@ it.each(["CP", "PAN"])("keeps the five usage choices enabled for a %s container"
 });
 
 it("resets a preset chosen on a Check Point container when an ASA container is opened and sends no hit filter", async () => {
+  // The screen re-reads the open policy once per wall-clock minute (schedule status refresh, with the active hit filter). Pin Date so a minute
+  // boundary crossed on a slow machine cannot land a legitimate Check Point refresh after fetch.mockClear() below.
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-02T10:00:10Z") });
   const fetch = mockEstate(["CP", "ASA"]);
   render(<ThemeProvider theme={m3Theme}><PolicyScreen /></ThemeProvider>);
   await openVendor("CP");
