@@ -538,3 +538,30 @@ def test_change_is_on_main_recognises_a_rebase_merged_patch(tmp_path, monkeypatc
     _g(work, "cherry-pick", head)                                    # what GitHub's rebase merge does: a new commit id
     _g(work, "push", "-q", "origin", "main")
     assert sa._change_is_on_main(head) is True
+
+
+def test_push_retries_transport_errors_and_succeeds_on_the_second_attempt(monkeypatch):
+    calls, sleeps = [], []
+
+    def fake_git(*args, **kw):
+        calls.append(args)
+        if len(calls) == 1:
+            raise SystemExit("git push failed: error: RPC failed; HTTP 408 curl 22")
+        return "ok"
+    monkeypatch.setattr(sa, "_git", fake_git)
+    monkeypatch.setattr(sa.time, "sleep", sleeps.append)
+    assert sa._push_with_retry("-q", "origin", "x") == "ok"
+    assert len(calls) == 2 and sleeps == [10]
+
+
+def test_push_does_not_retry_a_real_refusal_and_gives_up_after_three_retries(monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(sa.time, "sleep", sleeps.append)
+    monkeypatch.setattr(sa, "_git", lambda *a, **k: (_ for _ in ()).throw(SystemExit("git push failed: rejected (stale info)")))
+    with pytest.raises(SystemExit):
+        sa._push_with_retry("origin", "x")
+    assert sleeps == []
+    monkeypatch.setattr(sa, "_git", lambda *a, **k: (_ for _ in ()).throw(SystemExit("git push failed: remote end hung up")))
+    with pytest.raises(SystemExit):
+        sa._push_with_retry("origin", "x")
+    assert sleeps == [10, 30, 60]

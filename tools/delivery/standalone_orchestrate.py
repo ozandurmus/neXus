@@ -127,6 +127,26 @@ def _git(*args: str, cwd: Path = REPO_ROOT, check: bool = True) -> str:
     return r.stdout.strip()
 
 
+# Transport errors of a push (2026-12-02: HTTP 408 / "RPC failed" / "remote end hung up" blamed the only item of a batch).
+_PUSH_TRANSPORT = re.compile(r"HTTP (408|429|5\d\d)|RPC failed|remote end hung up|unexpected disconnect|Could not resolve host",
+                             re.IGNORECASE)
+_PUSH_BACKOFF = (10, 30, 60)
+
+
+def _push_with_retry(*args: str) -> str:
+    """git push with up to 3 retries (10/30/60 s) on transport errors; any other refusal is raised at once."""
+    for attempt in range(len(_PUSH_BACKOFF) + 1):
+        try:
+            return _git("push", *args)
+        except SystemExit as exc:
+            if attempt >= len(_PUSH_BACKOFF) or not _PUSH_TRANSPORT.search(str(exc)):
+                raise
+            print(f"push failed on a transport error; retry {attempt + 1}/{len(_PUSH_BACKOFF)} in {_PUSH_BACKOFF[attempt]} s",
+                  flush=True)
+            time.sleep(_PUSH_BACKOFF[attempt])
+    return ""
+
+
 # GitHub answers that say "try again", not "refused" (2026-11-15: two "502 Bad Gateway" and one "Merge already in
 # progress" stopped a ship although the checks had passed). Anything else is a real refusal and is never retried.
 _TRANSIENT_MERGE_ANSWER = re.compile(
@@ -1727,7 +1747,7 @@ def _ship(args: argparse.Namespace) -> int:
     ship_commit = _git("rev-parse", branch)
 
     def open_pull_request() -> str:
-        _git("push", "-q", "--force-with-lease", "origin", ship_commit + ":refs/heads/" + branch)
+        _push_with_retry("-q", "--force-with-lease", "origin", ship_commit + ":refs/heads/" + branch)
         commits = _git("log", "--format=- %s", "origin/main.." + branch)
         title = args.title or _git("log", "-1", "--format=%s", branch)
         body = _pr_body(branch, commits, args.notes or "")

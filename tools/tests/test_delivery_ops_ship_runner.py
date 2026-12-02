@@ -664,3 +664,38 @@ def test_sweep_removes_only_old_worktrees_of_lanes_not_running(ops):
     d = ops.codo / "nexus-q-later-lane"; d.mkdir(); os.utime(d, (old, old))
     ops.source("ship-runner.sh", "sweep_lane_wts")
     assert d.exists()
+
+
+# ---- loop speed, PAUSED re-check, transport failures (lane G1646) --------------------------------------------------
+
+def test_a_done_inflight_batch_is_booked_by_one_helper_call_during_a_long_pass(ops):
+    inflight(ops, "B7", [LANE], ["SHIPPED batch/B7 12:00"])
+    out = ops.source("ship-runner.sh", 'book_every 1').stdout
+    assert "SHIPPED batch/B7" in out and (ops.sq / "done" / f"{LANE}.ship").exists()
+    assert not (ops.sq / "inflight" / "B7").exists()
+
+
+def test_paused_created_mid_iteration_prevents_the_start(ops):
+    (ops.sq / "PAUSED").write_text("")
+    r = ops.source("ship-runner.sh", 'SEL=(); start_blocked batch/B8 && echo BLOCKED')
+    assert "BLOCKED" in r.stdout and "PAUSED honoured before start of batch/B8" in r.stdout
+    (ops.sq / "PAUSED").unlink()
+    assert "BLOCKED" not in ops.source("ship-runner.sh", 'SEL=(); start_blocked batch/B8 && echo BLOCKED').stdout
+
+
+def test_a_408_push_failure_is_infrastructure_with_no_fix_lane(ops):
+    inflight(ops, "B9", [LANE], ["FAILED batch/B9: git push -q --force-with-lease origin x failed: "
+                                 "error: RPC failed; HTTP 408 curl 22 / fatal: the remote end hung up unexpectedly"])
+    run_finish(ops, "B9")
+    assert (ops.sq / f"{LANE}.ship").exists() and list(ops.lq.glob("*-fix-*.brief")) == []
+    assert not (ops.sq / "failed" / f"{LANE}.ship").exists()
+
+
+def test_the_merge_base_cache_answers_without_calling_git(ops):
+    a, b = "a" * 40, "b" * 40
+    (ops.state / ".mb-cache").mkdir(exist_ok=True)
+    (ops.state / ".mb-cache" / f"{a}_{b}").write_text("0\n")
+    (ops.state / ".mb-cache" / f"{b}_{a}").write_text("1\n")
+    r = ops.source("ship-runner.sh", f'git() {{ echo GIT-CALLED; return 2; }}\n'
+                   f'is_ancestor_cached {a} {b} && echo YES; is_ancestor_cached {b} {a} || echo NO')
+    assert "YES" in r.stdout and "NO" in r.stdout and "GIT-CALLED" not in r.stdout
