@@ -84,43 +84,48 @@ review_main() {
     echo "VERDICT: BLOCK (diff of $lines lines is too large for a pre-merge review)" > "$out"
   else
     wt=$OPS_CODO/nexus-q-$n; [ -d "$wt" ] || wt=$R
-    # A reply without a VERDICT line (2026-11-26: "You've hit your 5-hour limit" was read as BLOCK and sent two good
-    # lanes back) is not a review: try again after NEXUS_REVIEW_RETRY_S (default 20 min), at most twice more.
-    local attempt
-    for attempt in 1 2 3; do
-      if agy_only; then
-        printf '%s\n' "$diff" > "$wt/.review-$n.diff"   # inside the worktree: headless agy cannot read outside it
-        (cd "$wt" && agy -p "You review one change before it is merged to main of a bank firewall-operations product (Java/React), written by a small model without human review. Report only concrete defects that matter: wrong behaviour, a broken invariant, UNKNOWN or missing data shown as OK/zero/green, a security or privacy regression (credentials, device commands, authorization, masking), a weakened or deleted test, concurrency/transaction mistakes, swallowed errors, real-looking hostnames/IPs/serials or secret-shaped literals. Ignore style. End with exactly one line: 'VERDICT: PASS' or 'VERDICT: BLOCK' and, for BLOCK, the defects with file:line above it. The diff is in the file .review-$n.diff in this directory." \
-           --model gemini-4-neon-xhigh --mode plan --print-timeout 1500s) > "$out" 2>&1 || true
-        rm -f "$wt/.review-$n.diff"
-      else
-          (cd "$wt" && claude -p "You review one change before it is merged to main of a bank firewall-operations product (Java/React).
-      It was written by a small model without human review. Look only for concrete defects that matter: wrong behaviour, a
-      broken invariant, UNKNOWN or missing data shown as OK/zero/green, a security or privacy regression (credentials,
-      device commands, authorization, masking), a weakened or deleted test, concurrency/transaction mistakes, error paths that
-      swallow failures, real-looking hostnames/IPs/serials or secret-shaped literals. Read surrounding code in this worktree
-      when needed. Ignore style. End with exactly one line: 'VERDICT: PASS' or 'VERDICT: BLOCK' and, for BLOCK, the defects
-      with file:line above it.
-      
-      The change (git diff against main):
-      $diff" --model sonnet --effort medium --permission-mode plan --output-format text) > "$out" 2>&1
-      fi
-      grep -qE '^VERDICT: (PASS|BLOCK)' "$out" && break
-      echo "$(date '+%F %T') B-REVIEW UNAVAILABLE $n (attempt $attempt): $(head -c 160 "$out" | tr '\n' ' ')" >> "$L/ship-runner.log"
-      [ "$attempt" -lt 3 ] && sleep "${NEXUS_REVIEW_RETRY_S:-1200}"
-    done
+    # Two eyes from two model families (PO 2026-11-23 "çift göz analiz değerli"): a lane written by Claude also gets a
+    # Gemini Neon review; one written on Antigravity already has a different family (Sonnet) as its reviewer.
+    # Both reviews run at the same time (Fable delivery review 2026-12-02 A.7): the wall time is the slower one, not the sum.
+    local second=0 pid2=""
+    if ! agy_only && ! grep -q "Gemini 4" <(git -C "$R" log -1 --format=%B "$br"); then second=1; fi
+    if [ "$second" = 1 ]; then
+      rm -f "$out.neon"
+      printf '%s\n' "$diff" > "$wt/.review-$n.diff"   # inside the worktree: headless agy cannot read outside it
+      (cd "$wt" && agy -p "You review one change before it is merged (bank firewall-operations product, Java/React), written by a small model without human review. Report only concrete defects that matter: wrong behaviour, broken invariant, UNKNOWN shown as OK/zero, security or privacy regression, weakened/deleted test, concurrency mistakes, swallowed errors, real-looking hostnames/IPs/secrets. Ignore style. End with exactly one line 'VERDICT: PASS' or 'VERDICT: BLOCK'. The diff is in the file .review-$n.diff in this directory." \
+         --model gemini-4-neon-high --mode plan --print-timeout 1500s > "$out.neon" 2>&1) &
+      pid2=$!
+    fi
+    # One attempt only. A reply without a VERDICT line (2026-11-26: "You've hit your 5-hour limit" was read as BLOCK and
+    # sent two good lanes back) is not a review, but sleeping 20 minutes up to three times (2026-12-02) held the whole
+    # queue for an hour: review_decide holds the entry for a person with an ALERT at once.
+    if agy_only; then
+      printf '%s\n' "$diff" > "$wt/.review-$n.diff"   # inside the worktree: headless agy cannot read outside it
+      (cd "$wt" && agy -p "You review one change before it is merged to main of a bank firewall-operations product (Java/React), written by a small model without human review. Report only concrete defects that matter: wrong behaviour, a broken invariant, UNKNOWN or missing data shown as OK/zero/green, a security or privacy regression (credentials, device commands, authorization, masking), a weakened or deleted test, concurrency/transaction mistakes, swallowed errors, real-looking hostnames/IPs/serials or secret-shaped literals. Ignore style. End with exactly one line: 'VERDICT: PASS' or 'VERDICT: BLOCK' and, for BLOCK, the defects with file:line above it. The diff is in the file .review-$n.diff in this directory." \
+       --model gemini-4-neon-xhigh --mode plan --print-timeout 1500s) > "$out" 2>&1 || true
+      rm -f "$wt/.review-$n.diff"
+    else
+        (cd "$wt" && claude -p "You review one change before it is merged to main of a bank firewall-operations product (Java/React).
+    It was written by a small model without human review. Look only for concrete defects that matter: wrong behaviour, a
+    broken invariant, UNKNOWN or missing data shown as OK/zero/green, a security or privacy regression (credentials,
+    device commands, authorization, masking), a weakened or deleted test, concurrency/transaction mistakes, error paths that
+    swallow failures, real-looking hostnames/IPs/serials or secret-shaped literals. Read surrounding code in this worktree
+    when needed. Ignore style. End with exactly one line: 'VERDICT: PASS' or 'VERDICT: BLOCK' and, for BLOCK, the defects
+    with file:line above it.
+    
+    The change (git diff against main):
+    $diff" --model sonnet --effort medium --permission-mode plan --output-format text) > "$out" 2>&1 || true
+    fi
+    if [ -n "$pid2" ]; then wait "$pid2" || true; rm -f "$wt/.review-$n.diff"; fi
+    if ! grep -qE '^VERDICT: (PASS|BLOCK)' "$out"; then
+      echo "$(date '+%F %T') B-REVIEW UNAVAILABLE $n: $(head -c 160 "$out" | tr '\n' ' ')" >> "$L/ship-runner.log"
+    fi
+    # The second reviewer can only add a BLOCK to a Sonnet PASS; its missing verdict never decides anything.
+    if [ "$second" = 1 ] && grep -qE '^VERDICT: PASS' "$out" && grep -qE '^VERDICT: BLOCK' "$out.neon" 2>/dev/null; then
+      cat "$out.neon" >> "$out"; sed_inplace 's/^VERDICT: PASS/VERDICT: PASS (Sonnet); BLOCK (Neon)/' "$out"
+    fi
   fi
   [ -e "$f" ] || exit 0
-  # Two eyes from two model families (PO 2026-11-23 "çift göz analiz değerli"): a lane written by Claude also gets a
-  # Gemini Neon review; one written on Antigravity already has a different family (Sonnet) as its reviewer.
-  if ! agy_only && grep -qE '^VERDICT: PASS' "$out" && ! grep -q "Gemini 4" <(git -C "$R" log -1 --format=%B "$br"); then
-    wt2=$OPS_CODO/nexus-q-$n; [ -d "$wt2" ] || wt2=$R
-    printf '%s\n' "$diff" > "$wt2/.review-$n.diff"   # inside the worktree: headless agy cannot read outside it
-    (cd "$wt2" && agy -p "You review one change before it is merged (bank firewall-operations product, Java/React), written by a small model without human review. Report only concrete defects that matter: wrong behaviour, broken invariant, UNKNOWN shown as OK/zero, security or privacy regression, weakened/deleted test, concurrency mistakes, swallowed errors, real-looking hostnames/IPs/secrets. Ignore style. End with exactly one line 'VERDICT: PASS' or 'VERDICT: BLOCK'. The diff is in the file .review-$n.diff in this directory." \
-       --model gemini-4-neon-high --mode plan --print-timeout 1500s >> "$out.neon" 2>&1) || true
-    rm -f "$wt2/.review-$n.diff"
-    if grep -qE '^VERDICT: BLOCK' "$out.neon"; then cat "$out.neon" >> "$out"; sed_inplace 's/^VERDICT: PASS/VERDICT: PASS (Sonnet); BLOCK (Neon)/' "$out"; fi
-  fi
   review_decide "$n" "$f" "$br" "$out"
 }
 
