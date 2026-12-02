@@ -1017,6 +1017,24 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_configured_timezone",
+      "category": "java_feature",
+      "title": "Policy schedule timezone: stored device timezone, else UNKNOWN",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "script_execution_module__runs_in_jobs_filter",
+      "category": "policy",
+      "title": "Script runs in the Jobs screen filtered on one script",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT.md",
+      "note": ""
     }
   ]
 }

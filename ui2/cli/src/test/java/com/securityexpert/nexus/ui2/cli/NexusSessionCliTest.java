@@ -605,6 +605,9 @@ class NexusSessionCliTest {
     @Test
     void filtersBecomeAQueryStringAndJsonIsEscaped() {
         assertEquals("?state=FAILED&q=sftp+fetch+failed%3A+x", NexusSessionCli.queryString(new String[] {"jobs", "state=FAILED", "q=sftp fetch failed: x"}, 1));
+        // Jobs of one script (the same optional script_id the Jobs screen sends), for the list and for the export.
+        assertEquals("?script_id=scr-alpha-01&state=FAILED",
+                NexusSessionCli.queryString(new String[] {"jobs", "script_id=scr-alpha-01", "state=FAILED"}, 1));
         java.util.LinkedHashMap<String, Object> fields = new java.util.LinkedHashMap<>();
         fields.put("reason", "say \"hi\"");
         fields.put("enabled", true);

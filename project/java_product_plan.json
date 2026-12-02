@@ -174,6 +174,7 @@
   ],
   "backlog_classifications": {
     "policy_schedule_expiry_margin__zone_matrix": "java_feature",
+    "policy_schedule_configured_timezone": "java_feature",
     "rule_object_usage__other_rule_rows_unknown": "java_feature",
     "rule_object_usage__log_time_zone_offsets": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
@@ -482,6 +483,7 @@
     "script_execution_module__slices_1_2_runner": "java_feature",
     "script_execution_module__slice3_notify": "java_feature",
     "script_execution_module__slice4_screen_cli": "java_feature",
+    "script_execution_module__runs_in_jobs_filter": "java_feature",
     "aiview_masking_leak_audit__get_route_sweep": "java_debt",
     "aiview_masking_leak_audit__non_get_sweep": "java_debt",
     "aiview_masking_leak_audit__masker_oracles": "java_debt",

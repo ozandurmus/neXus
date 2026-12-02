@@ -43,6 +43,35 @@ class JobLogQueryServiceTest {
     }
 
     @Test
+    void aScriptIdBindsTheScriptRunTypeAndTheScriptPartOfTheTargetRefByExactEquality() {
+        Instant since = Instant.parse("2026-11-20T10:00:00Z");
+        Where where = JobLogQueryService.whereOf(new JobQuery(Optional.of("failed"), Optional.of("cp_gateway_backup"),
+                Optional.empty(), Optional.of(since), Optional.empty(), Optional.empty(), 1, 50, Optional.empty(),
+                Optional.empty(), false, Optional.of(" script-synthetic-1 ")));
+
+        // The job type is forced: the job_type filter beside the script id is not applied.
+        assertEquals(" where j.state = ? and (j.job_type = ? and j.target_kind = 'script' "
+                + "and split_part(j.target_ref, '@', 1) = ?) and j.submitted_at >= ?", where.sql());
+        assertEquals(List.of("FAILED", "script_run", "script-synthetic-1", Timestamp.from(since)), where.bindings());
+        assertTrue(!where.sql().contains("like"), where.sql());
+    }
+
+    @Test
+    void anInvalidScriptIdIsRefusedAndABlankOneIsNoFilter() {
+        for (String bad : List.of("a b", "x'; drop table jobs;--", "a@1", "../x", "x".repeat(129))) {
+            org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                    () -> new JobQuery(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                            Optional.empty(), Optional.empty(), 1, 50, Optional.empty(), Optional.empty(), false,
+                            Optional.of(bad)),
+                    bad);
+        }
+        JobQuery blank = new JobQuery(Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(),
+                Optional.empty(), Optional.empty(), 1, 50, Optional.empty(), Optional.empty(), false, Optional.of("  "));
+        assertTrue(blank.scriptId().isEmpty());
+        assertEquals("", JobLogQueryService.whereOf(blank).sql());
+    }
+
+    @Test
     void aCommaSeparatedStateListBecomesAnInClause() {
         Where where = JobLogQueryService.whereOf(new JobQuery(Optional.of("requested, claimed"), Optional.empty(),
                 Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 1, 50));

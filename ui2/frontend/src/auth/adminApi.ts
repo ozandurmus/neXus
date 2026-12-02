@@ -1875,6 +1875,8 @@ export interface JobQueryParams {
   readonly sort?: string;
   readonly order?: "asc" | "desc";
   readonly latest_per_device?: boolean;
+  /** Only the script_run jobs of this script (Script Execution contract 3.6). A malformed id answers 400, an unknown one an empty page. */
+  readonly script_id?: string;
 }
 
 export const cancelJob = (id: string) => call<{ jobId: string; state: string; cancelRequested: boolean }>(`/api/v2/jobs/${encodeURIComponent(id)}/cancel`, "POST");
