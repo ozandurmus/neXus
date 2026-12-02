@@ -1,10 +1,11 @@
 pluginManagement {
     repositories {
-        // Maven Central first: the Spring Boot plugin marker POM Central publishes is the one whose sha256 Central
-        // also publishes (the plugin portal serves its own generated marker with a different checksum), so every
-        // entry in gradle/verification-metadata.xml can be cross-checked against Maven Central.
+        // Maven Central ONLY: the Spring Boot plugin marker POM Central publishes is the one whose sha256 Central
+        // also publishes, so every entry in gradle/verification-metadata.xml can be cross-checked against Central.
+        // The Gradle plugin portal serves its own generated marker with a different checksum; with the portal as a
+        // fallback, a cold-cache CI run that missed Central once failed dependency verification (2026-12-02, PR 1559,
+        // ship failure class 25). The build applies no plugin that only the portal publishes.
         mavenCentral()
-        gradlePluginPortal()
     }
 }
 
