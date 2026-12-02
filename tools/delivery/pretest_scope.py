@@ -12,7 +12,14 @@ paths need no tests of their own and never widen the scope. The nightly run keep
   pretest_scope.py --paths-from-stdin                                       # one path per line
 
 Prints one JSON line: {"scope": "full"|"scoped", "gradle_tasks": [":worker:test", ...], "frontend": bool,
-"modules": [...], "why": "..."}. For "full", gradle_tasks is empty and the caller runs everything it ran before."""
+"modules": [...], "why": "...", "tool_tests": [...], "tool_commands": [[...]], "project_plan_reader": bool}. For "full",
+gradle_tasks is empty and the caller runs everything it ran before.
+
+One gate list (G1599, ship failure class 3): `gate_list` is THE pretest test set of a diff -- the tooling checks jt.sh
+runs first, the ProjectPlanReaderTest on a project/ change, the Gradle tasks and the frontend tests. The lane harness
+selects its test steps from this same function (tools/delivery/lane_harness.py, every profile), and
+tools/tests/test_lane_harness_gate_list.py pins jt.sh's tooling commands to PRETEST_TOOL_TESTS / PRETEST_TOOL_COMMANDS,
+so a harness PASS means the pretest set already passed for that lane's tree."""
 import argparse
 import json
 from pathlib import Path
@@ -30,6 +37,12 @@ FRONTEND_PREFIX = "ui2/frontend/"
 # build configuration changes how the Java service image is assembled, so they run everything.
 FRONTEND_SCOPED = ("ui2/frontend/src/", "ui2/frontend/tests/", "ui2/frontend/e2e/")
 DOCS_EXTENSIONS = (".md",)
+# What jt.sh runs before any Java test, on every ship (the order is jt.sh's).
+PRETEST_TOOL_TESTS = ("tools/tests/test_live_project_governance.py", "tools/tests/test_project_files_budget.py",
+                      "tools/tests/test_cold_start_budget.py")
+PRETEST_TOOL_COMMANDS = (("tools/delivery/build_history_index.py", "--check"), ("tools/delivery/project_queue.py", "check"))
+# A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main).
+PROJECT_PLAN_READER_PREFIX = "project/"
 
 
 def modules_of(repo: Path = REPO) -> list[str]:
@@ -111,6 +124,16 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
                 len(changed), len(tasks), ", frontend tests" if frontend else "")}
 
 
+def gate_list(paths: list[str], repo: Path = REPO) -> dict:
+    """The whole pretest test set for these changed paths: scope_for's Java/frontend selection plus the tooling checks
+    and the project-plan reader test. Callers that know only the old keys keep working (the keys are added, not changed)."""
+    verdict = scope_for(paths, repo)
+    verdict["tool_tests"] = list(PRETEST_TOOL_TESTS)
+    verdict["tool_commands"] = [list(command) for command in PRETEST_TOOL_COMMANDS]
+    verdict["project_plan_reader"] = any(p.startswith(PROJECT_PLAN_READER_PREFIX) for p in paths if p)
+    return verdict
+
+
 def changed_paths(repo: Path, base: str, branch: str) -> list[str] | None:
     result = subprocess.run(["git", "diff", "--name-only", "--no-renames", "-z", base + "..." + branch],
                             cwd=str(repo), capture_output=True, text=True, timeout=120)
@@ -127,13 +150,18 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--paths-from-stdin", action="store_true")
     parser.add_argument("--full", action="store_true", help="force the full suite")
     args = parser.parse_args(argv)
-    if args.full:
-        verdict = full("--full requested")
-    elif args.paths_from_stdin:
-        verdict = scope_for(sys.stdin.read().splitlines(), args.repo)
+    if args.paths_from_stdin:
+        paths = sys.stdin.read().splitlines()
     else:
         paths = changed_paths(args.repo, args.base, args.branch)
-        verdict = full("git diff failed") if paths is None else scope_for(paths, args.repo)
+    if paths is None:
+        verdict = gate_list([], args.repo)
+        verdict.update(full("git diff failed"))
+        verdict["project_plan_reader"] = True          # fail closed: the diff is unknown
+    else:
+        verdict = gate_list(paths, args.repo)
+        if args.full:
+            verdict.update(full("--full requested"))
     print(json.dumps(verdict))
     return 0
 
