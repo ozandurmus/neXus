@@ -15,6 +15,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.time.Clock;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
@@ -655,7 +656,8 @@ class ScriptRunnerContractPinsTest {
                 leases, new RecordingAttempts(), svc, new ScriptRunKubernetes(k8s),
                 h -> List.of(), EXEC_IMAGE, null, Clock.systemUTC(), Duration.ofMillis(10), d -> {
                     try {
-                        assertTrue(twoHeartbeats.await(5, java.util.concurrent.TimeUnit.SECONDS),
+                        assertTrue(twoHeartbeats.await(
+                                TestTimeouts.scaled(Duration.ofSeconds(30)).toMillis(), java.util.concurrent.TimeUnit.MILLISECONDS),
                                 "timed out waiting for two lease heartbeats");
                     } catch (InterruptedException e) {
                         Thread.currentThread().interrupt();

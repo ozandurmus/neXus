@@ -217,7 +217,8 @@ class PolicyReorderDifferentialTest {
         assertTrue(anchorBlocked >= 20, "anchor-blocked moves exercised: " + anchorBlocked);
         assertTrue(crossesSection >= 10, "section-crossing moves exercised: " + crossesSection);
         assertTrue(changes >= 10, "CHANGES verdicts checked exactly: " + changes);
-        assertTrue(millis < 20_000, "took " + millis + " ms");
+        // No wall-clock bound here: timing is logged only. Work bounding is asserted deterministically
+        // by smallBudgetsGiveNotProvenAndNeverAWrongSafeMove().
     }
 
     @Test void smallBudgetsGiveNotProvenAndNeverAWrongSafeMove() {

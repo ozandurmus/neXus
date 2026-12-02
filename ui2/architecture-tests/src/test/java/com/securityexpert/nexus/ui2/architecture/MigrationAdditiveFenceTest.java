@@ -95,6 +95,21 @@ class MigrationAdditiveFenceTest {
             }
             definedFunctions.addAll(functionsDefined(sql));
         }
+        // A lane's V_NEXT placeholder is numbered above everything at ship merge time, so it is above the baseline.
+        for (Path placeholder : placeholders()) {
+            String sql = Files.readString(placeholder);
+            String name = placeholder.getFileName().toString();
+            checked++;
+            String barrier = barrierReason(sql);
+            if (barrier != null) {
+                barriers.add(name + " (" + barrier + ")");
+            } else {
+                for (String finding : check(sql, definedFunctions)) {
+                    failures.add(name + ": " + finding);
+                }
+            }
+            definedFunctions.addAll(functionsDefined(sql));
+        }
         for (String barrier : barriers) {
             System.out.println("BARRIER RELEASE (needs the drain deploy and a deploy window): " + barrier);
         }
@@ -110,6 +125,16 @@ class MigrationAdditiveFenceTest {
         Path v161 = migrations().get(161);
         assertTrue(v161 != null && Files.readString(v161).toLowerCase(Locale.ROOT).contains("drop column"));
         assertFalse(check(Files.readString(v161), Set.of()).isEmpty(), "checker must flag the V161 drop column");
+    }
+
+    /** V_NEXT__ placeholder files (see MigrationPlaceholderFenceTest), in name order. */
+    private static List<Path> placeholders() throws IOException {
+        Path dir = Paths.get(System.getProperty("user.dir")).getParent()
+                .resolve("service/src/main/resources/db/migration");
+        try (Stream<Path> stream = Files.list(dir)) {
+            return stream.filter(path -> path.getFileName().toString().startsWith("V_NEXT"))
+                    .sorted().toList();
+        }
     }
 
     private static Map<Integer, Path> migrations() throws IOException {
