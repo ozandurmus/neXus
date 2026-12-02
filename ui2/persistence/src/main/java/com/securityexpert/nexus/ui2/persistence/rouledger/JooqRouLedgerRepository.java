@@ -45,9 +45,13 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
     // ------------------------------------------------------------------------------------------------ uploads
 
     @Override
-    public UploadResult putUpload(String actor, Upload upload, List<DailyRow> daily, List<ValueSetRow> valueSets, LocalDate today) {
+    public UploadResult putUpload(String actor, Upload upload, List<String> coveredGateways, List<DailyRow> daily,
+            List<ValueSetRow> valueSets, LocalDate today) {
         Objects.requireNonNull(upload, "upload");
+        Objects.requireNonNull(coveredGateways, "coveredGateways");
         List<String> gateways = canonicalGatewaySet(upload.gatewaySet());
+        List<String> covered = new ArrayList<>(new LinkedHashSet<>(coveredGateways));
+        covered.sort(Comparator.comparing((String s) -> s.getBytes(StandardCharsets.UTF_8), Arrays::compareUnsigned));
         for (DailyRow row : daily) {
             if ((row.dimension() == Dimension.RULE) != row.objectId().isEmpty()) {
                 throw new IllegalArgumentException("a RULE row has an empty object id and an object row has a non-empty one");
@@ -80,12 +84,12 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
             }
             dsl.execute("insert into rou_ledger_upload(upload_id, scope, day, gateway_set, variant, collapse_prefix, query_version, "
                     + "ledger_time_zone, digest_sha256, uploader, created_at, row_count, attributed_count, unattributable_count, "
-                    + "not_in_snapshot_count, invalid_by_reason) values ({0}, {1}, {2}, cast({3} as text[]), {4}, {5}, {6}, {7}, {8}, {9}, "
-                    + "coalesce({10}, now()), {11}, {12}, {13}, {14}, cast({15} as jsonb))",
+                    + "not_in_snapshot_count, invalid_by_reason, covered_gateways) values ({0}, {1}, {2}, cast({3} as text[]), {4}, {5}, "
+                    + "{6}, {7}, {8}, {9}, coalesce({10}, now()), {11}, {12}, {13}, {14}, cast({15} as jsonb), cast({16} as text[]))",
                     upload.uploadId(), upload.scope(), upload.day(), gatewayArray, upload.variant(), upload.collapsePrefix(),
                     upload.queryVersion(), upload.ledgerTimeZone() == null ? "UTC" : upload.ledgerTimeZone(), upload.digestSha256(), actor,
                     utc(upload.createdAt()), upload.rowCount(), upload.attributedCount(), upload.unattributableCount(),
-                    upload.notInSnapshotCount(), invalidJson(upload.invalidByReason()));
+                    upload.notInSnapshotCount(), invalidJson(upload.invalidByReason()), textArray(covered));
             insertDaily(dsl, upload.uploadId(), daily);
             for (ValueSetRow row : valueSets) {
                 dsl.execute("insert into rou_ledger_value_set(upload_id, scope, rule_key, cell, entry_count, too_diverse, sealed_payload, "
@@ -117,12 +121,18 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
     @Override
     public List<StoredUpload> uploadsOfDay(String scope, LocalDate day) {
         return transactions.inTransaction(dsl -> dsl.fetch("select upload_id, scope, day, array_to_string(gateway_set, E'\\u001f') as gateways, "
-                + "variant, digest_sha256, status, row_count, attributed_count, unattributable_count, not_in_snapshot_count "
+                + "variant, digest_sha256, status, row_count, attributed_count, unattributable_count, not_in_snapshot_count, "
+                + "array_to_string(covered_gateways, E'\\u001f') as covered "
                 + "from rou_ledger_upload where scope = {0} and day = {1} order by upload_id", scope, day).map(r -> new StoredUpload(
                 r.get("upload_id", String.class), r.get("scope", String.class), r.get("day", LocalDate.class),
                 Arrays.asList(r.get("gateways", String.class).split("\u001f", -1)), r.get("variant", String.class),
                 r.get("digest_sha256", String.class), r.get("status", String.class), r.get("row_count", Long.class),
-                r.get("attributed_count", Long.class), r.get("unattributable_count", Long.class), r.get("not_in_snapshot_count", Long.class))));
+                r.get("attributed_count", Long.class), r.get("unattributable_count", Long.class), r.get("not_in_snapshot_count", Long.class),
+                splitOrEmpty(r.get("covered", String.class)))));
+    }
+
+    private static List<String> splitOrEmpty(String joined) {
+        return joined == null || joined.isEmpty() ? List.of() : Arrays.asList(joined.split("\u001f", -1));
     }
 
     // ------------------------------------------------------------------------------------------------ identity

@@ -75,9 +75,15 @@ class RouCoverageServiceTest {
                 });
         }
 
+        /** An upload whose log rows named every listed gateway (covered = gateways). */
         void upload(LocalDate day, List<String> gateways, long rows, long unattributable) {
+            uploadCovering(day, gateways, gateways, rows, unattributable);
+        }
+
+        /** An upload with a manifest gateway set and the covered device ids its log rows resolved to (L5). */
+        void uploadCovering(LocalDate day, List<String> gateways, List<String> covered, long rows, long unattributable) {
             uploads.computeIfAbsent(SCOPE + "|" + day, k -> new ArrayList<>()).add(new StoredUpload("up-" + day + "-" + gateways, SCOPE, day,
-                gateways, "S1", "0".repeat(64), "LIVE", rows, rows - unattributable, unattributable, 0));
+                gateways, "S1", "0".repeat(64), "LIVE", rows, rows - unattributable, unattributable, 0, covered));
         }
 
         List<CoverageRow> rows(LocalDate day) {
@@ -143,6 +149,32 @@ class RouCoverageServiceTest {
         assertEquals(1, fake.rows(DAY).stream().filter(r -> r.ruleKey().equals(key("uid-a"))).findFirst().orElseThrow().missingGateways());
         // install-on narrows rule D to dev-2, which the day does not cover
         assertEquals(CoverageWord.PARTIAL_GATEWAYS, word(fake, DAY, "uid-d"));
+        assertTrue(fake.rows(DAY).stream().noneMatch(r -> r.word() == CoverageWord.COVERED));
+    }
+
+    @Test
+    void rouL5AListedGatewayWithNoLogRowsIsNotCoveredEvenWhenTheManifestNamesIt() {
+        // two enforcing gateways (rule A is enforced on both); the day's log rows carry dev-1 only
+        var fake = new Fake();
+        fake.uploadCovering(DAY, List.of("dev-1", "dev-2"), List.of("dev-1"), 1000, 0);
+        service(fake).recomputeDay(SCOPE, DAY);
+        CoverageRow row = fake.rows(DAY).stream().filter(r -> r.ruleKey().equals(key("uid-a"))).findFirst().orElseThrow();
+        assertEquals(CoverageWord.PARTIAL_GATEWAYS, row.word());
+        assertEquals(1, row.missingGateways());
+        assertTrue(fake.rows(DAY).stream().noneMatch(r -> r.word() == CoverageWord.COVERED));
+    }
+
+    @Test
+    void rouL5AGatewayWithNoRowAndNoAliasMatchIsUnknownNotCovered() {
+        // the log holds one value with no confirmed alias: derive covers nothing, so both listed gateways are UNKNOWN
+        var enrolled = Set.of("dev-1", "dev-2");
+        var day = RouLedgerDayCoverage.derive(enrolled, List.of("FW-UNALIASED-01"), value -> Optional.empty(), true);
+        assertTrue(day.coveredGateways().isEmpty());
+        var fake = new Fake();
+        fake.uploadCovering(DAY, List.of("dev-1", "dev-2"), day.coveredGateways(), 1000, 0);
+        service(fake).recomputeDay(SCOPE, DAY);
+        assertEquals(CoverageWord.PARTIAL_GATEWAYS, word(fake, DAY, "uid-a"));
+        assertEquals(2, fake.rows(DAY).stream().filter(r -> r.ruleKey().equals(key("uid-a"))).findFirst().orElseThrow().missingGateways());
         assertTrue(fake.rows(DAY).stream().noneMatch(r -> r.word() == CoverageWord.COVERED));
     }
 

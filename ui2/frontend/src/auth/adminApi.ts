@@ -2712,7 +2712,13 @@ export const getPolicy = (id: string, page: number, q: string, hitFilter = "", d
   call<PolicyPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}?page=${page}&q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}`, "GET");
 export const getPolicyObject = (id: string, policy: string) => call<{ object: PolicyObject }>(`/api/v2/policy/objects/${encodeURIComponent(id)}?policy=${encodeURIComponent(policy)}`, "GET");
 
+/** The stored schedule evaluated at `asOf` by the server (closed words only); absent for an object without a schedule. */
+export interface PolicyScheduleState {
+  status: "active" | "upcoming" | "expired" | "always" | "unknown"; expiring: boolean;
+  daysLeft?: number | null; timezoneKnown: boolean; asOf: string;
+}
 export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
+  scheduleState?: PolicyScheduleState | null;
   uid: string; unused: boolean | null; emptyGroup: boolean; singleMember: boolean;
   duplicateId: string | null; ruleCount: number; groupCount: number;
   /** True only when a zero/total count is proven; otherwise counts are a lower bound and usageReasons explain why. */
@@ -2740,8 +2746,8 @@ export interface PolicyInstallation {
 export interface PolicyInstallationPage { installations: PolicyInstallation[]; total: number; page: number; pageSize: number; types: PolicyTypeState[] }
 const policyDomainPath = (source: string, domain: string, view: string, page: number, q = "") =>
   `/api/v2/policy/domains/${encodeURIComponent(domain)}/${view}?source=${encodeURIComponent(source)}&page=${page}&q=${encodeURIComponent(q)}`;
-export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "") =>
-  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}`, "GET");
+export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "") =>
+  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, "GET");
 export const getPolicyUsage = (source: string, domain: string, uid: string, page = 0, sort = "", order = "") =>
   call<PolicyUsage>(`${policyDomainPath(source, domain, "object-usage", page)}&uid=${encodeURIComponent(uid)}${policySortParam(sort, order)}`, "GET");
 export const getPolicyInstallations = (source: string, domain: string, page = 0, q = "", policy = "", sort = "", order = "") =>

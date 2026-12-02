@@ -24,6 +24,8 @@ class PolicyDomainQueryTest {
     };
     private final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker(new byte[32]);
     private int revisionQueries, snapshotLoads;
+    /** Pinned: a Tuesday, 12:00 UTC. Schedule fixtures are written relative to it. */
+    private final java.time.Clock clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-01T12:00:00Z"), java.time.ZoneOffset.UTC);
     private PolicyQueryService query() { return query(false); }
     private PolicyQueryService query(boolean chunked) {
         var create = DSL.using(SQLDialect.POSTGRES);
@@ -81,7 +83,7 @@ class PolicyDomainQueryTest {
             }
             return new MockResult[]{new MockResult(rows.size(), rows)};
         }), SQLDialect.POSTGRES));
-        return new PolicyQueryService(tx, mapper, names, null, ips);
+        return new PolicyQueryService(tx, mapper, names, null, ips, clock);
     }
     private static byte[] gzip(byte[] plain) {
         try {
@@ -242,5 +244,81 @@ class PolicyDomainQueryTest {
         assertThrows(IllegalArgumentException.class, () -> q.domainObjects("source-1", "domain-1", 0, "", "", "", false, "bogus", "asc"));
         assertThrows(IllegalArgumentException.class, () -> q.installations("source-1", "domain-1", 0, "", "", false, "gateway", "bogus"));
         assertThrows(IllegalArgumentException.class, () -> q.objectUsage("source-1", "domain-1", "uid-a", 0, "bogus", "asc"));
+    }
+
+    private static CpObjectInventory.Item timeItem(String uid, PolicySchedule schedule) {
+        return new CpObjectInventory.Item(ref("source-1", "domain-1", "object", uid), uid, "TIME-SYNTH-" + uid, "time", List.of(), List.of(), schedule, List.of());
+    }
+    private static PolicySchedule oneTime(String start, String end, String zone, boolean known) {
+        return new PolicySchedule("one-time", start, end, List.of(), zone, known);
+    }
+    private void scheduleFixtures() {
+        var every = new PolicySchedule.Window(List.of(), List.of(), "09:00", "17:00");
+        var night = new PolicySchedule.Window(List.of(), List.of(), "01:00", "02:00");
+        inventories.add(inventory("times", "RESOLVED",
+            timeItem("known-expired", oneTime("2026-11-01T00:00", "2026-11-28T12:00", "Europe/Berlin", true)),
+            timeItem("unknown-zone-25h", oneTime("2026-11-01T00:00", "2026-11-30T11:00", "UTC", false)),
+            timeItem("unknown-zone-27h", oneTime("2026-11-01T00:00", "2026-11-30T09:00", "UTC", false)),
+            timeItem("future", oneTime("2026-12-10T00:00", "2026-12-20T00:00", "UTC", true)),
+            timeItem("soon", oneTime("2026-11-01T00:00", "2026-12-11T12:00", "UTC", true)),
+            timeItem("open", oneTime("2026-11-01T00:00", "2027-02-01T12:00", "UTC", true)),
+            timeItem("no-end", oneTime(null, null, "UTC", true)),
+            timeItem("bad-kind", PolicySchedule.unknown()),
+            timeItem("recurring-in", new PolicySchedule("recurring", null, null, List.of(every), "UTC", true)),
+            timeItem("recurring-out", new PolicySchedule("recurring", null, null, List.of(night), "UTC", true)),
+            item("host-1", "Synthetic host 1", "host", List.of(), "ipv4-address: 192.0.2.8")));
+    }
+    @SuppressWarnings("unchecked")
+    private Map<String, String> statesByUid(String filter, boolean masked) {
+        var body = query().domainObjects("source-1", "domain-1", 0, "", "", "", masked, "", "", filter).orElseThrow().body();
+        var out = new TreeMap<String, String>();
+        for (var row : (List<Map<String, Object>>) body.get("objects")) {
+            var state = (Map<String, Object>) row.get("scheduleState");
+            out.put(String.valueOf(row.get("uid")), state == null ? "none" : state.get("status") + (Boolean.TRUE.equals(state.get("expiring")) ? "+expiring" : ""));
+        }
+        return out;
+    }
+    @Test void scheduleObjectsCarryTheirEvaluatedStateAtTheInjectedClockAndOtherObjectsCarryNone() {
+        scheduleFixtures();
+        var states = statesByUid("", false);
+        assertEquals("expired", states.get("known-expired"));
+        assertEquals("unknown", states.get("unknown-zone-25h"), "inside the 26 h margin an unknown zone is never expired");
+        assertEquals("expired", states.get("unknown-zone-27h"));
+        assertEquals("upcoming", states.get("future"));
+        assertEquals("active+expiring", states.get("soon"));
+        assertEquals("active", states.get("open"));
+        assertEquals("always", states.get("no-end"));
+        assertEquals("unknown", states.get("bad-kind"));
+        assertEquals("active", states.get("recurring-in"));
+        assertEquals("upcoming", states.get("recurring-out"));
+        assertEquals("none", states.get("host-1"));
+        var rows = (List<?>) query().domainObjects("source-1", "domain-1", 0, "", "", "", false).orElseThrow().body().get("objects");
+        var soon = (Map<?, ?>) ((Map<?, ?>) rows.stream().filter(r -> "soon".equals(((Map<?, ?>) r).get("uid"))).findFirst().orElseThrow()).get("scheduleState");
+        assertEquals("2026-12-01T12:00:00Z", soon.get("asOf"));
+        assertEquals(10L, soon.get("daysLeft"));
+        assertEquals(true, soon.get("timezoneKnown"));
+    }
+    @Test void scheduleStateFilterNarrowsBeforePagingAndTheTotalFollows() {
+        scheduleFixtures();
+        assertEquals(Set.of("known-expired", "unknown-zone-27h"), statesByUid("expired", false).keySet());
+        assertEquals(Set.of("unknown-zone-25h", "bad-kind"), statesByUid("unknown", false).keySet());
+        assertEquals(Set.of("future", "recurring-out"), statesByUid("upcoming", false).keySet());
+        assertEquals(Set.of("soon"), statesByUid("expiring", false).keySet());
+        assertEquals(Set.of("soon", "open", "recurring-in"), statesByUid("active", false).keySet());
+        var body = query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "expired").orElseThrow().body();
+        assertEquals(2, body.get("total"));
+        assertEquals(11, query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "").orElseThrow().body().get("total"));
+        assertThrows(IllegalArgumentException.class, () -> query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "always"));
+    }
+    @Test void maskedAnswerKeepsTheClosedStateWords() {
+        scheduleFixtures();
+        var rows = query().domainObjects("source-1", "domain-1", 0, "", "", "", true).orElseThrow().body();
+        var masked = PolicyPrivacy.mask(rows, "", names, ips);
+        var json = mapper.valueToTree(masked);
+        var states = new TreeMap<String, String>();
+        for (var row : json.path("objects")) if (row.has("scheduleState")) states.put(row.path("scheduleState").path("status").asText() + row.path("scheduleState").path("expiring").asText(), "x");
+        assertEquals(Set.of("expiredfalse", "unknownfalse", "upcomingfalse", "activetrue", "activefalse", "alwaysfalse"), states.keySet());
+        for (var row : json.path("objects")) if (row.has("scheduleState"))
+            assertEquals("2026-12-01T12:00:00Z", row.path("scheduleState").path("asOf").asText());
     }
 }

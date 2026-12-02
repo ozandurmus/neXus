@@ -434,6 +434,7 @@
     "aiview_sweep_test_hosta_cause": "java_debt",
     "aiview_job_transcript_masked_read_decision": "java_feature",
     "policy_insights_onetime_hours_range_schedule": "java_feature",
+    "policy_insights_schedule_object_state": "java_feature",
     "policy_insights_p3_counter_samples_contract_review": "java_feature",
     "policy_change_event_trigger": "java_feature",
     "script_execution_module__s35c_wording": "java_feature",

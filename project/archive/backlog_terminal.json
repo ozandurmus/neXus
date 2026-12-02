@@ -1053,6 +1053,15 @@
       "priority": "P2",
       "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "policy_insights_schedule_object_state",
+      "category": "policy",
+      "title": "Schedule (time) objects show their evaluated state (active, not yet active, expired, expiring, unknown) in the container object list and the cross-container search, with a Schedule state filter",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 3, PO 2026-12-01 item 8",
+      "note": ""
     }
   ]
 }

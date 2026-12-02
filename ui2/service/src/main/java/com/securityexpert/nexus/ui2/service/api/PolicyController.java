@@ -186,21 +186,25 @@ public final class PolicyController {
         });
     }
     public ResponseEntity<?> objects(String id, String source, int page, String q, String type, String hygiene, HttpServletRequest request) {
-        return objects(id, source, page, q, type, hygiene, "", "", request);
+        return objects(id, source, page, q, type, hygiene, "", "", "", request);
+    }
+    public ResponseEntity<?> objects(String id, String source, int page, String q, String type, String hygiene, String sort, String order, HttpServletRequest request) {
+        return objects(id, source, page, q, type, hygiene, sort, order, "", request);
     }
     @GetMapping("/api/v2/policy/domains/{id}/objects")
     public ResponseEntity<?> objects(@PathVariable String id, @RequestParam String source,
             @RequestParam(defaultValue = "0") int page, @RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String hygiene,
             @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
-            HttpServletRequest request) {
-        if (!validDomain(source, page, q) || !Set.of("", "host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone").contains(type)
+            @RequestParam(defaultValue = "") String scheduleState, HttpServletRequest request) {
+        if (!validDomain(source, page, q) || !Set.of("", "active", "upcoming", "expired", "expiring", "unknown").contains(scheduleState)
+                || !Set.of("", "host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone").contains(type)
                 || !Set.of("", "unused", "duplicates", "empty", "single").contains(hygiene)
                 || !PolicyQueryService.validObjectSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-        return heavy.run(() -> ((sort == null || sort.isBlank()) && (order == null || order.isBlank())
+        return heavy.run(() -> (scheduleState.isEmpty() && (sort == null || sort.isBlank()) && (order == null || order.isBlank())
                 ? policies.domainObjects(source, id, page, q, type, hygiene, masked)
-                : policies.domainObjects(source, id, page, q, type, hygiene, masked, sort, order))
+                : policies.domainObjects(source, id, page, q, type, hygiene, masked, sort, order, scheduleState))
             .<ResponseEntity<?>>map(PolicyController::ok).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     public ResponseEntity<?> usage(String id, String uid, String source, int page) {

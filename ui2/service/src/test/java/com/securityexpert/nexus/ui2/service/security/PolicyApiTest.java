@@ -310,6 +310,9 @@ class PolicyApiTest {
         assertEquals(400, controller.filteredPage("policy-1", 0, "", "", 90, "", "asc", request).getStatusCode().value());
         assertEquals(400, controller.objects("domain-1", "source-1", 0, "", "", "", "bogus", "asc", request).getStatusCode().value());
         assertEquals(400, controller.objects("domain-1", "source-1", 0, "", "", "", "name", "sideways", request).getStatusCode().value());
+        // The schedule-state filter is a closed set: "always" is a state word but not a filter value, and an unknown word is refused.
+        assertEquals(400, controller.objects("domain-1", "source-1", 0, "", "", "", "", "", "always", request).getStatusCode().value());
+        assertEquals(400, controller.objects("domain-1", "source-1", 0, "", "", "", "", "", "EXPIRED", request).getStatusCode().value());
         assertEquals(400, controller.usage("domain-1", "uid-1", "source-1", 0, "bogus", "asc").getStatusCode().value());
         assertEquals(400, controller.installation("domain-1", "source-1", 0, "", "", "bogus", "asc", request).getStatusCode().value());
     }

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.transport.ssh;
 
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
 import java.io.InputStream;
@@ -62,7 +63,7 @@ class InteractiveShellSessionAsaPagerTest {
     private static Out run(List<String> pages, int split) {
         Script script = new Script(pages, split);
         InteractiveShellSession.Result[] result = new InteractiveShellSession.Result[1];
-        Assertions.assertTimeoutPreemptively(Duration.ofSeconds(20), () ->
+        Assertions.assertTimeoutPreemptively(TestTimeouts.scaled(Duration.ofSeconds(20)), () ->
                 result[0] = new InteractiveShellSession(script.input(), script.output(), PROMPT).runForResult("showrun", 10_000));
         return new Out(result[0], script.spaces);
     }

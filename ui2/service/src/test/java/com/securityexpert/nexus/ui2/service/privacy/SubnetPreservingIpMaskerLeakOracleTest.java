@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.privacy;
 
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import static org.assertj.core.api.Assertions.assertThat;
 
 import java.time.Duration;
@@ -1095,10 +1096,10 @@ class SubnetPreservingIpMaskerLeakOracleTest {
         assertThat(m.maskText("a " + arabic + " b")).isEqualTo("a " + arabic + " b");
         // a very long digit run and a very long run of dotted groups stay linear and never throw
         String longDigits = "x " + "1".repeat(200_000) + " y";
-        assertThat(org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+        assertThat(org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(TestTimeouts.scaled(Duration.ofSeconds(5)),
                 () -> m.maskText(longDigits))).isEqualTo(longDigits);
         String longDots = "1.".repeat(20_000);
-        String maskedDots = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(Duration.ofSeconds(5),
+        String maskedDots = org.junit.jupiter.api.Assertions.assertTimeoutPreemptively(TestTimeouts.scaled(Duration.ofSeconds(5)),
                 () -> m.maskText(longDots));
         assertThat(maskedDots).isNotEmpty();
         assertThat(m.mask(null)).isNull();

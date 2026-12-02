@@ -37,7 +37,7 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
  * uses. No device is contacted and nothing but coverage rows is written.
  *
  * <p><b>Inputs.</b> The registry rows of the day ({@code uploadsOfDay}) give the covered gateway sets (the device ids the
- * day's logs named, L5) and the unattributable-row count of each upload. The registry holds no per-gateway breakdown of
+ * day's log rows resolved to, L5; a gateway with no row that day is UNKNOWN, never covered) and the unattributable-row count of each upload. The registry holds no per-gateway breakdown of
  * unattributable rows, so an upload's count is charged to <em>every</em> gateway of that upload (the conservative reading of
  * 6.7: such a row could belong to any rule of any gateway the upload covers); the D9 tolerance, a ratio of an upload's rows,
  * defaults to zero until the installation setting exists. The snapshot is the one stored snapshot of the policy (a day is
@@ -171,12 +171,16 @@ public class RouCoverageService {
         return new DayResult(day, uploads.size(), rows.size(), withoutKey, shared, basis, words);
     }
 
-    /** The covered gateway sets of the day's uploads, and the unattributable rows charged to each gateway above the tolerance. */
+    /**
+     * The covered gateways of the day's uploads (the device ids their log rows resolved to, stored at intake; the manifest's
+     * gateway set is never a coverage source, PO decision 2026-11-30 22:10), and the unattributable rows charged to each
+     * gateway of an upload above the tolerance. An enrolled gateway missing from the covered set is UNKNOWN for the day.
+     */
     private RouCoverageEngine.DayEvidence evidence(List<StoredUpload> uploads) {
         Map<String, Long> unattributable = new LinkedHashMap<>();
         List<List<String>> covered = new ArrayList<>();
         for (StoredUpload upload : uploads) {
-            covered.add(upload.gatewaySet());
+            covered.add(upload.coveredGateways());
             boolean above = upload.unattributableCount() > 0
                 && (double) upload.unattributableCount() > unattributableTolerance * (double) upload.rowCount();
             if (!above) continue;

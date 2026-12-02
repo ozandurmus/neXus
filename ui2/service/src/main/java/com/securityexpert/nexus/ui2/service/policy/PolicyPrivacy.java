@@ -34,6 +34,7 @@ public final class PolicyPrivacy {
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
+        if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
         if (key.equals("mergesAccepted")) return value instanceof Number ? value : null;
         if (key.equals("mergesBudgetStopped")) return value instanceof Boolean ? value : null;
         if (key.equals("mergesEmptyReason")) return closedWord(value, MERGE_EMPTY_REASONS);
