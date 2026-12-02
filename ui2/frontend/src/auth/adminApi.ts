@@ -2712,7 +2712,13 @@ export const getPolicy = (id: string, page: number, q: string, hitFilter = "", d
   call<PolicyPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}?page=${page}&q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}`, "GET");
 export const getPolicyObject = (id: string, policy: string) => call<{ object: PolicyObject }>(`/api/v2/policy/objects/${encodeURIComponent(id)}?policy=${encodeURIComponent(policy)}`, "GET");
 
+/** The stored schedule evaluated at `asOf` by the server (closed words only); absent for an object without a schedule. */
+export interface PolicyScheduleState {
+  status: "active" | "upcoming" | "expired" | "always" | "unknown"; expiring: boolean;
+  daysLeft?: number | null; timezoneKnown: boolean; asOf: string;
+}
 export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
+  scheduleState?: PolicyScheduleState | null;
   uid: string; unused: boolean | null; emptyGroup: boolean; singleMember: boolean;
   duplicateId: string | null; ruleCount: number; groupCount: number;
   /** True only when a zero/total count is proven; otherwise counts are a lower bound and usageReasons explain why. */
@@ -2740,8 +2746,8 @@ export interface PolicyInstallation {
 export interface PolicyInstallationPage { installations: PolicyInstallation[]; total: number; page: number; pageSize: number; types: PolicyTypeState[] }
 const policyDomainPath = (source: string, domain: string, view: string, page: number, q = "") =>
   `/api/v2/policy/domains/${encodeURIComponent(domain)}/${view}?source=${encodeURIComponent(source)}&page=${page}&q=${encodeURIComponent(q)}`;
-export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "") =>
-  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}`, "GET");
+export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "") =>
+  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, "GET");
 export const getPolicyUsage = (source: string, domain: string, uid: string, page = 0, sort = "", order = "") =>
   call<PolicyUsage>(`${policyDomainPath(source, domain, "object-usage", page)}&uid=${encodeURIComponent(uid)}${policySortParam(sort, order)}`, "GET");
 export const getPolicyInstallations = (source: string, domain: string, page = 0, q = "", policy = "", sort = "", order = "") =>
@@ -3730,6 +3736,58 @@ export const getLogDetectionSettings = () =>
 
 export const saveLogDetectionSettings = (patch: LogDetectionSettingsPatch) =>
   call<LogDetectionSettings>("/api/v2/config/log-detection", "PUT", patch);
+
+/** `GET /api/v2/log-findings/pipeline`: how far the log detection indexer is and what it could not read. Counts only, no device id. */
+export type LogPipelineState = "OFF" | "INDEXING" | "COMPLETE" | "NO_CHUNKS" | "UNKNOWN";
+
+export interface LogPipelineStatusRow {
+  readonly status: string;
+  readonly chunks: number;
+  readonly meaning: string;
+}
+
+export interface LogPipelineSource {
+  readonly source_key: string;
+  readonly lines: number;
+  readonly unparsed_lines: number;
+  /** Null when the source has no indexed line: the share is UNKNOWN, never 0. */
+  readonly unparsed_share: number | null;
+  readonly over_limit: boolean;
+  readonly sentence: string;
+}
+
+export interface LogPipelineStatus {
+  readonly marker_list_version: string;
+  readonly masking_rule_set: string;
+  readonly pass_chunks: number;
+  readonly pass_minutes: number;
+  readonly enabled: boolean | null;
+  readonly shadow: boolean | null;
+  readonly shadow_until: string | null;
+  readonly switch_sentence: string;
+  readonly state: LogPipelineState;
+  readonly headline: string;
+  readonly chunks: {
+    readonly stored: number;
+    readonly indexed: number;
+    readonly pending: number;
+    readonly not_indexed: number;
+    readonly statuses: readonly LogPipelineStatusRow[];
+  } | null;
+  readonly estimate: { readonly passes: number; readonly minutes: number; readonly estimate: boolean; readonly sentence: string } | null;
+  readonly sources: readonly LogPipelineSource[] | null;
+  readonly newest_indexed_at: string | null;
+  readonly newest_indexed_age_minutes: number | null;
+  readonly findings: {
+    readonly total: number;
+    readonly devices: number;
+    readonly by_severity: Readonly<Record<string, number>>;
+  } | null;
+  readonly findings_sentence: string | null;
+}
+
+export const getLogPipelineStatus = () =>
+  call<LogPipelineStatus>("/api/v2/log-findings/pipeline", "GET");
 
 export const listLogCatalogs = () =>
   call<LogCatalogListAnswer>("/api/v2/config/log-detection/catalogs", "GET");

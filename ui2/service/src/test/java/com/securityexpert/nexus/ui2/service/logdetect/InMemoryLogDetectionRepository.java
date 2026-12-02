@@ -418,4 +418,33 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     public int devicesWithCoverage(LocalDate day) {
         return (int) coverage.values().stream().filter(c -> c.windowDay().equals(day)).map(CoverageRow::deviceId).distinct().count();
     }
+
+    /** Index states by chunk id are single-version here, so a state counts only when its versions are the asked ones. */
+    @Override
+    public IndexProgress indexProgress(String rules, String markers) {
+        List<IndexState> current = states.values().stream()
+                .filter(s -> s.maskingRuleSet().equals(rules) && s.markerListVersion().equals(markers)).toList();
+        Map<String, Long> statuses = new TreeMap<>();
+        Map<String, long[]> perSource = new TreeMap<>();
+        for (IndexState s : current) {
+            statuses.merge(s.status(), 1L, Long::sum);
+            if ("INDEXED".equals(s.status())) {
+                long[] t = perSource.computeIfAbsent(s.sourceKey(), k -> new long[3]);
+                t[0] += s.lines();
+                t[1] += s.matched();
+                t[2] += s.unparsed();
+            }
+        }
+        List<SourceLines> sources = new ArrayList<>();
+        perSource.forEach((k, t) -> sources.add(new SourceLines(k, t[0], t[1], t[2])));
+        java.util.Set<String> done = new java.util.HashSet<>(current.stream().map(IndexState::chunkId).toList());
+        long pendingCount = pending.stream().filter(c -> !done.contains(c.chunkId())).count();
+        Map<String, Long> bySeverity = new TreeMap<>();
+        findings.values().forEach(f -> bySeverity.merge(f.severity(), 1L, Long::sum));
+        long devices = findings.values().stream().map(FindingRow::deviceId).distinct().count();
+        return new IndexProgress(pending.size(), pendingCount, statuses, sources, indexedAt.get(), bySeverity, devices);
+    }
+
+    /** The newest indexed time the fake reports (the in-memory states carry no clock); null for none. */
+    final java.util.concurrent.atomic.AtomicReference<Instant> indexedAt = new java.util.concurrent.atomic.AtomicReference<>();
 }

@@ -1053,6 +1053,33 @@
       "priority": "P2",
       "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd6_report_asa_fgt",
+      "category": "policy",
+      "title": "Zone matrix AFD-6: evidence report states ASA / FortiGate limitations and scope, masked",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT.md Amendment 2026-11-30 A.5 step 6",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__pipeline_status",
+      "category": "policy",
+      "title": "Log detection pipeline status panel: whether the engine is indexing, how far, and what it could not read (counts only)",
+      "status": "done",
+      "priority": "P1",
+      "target": "design 7.4 and the G980-D15 record",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_schedule_object_state",
+      "category": "policy",
+      "title": "Schedule (time) objects show their evaluated state (active, not yet active, expired, expiring, unknown) in the container object list and the cross-container search, with a Schedule state filter",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 3, PO 2026-12-01 item 8",
+      "note": ""
     }
   ]
 }

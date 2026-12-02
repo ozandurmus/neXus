@@ -716,6 +716,72 @@ class LogDetectionRepositoryTest {
         }
     }
 
+    @Test
+    void indexProgressCountsStatusesPendingAndUnparsedPerSourceOfTheCurrentVersionsOnly() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_index_progress")) {
+            fixture.runFlyway();
+            var repo = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            var empty = repo.indexProgress("logmask-v8", "markers-p1-2");
+            assertEquals(0, empty.storedChunks());
+            assertEquals(0, empty.pendingChunks());
+            assertTrue(empty.statusChunks().isEmpty() && empty.sources().isEmpty() && empty.findingsBySeverity().isEmpty());
+            assertNull(empty.newestIndexedAt(), "no indexed chunk: no age, not a zero");
+            assertEquals(0, empty.findingDevices());
+
+            try (var db = fixture.migrateConnection()) {
+                for (String job : List.of("job-a", "job-b")) {
+                    audited(db, "insert into system_log_run(run_id, device_id, job_id, source_key, outcome) values "
+                            + "('run-" + job + "', '" + DEV + "', '" + job + "', 'cp_messages', 'COLLECTED')");
+                }
+                // 7 chunks of closed windows: 2 indexed, 1 unreadable (recent), 1 refused for line length, 1 indexed under an older
+                // marker list only, 1 never seen, 1 pruned (not stored); c-open has no closed window (not counted at all).
+                insertChunk(db, "c-1", "job-a", DAY, "2026-11-24 06:00:00+03", 100, false);
+                insertChunk(db, "c-2", "job-a", DAY, "2026-11-24 06:10:00+03", 200, false);
+                insertChunk(db, "c-3", "job-a", DAY, "2026-11-24 06:20:00+03", 300, false);
+                insertChunk(db, "c-4", "job-b", DAY, "2026-11-24 06:30:00+03", 400, false);
+                insertChunk(db, "c-5", "job-b", DAY, "2026-11-24 06:40:00+03", 500, false);
+                insertChunk(db, "c-6", "job-b", DAY, "2026-11-24 06:50:00+03", 600, false);
+                insertChunk(db, "c-pruned", "job-b", DAY, "2026-11-24 07:00:00+03", 700, true);
+                insertChunk(db, "c-open", "job-open", DAY, "2026-11-24 07:10:00+03", 800, false);
+            }
+            repo.recordIndexState(new IndexState("c-1", "logmask-v8", "markers-p1-2", DEV, "cp_messages", "job-a", DAY, "INDEXED", 100, 4, 5));
+            repo.recordIndexState(new IndexState("c-2", "logmask-v8", "markers-p1-2", DEV, "cp_messages", "job-a", DAY, "INDEXED", 300, 6, 15));
+            repo.recordIndexState(new IndexState("c-3", "logmask-v8", "markers-p1-2", DEV, "cp_messages", "job-a", DAY, "UNREADABLE", 0, 0, 0));
+            repo.recordIndexState(new IndexState("c-4", "logmask-v8", "markers-p1-2", DEV, "cp_messages", "job-b", DAY, "LINE_TOO_LONG", 7, 0, 0));
+            repo.recordIndexState(new IndexState("c-5", "logmask-v8", "markers-p1-1", DEV, "cp_messages", "job-b", DAY, "INDEXED", 999, 9, 9));
+            repo.upsertFinding(finding("f".repeat(32), "hw.edac.ce", "ATTENTION"));
+            repo.upsertFinding(finding("e".repeat(32), "hw.mce", "CRITICAL"));
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                st.execute("update log_index_state set indexed_at = timestamptz '2026-11-24 10:00:00+00' where chunk_id = 'c-1'");
+                st.execute("update log_index_state set indexed_at = timestamptz '2026-11-24 11:30:00+00' where chunk_id = 'c-2'");
+                // The older-version row is the newest of all: it must not make the current version look fresh.
+                st.execute("update log_index_state set indexed_at = timestamptz '2026-11-25 00:00:00+00' where chunk_id = 'c-5'");
+            }
+
+            var progress = repo.indexProgress("logmask-v8", "markers-p1-2");
+            assertEquals(6, progress.storedChunks(), "pruned and open-window chunks are not stored chunks of a closed window");
+            // c-3 (UNREADABLE, within 15 minutes) is not offered again yet; c-5 (older version only) and c-6 (never seen) are pending.
+            assertEquals(2, progress.pendingChunks());
+            assertEquals(List.of("c-5", "c-6"), repo.pendingChunks("logmask-v8", "markers-p1-2", 500).stream()
+                    .map(PendingChunk::chunkId).sorted().toList(), "the count is the pendingChunks definition without a limit");
+            assertEquals(Map.of("INDEXED", 2L, "UNREADABLE", 1L, "LINE_TOO_LONG", 1L), progress.statusChunks());
+            assertEquals(1, progress.sources().size());
+            var cp = progress.sources().get(0);
+            assertEquals("cp_messages", cp.sourceKey());
+            assertEquals(400, cp.lines());
+            assertEquals(10, cp.matched());
+            assertEquals(20, cp.unparsed());
+            assertEquals(Instant.parse("2026-11-24T11:30:00Z"), progress.newestIndexedAt());
+            assertEquals(Map.of("ATTENTION", 1L, "CRITICAL", 1L), progress.findingsBySeverity());
+            assertEquals(1, progress.findingDevices());
+
+            var older = repo.indexProgress("logmask-v8", "markers-p1-1");
+            assertEquals(Map.of("INDEXED", 1L), older.statusChunks());
+            assertEquals(5, older.pendingChunks());
+            assertEquals(Instant.parse("2026-11-25T00:00:00Z"), older.newestIndexedAt());
+        }
+    }
+
     private static void insertChunk(Connection db, String chunkId, String jobId, LocalDate logDay, String collectedAt,
             long startOffset, boolean pruned) throws SQLException {
         String pruneCols = pruned ? ", now(), 'RETENTION'" : ", null, null";

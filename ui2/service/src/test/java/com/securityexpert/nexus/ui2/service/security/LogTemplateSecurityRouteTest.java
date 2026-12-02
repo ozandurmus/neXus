@@ -45,7 +45,8 @@ class LogTemplateSecurityRouteTest {
         for (String verb : new String[] {"POST", "PUT", "PATCH", "DELETE"}) {
             for (String route : READS) assertNull(method.invoke(interceptor, verb, route), verb + " " + route);
         }
-        assertEquals(2, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream().filter(k -> k.contains("/api/v2/log-templates")).count());
+        assertEquals(Set.of("GET " + BASE, "GET " + BASE + "/*"), SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream()
+                .filter(k -> k.contains("/api/v2/log-templates")).collect(java.util.stream.Collectors.toSet()), "the allowlisted routes");
         assertTrue(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream().filter(k -> k.contains("/api/v2/log-templates"))
                 .allMatch(k -> k.startsWith("GET ")), "only reads are mapped");
         assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER),

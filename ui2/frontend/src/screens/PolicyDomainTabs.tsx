@@ -5,6 +5,8 @@ import { scheduleLabel, reportPolicyLoadError, policyFailureText } from "./Polic
 import { statusWord } from "../shell/presenters";
 import { PolicyDuplicateSetButton, ObjectEvidenceAge, PanScopeInventoryNote } from "./PolicyDuplicateSets";
 import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
+import { ScheduleStateLine } from "./ScheduleStateLine";
+import { SCHEDULE_STATE_FILTERS, scheduleStateCountSentence } from "./scheduleStateWords";
 
 const objectTypes = ["host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone", "address", "schedule"];
 /** The container label by vendor: Check Point and Palo Alto keep "Domain"; an ASA names its context and a FortiGate its VDOM. */
@@ -49,7 +51,7 @@ function Paging({ page, total, size = 200, change }: { page: number; total: numb
 }
 export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | "Installation"; metadata: PolicyMetadata; policies: PolicyMetadata[] }) {
   const [page, setPage] = useState(0), [search, setSearch] = useState(""), [query, setQuery] = useState("");
-  const [type, setType] = useState(""), [hygieneState, setHygiene] = useState(""), [policy, setPolicy] = useState("");
+  const [type, setType] = useState(""), [hygieneState, setHygiene] = useState(""), [policy, setPolicy] = useState(""), [scheduleState, setScheduleState] = useState("");
   const gateway = isGatewayVendor(metadata.vendor);
   // A gateway container never offers "Unused"; a stale value falls back to no filter.
   const hygiene = gateway && hygieneState === "unused" ? "" : hygieneState;
@@ -72,8 +74,8 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
   useEffect(() => {
     let active = true; setData(null); setError("");
     const request = tab === "Objects"
-      ? (sortKey
-          ? getPolicyObjects(metadata.sourceId, metadata.containerId, page, query, type, hygiene, sortKey, sortOrder)
+      ? (sortKey || scheduleState
+          ? getPolicyObjects(metadata.sourceId, metadata.containerId, page, query, type, hygiene, sortKey, sortOrder, scheduleState)
           : getPolicyObjects(metadata.sourceId, metadata.containerId, page, query, type, hygiene))
       : (sortKey
           ? getPolicyInstallations(metadata.sourceId, metadata.containerId, page, query, policy, sortKey, sortOrder)
@@ -83,7 +85,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
       if (active) setData(result);
     }).catch(failure => { if (active) { reportPolicyLoadError("inventory", failure); setError(policyFailureText(failure, `${tab} could not be loaded.`)); } });
     return () => { active = false; };
-  }, [tab, metadata.sourceId, metadata.containerId, page, query, type, hygiene, policy, retry, sortKey, sortOrder]);
+  }, [tab, metadata.sourceId, metadata.containerId, page, query, type, hygiene, policy, scheduleState, retry, sortKey, sortOrder]);
   useEffect(() => {
     if (!uid) return;
     let active = true; setUsage(null); setUsageError("");
@@ -115,6 +117,9 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
         <TextField select size="small" label="Hygiene" value={hygiene} sx={{ minWidth: 180 }} onChange={e => { setHygiene(e.target.value); setPage(0); }}>
           {Object.entries(visibleHygieneFilters).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
         </TextField>
+        <TextField select size="small" label="Schedule state" value={scheduleState} sx={{ minWidth: 200 }} onChange={e => { setScheduleState(e.target.value); setPage(0); }}>
+          {Object.entries(SCHEDULE_STATE_FILTERS).map(([value, label]) => <MenuItem key={value} value={value}>{label}</MenuItem>)}
+        </TextField>
       </> : <TextField select size="small" label="Package" value={policy} sx={{ minWidth: 180 }} onChange={e => { setPolicy(e.target.value); setPage(0); }}>
         <MenuItem value="">All packages</MenuItem>{policies.filter(p => p.sourceId === metadata.sourceId && p.containerId === metadata.containerId)
           .map(p => <MenuItem key={p.id} value={p.id}>{p.name}</MenuItem>)}
@@ -128,6 +133,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
         {data.types.filter(t => t.status !== "RESOLVED").map(t => <Chip key={t.type} size="small" color="warning" label={`${t.type}: ${statusWord(t.status)}`} sx={{ mr: 1, mb: 1 }} />)}
         {tab === "Objects" && <Typography variant="caption" display="block">{gateway ? gatewayObjectsCaption
           : "Unused comes only from the management unused-object report. Where used counts references in collected rules and groups; when that evidence is incomplete it shows UNKNOWN or a lower bound (hover for reasons)."}</Typography>}
+        {tab === "Objects" && scheduleState && <Typography role="status" aria-label="Schedule state count" variant="body2" sx={{ fontWeight: 600 }}>{scheduleStateCountSentence(scheduleState, data.total)}</Typography>}
         {"objects" in data && !!data.usageGaps?.length && <Box role="note" aria-label="Where-used evidence gaps" sx={{ mt: 1 }}>
           <Typography variant="caption" display="block">Where-used evidence is incomplete for this domain:</Typography>
           {data.usageGaps.map(gap => <Typography key={gap} variant="caption" display="block">• {gap}</Typography>)}
@@ -140,7 +146,7 @@ export function PolicyDomainTab({ tab, metadata, policies }: { tab: "Objects" | 
           ).map(([label, key]) => <SortHeaderCell key={label} label={label} state={sort.header(key)} />)}</TableRow></TableHead>
           <TableBody>{"objects" in data ? data.objects.map(object => <TableRow key={object.id}>
             <TableCell>{object.name}</TableCell><TableCell>{object.type}</TableCell>
-            <TableCell sx={{ overflowWrap: "anywhere", maxWidth: 320 }}>{object.schedule ? scheduleLabel(object.schedule) : object.values?.join("; ") || "—"}</TableCell>
+            <TableCell sx={{ overflowWrap: "anywhere", maxWidth: 320 }}>{object.schedule ? scheduleLabel(object.schedule) : object.values?.join("; ") || "—"}<ScheduleStateLine object={object} /></TableCell>
             <TableCell>{object.members?.length ?? 0}</TableCell><TableCell>
               {object.unused == null ? <Tooltip describeChild title={reasonText(object.unusedReasons, "Unused evidence is not available.")}>
                 <Chip size="small" label="Unused: not proven" /></Tooltip> : object.unused && <Chip size="small" label="Unused" />}

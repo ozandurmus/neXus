@@ -700,6 +700,39 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
         return v == null ? null : v.toLocalDate();
     }
 
+    /** The chunks of a closed collection window that are stored and not pruned: the base of {@code pendingChunks}. */
+    private static final String STORED_CHUNKS = "from system_log_chunk c where c.pruned_at is null "
+            + "and exists (select 1 from system_log_run r where r.device_id = c.device_id and r.job_id = c.job_id)";
+
+    @Override
+    public IndexProgress indexProgress(String maskingRuleSet, String markerListVersion) {
+        return transactions.inTransaction(dsl -> {
+            long stored = dsl.fetchOne("select count(*) as n " + STORED_CHUNKS).get("n", Long.class);
+            long pending = dsl.fetchOne("select count(*) as n " + STORED_CHUNKS
+                    + " and not exists (select 1 from log_index_state s where s.chunk_id = c.chunk_id "
+                    + "and s.masking_rule_set = {0} and s.marker_list_version = {1} "
+                    + "and (s.status not in ('MASKING_UNAVAILABLE', 'STORE_UNAVAILABLE', 'UNREADABLE') "
+                    + "or s.indexed_at > now() - interval '15 minutes'))", maskingRuleSet, markerListVersion).get("n", Long.class);
+            Map<String, Long> statuses = new LinkedHashMap<>();
+            dsl.fetch("select status, count(*) as n from log_index_state where masking_rule_set = {0} "
+                    + "and marker_list_version = {1} group by status order by status", maskingRuleSet, markerListVersion)
+                    .forEach(r -> statuses.put(r.get("status", String.class), r.get("n", Long.class)));
+            List<SourceLines> sources = new ArrayList<>();
+            dsl.fetch("select source_key, sum(lines) as lines, sum(matched) as matched, sum(unparsed) as unparsed "
+                    + "from log_index_state where masking_rule_set = {0} and marker_list_version = {1} and status = 'INDEXED' "
+                    + "group by source_key order by source_key", maskingRuleSet, markerListVersion)
+                    .forEach(r -> sources.add(new SourceLines(r.get("source_key", String.class), r.get("lines", Long.class),
+                            r.get("matched", Long.class), r.get("unparsed", Long.class))));
+            Instant newest = instant(dsl.fetchOne("select max(indexed_at) as newest from log_index_state where masking_rule_set = {0} "
+                    + "and marker_list_version = {1} and status = 'INDEXED'", maskingRuleSet, markerListVersion), "newest");
+            Map<String, Long> bySeverity = new LinkedHashMap<>();
+            dsl.fetch("select severity, count(*) as n from log_finding group by severity order by severity")
+                    .forEach(r -> bySeverity.put(r.get("severity", String.class), r.get("n", Long.class)));
+            long devices = dsl.fetchOne("select count(distinct device_id) as n from log_finding").get("n", Long.class);
+            return new IndexProgress(stored, pending, statuses, sources, newest, bySeverity, devices);
+        });
+    }
+
     static Instant instant(Record r, String field) {
         OffsetDateTime value = r.get(field, OffsetDateTime.class);
         return value == null ? null : value.toInstant();
