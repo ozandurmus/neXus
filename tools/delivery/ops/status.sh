@@ -16,7 +16,7 @@ aged_list() {
 if command -v launchctl >/dev/null 2>&1; then runners=$(launchctl list 2>/dev/null | grep -cE 'overwatch\.(lane|ship)-runner'); else runners=0; fi
 [ -e "$LQ/AGY_ONLY" ] && echo "AGY_ONLY on"
 echo "runners: $runners/2  paused: $(ls "$SQ/PAUSED" "$LQ/PAUSED" 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
-echo "lanes running $(cnt "$LQ"/started/*.brief)  lane briefs $(cnt "$LQ"/*.brief)  ship queue $(cnt "$SQ"/*.ship)  held $(cnt "$SQ"/held/*.ship)  failed $(cnt "$SQ"/failed/*.ship)  inflight $(cnt -d "$SQ"/inflight/*/)"
+echo "lanes running $(cnt "$LQ"/started/*.brief)  lane briefs $(cnt "$LQ"/*.brief)  ship queue $(cnt "$SQ"/*.ship)  held $(cnt "$SQ"/held/*.ship)  failed $(cnt "$SQ"/failed/*.ship)  inflight $(cnt -d "$SQ"/inflight/*/)  isolating $(cnt "$SQ"/isolating/*/*.ship)"
 # WIP limit (PO decision record 2026-12-02 (4)): refill and the planner stop while the ship queue is over it.
 read -r wl ws < <(wip_limit); sqn=$(cnt "$SQ"/*.ship)
 echo "WIP limit $wl ($ws): ship queue $sqn -> refill $([ "$sqn" -gt "$wl" ] && echo stopped || echo allowed)"
@@ -34,3 +34,7 @@ shipped=$(gc "^$d.*SHIPPED batch"); failed=$(gc "^$d.*FAILED batch")
 echo "today: shipped ${shipped:-0} deploys, failed ${failed:-0}"
 echo "priority queue: $(grep -l '^prio=1' "$SQ"/*.ship 2>/dev/null | xargs -n1 basename 2>/dev/null | sed 's/\.ship//' | tr '\n' ' ')"
 echo "last results:"; grep -E 'SHIPPED batch|FAILED batch|SHIPPING' "$L" 2>/dev/null | tail -5 | cut -c1-150
+# Culprits named from the failure record or by isolation (lane G1616): the last BLAME / isolation verdict lines.
+blame=$(grep -E '^[0-9-]+ [0-9:]+ (BLAME |ISOLATE batch/|FLAKY_OR_INTERACTION |LAST RESORT )' "$L" 2>/dev/null | tail -5 | cut -c1-200)
+[ -n "$blame" ] && { echo "last blame:"; echo "$blame"; }
+exit 0

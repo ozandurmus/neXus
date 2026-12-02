@@ -99,6 +99,9 @@ if ! (cd $W && python3 tools/delivery/successor_index.py --check >/dev/null 2>&1
     && git -C "$REPO" branch -f "$BR" "$(git -C $W rev-parse HEAD)") && echo "INDEX re-rendered for $BR" >> $OUT
 fi
 VERDICT=$S/pretest-$LOG.verdict; rm -f $VERDICT
+# Structured failure record beside the ship log (lane G1616): jt.sh writes the failing tests there; the ship runner
+# completes it from the logs when the batch fails and names the culprit from it.
+export NEXUS_FAILURES_JSON=$S/$LOG.failures.json; rm -f "$NEXUS_FAILURES_JSON"
 # Scoped tests for a narrow diff (module + dependents + architecture-tests); anything unusual selects the full suite.
 SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --branch HEAD 2>/dev/null)
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && SCOPE='{"scope": "full"}'

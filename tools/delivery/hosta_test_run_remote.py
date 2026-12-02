@@ -9,7 +9,7 @@ validate_summary/render_job, so both sides judge a summary with one rule.
 
 Drains the whole bundle first, checks the candidate out in a private temp directory and verifies <commit> has <tree>,
 creates one Job in namespace ui2-test from the Mac's template (deploy/ui2-test/40-test-run-job.yaml) and the recorded
-test-runner image (~/.config/nexus/test-runner-image), copies the candidate's committed ui2/ and docs/operations/sql/
+test-runner image (~/.config/nexus/test-runner-image), copies the candidate's whole committed tree
 plus the Mac's runner files into the pod, waits, and reads back the pod's one TESTRUN_SUMMARY line. Prints heartbeat
 lines (".") while it waits, then exactly one line: RESULT {json}. The Job and the temp directory are deleted on every
 path out: done, error, deadline, HUP/INT/TERM, or the ssh session closing (a heartbeat write fails).
@@ -302,10 +302,11 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
         heartbeat()
         wait(deadline, state["poll"])
     queued_s = round(time.monotonic() - started)
-    # Only the candidate's committed source crosses into the pod, plus the Mac's runner files. deploy/ui2 is there because
-    # DatabaseRoleGrantMatrixIntegrationTest runs the in-cluster hook SQL it reads from deploy/ui2/10-configmap.yaml.
+    # Only the candidate's committed source crosses into the pod, plus the Mac's runner files. The WHOLE committed tree
+    # (2026-12-02, ship failure class 24): tests read repository files outside ui2/ (docs/design checklists and
+    # measurement records, deploy/ui2 hook SQL, docs/operations/sql), so a path list made 20 tests fail on HOST-A only.
     exec_in = ["exec", "-i", pod, "-c", "runner", "--"]
-    with subprocess.Popen(git + ["archive", commit, "ui2", "docs/operations/sql", "deploy/ui2"], stdout=subprocess.PIPE,
+    with subprocess.Popen(git + ["archive", commit], stdout=subprocess.PIPE,
                           stderr=subprocess.DEVNULL) as archive:
         copied = subprocess.run(["kubectl", "-n", NAMESPACE, *exec_in, "tar", "-xf", "-", "-C", "/workspace"],
                                 stdin=archive.stdout, capture_output=True, timeout=max(1, deadline - time.monotonic()))
