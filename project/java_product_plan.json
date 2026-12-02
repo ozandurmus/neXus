@@ -452,6 +452,9 @@
     "zone_matrix_delivery__exception_record": "java_feature",
     "zone_matrix_delivery__real_env_checklist": "java_feature",
     "zone_matrix_delivery__afd1_asa_engine": "java_feature",
+    "zone_matrix_delivery__afd2_fortigate_engine": "java_feature",
+    "zone_matrix_delivery__afd3_asa_fgt_runs": "java_feature",
+    "zone_matrix_delivery__afd4_tabs_masking": "java_feature",
     "zone_matrix_step_4b2__scale_run": "java_feature",
     "zone_matrix_step_4b2__observed_pins_po": "java_feature",
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
@@ -560,7 +563,8 @@
     "rule_recertification_campaigns__rou_reason_words": "java_feature",
     "policy_collection_gaps__hygiene_expiring_words": "java_feature",
     "asa_fortigate_policy_model__lookup_reason_words": "java_feature",
-    "time_schedule_objects__fortigate_schedule_group": "java_feature"
+    "time_schedule_objects__fortigate_schedule_group": "java_feature",
+    "failover_controlled_execution__history_filters_switch_state": "java_feature"
   },
   "converted_lessons": [
     {

@@ -343,6 +343,18 @@ public final class CpFailoverService {
             .flatMap(e -> clusterSummaries(e.getKey(), e.getValue(), canRunReadiness, facts, statuses, readiness))
             .toList();
     }
+    /**
+     * The two readiness switches as read at startup, by vendor id; ids and booleans only. Presentation fact for the HA list:
+     * why a Cisco ASA or FortiGate pair shows no readiness. Empty when a switch cannot be read, never a guessed {@code off}.
+     * No execution path depends on it.
+     */
+    public Optional<Map<String, Boolean>> readinessSwitches() {
+        if (asaReadiness == null || fgtReadiness == null) return Optional.empty();
+        Map<String, Boolean> switches = new java.util.LinkedHashMap<>();
+        switches.put("cisco_asa", asaReadiness.enabled());
+        switches.put("fortinet", fgtReadiness.enabled());
+        return Optional.of(java.util.Collections.unmodifiableMap(switches));
+    }
     private static boolean failoverVendor(DeviceSummaryRecord d) {
         return d.clusterMemberRef().isPresent() && FailoverVendor.of(d.vendorHint()).isPresent();
     }

@@ -2390,6 +2390,11 @@ export interface CpFailoverSummary extends Pick<CpFailoverUnit, "unitId" | "clus
   activeWindow: boolean; lastRunState: string | null; lastRunOutcome: string | null; lastRunAt: string | null; canRunReadiness: boolean;
   /** False for a listed pair whose vendor has no readiness yet (Cisco ASA while its readiness switch is off): shown, never run. */
   readinessAvailable?: boolean;
+  /**
+   * The platform's two readiness switches by vendor id (ids and booleans only), the reason a Cisco ASA or FortiGate pair has no
+   * readiness. Absent when the server could not read them: that is "unknown", never "off".
+   */
+  readinessSwitches?: { cisco_asa?: boolean; fortinet?: boolean };
   /** Cisco ASA / FortiGate pairs only: the stored HA roles in cluster-view form; `sync` comes from the latest stored readiness run's Configuration sync check. */
   haView?: HaPairViewFacts;
   readiness: { status: "READY" | "NOT_READY" | "UNKNOWN"; observedAt: string; failedCheck: string; stopCode?: string; checks: Array<ReadinessCheck & { status: CpFailoverCheckStatus; derived: Record<string, unknown> }> } | null;

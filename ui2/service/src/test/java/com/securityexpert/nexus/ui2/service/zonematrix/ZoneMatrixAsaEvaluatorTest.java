@@ -567,8 +567,7 @@ class ZoneMatrixAsaEvaluatorTest {
         @SuppressWarnings("unchecked") List<Map<String, Object>> notEvaluated = (List<Map<String, Object>>) listing.get("not_evaluated");
         assertEquals(1, evaluable.size(), "the Evaluate picker lists the stored ASA policy");
         assertEquals("ASA", evaluable.get(0).get("vendor"));
-        assertEquals(1, notEvaluated.size(), "the not-evaluated list and its wording stay until AFD-3");
-        assertEquals(VENDOR_NOT_EVALUATED_IN_PHASE_REASON, notEvaluated.get(0).get("reason"));
+        assertEquals(0, notEvaluated.size(), "AFD-3: a stored ASA snapshot is no longer listed as not evaluated");
 
         catalogCalls.clear();
         Map<String, Object> result = service.evaluate("compliance-1", View.NAMES, false, true, true,
@@ -577,19 +576,5 @@ class ZoneMatrixAsaEvaluatorTest {
         assertEquals("ASA", result.get("vendor"));
         assertEquals(Boolean.TRUE, result.get("evaluated"));
         assertNull(result.get("not_evaluated_reason"));
-    }
-
-    // ---- not in this lane: FortiGate stays "not evaluated in this phase" -------------------------------------------------
-
-    @Test
-    void fortiGateStaysNotEvaluatedInThisPhase() {
-        PolicySnapshot fgt = new PolicySnapshot(
-                new PolicySnapshot.Metadata("pol-fgt", "src-1", "FW-TANGO-04", "FGT", "dom-1", "DOM-BRAVO-02", "FGT-Policy",
-                        "2026-11-30T08:00:00Z", "art-1", List.of()),
-                List.of(), Map.of());
-        EvaluationResult r = ZoneMatrixEvaluator.evaluate(fgt, "v-1", 1, matrix(), NOW);
-        assertFalse(r.evaluated());
-        assertEquals(VENDOR_NOT_EVALUATED_IN_PHASE_REASON, r.notEvaluatedReason());
-        assertEquals(COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE, r.coverageItems().get(0).code());
     }
 }

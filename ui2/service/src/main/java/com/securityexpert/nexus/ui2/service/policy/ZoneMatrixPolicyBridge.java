@@ -27,6 +27,9 @@ public final class ZoneMatrixPolicyBridge {
 
     static final long IPV4_MAX_LONG = 0xFFFF_FFFFL;
 
+    /** The one fixed reason Amendment 2026-11-30 (A.4, 5.4) adds: a FortiGate setting absent without a cited default. */
+    public static final String FGT_DEFAULT_UNPROVEN = "default setting unproven";
+
     public static final Set<String> DENY_ACTIONS = Set.of(
             "Drop", "Reject", "deny", "drop", "reset-client", "reset-server", "reset-both");
     public static final Set<String> ALLOW_ACTIONS = Set.of("Accept", "allow");
@@ -250,6 +253,8 @@ public final class ZoneMatrixPolicyBridge {
             classifyPaloAltoSections(snapshot, scopedRules);
         } else if (ASA.equals(vendor)) {
             classifyAsaSections(snapshot, scopedRules);
+        } else if (FGT.equals(vendor)) {
+            classifyFgtSections(snapshot, scopedRules);
         }
 
         // 2. Compute per-rule upperBoundMatch with per-rule work budget.
@@ -354,6 +359,26 @@ public final class ZoneMatrixPolicyBridge {
     private static void classifyAsaSections(PolicySnapshot snapshot, List<ScopedRule> out) {
         for (Section section : snapshot.sections()) {
             boolean evaluated = ASA_ACCESS_GROUP_SOURCE.equals(section.source())
+                    && !PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section);
+            for (Rule r : section.rules()) {
+                out.add(new ScopedRule(section, r, !evaluated, false, false, -1, List.of()));
+            }
+        }
+    }
+
+    /** Vendor code of a stored FortiGate policy (contract Amendment 2026-11-30, delivery step AFD-2). */
+    public static final String FGT = "FGT";
+    /** Section source of the FortiGate firewall policy table of one VDOM: the only FortiGate section the zone matrix evaluates (A.4, 5.2). */
+    public static final String FGT_POLICY_SOURCE = "FGT firewall policy";
+
+    /**
+     * A.4 5.2: the evaluated FortiGate rulebase is the firewall policy section of the VDOM in printed order. The VIP
+     * (NAT), implicit and not-evaluated sections are not analysed; each of their rules is counted as outside the
+     * security rulebase. Placement by interface, zone, SD-WAN zone or VDOM name is never read (Q1).
+     */
+    private static void classifyFgtSections(PolicySnapshot snapshot, List<ScopedRule> out) {
+        for (Section section : snapshot.sections()) {
+            boolean evaluated = FGT_POLICY_SOURCE.equals(section.source())
                     && !PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section);
             for (Rule r : section.rules()) {
                 out.add(new ScopedRule(section, r, !evaluated, false, false, -1, List.of()));
@@ -591,19 +616,28 @@ public final class ZoneMatrixPolicyBridge {
                 return new RuleUpperBound("NOT_APPLICABLE", "disabled", null, null, null,
                         null, null, null, Set.of(), installOn.targetDeviceIds(), installOn.rawRefs());
             }
+            boolean asa = ASA.equals(vendor);
+            boolean fgt = FGT.equals(vendor);
             if (rule.enabled() == null) {
-                return new RuleUpperBound("NOT_EVALUABLE", null, null, null, "enabled state is unknown",
+                // A.4 5.4: a FortiGate status that is absent without a cited default is "default setting unproven".
+                String unknownEnabled = fgt && rule.extras().containsKey("fgt-missing-default")
+                        ? FGT_DEFAULT_UNPROVEN : "enabled state is unknown";
+                return new RuleUpperBound("NOT_EVALUABLE", null, null, null, unknownEnabled,
                         null, null, null, Set.copyOf(flags), installOn.targetDeviceIds(), installOn.rawRefs());
             }
-            boolean asa = ASA.equals(vendor);
-            if (asa && rule.extras().containsKey("asa-unparsed")) {
-                // An ACE the parser did not read can be a permit or a deny: never decided from its action.
+            if (asa && rule.extras().containsKey("asa-unparsed") || fgt && rule.extras().containsKey("fgt-unparsed")) {
+                // A rule the parser did not read can be an allow or a deny: never decided from its action.
                 return new RuleUpperBound("NOT_EVALUABLE", null, null, null, "unresolved object",
                         null, null, null, Set.copyOf(flags), installOn.targetDeviceIds(), installOn.rawRefs());
             }
             if (DENY_ACTIONS.contains(rule.action())) {
                 return new RuleUpperBound("NOT_APPLICABLE", "deny", null, null, null,
                         null, null, null, Set.of(), installOn.targetDeviceIds(), installOn.rawRefs());
+            }
+            if (fgt && rule.extras().containsKey("fgt-missing-default")) {
+                // A.4 5.4, AF-12: a setting absent without a cited default is never filled in.
+                return new RuleUpperBound("NOT_EVALUABLE", null, null, null, FGT_DEFAULT_UNPROVEN,
+                        null, null, null, Set.copyOf(flags), installOn.targetDeviceIds(), installOn.rawRefs());
             }
 
             // Schedule / time check (§5.3, §5.4, ZM-24): ended one-time schedule -> NOT_APPLICABLE "schedule ended <date>".
@@ -623,7 +657,8 @@ public final class ZoneMatrixPolicyBridge {
                 kind = "APPLY_LAYER";
             } else if (cp && ASK_INFORM_ACTIONS.contains(rule.action())) {
                 kind = "ASK_INFORM";
-            } else if (ALLOW_ACTIONS.contains(rule.action()) || asa && "permit".equals(rule.action())) {
+            } else if (ALLOW_ACTIONS.contains(rule.action()) || asa && "permit".equals(rule.action())
+                    || fgt && "accept".equals(rule.action())) {
                 kind = "EVALUATE";
             } else {
                 return new RuleUpperBound("NOT_EVALUABLE", null, null, null, "action semantics not modelled",
@@ -636,6 +671,10 @@ public final class ZoneMatrixPolicyBridge {
                 return new RuleUpperBound("NOT_EVALUABLE", null, null, null, unknownExtra,
                         null, null, null, Set.copyOf(flags), installOn.targetDeviceIds(), installOn.rawRefs());
             }
+
+            // A port-forward VIP matches only its external port, which the policy's own service cell does not say: the
+            // service evaluated is wider than the match, a dropped condition (A.4 5.3; Q11 keeps the VIP match UNKNOWN).
+            if (fgt && referencesPortForwardVip(snapshot.objects(), rule.destination().refs(), 0)) flags.add("CONDITION_IGNORED");
 
             AddressBound source = resolveAddressCell(snapshot, rule.source(), cp, budget);
             AddressBound destination = resolveAddressCell(snapshot, rule.destination(), false, budget);
@@ -693,12 +732,14 @@ public final class ZoneMatrixPolicyBridge {
     private record ScheduleCheck(boolean timeConstraintPresent, String endedDate) {}
 
     private static ScheduleCheck checkSchedule(PolicySnapshot snapshot, Rule rule, String vendor, Instant now, Budget budget) {
-        // Check Point and ASA carry the constraint under "time"; Palo Alto under "schedule" (Amendment 2026-11-30, 5.3).
-        String key = "CP".equals(vendor) || ASA.equals(vendor) ? "time" : "schedule";
+        // Check Point, ASA and FortiGate carry the constraint under "time"; Palo Alto under "schedule" (Amendment 2026-11-30, 5.3).
+        // The FortiGate mapper writes "time" only for a schedule other than "always" (an absent one is a missing default).
+        String key = "CP".equals(vendor) || ASA.equals(vendor) || FGT.equals(vendor) ? "time" : "schedule";
         List<String> refs = rule.extras().getOrDefault(key, List.of());
         if (refs.isEmpty()) return new ScheduleCheck(false, null);
         // An ASA ACE names a time-range; the range is not collected, so it is a dropped constraint, never an ended one.
-        if (ASA.equals(vendor)) return new ScheduleCheck(true, null);
+        // The same holds for a FortiGate schedule name: its recurrence and end are not collected.
+        if (ASA.equals(vendor) || FGT.equals(vendor)) return new ScheduleCheck(true, null);
 
         boolean anyNonAny = false;
         boolean allEndedOneTime = true;
@@ -774,6 +815,24 @@ public final class ZoneMatrixPolicyBridge {
                     || key.startsWith("track-") || key.startsWith("profile-setting/")) {
                 continue;
             }
+            if (FGT.equals(vendor)) {
+                switch (key) {
+                    // Q7 (not decided): a FortiGate policy with users, groups or FSSO groups is never read as IDENTITY_IGNORED.
+                    case "user" -> { if (!values.isEmpty()) return "depends on user identity"; continue; }
+                    // Application and UTM criteria: what they narrow is not stated by the cited sources.
+                    case "fgt-application" -> { if (!values.isEmpty()) return "application constraint"; continue; }
+                    // match-vip-only narrows the match to packets a VIP changed: a dropped constraint (A0-FG-20).
+                    case "fgt-match-vip-only" -> { if (!values.isEmpty()) flags.add("CONDITION_IGNORED"); continue; }
+                    // Markers and facts that never change what an accept policy matches (cells decide the rest):
+                    // policy-mode SNAT happens after the lookup (A0-FG-17, A0-FG-22), ISDB is a DYNAMIC cell (A0-FG-8).
+                    // time-schedule is the resolved view of the "time" name: the time constraint is already a dropped
+                    // constraint (TIME_IGNORED) through "time"; the resolved form adds no further criterion.
+                    case "time-schedule" -> { continue; }
+                    case "fgt-match-vip", "fgt-vip", "fgt-action", "fgt-internet-service", "fgt-internet-service-src",
+                         "fgt-missing-default", "source-translation-type", "translated-source" -> { continue; }
+                    default -> { }
+                }
+            }
             if (ASA.equals(vendor)) {
                 if (Set.of("asa-direction", "asa-acl").contains(key)) continue;
                 if (Set.of("user", "security-group").contains(key)) {
@@ -837,12 +896,13 @@ public final class ZoneMatrixPolicyBridge {
         String hardProblem = null;
 
         boolean asaPolicy = snapshot.metadata() != null && ASA.equals(snapshot.metadata().vendor());
+        FgtContext fgt = FgtContext.of(snapshot);
         for (String id : cell.refs()) {
             budget.spend();
             AddressPart part = asaPolicy && isAsaAny6(snapshot, id)
                     // A.4 5.7 step 2: any6 is IPv6 only, so it adds no IPv4 range and only raises the IPv6 flag.
                     ? new AddressPart(List.of(), List.of(), List.of(), true, false, false, null)
-                    : resolveAddressObject(snapshot.objects(), id, allowAccessRole, new HashSet<>(), budget);
+                    : resolveAddressObject(snapshot.objects(), id, allowAccessRole, new HashSet<>(), budget, fgt);
             if (part.problem != null) {
                 if (hardProblem == null) hardProblem = part.problem;
                 continue;
@@ -935,6 +995,61 @@ public final class ZoneMatrixPolicyBridge {
             boolean allowAccessRole,
             Set<String> path,
             Budget budget) {
+        return resolveAddressObject(objects, id, allowAccessRole, path, budget, null);
+    }
+
+    /**
+     * What reading a stored FortiGate snapshot's address objects needs beyond the object itself (Amendment 2026-11-30,
+     * A.4 5.6 and 5.7, Q11). {@code null} for every other vendor, so their resolution is unchanged byte for byte.
+     *
+     * @param snapshotId   the snapshot id the mapper used to build object ids
+     * @param interfaceCidrs the {@code ip-netmask} values of the VDOM's interfaces, for the interface-subnet reading
+     */
+    private record FgtContext(String snapshotId, Set<String> interfaceCidrs) {
+        static FgtContext of(PolicySnapshot snapshot) {
+            if (snapshot.metadata() == null || !FGT.equals(snapshot.metadata().vendor())) return null;
+            String snapshotId = snapshot.metadata().id();
+            Set<String> cidrs = new HashSet<>();
+            PolicyObject interfaces = snapshot.objects().get(ref(snapshotId, "fgt-interfaces", "interfaces"));
+            if (interfaces != null) {
+                for (String v : interfaces.values()) if (v.startsWith("ip-netmask: ")) cidrs.add(v);
+            }
+            return new FgtContext(snapshotId, Set.copyOf(cidrs));
+        }
+
+        /** An IPv6 address object or group of the FortiGate mapper (A0-FG-16: kept UNSUPPORTED in the IPv4 engine). */
+        boolean isIpv6Object(PolicyObject o) {
+            return "UNSUPPORTED".equals(o.status())
+                    && o.id().equals(ref(snapshotId, "address6", o.name()))
+                    && ("address".equals(o.type()) && o.values().isEmpty() || "address-group".equals(o.type()));
+        }
+    }
+
+    private static final String FGT_VIP_MAPPED = "vip-mapped: ";
+    private static final String FGT_VIP_EXTPORT = "vip-extport: ";
+
+    private static boolean referencesPortForwardVip(Map<String, PolicyObject> objects, List<String> refs, int depth) {
+        if (depth > 8) return true; // too deep to prove there is none: the dropped condition is assumed
+        for (String id : refs) {
+            PolicyObject o = objects.get(id);
+            if (o == null) continue;
+            if (o.values().stream().anyMatch(v -> v.startsWith(FGT_VIP_EXTPORT))) return true;
+            if (!o.members().isEmpty() && referencesPortForwardVip(objects, o.members(), depth + 1)) return true;
+        }
+        return false;
+    }
+
+    private static boolean isFgtVipValue(String v) {
+        return v.startsWith(FGT_VIP_MAPPED) || v.startsWith(FGT_VIP_EXTPORT) || v.startsWith("vip-mappedport: ");
+    }
+
+    private static AddressPart resolveAddressObject(
+            Map<String, PolicyObject> objects,
+            String id,
+            boolean allowAccessRole,
+            Set<String> path,
+            Budget budget,
+            FgtContext fgt) {
         budget.spend();
         PolicyObject o = objects.get(id);
         if (o == null) return AddressPart.fail("unresolved object");
@@ -944,6 +1059,15 @@ public final class ZoneMatrixPolicyBridge {
         try {
             if ("UNRESOLVED".equals(o.status()) || "UNKNOWN".equals(o.status())) {
                 return AddressPart.fail("unresolved object");
+            }
+            if (fgt != null && fgt.isIpv6Object(o)) {
+                // A.4 5.7 step 2: FortiGate IPv4 and IPv6 are separate cells. An IPv6 name adds no IPv4 range and only
+                // raises the IPv6 flag, so the IPv4 part keeps its verdict while the rule is never COMPLIANT (AF-14).
+                for (String member : o.members()) {
+                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget, fgt);
+                    if (child.problem != null) return child;
+                }
+                return new AddressPart(List.of(), List.of(), List.of(), true, false, false, null);
             }
             if (allowAccessRole && "access-role".equals(o.type()) && "DYNAMIC".equals(o.status())) {
                 List<IpRange> roleNets = resolveAccessRoleNetworks(objects, o, budget);
@@ -999,7 +1123,7 @@ public final class ZoneMatrixPolicyBridge {
                 boolean ipv6 = false, role = false, dyn = false;
                 String groupProblem = null;
                 for (String member : o.members()) {
-                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget);
+                    AddressPart child = resolveAddressObject(objects, member, allowAccessRole, path, budget, fgt);
                     if (child.problem != null) {
                         if (groupProblem == null) groupProblem = child.problem;
                     } else {
@@ -1029,14 +1153,23 @@ public final class ZoneMatrixPolicyBridge {
                 // IPv6 values are not evaluated and only raise hasIpv6, so a mixed object keeps its IPv4 verdict while
                 // the rule can never read as COMPLIANT. An IPv6-only object has no IPv4 range and only the flag. An
                 // IPv4 value that cannot be resolved is a real failure and keeps its own reason.
-                boolean ipv6 = hasIpv6Value(o);
-                PolicyObject cleaned = ipv6 ? ipv4OnlyObject(o) : stripCosmeticObject(o);
+                // FortiGate VIP (A.4 5.6): the object reads as its external address, the "original" view; the mapped
+                // address is the other view, carried by the NAT bound built from the VIP section (ZoneMatrixNatBounds).
+                boolean vip = fgt != null && o.values().stream().anyMatch(v -> v.startsWith(FGT_VIP_MAPPED));
+                PolicyObject subject = vip ? withoutVipValues(o) : o;
+                boolean ipv6 = hasIpv6Value(subject);
+                PolicyObject cleaned = ipv6 ? ipv4OnlyObject(subject) : stripCosmeticObject(subject);
                 if (ipv6 && cleaned.values().isEmpty()) {
                     return new AddressPart(List.of(), List.of(), List.of(), true, false, false, null);
                 }
                 Resolver plain = new Resolver(Map.of(o.id(), cleaned), budget);
                 Selector sel = plain.address(cleaned);
                 List<IpRange> ranges = toIpRanges(sel.ranges().getOrDefault("ipv4", List.of()));
+                // Q11: a FortiGate interface-subnet resolution is not proven. An address that equals an interface
+                // address/prefix is read as one: it may support a VIOLATION through its range, never a COMPLIANT.
+                if (!vip && fgt != null && o.values().size() == 1 && fgt.interfaceCidrs().contains(o.values().get(0))) {
+                    return new AddressPart(List.of(new IpRange(0, IPV4_MAX_LONG)), ranges, ranges, ipv6, false, true, null);
+                }
                 return new AddressPart(ranges, ranges, ranges, ipv6, false, false, null);
             }
             return AddressPart.fail("dynamic or unsupported object type");
@@ -1104,6 +1237,13 @@ public final class ZoneMatrixPolicyBridge {
                 && val.indexOf(':') >= 0;
     }
 
+    /** A FortiGate VIP object without its mapped-address and port-forward values (kept for the NAT bound, not for the address). */
+    private static PolicyObject withoutVipValues(PolicyObject o) {
+        List<String> kept = new ArrayList<>(o.values().size());
+        for (String v : o.values()) if (!isFgtVipValue(v)) kept.add(v);
+        return new PolicyObject(o.id(), o.name(), o.type(), o.members(), kept, o.status(), o.schedule());
+    }
+
     /** The object without its cosmetic and IPv6 values: the part per-family resolution evaluates as IPv4. */
     private static PolicyObject ipv4OnlyObject(PolicyObject o) {
         List<String> kept = new ArrayList<>(o.values().size());
@@ -1154,7 +1294,11 @@ public final class ZoneMatrixPolicyBridge {
             budget.spend();
             ServicePart part = resolveServiceObject(snapshot.objects(), id, "CP".equals(vendor), new HashSet<>(), budget);
             if (part.problem != null) {
-                return new ServiceBound(false, false, false, false, Map.of(), Map.of(), part.problem);
+                // A FortiGate service name with no stored definition is a predefined service this product does not read
+                // (A0-FG-27): the fixed reason is "unsupported service constraint", not a guess at its ports.
+                String problem = FGT.equals(vendor) && "unresolved object".equals(part.problem)
+                        ? "unsupported service constraint" : part.problem;
+                return new ServiceBound(false, false, false, false, Map.of(), Map.of(), problem);
             }
             upperAny |= part.upperAny;
             lowerAny |= part.lowerAny;

@@ -4,7 +4,7 @@ import type { CpFailoverRun, CpFailoverUnit } from "../src/auth/adminApi";
 
 const api = vi.hoisted(() => ({ detail: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ getCpFailoverRun: api.detail, resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn() }));
-const { FailoverHistory, runOutcomeWord } = await import("../src/screens/failover/FailoverHistory");
+const { FailoverHistory, runOutcomeWord, runOutcomeFilterValue, UNRECOGNISED_OUTCOME } = await import("../src/screens/failover/FailoverHistory");
 
 const unit = { clusterId: "c", unitId: "c", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point", canApprove: true, canStart: true, canSchedule: false, masked: false, members: [] } as unknown as CpFailoverUnit;
 const run = (n: number, over: Partial<CpFailoverRun> = {}): CpFailoverRun => ({ runId: `run-${n}`, approvalId: "a", scheduledFor: `2026-11-${String(10 + n).padStart(2, "0")}T09:00:00Z`,
@@ -80,4 +80,60 @@ it("says that pre-check runs are hidden when they are the only runs, and stops s
 it("uses the singular for one hidden pre-check run", () => {
   render(<FailoverHistory runs={[run(1, { kind: "READINESS" })]} unit={unit} />);
   expect(screen.getByText("No failover runs of this unit. 1 pre-check run is hidden - show them with the button below.")).toBeInTheDocument();
+});
+
+const filterButtons = () => Array.from(document.querySelectorAll("[data-outcome-filter]")).map(e => e.textContent);
+const listedRuns = () => Array.from(document.querySelectorAll("[data-history-run]")).map(e => e.getAttribute("data-history-run"));
+const countLine = () => document.querySelector("[data-history-count]")?.textContent;
+const mixed = () => [run(1), run(2, { outcome: "FAILED", state: "STOPPED" }), run(3, { outcome: "NOT_READY", state: "STOPPED" }),
+  run(4, { state: "STOPPED", outcome: null, message: "OPEN_INCIDENT" }), run(5, { outcome: "UNKNOWN", state: "STOPPED" }), run(6, { outcome: "ODD_NEW_CODE", state: "STOPPED" }), run(7)];
+
+it("builds the outcome filter from the words each run is shown with, with counts, UNKNOWN and the unrecognised value last", () => {
+  render(<FailoverHistory runs={mixed()} unit={unit} />);
+  expect(filterButtons()).toEqual(["Completed (2)", "Failed (1)", "Not ready (1)", "Open failover incident (1)", "UNKNOWN (1)", `${UNRECOGNISED_OUTCOME} (1)`]);
+  expect(screen.getByRole("button", { name: "All outcomes (7)" })).toHaveAttribute("aria-pressed", "true");
+  expect(countLine()).toBe("Showing 7 of 7 runs");
+});
+
+it.each([
+  ["Completed", ["run-1", "run-7"]], ["Failed", ["run-2"]], ["Not ready", ["run-3"]], ["Open failover incident", ["run-4"]],
+  ["UNKNOWN", ["run-5"]], [UNRECOGNISED_OUTCOME, ["run-6"]],
+])("filters the history to outcome %s and says what it counts", (value, ids) => {
+  render(<FailoverHistory runs={mixed()} unit={unit} />);
+  fireEvent.click(document.querySelector(`[data-outcome-filter="${value}"]`) as HTMLElement);
+  expect(listedRuns()).toEqual(ids);
+  expect(countLine()).toBe(`Showing ${ids.length} of ${ids.length} runs with outcome ${value} (7 listed in all)`);
+  fireEvent.click(screen.getByRole("button", { name: "All outcomes (7)" }));
+  expect(listedRuns()).toHaveLength(7);
+});
+
+it("keeps an unknown or unreadable outcome apart from Completed and Failed", () => {
+  expect(runOutcomeFilterValue(run(1, { outcome: "UNKNOWN", state: "STOPPED" }))).toBe("UNKNOWN");
+  expect(runOutcomeFilterValue(run(1, { outcome: null, state: "STOPPED", message: null }))).not.toBe("Completed");
+  expect(runOutcomeFilterValue(run(1, { outcome: "ODD_NEW_CODE", state: "STOPPED" }))).toBe(UNRECOGNISED_OUTCOME);
+  expect(runOutcomeFilterValue(run(1))).toBe("Completed");
+  expect(runOutcomeFilterValue(run(1, { outcome: "FAILED", state: "STOPPED" }))).toBe("Failed");
+});
+
+it("prints '+N more' past the cap and counts the filtered list, with Show all", () => {
+  const runs = [...Array.from({ length: 12 }, (_, i) => run(i + 1)), run(20, { outcome: "FAILED", state: "STOPPED" })];
+  render(<FailoverHistory runs={runs} unit={unit} />);
+  expect(countLine()).toBe("Showing 10 of 13 runs · +3 more");
+  fireEvent.click(document.querySelector("[data-outcome-filter='Completed']") as HTMLElement);
+  expect(countLine()).toBe("Showing 10 of 12 runs with outcome Completed (13 listed in all) · +2 more");
+  fireEvent.click(screen.getByRole("button", { name: "Show all (12)" }));
+  expect(countLine()).toBe("Showing 12 of 12 runs with outcome Completed (13 listed in all)");
+});
+
+it("counts the pre-check runs only when the toggle shows them, and a filter that no longer applies reads as All", () => {
+  const runs = [run(1), run(2, { kind: "READINESS", outcome: "NOT_READY", state: "DONE" })];
+  render(<FailoverHistory runs={runs} unit={unit} />);
+  expect(countLine()).toBe("Showing 1 of 1 runs");
+  fireEvent.click(screen.getByRole("button", { name: "Show pre-check runs (1)" }));
+  expect(countLine()).toBe("Showing 2 of 2 runs");
+  fireEvent.click(document.querySelector("[data-outcome-filter='Not ready']") as HTMLElement);
+  expect(listedRuns()).toEqual(["run-2"]);
+  fireEvent.click(screen.getByRole("button", { name: "Hide pre-check runs" }));
+  expect(listedRuns()).toEqual(["run-1"]);
+  expect(screen.getByRole("button", { name: "All outcomes (1)" })).toHaveAttribute("aria-pressed", "true");
 });

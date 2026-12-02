@@ -488,19 +488,20 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
     void zm8_publishAndCompletedCollectionTriggersSubmitOnlyEligibleSnapshotsAndSkipFailedDuplicates() {
         var env = new Env(services);
         env.catalog.putSnapshot(completeLocalPanSnapshot("pol-pan-1", T0, List.of()));
-        env.catalog.putCatalogOnly("pol-asa-1", "ASA", "ASA-FW-01", "dev-asa-1", "FW-BRAVO-02", T0.toString());
-        env.catalog.putCatalogOnly("pol-fgt-1", "FGT", "FGT-FW-01", "dev-fgt-1", "FW-TANGO-04", T0.toString());
+        // ASA and FortiGate have been run-capable since AFD-3 (ZoneMatrixAsaFgtRunsTest); these two rows are other vendors.
+        env.catalog.putCatalogOnly("pol-asa-1", "X", "X-FW-01", "dev-x-1", "FW-BRAVO-02", T0.toString());
+        env.catalog.putCatalogOnly("pol-fgt-1", "Y", "Y-FW-01", "dev-y-1", "FW-TANGO-04", T0.toString());
         env.catalog.putCatalogOnly("pol-unparsed", "CP", "CP-NO-TS", "dev-cp-1", "FW-JULIET-06", "not-a-timestamp");
 
         // Before any active version exists, submitCompletedCollections does nothing.
         assertEquals(List.of(), env.runService.submitCompletedCollections());
         assertTrue(env.runs.rows.isEmpty());
 
-        // Publishing v1 triggers evaluation for CP/PAN policies only (skips ASA/FGT; pol-unparsed fails SNAPSHOT_MISSING).
+        // Publishing v1 triggers evaluation for CP/PAN policies only (skips other vendors; pol-unparsed fails SNAPSHOT_MISSING).
         String v1 = env.publishV1AllowHttpsOnly();
         assertTrue(env.runs.latestComplete("pol-pan-1").isPresent());
-        assertTrue(env.runs.latestRun("pol-asa-1").isEmpty(), "ASA is never submitted");
-        assertTrue(env.runs.latestRun("pol-fgt-1").isEmpty(), "FGT is never submitted");
+        assertTrue(env.runs.latestRun("pol-asa-1").isEmpty(), "a vendor the matrix does not evaluate is never submitted");
+        assertTrue(env.runs.latestRun("pol-fgt-1").isEmpty(), "a second such vendor is never submitted");
 
         int runsAfterPublish = env.runs.rows.size();
         // Polling again with unchanged collectedAt submits nothing.
@@ -582,10 +583,10 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
         assertEquals(1, polls.get());
     }
 
-    // ------------------------------------------------------------------ Amendment 2026-11-30 (AF-19 interim wording)
+    // ------------------------------------------------------------------ Amendment 2026-11-30 (AF-19, delivery step AFD-3)
 
     @Test
-    void storedAsaAndFortiGatePoliciesSayNotReadYetWhileAnyOtherVendorKeepsPolicyNotCollectedAndNoCountChanges() {
+    void storedAsaAndFortiGatePoliciesAreEvaluableNotListedAsNotReadAndAnyOtherVendorKeepsPolicyNotCollected() {
         String inPhase = "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet";
         String notCollected = "not evaluated: policy not collected";
 
@@ -595,34 +596,18 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
         env.catalog.putCatalogOnly("pol-fgt", "FGT", "FGT-01", "dev-fgt", "FW-JULIET-06", T0.toString());
         env.catalog.putCatalogOnly("pol-x", "X", "X-01", "dev-x", "FW-TANGO-04", T0.toString());
         env.publishV1AllowHttpsOnly();
-        StoredSummary withNew = env.runService.storedSummary();
+        StoredSummary summary = env.runService.storedSummary();
 
+        // Since AFD-3 the ASA and FortiGate policies are covered policies; only the unknown vendor is not evaluated.
+        assertEquals(List.of("ASA", "FGT", "PAN"),
+                summary.policies().stream().map(PolicyCoverage::vendor).toList());
         Map<String, String> reasonByVendor = new TreeMap<>();
-        for (var n : withNew.notEvaluated()) reasonByVendor.put(n.vendor(), n.reason());
-        assertEquals(Map.of("ASA", inPhase, "FGT", inPhase, "X", notCollected), reasonByVendor);
+        for (var n : summary.notEvaluated()) reasonByVendor.put(n.vendor(), n.reason());
+        assertEquals(Map.of("X", notCollected), reasonByVendor);
+        // The interim wording survives only as the text that earlier runs, findings and reports kept.
         assertEquals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON, inPhase);
         assertEquals(ZoneMatrixRunService.NOT_EVALUATED_REASON, notCollected);
-
-        // The same estate with every non-evaluated source on an unknown vendor (the old wording everywhere): the
-        // evaluated policies, the headline, the findings and the not-evaluated list size are identical; only the text moves.
-        var oldWording = new Env(services);
-        oldWording.catalog.putSnapshot(completeLocalPanSnapshot("pol-a", T0, List.of()));
-        oldWording.catalog.putCatalogOnly("pol-asa", "X", "ASA-01", "dev-asa", "FW-BRAVO-02", T0.toString());
-        oldWording.catalog.putCatalogOnly("pol-fgt", "X", "FGT-01", "dev-fgt", "FW-JULIET-06", T0.toString());
-        oldWording.catalog.putCatalogOnly("pol-x", "X", "X-01", "dev-x", "FW-TANGO-04", T0.toString());
-        oldWording.publishV1AllowHttpsOnly();
-        StoredSummary withOld = oldWording.runService.storedSummary();
-
-        assertTrue(withOld.notEvaluated().stream().allMatch(n -> notCollected.equals(n.reason())));
-        assertEquals(withOld.notEvaluated().size(), withNew.notEvaluated().size());
-        assertEquals(withOld.policies().size(), withNew.policies().size());
-        assertEquals(withOld.policies().get(0).staleness().verdict(), withNew.policies().get(0).staleness().verdict());
-        assertEquals(withOld.policies().get(0).coverage(), withNew.policies().get(0).coverage());
-        assertEquals(withOld.findings().size(), withNew.findings().size());
-        assertEquals(withOld.headline().countText(), withNew.headline().countText());
-        assertEquals(withOld.headline().text(), withNew.headline().text());
-        assertEquals(withOld.headline().exact(), withNew.headline().exact());
-        assertEquals(withOld.headline().distinctViolatingRules(), withNew.headline().distinctViolatingRules());
+        assertEquals(1, summary.headline().notEvaluatedPolicies());
     }
 
     // ------------------------------------------------------------------ ZM-26 & ZM-35
@@ -635,12 +620,11 @@ class ZoneMatrixRunLifecycleAndTriggersTest {
 
         // No active version -> headline is null, covered policies report VERSION_NOT_ACTIVE.
         env.catalog.putSnapshot(completeLocalPanSnapshot("pol-a", T0, List.of()));
-        env.catalog.putCatalogOnly("pol-asa", "ASA", "ASA-01", "dev-asa", "FW-BRAVO-02", T0.toString());
+        env.catalog.putCatalogOnly("pol-x", "X", "X-01", "dev-x", "FW-BRAVO-02", T0.toString());
         StoredSummary beforePublish = env.runService.storedSummary();
         assertNull(beforePublish.headline());
         assertEquals(1, beforePublish.notEvaluated().size());
-        assertEquals("not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet",
-                beforePublish.notEvaluated().get(0).reason());
+        assertEquals("not evaluated: policy not collected", beforePublish.notEvaluated().get(0).reason());
         assertEquals(Verdict.STALE, beforePublish.policies().get(0).staleness().verdict());
         assertTrue(beforePublish.policies().get(0).staleness().reasons().contains(Reason.VERSION_NOT_ACTIVE));
 

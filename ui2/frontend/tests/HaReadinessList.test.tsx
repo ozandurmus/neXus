@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck } from "../src/auth/adminApi";
 import { HaReadinessList, primaryReasonWord } from "../src/screens/HaReadinessList";
 import { JobWindowContext } from "../src/shell/JobWindow";
@@ -338,6 +338,37 @@ it("lists a Cisco ASA pair without readiness as listed only", () => {
   const item = screen.getByText("CLS-DELTA-04").closest("li")!;
   expect(within(item).getByText("Readiness not available yet")).toBeInTheDocument();
   expect(within(item).queryByRole("button")).toBeNull();
+});
+
+describe("the readiness switch line of a Cisco ASA or FortiGate pair without readiness", () => {
+  const listed = (vendor: string, readinessSwitches?: CpFailoverSummary["readinessSwitches"]) => {
+    const unit: CpFailoverSummary = { ...summary("CLS-DELTA-04", null), vendor: vendor as CpFailoverSummary["vendor"], readiness: null, canRunReadiness: false, readinessAvailable: false,
+      failoverRefusal: "FAILOVER_VENDOR_NOT_AVAILABLE", ...(readinessSwitches ? { readinessSwitches } : {}) };
+    setup({ clusters: [...clusters.slice(0, 3), cluster("CLS-DELTA-04", vendor)], rows: { ...rows, "CLS-DELTA-04": [unit] } });
+    all();
+    return screen.getByText("CLS-DELTA-04").closest("li")!;
+  };
+  it.each([["cisco_asa", { cisco_asa: false, fortinet: true }], ["fortinet", { cisco_asa: true, fortinet: false }]] as const)(
+    "says the readiness switch is off for %s, and that execution is not available", (vendor, switches) => {
+      const item = listed(vendor, switches);
+      expect(item.querySelector("[data-readiness-switch-line]")).toHaveTextContent(
+        "Readiness is switched off for this vendor in the platform settings. Failover execution is not available for this vendor.");
+    });
+  it.each([["cisco_asa", { cisco_asa: true, fortinet: false }], ["fortinet", { cisco_asa: false, fortinet: true }]] as const)(
+    "says readiness is on with no result stored for %s when its switch is on", (vendor, switches) => {
+      const item = listed(vendor, switches);
+      expect(item.querySelector("[data-readiness-switch-line]")).toHaveTextContent("Readiness is on; no result stored yet. Failover execution is not available for this vendor.");
+      expect(item).not.toHaveTextContent("switched off");
+    });
+  it.each(["cisco_asa", "fortinet"])("a missing readinessSwitches field for %s reads unknown, never off", vendor => {
+    const item = listed(vendor);
+    expect(item.querySelector("[data-readiness-switch-line]")).toHaveTextContent("Readiness state unknown. Failover execution is not available for this vendor.");
+    expect(item).not.toHaveTextContent("switched off");
+  });
+  it("reads only its own vendor's switch (the other vendor's switch off does not count)", () => {
+    const item = listed("cisco_asa", { fortinet: false });
+    expect(item.querySelector("[data-readiness-switch-line]")).toHaveTextContent("Readiness state unknown");
+  });
 });
 
 it("evaluates a FortiGate pair as readiness only, with the primary's roles", () => {

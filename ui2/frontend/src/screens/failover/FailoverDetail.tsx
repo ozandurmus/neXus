@@ -31,6 +31,16 @@ import { useFailoverUnit } from "./useFailoverUnit";
 
 /** What the dialog and the button call the unit. */
 const unitLabel = (unit: CpFailoverUnit) => unit.maskedName ?? unit.virtual_system ?? unit.cluster_member_ref;
+/**
+ * The server's refusal code of a unit in words (the code stays in the title). An unsupported cluster mode of an active/active
+ * pair (Palo Alto) names that mode, so the line says which mode it is; no mode is guessed when none was read.
+ */
+function refusalWords(unit: CpFailoverUnit): string {
+  const code = unit.refusalReason ?? "";
+  const word = readinessReasonLabel(code);
+  const mode = unit.mode && unit.mode !== "UNKNOWN" ? clusterModeWord(unit.mode) : null;
+  return code === "UNSUPPORTED_MODE" && mode === "Active/active" ? `${word} (${mode})` : word;
+}
 const isVirtualSystem = (unit: CpFailoverUnit) => unit.unitKind === "VIRTUAL_SYSTEM" || (!unit.unitKind && unit.unitId !== unit.clusterId);
 
 /**
@@ -87,12 +97,12 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
               onClick={() => uf.requestFailover("FAILOVER_ALL_VIRTUAL_SYSTEMS")}>{allVirtualSystemsLabel(virtualSystems.length)}</M3Button></Box>}
         </Box>
       </Box>
-      {unit.refusalReason && <Typography color="error">{unit.refusalReason}</Typography>}
+      {unit.refusalReason && <Typography color="error" data-unit-refusal title={unit.refusalReason}>{refusalWords(unit)}</Typography>}
       {uf.executionDisabled
         ? <>
           <Typography variant="body2" data-failover-execution-disabled title={unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"}>
             Failover execution not enabled for {failoverVendorLabel(unit.vendor)}</Typography>
-          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{PRODUCT_NAME} does not execute failover for {failoverVendorLabel(unit.vendor)}. The checks below describe the pair's state; fail over on the device. · {unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"}</Typography></>
+          <Typography variant="caption" data-failover-refusal-caption title={unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"} sx={{ color: m3.onSurfaceVar }}>{PRODUCT_NAME} does not execute failover for {failoverVendorLabel(unit.vendor)}. The checks below describe the pair's state; fail over on the device. · {readinessReasonLabel(unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE")}</Typography></>
         : unit.failoverRefusal && <Typography variant="body2" data-failover-refusal title={unit.failoverRefusal}>
             {readinessReasonLabel(unit.failoverRefusal)}: its pre-checks run here; each Virtual System below is failed over on its own.</Typography>}
       {chassis && unit.chassisAction && <Typography variant="body2" data-chassis-action={unit.chassisAction}>

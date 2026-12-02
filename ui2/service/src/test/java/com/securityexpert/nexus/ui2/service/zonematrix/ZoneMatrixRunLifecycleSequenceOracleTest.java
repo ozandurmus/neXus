@@ -395,7 +395,7 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
                 Map<String, Object> fgt = new LinkedHashMap<>();
                 fgt.put("id", FGT_POLICY);
                 fgt.put("name", "PLANTED-FGT-POLICY");
-                fgt.put("vendor", "FGT");
+                fgt.put("vendor", "X");
                 fgt.put("sourceId", "src-fgt");
                 fgt.put("sourceName", "FW-JULIET-06");
                 fgt.put("collectedAt", T0.toString());
@@ -857,7 +857,7 @@ class ZoneMatrixRunLifecycleSequenceOracleTest {
                     where() + " covered policies");
             assertEquals(1, s.notEvaluated().size(), where());
             assertEquals(FGT_POLICY, s.notEvaluated().get(0).id(), where());
-            assertEquals(ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON, s.notEvaluated().get(0).reason(), where());
+            assertEquals(ZoneMatrixEvaluator.POLICY_NOT_COLLECTED_REASON, s.notEvaluated().get(0).reason(), where());
 
             boolean anyStale = false;
             Map<String, List<String>> expectedByPolicy = new TreeMap<>();
