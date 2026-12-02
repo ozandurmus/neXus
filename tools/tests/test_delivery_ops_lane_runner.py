@@ -582,3 +582,10 @@ def test_status_counts_briefs_waiting_after_and_the_waiter_still_sees_free_lanes
     ops.fake("ps", "exit 0")
     r = ops.source("ayyas-waiter.sh", "briefs_waiting")
     assert r.stdout.strip() == "0"
+
+
+def test_p1_port_and_fix_lanes_stay_on_claude_when_claude_has_quota(ops):
+    """PO 2026-11-30: product (P1), port and fix lanes run on Claude; agy only for mechanical work and reviews."""
+    for name in ("20261126-1300-G5-D5-p1-product", "20261126-1300-G5-D5-port-x", "20261126-1300-G5-D5-fix-y"):
+        out = start(ops, name, "base=main\n", agy_only=False)
+        assert "gemini-4-" not in out, (name, out)

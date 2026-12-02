@@ -7,7 +7,7 @@ and runs the manifest's commands. Every run writes `harness-report.json`, bound 
 judged, so a ship pretest can reuse a PASS for that exact tree instead of running the tests again.
 
   lane_harness.py --worktree DIR [--base origin/main] [--fetch] [--meta FILE] [--queue-dir DIR] [--report FILE]
-                  [--profile lane|pretest] [--integration auto|local|hosta|skip] [--carrier mac|hosta]
+                  [--profile lane|pretest|quick] [--integration auto|local|hosta|skip] [--carrier hosta|mac]
                   [--reuse-report FILE] [--agent-log FILE --agent-exit N] [--no-commit-derived] [--keep-going]
                   [--allow-paths] [--jobs N] [--pytest-workers N] [--dry-run]
 
@@ -24,6 +24,14 @@ and frontend_vitest to HOST-A's ui2-test namespace in ONE tools/delivery/hosta_t
 would have used; every other step stays on the Mac. A runner error (exit 2/3, no answer, a timeout) never blocks
 delivery: the same steps run on the Mac and the report says `carrier: mac-fallback`.
 
+Failure class 21 (G1611): the carrier is HOST-A by default (`--carrier hosta`; `NEXUS_HARNESS_CARRIER=mac` or `--carrier
+mac` is the deliberate Mac run), the Mac is only the fallback for an unreachable HOST-A and runs ONE Gradle at a time
+(`mac_gradle_slot`, a lock every Mac Gradle command of this harness and of jt.sh takes). A step that dies of
+infrastructure -- Gradle daemon gone, OOM kill, evicted pod, unreachable carrier -- is classified INFRA, never a test
+failure of the lane: it is retried once on HOST-A (on the Mac for `--carrier mac`), and a second infra death holds the
+lane (exit 20, an ALERT naming the carrier in the report's `infra_alert`). Class 23: a lane that adds or changes a
+db/migration file runs the PostgreSQL 16 schema tests in every profile (`migration_integration`).
+
 One gate list (G1599): every profile selects its test steps from tools/delivery/pretest_scope.py `gate_list`, the
 function the ship pretest uses, so a PASS (quick included) means the pretest's test set passed for this tree. The same
 build added the per-lane semgrep + gitleaks scan on HOST-A (security_diff_scan, through tools/security/lane_diff_scan.sh)
@@ -33,6 +41,7 @@ from __future__ import annotations
 
 import argparse
 import csv
+import contextlib
 import dataclasses
 import fcntl
 import glob
@@ -84,6 +93,74 @@ AGENT_INFRA = re.compile(r"quota|RESOURCE_EXHAUSTED|rate.?limit|usage limit|cred
 # Words that mark a test as security-relevant: never retried as flaky, whatever the manifest says (council item 9).
 SECURITY_NAME = re.compile(r"security|authz|authoriz|credential|redact|sanitiz|transport|lease|admission|privacy|secret"
                            r"|encrypt|crypto|password|session|csrf|rbac|tls", re.I)
+
+
+# Failure class 21: what an infrastructure death of a LOCAL (Mac) Gradle or vitest run looks like. A test failure never
+# matches these; an exit by SIGKILL (137, -9) counts only when no test failure was listed.
+INFRA_LOCAL = re.compile(r"Gradle build daemon disappeared unexpectedly|daemon (?:has )?(?:been )?(?:killed|stopped unexpectedly)"
+                         r"|Out of memory: Kill|Killed: 9|Cannot allocate memory|unable to create (?:new )?native thread"
+                         r"|There is insufficient memory for the Java Runtime|Could not create the Java Virtual Machine"
+                         r"|The node was low on resource|Pod was evicted", re.I)
+INFRA_EXIT = (137, -9)
+# HOST-A answers (hosta_test_run.py `reason`) that mean the carrier itself could not do the work; the host being
+# unable to run this tree at all (exit 3: NOT_CONFIGURED, IMAGE_STALE) is a configuration state, not a death.
+HOSTA_EVICTED = ("preempted",)
+MAC_GRADLE_LOCK_DEFAULT = "/tmp/nexus-mac-gradle.lock"
+
+
+def local_infra(text: str, rc: int, failures: int = 0) -> str:
+    """The infra kind of a failed local run ("" = a test or build failure of the lane). Only a run with no listed test
+    failure can be an infrastructure death."""
+    if rc == 0 or failures:
+        return ""
+    found = INFRA_LOCAL.search(text)
+    if found:
+        return found.group(0)[:60]
+    return "process killed (exit %s)" % rc if rc in INFRA_EXIT else ""
+
+
+def _lock_stale(path: Path) -> bool:
+    try:
+        pid = int((path / "pid").read_text().strip())
+    except (OSError, ValueError):
+        try:
+            return time.time() - path.stat().st_mtime > 30      # a lock directory whose owner never wrote its pid
+        except OSError:
+            return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    except OSError:
+        return False
+    return False
+
+
+@contextlib.contextmanager
+def mac_gradle_slot(ctx: "Context"):
+    """One Gradle run at a time on the Mac (class 21: eight lanes of Gradle daemons killed each other under memory
+    pressure). A `mkdir` lock with the owner's pid, the same protocol as ops_lib.sh `mac_gradle_lock`, so the harness
+    and jt.sh exclude each other. Yields the seconds waited."""
+    path = Path(os.environ.get("NEXUS_MAC_GRADLE_LOCK") or MAC_GRADLE_LOCK_DEFAULT)
+    poll = float(os.environ.get("NEXUS_MAC_GRADLE_POLL_S") or 5)
+    waited = 0.0
+    while True:
+        try:
+            path.mkdir()
+            (path / "pid").write_text("%d\n" % os.getpid())
+            break
+        except FileExistsError:
+            if _lock_stale(path):
+                shutil.rmtree(path, ignore_errors=True)
+                continue
+            if ctx.stop.is_set():
+                raise Cancelled(ctx.stop_reason)
+            time.sleep(poll)
+            waited += poll
+    try:
+        yield waited
+    finally:
+        shutil.rmtree(path, ignore_errors=True)
 
 
 class HarnessError(Exception):
@@ -343,6 +420,19 @@ class Context:
         run was stopped from outside (another group failed, SIGTERM) while the command was running."""
         if self.stop.is_set():
             raise Cancelled(self.stop_reason)
+        if argv and Path(str(argv[0])).name == "gradlew":
+            with mac_gradle_slot(self) as waited:
+                if waited:
+                    with self.lock:
+                        self.extras["mac_gradle_wait_s"] = round(self.extras.get("mac_gradle_wait_s", 0) + waited, 1)
+                return self._run(argv, step_id=step_id, cwd=cwd, env=env, timeout=timeout)
+        return self._run(argv, step_id=step_id, cwd=cwd, env=env, timeout=timeout)
+
+    def step_log(self, step_id: str) -> str:
+        """The (ANSI-stripped) tail of a step's log, for the infra classification."""
+        return strip_ansi(read_tail(self.log_dir / (re.sub(r"[^A-Za-z0-9_.-]", "_", step_id) + ".log"), 200000))
+
+    def _run(self, argv: list, *, step_id: str, cwd: Path | None, env: dict | None, timeout: int) -> tuple:
         self.log_dir.mkdir(parents=True, exist_ok=True)
         log = self.log_dir / (re.sub(r"[^A-Za-z0-9_.-]", "_", step_id) + ".log")
         full_env = dict(os.environ)
@@ -994,6 +1084,10 @@ def step_java_scoped(ctx: Context, step: dict) -> Out:
         argv = ["./gradlew", *flags, "test", "--continue", "-q", "-x", ":integration-tests:test"]
     rc, tail, timed_out = ctx.run(argv, step_id="java", cwd=ui2, timeout=step.get("timeout_s", 3000))
     total, failures = parse_junit(ui2)
+    dead = local_infra(ctx.step_log("java"), rc, len(failures))
+    if dead:
+        return Out("infra", "Gradle died of infrastructure on the Mac (%s); %d tests had run" % (dead, total), tail,
+                   {"infra": {"kind": dead, "carrier": "mac", "tests": total}})
     flaky = []
     if rc != 0 and not timed_out and failures and len(failures) <= 5 and all(_flaky_ok(ctx.manifest, c) for _, c, _, _ in failures):
         for module, cls in sorted({(m, c) for m, c, _, _ in failures}):
@@ -1052,6 +1146,10 @@ def step_frontend_vitest(ctx: Context, step: dict) -> Out:
     rc, tail, timed_out = ctx.run(["npx", "vitest", "run"], step_id="vitest", cwd=front, timeout=step.get("timeout_s", 1800))
     text = strip_ansi(read_tail(ctx.log_dir / "vitest.log", 200000))
     failed_files = sorted(set(re.findall(r"^ FAIL  (tests/\S+)", text, re.M)))
+    dead = local_infra(text, rc, len(failed_files))
+    if dead and not timed_out:
+        return Out("infra", "vitest died of infrastructure on the Mac (%s)" % dead, tail,
+                   {"infra": {"kind": dead, "carrier": "mac"}})
     summary = re.findall(r"^\s*(?:Test Files|Tests)\s+.*$", text, re.M)
     # Fail closed: a non-zero exit is a failure even when no "FAIL tests/..." line was printed (a crash before the
     # list), and a zero exit without a vitest summary is not a pass either.
@@ -1114,7 +1212,7 @@ def step_integration(ctx: Context, step: dict) -> Out:
         if rc in (2, 3) or timed_out:  # 3: the host cannot run this tree yet (no image, image stale)
             return Out("error", "HOST-A integration runner failed to run (exit %s); not a test result" % rc, tail)
         return Out("fail", "HOST-A integration job reported test failures", tail, {"carrier": "hosta"})
-    return _integration_local(ctx, step)
+    return _local_with_retry(ctx, step, "integration", _integration_local, hosta_ok=False)
 
 
 def _integration_local(ctx: Context, step: dict) -> Out:
@@ -1131,6 +1229,10 @@ def _integration_local(ctx: Context, step: dict) -> Out:
     except EmbeddedPostgresError as error:
         return Out("error", "no PostgreSQL 16 carrier: %s" % error)
     total, failures = parse_junit(ctx.worktree / "ui2", "integration-tests/build/test-results/test/*.xml")
+    dead = local_infra(ctx.step_log("integration"), rc, len(failures))
+    if dead:
+        return Out("infra", "Gradle died of infrastructure on the Mac (%s); %d integration tests had run" % (dead, total), tail,
+                   {"infra": {"kind": dead, "carrier": "mac", "tests": total}})
     summary = "%d tests, %d failure(s), embedded PostgreSQL 16" % (total, len(failures))
     if rc == 0:
         return Out("pass", summary, extra={"carrier": "embedded", "tests": total})
@@ -1159,9 +1261,13 @@ def step_accept(ctx: Context, step: dict) -> Out:
 # -- the HOST-A carrier (--carrier hosta) ------------------------------------------------------------------------------
 
 # builtin -> the hosta_test_run.py phase that carries it
-CARRIED = {"java_scoped": "java", "integration": "integration", "frontend_vitest": "vitest"}
+CARRIED = {"java_scoped": "java", "integration": "integration", "migration_integration": "integration",
+           "frontend_vitest": "vitest"}
 HOSTA_CARRIER_CMD = ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
+# hosta_test_run.py reasons that mean the work on HOST-A died (a pod lost, never started or ended without a verdict): the
+# host was reached. Every other answerless or erroring run is "unreachable".
+HOSTA_DEATH_REASONS = ("preempted", "pod_not_started", "runner_ended_early", "no_summary", "deadline", "session_deadline")
 
 
 def _reusable(ctx: Context, step: dict) -> dict | None:
@@ -1185,7 +1291,7 @@ def hosta_plan(ctx: Context) -> dict:
     java, tasks = "none", []
     if wanted("java_scoped") and (ctx.worktree / "ui2" / "gradlew").exists():
         java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
-    integration = wanted("integration") and ctx.args.integration == "hosta"
+    integration = (wanted("integration") or wanted("migration_integration")) and ctx.args.integration == "hosta"
     vitest = wanted("frontend_vitest") and _frontend(ctx) is not None and _frontend_needed(ctx)
     return {"java": java, "integration": integration, "vitest": vitest, "tasks": tasks}
 
@@ -1202,8 +1308,30 @@ def _last_json(text: str) -> dict | None:
     return None
 
 
-def _call_hosta(ctx: Context) -> dict:
+def _hosta_infra(rc: int, result: dict, timed_out: bool) -> dict | None:
+    """Class 21: {"kind": "death" | "unreachable", "detail"} when a failed HOST-A call is an infrastructure problem; None
+    for the host being unable to run this tree at all (exit 3: NOT_CONFIGURED, IMAGE_STALE), which is a configuration
+    state with its own Mac fallback, not a death."""
+    status, reason = result.get("status"), str(result.get("reason") or "")
+    if rc == 3 or status in ("NOT_CONFIGURED", "IMAGE_STALE"):
+        return None
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else {}
+    errored = [str(p.get("name")) for p in summary.get("phases") or [] if isinstance(p, dict) and p.get("status") == "ERROR"]
+    if errored:
+        return {"kind": "death", "detail": "HOST-A phase %s ended in ERROR (%s)" % (", ".join(errored), reason or "-")}
+    if reason in HOSTA_DEATH_REASONS and not timed_out:
+        return {"kind": "death", "detail": "HOST-A run died (%s)" % ("pod evicted: " + reason if reason in HOSTA_EVICTED else reason)}
+    why = "timed out" if timed_out else "exit %s, %s/%s" % (rc, status or "no answer", reason or "-")
+    return {"kind": "unreachable", "detail": "HOST-A unreachable or its runner failed (%s)" % why}
+
+
+def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     plan = hosta_plan(ctx)
+    if only is not None:           # a retry of the phases a Mac death left open
+        if "java" not in only:
+            plan["java"] = "none"
+        plan["integration"] = plan["integration"] and "integration" in only
+        plan["vitest"] = plan["vitest"] and "vitest" in only
     asked = [name for name, on in (("java", plan["java"] != "none"), ("integration", plan["integration"]),
                                    ("vitest", plan["vitest"])) if on]
     run = {"plan": plan, "asked": asked, "used": "none", "reason": "", "phases": {}}
@@ -1230,6 +1358,7 @@ def _call_hosta(ctx: Context) -> dict:
     if run["reason"]:
         run["used"] = "mac-fallback"
         run["tail"] = tail
+        run["infra"] = _hosta_infra(rc, result, timed_out)
         return run
     run["used"] = "hosta"
     run["phases"] = {p.get("name"): p for p in summary["phases"] if isinstance(p, dict)}
@@ -1240,11 +1369,42 @@ def _call_hosta(ctx: Context) -> dict:
     return run
 
 
+def _record_infra(ctx: Context, carrier: str, detail: str, attempt: int) -> None:
+    with ctx.lock:
+        ctx.extras.setdefault("infra", []).append({"carrier": carrier, "detail": detail, "attempt": attempt})
+        ctx.notes.append("infra (%s, attempt %d): %s; not a test failure of the lane" % (carrier, attempt, detail))
+
+
+def _infra_hold(ctx: Context, step: dict, carriers: str, details: list) -> Out:
+    """Two infrastructure deaths in a row: the lane is held (exit 20) with an ALERT that names the carrier. Never a test
+    failure of the lane, never a repair turn."""
+    message = "ALERT infra: %s died of infrastructure twice in a row (%s); carrier=%s; held, not a test failure of the lane" % (
+        step["id"], "; ".join(details), carriers)
+    with ctx.lock:
+        ctx.extras["infra_alert"] = (ctx.extras.get("infra_alert", "") + " | " if ctx.extras.get("infra_alert") else "") + message
+    return Out("held", message, extra={"infra": {"carrier": carriers, "details": details}})
+
+
 def hosta_run(ctx: Context) -> dict:
-    """The one shared HOST-A run of this harness run (made on first use; a cancelled call is not remembered)."""
+    """The one shared HOST-A run of this harness run (made on first use; a cancelled call is not remembered). A run that
+    died of infrastructure is made once more; a second death on a reachable host sets `hold` (the steps hold the lane),
+    a host that stays unreachable falls back to the Mac (one Gradle at a time)."""
     with ctx.hosta_lock:
         if ctx.hosta is None:
             run = _call_hosta(ctx)
+            run["attempts"] = []
+            if run.get("infra"):
+                first = run["infra"]
+                _record_infra(ctx, "hosta", first["detail"], 1)
+                ctx.say("[carrier] HOST-A infrastructure problem (%s); one more try on HOST-A" % first["detail"])
+                again = _call_hosta(ctx)
+                again["attempts"] = [first["detail"]]
+                if again.get("infra"):
+                    _record_infra(ctx, "hosta", again["infra"]["detail"], 2)
+                    again["attempts"].append(again["infra"]["detail"])
+                    if again["infra"]["kind"] == "death":
+                        again["hold"] = {"carrier": "hosta", "details": list(again["attempts"])}
+                run = again
             ctx.hosta = run
             ctx.extras["carrier"] = "mac" if run["used"] == "none" else run["used"]
             ctx.extras["hosta_run"] = {k: v for k, v in run.items() if k not in ("phases", "tail")}
@@ -1276,18 +1436,54 @@ def _phase_out(name: str, phase: dict, run: dict) -> Out:
     return Out("fail", detail, "\n".join("FAIL " + n for n in failed[:30]), extra, duration)
 
 
+def _local_with_retry(ctx: Context, step: dict, phase_name: str, local, hosta_ok: bool) -> Out:
+    """Run `local` (the Mac); an infrastructure death there (Out status "infra") is retried once -- on HOST-A when it is
+    reachable (`hosta_ok`), else on the Mac again -- and a second death holds the lane naming both carriers."""
+    out = local(ctx, step)
+    if out.status != "infra":
+        return out
+    first = out.extra["infra"]
+    detail = "%s on the Mac: %s" % (step["id"], first["kind"])
+    _record_infra(ctx, "mac", detail, 1)
+    if hosta_ok:
+        ctx.say("[carrier] %s; retrying once on HOST-A" % detail)
+        retry = _call_hosta(ctx, only=[phase_name])
+        phase = retry["phases"].get(phase_name) if retry["used"] == "hosta" else None
+        if phase is not None and phase.get("status") in ("PASS", "FAIL"):
+            done = _phase_out(phase_name, phase, retry)
+            done.extra = dict(done.extra, retried_after_infra=first["kind"])
+            done.detail = "retried on HOST-A after an infrastructure death on the Mac (%s): %s" % (first["kind"], done.detail)
+            return done
+        again = (retry.get("infra") or {}).get("detail") or retry.get("reason") or "no %s phase" % phase_name
+        _record_infra(ctx, "hosta", again, 2)
+        return _infra_hold(ctx, step, "mac+hosta", [detail, again])
+    ctx.say("[carrier] %s; retrying once on the Mac" % detail)
+    second = local(ctx, step)
+    if second.status != "infra":
+        second.extra = dict(second.extra, retried_after_infra=first["kind"])
+        second.detail = "retried on the Mac after an infrastructure death (%s): %s" % (first["kind"], second.detail)
+        return second
+    again = "%s on the Mac: %s" % (step["id"], second.extra["infra"]["kind"])
+    _record_infra(ctx, "mac", again, 2)
+    return _infra_hold(ctx, step, "mac", [detail, again])
+
+
 def on_carrier(ctx: Context, step: dict, phase_name: str, local) -> Out:
     """Satisfy a carried step from the shared HOST-A run, or run it on the Mac (`local`) when the host could not."""
     if ctx.args.carrier != "hosta":
-        return local(ctx, step)
+        return _local_with_retry(ctx, step, phase_name, local, hosta_ok=False)
     run = hosta_run(ctx)
     if phase_name not in run["asked"]:
-        return local(ctx, step)         # nothing to carry: the local step skips (or, for --integration local, runs)
+        return _local_with_retry(ctx, step, phase_name, local, hosta_ok=False)    # nothing to carry: the step skips or runs locally
+    if run.get("hold"):
+        return _infra_hold(ctx, step, run["hold"]["carrier"], run["hold"]["details"])
     phase = run["phases"].get(phase_name)
     if run["used"] == "hosta" and phase is not None and phase.get("status") in ("PASS", "FAIL"):
         return _phase_out(phase_name, phase, run)
     why = run["reason"] if run["used"] == "mac-fallback" else "the HOST-A run reported no %s phase" % phase_name
-    out = local(ctx, step)
+    out = _local_with_retry(ctx, step, phase_name, local, hosta_ok=run["used"] != "mac-fallback")
+    if out.status == "held" or (out.extra or {}).get("carrier") == "hosta":
+        return out
     out.detail = "carrier=mac-fallback (%s): %s" % (why, out.detail)
     out.extra = dict(out.extra, carrier="mac-fallback")
     if run["used"] == "hosta":
@@ -1302,6 +1498,55 @@ def step_java(ctx: Context, step: dict) -> Out:
 
 def step_vitest(ctx: Context, step: dict) -> Out:
     return on_carrier(ctx, step, "vitest", step_frontend_vitest)
+
+
+# -- ship failure class 23: a migration meets the PostgreSQL 16 schema tests before it ships ------------------------------
+# A lane that adds or changes a db/migration file runs, in every profile (the quick profile leaves the full integration
+# suite to the ship, which is how G1553 reached main with a migration the audit tests rejected), the schema tests that
+# read the migrated database: AuditRedactionPolicyTest, AuditPresentationAllowlistMatchesLiveSchemaTest, MigrationLint
+# and the Flyway apply tests. On HOST-A they are part of the integration phase (the runner's scope allows only whole
+# `:integration-tests:test`, a superset); on the Mac they are selected by name against the local Zonky PostgreSQL 16.
+MIGRATION_TESTS = ("*AuditRedactionPolicyTest", "*AuditPresentationAllowlistMatchesLiveSchemaTest", "*MigrationLint*",
+                   "*Flyway*")
+
+
+def _migration_local(ctx: Context, step: dict) -> Out:
+    integration = next((s for s in ctx.manifest["steps"] if s.get("builtin") == "integration"), None)
+    if integration is not None and step_selected(ctx, integration, ctx.args.profile) is None:
+        return Out("skipped", "covered: the integration step of this profile runs the whole PostgreSQL 16 suite")
+    front = _frontend(ctx)
+    if front is not None and not ctx.frontend_built:
+        built = _build_frontend(ctx, front, 900)
+        if built.status != "pass":
+            return built
+    tests = [arg for name in step.get("tests") or MIGRATION_TESTS for arg in ("--tests", name)]
+    try:
+        with EmbeddedPostgres() as database:
+            argv = ["./gradlew", *ctx.gradle_flags(), "-PfrontendPrebuilt=true", ":integration-tests:test", *tests]
+            rc, tail, timed_out = ctx.run(argv, step_id="migration-tests", cwd=ctx.worktree / "ui2",
+                                          env={"UI2_TEST_JDBC_URL": database.jdbc_url}, timeout=step.get("timeout_s", 3000))
+    except EmbeddedPostgresError as error:
+        return Out("error", "no PostgreSQL 16 carrier: %s" % error)
+    total, failures = parse_junit(ctx.worktree / "ui2", "integration-tests/build/test-results/test/*.xml")
+    dead = local_infra(ctx.step_log("migration-tests"), rc, len(failures))
+    if dead:
+        return Out("infra", "Gradle died of infrastructure on the Mac (%s)" % dead, tail,
+                   {"infra": {"kind": dead, "carrier": "mac", "tests": total}})
+    summary = "%d migration schema tests, %d failure(s), embedded PostgreSQL 16" % (total, len(failures))
+    if rc == 0 and total:
+        return Out("pass", summary, extra={"carrier": "embedded", "tests": total})
+    listing = "\n".join("FAIL %s.%s | %s" % (c.split(".")[-1], n, m) for _, c, n, m in failures[:30])
+    why = "timed out; " if timed_out else ("gradle exit %s; " % rc if rc else "no test ran; ")
+    return Out("fail", why + summary, listing or tail, {"carrier": "embedded", "tests": total})
+
+
+def step_migration_integration(ctx: Context, step: dict) -> Out:
+    mode = ctx.args.integration
+    if mode == "skip":
+        return Out("skipped", "skipped by --integration skip; this report is not complete", extra={"skipped_by_flag": True})
+    if mode == "hosta" and ctx.args.carrier == "hosta":
+        return on_carrier(ctx, step, "integration", _migration_local)
+    return _local_with_retry(ctx, step, "integration", _migration_local, hosta_ok=False)
 
 
 # -- ship failure classes 1, 8, 11, 17, 18 and the per-lane security scan (G1599) ---------------------------------------
@@ -1558,6 +1803,7 @@ BUILTINS = {
     "migration_rule": step_migration_rule, "test_integrity": step_test_integrity, "queue_overlap": step_queue_overlap,
     "java_scoped": step_java, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
     "frontend_build": step_frontend_build, "integration": step_integration, "accept": step_accept,
+    "migration_integration": step_migration_integration,
     "wall_clock_asserts": step_wall_clock_asserts, "test_shape_rules": step_test_shape_rules,
     "security_diff_scan": step_security_diff_scan, "time_shift": step_time_shift, "screen_smoke": step_screen_smoke,
 }
@@ -1572,6 +1818,16 @@ def step_command(ctx: Context, step: dict) -> Out:
             return problem
         argv[1:1] = prebuilt
     rc, tail, timed_out = ctx.run(argv, step_id=step["id"], cwd=cwd, timeout=step.get("timeout_s", 900))
+    if rc != 0 and Path(str(argv[0])).name == "gradlew":
+        dead = local_infra(ctx.step_log(step["id"]), rc)
+        if dead:        # class 21: one more run, then the lane is held; a Gradle command has no HOST-A twin here
+            first = "%s on the Mac: %s" % (step["id"], dead)
+            _record_infra(ctx, "mac", first, 1)
+            rc, tail, timed_out = ctx.run(argv, step_id=step["id"], cwd=cwd, timeout=step.get("timeout_s", 900))
+            again = local_infra(ctx.step_log(step["id"]), rc)
+            if again:
+                _record_infra(ctx, "mac", "%s on the Mac: %s" % (step["id"], again), 2)
+                return _infra_hold(ctx, step, "mac", [first, "%s on the Mac: %s" % (step["id"], again)])
     if rc == 0:
         return Out("pass", "exit 0")
     return Out("fail", "timed out after %ss" % step.get("timeout_s", 900) if timed_out else "exit %s" % rc, tail)
@@ -1656,6 +1912,8 @@ def execute_step(ctx: Context, step: dict) -> dict:
             out = Out("error", str(error)[:300])
         except subprocess.TimeoutExpired as error:
             out = Out("error", "a git or helper command timed out: %s" % str(error)[:120])
+    if out.status == "infra":       # an infrastructure death no retry path handled: never a lane failure, never a pass
+        out = Out("error", "infrastructure death not retried: %s" % out.detail, out.tail, out.extra)
     if step.get("severity") == "warn" and out.status == "fail":
         out.status = "warn"
     waited = round(time.time() - started, 2)
@@ -1846,9 +2104,11 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     parser.add_argument("--profile", choices=("lane", "pretest", "quick"), default="lane")
     parser.add_argument("--integration", choices=("auto", "local", "hosta", "skip"), default="auto",
                         help="auto: hosta with --carrier hosta, else local")
-    parser.add_argument("--carrier", choices=("mac", "hosta"), default="mac",
-                        help="hosta: java_scoped, integration and frontend_vitest run in one HOST-A ui2-test pod; "
-                        "a runner error runs them on the Mac instead (carrier=mac-fallback)")
+    parser.add_argument("--carrier", choices=("mac", "hosta"), default=os.environ.get("NEXUS_HARNESS_CARRIER") or "hosta",
+                        help="hosta (default; PO 2026-11-25: HOST-A carries all test load): java_scoped, integration and "
+                        "frontend_vitest run in one HOST-A ui2-test pod; an unreachable HOST-A runs them on the Mac instead, "
+                        "one Gradle at a time (carrier=mac-fallback). mac: the deliberate Mac run "
+                        "(NEXUS_HARNESS_CARRIER=mac sets the default)")
     parser.add_argument("--reuse-report", help="a harness-report.json whose PASS may be reused for the exact same tree")
     parser.add_argument("--agent-log", type=Path)
     parser.add_argument("--agent-exit", type=int)
@@ -1865,6 +2125,8 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     parser.add_argument("--dry-run", action="store_true", help="print which steps this tree and profile select (and why the "
                         "others are skipped), the pretest gate list and the changed screens; run nothing, write no report")
     args = parser.parse_args(argv)
+    if args.carrier not in ("mac", "hosta"):
+        args.carrier = "hosta"
     if args.integration == "auto":
         args.integration = "hosta" if args.carrier == "hosta" else "local"
     args.jobs = max(1, args.jobs)

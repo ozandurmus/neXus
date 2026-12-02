@@ -34,7 +34,11 @@ elif rc == 10:
     checks = [{"id": "java_scoped", "status": "fail", "detail": "FooTest.bar failed"}]
 else:
     checks = []
-json.dump({"exit_code": rc, "checks": checks}, open(report, "w"))
+body = {"exit_code": rc, "checks": checks}
+extra_file = os.path.join(state, "report_extra.json")
+if os.path.exists(extra_file):
+    body.update(json.load(open(extra_file)))
+json.dump(body, open(report, "w"))
 print("stub exit", rc)
 sys.exit(rc)
 '''
@@ -125,7 +129,9 @@ def test_the_carrier_off_switch_keeps_java_and_vitest_on_the_mac(ops):
                                "steps:\n  - id: integration\n    cmd: python3 tools/delivery/hosta_test_run.py\n")
     (ops.state / "GATE_CARRIER_OFF").write_text("HOST-A vitest difference\n")
     gate(ops)
-    assert "--carrier" not in harness_calls(ops)[0] and "--integration hosta" in harness_calls(ops)[0]
+    # G1611: the harness's own default carrier is HOST-A now, so the off switch says `mac` out loud
+    assert "--carrier mac" in harness_calls(ops)[0] and "--carrier hosta" not in harness_calls(ops)[0]
+    assert "--integration hosta" in harness_calls(ops)[0]
 
 
 def test_the_quick_switch_runs_the_quick_profile(ops):
@@ -618,3 +624,70 @@ def test_ship_runner_hands_the_batch_items_to_shipq3():
     assert 'NEXUS_SHIP_ITEMS="$SQ/inflight/$ID"' in text
     shipq3 = (OPS / "shipq3.sh").read_text()
     assert "pretest_decide $W \"$ITEMS\" >> $OUT" in shipq3 and "NEXUS_PRETEST_FULL" in shipq3
+
+
+# ---- class 21/22 (G1611): infrastructure holds and never-reused ERROR reports ----------------------------------------------
+
+def git_lane(ops, **kw):
+    """done_lane with a real git worktree, so the gate can compare a report's head with the lane's own."""
+    wt = ops.codo / f"nexus-q-{LANE}"
+    ops.git_repo(wt)
+    done_lane(ops, **kw)
+    return wt
+
+
+def old_report(ops, **fields_):
+    (ops.logs / f"harness-{LANE}.json").write_text(json.dumps(fields_))
+
+
+def test_a_harness_error_report_is_deleted_and_never_reused(ops):
+    wt = git_lane(ops)
+    head = ops.git(wt, "rev-parse", "HEAD")
+    old_report(ops, exit_code=50, result="HARNESS_ERROR", head=head)       # same head, but it is an ERROR
+    gate(ops)
+    assert harness_calls(ops) and "--reuse-report" not in harness_calls(ops)[0]
+    assert fields(ops.sq / f"{LANE}.ship")["harness"] == "PASS"
+    assert json.loads((ops.logs / f"harness-{LANE}.json").read_text())["exit_code"] == 0   # the new run's own report
+
+
+def test_a_report_older_than_the_lane_head_is_deleted_and_the_harness_re_run(ops):
+    wt = git_lane(ops)
+    old_report(ops, exit_code=0, result="PASS", head="0" * 40)
+    gate(ops)
+    assert "--reuse-report" not in harness_calls(ops)[0]
+    assert json.loads((ops.logs / f"harness-{LANE}.json").read_text()).get("head") != "0" * 40
+
+
+def test_only_a_report_for_this_very_head_is_offered_for_reuse(ops):
+    wt = git_lane(ops)
+    old_report(ops, exit_code=0, result="PASS", head=ops.git(wt, "rev-parse", "HEAD"))
+    gate(ops)
+    assert f"--reuse-report {ops.logs}/harness-{LANE}.json" in harness_calls(ops)[0]
+
+
+def test_an_error_report_left_by_a_crashed_run_is_not_bound_to_the_ship_entry_as_a_pass(ops):
+    git_lane(ops)
+    set_codes(ops, 50, 50)
+    gate(ops)
+    assert len(harness_calls(ops)) == 2 and fields(ops.sq / f"{LANE}.ship")["harness"] == "ERROR"
+
+
+def test_two_infrastructure_deaths_hold_the_lane_with_an_alert_naming_the_carrier(ops):
+    done_lane(ops)
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps(
+        {"infra_alert": "ALERT infra: java_scoped died of infrastructure twice in a row (...); carrier=hosta; held"}))
+    set_codes(ops, 20)
+    log = gate(ops)
+    assert fields(ops.sq / "held" / f"{LANE}.ship")["harness"] == "HELD" and not (ops.sq / f"{LANE}.ship").exists()
+    assert f"ALERT HARNESS INFRA {LANE}" in log and "carrier=hosta" in log
+    assert not [p for p in ops.lq.glob("*harness-repair*")]      # an infrastructure hold is never a repair turn
+
+
+def test_a_hosta_carried_gate_takes_a_hosta_slot_and_the_off_switch_takes_the_mac_slot(ops):
+    carrier = 'hosta_carrier_cmd: ["{python}", "tools/delivery/hosta_test_run.py"]\n'
+    done_lane(ops, checks_yaml=carrier)
+    r = ops.source("harness-gate.sh", f'gate_lock "{ops.codo}/nexus-q-{LANE}"; ls -d "$GATE_LOCK"* | xargs -n1 basename; gate_unlock')
+    assert ".harness-lock.hosta.1" in r.stdout
+    (ops.state / "GATE_CARRIER_OFF").write_text("x\n")
+    r = ops.source("harness-gate.sh", f'gate_lock "{ops.codo}/nexus-q-{LANE}"; ls -d "$GATE_LOCK"* | xargs -n1 basename; gate_unlock')
+    assert r.stdout.split() == [".harness-lock"]

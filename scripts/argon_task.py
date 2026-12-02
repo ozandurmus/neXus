@@ -24,7 +24,7 @@ import sys
 import time
 from pathlib import Path
 
-DEFAULT_MODEL = "gemini-4-argon-high"
+DEFAULT_MODEL = "gemini-4-carbon-high"
 MODEL_FAMILIES: dict[str, str] = {
     "gemini-4-argon-": "Gemini 4 Argon",
     "gemini-4-carbon-": "Gemini 4 Carbon",

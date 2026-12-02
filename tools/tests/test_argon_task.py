@@ -73,7 +73,7 @@ def test_unsupported_model_is_refused_with_allowed_families(
 @pytest.mark.parametrize(
     ("extra_args", "expected_model", "expected_trailer"),
     [
-        ([], "gemini-4-argon-high", "Co-Authored-By: Gemini 4 Argon"),
+        ([], "gemini-4-carbon-high", "Co-Authored-By: Gemini 4 Carbon"),
         (["--model", "gemini-4-argon-high"], "gemini-4-argon-high", "Co-Authored-By: Gemini 4 Argon"),
         (["--model", "gemini-4-carbon-high"], "gemini-4-carbon-high", "Co-Authored-By: Gemini 4 Carbon"),
     ],
