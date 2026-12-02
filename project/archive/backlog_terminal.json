@@ -1062,6 +1062,15 @@
       "priority": "P2",
       "target": "docs/design/PO_DECISION_RECORD_2026_11_13_FAILOVER_ASA_FORTIGATE_PHASE0.md",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__first_observed_future_filter",
+      "category": "policy",
+      "title": "Violations tab: a future first-observed time stays filterable",
+      "status": "done",
+      "priority": "P1",
+      "target": "violationFilters.matchesFirstObserved",
+      "note": ""
     }
   ]
 }

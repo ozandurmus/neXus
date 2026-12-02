@@ -430,15 +430,16 @@ describe("matchesFirstObserved boundaries", () => {
     }
   });
 
-  // OBSERVED, question for the Product Owner: a first_observed_at in the future (clock skew; age below zero) matches no
-  // range and not NOT_RECORDED, so the finding is invisible under every first-observed choice except "Any".
-  it("OBSERVED_future_first_observed_matches_no_range", () => {
+  // Z-30 (defect, fixed): a first_observed_at ahead of the clock (skew; age below zero) is read as age zero for the
+  // choice only, so it stays filterable under the two recent ranges and never lands in "Older" or "Not recorded".
+  it("future_first_observed_is_read_as_age_zero", () => {
     for (const ahead of [1, 1000, MS_HOUR, DAY, 30 * DAY]) {
-      expect(matchedRanges(isoAtAge(-ahead), NOW), `ahead ${ahead} ms`).toEqual([]);
+      expect(matchedRanges(isoAtAge(-ahead), NOW), `ahead ${ahead} ms`).toEqual(["LAST_24_HOURS", "LAST_7_DAYS"]);
     }
     const future = { first_observed_at: isoAtAge(-MS_HOUR) };
     for (const range of RANGES) {
-      expect(matchesViolationFilters(makeFinding(future), new Map(), { firstObserved: range }, NOW), range).toBe(false);
+      const expected = range === "LAST_24_HOURS" || range === "LAST_7_DAYS";
+      expect(matchesViolationFilters(makeFinding(future), new Map(), { firstObserved: range }, NOW), range).toBe(expected);
     }
     expect(matchesViolationFilters(makeFinding(future), new Map(), {}, NOW)).toBe(true);
   });
@@ -474,15 +475,12 @@ describe("matchesFirstObserved boundaries", () => {
         continue;
       }
       check(!rNone, seed, detail);
-      if (age < 0) {
-        check(!r24 && !r7 && !rOld, seed, detail);
-        buckets.future += 1;
-        continue;
-      }
+      if (age < 0) buckets.future += 1; // read as age zero: it lands in the recent bucket below
       if (r24) check(r7, seed, detail);
       const exactlyOne = [r24, r7 && !r24, rOld].filter(Boolean).length === 1;
       check(exactlyOne, seed, detail);
-      check(r24 === (age <= DAY) && r7 === (age <= WEEK) && rOld === (age > WEEK), seed, detail);
+      const readAge = Math.max(0, age);
+      check(r24 === (readAge <= DAY) && r7 === (readAge <= WEEK) && rOld === (readAge > WEEK), seed, detail);
       if (r24) buckets.recent += 1; else if (r7) buckets.week += 1; else buckets.older += 1;
     }
     expect(buckets.recent).toBeGreaterThan(300);
@@ -632,10 +630,10 @@ const REFERENCE = {
     if (flt.firstObserved === "NOT_RECORDED") return ms === null;
     if (ms === null || Number.isNaN(now) || !Number.isFinite(now)) return false;
     const age = now - ms;
-    if (age < 0) return false;
-    if (flt.firstObserved === "LAST_24_HOURS") return age <= 24 * MS_HOUR;
-    if (flt.firstObserved === "LAST_7_DAYS") return age <= 7 * 24 * MS_HOUR;
-    return age > 7 * 24 * MS_HOUR;
+    const readAge = Math.max(0, age);
+    if (flt.firstObserved === "LAST_24_HOURS") return readAge <= 24 * MS_HOUR;
+    if (flt.firstObserved === "LAST_7_DAYS") return readAge <= 7 * 24 * MS_HOUR;
+    return readAge > 7 * 24 * MS_HOUR;
   },
   state(f: SummaryFinding, flt: ViolationFilters): boolean {
     if (!flt.lifecycle) return true;
