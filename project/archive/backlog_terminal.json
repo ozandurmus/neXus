@@ -1044,6 +1044,15 @@
       "priority": "P1",
       "target": "PO 2026-11-30 22:10, D-1 follow-up",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__run_view_words",
+      "category": "engineering",
+      "title": "Failover run view: member of a failed check, check ages, stop words, resume lines",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
+      "note": ""
     }
   ]
 }

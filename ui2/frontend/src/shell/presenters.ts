@@ -262,6 +262,20 @@ export function readinessReasonLabel(code: string | null | undefined): string {
   return REASON_LABELS[value] ?? value;
 }
 
+/** The stop words of the return step (CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md), shared by the run's Reason line and the resume panel. */
+export const RETURN_STOP_WORDS: Readonly<Record<string, string>> = {
+  RETURN_PREEMPTION_POSSIBLE: "Stopped before the write: the cluster is not in Active Up mode. Nothing was sent.",
+  RETURN_TIMEOUT: "The former active did not rejoin as Standby within 60 s.",
+  UNEXPECTED_ROLES: "Unexpected roles after the return command (possible preemption).",
+  OUTCOME_UNCERTAIN: "The return command's outcome is uncertain. It is not resent.",
+};
+
+/** A stopped run's reason code in words: the return-step words first, then the readiness words; an unknown code is shown as sent. */
+export function runStopLabel(code: string | null | undefined): string {
+  const value = (code ?? "").trim();
+  return RETURN_STOP_WORDS[value] ?? readinessReasonLabel(value);
+}
+
 /**
  * The terminal reasons that are really the outcome word of a completed job: a readiness check records READY / NOT_READY /
  * UNKNOWN there (the worker writes it as the terminal reason, not the outcome column), a log collection records that it

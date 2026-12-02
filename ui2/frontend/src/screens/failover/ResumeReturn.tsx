@@ -14,6 +14,8 @@ import Typography from "@mui/material/Typography";
 import { M3Button } from "../../shell/M3Widgets";
 import { PRODUCT_NAME } from "../../brand/product";
 import { approveCpFailoverResume, resumeCpFailoverReturn, type CpFailoverResumeState, type CpFailoverRunDetail, type CpFailoverUnit } from "../../auth/adminApi";
+import { RETURN_STOP_WORDS } from "../../shell/presenters";
+import { formatStamp } from "../../shell/time";
 import { WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX } from "./failoverShared";
 
 /** "Resume return step" (docs/design/CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6): stepper of the resumed return. */
@@ -31,6 +33,7 @@ export function resumeStep(state: CpFailoverResumeState, step?: string): number 
 }
 /** The server's refusal and stop codes in plain words; an unknown code is shown as sent. */
 const resumeWords: Record<string, string> = {
+  ...RETURN_STOP_WORDS,
   RESUME_RUN_NOT_ELIGIBLE: "Resume is not available: this is not a stopped Check Point ClusterXL failover run.",
   RESUME_DOWN_NOT_CONFIRMED: `Resume is not available: ${PRODUCT_NAME} did not confirm that this run took the member down.`,
   RESUME_RETURN_ALREADY_ATTEMPTED: "Resume is not available: this run's return command may already have been sent.",
@@ -53,12 +56,8 @@ const resumeWords: Record<string, string> = {
   WRONG_ROLE: "Only a security_admin or operation_admin can resume the return step.",
   RESUME_PEER_NOT_ACTIVE: "Stopped before the write: the peer was not Active on both members. Nothing was sent.",
   RESUME_MEMBER_NOT_DOWN: "Stopped before the write: the former active is no longer down. Verify it out of band, then release the incident.",
-  RETURN_PREEMPTION_POSSIBLE: "Stopped before the write: the cluster is not in Active Up mode. Nothing was sent.",
   RESUME_STATE_UNKNOWN: "Stopped before the write: the cluster state was not recognised. Nothing was sent.",
   RESUME_BASELINE_UNAVAILABLE: "Stopped before the write: the run's pre-check baseline is incomplete. Nothing was sent.",
-  RETURN_TIMEOUT: "The former active did not rejoin as Standby within 60 s.",
-  UNEXPECTED_ROLES: "Unexpected roles after the return command (possible preemption).",
-  OUTCOME_UNCERTAIN: "The return command's outcome is uncertain. It is not resent.",
   OUTCOME_UNKNOWN: "The return command's outcome is uncertain. It is not resent.",
   RETURN_VERIFIED: "Return verified.",
   INITIATOR_NOT_AUTHORIZED_AT_START: "Stopped before contact: the requesting administrator no longer holds the role or is disabled. Nothing was sent.",
@@ -68,6 +67,10 @@ const resumeWords: Record<string, string> = {
   DIRECTORY_UNREACHABLE_AT_START: "The directory could not be reached to refresh group membership. Nothing was sent; retry when the directory is reachable.",
 };
 export const resumeText = (code?: string | null) => code ? resumeWords[code] ?? code : "";
+/** The two-person policy in the words this panel already uses for the second approval; an unknown value is shown as sent. */
+const policyWords = (policy?: string) => policy === "OPERATION_ADMIN_TWO_PERSON" ? "two-person (a second, different administrator must approve)"
+  : policy === "ADMIN_SINGLE" ? "single administrator" : policy ?? "not recorded";
+const stampOrNot = (iso?: string | null) => iso ? formatStamp(iso) : "not recorded";
 export function ResumeReturn({ run, unit, onChanged }: { run: CpFailoverRunDetail; unit: CpFailoverUnit; onChanged: () => void }) {
   const resume = run.resume;
   const [dialog, setDialog] = useState<"request" | "approve" | null>(null);
@@ -98,8 +101,11 @@ export function ResumeReturn({ run, unit, onChanged }: { run: CpFailoverRunDetai
     {resume.state ? <>
       <Typography role="status">{resume.state === "PENDING_APPROVAL" ? "Resume awaiting second approval"
         : resume.state === "EXPIRED" ? resumeText("RESUME_REQUEST_EXPIRED")
-        : resume.state === "DONE" ? "Return verified" : resume.state === "STOPPED" ? `Resume stopped: ${resumeText(resume.message ?? resume.outcome)}`
+        : resume.state === "DONE" ? "Return verified" : resume.state === "STOPPED" ? `Resume stopped: ${resumeText(resume.message ?? resume.outcome) || "reason not recorded"}`
         : resumeLabels[step]}</Typography>
+      {resume.state === "STOPPED" && resume.failedCheck && <Typography variant="body2" data-resume-failed-check>Failed check: {resume.failedCheck}</Typography>}
+      {resume.state === "PENDING_APPROVAL" && <Typography variant="body2" data-resume-request>
+        Requested {stampOrNot(resume.requestedAt)} · expires {stampOrNot(resume.expiresAt)} · policy {policyWords(resume.policy)}</Typography>}
       {resume.state !== "PENDING_APPROVAL" && resume.state !== "EXPIRED" && <Stepper activeStep={step} alternativeLabel>{resumeLabels.map((text, index) =>
         <Step key={text} completed={resume.state === "DONE" || index < step}><StepLabel error={resume.state === "STOPPED" && index === step}>{text}</StepLabel></Step>)}</Stepper>}
       {resume.state === "DONE" && <Typography variant="body2">The incident stays open until a security_admin releases it.</Typography>}
