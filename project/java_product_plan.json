@@ -565,7 +565,8 @@
     "policy_collection_gaps__hygiene_expiring_words": "java_feature",
     "asa_fortigate_policy_model__lookup_reason_words": "java_feature",
     "time_schedule_objects__fortigate_schedule_group": "java_feature",
-    "failover_controlled_execution__history_filters_switch_state": "java_feature"
+    "failover_controlled_execution__history_filters_switch_state": "java_feature",
+    "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature"
   },
   "converted_lessons": [
     {

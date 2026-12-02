@@ -341,7 +341,7 @@ public final class PolicyPrivacy {
         "snapshot collection incomplete", "work budget exceeded", "object limit", "a member is not matchable", "enclosing group not resolved",
         "object not in snapshot", "member object not in snapshot", "a member is not resolved", "group with exclusion operands not in snapshot", "exclusion operand not resolved", "excluded by an except operand",
         "dynamic or unsupported object type", "empty or dynamic group", "missing address values", "missing service values",
-        PolicyHygiene.ACCESS_ROLE_CONSTRAINT, "ambiguous object values", "unsupported object members");
+        PolicyHygiene.ACCESS_ROLE_CONSTRAINT, "ambiguous object values", "unsupported object members", PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE);
     private static String objectUsageReason(String text) {
         if (OBJECT_USAGE_REASONS.contains(text) || ENGINE_FIXED_REASON.matcher(text).matches()) return text;
         String prefix = "rule cannot be evaluated: ";

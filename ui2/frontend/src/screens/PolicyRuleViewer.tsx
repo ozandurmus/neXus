@@ -183,6 +183,7 @@ export function usageWords(rule: Pick<PolicyRule, "hitCounts" | "hygiene">, now:
 export interface ReasonGroup { key: string; label: string; explain: string }
 export const REASON_GROUPS: readonly ReasonGroup[] = [
   { key: "identity", label: "Identity or dynamic objects", explain: "Access-role, user, category or dynamic matches depend on identity data the stored policy does not hold. An evidence limit, not a rule problem." },
+  { key: "gateway-addresses", label: "Gateway object addresses not complete", explain: "A Check Point gateway or cluster object in this rule has no address list marked complete in the stored snapshot, so the rule cannot be compared with the others. An evidence limit, not a rule fault; a collection that reads the object's full address list clears it." },
   { key: "zone", label: "Zone coverage unproven", explain: "The rule's zones or install-on scope could not be proven against the earlier rules' coverage." },
   { key: "install-on", label: "Install-on target not resolved", explain: "The rule's install-on selector names a target the inventory could not resolve, so which gateways it applies to is not proven." },
   { key: "layers", label: "Layer structure", explain: "Earlier sections or inline layers were not analysed, so what precedes this rule is not proven." },
@@ -206,6 +207,7 @@ export function unknownReasonGroup(reason: string | null | undefined): ReasonGro
   if (/earlier rule/.test(text)) return reasonGroup("earlier");
   // Before the install-on test: "Hit counts are missing for a target." is a counter gap, not a target.
   if (/hit count|counter/.test(text)) return reasonGroup("hits");
+  if (/gateway object/.test(text)) return reasonGroup("gateway-addresses");
   if (/user|identity|access.?role|category|dynamic/.test(text)) return reasonGroup("identity");
   if (/zone/.test(text)) return reasonGroup("zone");
   if (/install.?on|target/.test(text)) return reasonGroup("install-on");
