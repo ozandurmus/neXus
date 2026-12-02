@@ -44,7 +44,8 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
     /**
      * What one claim transaction learned. The caches are updated from it only after the transaction returned, so a
      * transaction that fails at commit leaves no pseudonym in this instance that the table does not hold (V54 kind of
-     * instability). {@code held} is false for the exhaustion answer, which is not stored.
+     * instability). {@code held} false means the candidates are exhausted: nothing is stored and {@code claim} throws
+     * {@link PseudonymRegistryExhaustedException} (it never returns a candidate another raw key holds).
      */
     private record Outcome(String pseudonym, boolean held, List<String> takenByOthers) {}
 
@@ -77,13 +78,12 @@ public final class JooqPseudonymRegistry implements PseudonymRegistry {
                 }
                 takenByOthers.add(candidate);
             }
-            return new Outcome(candidates.get(0), false, takenByOthers);
+            return new Outcome(null, false, takenByOthers);
         });
         for (String candidate : outcome.takenByOthers()) taken.add(kind + "|" + candidate);
-        if (outcome.held()) {
-            taken.add(kind + "|" + outcome.pseudonym());
-            byRaw.put(rawCacheKey, outcome.pseudonym());
-        }
+        if (!outcome.held()) throw new PseudonymRegistryExhaustedException(kind);
+        taken.add(kind + "|" + outcome.pseudonym());
+        byRaw.put(rawCacheKey, outcome.pseudonym());
         return outcome.pseudonym();
     }
 }

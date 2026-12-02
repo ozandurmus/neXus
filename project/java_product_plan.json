@@ -485,6 +485,7 @@
     "aiview_masking_leak_audit__get_route_sweep": "java_debt",
     "aiview_masking_leak_audit__non_get_sweep": "java_debt",
     "aiview_masking_leak_audit__masker_oracles": "java_debt",
+    "aiview_masking_leak_audit__pseudonym_exhaustion": "java_debt",
     "zone_matrix_delivery__steps_1_3": "java_feature",
     "zone_matrix_delivery__steps_4_5": "java_feature",
     "zone_matrix_delivery__step6_report": "java_feature",

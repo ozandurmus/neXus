@@ -281,6 +281,19 @@ public interface ZoneMatrixRunRepository {
                 .findFirst();
     }
 
+    /**
+     * How many finished ({@code COMPLETE} or {@code FAILED}) runs of a policy source against {@code versionId} evaluated
+     * exactly {@code snapshotCollectedAt}. Bounds the one automatic retry of a collection-triggered run (section 5.1).
+     */
+    default int finishedRunCount(String policySourceId, String versionId, Instant snapshotCollectedAt) {
+        return (int) runs(500).stream()
+                .filter(r -> r.policySourceId().equals(policySourceId)
+                        && r.versionId().equals(versionId)
+                        && (STATE_COMPLETE.equals(r.state()) || STATE_FAILED.equals(r.state()))
+                        && Objects.equals(snapshotCollectedAt, r.snapshotCollectedAt()))
+                .count();
+    }
+
     /** The findings of a {@code COMPLETE} run in insertion order; empty for a run in any other state. */
     List<Finding> findingsOf(String completeRunId);
 

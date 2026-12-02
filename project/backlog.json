@@ -802,15 +802,6 @@
       "note": ""
     },
     {
-      "id": "zone_matrix_step_4b2__observed_pins_po",
-      "category": "policy",
-      "title": "[PO] Three OBSERVED_ run-lifecycle pins - done when each is ratified or made a DEFECT pin",
-      "status": "planned",
-      "priority": "P1",
-      "target": "ZONE_MATRIX_CONTRACT 5.1",
-      "note": ""
-    },
-    {
       "id": "aci_segmentation_step1__bank_inputs",
       "category": "policy",
       "title": "[PO] Bank inputs: log export header sample, Phase 2 cutover date - done when in a PO record",

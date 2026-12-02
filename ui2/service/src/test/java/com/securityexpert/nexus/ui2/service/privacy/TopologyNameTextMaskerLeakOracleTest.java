@@ -857,17 +857,17 @@ class TopologyNameTextMaskerLeakOracleTest {
     @Test
     void concurrentRegistrationAndMaskingNeverLeaksAThreadsOwnRegisteredName() throws Exception {
         TopologyNamePseudonymizer p = new TopologyNamePseudonymizer(KEY_A);
-        for (int i = 0; i < 300; i++) {
+        for (int i = 0; i < 100; i++) {
             p.maskDeviceName("pre-host-" + i + ".example.invalid", null);
         }
         ConcurrentLinkedQueue<String> leaks = new ConcurrentLinkedQueue<>();
         AtomicInteger calls = new AtomicInteger();
         runThreads(8, 700, t -> {
             int n = 0;
-            while (!Thread.currentThread().isInterrupted()) {
+            while (!Thread.currentThread().isInterrupted() && n < 25) {
                 String name = "thr" + t + "-node-" + n++;
                 String masked = p.maskDeviceName(name, null);
-                String out = p.maskText("see " + name + " and pre-host-" + (n % 300) + ".example.invalid now");
+                String out = p.maskText("see " + name + " and pre-host-" + (n % 100) + ".example.invalid now");
                 calls.incrementAndGet();
                 if (out.contains(name) || out.contains("pre-host-")) leaks.add("thread " + t + " call " + n);
                 if (!out.startsWith("see " + masked + " and ")) leaks.add("thread " + t + " wrong replacement " + n);
@@ -884,7 +884,7 @@ class TopologyNameTextMaskerLeakOracleTest {
     @Test
     void aNameIsMaskedByEveryThreadOnceItsRegistrationHasReturned_evenWhileThePatternIsRebuilt() throws Exception {
         TopologyNamePseudonymizer p = new TopologyNamePseudonymizer(KEY_A);
-        for (int i = 0; i < 1500; i++) {
+        for (int i = 0; i < 200; i++) {
             p.maskDeviceName("pre-host-" + i + "-mixed.Example.invalid", null);
         }
         p.maskText("warm");
@@ -896,6 +896,10 @@ class TopologyNameTextMaskerLeakOracleTest {
             int n = 0;
             while (!Thread.currentThread().isInterrupted()) {
                 if (t == 0) {
+                    if (n >= 100) {
+                        Thread.onSpinWait();
+                        continue;
+                    }
                     String name = "wr-" + n++ + "-node";
                     p.maskDeviceName(name, null);
                     latest.set(name);

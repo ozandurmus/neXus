@@ -970,6 +970,19 @@ class ZoneMatrixRunServiceTest {
             return Optional.ofNullable(latest).map(Row::toRun);
         }
 
+        @Override public synchronized int finishedRunCount(String policySourceId, String versionId,
+                Instant snapshotCollectedAt) {
+            int n = 0;
+            for (Row r : rows.values()) {
+                if (r.policy.equals(policySourceId) && r.versionId.equals(versionId)
+                        && (STATE_COMPLETE.equals(r.state) || STATE_FAILED.equals(r.state))
+                        && java.util.Objects.equals(snapshotCollectedAt, r.toRun().snapshotCollectedAt())) {
+                    n++;
+                }
+            }
+            return n;
+        }
+
         @Override public synchronized List<Finding> findingsOf(String completeRunId) {
             Row r = rows.get(completeRunId);
             if (r == null || !STATE_COMPLETE.equals(r.state)) return List.of();

@@ -88,8 +88,10 @@ import org.slf4j.LoggerFactory;
  *   <li><b>Triggers</b> ({@code ZM-8}, section 5.1). Publishing an active version submits runs for every evaluable
  *       ({@code CP}, {@code PAN}) policy; {@link #submitCompletedCollections()} polls {@code PolicyCatalog} (which
  *       reflects completed {@code policy_snapshot} writes only, never {@code policy_collection_checkpoint}) and submits
- *       once per new {@code collected_at} against the active version without retrying a {@code FAILED} run on the same
- *       {@code (version_id, snapshot_collected_at)}.</li>
+ *       once per new {@code collected_at} against the active version. A run on the same
+ *       {@code (version_id, snapshot_collected_at)} is not repeated, except that one that ended {@code FAILED}
+ *       {@code POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP} is submitted once more (at most one automatic retry
+ *       per snapshot); any other failure is never retried.</li>
  *   <li><b>Logging</b> ({@code ZM-10}): run id, policy id, version id / number, content sha256, state, failure or
  *       refusal code, counts and duration only; never zone names, blocks, addresses or rule names, and never an
  *       exception message or stack trace.</li>
@@ -593,7 +595,8 @@ public final class ZoneMatrixRunService implements AutoCloseable {
      * {@code collectedAt} is that artefact's collection time (A.4, AF-17).
      * Submits a run against the active version when a policy has a parseable {@code collectedAt}, no {@code RUNNING}
      * run, and no finished ({@code COMPLETE} or {@code FAILED}) run for {@code (policyId, activeVersionId)} that
-     * already evaluated that exact {@code snapshot_collected_at}.
+     * already evaluated that exact {@code snapshot_collected_at}; the one exception is the single bounded retry of a
+     * {@code POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP} run ({@link #retryable}).
      */
     public List<Submission> submitCompletedCollections() {
         if (catalog == null) return List.of();
@@ -622,7 +625,9 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                     runs.latestFinishedForVersion(policy, active.versionId());
             if (latestForVersion.isPresent()
                     && snapCollectedAt.equals(latestForVersion.get().snapshotCollectedAt())) {
-                continue;
+                if (!retryable(latestForVersion.get(), policy, active.versionId(), snapCollectedAt)) continue;
+                LOG.info("zone_matrix_collection_retry policy_id={} version_id={} failure_reason={}",
+                        policy, active.versionId(), latestForVersion.get().failureReason());
             }
             try {
                 Submission sub = submitInternal(policy, active.versionId(), snapCollectedAt);
@@ -636,6 +641,22 @@ public final class ZoneMatrixRunService implements AutoCloseable {
             }
         }
         return List.copyOf(out);
+    }
+
+    /**
+     * One automatic retry per snapshot (section 5.1; orchestrator decision 2026-12-01): a run that ended
+     * {@code FAILED POOL_SATURATED} or {@code INTERRUPTED_AT_STARTUP} produced no result through no fault of the policy,
+     * so the next collection pass submits it once more. Two finished runs of the same
+     * {@code (policy, version, snapshotCollectedAt)} end the automation; every other failure reason is never retried.
+     */
+    private boolean retryable(ZoneMatrixRunRepository.Run latest, String policy, String versionId, Instant snapshotAt) {
+        if (!ZoneMatrixRunRepository.STATE_FAILED.equals(latest.state())) return false;
+        String reason = latest.failureReason();
+        if (!ZoneMatrixRunRepository.FailureReason.POOL_SATURATED.name().equals(reason)
+                && !ZoneMatrixRunRepository.FailureReason.INTERRUPTED_AT_STARTUP.name().equals(reason)) {
+            return false;
+        }
+        return runs.finishedRunCount(policy, versionId, snapshotAt) < 2;
     }
 
     // ---------------------------------------------------------------- stored projections (step 4b-2a)
