@@ -23,6 +23,10 @@
 # ship-queue failed/ or superseded/, or that is unknown everywhere (lane queue, started, done, hold, ship queue and its
 # subfolders) for more than NEXUS_AFTER_UNKNOWN_S (default 6 h), logs `ALERT AFTER-BLOCKED <brief> <dep> <reason>` once and the
 # brief stays queued for the orchestrator to decide. status.sh counts waiting briefs as `briefs waiting after=: N`.
+# WIP limit (PO_DECISION_RECORD_2026_12_02_DELIVERY_SPEED.md decision (4), replacing the fixed NEXUS_SHIP_QUEUE_CAP):
+# the rotating refill and the P1 planner stop while the ship queue holds more than N items (wip_limit). N is the setting
+# wip_limit when set, else ship-queue/WIP_LIMIT (written once a day by daily-metrics.py --write-wip-limit from the stage
+# timestamps: measured ship capacity x wip_capacity_hours, never below wip_floor), else wip_floor (default 3).
 # The file only defines functions when sourced (tests); it runs the loop when executed.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 Q=$OPS_STATE/lane-queue; L=$OPS_STATE/logs; SQ=$OPS_STATE/ship-queue; REPO=$OPS_REPO
@@ -48,12 +52,82 @@ quota_hit() {
 PERM_RE='auto-denied|\[argon\] FAILED: a permission'
 INFRA_RE='failed to start conversation|empty conversation id|ECONNRESET|connection reset|connection refused|service unavailable|overloaded_error|bad gateway|network is unreachable|could not resolve host|TLS handshake timeout|^error: interrupted$'
 
+# Failure class 15 (review 2026-12-02: a usage limit killed long lanes, which then counted as done): the Claude CLI's own
+# usage-limit line ("You've hit your 5-hour limit · resets 3am (Europe/Istanbul)", "... hit your weekly limit ...",
+# "Claude AI usage limit reached|<epoch>"). Only a line that STARTS with that wording and is one of the last 3 output lines
+# before the exit line counts: the CLI prints it instead of the final report, while a model's report that merely names a
+# limit never starts with it (2026-11-26 lesson above). agy's own RESOURCE_EXHAUSTED/AGY_ERROR lines stay QUOTA.
+USAGE_LIMIT_RE="^[[:space:]]*((You('|’)ve |You have )?hit your [A-Za-z0-9 -]*limit|(Claude (AI )?)?usage limit|[A-Za-z0-9-]+ limit reached)"
+# usage_limit_line <nohup-log>: that line, or nothing.
+usage_limit_line() {
+  grep -vE '^\[(argon|lane)\] ' "$1" 2>/dev/null | grep -v '^[[:space:]]*$' | tail -3 | grep -iE "$USAGE_LIMIT_RE" \
+    | grep -vE '^[[:space:]]*(RESOURCE_EXHAUSTED|AGY_ERROR|error:)' | awk 'length($0) <= 300' | tail -1
+}
+# usage_reset_epoch <line>: the epoch of the reset the line names ("|<epoch>", "resets 3am (Zone/City)", "resets at 3:30pm",
+# "resets Dec 4, 9am"); a line without a readable reset time gives now + NEXUS_USAGE_LIMIT_PAUSE_S (default 3600), so the
+# runner looks again within the hour. NEXUS_NOW_EPOCH pins "now" (tests).
+usage_reset_epoch() {
+  python3 - "$1" "${NEXUS_NOW_EPOCH:-}" "${NEXUS_USAGE_LIMIT_PAUSE_S:-3600}" <<'PY' 2>/dev/null || echo $(( $(date +%s) + ${NEXUS_USAGE_LIMIT_PAUSE_S:-3600} ))
+import datetime as dt, re, sys, time
+line, now_s, pause = sys.argv[1], sys.argv[2], int(sys.argv[3] or 3600)
+now = float(now_s) if now_s else time.time()
+def out(epoch):
+    print(int(epoch) if epoch > now else int(now + pause)); sys.exit(0)
+m = re.search(r"\|(\d{10})\b", line)
+if m:
+    out(int(m.group(1)))
+months = "jan feb mar apr may jun jul aug sep oct nov dec".split()
+m = re.search(r"resets?\s+(?:at\s+)?(?:(" + "|".join(months) + r")[a-z]*\.?\s+(\d{1,2}),?\s+(?:at\s+)?)?"
+              r"(\d{1,2})(?::(\d{2}))?\s*(am|pm)?(?:\s*\(([A-Za-z_]+(?:/[A-Za-z_+-]+)*)\))?", line, re.I)
+if not m or (m.group(5) is None and m.group(4) is None):
+    out(0)
+mon, day, hour, minute, ampm, zone = m.groups()
+hour, minute = int(hour), int(minute or 0)
+if ampm:
+    hour = hour % 12 + (12 if ampm.lower() == "pm" else 0)
+tz = None
+if zone:
+    try:
+        from zoneinfo import ZoneInfo
+        tz = ZoneInfo(zone)
+    except Exception:
+        tz = None
+base = dt.datetime.fromtimestamp(now, tz) if tz else dt.datetime.fromtimestamp(now).astimezone()
+if mon:
+    when = base.replace(month=months.index(mon[:3].lower()) + 1, day=int(day), hour=hour, minute=minute, second=0, microsecond=0)
+    if when.timestamp() < now - 86400:
+        when = when.replace(year=when.year + 1)
+else:
+    when = base.replace(hour=hour, minute=minute, second=0, microsecond=0)
+    if when.timestamp() <= now:
+        when += dt.timedelta(days=1)
+out(when.timestamp())
+PY
+}
+# usage_paused: 0 while lane-queue/PAUSED_UNTIL names a reset time still ahead; removes it once that time has passed.
+usage_paused() {
+  local f="$Q/PAUSED_UNTIL" reset_at
+  [ -e "$f" ] || return 1
+  reset_at=$(head -1 "$f" | awk '{print $1}'); case "$reset_at" in ''|*[!0-9]*) reset_at=0;; esac
+  [ "$(date +%s)" -lt "$reset_at" ] && return 0
+  rm -f "$f"; log "usage-limit pause over -> lanes start again"; return 1
+}
+# usage_pause <epoch> <lane>: pause lane starts until <epoch> (a later reset already recorded wins).
+usage_pause() {
+  local f="$Q/PAUSED_UNTIL" cur
+  cur=$(head -1 "$f" 2>/dev/null | awk '{print $1}'); case "$cur" in ''|*[!0-9]*) cur=0;; esac
+  [ "$1" -gt "$cur" ] && printf '%s usage limit hit by %s\n' "$1" "$2" > "$f"
+  return 0
+}
+
 # lane_outcome <nohup-log>: one word for how a lane ended. RUNNING = no "[argon] exit=" line yet.
 lane_outcome() {
   local f=$1 line rc
   line=$(grep '^\[argon\] exit=' "$f" 2>/dev/null | tail -1)
   [ -n "$line" ] || { echo RUNNING; return 0; }
   rc=${line#*exit=}; rc=${rc%% *}
+  # Class 15: a usage-limit line makes the lane NOT done, whatever its exit code and duration.
+  [ -n "$(usage_limit_line "$f")" ] && { echo USAGE_LIMIT; return 0; }
   [ "$rc" = 0 ] && { echo OK; return 0; }
   # A refused permission also ends exit=3 ("no change"): lane 512 (fix-414, 2026-11-24) vanished into done/ silently.
   grep -qE "$PERM_RE" "$f" && { echo PERMISSION_DENIED; return 0; }
@@ -98,6 +172,16 @@ finish_lane() {
   # no commit ends NO_CHANGE, which is as good as OK here.
   case "$out" in OK|NO_CHANGE) grep -q '^planner_out=1' "$Q/started/$n.meta" 2>/dev/null && collect_planner_out "$n";; esac
   case "$out" in
+    USAGE_LIMIT)
+      # Class 15 (review 2026-12-02): the brief goes back unchanged (its meta without the start-time lines), every time --
+      # a usage limit is not the lane's fault -- and no lane starts until the reset time the line names.
+      local uline reset_at
+      uline=$(usage_limit_line "$L/q-$n.nohup"); reset_at=$(usage_reset_epoch "$uline")
+      requeue_lane "$n" "$s"
+      [ -e "$Q/$n.meta" ] && sed_inplace '/^label=/d;/^all_time=/d;/^queued_as=/d;/^agy_model=/d' "$Q/$n.meta"
+      usage_pause "$reset_at" "$n"
+      log "USAGE LIMIT in $n after ${age}s -> brief re-queued unchanged; lane starts paused until $(date -r "$reset_at" '+%F %T' 2>/dev/null || date -d "@$reset_at" '+%F %T' 2>/dev/null): $(printf '%s' "$uline" | cut -c1-160)"
+      archive_lane "$n" "$s" "USAGE_LIMIT_REQUEUED"; return 0;;
     QUOTA)
       # Every lane that hit the quota goes back to the queue once (2026-11-25: the second lane of the same agy quota window
       # was archived FAILED and lost); a second quota hit on the same lane is FAILED, so a Claude quota cannot loop.
@@ -255,6 +339,26 @@ agy_state_blob() {
   } | head -c 40000
 }
 
+# wip_limit (ops_lib.sh): N of decision (4) above.
+# wip_refresh: recompute ship-queue/WIP_LIMIT once a day (daily-metrics.py, the last 24 h of stage timestamps).
+wip_refresh() {
+  [ -n "$(find "$SQ/WIP_LIMIT" -mmin -1440 2>/dev/null)" ] && return 0
+  [ -n "$(find "$Q/.wip-refresh" -mmin -60 2>/dev/null)" ] && return 0   # a failing run is retried hourly, not every minute
+  touch "$Q/.wip-refresh"
+  python3 "$OPS_DIR/daily-metrics.py" --write-wip-limit >> "$L/wip-limit.log" 2>&1 && log "WIP limit recomputed: $(head -1 "$SQ/WIP_LIMIT" 2>/dev/null)"
+  return 0
+}
+# wip_blocked <ship-queue-depth>: 0 (and one log line per change) while the ship queue is over the WIP limit.
+wip_blocked() {
+  local lim src; read -r lim src < <(wip_limit)
+  if [ "$1" -gt "$lim" ]; then
+    [ -e "$Q/.wip-blocked" ] || { touch "$Q/.wip-blocked"; log "WIP LIMIT: ship queue $1 > $lim ($src); refill and planner stop"; }
+    return 0
+  fi
+  [ -e "$Q/.wip-blocked" ] && { rm -f "$Q/.wip-blocked"; log "WIP LIMIT: ship queue $1 <= $lim ($src); refill and planner resume"; }
+  return 1
+}
+
 # Refill (PO 2026-11-22: work runs back to back): without NO_REFILL, with fewer than 4 briefs queued and no refill lane
 # queued or running, queue one rotating refill lane (p1 -> debt -> backlog -> review), at most every 5 minutes. With
 # NO_REFILL (PO 2026-11-24) the rotating refill stops and only the P1 planner runs (planner_due).
@@ -264,8 +368,9 @@ maybe_refill() {
   last=$(file_mtime "$Q/.last-refill")
   sq=$(ls "$SQ"/*.ship 2>/dev/null | wc -l | tr -d ' ')
   planner_due "$qn" "$last" && pd=1
-  # Do not outrun the ship pipeline: no refill while NEXUS_SHIP_QUEUE_CAP (default 10) or more lanes wait to ship.
-  if { [ "$pd" = 1 ] || { [ ! -e "$Q/NO_REFILL" ] && [ "$qn" -lt 4 ]; }; } && [ "$sq" -lt "${NEXUS_SHIP_QUEUE_CAP:-10}" ] \
+  # Do not outrun the ship pipeline: no refill and no planner while the ship queue is over the WIP limit (decision (4)).
+  wip_refresh
+  if { [ "$pd" = 1 ] || { [ ! -e "$Q/NO_REFILL" ] && [ "$qn" -lt 4 ]; }; } && ! wip_blocked "$sq" \
      && ! ls "$Q"/*-refill-*.brief "$Q"/started/*-refill-*.brief 2>/dev/null | grep -q . && [ $(( $(date +%s) - last )) -gt 300 ]; then
     prev=$(cat "$Q/.last-refill-kind" 2>/dev/null); case "$prev" in p1) kind=debt;; debt) kind=backlog;; backlog) kind=review;; *) kind=p1;; esac
     [ "$pd" = 1 ] && kind=p1
@@ -303,12 +408,16 @@ agy_limited() {
   [ -e "$f" ] && [ $(( $(date +%s) - $(file_mtime "$f") )) -lt "${NEXUS_AGY_MODEL_REST_S:-900}" ]
 }
 
-# after_state <lane>: shipped | failed | superseded | pending (known somewhere in the pipeline) | unknown.
+# after_state <lane>: shipped | failed | superseded | reland | pending (known somewhere in the pipeline) | unknown, of the
+# lane the dependency resolves to (after_resolve in ops_lib.sh): an item moved to reland/ follows its port lane, an item
+# superseded by containment follows the item that contains it; neither raises AFTER-BLOCKED while that lane is pending.
 after_state() {
-  local d=$1 f
+  local d f
+  d=$(after_resolve "$1")
   after_shipped "$d" && { echo shipped; return; }
   [ -e "$SQ/failed/$d.ship" ] && { echo failed; return; }
   [ -e "$SQ/superseded/$d.ship" ] && { echo superseded; return; }
+  [ -e "$SQ/reland/$d.ship" ] && { echo reland; return; }   # no port lane was queued for it (estate, third port)
   for f in "$Q/$d.brief" "$Q/started/$d.brief" "$Q/done/$d.brief" "$Q/done/$d.brief".* "$Q/hold/$d.brief" "$SQ/$d.ship" \
            "$SQ/held/$d.ship" "$SQ"/inflight/*/"$d.ship" "$SQ/done/$d.ship"; do
     [ -e "$f" ] && { echo pending; return; }
@@ -332,7 +441,7 @@ after_waits() {
     st=$(after_state "$d")
     case "$st" in
       shipped) ;;
-      failed|superseded) after_blocked "$n" "$d" "dependency-in-ship-queue-$st";;
+      failed|superseded|reland) after_blocked "$n" "$d" "dependency-in-ship-queue-$st";;
       unknown)
         u="$Q/.after-$n.unknown.$d"; [ -e "$u" ] || touch "$u"
         [ $(( $(date +%s) - $(file_mtime "$u") )) -gt "${NEXUS_AFTER_UNKNOWN_S:-21600}" ] && after_blocked "$n" "$d" "dependency-unknown-over-$(( ${NEXUS_AFTER_UNKNOWN_S:-21600} / 3600 ))h";;
@@ -479,6 +588,8 @@ lane_main() {
     finish_pass
     # PAUSED: no new lane starts (2026-11-20: agy quota exhausted and headless claude auth expired drained the queue).
     if [ -e "$Q/PAUSED" ]; then sleep 60; continue; fi
+    # PAUSED_UNTIL: a usage limit (class 15) pauses lane starts until the reset time it named.
+    if usage_paused; then sleep 60; continue; fi
     # An EMPTY ENGINE_CLAUDE is the runner's own quota switch (a person's switch carries a reason line): agy quotas reset
     # within minutes ("Resets in 10m"), so after NEXUS_AGY_QUOTA_BACKOFF_S (default 20 min) agy takes lanes again.
     if [ -e "$Q/ENGINE_CLAUDE" ] && [ ! -s "$Q/ENGINE_CLAUDE" ] \

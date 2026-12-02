@@ -13,6 +13,10 @@ report schema, exit code PASS, same tree id, same check manifest). On top of it 
 skipped by a flag such as `--integration skip`) and come from a profile that covers the pretest (`lane` or `pretest`).
 A multi-item batch is a tree no single lane report was made for, so in practice it runs the pretest; only an item set
 whose reports all name the shipped tree is reused.
+
+Single-tree reuse (PO decision record 2026-12-02 policy 7): a lone item ships its exact harness-tested tree whenever
+origin/main has not moved since the lane's base (ship-runner.sh logs "EXACT TREE"); its report is then reused here and
+shipq3.sh runs only the smoke (project-state governance checks) instead of nothing or the full pretest.
 """
 from __future__ import annotations
 
@@ -74,7 +78,9 @@ def decide(worktree: Path, items_dir: Path, harness=None) -> tuple:
         if report.get("profile") not in COVERING_PROFILES:
             return False, "%s: report profile %s does not cover the pretest" % (name, report.get("profile"))
         names.append(name)
-    return True, "tree %s covered by the PASS report(s) of %s" % (tree[:12], " ".join(names))
+    if len(names) == 1:
+        return True, "lone item %s ships its exact harness-tested tree %s; pretest is a smoke" % (names[0], tree[:12])
+    return True, "tree %s covered by the PASS report(s) of %s; pretest is a smoke" % (tree[:12], " ".join(names))
 
 
 def main(argv: list | None = None) -> int:

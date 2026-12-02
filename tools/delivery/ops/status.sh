@@ -17,6 +17,11 @@ if command -v launchctl >/dev/null 2>&1; then runners=$(launchctl list 2>/dev/nu
 [ -e "$LQ/AGY_ONLY" ] && echo "AGY_ONLY on"
 echo "runners: $runners/2  paused: $(ls "$SQ/PAUSED" "$LQ/PAUSED" 2>/dev/null | xargs -n1 basename 2>/dev/null | tr '\n' ' ')"
 echo "lanes running $(cnt "$LQ"/started/*.brief)  lane briefs $(cnt "$LQ"/*.brief)  ship queue $(cnt "$SQ"/*.ship)  held $(cnt "$SQ"/held/*.ship)  failed $(cnt "$SQ"/failed/*.ship)  inflight $(cnt -d "$SQ"/inflight/*/)"
+# WIP limit (PO decision record 2026-12-02 (4)): refill and the planner stop while the ship queue is over it.
+read -r wl ws < <(wip_limit); sqn=$(cnt "$SQ"/*.ship)
+echo "WIP limit $wl ($ws): ship queue $sqn -> refill $([ "$sqn" -gt "$wl" ] && echo stopped || echo allowed)"
+aged_list "ship superseded" "$SQ"/superseded/*.ship
+aged_list "ship reland (early conflict, port lane queued)" "$SQ"/reland/*.ship
 # Briefs that wait for an after=<lane> lane to ship are queued work, not idle capacity (lane-runner.sh header).
 waiting=0; for b in "$LQ"/*.brief; do [ -e "$b" ] && after_waiting "${b%.brief}.meta" && waiting=$((waiting + 1)); done
 echo "briefs waiting after=: $waiting"

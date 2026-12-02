@@ -521,6 +521,8 @@ def ship(monkeypatch, tmp_path):
     events = []
     ship_doubles(monkeypatch, text("ui2/service/A.java"), events)
     monkeypatch.setattr(so, "STATE_DIR", tmp_path)
+    # On by default until per-lane semgrep/gitleaks ship (review 2026-12-02 of the decision record 2026-12-02 (3)).
+    monkeypatch.setenv("NEXUS_SECURITY_PREGATE_PREMERGE", "1")
     handles = []
 
     class Handle:
@@ -559,6 +561,25 @@ def test_ship_merges_the_scanned_commit_only(ship):
     # The runner is closed (joined) on the passing path too, before the merge.
     assert handles[0].closed == 1
     assert [e[0] for e in events].index("pregate-close") < [e[:3] for e in events].index(("gh", "pr", "merge"))
+
+
+def test_the_premerge_pregate_is_on_unless_explicitly_turned_off(monkeypatch):
+    """Review 2026-12-02: the pregate stays ON until lane G1599 ships per-lane semgrep/gitleaks; only "0" turns it off."""
+    monkeypatch.delenv("NEXUS_SECURITY_PREGATE_PREMERGE", raising=False)
+    assert so._premerge_pregate_enabled()
+    for value, on in (("1", True), ("", True), ("0", False), (" 0 ", False)):
+        monkeypatch.setenv("NEXUS_SECURITY_PREGATE_PREMERGE", value)
+        assert so._premerge_pregate_enabled() is on
+
+
+def test_a_ship_with_the_pregate_turned_off_never_starts_it(ship, monkeypatch):
+    """PO decision record 2026-12-02 (3), once turned off (security_pregate_premerge=0): the ship merges without a
+    pre-merge scan and the deploy still runs its own gate."""
+    events, handles, ship_args = ship
+    monkeypatch.setenv("NEXUS_SECURITY_PREGATE_PREMERGE", "0")
+    assert so._ship(ship_args()) == 0
+    assert handles == [] and not any(e[0] == "verdict" for e in events)
+    assert any(e[:3] == ("gh", "pr", "merge") for e in events) and ("deploy",) in events
 
 
 def test_failed_preview_cancels_the_pregate(ship, monkeypatch):

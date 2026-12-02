@@ -3,6 +3,7 @@ harness gate's exit-code mapping (stub lane_harness.py), the repair turn and its
 rule, and the ship pretest reusing a harness PASS for the exact shipped tree."""
 import json
 import os
+import re
 import sys
 import time
 from pathlib import Path
@@ -93,8 +94,12 @@ def test_pass_writes_a_ship_entry_bound_to_the_report(ops):
     entry = fields(ops.sq / f"{LANE}.ship")
     assert entry["branch"] == f"lane/q-{LANE}" and entry["name"] == LANE and entry["harness"] == "PASS"
     assert entry["harness_report"] == str(ops.logs / f"harness-{LANE}.json")
-    # The repo's own fixes stay: the person's path approval and a returned review travel with the entry.
-    assert entry["allow_paths"] == "1" and entry["title"] == "T" and entry["review_returned"] == "1"
+    # A returned review travels with the entry; the person's path approval never does (class 6, PO decision record
+    # 2026-12-02): only the orchestrator writes allow_paths/approved/prio on a ship record.
+    assert entry["title"] == "T" and entry["review_returned"] == "1"
+    assert "allow_paths" not in entry and "approved" not in entry and "prio" not in entry
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}", entry["queued_at"])
+    assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d{4}", entry["harness_done_at"])
     assert f"HARNESS PASS {LANE}" in log and "ship-queued" in log
     call = harness_calls(ops)[0]
     assert "--keep-going" in call and "--allow-paths" in call and "--fetch" in call and f"--lane-name {LANE}" in call
@@ -418,7 +423,8 @@ def test_planner_never_stacks_on_a_queued_or_running_refill(ops):
 def test_planner_respects_the_5_minute_spacing_and_the_ship_backlog(ops):
     planner_env(ops)
     assert refill(ops, last_age=60) == []
-    for i in range(10):
+    # No measured WIP limit yet: wip_default 10 (review 2026-12-02); refill stops above it.
+    for i in range(11):
         (ops.sq / f"x{i}.ship").write_text("b\n")
     assert refill(ops, last_age=3600) == []
 
@@ -571,17 +577,20 @@ def test_missing_report_entry_or_items_runs_the_pretest(ops, shipped, tmp_path):
     assert reuse(ops, wt, items)[0] == 1
 
 
-def test_shipq3_skips_jt_when_the_harness_pass_covers_the_tree(ops, shipped):
+@pytest.mark.parametrize("smoke,green", [("echo smoke-ran", True), ("echo smoke-ran; exit 4", False)])
+def test_shipq3_skips_jt_and_runs_only_the_smoke_when_the_harness_pass_covers_the_tree(ops, shipped, smoke, green):
+    # Single-tree reuse (PO decision record 2026-12-02 policy 7): the pretest of an exactly harness-tested tree is a smoke.
     wt, items = shipped
     add_item(ops, items, "lane-a", wt)
     jt = ops.fake("jt-fake", 'echo called >> "$NEXUS_JT_CALLED"; echo "java tests 1 failures 0"')
     called = ops.tmp / "jt-called"
     out = ops.tmp / "pretest.out"
     r = ops.source("shipq3.sh", f'pretest_decide "{wt}" "{items}"\npretest_execute "{wt}" "" "" "{out}" && echo GREEN',
-                   extra_env={"NEXUS_JT": str(jt), "NEXUS_JT_CALLED": str(called)})
-    assert r.returncode == 0, r.stderr
-    assert r.stdout.startswith("PRETEST reused harness report:") and "GREEN" in r.stdout
-    assert not called.exists() and out.read_text().startswith("PRETEST reused harness report:")
+                   extra_env={"NEXUS_JT": str(jt), "NEXUS_JT_CALLED": str(called), "NEXUS_PRETEST_SMOKE": smoke})
+    assert r.stdout.startswith("PRETEST reused harness report: lone item lane-a") and ("GREEN" in r.stdout) is green
+    text = out.read_text()
+    assert not called.exists() and text.startswith("PRETEST smoke (harness report reused:") and "smoke-ran" in text
+    assert ("smoke-ok" in text) is green and ("tools-FAIL smoke" in text) is not green
 
 
 def test_shipq3_runs_jt_when_the_reports_do_not_cover_the_tree(ops, shipped):
