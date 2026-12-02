@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.persistence.jobrecords;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.ManualAdmission;
 import com.securityexpert.nexus.ui2.platform.ScheduledBackupWindowPolicy;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerWindowGuard;
 import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
@@ -45,6 +46,7 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
                 last_heartbeat_at = now(),
                 lease_owner_generation = (SELECT generation FROM owner_control WHERE module=ui2_job_module(jobs.capability_id)),
                 admitted_window_end = CASE
+                  WHEN jobs.trigger_window_exemption IS NOT NULL THEN NULL
                   WHEN jobs.resume_eligible_until IS NOT NULL AND clock_timestamp() < jobs.resume_eligible_until
                   THEN jobs.admitted_window_end
                   WHEN jobs.window_bypass_role IS NOT NULL THEN NULL
@@ -56,7 +58,15 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
             WHERE job_id = (
                 SELECT job_id FROM jobs, inventory_claim_lock
                 WHERE state = 'REQUESTED'
-                  AND CASE WHEN resume_eligible_until IS NOT NULL AND clock_timestamp() < resume_eligible_until THEN true
+                  AND CASE WHEN trigger_window_exemption IS NOT NULL THEN
+                    NOT (clock_timestamp() >= CAST({10} AS timestamptz) AND clock_timestamp() < CAST({11} AS timestamptz))
+                    AND COALESCE((SELECT s.enabled FROM event_trigger_settings s
+                      WHERE s.level = 'GLOBAL' AND s.setting_key = 'GLOBAL'), false)
+                    AND COALESCE((SELECT s.enabled FROM event_trigger_settings s
+                      WHERE s.level = 'VENDOR' AND s.setting_key = jobs.trigger_vendor), false)
+                    AND COALESCE((SELECT s.enabled FROM event_trigger_settings s
+                      WHERE s.level = 'EVENT_SOURCE' AND s.setting_key = jobs.trigger_event_source_id), false)
+                  WHEN resume_eligible_until IS NOT NULL AND clock_timestamp() < resume_eligible_until THEN true
                   WHEN
                     (submitted_by_actor_fingerprint = {7} AND capability_id = ANY(string_to_array({6}, ',')))
                     OR (submitted_by_actor_fingerprint = {8} AND capability_id = {9})
@@ -141,6 +151,12 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
             if (!storedData && !windows.isOpen(now) && !ScheduledBackupWindowPolicy.isOpen(now)
                     && !bypassQueued(dsl, joined)) return Optional.empty();
             var backupStart = ScheduledBackupWindowPolicy.start(now);
+            // An event-triggered job (trigger_window_exemption) is never claimed inside the 01:45-03:00 backup blackout.
+            // The pod clock picks the day; clock_timestamp() in the statement decides membership. The interval never spans
+            // midnight, so a wrong answer needs more than 1 h 45 min of skew between the pod and PostgreSQL.
+            var today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
+            var blackoutStart = today.atTime(EventTriggerWindowGuard.BACKUP_BLACKOUT_START).atZone(JobWindowPolicy.ZONE_ID);
+            var blackoutEnd = today.atTime(EventTriggerWindowGuard.BACKUP_BLACKOUT_END).atZone(JobWindowPolicy.ZONE_ID);
             // Same statement; for stored-data work the window end is simply never reached during this claim.
             var windowEnd = storedData ? now.atZone(JobWindowPolicy.ZONE_ID).plusDays(1)
                     : windows.slotStart(now).plusMinutes(windows.windowMinutes());
@@ -148,7 +164,8 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
                     windowEnd.toOffsetDateTime(),
                     backupStart.toOffsetDateTime(), backupStart.plusHours(1).toOffsetDateTime(),
                     String.join(",", ScheduledBackupWindowPolicy.FLEET_JOB_TYPES), ScheduledBackupWindowPolicy.ACTOR,
-                    ScheduledBackupWindowPolicy.MDS_ACTOR, ScheduledBackupWindowPolicy.MDS_EXPORT);
+                    ScheduledBackupWindowPolicy.MDS_ACTOR, ScheduledBackupWindowPolicy.MDS_EXPORT,
+                    blackoutStart.toOffsetDateTime(), blackoutEnd.toOffsetDateTime());
             var claimed = rows.stream().findFirst()
                     .map(row -> new ClaimedJobRow(row.get("job_id", String.class), row.get("lease_epoch", Long.class)));
             // Argon review 2026-10-20 P2-1: an administrator's job submitted outside business hours carries no
@@ -187,10 +204,12 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
     /**
      * A cheap read (partial indexes jobs_window_bypass_requested and jobs_resume_eligible_requested), never a claim:
      * the claim stays the one statement. Outside every window it finds an administrator's manual job, or a job that a
-     * drain or admission contention deferred after an in-window claim and that is still inside its resume grace (V263).
+     * drain or admission contention deferred after an in-window claim and that is still inside its resume grace (V263),
+     * or an event-triggered job (trigger_window_exemption; the claim statement then decides on the kill-switch rows and
+     * the backup blackout, so a queued exempt job only makes the statement run, never claims it by itself).
      */
     static final String BYPASS_QUEUED_SQL = "select 1 as queued from jobs where state = 'REQUESTED' "
-            + "and (window_bypass_role is not null or resume_eligible_until > now()) "
+            + "and (window_bypass_role is not null or resume_eligible_until > now() or trigger_window_exemption is not null) "
             + "and capability_id = any(string_to_array({0}, ',')) limit 1";
 
     private static boolean bypassQueued(org.jooq.DSLContext dsl, String joined) {

@@ -31,6 +31,7 @@ public final class ClaimStatementText {
                 last_heartbeat_at = now(),
                 lease_owner_generation = (SELECT generation FROM owner_control WHERE module=ui2_job_module(jobs.capability_id)),
                 admitted_window_end = CASE
+                  WHEN jobs.trigger_window_exemption IS NOT NULL THEN NULL
                   WHEN jobs.resume_eligible_until IS NOT NULL AND clock_timestamp() < jobs.resume_eligible_until
                   THEN jobs.admitted_window_end
                   WHEN jobs.window_bypass_role IS NOT NULL THEN NULL
@@ -42,7 +43,15 @@ public final class ClaimStatementText {
             WHERE job_id = (
                 SELECT job_id FROM jobs, inventory_claim_lock
                 WHERE state = 'REQUESTED'
-                  AND CASE WHEN resume_eligible_until IS NOT NULL AND clock_timestamp() < resume_eligible_until THEN true
+                  AND CASE WHEN trigger_window_exemption IS NOT NULL THEN
+                    NOT (clock_timestamp() >= CAST({10} AS timestamptz) AND clock_timestamp() < CAST({11} AS timestamptz))
+                    AND COALESCE((SELECT s.enabled FROM event_trigger_settings s
+                      WHERE s.level = 'GLOBAL' AND s.setting_key = 'GLOBAL'), false)
+                    AND COALESCE((SELECT s.enabled FROM event_trigger_settings s
+                      WHERE s.level = 'VENDOR' AND s.setting_key = jobs.trigger_vendor), false)
+                    AND COALESCE((SELECT s.enabled FROM event_trigger_settings s
+                      WHERE s.level = 'EVENT_SOURCE' AND s.setting_key = jobs.trigger_event_source_id), false)
+                  WHEN resume_eligible_until IS NOT NULL AND clock_timestamp() < resume_eligible_until THEN true
                   WHEN
                     (submitted_by_actor_fingerprint = {7} AND capability_id = ANY(string_to_array({6}, ',')))
                     OR (submitted_by_actor_fingerprint = {8} AND capability_id = {9})
