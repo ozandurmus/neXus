@@ -118,3 +118,10 @@ ingress selection (`Q9`), and the Phase 1 Check Point pilot (`Q3`). The underlyi
 2. **Select `Q1 = Option 1B` (Splunk HTTPS webhook `443`) + `Q9 = 443`:** when `FC-1` shows no usable pre-SIEM syslog tier (or `1A` is unavailable), `FC-2` confirms `cp_op7_ingested=true`, `FC-3` confirms Splunk preserves an opaque non-hostname ID or enrolled `opaque_emitter_key` (`splunk_only_host_dvc=false`), **and** `FC-4` confirms sub-minute real-time webhook alerts over `443` are permitted.
 3. **Select `Q1 = Option 1C` (Direct CP R82 MDS `TLS_MUTUAL` `6514`) + `Q9 = 9A`:** only if neither `1A` nor `1B` qualifies **and** `FC-5` proves `cp_r82_audit_only_filter_verified=true` with `cp_traffic_log_leak_count=0` and per-Domain `Profile A` mTLS certs.
 4. **HOLD (Do Not Proceed to Intake Implementation):** if `FC-3` shows hostname-only identity (`NOT_EVALUABLE`) across all candidate paths, or if `1C` is selected without `FC-5` proving an audit-only stream (`cp_traffic_log_leak_count=0`).
+
+---
+
+## Amendments (append-only)
+
+- 2026-11-30 (PO APPROVED 23:45): §2 fact-check sequencing waived for the Check Point pilot only; V291 may precede
+  the fact check. See `PO_DECISION_RECORD_2026_11_30_EVENT_TRIGGER_CP_PILOT_FACT_CHECK_WAIVER.md`.

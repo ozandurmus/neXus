@@ -972,6 +972,15 @@
       "priority": "P3",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__claim_column_and_settings",
+      "category": "policy",
+      "title": "Event trigger safeguards 1 and 4: dedicated claim column (jobs.trigger_window_exemption) and the audited kill-switch settings table, claim SQL",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

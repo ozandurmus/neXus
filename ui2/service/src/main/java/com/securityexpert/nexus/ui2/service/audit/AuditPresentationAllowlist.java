@@ -189,6 +189,7 @@ public final class AuditPresentationAllowlist {
                     "precheck_results", "reconciliation_ref", "resume_eligible_until", "ssh_identity_unverified", "state",
                     "submitted_at", "submitted_by_actor_fingerprint", "submitted_in_business_hours",
                     "target_device_id", "target_kind", "target_ref", "terminal_reason",
+                    "trigger_event_id", "trigger_event_source_id", "trigger_vendor", "trigger_window_exemption",
                     "window_bypass_role")),
             Map.entry("lifecycle_catalog", Set.of(
                     "catalog_id", "end_of_engineering", "end_of_sale", "end_of_support",
