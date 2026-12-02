@@ -178,7 +178,7 @@ finish_batch() {
   # Back into the queue (mv keeps the mtime, so the order holds); the decisions below annotate or move them there.
   for i in "${!ok[@]}"; do mv "${ok[$i]}" "$SQ/"; ok[$i]="$SQ/$(basename "${ok[$i]}")"; done
   rm -rf "$D"
-  why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|HTTP (429|5[0-9][0-9])|Too Many Requests' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
+  why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|git push .* failed|HTTP (408|429|5[0-9][0-9])|Too Many Requests|RPC failed|remote end hung up|unexpected disconnect|Could not resolve host' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
   # A deploy-gate (security gate) failure AFTER the merge is a code failure, never infrastructure (review 2026-12-02): the
   # change is on main, so a re-queued item would only reach done/ through the "already on main" path, as if it had shipped.
   if deploy_gate_failed_after_merge "$ID" "$why"; then deploy_gate_failure "$ID" "$why"; return 0; fi
@@ -204,7 +204,7 @@ finish_batch() {
   fi
   if ! echo "$why" | grep -q 'unit tests did not pass' && ! grep -q '^PREVIEW E2E FAILED TEST:' "$L/ship-$ID.log" 2>/dev/null \
      && [ "$sec_pregate_blocked" -eq 0 ] \
-     && echo "$why" | grep -qiE 'preview e2e failed|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (429|5[0-9][0-9])|Too Many Requests|Bad Gateway'; then
+     && echo "$why" | grep -qiE 'preview e2e failed|security gate|still running|rebase|could not resolve|Connection|timed out|ssh|previous ship rolled back|GraphQL|api.github.com|pull request not merged|still pending|cancelled|could not open the pull request|HTTP (408|429|5[0-9][0-9])|Too Many Requests|Bad Gateway|RPC failed|remote end hung up|unexpected disconnect'; then
     infra=$((infra + 1))
     if [ "$infra" -ge 2 ]; then touch "$SQ/PAUSED"; log "PAUSED: two infrastructure failures in a row; items stay queued (rm $SQ/PAUSED to resume)"; fi
     return 0
@@ -466,6 +466,46 @@ is_later() {
   if [ "$sa" -gt 0 ] && [ "$sb" -gt 0 ] && [ "$sa" != "$sb" ]; then [ "$sb" -gt "$sa" ]; return; fi
   [ "$(file_mtime "$2")" -gt "$(file_mtime "$1")" ]
 }
+# ---- loop speed (lane G1646): book finished batches inside long passes, cached ancestry, timing, start re-checks --------
+# timed <phase> <cmd...>: run it and log "TIMING loop_<phase> <seconds>" so a slow phase is visible in the runner log.
+timed() { local ph=$1 t0=$SECONDS; shift; "$@"; local rc=$?; log "TIMING loop_$ph $((SECONDS - t0))"; return $rc; }
+# book_finished: finish every in-flight batch whose shipq3 wrote DONE (cheap: one grep per batch). Called at the loop top
+# and from inside the long passes so a finished batch is booked within a few items, not after the whole pass.
+book_finished() {
+  local d
+  for d in "$SQ"/inflight/*/; do [ -d "$d" ] && finish_batch "$(basename "$d")"; done
+  return 0
+}
+# book_every <counter-var> <n>: call book_finished every n-th call.
+BOOK_TICK=0
+book_every() { BOOK_TICK=$((BOOK_TICK + 1)); [ $((BOOK_TICK % ${1:-3})) -eq 0 ] && book_finished; return 0; }
+# is_ancestor_cached <a-sha> <b-sha>: git merge-base --is-ancestor, answered from $J/.mb-cache/<a>_<b> when known (the
+# answer never changes for fixed shas, so each pair is asked of git once).
+is_ancestor_cached() {
+  local c="$J/.mb-cache/$1_$2" rc
+  if [ -f "$c" ]; then [ "$(cat "$c")" = 0 ]; return; fi
+  git -C "$REPO" merge-base --is-ancestor "$1" "$2" 2>/dev/null; rc=$?
+  [ "$rc" -le 1 ] && { mkdir -p "$J/.mb-cache"; echo "$rc" > "$c"; }
+  return "$rc"
+}
+# tip_of <branch>: the commit of a branch, cached for the current pass in $TIPC (set by supersede_duplicates).
+tip_of() {
+  local k c; k=$(printf '%s' "$1" | cksum | cut -d' ' -f1); c="${TIPC:-/nonexistent}/$k"
+  if [ -f "$c" ]; then cat "$c"; [ -s "$c" ]; return; fi
+  local t; t=$(git -C "$REPO" rev-parse -q --verify "$1^{commit}" 2>/dev/null) || t=""
+  [ -d "${TIPC:-}" ] && printf '%s' "$t" > "$c"
+  printf '%s' "$t"; [ -n "$t" ]
+}
+# start_blocked <label>: 0 (and logs) when PAUSED exists, or main is red and nothing in SEL is the fix for main.
+start_blocked() {
+  local f
+  if [ -e "$SQ/PAUSED" ]; then log "PAUSED honoured before start of $1"; return 0; fi
+  if [ -e "$SQ/MAIN_RED" ]; then
+    for f in ${SEL[@]+"${SEL[@]}"}; do grep -q '^mainfix=1' "$f" && return 1; done
+    log "MAIN_RED honoured before start of $1"; return 0
+  fi
+  return 1
+}
 # supersede <entry> <by-name> <why> <kind>: move a duplicate to ship-queue/superseded/ (class 4), recording
 # superseded_by=<by-name> and superseded_kind=<containment|backlog>. A containment entry's dependents (after=) follow the
 # item that contains it (after_resolve in ops_lib.sh) and raise no AFTER-BLOCKED.
@@ -480,23 +520,26 @@ supersede() {
 # other's; of two identical branches the earlier entry goes), or when a later queued item carries the same backlog_id --
 # unless that later item names it in after= (a follow-up, not a replacement).
 supersede_duplicates() {
-  local f g n gn br gb bt gt bid
+  local f g n gn br gb bt gt bid mainsha
+  mainsha=$(git -C "$REPO" rev-parse -q --verify origin/main 2>/dev/null) || mainsha=""
+  TIPC=$(mktemp -d "${TMPDIR:-/tmp}/ship-tips.XXXXXX")
   for f in "$SQ"/*.ship; do
     [ -e "$f" ] || continue
+    book_every 3
     n=$(field name "$f"); br=$(field branch "$f")
-    bt=$(git -C "$REPO" rev-parse -q --verify "$br^{commit}" 2>/dev/null) || continue
-    git -C "$REPO" merge-base --is-ancestor "$bt" origin/main 2>/dev/null && continue   # already on main: the batch loop drops it
+    bt=$(tip_of "$br") || continue
+    [ -n "$mainsha" ] && is_ancestor_cached "$bt" "$mainsha" && continue   # already on main: the batch loop drops it
     bid=$(entry_backlog_id "$f")
     for g in "$SQ"/*.ship "$SQ"/inflight/*/*.ship; do
       [ -e "$g" ] && [ "$g" != "$f" ] || continue
       gn=$(field name "$g"); gb=$(field branch "$g")
-      gt=$(git -C "$REPO" rev-parse -q --verify "$gb^{commit}" 2>/dev/null) || continue
+      gt=$(tip_of "$gb") || continue
       if [ "$gt" = "$bt" ]; then
         case "$g" in "$SQ"/inflight/*) supersede "$f" "$gn" "same commits, already in flight"; break;; esac
         is_later "$f" "$g" && { supersede "$f" "$gn" "same commits, queued later"; break; }
         continue
       fi
-      if git -C "$REPO" merge-base --is-ancestor "$bt" "$gt" 2>/dev/null; then
+      if is_ancestor_cached "$bt" "$gt"; then
         supersede "$f" "$gn" "all its commits are contained in it"; break
       fi
       if [ -n "$bid" ] && [ "$(entry_backlog_id "$g")" = "$bid" ] && is_later "$f" "$g" \
@@ -505,6 +548,13 @@ supersede_duplicates() {
       fi
     done
   done
+  rm -rf "$TIPC"; TIPC=""
+}
+# supersede_due: the duplicate pass runs at most every conflict_scan_min minutes (stamp $J/.supersede-scan).
+supersede_due() {
+  local stamp="$J/.supersede-scan" every; every=$(ops_setting conflict_scan_min 10)
+  [ -n "$(find "$stamp" -mmin -"$every" 2>/dev/null)" ] && return 1
+  touch "$stamp"; return 0
 }
 # scan_conflicts: class 5 (conflicts found only at ship time). At most every conflict_scan_min minutes, merge every
 # queued item against origin/main with git merge-tree; a conflict outside the runner-merged files (GEN, PROJECT_JSON)
@@ -518,6 +568,7 @@ scan_conflicts() {
   for f in "$SQ"/*.ship; do
     [ -e "$f" ] || continue
     grep -q '^review=pending' "$f" && continue
+    book_every 3
     n=$(field name "$f"); br=$(field branch "$f")
     git -C "$REPO" rev-parse -q --verify "$br^{commit}" >/dev/null 2>&1 || continue
     out=$(git -C "$REPO" merge-tree --write-tree --name-only --no-messages origin/main "$br" 2>/dev/null); rc=$?
@@ -615,49 +666,55 @@ ship_main() {
   mkdir -p "$SQ/done" "$SQ/failed" "$SQ/held" "$SQ/inflight" "$SQ/isolating" "$J/batches"
   log "ship-runner started (batch $BATCH)"
   while true; do
-    for d in "$SQ"/inflight/*/; do [ -d "$d" ] && finish_batch "$(basename "$d")"; done
+    ship_iteration
+    ship_housekeeping
+  done
+}
+ship_iteration() {
+    timed book book_finished
     for d in "$SQ"/isolating/*/; do [ -d "$d" ] && finish_isolation "$(basename "$d")"; done
     self_update_if_idle
     pipeline_state_tick
     sweep_lane_wts
     stamp_stages
-    [ -e "$SQ/PAUSED" ] && { sleep 60; continue; }
-    supersede_duplicates
-    scan_conflicts
+    [ -e "$SQ/PAUSED" ] && { sleep 60; return 0; }
     # Pipelined ships (PO 2026-11-22): at most two batches in flight; a new one starts only once the one in flight has
     # merged, so its preview and unit tests run during that batch's deploy and prod e2e, and it merges after it ends.
     inflight=$(ls -d "$SQ"/inflight/*/ 2>/dev/null | wc -l | tr -d ' ')
-    [ "$inflight" -ge 2 ] && { sleep 30; continue; }
+    [ "$inflight" -ge 2 ] && { sleep 30; return 0; }
     AFTER=""
     if [ "$inflight" -eq 1 ]; then
       prev=$(basename "$(ls -d "$SQ"/inflight/*/)")
       # The orchestrator's "merged" line is block-buffered (seen 2026-11-22 23:01): ask GitHub for the PR state instead.
       pr=$(grep -oE 'https://github.com/[^"]+/pull/[0-9]+' "$L/ship-$prev.log" 2>/dev/null | tail -1)
-      { grep -q '"merged": "' "$L/ship-$prev.log" 2>/dev/null || { [ -n "$pr" ] && [ "$(cd "$REPO" && gh pr view "$pr" --json state -q .state 2>/dev/null)" = MERGED ]; }; } || { sleep 30; continue; }
+      { grep -q '"merged": "' "$L/ship-$prev.log" 2>/dev/null || { [ -n "$pr" ] && [ "$(cd "$REPO" && gh pr view "$pr" --json state -q .state 2>/dev/null)" = MERGED ]; }; } || { sleep 30; return 0; }
       AFTER=$L/ship-$prev.out
     fi
     # Port and fix lanes first (oldest first), then the rest oldest first: a port waits behind newer lanes, main moves on
     # and it clashes again (2026-11-22: ports 77/78 re-conflicted after queueing 90 minutes).
     # Deferred lanes lead: otherwise a stream of new fix lanes clashing with them starves them (2026-11-22: 131 deferred 4x).
     items=(); while IFS= read -r f; do items+=("$f"); done < <( { P=$(grep -l '^prio=1' "$SQ"/*.ship 2>/dev/null); [ -n "$P" ] && ls -tr $P 2>/dev/null; ls "$SQ"/*-state-sync*.ship 2>/dev/null; D=$(grep -l '^deferred=1' "$SQ"/*.ship 2>/dev/null); [ -n "$D" ] && ls -tr $D 2>/dev/null; ls -tr "$SQ"/*.ship 2>/dev/null | grep -vxF "$D" | grep -E '/([0-9]+-|[0-9]{8}-[0-9]{4}-G[0-9]+-D[0-9]+-)(port|fix)-'; ls -tr "$SQ"/*.ship 2>/dev/null | grep -vxF "$D" | grep -vE '/([0-9]+-|[0-9]{8}-[0-9]{4}-G[0-9]+-D[0-9]+-)(port|fix)-'; } | awk 'NF && !seen[$0]++' )
-    [ ${#items[@]} -eq 0 ] && { sleep 60; continue; }
-    [ -z "$AFTER" ] && busy && { sleep 60; continue; }
+    [ ${#items[@]} -eq 0 ] && { sleep 60; return 0; }
+    [ -z "$AFTER" ] && busy && { sleep 60; return 0; }
     # PO 2026-11-24 "tek tek": while ship-queue/ONE_BY_ONE exists every ship carries one item. The batch size is the
     # launchd argument unless the setting batch_size names one (2026-12-02: 3).
     if [ -e "$SQ/ONE_BY_ONE" ]; then BATCH=1; else BATCH=$(ops_setting batch_size "$BATCH0"); fi
-    select_batch "${items[@]}"
+    timed select select_batch "${items[@]}"
+    [ -e "$SQ/PAUSED" ] && { log "PAUSED honoured before selection"; sleep 60; return 0; }
     # Nothing eligible (main red and no mainfix item, or all under review): wait instead of exiting on an empty selection.
-    [ ${#SEL[@]} -eq 0 ] && { sleep 60; continue; }
+    [ ${#SEL[@]} -eq 0 ] && { sleep 60; return 0; }
     # Gather: with lanes still running, give a short batch up to 3 minutes to fill (was 10; PO 2026-11-22 fast fixes) before
     # shipping it. An express, group or single ship never waits for company.
     age=$(( $(date +%s) - $(file_mtime "${SEL[0]}") ))
-    if [ "$SEL_MODE" = batch ] && [ ${#SEL[@]} -lt "$BATCH" ] && [ "$age" -lt 180 ] && pgrep -f "claude_task[.]sh|argon_task_neon[.]py" >/dev/null; then sleep 60; continue; fi
+    if [ "$SEL_MODE" = batch ] && [ ${#SEL[@]} -lt "$BATCH" ] && [ "$age" -lt 180 ] && pgrep -f "claude_task[.]sh|argon_task_neon[.]py" >/dev/null; then sleep 60; return 0; fi
     [ "$SEL_MODE" = express ] && log "EXPRESS $(field name "${SEL[0]}"): frontend-only, ships alone ahead of the batches"
     sel=("${SEL[@]}")
-    git -C "$REPO" fetch -q origin main || { log "fetch failed"; sleep 120; continue; }
+    book_finished
+    start_blocked "${sel[*]##*/}" && { sleep 60; return 0; }
+    git -C "$REPO" fetch -q origin main || { log "fetch failed"; sleep 120; return 0; }
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1; git -C "$REPO" worktree prune
-    git -C "$REPO" worktree add -q --detach "$WT" origin/main || { log "worktree add failed"; sleep 300; continue; }
-    cd "$WT" || continue
+    git -C "$REPO" worktree add -q --detach "$WT" origin/main || { log "worktree add failed"; sleep 300; return 0; }
+    cd "$WT" || return 0
     ok=(); names=(); subjects=(); body=$(mktemp); G=0
     for f in "${sel[@]}"; do
       br=$(field branch "$f"); n=$(field name "$f")
@@ -703,7 +760,7 @@ ship_main() {
       ok+=("$f"); names+=("$n"); subjects+=("$(git log -1 --format=%s "$br")")
       git log --reverse --format='%B' "$mb..$br" | grep -vE '^Co-Authored-By:' >> "$body"
     done
-    [ ${#ok[@]} -eq 0 ] && { cd "$J"; continue; }
+    [ ${#ok[@]} -eq 0 ] && { cd "$J"; return 0; }
     git reset -q --soft origin/main
     if [ "$G" = 1 ]; then
       python3 tools/delivery/successor_index.py render >/dev/null 2>&1; git add -A docs
@@ -721,12 +778,14 @@ ship_main() {
     { echo "$TITLE"; echo; [ ${#ok[@]} -gt 1 ] && echo "Lanes: ${names[*]}" && echo; sed '/^tmp /d' "$body" | cat -s
       echo; echo "Co-Authored-By: Claude Haiku 5.5 <$OPS_NOREPLY>"; echo "Co-Authored-By: Claude Opus 5.5 <$OPS_NOREPLY>"; } > "$J/batches/$ID.msg"
     git -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q --no-verify -F "$J/batches/$ID.msg" \
-      || { log "nothing left to commit for ${names[*]}"; for f in "${ok[@]}"; do mv "$f" "$SQ/done/"; done; cd "$J"; continue; }
+      || { log "nothing left to commit for ${names[*]}"; for f in "${ok[@]}"; do mv "$f" "$SQ/done/"; done; cd "$J"; return 0; }
     # The commit lives in this worktree: name it by its sha (a bare HEAD would resolve in the main checkout; 11-22 bug).
     git -C "$REPO" branch -f "batch/$ID" "$(git rev-parse HEAD)"
-    [ "$(git -C "$REPO" rev-list --count origin/main..batch/$ID)" = 1 ] || { log "batch/$ID is not one commit on origin/main; items stay queued"; cd "$J"; sleep 300; continue; }
+    [ "$(git -C "$REPO" rev-list --count origin/main..batch/$ID)" = 1 ] || { log "batch/$ID is not one commit on origin/main; items stay queued"; cd "$J"; sleep 300; return 0; }
     cd "$J" || exit 1
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1
+    # Last look before the batch leaves the queue: a PAUSED written while it was being built holds it (items stay queued).
+    if start_blocked "batch/$ID"; then log "batch/$ID not started; items stay queued"; return 0; fi
     # Single-tree reuse (2026-12-02 policy 7): a lone item whose shipped tree is the tree its harness PASS report names
     # reuses that report in shipq3.sh (pretest_reuse.py) and its pretest is only the smoke.
     if [ ${#ok[@]} -eq 1 ]; then
@@ -740,7 +799,14 @@ ship_main() {
     # NEXUS_SHIP_ITEMS: shipq3.sh reuses a harness PASS for the exact shipped tree (PO 2026-11-25 option A).
     NEXUS_SHIP_AFTER="$AFTER" NEXUS_SHIP_ITEMS="$SQ/inflight/$ID" nohup bash "$OPS_DIR/shipq3.sh" "$OUT" "" "batch/$ID" "$TITLE" "Auto ship by ship-runner. Lanes: ${names[*]}" "ship-$ID" >/dev/null 2>&1 &
     sleep 60
-  done
+}
+
+# ship_housekeeping: the expensive passes, after the start attempt and rate-limited (loop speed, lane G1646).
+ship_housekeeping() {
+  [ -e "$SQ/PAUSED" ] && return 0
+  supersede_due && timed supersede supersede_duplicates
+  timed scan scan_conflicts
+  return 0
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then ship_main "$@"; fi
