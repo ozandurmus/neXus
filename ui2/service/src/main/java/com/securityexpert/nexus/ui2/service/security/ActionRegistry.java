@@ -237,6 +237,11 @@ public final class ActionRegistry {
      */
     public static final String CP_FAILOVER_INCIDENT_RELEASE = "cp_failover_incident_release";
     /**
+     * FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §2 (FROZEN, PO 2026-12-02): turn the FortiGate failover execution
+     * switch on or off, with a reason; security_admin only, audited.
+     */
+    public static final String FGT_FAILOVER_EXECUTION_SWITCH = "fgt_failover_execution_switch";
+    /**
      * CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md (RATIFIED 2026-10-20) §5.1/§6.4: resume the return step of a stopped
      * failover run and its second approval. security_admin alone; operation_admin with a second, distinct
      * administrator's approval (enforced by the service); never operator, viewer or aiview.
@@ -564,6 +569,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(CP_FAILOVER_START, true, Optional.of(RoleToken.OPERATION_ADMIN),
                 java.util.Set.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(CP_FAILOVER_INCIDENT_RELEASE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(FGT_FAILOVER_EXECUTION_SWITCH, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(CP_FAILOVER_RESUME_RETURN, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN)));
         register(new ActionDescriptor(PAN_FAILOVER_CONFIG_SYNC, true, Optional.of(RoleToken.SECURITY_ADMIN),

@@ -5,12 +5,13 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { CpFailoverPanel, FailoverRun, errorText, failoverReadinessVerdict, runStep } from "../src/screens/CpFailoverPanel";
 import type { CpFailoverRunDetail } from "../src/auth/adminApi";
 const api = vi.hoisted(() => ({ units: vi.fn(), approvals: vi.fn(), runs: vi.fn(), detail: vi.fn(), readiness: vi.fn(), approve: vi.fn(), second: vi.fn(), start: vi.fn(),
-  incidents: vi.fn(), release: vi.fn(), resume: vi.fn(), approveResume: vi.fn() }));
+  incidents: vi.fn(), release: vi.fn(), resume: vi.fn(), approveResume: vi.fn(), fgtSwitch: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ listCpFailoverUnits: api.units, listCpFailoverApprovals: api.approvals,
   listCpFailoverRuns: api.runs, getCpFailoverRun: api.detail, runCpFailoverReadiness: api.readiness,
   approveCpFailover: api.approve, secondApproveCpFailover: api.second, startCpFailover: api.start,
   listFailoverIncidents: api.incidents, releaseFailoverIncident: api.release,
-  resumeCpFailoverReturn: api.resume, approveCpFailoverResume: api.approveResume }));
+  resumeCpFailoverReturn: api.resume, approveCpFailoverResume: api.approveResume, getFgtExecutionSwitch: api.fgtSwitch,
+  setFgtExecutionSwitch: vi.fn() }));
 const unit = { clusterId: "opaque-cluster", unitId: "opaque-cluster", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point" as const,
   mode: "HA", readinessObservedAt: "2026-10-06T09:00:00Z", canApprove: true, canStart: true, canSchedule: false, masked: false,
   members: [{ device_id: "opaque-1", hostname: "FW-ROMEO-01", ha_role: "ACTIVE" }, { device_id: "opaque-2", hostname: "FW-ROMEO-02", ha_role: "STANDBY" }] };
@@ -459,6 +460,38 @@ it.each([
   expect(screen.queryByRole("button", { name: /Start failover|Fail over/ })).toBeNull();
   fireEvent.click(screen.getByRole("button", { name: "Re-check" }));
   await waitFor(() => expect(api.readiness).toHaveBeenCalledWith(expect.objectContaining({ unitId: unit.unitId, vendor })));
+});
+
+// FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §8: with the server offering execution, a FortiGate unit gets the ordinary
+// Fail over button and the administrator's one dialog, worded for reset-uptime (no return step, no automatic failback).
+it("a FortiGate unit the server offers execution for gets the Fail over button and the one-dialog start, with no return step", async () => {
+  const fgt = { ...unit, vendor: "fortinet" as const, cluster_member_ref: "CLS-TANGO-04", executionOffered: true,
+    members: [{ device_id: "opaque-1", hostname: "FW-TANGO-04", ha_role: "PRIMARY" }] };
+  api.units.mockResolvedValue([fgt]);
+  api.fgtSwitch.mockResolvedValue({ state: "ON", updatedAt: "2026-12-02T16:00:00Z", executionOffered: true, canChange: true });
+  asAdmin();
+  render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor="fortinet" /></ThemeProvider>);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Fail over" })).toBeEnabled());
+  expect(screen.queryByText("Failover execution not enabled for FortiGate")).toBeNull();
+  fireEvent.click(screen.getByRole("button", { name: "Fail over" }));
+  const dialog = await screen.findByRole("dialog");
+  expect(within(dialog).getByText(/diagnose sys ha reset-uptime/)).toBeInTheDocument();
+  expect(within(dialog).getByText(/there is no return step/)).toBeInTheDocument();
+  expect(within(dialog).queryByText(/returned to standby/)).toBeNull();
+  fireEvent.change(within(dialog).getByLabelText(/Work log note/), { target: { value: "pilot FW-TANGO-04 planned failover" } });
+  fireEvent.click(within(dialog).getByRole("button", { name: "Fail over now" }));
+  await waitFor(() => expect(api.start).toHaveBeenCalledTimes(1));
+  expect(api.approve).toHaveBeenCalledWith(expect.objectContaining({ unitId: fgt.unitId, vendor: "fortinet" }), expect.anything(), expect.anything(),
+    "pilot FW-TANGO-04 planned failover", expect.anything());
+});
+it("a FortiGate unit whose execution the server does not offer has no Fail over button", async () => {
+  api.units.mockResolvedValue([{ ...unit, vendor: "fortinet" as const, cluster_member_ref: "CLS-TANGO-04", executionOffered: false,
+    canApprove: false, canStart: false, canRunReadiness: true, failoverRefusal: "FAILOVER_VENDOR_NOT_AVAILABLE",
+    members: [{ device_id: "opaque-1", hostname: "FW-TANGO-04", ha_role: "PRIMARY" }] }]);
+  api.fgtSwitch.mockResolvedValue({ state: "OFF", updatedAt: null, executionOffered: false, canChange: false });
+  render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor="fortinet" /></ThemeProvider>);
+  expect(await screen.findByText("Failover execution not enabled for FortiGate")).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: /^Fail over$/ })).toBeNull();
 });
 
 // ---- VSX chassis refusal and stop codes in plain words (the code stays on hover or beside the words) ----

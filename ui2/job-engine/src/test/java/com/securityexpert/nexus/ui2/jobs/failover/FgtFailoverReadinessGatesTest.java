@@ -46,10 +46,24 @@ class FgtFailoverReadinessGatesTest {
         }
     }
 
-    @Test void sessionStatIsNotAddedAndNoFortigateFailoverRowIsAWrite() {
+    @Test void sessionStatIsNotAddedAndTheOnlyFortigateFailoverWriteIsResetUptime() {
         assertTrue(ROWS.stream().noneMatch(r -> r.canonicalCommandKey().contains("session stat")));
-        assertTrue(ROWS.stream().noneMatch(r -> r.canonicalCommandKey().contains("reset-uptime")));
-        for (GateRow r : ROWS) if (r.gateId().startsWith("fgt_failover_")) assertEquals(ActionClass.CLASS_0_READ, r.actionClass(), r.gateId());
+        // FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md (FROZEN, PO 2026-12-02): V297's one write row.
+        assertEquals(List.of("fgt_failover_reset_uptime"), ROWS.stream().filter(r -> r.canonicalCommandKey().contains("reset-uptime"))
+            .map(GateRow::gateId).toList());
+        GateRow write = row("fgt_failover_reset_uptime");
+        assertEquals("diagnose sys ha reset-uptime", write.canonicalCommandKey());
+        assertEquals(ActionClass.CLASS_2_OPERATIONAL_STATE_CHANGE, write.actionClass());
+        assertEquals(SignOffState.SIGNED_OFF, write.signOffState());
+        assertEquals("top_or_global", write.shellContext());
+        assertEquals("none", write.retryRule());
+        assertTrue(write.maxFrequency().startsWith("once per FortiGate failover run (1 per request)"));
+        assertTrue(write.sourceDocumentPointer().contains("PO_DECISION_RECORD_2026_12_02_FORTIGATE_FAILOVER_EXECUTION"));
+        assertTrue(DiagnosticRead.DIAGNOSTIC_EXCLUDED.contains("fgt_failover_reset_uptime")
+            || DiagnosticRead.commands("fortinet", "gateway", null, key -> ROWS.stream().filter(r -> r.key().equals(key)).toList()).stream()
+                .noneMatch(c -> c.gateId().equals("fgt_failover_reset_uptime")), "the write is never a diagnostic read");
+        for (GateRow r : ROWS) if (r.gateId().startsWith("fgt_failover_") && !r.gateId().equals("fgt_failover_reset_uptime"))
+            assertEquals(ActionClass.CLASS_0_READ, r.actionClass(), r.gateId());
         assertEquals(ROWS.size(), ROWS.stream().map(GateRow::key).distinct().count(), "one row per canonical key");
     }
 

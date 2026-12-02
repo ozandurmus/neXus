@@ -33,8 +33,12 @@ final class FailoverCli {
     private static final String FGT = "/api/v2/fgt-failover";
     /** Readiness-only planes (SecurityWebMvcConfig maps GET summary/units/runs and POST readiness for these, nothing else). */
     private static final Set<String> READINESS_VENDORS = Set.of("check_point", "palo_alto", "cisco_asa", "fortinet");
-    /** Planes that also carry approvals, runs and incidents. */
-    private static final Set<String> EXECUTION_VENDORS = Set.of("check_point", "palo_alto");
+    /**
+     * Planes that also carry approvals, runs and incidents. FortiGate since FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md
+     * (FROZEN): the server refuses its writes while FortiGate execution is not offered (FGT_FAILOVER_EXECUTION_OFF).
+     */
+    private static final Set<String> EXECUTION_VENDORS = Set.of("check_point", "palo_alto", "fortinet");
+    private static final String EXEC_VENDORS = "check_point|palo_alto|fortinet";
     private static final String ALL_VENDORS = "check_point|palo_alto|cisco_asa|fortinet";
     private static final Set<String> OPERATIONS = Set.of("FAILOVER", "FAILOVER_ALL_VIRTUAL_SYSTEMS");
 
@@ -94,6 +98,11 @@ final class FailoverCli {
             Map.entry("CONFIG_SYNC_ALREADY_ACTIVE", "A configuration sync is already in progress for this unit."),
             Map.entry("CONFIG_SYNC_NOT_FOUND", "No such configuration sync."),
             Map.entry("VENDOR_NOT_AVAILABLE", "Failover execution is not offered for this vendor; only readiness checks are supported."),
+            Map.entry("FAILOVER_VENDOR_NOT_AVAILABLE", "Failover execution is not offered for this vendor now; only readiness checks are supported."),
+            Map.entry("FGT_FAILOVER_EXECUTION_OFF", "FortiGate failover execution is switched off; a security_admin turns it on with a reason."),
+            Map.entry("FGT_SCHEDULE_NOT_OFFERED", "A FortiGate failover starts immediately; it cannot be scheduled."),
+            Map.entry("SETTING_UNAVAILABLE", "The setting could not be read or changed; nothing was changed."),
+            Map.entry("SETTING_NOT_SUPPORTED", "This setting exists for FortiGate only."),
             Map.entry("FAILOVER_MUTATION_DISABLED", "Failover writes are switched off on this server; nothing was sent."));
 
     private final NexusSessionCli cli;
@@ -107,26 +116,29 @@ final class FailoverCli {
         System.out.println("                                                 every unit: readiness, last run, eligibility");
         System.out.println("  failover-units <clusterRef> | --member <deviceId> [--vendor v]   the unit screen's unit list");
         System.out.println("  failover-cluster-units <clusterId> [--vendor v]              the units of one cluster");
-        System.out.println("  failover-incidents [--vendor check_point|palo_alto]          open failover incidents (security_admin releases)");
+        System.out.println("  failover-incidents [--vendor " + EXEC_VENDORS + "]          open failover incidents (security_admin releases)");
         System.out.println("  failover-runs <clusterId> <unitId> [--vendor v] | failover-run <runId> [--vendor v]");
-        System.out.println("  failover-approvals <clusterId> <unitId> [--vendor check_point|palo_alto]   requests with revision and policy");
+        System.out.println("  failover-approvals <clusterId> <unitId> [--vendor " + EXEC_VENDORS + "]   requests with revision and policy");
         System.out.println("  failover-readiness <clusterId> <unitId> [--vendor v]         HA readiness checks of one unit (read-only)");
         System.out.println("  failover-request-approval <clusterId> <unitId> --reason <text> --until <instant> [--from <instant>]");
         System.out.println("                            [--request-id <id>] [--operation FAILOVER|FAILOVER_ALL_VIRTUAL_SYSTEMS]");
-        System.out.println("                            [--vendor check_point|palo_alto]   ask for a failover approval (default window start: now;");
+        System.out.println("                            [--vendor " + EXEC_VENDORS + "]   ask for a failover approval (default window start: now;");
         System.out.println("                                                 FAILOVER_ALL_VIRTUAL_SYSTEMS: Check Point VSX chassis only)");
-        System.out.println("  failover-approve <requestId> <clusterId> <unitId> <revision> [--vendor check_point|palo_alto]   the second administrator's approval");
-        System.out.println("  failover-revoke-approval <approvalId> [--vendor check_point|palo_alto]   withdraw an approval request");
-        System.out.println("  failover-start <clusterId> <unitId> <requestId> --confirm-warning [--vendor check_point|palo_alto]   start the approved failover");
-        System.out.println("  failover-incident-release <runId> --reason <text> [--vendor check_point|palo_alto]   security_admin: release a run's incident");
+        System.out.println("  failover-approve <requestId> <clusterId> <unitId> <revision> [--vendor " + EXEC_VENDORS + "]   the second administrator's approval");
+        System.out.println("  failover-revoke-approval <approvalId> [--vendor " + EXEC_VENDORS + "]   withdraw an approval request");
+        System.out.println("  failover-start <clusterId> <unitId> <requestId> --confirm-warning [--vendor " + EXEC_VENDORS + "]   start the approved failover");
+        System.out.println("  failover-incident-release <runId> --reason <text> [--vendor " + EXEC_VENDORS + "]   security_admin: release a run's incident");
         System.out.println("  failover-resume <runId> --incident <incidentId> --reason <text>   ask to resume the return step (Check Point)");
         System.out.println("  failover-resume-approve <runId> <resumeId>                   second administrator approves a pending resume");
         System.out.println("  failover-config-sync <clusterId> <unitId> --source <activeDeviceId> --target <passiveDeviceId>");
         System.out.println("                                                 Palo Alto: sync the running config from the active to the passive");
         System.out.println("                                                 (only while readiness check 4 is FAIL; readiness re-runs afterwards)");
         System.out.println("  failover-config-sync-status <syncId>                         the sync's state, outcome and readiness re-run");
-        System.out.println("                                                 vendors v: " + ALL_VENDORS + " (default check_point); Cisco ASA and FortiGate");
-        System.out.println("                                                 offer the read commands and readiness only; every write also accepts --business-hours-ack;");
+        System.out.println("  failover-execution-switch                                    FortiGate: is failover execution switched on, and since when");
+        System.out.println("  failover-execution-switch-set on|off --reason <text>         security_admin: switch FortiGate failover execution (audited)");
+        System.out.println("                                                 vendors v: " + ALL_VENDORS + " (default check_point); Cisco ASA offers");
+        System.out.println("                                                 the read commands and readiness only; FortiGate also the failover itself while");
+        System.out.println("                                                 its execution switch is on (immediate start only); every write also accepts --business-hours-ack;");
         System.out.println("                                                 refusals print their code in words");
     }
 
@@ -151,7 +163,7 @@ final class FailoverCli {
                 yield read(plane(p) + "/units/" + enc(opaque(p.positional.get(0))));
             }
             case "failover-incidents" -> {
-                Parsed p = parse(args, "failover-incidents [--vendor check_point|palo_alto]", 0, Set.of("--vendor"), Set.of());
+                Parsed p = parse(args, "failover-incidents [--vendor " + EXEC_VENDORS + "]", 0, Set.of("--vendor"), Set.of());
                 yield read(plane(p) + "/incidents");
             }
             case "failover-runs" -> {
@@ -163,7 +175,7 @@ final class FailoverCli {
                 yield read(plane(p) + "/runs/" + enc(opaque(p.positional.get(0))));
             }
             case "failover-approvals" -> {
-                Parsed p = parse(args, "failover-approvals <clusterId> <unitId> [--vendor check_point|palo_alto]", 2, Set.of("--vendor"), Set.of());
+                Parsed p = parse(args, "failover-approvals <clusterId> <unitId> [--vendor " + EXEC_VENDORS + "]", 2, Set.of("--vendor"), Set.of());
                 yield read(plane(p) + "/approvals?" + unitQuery(p));
             }
             case "failover-readiness" -> {
@@ -174,7 +186,7 @@ final class FailoverCli {
             }
             case "failover-request-approval" -> requestApproval(args);
             case "failover-approve" -> {
-                Parsed p = parse(args, "failover-approve <requestId> <clusterId> <unitId> <revision> [--vendor check_point|palo_alto]",
+                Parsed p = parse(args, "failover-approve <requestId> <clusterId> <unitId> <revision> [--vendor " + EXEC_VENDORS + "]",
                         4, Set.of("--vendor"), Set.of());
                 Map<String, Object> body = new LinkedHashMap<>();
                 body.put("clusterId", opaque(p.positional.get(1)));
@@ -183,12 +195,12 @@ final class FailoverCli {
                 yield write("POST", plane(p) + "/approvals/" + enc(opaque(p.positional.get(0))) + "/approve", NexusSessionCli.json(body));
             }
             case "failover-revoke-approval" -> {
-                Parsed p = parse(args, "failover-revoke-approval <approvalId> [--vendor check_point|palo_alto]", 1, Set.of("--vendor"), Set.of());
+                Parsed p = parse(args, "failover-revoke-approval <approvalId> [--vendor " + EXEC_VENDORS + "]", 1, Set.of("--vendor"), Set.of());
                 yield write("POST", plane(p) + "/approvals/" + enc(opaque(p.positional.get(0))) + "/revoke", "{}");
             }
             case "failover-start" -> start(args);
             case "failover-incident-release" -> {
-                String usage = "failover-incident-release <runId> --reason <text> [--vendor check_point|palo_alto]";
+                String usage = "failover-incident-release <runId> --reason <text> [--vendor " + EXEC_VENDORS + "]";
                 Parsed p = parse(args, usage, 1, Set.of("--reason", "--vendor"), Set.of());
                 yield write("POST", plane(p) + "/runs/" + enc(opaque(p.positional.get(0))) + "/incident/release",
                         NexusSessionCli.json(Map.of("reason", requiredText(p, "--reason", usage))));
@@ -222,6 +234,20 @@ final class FailoverCli {
                 Parsed p = parse(args, "failover-config-sync-status <syncId>", 1, Set.of(), Set.of());
                 yield read(PAN + "/config-syncs/" + enc(opaque(p.positional.get(0))));
             }
+            case "failover-execution-switch" -> {
+                parse(args, "failover-execution-switch", 0, Set.of(), Set.of());
+                yield read(FGT + "/execution-switch");
+            }
+            case "failover-execution-switch-set" -> {
+                String usage = "failover-execution-switch-set on|off --reason <text>";
+                Parsed p = parse(args, usage, 1, Set.of("--reason"), Set.of());
+                String value = p.positional.get(0);
+                if (!"on".equals(value) && !"off".equals(value)) throw usageError(usage);
+                Map<String, Object> body = new LinkedHashMap<>();
+                body.put("enabled", "on".equals(value));
+                body.put("reason", requiredText(p, "--reason", usage));
+                yield write("POST", FGT + "/execution-switch", NexusSessionCli.json(body));
+            }
             default -> -1;
         };
     }
@@ -230,11 +256,12 @@ final class FailoverCli {
 
     private int requestApproval(String[] args) throws IOException, InterruptedException {
         String usage = "failover-request-approval <clusterId> <unitId> --reason <text> --until <instant> [--from <instant>] "
-                + "[--request-id <id>] [--operation FAILOVER|FAILOVER_ALL_VIRTUAL_SYSTEMS] [--vendor check_point|palo_alto]";
+                + "[--request-id <id>] [--operation FAILOVER|FAILOVER_ALL_VIRTUAL_SYSTEMS] [--vendor " + EXEC_VENDORS + "]";
         Parsed p = parse(args, usage, 2, Set.of("--vendor", "--reason", "--until", "--from", "--request-id", "--operation"), Set.of());
         String operation = p.options.get("--operation");
         if (operation != null && (!OPERATIONS.contains(operation)
-                || ("FAILOVER_ALL_VIRTUAL_SYSTEMS".equals(operation) && "palo_alto".equals(p.options.get("--vendor"))))) {
+                || ("FAILOVER_ALL_VIRTUAL_SYSTEMS".equals(operation)
+                    && ("palo_alto".equals(p.options.get("--vendor")) || "fortinet".equals(p.options.get("--vendor")))))) {
             throw usageError(usage + "  (FAILOVER_ALL_VIRTUAL_SYSTEMS is for a Check Point VSX chassis only)");
         }
         String reason = requiredText(p, "--reason", usage);
@@ -257,7 +284,7 @@ final class FailoverCli {
      * command line.
      */
     private int start(String[] args) throws IOException, InterruptedException {
-        String usage = "failover-start <clusterId> <unitId> <requestId> --confirm-warning [--vendor check_point|palo_alto]";
+        String usage = "failover-start <clusterId> <unitId> <requestId> --confirm-warning [--vendor " + EXEC_VENDORS + "]";
         Parsed p = parse(args, usage, 3, Set.of("--vendor"), Set.of("--confirm-warning"));
         String requestId = opaque(p.positional.get(2));
         HttpResponse<byte[]> listing = cli.call("GET", plane(p) + "/approvals?" + unitQuery(p), null);

@@ -181,7 +181,7 @@ function BoardUnitCard({
         </Typography>
       ) : null}
 
-      {failoverExecutionDisabled(unit.vendor) ? (
+      {failoverExecutionDisabled(unit.vendor, unit.executionOffered) ? (
         <Typography data-testid="failover-execution-disabled" sx={{ fontSize: "12px", color: ev.ink2, mt: "3px" }}>
           {`Readiness only — failover execution not enabled for ${failoverVendorLabel(unit.vendor)}`}
         </Typography>
@@ -626,7 +626,7 @@ export function EstateFailoverScreen({
                       {`Failover gate: ${readinessReasonLabel(u.failoverRefusal)}`}
                     </Box>
                   ) : null}
-                  {failoverExecutionDisabled(u.vendor) ? (
+                  {failoverExecutionDisabled(u.vendor, u.executionOffered) ? (
                     <Box
                       component="span"
                       data-testid="failover-execution-disabled"

@@ -152,6 +152,9 @@ public final class AuditPresentationAllowlist {
             Map.entry("failover_actor_authority", Set.of(
                     "actor", "authority", "authority_id", "binding_id", "party", "record_id", "record_kind",
                     "recorded_at", "role_name")),
+            // failover_vendor_execution_switch (V297): the vendor word, a boolean and a timestamp; the reason and the
+            // writer's fingerprint are tier-2 redacted (audit_redaction_policy).
+            Map.entry("failover_vendor_execution_switch", Set.of("enabled", "updated_at", "vendor")),
             // pan_config_sync (V178): opaque references, codes, booleans and timestamps only; no free text.
             Map.entry("pan_config_sync", Set.of(
                     "business_hours_ack_at", "cluster_ref", "device_status", "finished_at",

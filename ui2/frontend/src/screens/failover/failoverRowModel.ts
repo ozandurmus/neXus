@@ -27,8 +27,12 @@ export type RowState = "INCIDENT" | "RUNNING" | "AWAITING" | "READINESS_ONLY" | 
 export function failoverVendorLabel(vendor?: string): string {
   return vendor === "cisco_asa" ? "Cisco ASA" : vendor === "fortinet" ? "FortiGate" : vendor === "palo_alto" ? "Palo Alto" : "Check Point";
 }
-export function failoverExecutionDisabled(vendor?: string): boolean {
-  return vendor === "cisco_asa" || vendor === "fortinet";
+/**
+ * Cisco ASA never executes; FortiGate executes only while the server says so for the unit (`executionOffered`, the database
+ * switch, FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md). An unknown answer is "not offered", never offered.
+ */
+export function failoverExecutionDisabled(vendor?: string, executionOffered?: boolean): boolean {
+  return vendor === "cisco_asa" || (vendor === "fortinet" && executionOffered !== true);
 }
 
 const isNested = (row?: { unitId: string; clusterId: string }) => Boolean(row && row.unitId !== row.clusterId);
@@ -43,7 +47,7 @@ export const INCIDENTS_UNREADABLE = "incidents could not be read";
  */
 export function rowState(item: Pick<ListItem, "cluster" | "vendor" | "status">, row: CpFailoverSummary | undefined,
     incidents: readonly FailoverIncident[], summaryFailed: boolean, incidentsFailed = false): RowState {
-  const executable = !failoverExecutionDisabled(item.vendor);
+  const executable = !failoverExecutionDisabled(item.vendor, row?.executionOffered);
   // An estate-wide unresolved send fences every failover that can be executed; a readiness-only pair is not fenced by it.
   if (incidents.some(i => (executable && i.blocksEstate) || i.cluster_member_ref === item.cluster.ref || (row && i.clusterId === row.clusterId)))
     return "INCIDENT";
@@ -199,7 +203,7 @@ export function reasonLine(row: CpFailoverSummary | undefined, members: readonly
   const checks = row.readiness.checks ?? [];
   const lead = leadCheck(checks);
   if (sync.phase === "STILL_FAILS" && (!lead || lead.checkNo === 4)) return { headline: "Configuration sync still fails", more: 0 };
-  const refusal = row.refusalReason || (failoverExecutionDisabled(row.vendor) ? null : row.failoverRefusal) || null;
+  const refusal = row.refusalReason || (failoverExecutionDisabled(row.vendor, row.executionOffered) ? null : row.failoverRefusal) || null;
   const generic = !row.refusalReason || GENERIC_REFUSALS.includes(row.refusalReason) || readinessReasonLabel(row.refusalReason) === row.refusalReason;
   if (lead && row.readiness.status !== "READY" && generic) return leadLine(lead, row, members);
   if (refusal) return withCode(refusal);

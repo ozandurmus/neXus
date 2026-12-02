@@ -15,6 +15,22 @@ import { ResumeReturn } from "./ResumeReturn";
 
 /** The six steps of a failover run, in plain words (the worker's last two steps are one for the reader: the final checks). */
 export const RUN_STEPS = ["Pre-checks", "Switch", "Roles confirmed", "Post-checks", "Return", "Final checks"] as const;
+/** FortiGate has no return step (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §8): PRECHECK, FAILOVER, CONFIRM, POSTCHECK. */
+export const FGT_RUN_STEPS = ["Pre-checks", "Fail over", "Confirm new roles", "Post-checks"] as const;
+const FGT_ACTIVE_SENTENCE = ["Failing over - running the pre-checks", "Failing over - sending the switch to the primary",
+  "Failing over - waiting for the former secondary to become primary", "Failing over - checking the cluster after the switch"];
+/**
+ * The FortiGate step of a run: the worker's state, or its step while FAILING_OVER (FAILING_OVER, then CONFIRMING) and once
+ * stopped (the step it stopped in). SWITCHED means the new roles were confirmed; DONE is past the last step.
+ */
+export function fgtRunStep(state: string, step: string): number {
+  if (state === "DONE") return FGT_RUN_STEPS.length;
+  const current = state === "STOPPED" || state === "FAILING_OVER" ? step : state;
+  if (current === "CONFIRMING") return 2;
+  if (current === "FAILING_OVER") return 1;
+  if (current === "SWITCHED" || current === "POSTCHECK") return 3;
+  return 0;
+}
 const ACTIVE_SENTENCE = ["Failing over - running the pre-checks", "Failing over - switching", "Failing over - roles confirmed, checking the cluster",
   "Failing over - checking traffic and cluster after the switch", "Failing over - returning the former active to standby", "Failing over - verifying final cluster health"];
 const phaseGroups = [
@@ -24,8 +40,10 @@ const phaseGroups = [
 ] as const;
 
 /** The outcome sentence from the run's state and what it says about a device write (the same three cases as before). */
-export function runOutcomeSentence(run: CpFailoverRunDetail): string {
+export function runOutcomeSentence(run: CpFailoverRunDetail, vendor?: string): string {
   if (run.state === "DONE") return "Failover verified";
+  if (vendor === "fortinet" && run.state !== "STOPPED" && run.state !== "PLANNED")
+    return FGT_ACTIVE_SENTENCE[Math.min(fgtRunStep(run.state, run.step), FGT_ACTIVE_SENTENCE.length - 1)];
   if (run.state === "STOPPED") return run.mutationPossible === false ? "Stopped before anything was sent"
     : run.mutationPossible === true ? "Stopped after the switch - action needed"
     : "Stopped - it is not known whether anything was sent; action needed";
@@ -59,7 +77,12 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
   /** False where the run is only read (the history), so a run is never acted on from two places at once. */
   resumeActions?: boolean }) {
   const stopped = run.state === "STOPPED", done = run.state === "DONE";
-  const step = runStep(run.state, run.step);
+  const fortigate = unit.vendor === "fortinet";
+  // A FortiGate run has one write and no return step: its uncertain outcome is the switch's.
+  const stopWords = (code: string) => fortigate && code === "OUTCOME_UNCERTAIN"
+    ? "The switch command's outcome is uncertain. It is not resent." : runStopLabel(code);
+  const steps: readonly string[] = fortigate ? FGT_RUN_STEPS : RUN_STEPS;
+  const step = fortigate ? fgtRunStep(run.state, run.step) : runStep(run.state, run.step);
   const failed = run.checks.filter(c => c.blocking && ["FAIL", "UNKNOWN"].includes(c.status));
   // One entry per failing check, naming every member whose row failed.
   const failedText = [...new Set(failed.map(c => c.checkNo))].map(no => {
@@ -75,9 +98,9 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
   const showResume = resumeActions && Boolean(resume) && !(resume?.refusal === "RESUME_RUN_NOT_ELIGIBLE" && run.mutationPossible === false);
   const resumeOffered = Boolean(resume?.canResume || resume?.state);
   return <Stack spacing={1.5} aria-label="Failover run">
-    <Typography role="status" variant="h6" sx={{ fontWeight: 600, color: stopped ? m3.onErrorContainer : undefined }}>{runOutcomeSentence(run)}</Typography>
-    <Stepper activeStep={done ? RUN_STEPS.length : Math.min(step, RUN_STEPS.length - 1)} alternativeLabel>{RUN_STEPS.map((label, index) =>
-      <Step key={label} completed={done || index < step}><StepLabel error={stopped && index === Math.min(step, RUN_STEPS.length - 1)}>{label}</StepLabel></Step>)}</Stepper>
+    <Typography role="status" variant="h6" sx={{ fontWeight: 600, color: stopped ? m3.onErrorContainer : undefined }}>{runOutcomeSentence(run, unit.vendor)}</Typography>
+    <Stepper activeStep={done ? steps.length : Math.min(step, steps.length - 1)} alternativeLabel data-run-steps={fortigate ? "fortigate" : "standard"}>{steps.map((label, index) =>
+      <Step key={label} completed={done || index < step}><StepLabel error={stopped && index === Math.min(step, steps.length - 1)}>{label}</StepLabel></Step>)}</Stepper>
     <Typography variant="body2" data-run-facts>
       Started {formatStamp(run.scheduledFor)}
       {roles.length > 0 && ` · roles last confirmed: ${rolesText}`}
@@ -89,7 +112,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
     {!done && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>Session continuity: not evaluated</Typography>}
     {stopped && <Stack spacing={0.5} data-run-stopped>
       {run.mutationPossible === false && <Typography>Nothing was sent to a device.</Typography>}
-      <Typography>Reason: {run.message ? <><span title={run.message}>{runStopLabel(run.message)}</span>{runStopLabel(run.message) !== run.message && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
+      <Typography>Reason: {run.message ? <><span title={run.message}>{stopWords(run.message)}</span>{stopWords(run.message) !== run.message && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
       <Typography>Failed or unknown check: {failedText}</Typography>
       {run.mutationPossible !== false && <Typography>Incident: {run.incidentRef ?? "Not recorded"}</Typography>}
       {(run.mutationPossible === false || !resumeOffered) && <Typography variant="body2">Nothing more is sent.</Typography>}

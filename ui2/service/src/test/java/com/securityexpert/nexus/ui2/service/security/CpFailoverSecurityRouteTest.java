@@ -45,7 +45,7 @@ class CpFailoverSecurityRouteTest {
                 }
             }
         }
-        assertEquals(16, registered);
+        assertEquals(18, registered);
         // PO 2026-10-22: PAN writes open with the Check Point actions.
         for (String path : List.of("/approvals", "/approvals/*/approve", "/approvals/*/revoke", "/runs",
                 "/runs/*/incident/release")) {
@@ -53,6 +53,18 @@ class CpFailoverSecurityRouteTest {
                 SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/pan-failover" + path), path);
             assertNotNull(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/pan-failover" + path), path);
         }
+        // FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md (PO 2026-12-02): FortiGate writes under the same actions; the switch
+        // itself is security_admin only.
+        for (String path : List.of("/approvals", "/approvals/*/approve", "/approvals/*/revoke", "/runs",
+                "/runs/*/incident/release")) {
+            assertEquals(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/cp-failover" + path),
+                SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/fgt-failover" + path), path);
+        }
+        assertEquals(ActionRegistry.FGT_FAILOVER_EXECUTION_SWITCH,
+            SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/fgt-failover/execution-switch"));
+        assertNull(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/cp-failover/execution-switch"));
+        assertNull(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/fgt-failover/runs/*/resume-return"));
+        assertNull(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/fgt-failover/units/*/config-sync"));
     }
 
     @Test

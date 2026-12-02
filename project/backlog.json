@@ -1025,6 +1025,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__fortigate_execution",
+      "category": "engineering",
+      "title": "FortiGate (FGCP a-p) failover execution: reset-uptime with pre-check, role confirmation and post-check; tonight's pilot measures the UNKNOWNs",
+      "status": "in_progress",
+      "priority": "P1",
+      "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
+      "note": ""
     }
   ]
 }

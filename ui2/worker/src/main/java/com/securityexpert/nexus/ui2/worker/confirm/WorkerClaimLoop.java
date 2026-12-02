@@ -43,10 +43,12 @@ public final class WorkerClaimLoop {
     public static final String ASA_FAILOVER_READINESS = "asa_cluster_failover";
     /** FortiGate (FGCP) failover readiness (readiness only; no execution capability exists for FortiGate). */
     public static final String FGT_FAILOVER_READINESS = "fgt_failover_readiness";
+    /** FortiGate failover execution (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN); its own executor. */
+    public static final String FGT_FAILOVER_EXECUTION = com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.FGT_FAILOVER_JOB;
     private static final List<String> ALL_CAPABILITY_IDS = List.of(
             "cp_policy_collect", "pan_policy_collect",
             "cp_cluster_failover", "pan_cluster_failover", "cp_failover_readiness", "pan_failover_readiness",
-            ASA_FAILOVER_READINESS, FGT_FAILOVER_READINESS,
+            ASA_FAILOVER_READINESS, FGT_FAILOVER_READINESS, FGT_FAILOVER_EXECUTION,
             com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository.JOB_TYPE,
             com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.PanSyslogMeasure.CAPABILITY,
@@ -160,6 +162,10 @@ public final class WorkerClaimLoop {
     private com.securityexpert.nexus.ui2.worker.failover.FgtFailoverJobExecutor fgtFailoverExecutor;
     public WorkerClaimLoop withFgtFailover(com.securityexpert.nexus.ui2.worker.failover.FgtFailoverJobExecutor executor) {
         this.fgtFailoverExecutor=executor; return this;
+    }
+    private com.securityexpert.nexus.ui2.worker.failover.FgtFailoverExecutionJobExecutor fgtFailoverExecution;
+    public WorkerClaimLoop withFgtFailoverExecution(com.securityexpert.nexus.ui2.worker.failover.FgtFailoverExecutionJobExecutor executor) {
+        this.fgtFailoverExecution=executor; return this;
     }
     public WorkerClaimLoop withAsaFailover(com.securityexpert.nexus.ui2.worker.failover.AsaFailoverJobExecutor executor) {
         this.asaFailoverExecutor=executor; return this;
@@ -675,6 +681,13 @@ public final class WorkerClaimLoop {
                     com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,
                     "system:worker","asa_readiness_claim_check","EXECUTOR_UNAVAILABLE");
                 else asaFailoverExecutor.execute(claimed.jobId(),claimed.leaseEpoch());
+                return true;
+            }
+            if (FGT_FAILOVER_EXECUTION.equals(job.capabilityId())) {
+                if (fgtFailoverExecution == null) leaseRepository.transitionState(claimed.jobId(),claimed.leaseEpoch(),
+                    com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,
+                    "system:worker","fgt_failover_claim_check","EXECUTOR_UNAVAILABLE");
+                else fgtFailoverExecution.execute(claimed.jobId(),claimed.leaseEpoch());
                 return true;
             }
             if (FGT_FAILOVER_READINESS.equals(job.capabilityId())) {

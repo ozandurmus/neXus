@@ -44,7 +44,7 @@ class EstatePrincipalColumnSchemaTest {
     static {
         for (String column : new String[] {
                 "artefact_store_quota.updated_by", "backup_deviation_record.resolved_by", "cutover_segment.created_by",
-                "cutover_segment.updated_by", "event_trigger_settings.updated_by", "https_endpoint_cert_trust.authorized_by", "job_reconciliation.recorded_by",
+                "cutover_segment.updated_by", "event_trigger_settings.updated_by", "failover_vendor_execution_switch.updated_by", "https_endpoint_cert_trust.authorized_by", "job_reconciliation.recorded_by",
                 "jobs.diagnostic_viewed_by", "ha_pair_identity.recorded_by", "ldap_settings.updated_by",
                 "lifecycle_catalog.imported_by", "lifecycle_catalog_upload.uploaded_by", "local_auth_mode_settings.updated_by",
                 "local_password_policy_settings.updated_by", "log_detection_settings.updated_by", "log_finding.review_by",

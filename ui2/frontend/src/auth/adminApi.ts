@@ -2363,7 +2363,12 @@ export interface CpFailoverUnit { maskedName?: string; maskedMembers?: Array<Omi
   sequence?: CpFailoverSequence;
   canApprove: boolean; canStart: boolean; canSchedule: boolean; canRunReadiness?: boolean; mode?: string; recoveryMode?: "ACTIVE_UP" | "PRIMARY_UP" | "UNKNOWN"; refusalReason?: string | null; readinessObservedAt?: string | null;
   /** Palo Alto units only: the server's config-sync facts (PAN_CONFIG_SYNC_REMEDIATION_2026_10_24.md §6). */
-  configSync?: PanConfigSyncFacts }
+  configSync?: PanConfigSyncFacts;
+  /**
+   * FortiGate units only (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md): true while the server offers the failover
+   * itself (readiness on, the execution switch ON, the global mutation switch on); absent or false = readiness only.
+   */
+  executionOffered?: boolean }
 export type PanConfigSyncState = "QUEUED" | "READING_STATE" | "SYNCING" | "DONE" | "STOPPED";
 /** One configuration sync request and its end; opaque member ids only. */
 export interface PanConfigSyncRecord { syncId: string; state: PanConfigSyncState; outcome: string | null; deviceStatus: "success" | "error" | null;
@@ -2386,7 +2391,7 @@ export interface CpFailoverSequence { sequenceId: string; state: "RUNNING" | "DO
 export interface HaPairViewFacts { vendor: string; state: "HEALTHY" | "DEGRADED" | "UNKNOWN"; reason: string | null;
   sync: "IN_SYNC" | "NOT_IN_SYNC" | "UNKNOWN"; syncReason: string | null; syncObservedAt?: string | null;
   syncBasis?: "BOTH_MEMBERS" | "PRIMARY_REPORT" | null; members: Array<{ device_id: string; role: string }> }
-export interface CpFailoverSummary extends Pick<CpFailoverUnit, "unitId" | "clusterId" | "cluster_member_ref" | "vendor" | "virtual_system" | "members" | "masked" | "mode" | "refusalReason" | "readinessObservedAt" | "unitKind" | "failoverRefusal" | "configSync" | "chassisMode" | "chassisAction" | "sequenceAction"> {
+export interface CpFailoverSummary extends Pick<CpFailoverUnit, "unitId" | "clusterId" | "cluster_member_ref" | "vendor" | "virtual_system" | "members" | "masked" | "mode" | "refusalReason" | "readinessObservedAt" | "unitKind" | "failoverRefusal" | "configSync" | "chassisMode" | "chassisAction" | "sequenceAction" | "executionOffered"> {
   activeWindow: boolean; lastRunState: string | null; lastRunOutcome: string | null; lastRunAt: string | null; canRunReadiness: boolean;
   /** False for a listed pair whose vendor has no readiness yet (Cisco ASA while its readiness switch is off): shown, never run. */
   readinessAvailable?: boolean;
@@ -2421,7 +2426,7 @@ export interface CpFailoverCheck extends ReadinessCheck { phase: "pre" | "post" 
 export interface CpFailoverRunDetail extends CpFailoverRun { checks: CpFailoverCheck[] }
 
 /** Cisco ASA has the read endpoints and the readiness request only (PO_DECISION_REQUEST_2026_11_13_ASA_FAILOVER_READINESS.md). */
-/** FortiGate likewise (PO_DECISION_RECORD_2026_11_17_FGT_FAILOVER_READINESS_READS.md). */
+/** FortiGate likewise, plus the Palo Alto write flow while its execution switch is on (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md). */
 const failoverPath = (vendor?: string) => vendor === "palo_alto" ? "/api/v2/pan-failover" : vendor === "cisco_asa" ? "/api/v2/asa-failover" : vendor === "fortinet" ? "/api/v2/fgt-failover" : "/api/v2/cp-failover";
 const cpQuery = (unit: CpFailoverUnit) => `clusterId=${encodeURIComponent(unit.clusterId)}&unitId=${encodeURIComponent(unit.unitId)}`;
 /** By a member's device id; display names are masked by the server for aiview. */
@@ -5023,3 +5028,13 @@ export interface EstateAsOfView {
 }
 export const getEstateAsOf = (at: string) =>
   call<EstateAsOfView>(`/api/v2/estate/as-of?at=${encodeURIComponent(at)}`, "GET");
+
+/**
+ * The FortiGate failover execution switch (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §2): ON, OFF, or UNKNOWN when the
+ * server could not read it (never shown as off). `canChange`: this session is a security_admin outside the masked view.
+ */
+export interface FgtExecutionSwitch { state: "ON" | "OFF" | "UNKNOWN"; updatedAt: string | null; executionOffered: boolean; canChange?: boolean }
+export const getFgtExecutionSwitch = () => call<FgtExecutionSwitch>("/api/v2/fgt-failover/execution-switch", "GET");
+/** security_admin only; the reason (8 to 500 characters) is recorded in the audit log. */
+export const setFgtExecutionSwitch = (enabled: boolean, reason: string) =>
+  call<FgtExecutionSwitch>("/api/v2/fgt-failover/execution-switch", "POST", { enabled, reason });

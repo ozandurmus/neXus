@@ -2076,7 +2076,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'once inside config global when refused at the top level'
-    max_frequency: 'one diagnostic command per endpoint per minute; original collection frequency unchanged'
+    max_frequency: 'one diagnostic command per endpoint per minute; original collection frequency unchanged; FortiGate failover run (PO 2026-12-02): once in the pre-check, once before the write, once per confirmation poll pass (default every 10 s for at most 300 s) and once in the post-check'
     session_reuse_rule: 'one session per device per run'
     unsupported_behavior_ref: 'no "Version: Forti..." -> not a FortiGate, failed'
     secret_output_risk: 'serial number and hostname (masked to aiview)'
@@ -2092,7 +2092,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 60
     retry_rule: 'none'
-    max_frequency: 'once per inventory/confirm'
+    max_frequency: 'once per inventory/confirm; FortiGate failover run (PO 2026-12-02): once in the pre-check, once before the write, once per confirmation poll pass (default every 10 s for at most 300 s) and once in the post-check'
     session_reuse_rule: 'same SSH session'
     unsupported_behavior_ref: 'refusal -> role unknown (logged)'
     secret_output_risk: 'none'
@@ -2140,7 +2140,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 600
     retry_rule: 'once inside config global when refused at the top level'
-    max_frequency: 'once per configuration/backup collection'
+    max_frequency: 'once per configuration/backup collection; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'same SSH session as show'
     unsupported_behavior_ref: 'refusal or empty answer -> original show section retained, warning logged'
     secret_output_risk: 'full configuration contains secrets; same withholding as FortiGate show'
@@ -2188,7 +2188,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'none'
-    max_frequency: 'as the reads need'
+    max_frequency: 'as the reads need; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one session per device per run'
     unsupported_behavior_ref: 'a refused move leaves the next read to fail on its own'
     secret_output_risk: 'none'
@@ -2204,7 +2204,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 180
     retry_rule: 'none'
-    max_frequency: 'once per inventory; once per FortiGate readiness run on a multi-VDOM unit, to list the VDOMs (PO 2026-11-17)'
+    max_frequency: 'once per inventory; once per FortiGate readiness run on a multi-VDOM unit, to list the VDOMs (PO 2026-11-17); FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one session per device per run'
     unsupported_behavior_ref: 'no edit blocks -> no interfaces recorded'
     secret_output_risk: 'interface addresses (masked to aiview)'
@@ -5519,7 +5519,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'none'
-    max_frequency: 'once per run, only when a readiness run runs'
+    max_frequency: 'once per run, only when a readiness run runs; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one SSH session on the enrolled cluster address (global context when VDOMs are on), commands one at a time with a configurable pause'
     unsupported_behavior_ref: 'refused, unparsable or timed out -> the check is UNKNOWN (fail-closed); nothing is retried'
     secret_output_risk: 'output names serials and hostnames; reduced in memory to derived values, never stored or recorded in the transcript'
@@ -5535,7 +5535,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'none'
-    max_frequency: 'once per run, only when a readiness run runs'
+    max_frequency: 'once per run, only when a readiness run runs; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one SSH session on the enrolled cluster address (global context when VDOMs are on), commands one at a time with a configurable pause'
     unsupported_behavior_ref: 'refused, unparsable or timed out -> the check is UNKNOWN (fail-closed); nothing is retried'
     secret_output_risk: 'output names serials and hostnames; reduced in memory to derived values, never stored or recorded in the transcript'
@@ -5551,12 +5551,28 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'none'
-    max_frequency: 'once per run, only when a readiness run runs'
+    max_frequency: 'once per run, only when a readiness run runs; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one SSH session on the enrolled cluster address (global context when VDOMs are on), commands one at a time with a configurable pause'
     unsupported_behavior_ref: 'refused, unparsable or timed out -> the check is UNKNOWN (fail-closed); nothing is retried'
     secret_output_risk: 'output names serials and hostnames; reduced in memory to derived values, never stored or recorded in the transcript'
     safe_telemetry_fields: []
     source_document_pointer: 'FortiOS CLI reference (execute ha failover status); is a failover flag latched (check 8); status only, the "execute" verb sets nothing; PO decision record docs/design/PO_DECISION_RECORD_2026_11_17_FGT_FAILOVER_READINESS_READS.md (PO chat approval 2026-11-17)'
+  - gate_id: fgt_failover_reset_uptime
+    vendor: 'fortinet'
+    platform_role_scope: 'fortigate'
+    shell_context: 'top_or_global'
+    transport_kind: 'SSH_EXEC'
+    canonical_command_key: 'diagnose sys ha reset-uptime'
+    action_class: 'operational-state-change'
+    sign_off_state: 'SIGNED_OFF'
+    timeout_s: 30
+    retry_rule: 'none'
+    max_frequency: 'once per FortiGate failover run (1 per request), on the verified primary only; never console-submittable'
+    session_reuse_rule: 'its own SSH session on the enrolled cluster address (global context when VDOMs are on), after get system status on the same session names the pre-check primary'
+    unsupported_behavior_ref: 'reply, timeout or dropped session after the literal was written -> sent, confirmed only by the role poll (else OUTCOME_UNKNOWN); a CLI error or any prompt is never answered -> OUTCOME_UNKNOWN'
+    secret_output_risk: 'none expected; the answer is not stored or recorded in the transcript'
+    safe_telemetry_fields: []
+    source_document_pointer: 'Fortinet Technical Tip 99013 (diagnose sys ha reset-uptime, override disabled) and 144672; docs/design/FGT_HA_FAILOVER_COMMAND_RESEARCH_2026_12_02.md; contract docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md section 3; PO decision record docs/design/PO_DECISION_RECORD_2026_12_02_FORTIGATE_FAILOVER_EXECUTION.md (PO chat approval 2026-12-02 09:45)'
 
   # Support bundle collection, step S2 (V230; PO approval 2026-11-15, SUPPORT_BUNDLE_COLLECTION_DESIGN_2026_11_14.md section 6, C0-C7,
   # plus the two cpdata_collector literals approved later the same day: gate rows only, no executor uses them yet).
@@ -6671,7 +6687,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'none'
-    max_frequency: 'once per readiness run, on the enrolled primary only'
+    max_frequency: 'once per readiness run, on the enrolled primary only; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one SSH session on the enrolled cluster address (global context when VDOMs are on), commands one at a time with a configurable pause'
     unsupported_behavior_ref: 'refused, unparsable or timed out -> the "Traffic and ARP (information)" check is UNKNOWN and never blocks; nothing is retried'
     secret_output_risk: 'output carries counters only; reduced in memory to the 1-minute network usage and average sessions, never stored or recorded in the transcript'
@@ -6687,7 +6703,7 @@ gates:
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
     retry_rule: 'none'
-    max_frequency: 'once per readiness run, on the enrolled primary only'
+    max_frequency: 'once per readiness run, on the enrolled primary only; FortiGate failover run (PO 2026-12-02): once in the pre-check and once in the post-check'
     session_reuse_rule: 'one SSH session on the enrolled cluster address; on a multi-VDOM unit the read runs inside each VDOM (config vdom / edit <vdom> / end), the VDOMs listed by show system interface'
     unsupported_behavior_ref: 'refused, unparsable or timed out -> the "Traffic and ARP (information)" check is UNKNOWN and never blocks; nothing is retried'
     secret_output_risk: 'output names addresses, MAC addresses and interfaces; reduced in memory to the number of entry lines, never stored or recorded in the transcript'

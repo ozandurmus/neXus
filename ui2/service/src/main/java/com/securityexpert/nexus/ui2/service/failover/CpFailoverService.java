@@ -112,6 +112,63 @@ public final class CpFailoverService {
     private final FgtFailoverReadinessSwitch fgtReadiness;
     /** The unit of an enrolled single-address FGCP cluster is named by its device (the secondary has no address of its own). */
     public static final String FGT_SINGLE_PREFIX = "fgt-single|";
+    /**
+     * FortiGate failover execution (docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN): the database
+     * switch, read on every call; OFF until wired and until a security_admin turns it on. The global mutation switch must
+     * allow as well, and FortiGate readiness must be on (the unit exists only then).
+     */
+    private com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch fgtExecutionStore;
+    private com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch fgtExecution =
+        com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch.OFF;
+    public static final String FGT_SCHEDULE_NOT_OFFERED = "FGT_SCHEDULE_NOT_OFFERED";
+    public static final String FGT_SWITCH_REASON_REQUIRED = "REASON_REQUIRED";
+
+    /** Spring wiring of the FortiGate execution switch (and tests). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setFgtExecutionSwitch(com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch store) {
+        this.fgtExecutionStore = store;
+        this.fgtExecution = store == null ? com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch.OFF : store::enabled;
+    }
+    /** Tests: a switch without a store (no change path). */
+    void setFgtExecutionSwitch(com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch value) {
+        this.fgtExecutionStore = null;
+        this.fgtExecution = java.util.Objects.requireNonNull(value);
+    }
+
+    /**
+     * Whether failover execution is offered for the vendor right now: Check Point and Palo Alto always (their own fences
+     * still apply); FortiGate only while its readiness is on AND its execution switch is ON; Cisco ASA never.
+     */
+    public boolean executionOffered(String vendor) {
+        var v = FailoverVendor.of(vendor);
+        if (v.isEmpty()) return true;
+        if (v.get().executionAvailable()) return true;
+        return v.get() == FailoverVendor.FORTINET && fgtReadiness.enabled() && fgtExecutionOn();
+    }
+    /** A FortiGate unit the execution contract covers: the one-device unit of an enrolled single cluster address. */
+    public static boolean fortigateSingleUnit(Unit u) {
+        return u.vsId() == null && u.members().size() == 1
+            && u.members().get(0).clusterMemberRef().filter(r -> r.startsWith(FGT_SINGLE_PREFIX)).isPresent();
+    }
+    private boolean fgtExecutionOn() {
+        try { return fgtExecution.enabled(); }
+        catch (RuntimeException unreadable) { return false; }
+    }
+    /** The FortiGate execution switch as stored (any reader); empty when it cannot be read or is not wired. */
+    public Optional<com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.Setting> fgtExecutionSetting(String actor) {
+        requireReader(actor);
+        return fgtExecutionStore == null ? Optional.empty() : fgtExecutionStore.read();
+    }
+    /** security_admin only (never the replay viewer); the reason is mandatory (8 to 500 characters); audited by the store. */
+    public com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.Setting setFgtExecution(String actor, boolean enabled, String reason) {
+        requireAdmin(actor);
+        String text = reason == null ? "" : reason.strip();
+        if (text.length() < com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.REASON_MIN
+                || text.length() > com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.REASON_MAX)
+            throw new Refusal(FGT_SWITCH_REASON_REQUIRED);
+        if (fgtExecutionStore == null) throw new Refusal("SETTING_UNAVAILABLE");
+        return fgtExecutionStore.set(actor, enabled, text).orElseThrow(() -> new Refusal("SETTING_UNAVAILABLE"));
+    }
 
     public CpFailoverService(DeviceRepository devices, DeviceInventoryRepository inventory,
             JooqCpFailoverRepository store, RbacEvaluator rbac, ManagementEndpointSshTrustRepository trust) {
@@ -380,8 +437,16 @@ public final class CpFailoverService {
     private static boolean unavailable(String vendor) {
         return FailoverVendor.of(vendor).filter(v -> !v.readinessAvailable()).isPresent();
     }
-    private static void requireAvailable(String vendor) {
-        if (unavailable(vendor)) throw new Refusal(VENDOR_NOT_AVAILABLE);
+    private void requireAvailable(String vendor) {
+        if (unavailable(vendor) && !executionOffered(vendor)) throw new Refusal(VENDOR_NOT_AVAILABLE);
+    }
+    /** A FortiGate request: the unit's member must present a trusted host key, and the start is immediate only. */
+    private void requireFortigateRequest(String vendor, Unit u, Instant scheduledFor) {
+        if (!isVendor(vendor, FailoverVendor.FORTINET)) return;
+        // Contract §1: the single-address FGCP unit only (the one enrolled cluster address); no two-member FortiGate pair.
+        if (!fortigateSingleUnit(u)) throw new Refusal("CLUSTER_NOT_ELIGIBLE");
+        if (scheduledFor != null) throw new Refusal(FGT_SCHEDULE_NOT_OFFERED);
+        for (DeviceSummaryRecord member : u.members()) requireTrusted(member);
     }
     /**
      * Readiness (never execution) is offered for a vendor that has it, and for Cisco ASA only while its readiness
@@ -632,6 +697,7 @@ public final class CpFailoverService {
         // PO 2026-10-20: an approval request sends nothing to a device; an administrator is never refused for the window.
         windows.requireOpenUnlessAdmin(actor);
         Unit u=unit(clusterId,unitId,actor,vendor);
+        requireFortigateRequest(vendor,u,null);
         String operation=requestedOperation==null ? JooqCpFailoverRepository.OPERATION_FAILOVER : requestedOperation;
         if (!ACTION_CHASSIS_FAILOVER.equals(operation) && !(ACTION_ALL_VIRTUAL_SYSTEMS.equals(operation) && u.vsxChassis()))
             throw new Refusal(OPERATION_NOT_OFFERED);
@@ -668,7 +734,7 @@ public final class CpFailoverService {
         return approvals(clusterId,unitId,actor,"check_point");
     }
     public List<JooqCpFailoverRepository.Approval> approvals(String clusterId, String unitId, String actor,String vendor) {
-        if (unavailable(vendor)) return List.of();
+        if (unavailable(vendor) && !executionOffered(vendor)) return List.of();
         Unit u=unit(clusterId,unitId,actor,vendor);
         return isVendor(vendor,FailoverVendor.CHECK_POINT)
             ?store.approvals(u.members().get(0).clusterMemberRef().orElseThrow(),u.vsId())
@@ -700,6 +766,7 @@ public final class CpFailoverService {
         // Readiness is always collected afresh by that job, never by a second UI confirmation.
         if (requestId==null || nonce==null || revision!=1) throw new Refusal("REQUEST_BINDING_REQUIRED");
         if (!warningConfirmed) throw new Refusal("WARNING_CONFIRMATION_REQUIRED");
+        requireFortigateRequest(vendor,u,scheduledFor);
         refreshApprovalAuthority(requestId,actor);
         if (u.vsxChassis()) {
             // The approval names the action; VS0 and the virtual systems are independent (record 2026-11-23).

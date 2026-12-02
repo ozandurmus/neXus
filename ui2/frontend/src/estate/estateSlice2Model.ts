@@ -114,6 +114,8 @@ export interface FailoverBoardUnit {
   readonly vendorName: string;
   readonly mode: string | null;
   readonly failoverRefusal: string | null;
+  /** FortiGate only: the server offers the failover itself (its execution switch is on); absent = readiness only. */
+  readonly executionOffered?: boolean;
   readonly status: "READY" | "NOT_READY" | "UNKNOWN";
   readonly boardColumn: FailoverBoardColumn;
   readonly badgeState: BadgeState;
@@ -544,6 +546,7 @@ export function buildFailoverBoardModel(inputs: {
       vendorName: vendorDisplayName(vendor),
       mode: baseRow?.mode && baseRow.mode !== "UNKNOWN" ? clusterModeWord(baseRow.mode) : null,
       failoverRefusal: baseRow?.failoverRefusal ?? null,
+      executionOffered: baseRow?.executionOffered === true,
       status: baseClass.status,
       boardColumn: baseClass.col,
       badgeState: baseClass.badgeState,
