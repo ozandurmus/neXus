@@ -7,10 +7,18 @@
 #               skipped). No base ref (or an unknown one) = the check runs: fail closed.
 # Review 2026-11-24 fixes: vitest that crashes before listing failed files fails the pretest (it passed before);
 # Gradle runs with --no-daemon; only tests on flaky_allowlist.txt are ever re-run (jt_java_results.py, vitest_gate).
+# NEXUS_FAILURES_JSON (shipq3.sh: logs/ship-<ID>.failures.json): the failing Java tests (from the JUnit XML, while this
+# tree still holds it) and vitest tests are written there as structured records (tools/testreport/failure_record.py),
+# which the ship runner's blame reads (lane G1616). Unset: nothing is written.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 JT_TMP=${NEXUS_JT_TMP:-/tmp}
 
 jt_gradle() { "${NEXUS_GRADLE:-./gradlew}" --no-daemon "$@"; }
+# jt_record <java|vitest> <ui2-dir|vitest-log>: add the failures to NEXUS_FAILURES_JSON; never fails the pretest.
+jt_record() {
+  [ -n "${NEXUS_FAILURES_JSON:-}" ] || return 0
+  python3 "$OPS_DIR/../../testreport/failure_record.py" "$1" "$2" --record "$NEXUS_FAILURES_JSON" >/dev/null 2>&1 || true
+}
 
 jt_scope_tasks() { printf '%s' "$1" | python3 -c 'import sys,json
 try:
@@ -47,6 +55,7 @@ jt_main() {
   grc=$?
   grep -oE "Execution failed for task .:[a-z-]+:compile(Test)?Java." "$JT_TMP/jt-$name.log" | sed 's/^/FAIL COMPILE /'
   python3 "$OPS_DIR/jt_java_results.py" "$wt/ui2" "$grc"
+  jt_record java "$wt/ui2"
   [ "$front" = 1 ] || { echo "frontend tests skipped (scoped: no frontend change)"; return 0; }
   cd frontend || return 1
   [ -d node_modules ] || npm ci --silent >/dev/null 2>&1
@@ -54,6 +63,7 @@ jt_main() {
   # that crashes before it lists a failed file is a failure too (it passed as "FLAKY" before). Only allowlisted files get
   # one re-run (vitest_gate in ops_lib.sh).
   vo=$JT_TMP/vitest-$name.log; npx vitest run > "$vo" 2>&1; vrc=$?
+  [ "$vrc" = 0 ] || jt_record vitest "$vo"
   grep -E "Tests |FAIL" "$vo" | head -20
   vitest_gate "$vo" "$vrc" "$PWD" jt
   npx tsc --noEmit -p . > "$JT_TMP/tsc-$name.log" 2>&1 && echo tsc-ok || { echo tsc-FAIL; head -20 "$JT_TMP/tsc-$name.log"; }

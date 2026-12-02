@@ -1496,6 +1496,23 @@ def _pr_body(branch: str, commits: str, notes: str) -> str:
               "deploy and the in-cluster e2e result follow as a PR comment.\n")
 
 
+def _record_preview_failures(failed_tests: list, repo: Path, commit: str) -> None:
+    """Failed preview e2e tests into the ship's structured failure record (NEXUS_FAILURES_JSON, set by shipq3.sh; lane
+    G1616): spec, line, title and the screen/route the spec visits, read from the shipped commit. Never fails the ship."""
+    record = os.environ.get("NEXUS_FAILURES_JSON")
+    if not record or not failed_tests:
+        return
+    try:
+        sys.path.insert(0, str(REPO_ROOT / "tools" / "testreport"))
+        import failure_record  # noqa: PLC0415 -- optional helper, loaded only when a preview failed
+        lines = ["PREVIEW E2E FAILED TEST: " + t for t in failed_tests]
+        records = failure_record.enrich(failure_record.preview_records("\n".join(lines)),
+                                        failure_record.Tree(str(repo), commit))
+        failure_record.update(record, records, "preview")
+    except Exception:  # noqa: BLE001 -- the record is diagnostics; the ship verdict stands without it
+        pass
+
+
 def _preview_e2e(repo: Path, commit: str) -> None:
     start = time.monotonic()
     try:
@@ -1526,6 +1543,7 @@ def _preview_e2e(repo: Path, commit: str) -> None:
                     or line.startswith(("PREVIEW STEP: ", "PREVIEW E2E: FAIL"))):
                 print(line, flush=True)
         if result.returncode != 0 or "PREVIEW E2E: PASS" not in result.stdout.splitlines():
+            _record_preview_failures(failed_tests, repo, commit)
             reason = ("; first failed test: " + failed_tests[0]) if failed_tests else ""
             raise SystemExit("preview e2e failed" + reason + "; stopped before PR merge")
         print("PREVIEW E2E: PASS", flush=True)

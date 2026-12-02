@@ -5,8 +5,9 @@
 # Each round: up to BATCH items (oldest first) become ONE commit on origin/main in $NEXUS_OPS_CODO/nexus-shiprun (each lane's
 # own diff from its merge-base); a lane that conflicts is left out and gets a port lane; then shipq3.sh ships it
 # (scoped unit tests, preview e2e, security gate, merge, deploy, prod e2e) and the runner waits for its DONE line.
-# SHIPPED: lane worktrees removed (PO 2026-11-20), items to done/. FAILED: blame by file first, else a multi-lane batch is
-# bisected into two halves that ship as groups (group=<ID>a|b; PO decision record 2026-12-02); a single lane goes to
+# SHIPPED: lane worktrees removed (PO 2026-11-20), items to done/. FAILED: the culprit is named from failures.json (BLAME
+# lines; blame_and_route below, lane G1616), else only the failing tests run on each candidate's own tree (isolating/);
+# halves (group=<ID>a|b; PO decision record 2026-12-02) are the last resort; the culprit goes to
 # failed/ with one fix lane; an infrastructure failure (VPN, security gate, busy deploy) keeps
 # the item queued and pauses the runner after the second one in a row (ship-queue/PAUSED; delete it to resume).
 # Versioned copy (tools/delivery/ops, 2026-11-24 review): the state-sync trigger is replaced by record_fold_hook (a no-op);
@@ -209,49 +210,159 @@ finish_batch() {
     return 0
   fi
   infra=0
-  # Blame: when the failure names files (test or source) that exactly one lane of the batch touched, fail only that lane
-  # and keep the others queued as they were (2026-11-22: one test word split a 3-lane batch into 3 single ships).
-  culprit=""
-  if [ ${#ok[@]} -gt 1 ]; then
-    names_in=$( { echo "$why"; cat "$L/pretest-ship-$ID.verdict" 2>/dev/null; } | grep -oE '/[A-Za-z0-9_-]{6,}(\.(tsx?|java|kts?))?' | sed 's#^/##; s#\.[a-z]*$##' | sort -u)
-    hits=()
+  blame_and_route "$ID"
+}
+# ---- culprit from the logs, never by re-shipping halves (PO 2026-12-02 10:05, lane G1616) ----------------------------
+# A failed batch is no longer blamed by grepping file names out of the reason and then split into halves that ship again
+# (each try a 40-50 minute ship). Every pretest/preview failure is in logs/ship-<ID>.failures.json (failure_record.py:
+# jt.sh writes the Java/vitest records while the pretest tree exists, collect adds the preview e2e titles, compile and
+# tools failures and the test file / e2e screen and route from the shipped tree). failure_blame.py decide maps each
+# failing test to the code it covers and intersects it with each item's own changed paths: exactly one item = BLAME
+# <item> <test> <reason> in this log, that item fails (fix lane), the others are re-queued at once without re-testing.
+# Ambiguous or no match: ONLY the failing tests run on each candidate item's own tree side by side (HOST-A, one pod per
+# item; failure_blame.py isolate) -- minutes, not a ship -- while the rest of the queue keeps shipping; the item whose
+# tree fails is the culprit, none -> FLAKY_OR_INTERACTION (all re-queued, recorded in failure-class-register.log; a
+# second one for the same items splits them). Split-to-halves stays only as the last resort: a failure that cannot run
+# alone (an e2e spec while no single-spec runner is configured) or an isolation that could not run.
+TESTREPORT=${NEXUS_TESTREPORT_DIR:-$OPS_DIR/../../testreport}
+# failure_record_collect <ID> <why>: complete logs/ship-<ID>.failures.json from the logs and the shipped tree.
+failure_record_collect() {
+  local rev; rev=$(git -C "$REPO" rev-parse -q --verify "batch/$1^{commit}" 2>/dev/null || true)
+  python3 "$TESTREPORT/failure_record.py" collect --record "$L/ship-$1.failures.json" --pretest-out "$L/pretest-ship-$1.out" \
+    --ship-log "$L/ship-$1.log" --why "$2" --repo "$REPO" ${rev:+--rev "$rev"} >/dev/null 2>&1 || true
+}
+# failure_summary <ID>: one line per recorded failure (for fix-lane briefs), at most 10.
+failure_summary() { python3 "$TESTREPORT/failure_record.py" show "$L/ship-$1.failures.json" 2>/dev/null | head -10 | strip_worktree_paths; }
+# index_of <name>: the index of <name> in names[], else nothing.
+index_of() { local i; for i in "${!names[@]}"; do [ "${names[$i]}" = "$1" ] && { echo "$i"; return 0; }; done; return 1; }
+# blame_and_route <ID>: called by finish_batch with ok[]/names[] (entries back in the queue), why, sec_* set.
+blame_and_route() {
+  local ID=$1 plan="$L/ship-$1.blame.json" rev args=() out line kw nm rest i culprit_i=() iso_i=() last_i=() f text
+  failure_record_collect "$ID" "$why"
+  rev=$(git -C "$REPO" rev-parse -q --verify "batch/$ID^{commit}" 2>/dev/null || true)
+  for i in "${!ok[@]}"; do args+=(--item "${names[$i]}=$(field branch "${ok[$i]}")"); done
+  text=$( { echo "$why"; cat "$L/pretest-ship-$ID.verdict" 2>/dev/null; } | tr '\n' ' ')
+  out=$(python3 "$TESTREPORT/failure_blame.py" decide --record "$L/ship-$ID.failures.json" --repo "$REPO" ${rev:+--rev "$rev"} \
+        --why "$text" --plan-out "$plan" "${args[@]}" 2>/dev/null) || out=""
+  # No decision at all (the tool failed): a lone item is its own culprit; otherwise every item is a last-resort
+  # candidate, exactly as before this change.
+  if [ -z "$out" ] && [ ${#ok[@]} -eq 1 ]; then out="BLAME ${names[0]} - the only item of the batch (no failure record)"; fi
+  [ -n "$out" ] || out=$(for i in "${!names[@]}"; do echo "LAST_RESORT ${names[$i]}"; done)
+  while IFS= read -r line; do
+    read -r kw nm rest <<< "$line"
+    i=$(index_of "$nm") || i=""
+    case "$kw" in
+      BLAME) log "$line"; [ -n "$i" ] && case " ${culprit_i[*]-} " in *" $i "*) ;; *) culprit_i+=("$i");; esac;;
+      ISOLATE) [ -n "$i" ] && iso_i+=("$i");;
+      LAST_RESORT) [ -n "$i" ] && last_i+=("$i");;
+      REQUEUE) [ -n "$i" ] && { entry_drop_key "${ok[$i]}" group; [ ${#ok[@]} -gt 1 ] && log "REQUEUE $nm: not at fault for batch/$ID, queued again without a re-test"; };;
+      NOTE) log "blame note batch/$ID: $nm $rest";;
+    esac
+  done <<< "$out"
+  for i in ${culprit_i[@]+"${culprit_i[@]}"}; do
+    [ ${#ok[@]} -gt 1 ] && log "blame: ${names[$i]} (failures.json names code only it changed); the other lanes stay queued"
+    fail_item "${ok[$i]}" "${names[$i]}" "$ID"
+  done
+  if [ ${#iso_i[@]} -gt 0 ]; then
+    if [ -n "$rev" ] && start_isolation "$ID" "$plan" "${iso_i[@]}"; then :; else last_i+=("${iso_i[@]}"); fi
+  fi
+  [ ${#last_i[@]} -gt 0 ] && last_resort "$ID" "${last_i[@]}"
+  return 0
+}
+# start_isolation <ID> <plan> <indices...>: move the candidates to ship-queue/isolating/<ID>/ and run failure_blame.py
+# isolate in the background; finish_isolation reads its verdict. 1 = could not start (the caller falls back).
+start_isolation() {
+  local ID=$1 plan=$2 D="$SQ/isolating/$1" i n="" tests; shift 2
+  mkdir -p "$D" || return 1
+  printf '%s\n' "$why" > "$D/why"
+  for i in "$@"; do entry_drop_key "${ok[$i]}" group; mv "${ok[$i]}" "$D/"; n="$n ${names[$i]}"; done
+  rm -f "$L/isolate-$ID.out"
+  nohup python3 "$TESTREPORT/failure_blame.py" isolate --plan "$plan" --repo "$REPO" --base "batch/$ID~1" \
+    --workdir "$OPS_CODO" > "$L/isolate-$ID.out" 2>&1 &
+  echo $! > "$D/pid"
+  tests=$(python3 -c 'import json,sys
+try: print(" ".join(sorted({f.get("test_id","?").split(" > ")[0] for f in json.load(open(sys.argv[1]))["isolate_tests"]}))[:200])
+except Exception: print("?")' "$plan" 2>/dev/null)
+  log "ISOLATE batch/$ID:$n -- only the failing tests ($tests) run on each item's own tree, side by side"
+  return 0
+}
+# last_resort <ID> <indices...>: the old path for candidates nobody can name: one retry of the whole set (never after a
+# production rollback), then halves (bisect_batch). One candidate left alone simply stays queued.
+last_resort() {
+  local ID=$1 i sel=(); shift
+  for i in "$@"; do sel+=("${ok[$i]}"); done
+  if [ ${#sel[@]} -eq 1 ]; then log "no culprit named for $(field name "${sel[0]}") in batch/$ID; it stays queued"; return 0; fi
+  if ! grep -qs '^retried=1' "${sel[@]}" && ! grep -q '^ROLLED BACK' "$L/ship-$ID.out" 2>/dev/null; then
+    for f in "${sel[@]}"; do echo "retried=1" >> "$f"; done; log "no lane touched the failing files; retrying the batch once"; return 0
+  fi
+  log "LAST RESORT batch/$ID: no culprit could be named from the logs or by isolation; split into halves"
+  bisect_batch "$ID" "${sel[@]}"
+}
+# finish_isolation <ID>: once failure_blame.py isolate wrote DONE (or died, or ran past isolate_deadline_min, default
+# 90), act on its verdict. CULPRIT items fail (fix lane), the rest are re-queued; FLAKY_OR_INTERACTION re-queues all.
+finish_isolation() {
+  local ID=$1 D="$SQ/isolating/$1" O="$L/isolate-$1.out" pid f line kw nm rest i all_i=() ok=() names=() culprits=" " verdict=""
+  local why sec_pregate_blocked=0 sec_summary="" tests
+  [ -d "$D" ] || return 0
+  if ! grep -q '^DONE' "$O" 2>/dev/null; then
+    pid=$(cat "$D/pid" 2>/dev/null || true)
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && [ -z "$(find "$D/pid" -mmin +"$(ops_setting isolate_deadline_min 90)" 2>/dev/null)" ]; then return 0; fi
+    [ -n "$pid" ] && kill "$pid" 2>/dev/null
+    printf 'UNSUPPORTED isolation ended without a verdict\nDONE\n' >> "$O"
+  fi
+  why=$(cat "$D/why" 2>/dev/null || true)
+  for f in "$D"/*.ship; do [ -e "$f" ] || continue; mv "$f" "$SQ/"; ok+=("$SQ/$(basename "$f")"); names+=("$(field name "$SQ/$(basename "$f")")"); done
+  rm -rf "$D"
+  while IFS= read -r line; do
+    read -r kw nm rest <<< "$line"
+    case "$kw" in
+      ITEM) log "isolate batch/$ID: $nm $rest";;
+      CULPRIT) log "BLAME $nm $rest (isolation: fails alone on its own tree)"; culprits="$culprits$nm ";;
+      FLAKY_OR_INTERACTION|UNSUPPORTED) verdict=$kw; tests=${line#"$kw"}; tests=${tests# };;
+    esac
+  done < "$O"
+  [ ${#ok[@]} -gt 0 ] || return 0
+  if [ "$culprits" != " " ]; then
     for i in "${!ok[@]}"; do
-      br=$(field branch "${ok[$i]}"); mb=$(git -C "$REPO" merge-base "$br" origin/main)
-      for b in $names_in; do git -C "$REPO" diff --name-only "$mb" "$br" | grep -q "/$b[^/]*\$" && { hits+=("$i"); break; }; done
+      case "$culprits" in *" ${names[$i]} "*) fail_item "${ok[$i]}" "${names[$i]}" "$ID";;
+        *) log "REQUEUE ${names[$i]}: passes alone; not at fault for batch/$ID";; esac
     done
-    [ ${#hits[@]} -eq 1 ] && culprit=${hits[0]}
+    return 0
   fi
-  # No lane touched any file the failure names (2026-11-22 20:50: ScriptRunBrokerTest, a process-timing test, failed under
-  # load): likely flaky. Retry the same batch once before splitting it.
-  # A batch that was rolled back in production is never retried whole: it goes straight to single ships.
-  if [ -z "$culprit" ] && [ ${#ok[@]} -gt 1 ] && [ ${#hits[@]} -eq 0 ] && ! grep -qs '^retried=1' "${ok[@]}" && ! grep -q '^ROLLED BACK' "$OUT"; then
-    for f in "${ok[@]}"; do echo "retried=1" >> "$f"; done; log "no lane touched the failing files; retrying the batch once"; return 0
+  if [ "$verdict" = FLAKY_OR_INTERACTION ]; then
+    echo "$(date '+%F %T') FLAKY_OR_INTERACTION batch/$ID tests: $tests items: ${names[*]}" >> "$OPS_STATE/failure-class-register.log" 2>/dev/null
+    if grep -qs '^interaction_suspect=' "${ok[@]}" && [ ${#ok[@]} -gt 1 ]; then
+      log "FLAKY_OR_INTERACTION batch/$ID again for ${names[*]}: split into halves (last resort)"; bisect_batch "$ID" "${ok[@]}"; return 0
+    fi
+    for f in "${ok[@]}"; do stamp_entry "$f" interaction_suspect "$ID"; done
+    log "FLAKY_OR_INTERACTION batch/$ID: every candidate passes $tests alone; ${names[*]} re-queued, recorded for the failure-class register"
+    return 0
   fi
-  if [ -n "$culprit" ]; then
-    log "blame: ${names[$culprit]} (failure names its files); the other lanes stay queued"
-    for i in "${!ok[@]}"; do [ "$i" = "$culprit" ] || entry_drop_key "${ok[$i]}" group; done
-    ok=("${ok[$culprit]}"); names=("${names[$culprit]}")
-  fi
-  if [ ${#ok[@]} -gt 1 ]; then
-    bisect_batch "$ID" "${ok[@]}"
-  else
-    f=${ok[0]}; n=${names[0]}; br=$(field branch "$f"); mv "$f" "$SQ/failed/"
-    # Pipeline fix lanes (NN-fix-<lane>) get no second fix; review-fix lanes (NN-fix-review-*) are new work and may.
-    case "$n" in *[0-9]-port-[0-9]*|*[0-9]-fix-[0-9]*) log "ALERT no second fix for $n; left in failed/";;
-      *) migfix=""; [[ "$why" == *"not above main"* ]] && migfix=$'\n'"This failure is a migration number clash: rebase onto origin/main, get a new number with bash $OPS_DIR/reserve-migration.sh fix-$n, git mv the migration to that V number, replace every reference to the old number in this branch's files, run the migration/schema tests, commit."
-         secfix=""; [ "$sec_pregate_blocked" -eq 1 ] && secfix=$'\n'"$(printf '%s' "$sec_summary" | strip_worktree_paths)"
-         # Class 6 (PO decision record 2026-12-02): a fix lane never inherits allow_paths/approved/prio; only the
-         # orchestrator writes them on a ship record (G1529 auto-released through an inherited allow_paths).
-         extra=""
-         clean_why=$(printf '%s' "$why" | strip_worktree_paths)
-         diag=$(inline_log_tail "pretest-ship-$ID.out" "$L/pretest-ship-$ID.out"; inline_log_tail "ship-$ID.log" "$L/ship-$ID.log"; ci_failed_excerpt "$why" || true)
-         lane_brief "fix-$n" "$br" "# Task: make lane $n pass the ship pipeline
+  log "isolation of batch/$ID gave no verdict ($tests)"
+  all_i=(); for i in "${!ok[@]}"; do all_i+=("$i"); done
+  last_resort "$ID" "${all_i[@]}"
+}
+# fail_item <entry> <name> <ID>: the culprit goes to failed/ with one fix lane (pipeline fix lanes get no second fix).
+# Reads why, sec_pregate_blocked and sec_summary from the caller.
+fail_item() {
+  local f=$1 n=$2 ID=$3 br migfix secfix extra clean_why diag recorded
+  br=$(field branch "$f"); entry_drop_key "$f" group; mv "$f" "$SQ/failed/"
+  # Pipeline fix lanes (NN-fix-<lane>) get no second fix; review-fix lanes (NN-fix-review-*) are new work and may.
+  case "$n" in *[0-9]-port-[0-9]*|*[0-9]-fix-[0-9]*) log "ALERT no second fix for $n; left in failed/";;
+    *) migfix=""; [[ "$why" == *"not above main"* ]] && migfix=$'\n'"This failure is a migration number clash: rebase onto origin/main, get a new number with bash $OPS_DIR/reserve-migration.sh fix-$n, git mv the migration to that V number, replace every reference to the old number in this branch's files, run the migration/schema tests, commit."
+       secfix=""; [ "${sec_pregate_blocked:-0}" -eq 1 ] && secfix=$'\n'"$(printf '%s' "$sec_summary" | strip_worktree_paths)"
+       # Class 6 (PO decision record 2026-12-02): a fix lane never inherits allow_paths/approved/prio; only the
+       # orchestrator writes them on a ship record (G1529 auto-released through an inherited allow_paths).
+       extra=""
+       clean_why=$(printf '%s' "$why" | strip_worktree_paths)
+       recorded=$(failure_summary "$ID"); [ -n "$recorded" ] && recorded=$'\n'"Recorded failures (logs/ship-$ID.failures.json):"$'\n'"$recorded"
+       diag=$(inline_log_tail "pretest-ship-$ID.out" "$L/pretest-ship-$ID.out"; inline_log_tail "ship-$ID.log" "$L/ship-$ID.log"; ci_failed_excerpt "$why" || true)
+       lane_brief "fix-$n" "$br" "# Task: make lane $n pass the ship pipeline
 Always read/edit files using repo-relative paths inside your current worktree; never call read_file on paths outside it.
-This worktree is branch $br (finished lane $n). Shipping it failed: $clean_why${secfix}
+This worktree is branch $br (finished lane $n). Shipping it failed: $clean_why${secfix}${recorded}
 Find the failing test or check from the failure summary (and any inline diagnostic excerpts below), fix it in this branch's
 changes (not by weakening the test), run that test and the module's tests, commit.${migfix}${diag}" ${extra:+"$extra"};;
-    esac; rm_lane_wt "$n"
-  fi
+  esac; rm_lane_wt "$n"
 }
 # deploy_gate_failed_after_merge <ID> <why>: 0 when batch/<ID> merged ("merged" line in its ship log) and the deploy-time
 # security gate then failed: the failure names the security gate, or the ship log holds the deploy gate's summary with
@@ -501,10 +612,11 @@ ship_main() {
   set -u
   BATCH=${1:-3}; BATCH0=$BATCH
   SHIP_SELF=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")
-  mkdir -p "$SQ/done" "$SQ/failed" "$SQ/held" "$SQ/inflight" "$J/batches"
+  mkdir -p "$SQ/done" "$SQ/failed" "$SQ/held" "$SQ/inflight" "$SQ/isolating" "$J/batches"
   log "ship-runner started (batch $BATCH)"
   while true; do
     for d in "$SQ"/inflight/*/; do [ -d "$d" ] && finish_batch "$(basename "$d")"; done
+    for d in "$SQ"/isolating/*/; do [ -d "$d" ] && finish_isolation "$(basename "$d")"; done
     self_update_if_idle
     sweep_lane_wts
     stamp_stages
