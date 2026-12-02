@@ -174,6 +174,7 @@
   ],
   "backlog_classifications": {
     "policy_schedule_expiry_margin__zone_matrix": "java_feature",
+    "policy_schedule_configured_timezone": "java_feature",
     "rule_object_usage__other_rule_rows_unknown": "java_feature",
     "rule_object_usage__log_time_zone_offsets": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
@@ -420,6 +421,7 @@
     "log_detection_engine_design_open_questions__expected_windows_upgrade_install": "java_feature",
     "log_detection_engine_design_open_questions__upgrade_novelty": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
+    "log_detection_p1_shadow_validation__budget_panel": "java_feature",
     "log_detection_p1_shadow_validation__finding_time_lines": "java_feature",
     "sar_parser_nonnumeric_cpu_row_lost": "java_debt",
     "zone_matrix_step_6b_evidence_report_wiring": "java_feature",
@@ -564,7 +566,8 @@
     "policy_collection_gaps__hygiene_expiring_words": "java_feature",
     "asa_fortigate_policy_model__lookup_reason_words": "java_feature",
     "time_schedule_objects__fortigate_schedule_group": "java_feature",
-    "failover_controlled_execution__history_filters_switch_state": "java_feature"
+    "failover_controlled_execution__history_filters_switch_state": "java_feature",
+    "zone_matrix_delivery__first_observed_future_filter": "java_feature"
   },
   "converted_lessons": [
     {

@@ -1,0 +1,5 @@
+# Log detection: alert budget counters on the phases card
+
+status: planned · target: LogAlertBudgetCard in LogDetectionCatalogPanel
+
+Shipped: the Administration 'Log detection phases' screen now carries an 'Alert budget (provisional)' card (LogAlertBudgetCard in LogDetectionCatalogPanel) that reads GET /api/v2/log-findings/budget once on mount and on Refresh. It shows what is counted (ATTENTION or higher, not suppressed) over the last 28 days and the devices with log coverage, the median per device-week, the 95th percentile per device-week and the busiest fleet day against the server's PROVISIONAL budget numbers, the CRITICAL count with the note that the CRITICAL budget (at most 3 a fleet-week outside real incidents) is shown and not judged, one verdict line (within, over naming the counters, or not evaluable without coverage), and the shadow-period sentence while shadow is on. Display only: no server change, no write, no threshold change; the budget numbers stay PROVISIONAL. Automated validation only (vitest, tsc, architecture test); the shadow review itself, its date and the real-environment look stay the Product Owner's.

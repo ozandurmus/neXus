@@ -210,7 +210,7 @@ public final class PolicyPrivacy {
             } catch (RuntimeException invalid) { return null; }
         }
         if (key.equals("timezone")) {
-            try { return java.time.ZoneId.of(text).getId(); } catch (RuntimeException invalid) { return "UTC"; }
+            try { return java.time.ZoneId.of(text).getId(); } catch (RuntimeException invalid) { return com.securityexpert.nexus.ui2.policy.PolicySchedule.UNKNOWN_ZONE; }
         }
         if (key.equals("kind")) return Set.of("one-time", "recurring", "unknown").contains(text) ? text : "unknown";
         if (key.equals("timeStatus")) return Set.of("always", "active", "expired", "upcoming", "unknown").contains(text) ? text : "unknown";

@@ -1017,6 +1017,33 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_configured_timezone",
+      "category": "java_feature",
+      "title": "Policy schedule timezone: stored device timezone, else UNKNOWN",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__budget_panel",
+      "category": "engineering",
+      "title": "Log detection: alert budget counters on the phases card",
+      "status": "done",
+      "priority": "P2",
+      "target": "LogAlertBudgetCard in LogDetectionCatalogPanel",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__first_observed_future_filter",
+      "category": "policy",
+      "title": "Violations tab: a future first-observed time stays filterable",
+      "status": "done",
+      "priority": "P1",
+      "target": "violationFilters.matchesFirstObserved",
+      "note": ""
     }
   ]
 }

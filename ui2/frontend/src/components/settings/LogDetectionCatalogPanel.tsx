@@ -27,6 +27,7 @@ import {
   type LogDetectionSettingsPatch,
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
+import { LogAlertBudgetCard } from "./LogAlertBudgetCard";
 import { LogCatalogTemplatesSection } from "./LogCatalogTemplatesSection";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { PLANE_ADMIN, planeGranted } from "../../shell/actionAccess";
@@ -427,6 +428,8 @@ export function LogDetectionCatalogPanel() {
           </Stack>
         </CardContent>
       </Card>
+
+      <LogAlertBudgetCard />
 
       <Card variant="outlined">
         <CardContent>
