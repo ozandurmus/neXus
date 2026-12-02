@@ -49,7 +49,7 @@ public final class PolicyInsights {
     /** The closed grade vocabulary of design section 3.1, strongest first. */
     public static final List<String> GRADES = List.of(PROVEN, SUPPORTED, INDICATED, NOT_ESTABLISHED, NOT_EVALUABLE);
     /** The insight types of phases P1, P2a, P2b, P2c-1 and P2c-2a (design section 4), in display order. */
-    public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12");
+    public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13");
     /** The fixed I3 evidence, one per {@link PolicyUnionCover} cover action and one for an exhausted budget. */
     static final String I3_SAME = "Earlier enabled rules together cover this match; each has the same action.",
         I3_DIFFERENT = "Earlier enabled rules together cover this match; at least one has a different action.",
@@ -90,7 +90,9 @@ public final class PolicyInsights {
     static final String HITS_TARGET_MISSING = "Hit counts are missing for a target.";
     /** Every evidence string an insight carries besides {@link PolicyHygiene#EVIDENCE}; PolicyPrivacy passes these unchanged. */
     public static final Set<String> EVIDENCE = Set.of(I3_SAME, I3_DIFFERENT, I3_INLINE, I3_BUDGET, I4_PARTIAL, I4_BUDGET, I5_MERGE, I5_BUDGET, I7_SAFE, I7_INSPECTION, I7_BUDGET,
-        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE);
+        I5_MERGE_PAN, I7_SAFE_PAN, SHADOW_INCOMPLETE, I11_NOT_COLLECTED, I12_NOT_COMPARABLE,
+        PolicyInsightsUnusedMember.EVIDENCE, PolicyInsightsUnusedMember.PROPOSAL, PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE,
+        PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING);
     /**
      * An I4 insight lists at most this many overlapping earlier rules (the rest is the {@code moreOverlapping} counter), and
      * an I7 insight at most this many crossed rules (the rest is {@code moreCrossed}).
@@ -221,6 +223,15 @@ public final class PolicyInsights {
      */
     static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder) {
+        return analyze(snapshot, hygiene, index, windowDays, thresholdDays, union, partial, merge, reorder, PolicyInsightsUnusedMemberFacts.Result.NONE);
+    }
+    /**
+     * @param members the I13 findings of the usage ledger for this snapshot's rules ({@link PolicyInsightsUnusedMemberFacts}); an
+     *                unreadable ledger is a {@link NotEvaluable} row for I13, never an empty list that reads as "nothing found"
+     */
+    static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
+            PolicyInsightsUnusedMemberFacts.Result members) {
         var meta = snapshot.metadata();
         List<Insight> insights = new ArrayList<>();
         int rules = 0, decided = 0, notReadable = 0, waiting = 0, logs = 0, collection = 0, notResolvable = 0,
@@ -279,6 +290,7 @@ public final class PolicyInsights {
             }
         }
         if (index != null) objects(meta, index, insights);
+        unusedMembers(snapshot, members, insights);
         List<Blocked> notDecidable = blocked.entrySet().stream().map(e -> {
             String[] key = e.getKey().split("\u0000", -1);
             return new Blocked(key[0], key[1], e.getValue()[0]);
@@ -308,6 +320,8 @@ public final class PolicyInsights {
             .map(e -> Map.<String, Object>of("reorderReason", e.getKey(), "rules", e.getValue())).toList());
         List<NotEvaluable> notEvaluable = new ArrayList<>();
         if (unknownBreadth[0] > 0) notEvaluable.add(new NotEvaluable("I6", I6_UNKNOWN, unknownBreadth[0], PROVEN, needsOf(reasonClass(I6_UNKNOWN))));
+        if (members.notEvaluable() != null) notEvaluable.add(new NotEvaluable("I13", members.notEvaluable(), members.notEvaluableRules(), SUPPORTED, NEW_COLLECTION));
+        if (members.unreadable()) notEvaluable.add(new NotEvaluable("I13", PolicyInsightsUnusedMemberFacts.LEDGER_UNREADABLE, null, SUPPORTED, NOT_RESOLVABLE_NEEDS));
         if (pan) {
             hitsMissingByReason.forEach((reason, n) -> notEvaluable.add(new NotEvaluable("I10", reason, n[0], SUPPORTED, NEW_COLLECTION)));
             notEvaluable.add(new NotEvaluable("I11", I11_NOT_COLLECTED, null, INDICATED, NEW_COLLECTION));
@@ -548,6 +562,33 @@ public final class PolicyInsights {
             var uids = members.stream().map(m -> String.valueOf(m.get("uid"))).sorted().toList();
             out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I12", String.valueOf(group.get("id"))), "I12", PROVEN, "domain", List.of(), uids,
                 PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED), List.of(), Map.of("objects", uids.size())));
+        }
+    }
+
+    /**
+     * I13 (amendment section 12; ROU-L8, ROU-L9, D1): a member of a used rule that the usage ledger did not see for at least 90
+     * covered days. SUPPORTED, never PROVEN: it is a statement about the covered period only. The evidence is the contract
+     * wording and the proposal, both fixed strings; the counter carries numbers and the counted window. One insight per
+     * (rule, cell dimension, object): an object in two cells of one rule is two members.
+     */
+    private static void unusedMembers(PolicySnapshot snapshot, PolicyInsightsUnusedMemberFacts.Result members, List<Insight> out) {
+        if (members.items().isEmpty()) return;
+        Map<String, Rule> byId = new HashMap<>();
+        for (var section : snapshot.sections()) for (var rule : section.rules()) byId.put(rule.id(), rule);
+        var meta = snapshot.metadata();
+        for (var item : members.items()) {
+            var rule = byId.get(item.ruleId());
+            if (rule == null) continue;
+            var f = item.finding();
+            Map<String, Object> counter = new LinkedHashMap<>();
+            counter.put("dimension", item.dimension().name().toLowerCase(Locale.ROOT));
+            counter.put("coveredDays", f.coveredDays()); counter.put("notSeenCoveredDays", f.notSeenCoveredDays());
+            if (f.windowFrom() != null) counter.put("rangeStart", f.windowFrom().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toString());
+            if (f.windowTo() != null) counter.put("rangeEnd", f.windowTo().atStartOfDay(java.time.ZoneOffset.UTC).toInstant().toString());
+            counter.put("coverageGaps", f.coverageGaps());
+            out.add(new Insight(PolicySnapshot.ref("insight", meta.id(), "I13", rule.id(), item.dimension().name(), f.objectId()), "I13", SUPPORTED, "package",
+                List.of(new RuleRef(rule.id(), rule.number(), rule.name(), "subject")), List.of(f.objectId()), SUPPORTED, NONE, List.of(),
+                List.of(f.evidence(), f.proposal()), Collections.unmodifiableMap(counter)));
         }
     }
 

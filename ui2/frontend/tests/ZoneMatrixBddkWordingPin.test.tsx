@@ -1,4 +1,5 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { clickWhenEnabled } from "./clickWhenEnabled";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OverviewView } from "../src/auth/adminApi";
@@ -252,7 +253,7 @@ describe.each(STATES)("every tab in the state '$name'", (state) => {
     assertNoClaim(`${state.name} / Versions`, container);
 
     await visit("Evaluate", () => screen.findByTestId("not-evaluated-sources"));
-    fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+    await clickWhenEnabled("Evaluate policy");
     await screen.findByTestId("evaluation-headline");
     assertNoClaim(`${state.name} / Evaluate`, container);
 

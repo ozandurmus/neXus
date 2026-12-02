@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.integration.privacy;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -32,7 +33,6 @@ import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.jooq.impl.DefaultExecuteListener;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
@@ -78,7 +78,7 @@ class PseudonymRegistryPostgresOracleTest {
 
     @ParameterizedTest(name = "seed {0}")
     @ValueSource(longs = {20261129L, 31337L})
-    @Timeout(180)
+    @ScaledTimeout(180)
     void concurrentInstancesAgreeNeverCollideAndStoreExactlyWhatTheyReturn(long seed) throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_" + seed)) {
             List<String> shared = new ArrayList<>();
@@ -164,7 +164,7 @@ class PseudonymRegistryPostgresOracleTest {
     }
 
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void theSameTextUnderTwoKindsIsTwoIndependentClaims() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_kinds")) {
             var first = new JooqPseudonymRegistry(boundary(fixture));
@@ -197,7 +197,7 @@ class PseudonymRegistryPostgresOracleTest {
 
     @ParameterizedTest(name = "seed {0}")
     @ValueSource(longs = {20261129L, 31337L})
-    @Timeout(120)
+    @ScaledTimeout(120)
     void aFailedCommitLeavesNoCachedPseudonymTheDatabaseDoesNotHold(long seed) {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_rollback_" + seed)) {
             Random random = new Random(seed);
@@ -263,7 +263,7 @@ class PseudonymRegistryPostgresOracleTest {
 
     /** Named regression for (e): the exact V54-kind instability on one key, no seed needed. */
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void aCommitFailureOnTheWinningInsertIsNotRememberedByTheInstance() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_commit_fail")) {
             var failing = new CommitFailingBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
@@ -293,7 +293,7 @@ class PseudonymRegistryPostgresOracleTest {
      * reads a pseudonym that is stored for nobody, then for somebody else).
      */
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void aRaceOnTheRawKeyDoesNotMarkTheLosingCandidateTaken() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_pk_race")) {
             var podB = new JooqPseudonymRegistry(boundary(fixture));
@@ -327,7 +327,7 @@ class PseudonymRegistryPostgresOracleTest {
 
     /** PO decision 2026-11-30: when every candidate belongs to another raw key the claim fails closed; nothing is stored. */
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void exhaustedCandidatesFailClosedAndStoreNothing() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_exhaust")) {
             var podA = new JooqPseudonymRegistry(boundary(fixture));
@@ -349,7 +349,7 @@ class PseudonymRegistryPostgresOracleTest {
 
     /** PO decision 2026-11-30: an empty candidate list fails closed for a raw key without a row; a row is still read. */
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void anEmptyCandidateListFailsClosedForAnUnclaimedRawKey() {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("pseudonym_oracle_empty")) {
             var pod = new JooqPseudonymRegistry(boundary(fixture));

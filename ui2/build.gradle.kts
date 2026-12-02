@@ -47,11 +47,31 @@ subprojects {
             options.encoding = "UTF-8"
         }
 
+        // Shared test helpers (TestTimeouts, @ScaledTimeout): one source directory compiled into every module's test
+        // source set, so no test module needs a new project dependency (ship failure class 12, 2026-12-02).
+        extensions.getByType<SourceSetContainer>()["test"].java.srcDir(rootProject.file("test-support/java"))
+
+        // Test time scale (ship failure class 12): every fixed test duration is multiplied by ui2.test.timeScale.
+        // Precedence: -Pui2.test.timeScale, then UI2_TEST_TIME_SCALE, then 4 inside the ui2-test pod (TEST_JAVA is set by
+        // test_runner_pod.sh; the pod shares its CPUs with vitest and integration), else unset (= 1).
+        val timeScale: String? = (findProperty("ui2.test.timeScale") as String?)
+            ?: System.getenv("UI2_TEST_TIME_SCALE")?.takeIf { it.isNotBlank() }
+            ?: if (System.getenv("TEST_JAVA") != null) "4" else null
+        tasks.withType<Test>().configureEach {
+            if (timeScale != null) systemProperty("ui2.test.timeScale", timeScale)
+        }
+
         tasks.named<Test>("test") {
             useJUnitPlatform()
             // Test speed (docs/design/TEST_SPEED_2026_11_05.md): classes are isolated JVM-wise per fork,
             // so several forks run side by side. Override with -Pui2.test.forks=N (1 restores serial runs).
+            // In a ui2-test pod (docs/design/TEST_SPEED_2026_12_02.md) the runner passes its CPU limit (or its share of it
+            // when several Gradle phases run in the pod) as -Pui2.test.cpuLimit=N: one fork per CPU, at most
+            // -Pui2.test.forks.max (default 8). Without a known limit (laptop, CI) the rule stays half the processors, at most 4.
+            val forksMax = ((findProperty("ui2.test.forks.max") as String?)?.toIntOrNull() ?: 8).coerceAtLeast(1)
+            val cpuLimit = (findProperty("ui2.test.cpuLimit") as String?)?.toIntOrNull()?.takeIf { it > 0 }
             val forks = (findProperty("ui2.test.forks") as String?)?.toIntOrNull()
+                ?: cpuLimit?.coerceAtMost(forksMax)
                 ?: (Runtime.getRuntime().availableProcessors() / 2).coerceIn(1, 4)
             maxParallelForks = forks
             maxHeapSize = "768m"
@@ -158,7 +178,7 @@ project(":architecture-tests").tasks.withType<Test>().configureEach {
     // computed for different file contents.
     inputs.files(fileTree(rootDir) {
         include("frontend/src/**", "frontend/tests/**", "**/Containerfile*", "build.gradle.kts", "settings.gradle.kts",
-            "*/build.gradle.kts", "service/src/main/resources/**", "worker/src/main/java/**", "service/src/main/java/**")
+            "*/build.gradle.kts", "*/src/test/java/**", "service/src/main/resources/**", "worker/src/main/java/**", "service/src/main/java/**")
     }).withPropertyName("repositoryFilesRead").withPathSensitivity(PathSensitivity.RELATIVE)
     // On a 7 GB GitHub runner (`unitTest architectureTest` with `org.gradle.parallel=true` and a 1.5 GB Gradle daemon),
     // keep the 2 GB ArchUnit worker JVM from overlapping parallel unitTest worker JVMs when both are scheduled.

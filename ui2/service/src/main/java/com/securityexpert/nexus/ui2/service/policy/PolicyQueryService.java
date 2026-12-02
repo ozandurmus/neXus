@@ -21,6 +21,9 @@ public final class PolicyQueryService {
     private final ObjectMapper mapper;
     private final TopologyNamePseudonymizer names;
     private final LocalFirewallPolicyService local;
+    private volatile com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository ledger;
+    private volatile PolicyInsightsUnusedMemberFacts.RuleKeys ledgerRuleKeys = PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS;
+    private volatile java.time.Clock ledgerClock = java.time.Clock.systemUTC();
     private final com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips;
     public PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names) {
         this(transactions, mapper, names, null, new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32]));
@@ -38,6 +41,7 @@ public final class PolicyQueryService {
         this.repository = new PolicySnapshotRepository(transactions);
         this.panInventory = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(transactions);
         this.hydrator = new PanSnapshotHydrator(panInventory);
+        this.ledger = transactions == null ? null : new com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository(transactions);
         this.mapper = mapper;
         this.names = names;
     }
@@ -1047,7 +1051,21 @@ public final class PolicyQueryService {
         var hygiene = analysis(snapshot, days);
         var union = unionCover(snapshot, hygiene);
         var partial = partialShadow(snapshot, hygiene, union);
-        return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial));
+        return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
+            unusedMembers(snapshot));
+    }
+    /**
+     * The I13 inputs of one snapshot from the usage ledger (read only; {@link PolicyInsightsUnusedMemberFacts}). Without a
+     * ledger (unit tests that set none) there are none; an unreadable ledger is reported by the Insights package, not hidden.
+     */
+    private PolicyInsightsUnusedMemberFacts.Result unusedMembers(PolicySnapshot snapshot) {
+        var reads = ledger;
+        if (reads == null) return PolicyInsightsUnusedMemberFacts.Result.NONE;
+        return PolicyInsightsUnusedMemberFacts.build(snapshot, PolicyInsightsUnusedMemberFacts.Ledger.of(reads), ledgerRuleKeys, java.time.LocalDate.now(ledgerClock));
+    }
+    /** The usage ledger the Insights read path reads I13 from; test seam for a ledger and a day clock (the ledger day is UTC, D8). */
+    void useLedger(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository repository, PolicyInsightsUnusedMemberFacts.RuleKeys keys, java.time.Clock clock) {
+        this.ledger = repository; this.ledgerRuleKeys = keys; this.ledgerClock = clock;
     }
     private record CachedMerge(PolicySnapshot snapshot, PolicyMerge.Result result) {}
     private final Map<String, CachedMerge> mergeCache = new LinkedHashMap<>(8, 0.75f, true);

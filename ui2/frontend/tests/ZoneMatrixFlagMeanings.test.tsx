@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { clickWhenEnabled } from "./clickWhenEnabled";
 
 import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
 import {
@@ -350,7 +351,7 @@ describe("Zone Matrix flag chips on the tabs", () => {
     setupEvaluateServer(evaluation);
     render(<ZoneMatrixScreen />);
     fireEvent.click(await screen.findByRole("tab", { name: "Evaluate" }));
-    fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+    await clickWhenEnabled("Evaluate policy");
     await screen.findByTestId("evaluation-headline");
     expect(await screen.findByText("Nat may apply")).toBeTruthy();
     expect(screen.getByText("Denied by other ordered layer")).toBeTruthy();

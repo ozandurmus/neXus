@@ -79,7 +79,8 @@ class PolicyInsightsUnusedMemberTest {
         assertTrue(PolicyInsightsUnusedMember.evaluate(young, member(MemberState.NOT_SEEN, 90)).isEmpty());
     }
 
-    @Test void i13StaysOutOfTypesUntilTheEvaluatorIsWiredIntoTheReport() {
-        assertTrue(!PolicyInsights.TYPES.contains("I13"));
+    @Test void i13IsInTheTypesBecauseTheReportIsFedFromTheLedger() {
+        assertTrue(PolicyInsights.TYPES.contains("I13"));
+        assertFalse(PolicyInsights.TYPES.contains("I14"), "I14 has no evaluator yet");
     }
 }

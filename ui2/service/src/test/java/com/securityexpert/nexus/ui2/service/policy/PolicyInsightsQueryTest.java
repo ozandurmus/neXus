@@ -62,7 +62,7 @@ class PolicyInsightsQueryTest {
         when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
         when(mocked.insights(snapshot, 0, "I6", "", 90)).thenAnswer(inv -> query.insights(snapshot, 0, "I6", "", 90));
         var controller = new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked);
-        assertEquals(400, controller.insights("p1", 0, "I13", "", 90).getStatusCode().value(), "an unknown type is still refused");
+        assertEquals(400, controller.insights("p1", 0, "I14", "", 90).getStatusCode().value(), "an unknown type is still refused");
         var ok = controller.insights("p1", 0, "I6", "", 90);
         assertEquals(200, ok.getStatusCode().value());
         var body = json(((PolicyResponse) ok.getBody()).body());

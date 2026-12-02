@@ -42,6 +42,10 @@ REASON = re.compile(r"[a-z_]{1,40}")
 FAILED_NAME = re.compile(r"[A-Za-z0-9 _.,:/>()#+$<-]{1,200}")
 PULL_ERRORS = {"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull", "CreateContainerConfigError"}
 MIN_DEADLINE_S, MAX_DEADLINE_S = 120, 3600
+# The API server's answer when the namespace ResourceQuota has no room for one more Job (count/jobs.batch): several
+# sharded runs at once can ask for more Jobs than the quota allows (docs/design/TEST_SPEED_2026_12_02.md). Such a Job
+# waits for room, bounded by the run's deadline, instead of failing the run.
+QUOTA_REFUSED = re.compile(rb"exceeded quota")
 
 
 class Cancelled(Exception):
@@ -225,6 +229,23 @@ def pod_state(name):
     return pod["metadata"]["name"], "pending"
 
 
+def create_job(job, deadline, state):
+    """Create the Job; while the namespace quota refuses it, heartbeat and retry until the deadline. True when created,
+    False when the deadline passed first. Any other refusal raises."""
+    data = json.dumps(job).encode()
+    while True:
+        result = subprocess.run(["kubectl", "-n", NAMESPACE, "create", "-f", "-"], input=data, capture_output=True,
+                                timeout=60)
+        if result.returncode == 0:
+            return True
+        if not QUOTA_REFUSED.search(result.stderr or b""):
+            raise RuntimeError("kubectl failed")
+        if time.monotonic() >= deadline:
+            return False
+        heartbeat()
+        wait(deadline, state["poll"])
+
+
 def job_conditions(name):
     job = json.loads(kubectl("get", "job", name, "-o", "json"))
     return {c["type"] for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"}
@@ -267,7 +288,8 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
         return {"status": "ERROR", "reason": "tree_mismatch"}
     job = render_job(data["job"], name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30))
     state["job"] = name
-    kubectl("create", "-f", "-", data=json.dumps(job).encode())
+    if not create_job(job, deadline, state):
+        return {"status": "TIMEOUT", "reason": "quota_wait"}
     pod = None
     while True:
         if time.monotonic() >= deadline:

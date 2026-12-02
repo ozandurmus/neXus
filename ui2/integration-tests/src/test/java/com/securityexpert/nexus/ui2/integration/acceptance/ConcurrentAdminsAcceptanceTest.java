@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.integration.acceptance;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -25,7 +26,6 @@ import java.time.Instant;
 import org.jooq.SQLDialect;
 import org.jooq.impl.DSL;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 
 import com.securityexpert.nexus.ui2.integration.support.JobWindowTestPolicy;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
@@ -46,7 +46,7 @@ class ConcurrentAdminsAcceptanceTest {
     private static final List<String> ADMINS = List.of("synthetic-admin-one", "synthetic-admin-two", "synthetic-admin-three");
 
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void threeAdminsSubmitTheSameRunAtOnce_oneJobAnswersTheOthersClearly_andOnlyTheWinnerIsAudited() throws Exception {
         try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createAndMigrate("accept_same_run")) {
             var tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
@@ -77,7 +77,7 @@ class ConcurrentAdminsAcceptanceTest {
     }
 
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void threeAdminsRevokeTheSameBindingAtOnce_itIsRevokedOnceByOneNamedActor_withOneAuditRow() throws Exception {
         try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createAndMigrate("accept_same_revoke")) {
             var bindings = new JooqRoleBindingRepository(
@@ -104,7 +104,7 @@ class ConcurrentAdminsAcceptanceTest {
     }
 
     @Test
-    @Timeout(60)
+    @ScaledTimeout(60)
     void threeAdminsCreateBindingsAtOnce_everyWriteLandsAndEachAuditRowNamesItsOwnActor() throws Exception {
         try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createAndMigrate("accept_parallel_create")) {
             var bindings = new JooqRoleBindingRepository(
@@ -126,7 +126,7 @@ class ConcurrentAdminsAcceptanceTest {
     }
 
     @Test
-    @Timeout(90)
+    @ScaledTimeout(90)
     void threeAdminsContendForOneIdentitySession_oneTakeoverWins_loserGetsRefused_noiseStaysOutOfTheCorrelation() throws Exception {
         try (Ui2PostgresFixture fixture = Ui2PostgresFixture.createAndMigrate("accept_takeover")) {
             var sessions = new JooqSessionRepository(

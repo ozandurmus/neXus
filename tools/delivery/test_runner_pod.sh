@@ -8,6 +8,10 @@
 #   TEST_GRADLE_TASKS ":worker:test :architecture-tests:test ..."   (scoped only; each token is :<module>:test)
 #   TEST_INTEGRATION  0 | 1                    :integration-tests:test against the sidecar
 #   TEST_VITEST       0 | 1                    vitest run in ui2/frontend
+#   TEST_CPU_LIMIT    whole CPUs of the runner's limit (downward API; optional). Each phase gets an equal share of it:
+#                     Gradle as -Pui2.test.cpuLimit=<share> (one test fork per CPU, ui2/build.gradle.kts), vitest as
+#                     UI2_VITEST_WORKERS=<share> (vite.config.ts). Unset or invalid: Gradle and vitest keep their own rule.
+#   TEST_VITEST_POOL  forks | threads (optional; vite.config.ts UI2_VITEST_POOL, default forks)
 # stdout carries exactly one line: TESTRUN_SUMMARY {json} (TestRunSummary.java). All raw Gradle/vitest output stays in
 # /tmp, an emptyDir that dies with the pod. Exit: 0 PASS, 1 FAIL, 2 ERROR, 3 IMAGE_STALE.
 #
@@ -79,6 +83,20 @@ fi
 mkdir -p "$results" "${GRADLE_USER_HOME:-/tmp/gradle-home}"
 gradle_home=${GRADLE_USER_HOME:-/tmp/gradle-home}
 gradle=("$gradle_bin" --offline --no-daemon --console=plain -PfrontendPrebuilt=true)
+# One equal CPU share per phase that runs in this pod (docs/design/TEST_SPEED_2026_12_02.md); a shard pod runs one.
+concurrent=0
+[ "${#tasks[@]}" -gt 0 ] && concurrent=$((concurrent + 1))
+[ "${TEST_INTEGRATION:-0}" = 1 ] && concurrent=$((concurrent + 1))
+[ "${TEST_VITEST:-0}" = 1 ] && concurrent=$((concurrent + 1))
+cpu_share=""
+if [[ "${TEST_CPU_LIMIT:-}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$concurrent" -gt 0 ]; then
+  cpu_share=$(( TEST_CPU_LIMIT / concurrent ))
+  [ "$cpu_share" -ge 1 ] || cpu_share=1
+  gradle+=("-Pui2.test.cpuLimit=$cpu_share")
+fi
+vitest_env=()
+[ -n "$cpu_share" ] && vitest_env+=("UI2_VITEST_WORKERS=$cpu_share")
+case "${TEST_VITEST_POOL:-}" in forks|threads) vitest_env+=("UI2_VITEST_POOL=$TEST_VITEST_POOL") ;; esac
 phases=()
 ui2=$workspace/ui2
 [ -d "$ui2" ] || { error_line ERROR no_source; exit 2; }
@@ -158,7 +176,8 @@ fi
 if [ "${TEST_VITEST:-0}" = 1 ]; then
   [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
   run_phase vitest "$scratch/vitest.log" "$results/vitest-junit.xml" -- \
-    in_dir "$ui2/frontend" ./node_modules/.bin/vitest run --reporter=junit --outputFile="$results/vitest-junit.xml" &
+    in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest run --reporter=junit \
+    --outputFile="$results/vitest-junit.xml" &
 fi
 wait
 for name in java integration vitest; do
