@@ -830,6 +830,104 @@ def test_the_manifest_names_the_hosta_test_runner_as_the_carrier():
     assert 300 <= REAL_MANIFEST["hosta_carrier_timeout_s"] <= 3600 - 120
 
 
+def test_carrier_hosta_passes_temporary_merge_commit_without_touching_worktree(carrier, tmp_path):
+    """Class 28: when main moved ahead of the lane (e.g. a dependency-file edit), --carrier hosta builds a temporary
+    merge commit of (refs/harness/<lane>, HEAD) with git merge-tree + commit-tree and passes that commit to HOST-A
+    without touching the worktree."""
+    repo = carrier["repo"]
+    write(repo, "ui2/build.gradle.kts", "// old\n")
+    commit(repo, "Base build file")
+    git(repo, "branch", "-f", "main", "HEAD")
+    # Lane makes its change on the older base.
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    commit(repo, "Lane change")
+    lane_head = git(repo, "rev-parse", "HEAD")
+    # Main advances with a dependency-file change in a bare remote fetched into refs/harness/<lane>.
+    remote = tmp_path / "origin.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(remote)], check=True, capture_output=True)
+    main_wt = tmp_path / "main-wt"
+    subprocess.run(["git", "clone", "-q", "-b", "main", str(remote), str(main_wt)], check=True, capture_output=True)
+    for key, value in (("user.name", "Test"), ("user.email", "test@example.invalid"), ("commit.gpgsign", "false")):
+        git(main_wt, "config", key, value)
+    write(main_wt, "ui2/build.gradle.kts", "// new from main\n")
+    commit(main_wt, "Main dependency update")
+    git(main_wt, "push", "-q", "origin", "main")
+    main_sha = git(main_wt, "rev-parse", "HEAD")
+    git(repo, "remote", "add", "origin", str(remote))
+
+    answer = host_answer("PASS", [phase("java"), phase("integration"), phase("vitest")])
+    steps = [real_step("main_conflict")] + CARRIED_STEPS
+    code, report, calls = carrier["run"](0, answer, "--fetch", "--lane-name", "lane-c28", steps=steps)
+    assert code == 0 and report["carrier"] == "hosta" and len(calls) == 1
+    assert report["base_ref"] == "refs/harness/lane-c28" and report["base_sha"] == main_sha
+    argv = calls[0]
+    tested_commit = argv[argv.index("--commit") + 1]
+    assert tested_commit != lane_head and tested_commit != main_sha
+    assert report["tested_commit"] == tested_commit and report["lane_head"] == lane_head and report["head"] == lane_head
+    assert report["hosta_run"]["tested_commit"] == tested_commit
+    assert report["hosta_run"]["tested_tree"] == git(repo, "rev-parse", tested_commit + "^{tree}")
+    assert report["hosta_run"]["lane_head"] == lane_head
+    assert report["hosta_run"]["merged_with_base"] is True
+    # Parents are (main_sha, lane_head) and the merged tree carries both changes.
+    assert git(repo, "rev-list", "--parents", "-n", "1", tested_commit).split() == [tested_commit, main_sha, lane_head]
+    assert git(repo, "show", tested_commit + ":ui2/build.gradle.kts") == "// new from main"
+    assert git(repo, "show", tested_commit + ":ui2/service/src/main/java/A.java") == "class A {}"
+    # The worktree itself is completely untouched.
+    assert git(repo, "rev-parse", "HEAD") == lane_head
+    assert git(repo, "status", "--porcelain") == ""
+    assert (repo / "ui2/build.gradle.kts").read_text(encoding="utf-8") == "// old\n"
+
+
+def test_carrier_hosta_image_stale_on_current_main_reports_rebuild_line(carrier, capsys):
+    repo = carrier["repo"]
+    write(repo, "ui2/build.gradle.kts", "// old\n")
+    commit(repo, "Base build file")
+    git(repo, "branch", "-f", "main", "HEAD")
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    commit(repo, "Lane frontend change")
+    lane_head = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    write(repo, "ui2/build.gradle.kts", "// moved on main\n")
+    commit(repo, "Main moves build file")
+    git(repo, "checkout", "-q", "lane/q-test")
+
+    stale = {"status": "IMAGE_STALE", "reason": "dependency_files_changed"}
+    code, report, calls = carrier["run"](3, stale, "--jobs", "1")
+    out = capsys.readouterr().out
+    assert code == 0 and len(calls) == 1 and report["carrier"] == "mac-fallback"
+    assert report["tested_commit"] != lane_head and report["lane_head"] == lane_head
+    assert lh.IMAGE_STALE_MAIN_NOTE in report["notes"]
+    assert lh.IMAGE_STALE_MAIN_NOTE in out
+
+
+def test_carrier_hosta_conflict_stops_at_main_conflict_and_keep_going_does_not_claim_current_main(carrier):
+    repo = carrier["repo"]
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 0;\n")
+    commit(repo, "Base ts")
+    git(repo, "branch", "-f", "main", "HEAD")
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    commit(repo, "Lane change")
+    lane_head = git(repo, "rev-parse", "HEAD")
+    git(repo, "checkout", "-q", "main")
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 2;\n")
+    commit(repo, "Main conflicting change")
+    git(repo, "checkout", "-q", "lane/q-test")
+
+    steps = [real_step("main_conflict")] + CARRIED_STEPS
+    code, report, calls = carrier["run"](0, host_answer("PASS", [phase("java"), phase("vitest")]), steps=steps)
+    assert code == 12 and calls == []
+    assert report["lane_head"] == lane_head and report["tested_commit"] == lane_head
+
+    # With --keep-going the harness still runs later steps; a conflicted merge falls back to HEAD without emitting
+    # the "IMAGE_STALE on current main" notice.
+    stale = {"status": "IMAGE_STALE", "reason": "dependency_files_changed"}
+    code, report, calls = carrier["run"](3, stale, "--keep-going", "--jobs", "1", steps=steps)
+    assert code == 12 and len(calls) == 1
+    assert calls[0][calls[0].index("--commit") + 1] == lane_head
+    assert report["hosta_run"]["merged_with_base"] is False
+    assert lh.IMAGE_STALE_MAIN_NOTE not in report["notes"]
+
+
 def test_integration_skip_flag_is_visible_and_marks_the_report_incomplete(repo, tmp_path):
     write(repo, "ui2/service/src/main/java/A.java", "x\n")
     commit(repo)

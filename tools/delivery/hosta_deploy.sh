@@ -16,8 +16,53 @@
 #        exit 4  jobs in flight, not started
 #        exit 5  run_build.sh ended without "Done." (its last lines shown) -- e.g. the worker was left on the old
 #                image because a job stayed in flight (run_build.sh waits for running jobs before replacing it)
-#   5. on success prints the site status, the schema version and the image digest.
+#   5. on success prints the site status, the schema version and the image digest; if the deployed diff touched a
+#      test-runner dependency file (same list as tools/delivery/test_runner_pod.sh fingerprint()), rebuilds the
+#      ui2-test runner image on the host (bounded 20 min, failure only logged, never failing the deploy).
 # PO rule 2026-09-22: every job I start is followed to an end state; a build is ~100 s, a deploy ~3 min.
+
+# Dependency-file set matching tools/delivery/test_runner_pod.sh fingerprint() (ship failure class 28).
+TEST_RUNNER_DEPENDENCY_RE='^(ui2/[^/]+\.gradle\.kts|ui2/[^/]+/build\.gradle\.kts|ui2/[^/]+/gradle\.lockfile|ui2/settings-gradle\.lockfile|ui2/gradle\.properties|ui2/gradle/libs\.versions\.toml|ui2/gradle/verification-metadata\.xml|ui2/gradle/wrapper/gradle-wrapper\.properties|ui2/frontend/package\.json|ui2/frontend/package-lock\.json)$'
+
+diff_touches_test_runner_deps() {
+  local repo=$1 prev=$2 deployed=$3
+  [ -n "$prev" ] && [ -n "$deployed" ] && [ "$prev" != "$deployed" ] || return 1
+  git -c safe.directory="$repo" -C "$repo" diff --name-only --no-renames "$prev" "$deployed" 2>/dev/null \
+    | grep -Eq "$TEST_RUNNER_DEPENDENCY_RE"
+}
+
+# Post-deploy hook: rebuild the ui2-test runner image when the deployed diff touched a dependency file.
+# Bounded to 20 min (NEXUS_TEST_RUNNER_IMAGE_TIMEOUT_S, default 1200); failure is only logged, never fails the deploy.
+# Test seam: source this file and call maybe_rebuild_test_runner_image with NEXUS_TEST_RUNNER_IMAGE_SCRIPT set.
+maybe_rebuild_test_runner_image() {
+  local repo=$1 prev=$2 deployed=$3 timeout_s=${NEXUS_TEST_RUNNER_IMAGE_TIMEOUT_S:-1200}
+  if ! diff_touches_test_runner_deps "$repo" "$prev" "$deployed"; then
+    return 0
+  fi
+  if [[ ! "$deployed" =~ ^[0-9a-f]{40}$ ]]; then
+    echo "WARNING: test-runner image rebuild skipped (invalid deployed commit); deploy remains successful" >&2
+    return 0
+  fi
+  echo "Dependency files changed in deploy (${prev:0:12}..${deployed:0:12}); rebuilding ui2-test runner image (timeout ${timeout_s}s)..."
+  local script=${NEXUS_TEST_RUNNER_IMAGE_SCRIPT:-/opt/nexus/tools/delivery/hosta_test_runner_image.py}
+  local rc=0
+  if command -v timeout >/dev/null 2>&1; then
+    KUBECONFIG="$HOME/.kube/config" timeout "$timeout_s" \
+      python3 "$script" build --commit "$deployed" --record || rc=$?
+  else
+    KUBECONFIG="$HOME/.kube/config" python3 -c 'import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=int(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)' "$timeout_s" python3 "$script" build --commit "$deployed" --record || rc=$?
+  fi
+  if [ "$rc" -ne 0 ]; then
+    echo "WARNING: test-runner image rebuild failed (exit $rc); deploy remains successful" >&2
+  fi
+  return 0
+}
+
+if [ "${BASH_SOURCE[0]}" != "$0" ]; then return 0; fi
 set -uo pipefail
 rollback_hint() {
   rc=$?
@@ -81,7 +126,10 @@ for m in "${APPLY[@]:-}"; do [ -n "$m" ] && APPLY_NAMES="$APPLY_NAMES /tmp/$(bas
 git -C "$(dirname "$0")/../.." push -q --receive-pack='sudo -n -u nexus git-receive-pack' "ssh://$HOST/opt/nexus.git" main \
   || { echo "STOP: push to the host repository failed" >&2; exit 6; }
 
-ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$HOST" "LIMIT=$LIMIT SKIP_SECURITY_B64='$SKIP_SECURITY_B64' APPLY_NAMES='$APPLY_NAMES' TARGETS='$TARGETS' PA_BUILD='$PA_BUILD' SX_BUILD='$SX_BUILD' MODULE_E2E='$MODULE_E2E' YIELD_WAIT='$YIELD_WAIT' bash -s" <<'REMOTE'
+{
+  printf 'TEST_RUNNER_DEPENDENCY_RE=%q\n' "$TEST_RUNNER_DEPENDENCY_RE"
+  declare -f diff_touches_test_runner_deps maybe_rebuild_test_runner_image
+  cat <<'REMOTE'
 set -uo pipefail
 export KUBECONFIG=$HOME/.kube/config
 export NEXUS_SKIP_SECURITY_REASON="$(printf '%s' "$SKIP_SECURITY_B64" | base64 --decode)"
@@ -99,6 +147,7 @@ export NEXUS_BUILD_PACKET_ANALYSIS_IMAGE="$PA_BUILD"
 export NEXUS_BUILD_SCRIPT_EXEC_IMAGE="$SX_BUILD"
 export NEXUS_MODULE_E2E="$MODULE_E2E"
 export NEXUS_YIELD_WAIT_LIMIT_S="$YIELD_WAIT"
+prev_sha=$(git -c safe.directory=/opt/nexus -C /opt/nexus rev-parse HEAD 2>/dev/null || true)
 before=$(kubectl -n ui2 get pods --no-headers -o custom-columns=N:.metadata.name | tr '\n' ' ')
 lastbuild=$(kubectl -n ui2-build get pods --no-headers --sort-by=.metadata.creationTimestamp 2>/dev/null | grep -E '^ui2-image-build-' | tail -1 | awk '{print $1}')
 nohup bash ~/run_build.sh > /tmp/nexus_build.log 2>&1 &
@@ -144,4 +193,8 @@ grep -E '^TIMING [a-z_0-9]+ [0-9]+$' /tmp/nexus_build.log || true
 echo "site $(curl -sk --noproxy '*' -o /dev/null -w '%{http_code}' https://127.0.0.1/)"
 echo "schema $(q "select version || ' ' || success from flyway_schema_history order by installed_rank desc limit 1")"
 echo "image $(kubectl -n ui2 get deploy ui2-service -o jsonpath='{.spec.template.spec.containers[0].image}' | sed 's/.*@//' | cut -c1-19)"
+deployed_sha=$(sed -nE 's/^Done\. Deployed commit: ([0-9a-f]{40}).*/\1/p' /tmp/nexus_build.log | tail -1)
+[ -n "$deployed_sha" ] || deployed_sha=$(git -c safe.directory=/opt/nexus -C /opt/nexus rev-parse HEAD 2>/dev/null || true)
+maybe_rebuild_test_runner_image /opt/nexus "$prev_sha" "$deployed_sha"
 REMOTE
+} | ssh -o ConnectTimeout=10 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 "$HOST" "LIMIT=$LIMIT SKIP_SECURITY_B64='$SKIP_SECURITY_B64' APPLY_NAMES='$APPLY_NAMES' TARGETS='$TARGETS' PA_BUILD='$PA_BUILD' SX_BUILD='$SX_BUILD' MODULE_E2E='$MODULE_E2E' YIELD_WAIT='$YIELD_WAIT' bash -s"
