@@ -11,6 +11,8 @@ security, e2e, privacy and governance workflows; they add no device permissions.
 - `measurement/`: counts-only real-data measurement harnesses run by the PO session
   (`policy_insights_measure/`).
 - `privacy/`: standalone repository gate and its scanner implementation.
+- `testreport/`: test-failure excerpts for the ship pretest log (`failure_excerpt.py`: first lines of each failing
+  Java or vitest test).
 - `tests/`: live tooling tests and their synthetic fixtures. Root `pytest.ini`
   selects this directory; `history/` and remaining root tests stay opt-in.
 

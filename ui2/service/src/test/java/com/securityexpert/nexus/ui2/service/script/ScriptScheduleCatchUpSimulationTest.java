@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.script;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -27,7 +28,6 @@ import java.util.TreeSet;
 import java.util.function.Predicate;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import org.mockito.invocation.InvocationOnMock;
 import org.mockito.stubbing.Answer;
 
@@ -343,7 +343,7 @@ class ScriptScheduleCatchUpSimulationTest {
     // ------------------------------------------------ 2. Property A: dueSlot
 
     @Test
-    @Timeout(120)
+    @ScaledTimeout(120)
     void dueSlotEqualsMinuteScanOracleOverRandomCronsZonesWindowsAndLastRuns() {
         ZoneId[] zones = {ISTANBUL, UTC, BERLIN};
         int due = 0;
@@ -678,7 +678,7 @@ class ScriptScheduleCatchUpSimulationTest {
     }
 
     @Test
-    @Timeout(240)
+    @ScaledTimeout(240)
     void seventyTwoHourTickSimulationInIstanbulNeverRunsASlotTwiceAndNeverReplaysOldOnes() {
         long horizon = 72L * 3600;
         int totalReturned = 0;
@@ -730,7 +730,7 @@ class ScriptScheduleCatchUpSimulationTest {
     // ------------------------------------------------ DST (Europe/Berlin)
 
     @Test
-    @Timeout(240)
+    @ScaledTimeout(240)
     void berlinDstWindowsKeepSlotsStrictlyIncreasingWithoutDuplicates() {
         Instant[] starts = {Instant.parse("2026-03-28T00:00:00Z"), Instant.parse("2026-10-24T00:00:00Z")};
         long horizon = 96L * 3600; // 28..31 March and 24..27 October
@@ -754,7 +754,7 @@ class ScriptScheduleCatchUpSimulationTest {
     }
 
     @Test
-    @Timeout(240)
+    @ScaledTimeout(240)
     void berlinDstObservationFiresAreStrictlyIncreasingWithoutDuplicates() {
         // Ticks every 60 s without outage: what does the scheduler fire for a cron inside the skipped/repeated hour?
         String[] crons = {"30 2 * * *", "0 2 * * *", "59 2 * * *", "0 3 * * *", "*/20 2 * * *", "0 * * * *"};
@@ -871,7 +871,7 @@ class ScriptScheduleCatchUpSimulationTest {
     }
 
     @Test
-    @Timeout(240)
+    @ScaledTimeout(240)
     void evaluateAtClaimsEachSlotAtMostOnceNeverForDisabledOrBlankAndIsolatesAFailingScript() {
         long horizon = 72L * 3600;
         int firedTotal = 0;

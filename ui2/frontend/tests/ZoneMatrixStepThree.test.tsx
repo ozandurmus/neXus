@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, within } from "@testing-library/react";
+import { clickWhenEnabled } from "./clickWhenEnabled";
 
 import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
 import type {
@@ -299,7 +300,7 @@ describe("Zone matrix step 3: Evaluate tab", () => {
     expect(screen.getByTestId("not-evaluated-sources")).toHaveTextContent("not evaluated: policy not collected");
 
     // First run without witnesses
-    fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+    await clickWhenEnabled("Evaluate policy");
     const headline = await screen.findByTestId("evaluation-headline");
     expect(headline).toHaveTextContent("at least 1 rule violates the zone matrix (v3) across 1 zone pair");
     expect(headline).toHaveTextContent("PAN_LOCAL_RULES_NOT_COLLECTED");
@@ -347,7 +348,7 @@ describe("Zone matrix step 3: Evaluate tab", () => {
     fireEvent.click(await screen.findByRole("tab", { name: "Evaluate" }));
     expect(screen.queryByLabelText(/Include witness addresses/)).not.toBeInTheDocument();
 
-    fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+    await clickWhenEnabled("Evaluate policy");
     const headline = await screen.findByTestId("evaluation-headline");
     expect(headline).toHaveAttribute("data-proven", "no");
     expect(headline.querySelector('[data-pill="ok"]')).toBeNull();
@@ -394,7 +395,7 @@ describe("Zone matrix step 3: Evaluate tab", () => {
     expect((sources.textContent ?? "").split(IN_PHASE).length - 1).toBe(2);
     expect(sources).toHaveTextContent(NOT_COLLECTED);
 
-    fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+    await clickWhenEnabled("Evaluate policy");
     const headline = await screen.findByTestId("evaluation-headline");
     expect(headline).toHaveAttribute("data-proven", "no");
     expect(headline.querySelector('[data-pill="ok"]')).toBeNull();

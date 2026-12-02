@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.transport.ssh;
 
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 
@@ -56,7 +57,7 @@ class InteractiveShellSessionReadTest {
                     if (value == '\n') { sends[0]++; started[0] = System.nanoTime(); }
                 }
             };
-            assertTimeout(Duration.ofSeconds(3), () -> {
+            assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(3)), () -> {
                 var result = new InteractiveShellSession(in, out, PROMPT).runForResult("show", 1000, extensionMs);
                 boolean completed = finish && extensionMs > 0;
                 assertEquals(completed ? InteractiveShellSession.Result.Kind.OUTPUT : InteractiveShellSession.Result.Kind.TIMED_OUT, result.kind());
@@ -73,7 +74,7 @@ class InteractiveShellSessionReadTest {
         ScriptedOutput out = new ScriptedOutput(in);
         InteractiveShellSession shell = new InteractiveShellSession(in, out, PROMPT);
 
-        assertTimeout(Duration.ofSeconds(2), () -> {
+        assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(2)), () -> {
             InteractiveShellSession.Result result = shell.runForResult("show", 5000);
             assertEquals(InteractiveShellSession.Result.Kind.OUTPUT, result.kind());
             assertEquals(body.strip(), result.text());

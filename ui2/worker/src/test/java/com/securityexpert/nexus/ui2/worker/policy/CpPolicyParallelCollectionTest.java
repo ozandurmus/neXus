@@ -1,5 +1,7 @@
 package com.securityexpert.nexus.ui2.worker.policy;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
+import com.securityexpert.nexus.ui2.testsupport.TestTimeouts;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import java.io.ByteArrayOutputStream;
@@ -9,7 +11,6 @@ import java.util.concurrent.*;
 import java.util.concurrent.atomic.*;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import com.securityexpert.nexus.ui2.capability.*;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
 import com.securityexpert.nexus.ui2.persistence.discovery.*;
@@ -19,7 +20,7 @@ import com.securityexpert.nexus.ui2.worker.JobCancellationScope;
 import com.securityexpert.nexus.ui2.worker.discovery.cp.MgmtCliCommands;
 import com.securityexpert.nexus.ui2.worker.transcript.*;
 
-@Timeout(60) // a hang guard; 15 s timed out on the 2-core CI runner (2026-11-04)
+@ScaledTimeout(60) // a hang guard; 15 s timed out on the 2-core CI runner (2026-11-04)
 class CpPolicyParallelCollectionTest {
     @org.junit.jupiter.api.BeforeEach void isolateRuleCollection() { System.setProperty("ui2.policy.cp.collect-objects", "false"); }
     @org.junit.jupiter.api.AfterEach void restoreObjectCollection() { System.clearProperty("ui2.policy.cp.collect-objects"); }
@@ -602,7 +603,7 @@ class CpPolicyParallelCollectionTest {
         }
         var metadata = new PolicySnapshot.Metadata("synthetic-policy", "synthetic-source", "Synthetic source", "CP",
             "synthetic-domain", "DOM-TANGO-01", "Package", "2026-10-02T00:00:00Z", "", List.of());
-        assertTimeout(Duration.ofSeconds(5), () -> {
+        assertTimeout(TestTimeouts.scaled(Duration.ofSeconds(5)), () -> {
             long started = System.nanoTime();
             var snapshot = CheckPointPolicyCollector.snapshot(metadata, pages, List.of(), List.of());
             long mapped = System.nanoTime();
