@@ -1,0 +1,161 @@
+#!/usr/bin/env python3
+"""The ship pretest's Java and vitest run on the HOST-A test pod (class 21, G1611; jt.sh helper).
+
+Usage: jt_hosta.py <worktree> <scope-json | ""> <base-ref> [--project-plan-reader]
+
+Batch D20261202-13 ran its Java pretest on the Mac (jt.sh) for 75 minutes while eight lanes ran; since then the pretest
+goes to the ui2-test pod on HOST-A through tools/delivery/hosta_test_run.py (the lane harness's own carrier) and only an
+unreachable HOST-A sends it back to the Mac. This helper makes that call and prints what jt.sh prints, in the same
+vocabulary the verdict check reads (`java tests N failures F`, `FAIL ...`, `vitest-FAIL ...`), plus ONE carrier line for
+the ship log:
+
+  PRETEST-CARRIER carrier=hosta|mac-fallback duration_s=N [run=<id>] [attempts=2] [reason=...]
+
+Exit 0: HOST-A gave a verdict (PASS or FAIL, printed). Exit 10: no verdict -- jt.sh runs the same scope on the Mac,
+holding the Mac Gradle slot (one Gradle at a time). A run that died of infrastructure (pod evicted or lost, unreachable
+host, runner error) is made once more on HOST-A first; a second death or an unreachable host falls back to the Mac. An
+infrastructure death is never printed as a test failure.
+
+Integration is not part of the pretest (the ship's own integration step runs it). A project/ change adds :service:test
+to a scoped run (ProjectPlanReaderTest; the pod cannot filter tests).
+Seam: NEXUS_HOSTA_TEST_RUN names the runner script (default: the worktree's tools/delivery/hosta_test_run.py)."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+DEFAULT_TIMEOUT_S = 2700
+DEATH_REASONS = ("preempted", "pod_not_started", "runner_ended_early", "no_summary", "deadline", "session_deadline")
+
+
+def runner_path(worktree: Path) -> Path:
+    override = os.environ.get("NEXUS_HOSTA_TEST_RUN")
+    if override:
+        return Path(override)
+    own = worktree / "tools" / "delivery" / "hosta_test_run.py"
+    return own if own.is_file() else HERE.parent / "hosta_test_run.py"
+
+
+def plan_for(scope: dict, project_plan_reader: bool) -> dict:
+    """java scoped|full and the tasks, vitest on or off, exactly as the Mac run would select them."""
+    if scope.get("scope") == "scoped" and scope.get("gradle_tasks"):
+        tasks = list(scope["gradle_tasks"])
+        if project_plan_reader and ":service:test" not in tasks:
+            tasks.append(":service:test")
+        return {"java": "scoped", "tasks": tasks, "vitest": bool(scope.get("frontend"))}
+    return {"java": "full", "tasks": [], "vitest": True}
+
+
+def last_json(text: str) -> dict:
+    for line in reversed(text.splitlines()):
+        line = line.strip()
+        if line.startswith("{"):
+            try:
+                value = json.loads(line)
+            except ValueError:
+                continue
+            return value if isinstance(value, dict) else {}
+    return {}
+
+
+def classify(rc: int, result: dict, timed_out: bool) -> dict | None:
+    """None when the answer is a verdict; else {"kind": death|unreachable|not_configured, "detail"}."""
+    summary = result.get("summary") if isinstance(result.get("summary"), dict) else None
+    status = result.get("status")
+    if rc in (0, 1) and not timed_out and summary is not None and isinstance(summary.get("phases"), list) \
+            and {"PASS": 0, "FAIL": 1}.get(status) == rc:
+        return None
+    if rc == 3 or status in ("NOT_CONFIGURED", "IMAGE_STALE"):
+        return {"kind": "not_configured", "detail": "HOST-A cannot run this tree (%s)" % (status or "exit 3")}
+    errored = [str(p.get("name")) for p in (summary or {}).get("phases") or [] if isinstance(p, dict) and p.get("status") == "ERROR"]
+    reason = str(result.get("reason") or "")
+    if errored:
+        return {"kind": "death", "detail": "HOST-A phase %s ended in ERROR (%s)" % (", ".join(errored), reason or "-")}
+    if reason in DEATH_REASONS and not timed_out:
+        return {"kind": "death", "detail": "HOST-A run died (%s)" % reason}
+    return {"kind": "unreachable", "detail": "HOST-A unreachable or its runner failed (%s)" % (
+        "timed out" if timed_out else "exit %s, %s/%s" % (rc, status or "no answer", reason or "-"))}
+
+
+def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | None = None) -> tuple:
+    """(rc, result, timed_out): one hosta_test_run.py call for the worktree's HEAD."""
+    argv = [sys.executable, str(script or runner_path(worktree)), "--repo", str(worktree), "--commit", "HEAD",
+            "--base", base or "origin/main", "--java", plan["java"], "--timeout", str(timeout_s)]
+    if plan["tasks"]:
+        argv += ["--tasks", ",".join(plan["tasks"])]
+    if plan["vitest"]:
+        argv.append("--vitest")
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 120, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return 124, {}, True
+    except OSError:
+        return 127, {}, False
+    return done.returncode, last_json(done.stdout), False
+
+
+def verdict_lines(result: dict) -> list:
+    """The jt.sh vocabulary for a HOST-A verdict."""
+    lines, tests, failures, listing = [], 0, 0, []
+    for phase in result["summary"]["phases"]:
+        if phase["name"] == "java":
+            tests += phase["tests"]
+            if phase["status"] != "PASS":
+                names = [str(n) for n in phase.get("failed") or []]
+                failures += len(names) or 1
+                listing += ["FAIL %s | HOST-A java phase (%s)" % (n, phase["reason"]) for n in names] or [
+                    "FAIL gradle.exit %s | HOST-A java phase: no test named (a compile or task failure)" % phase["exit_code"]]
+        elif phase["name"] == "vitest":
+            if phase["status"] == "PASS":
+                lines.append("vitest-ok (HOST-A: %d tests)" % phase["tests"])
+            else:
+                names = ", ".join(str(n) for n in phase.get("failed") or []) or "no test named"
+                lines.append("vitest-FAIL (HOST-A vitest phase %s: %s)" % (phase["reason"], names))
+    return ["java tests %d failures %d" % (tests, failures)] + listing[:30] + lines
+
+
+def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=sys.stdout, script: Path | None = None) -> int:
+    plan = plan_for(scope, project_plan_reader)
+    timeout_s = int(os.environ.get("NEXUS_PRETEST_HOSTA_TIMEOUT_S") or DEFAULT_TIMEOUT_S)
+    started = time.time()
+    attempts, result, problem = [], {}, None
+    for attempt in (1, 2):
+        rc, result, timed_out = call(worktree, base, plan, timeout_s, script)
+        problem = classify(rc, result, timed_out)
+        if problem is None or problem["kind"] == "not_configured":
+            break
+        attempts.append(problem["detail"])
+    duration = round(time.time() - started)
+    if problem is None:
+        for line in verdict_lines(result):
+            print(line, file=out)
+        extra = " attempts=%d" % (len(attempts) + 1) if attempts else ""
+        print("PRETEST-CARRIER carrier=hosta duration_s=%d run=%s%s" % (duration, result.get("run", "-"), extra), file=out)
+        return 0
+    print("PRETEST-CARRIER carrier=mac-fallback duration_s=%d reason=%s" % (
+        duration, "; ".join(attempts or [problem["detail"]]).replace("\n", " ")[:300]), file=out)
+    return 10
+
+
+def main(argv: list | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
+    parser.add_argument("worktree", type=Path)
+    parser.add_argument("scope", help="the pretest_scope.py JSON; empty or `full` selects the full suite")
+    parser.add_argument("base", nargs="?", default="")
+    parser.add_argument("--project-plan-reader", action="store_true")
+    args = parser.parse_args(argv)
+    try:
+        scope = json.loads(args.scope) if args.scope.strip().startswith("{") else {}
+    except ValueError:
+        scope = {}
+    return run(args.worktree, scope if isinstance(scope, dict) else {}, args.base, args.project_plan_reader)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

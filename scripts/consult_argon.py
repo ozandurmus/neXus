@@ -28,7 +28,7 @@ def main() -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--brief", required=True, type=Path)
     p.add_argument("--output", required=True, type=Path)
-    p.add_argument("--model", default="gemini-4-argon-high")
+    p.add_argument("--model", default="gemini-4-neon-xhigh")
     p.add_argument("--effort", default="high", choices=["low", "medium", "high", "xhigh", "max"])
     p.add_argument("--isolated", action="store_true", help="run in an empty working directory (no repository access)")
     a = p.parse_args()

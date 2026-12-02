@@ -465,7 +465,7 @@ start_next_lane() {
   [ -n "$next" ] || return 0
   n=$(basename "$next" .brief); meta="$Q/$n.meta"
   base=$(grep -E '^base=' "$meta" 2>/dev/null | cut -d= -f2-); base=${base:-origin/main}
-  model=$(grep -E '^model=' "$meta" 2>/dev/null | cut -d= -f2-); model=${model:-gemini-4-argon-high}
+  model=$(grep -E '^model=' "$meta" 2>/dev/null | cut -d= -f2-); model=${model:-gemini-4-neon-medium}
   adddir=$(grep -E '^adddir=' "$meta" 2>/dev/null | cut -d= -f2-)
   engine=$(grep -E '^engine=' "$meta" 2>/dev/null | cut -d= -f2-)
   # An explicit model=gemini-4-* in the meta of an agy lane is kept (its effort is the model name's suffix); without it the
@@ -493,7 +493,10 @@ start_next_lane() {
     [ -z "$explicit_model" ] && case "$n" in
       *-docs-*|*-checklist*|*-debt-*|*-test*|*refill-backlog*|*refill-debt*) engine=agy; model=gemini-4-hydrogen-high;;
       *-state-sync*|*-neon-review-findings*|*refill-review*|*-review-*) engine=agy; model=gemini-4-neon-high;;
-      *-port-*|*-fix-*|*refill-ui*|*refill-p1*|*-p1-*) engine=agy; model=gemini-4-neon-medium;;
+      # PO 2026-11-30: product (P1), port and fix lanes run on Claude; agy takes mechanical work and reviews only.
+      # PO 2026-12-02: Argon expired; UI refills go to Carbon.
+      *refill-ui*) engine=agy; model=gemini-4-carbon-high;;
+      *-port-*|*-fix-*|*refill-p1*|*-p1-*) if agy_only || [ "$engine" = agy ]; then engine=agy; model=gemini-4-neon-medium; else engine=claude; fi;;
     esac
     # AGY_ONLY: a lane the names above did not route still goes to agy (Neon medium), never to Claude.
     if agy_only && [ -z "$explicit_model" ] && ! echo "$model" | grep -qE 'carbon|neon|hydrogen'; then engine=agy; model=gemini-4-neon-medium; fi

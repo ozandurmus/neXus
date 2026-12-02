@@ -5,6 +5,12 @@
 #   base-ref    the ref the ship fetched main into (refs/shipq/<log>); the diff for the project/ check is taken against
 #               THIS ref, never against origin/main, which can be stale (2026-11-24 review: ProjectPlanReaderTest was
 #               skipped). No base ref (or an unknown one) = the check runs: fail closed.
+# Class 21 (G1611): the Java and vitest run goes to the HOST-A test pod by default (jt_hosta.py, the lane harness's own
+# carrier; D20261202-13 ran this on the Mac for 75 minutes beside eight lanes); NEXUS_JT_CARRIER=mac keeps the old Mac run.
+# An unreachable HOST-A, or a second infrastructure death there, sends the same scope to the Mac (carrier=mac-fallback),
+# one Gradle at a time. The output ends with one line for the ship log: PRETEST-CARRIER carrier=... duration_s=N.
+# A Mac Gradle run that dies of infrastructure (daemon disappeared, OOM) is run once more; a second death prints
+# `FAIL INFRA ...` (a carrier problem, not a test result) instead of passing or blaming a test.
 # Review 2026-11-24 fixes: vitest that crashes before listing failed files fails the pretest (it passed before);
 # Gradle runs with --no-daemon; only tests on flaky_allowlist.txt are ever re-run (jt_java_results.py, vitest_gate).
 # NEXUS_FAILURES_JSON (shipq3.sh: logs/ship-<ID>.failures.json): the failing Java tests (from the JUnit XML, while this
@@ -13,7 +19,9 @@
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 JT_TMP=${NEXUS_JT_TMP:-/tmp}
 
-jt_gradle() { "${NEXUS_GRADLE:-./gradlew}" --no-daemon "$@"; }
+# Class 21 (G1611): a Gradle run on the Mac takes the one Mac Gradle slot (ops_lib.sh) -- jt.sh runs it only when HOST-A
+# could not (carrier=mac-fallback) or for the small ProjectPlanReaderTest of the Mac path; never beside another Gradle.
+jt_gradle() { local rc; mac_gradle_lock; "${NEXUS_GRADLE:-./gradlew}" --no-daemon "$@"; rc=$?; mac_gradle_unlock; return $rc; }
 # jt_record <java|vitest> <ui2-dir|vitest-log>: add the failures to NEXUS_FAILURES_JSON; never fails the pretest.
 jt_record() {
   [ -n "${NEXUS_FAILURES_JSON:-}" ] || return 0
@@ -37,13 +45,26 @@ jt_project_changed() {
 }
 
 jt_main() {
-  local wt=$1 scope="${2:-}" base="${3:-${NEXUS_JT_BASE:-}}" tasks front name grc vo vrc
+  local wt=$1 scope="${2:-}" base="${3:-${NEXUS_JT_BASE:-}}" tasks front name grc vo vrc hosta hrc ho ppr t0 why
   name=$(basename "$wt")
   tasks=$(jt_scope_tasks "$scope"); front=$(jt_scope_frontend "$scope")
   # GitHub's validate runs the project-state checks; run them here too (seconds) so a budget or governance failure stops the
   # ship before the 8-minute preview (2026-11-23: six batches failed validate on project/build_history.json size).
   ( cd "$wt" && { python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py tools/tests/test_cold_start_budget.py && python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check; } > "$JT_TMP/tools-$name.log" 2>&1 ) \
     && echo tools-ok || { echo tools-FAIL; grep -E "^(FAILED|ERROR)|Error" "$JT_TMP/tools-$name.log" | head -5; }
+  hosta=0; t0=$(date +%s)
+  if [ "${NEXUS_JT_CARRIER:-hosta}" = hosta ]; then
+    ppr=""; jt_project_changed "$wt" "$base" && ppr="--project-plan-reader"
+    ho=$(python3 "$OPS_DIR/jt_hosta.py" "$wt" "$scope" "$base" $ppr 2>/dev/null); hrc=$?
+    [ "$hrc" = 0 ] && { hosta=1; printf '%s\n' "$ho"; }
+  fi
+  if [ "$hosta" = 1 ]; then
+    [ -n "$ppr" ] && echo "ppr-ok (HOST-A :service:test)"
+    # vitest ran in the pod (its verdict line is printed above); the type check stays here (no Gradle, seconds).
+    [ "$front" = 1 ] && jt_tsc "$wt" "$front" "$name" || echo "frontend tests skipped (scoped: no frontend change)"
+    return 0
+  fi
+  # The Mac path: HOST-A could not run this tree (or NEXUS_JT_CARRIER=mac). One Gradle at a time (jt_gradle).
   # A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main); run it.
   if jt_project_changed "$wt" "$base"; then
     ( cd "$wt/ui2" && jt_gradle -q :service:test --tests '*ProjectPlanReaderTest*' --offline > "$JT_TMP/ppr-$name.log" 2>&1 ) \
@@ -51,11 +72,16 @@ jt_main() {
   fi
   cd "$wt/ui2" || return 1
   find . -path '*/build/test-results/test/*.xml' -delete 2>/dev/null
-  if [ -n "$tasks" ]; then jt_gradle $tasks --continue -q; else jt_gradle test --continue -q -x :integration-tests:test; fi > "$JT_TMP/jt-$name.log" 2>&1
-  grc=$?
+  jt_mac_java "$tasks" "$JT_TMP/jt-$name.log"; grc=$?
   grep -oE "Execution failed for task .:[a-z-]+:compile(Test)?Java." "$JT_TMP/jt-$name.log" | sed 's/^/FAIL COMPILE /'
-  python3 "$OPS_DIR/jt_java_results.py" "$wt/ui2" "$grc"
-  jt_record java "$wt/ui2"
+  if [ "$grc" != 0 ] && infra_death "$JT_TMP/jt-$name.log"; then
+    echo "FAIL INFRA Gradle died on the Mac twice (carrier=mac; an infrastructure problem, not a test result)"
+  else
+    python3 "$OPS_DIR/jt_java_results.py" "$wt/ui2" "$grc"
+    jt_record java "$wt/ui2"
+  fi
+  why=$(printf '%s\n' "${ho:-}" | sed -n 's/^PRETEST-CARRIER .* reason=/ reason=/p' | head -1)
+  echo "PRETEST-CARRIER carrier=mac$([ "${NEXUS_JT_CARRIER:-hosta}" = hosta ] && echo '-fallback') duration_s=$(( $(date +%s) - t0 ))${why}"
   [ "$front" = 1 ] || { echo "frontend tests skipped (scoped: no frontend change)"; return 0; }
   cd frontend || return 1
   [ -d node_modules ] || npm ci --silent >/dev/null 2>&1
@@ -66,7 +92,24 @@ jt_main() {
   [ "$vrc" = 0 ] || jt_record vitest "$vo"
   grep -E "Tests |FAIL" "$vo" | head -20
   vitest_gate "$vo" "$vrc" "$PWD" jt
-  npx tsc --noEmit -p . > "$JT_TMP/tsc-$name.log" 2>&1 && echo tsc-ok || { echo tsc-FAIL; head -20 "$JT_TMP/tsc-$name.log"; }
+  jt_tsc "$wt" "$front" "$name"
+}
+
+# jt_mac_java <tasks> <log>: the Mac Gradle run of the pretest; one more run after an infrastructure death.
+jt_mac_java() {
+  local tasks=$1 log=$2 rc
+  jt_mac_java_once() { if [ -n "$tasks" ]; then jt_gradle $tasks --continue -q; else jt_gradle test --continue -q -x :integration-tests:test; fi > "$log" 2>&1; }
+  jt_mac_java_once; rc=$?
+  if [ "$rc" != 0 ] && infra_death "$log"; then echo "INFRA Mac Gradle died ($(grep -oE "$INFRA_DEATH_RE" "$log" | head -1)); one more run"; jt_mac_java_once; rc=$?; fi
+  return $rc
+}
+
+# jt_tsc <worktree> <frontend-wanted> <name>: the type check (prints tsc-ok / tsc-FAIL); only when the frontend is in scope.
+jt_tsc() {
+  [ "$2" = 1 ] || return 0
+  cd "$1/ui2/frontend" || return 1
+  [ -d node_modules ] || npm ci --silent >/dev/null 2>&1
+  npx tsc --noEmit -p . > "$JT_TMP/tsc-$3.log" 2>&1 && echo tsc-ok || { echo tsc-FAIL; head -20 "$JT_TMP/tsc-$3.log"; }
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then jt_main "$@"; fi

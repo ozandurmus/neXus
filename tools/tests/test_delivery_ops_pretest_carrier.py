@@ -1,0 +1,285 @@
+"""Failure class 21 for the ship pretest (G1611, batch D20261202-13 ran its Java pretest on the Mac for 75 minutes beside
+eight lanes): jt.sh sends the Java and vitest run to the HOST-A test pod (jt_hosta.py, the lane harness's carrier) and
+falls back to the Mac only when HOST-A cannot be reached, one Gradle at a time; the ship log records carrier and duration;
+a Mac Gradle death is never a test failure. The HOST-A runner is a stub answering from a sequence."""
+import json
+import re
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from delivery_ops_support import OPS, OpsEnv  # noqa: E402
+from test_delivery_ops_jt import jt_worktree  # noqa: E402
+
+sys.path.insert(0, str(OPS))
+import jt_hosta  # noqa: E402
+
+DAEMON_GONE = "Gradle build daemon disappeared unexpectedly (it may have been killed or may have crashed)"
+
+RUNNER_STUB = """
+import json, os, sys
+from pathlib import Path
+state = Path(os.environ["STUB_STATE"])
+with open(state / "calls", "a") as handle:
+    handle.write(json.dumps(sys.argv[1:]) + "\\n")
+seq = json.loads((state / "seq.json").read_text())
+step = seq.pop(0) if len(seq) > 1 else seq[0]
+(state / "seq.json").write_text(json.dumps(seq))
+if step.get("json") is not None:
+    print(json.dumps(step["json"]))
+sys.exit(step["exit"])
+"""
+
+
+def phase(name, status="PASS", tests=10, failed=(), reason=None, exit_code=None):
+    return {"name": name, "status": status, "reason": reason or ("ok" if status == "PASS" else "tests_failed"),
+            "exit_code": exit_code if exit_code is not None else (0 if status == "PASS" else 1), "duration_s": 5,
+            "tests": tests, "failures": len(failed) if status == "FAIL" else 0, "errors": 0, "skipped": 0, "failed": list(failed)}
+
+
+def answer(status, phases):
+    return {"status": status, "reason": "ok", "run": "ui2-test-run-0123456789ab", "commit": "c" * 40, "tree": "t" * 40,
+            "summary": {"status": status, "reason": "ok", "phases": phases}}
+
+
+PASS = {"exit": 0, "json": answer("PASS", [phase("java", tests=321), phase("vitest", tests=54)])}
+UNREACHABLE = {"exit": 255, "json": None}
+EVICTED = {"exit": 2, "json": {"status": "ERROR", "reason": "preempted"}}
+SCOPE = json.dumps({"scope": "scoped", "gradle_tasks": [":service:test"], "frontend": True})
+
+
+@pytest.fixture
+def ops(tmp_path):
+    env = OpsEnv(tmp_path)
+    state = tmp_path / "runner"
+    state.mkdir()
+    stub = tmp_path / "runner_stub.py"
+    stub.write_text(RUNNER_STUB)
+    env.env.update({"NEXUS_JT_CARRIER": "hosta", "NEXUS_HOSTA_TEST_RUN": str(stub), "STUB_STATE": str(state)})
+    env.runner_state = state
+    return env
+
+
+def runner(ops, *answers):
+    (ops.runner_state / "seq.json").write_text(json.dumps(list(answers)))
+    (ops.runner_state / "calls").unlink(missing_ok=True)
+
+
+def runner_calls(ops):
+    f = ops.runner_state / "calls"
+    return [json.loads(line) for line in f.read_text().splitlines()] if f.exists() else []
+
+
+def jt(ops, wt, scope=SCOPE, base="refs/shipq/x", extra_env=None):
+    r = ops.bash(f'bash "{OPS}/jt.sh" "{wt}" \'{scope}\' {base}', extra_env=extra_env)
+    return r.stdout.splitlines(), r.stdout + r.stderr
+
+
+def carrier_line(lines):
+    found = [line for line in lines if line.startswith("PRETEST-CARRIER ")]
+    assert found, lines
+    return found[-1]
+
+
+# ---- HOST-A is the default ------------------------------------------------------------------------------------------------
+
+def test_the_pretest_runs_java_and_vitest_on_hosta_and_not_on_the_mac(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
+    ops.fake("npx", f'echo "npx $@" >> "{ops.tmp}/npx.calls"; exit 0')
+    runner(ops, PASS)
+    lines, text = jt(ops, wt)
+    assert "java tests 321 failures 0" in lines and any(l.startswith("vitest-ok") for l in lines), text
+    assert re.fullmatch(r"PRETEST-CARRIER carrier=hosta duration_s=\d+ run=ui2-test-run-0123456789ab", carrier_line(lines))
+    assert not calls.exists(), "no Gradle ran on the Mac"
+    assert "vitest" not in (ops.tmp / "npx.calls").read_text()      # vitest ran in the pod; only the type check stays here
+    assert "tsc-ok" in lines
+    call = runner_calls(ops)[0]
+    assert call[call.index("--java") + 1] == "scoped" and "--vitest" in call and "--integration" not in call
+    assert call[call.index("--tasks") + 1] == ":service:test" and call[call.index("--base") + 1] == "refs/shipq/x"
+
+
+def test_a_scope_that_is_not_scoped_asks_for_the_full_suite():
+    assert jt_hosta.plan_for({"scope": "full"}, False) == {"java": "full", "tasks": [], "vitest": True}
+    assert jt_hosta.plan_for({}, False)["java"] == "full"
+    assert jt_hosta.plan_for({"scope": "scoped", "gradle_tasks": [":a:test"], "frontend": False}, False) == {
+        "java": "scoped", "tasks": [":a:test"], "vitest": False}
+
+
+def test_a_project_change_adds_the_service_tests_for_the_plan_reader_test_to_a_scoped_hosta_run(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.git(wt, "update-ref", "refs/shipq/y", "HEAD~0")
+    (wt / "project" / "a.json").write_text('{"v": 2}\n')
+    ops.git(wt, "commit", "-q", "-am", "project change")
+    ops.fake("npx", "exit 0")
+    runner(ops, {"exit": 0, "json": answer("PASS", [phase("java")])})
+    scope = json.dumps({"scope": "scoped", "gradle_tasks": [":worker:test"], "frontend": False})
+    lines, text = jt(ops, wt, scope=scope, base="refs/shipq/y")
+    call = runner_calls(ops)[0]
+    assert call[call.index("--tasks") + 1] == ":worker:test,:service:test" and "--vitest" not in call
+    assert "ppr-ok (HOST-A :service:test)" in lines and "frontend tests skipped (scoped: no frontend change)" in lines
+
+
+def test_a_test_failure_on_hosta_is_a_failure_with_the_names_and_no_mac_run(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
+    ops.fake("npx", "exit 0")
+    failed = ["com.example.FooTest > rejectsStale()"]
+    runner(ops, {"exit": 1, "json": answer("FAIL", [phase("java", "FAIL", tests=50, failed=failed), phase("vitest", "FAIL", failed=["tests/A.test.tsx"])])})
+    lines, text = jt(ops, wt)
+    assert "java tests 50 failures 1" in lines and any("FooTest > rejectsStale()" in l and l.startswith("FAIL ") for l in lines)
+    assert any(l.startswith("vitest-FAIL") and "tests/A.test.tsx" in l for l in lines)
+    assert carrier_line(lines).startswith("PRETEST-CARRIER carrier=hosta") and not calls.exists()
+
+
+def test_a_compile_failure_on_hosta_counts_as_a_failure_without_a_test_name(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    runner(ops, {"exit": 1, "json": answer("FAIL", [phase("java", "FAIL", tests=0, exit_code=1, reason="gradle_failed"), phase("vitest")])})
+    lines, _ = jt(ops, wt)
+    assert "java tests 0 failures 1" in lines and any(l.startswith("FAIL gradle.exit 1") for l in lines)
+
+
+# ---- a death is retried; only an unreachable host sends the pretest to the Mac -------------------------------------------
+
+def test_a_hosta_death_is_retried_once_on_hosta(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    runner(ops, EVICTED, PASS)
+    lines, _ = jt(ops, wt)
+    assert len(runner_calls(ops)) == 2 and "java tests 321 failures 0" in lines
+    assert "carrier=hosta" in carrier_line(lines) and "attempts=2" in carrier_line(lines)
+
+
+def test_an_unreachable_hosta_falls_back_to_the_mac_with_the_reason_in_the_ship_log_line(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
+    ops.fake("npx", "exit 0")
+    runner(ops, UNREACHABLE)
+    lines, text = jt(ops, wt)
+    assert len(runner_calls(ops)) == 2 and calls.exists() and "java tests 0 failures 0" in lines
+    line = carrier_line(lines)
+    assert line.startswith("PRETEST-CARRIER carrier=mac-fallback duration_s=") and "reason=HOST-A unreachable" in line
+
+
+def test_a_host_that_cannot_run_the_tree_falls_back_without_a_second_call(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    runner(ops, {"exit": 3, "json": {"status": "IMAGE_STALE", "reason": "image_stale"}})
+    lines, _ = jt(ops, wt)
+    assert len(runner_calls(ops)) == 1 and "carrier=mac-fallback" in carrier_line(lines)
+
+
+def test_two_hosta_deaths_fall_back_to_the_mac_and_are_never_a_test_failure(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    runner(ops, EVICTED)
+    lines, _ = jt(ops, wt)
+    assert "carrier=mac-fallback" in carrier_line(lines) and "HOST-A run died (preempted)" in carrier_line(lines)
+    assert not any(l.startswith("FAIL") for l in lines)
+
+
+def test_the_mac_carrier_switch_keeps_the_old_run_and_says_so(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
+    ops.fake("npx", "exit 0")
+    runner(ops, PASS)
+    lines, _ = jt(ops, wt, extra_env={"NEXUS_JT_CARRIER": "mac"})
+    assert not runner_calls(ops) and calls.exists() and "PRETEST-CARRIER carrier=mac duration_s=" in carrier_line(lines)
+
+
+# ---- the Mac path: one Gradle at a time, an infrastructure death is never a test failure ----------------------------------
+
+def test_a_mac_gradle_daemon_death_is_run_once_more(ops):
+    counter = ops.tmp / "count"
+    counter.write_text("0")
+    body = (f'n=$(cat "{counter}"); echo $((n + 1)) > "{counter}"; '
+            f'if [ "$n" = 0 ]; then echo "{DAEMON_GONE}"; exit 1; fi; exit 0')
+    wt = jt_worktree(ops, body)
+    ops.fake("npx", "exit 0")
+    scope = json.dumps({"scope": "scoped", "gradle_tasks": [":service:test"], "frontend": False})
+    lines, text = jt(ops, wt, scope=scope, extra_env={"NEXUS_JT_CARRIER": "mac"})
+    assert any(l.startswith("INFRA Mac Gradle died") for l in lines) and "java tests 0 failures 0" in lines, text
+    assert counter.read_text().strip() == "2"          # base ref given and no project change: only the two scoped runs
+
+
+def test_two_mac_daemon_deaths_are_an_infra_line_not_a_test_failure_or_a_pass(ops):
+    wt = jt_worktree(ops, f'echo "{DAEMON_GONE}"; exit 1')
+    ops.fake("npx", "exit 0")
+    scope = json.dumps({"scope": "scoped", "gradle_tasks": [":service:test"], "frontend": False})
+    lines, _ = jt(ops, wt, scope=scope, extra_env={"NEXUS_JT_CARRIER": "mac"})
+    assert any(l.startswith("FAIL INFRA") and "carrier=mac" in l for l in lines)
+    assert not any(l.startswith("java tests") for l in lines)      # fail closed: never "failures 0"
+
+
+def test_a_gradle_run_waits_for_the_one_mac_slot(ops):
+    stamp = ops.tmp / "stamp"
+    holder = subprocess.Popen(["sleep", "30"])
+    try:
+        slot = ops.tmp / "mac-gradle.lock"
+        slot.mkdir()
+        (slot / "pid").write_text(str(holder.pid))
+        ops.fake("gradle-fake", f'date +%s.%N > "{stamp}"; exit 0')
+        release = subprocess.Popen(["bash", "-c", f'sleep 1.5; rm -rf "{slot}"'])
+        started = time.time()
+        r = ops.source("jt.sh", f'NEXUS_GRADLE="{ops.bin}/gradle-fake" jt_gradle x; echo rc=$?')
+        assert "rc=0" in r.stdout
+        assert time.time() - started >= 1.2, "the second Gradle must have waited for the slot"
+        assert not slot.exists(), "and released it"
+        release.wait()
+    finally:
+        holder.kill()
+
+
+def test_a_mac_slot_whose_owner_died_is_taken_over(ops):
+    slot = ops.tmp / "mac-gradle.lock"
+    slot.mkdir()
+    (slot / "pid").write_text("2147483646")
+    ops.fake("gradle-fake", "exit 0")
+    r = ops.source("jt.sh", f'NEXUS_GRADLE="{ops.bin}/gradle-fake" jt_gradle x; echo rc=$?')
+    assert "rc=0" in r.stdout and not slot.exists()
+
+
+def test_the_shell_and_the_python_slot_use_the_same_directory_protocol():
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+    from tools.delivery import lane_harness as lh
+    assert lh.MAC_GRADLE_LOCK_DEFAULT == "/tmp/nexus-mac-gradle.lock"
+    assert "OPS_MAC_GRADLE_LOCK=${NEXUS_MAC_GRADLE_LOCK:-/tmp/nexus-mac-gradle.lock}" in (OPS / "ops_lib.sh").read_text()
+    for death in ("Gradle build daemon disappeared unexpectedly", "Out of memory: Kill", "Killed: 9"):
+        assert death in lh.INFRA_LOCAL.pattern and death in (OPS / "ops_lib.sh").read_text()
+
+
+# ---- the ship log records carrier and duration ----------------------------------------------------------------------------
+
+def record(ops, out_text=None, path="ran"):
+    out = ops.tmp / "pretest.out"
+    if out_text is not None:
+        out.write_text(out_text)
+    r = ops.source("shipq3.sh", f'PRETEST_PATH={path}; pretest_record "{out}"')
+    return r.stdout.strip()
+
+
+def test_the_ship_log_line_names_the_carrier_and_the_duration(ops):
+    assert record(ops, "java tests 3 failures 0\nPRETEST-CARRIER carrier=hosta duration_s=412 run=ui2-test-run-x\n") == \
+        "PRETEST carrier=hosta duration_s=412 run=ui2-test-run-x"
+    assert record(ops, "PRETEST-CARRIER carrier=mac-fallback duration_s=90 reason=HOST-A unreachable (x)\n"
+                       "PRETEST-CARRIER carrier=mac-fallback duration_s=95 reason=y\n") == \
+        "PRETEST carrier=mac-fallback duration_s=95 reason=y"          # the last line wins
+
+
+def test_a_reused_harness_report_and_an_unknown_pretest_are_named_as_such(ops):
+    assert record(ops, "smoke-ok\n", path="reused").startswith("PRETEST carrier=none (smoke only")
+    assert record(ops, "java tests 3 failures 0\n") == "PRETEST carrier=unknown"
+    assert record(ops, None) == "PRETEST carrier=unknown"                    # no output file at all
+
+
+def test_the_pretest_run_writes_the_carrier_line_into_the_ship_out_file(ops):
+    out_file, jt_out = ops.tmp / "ship.out", ops.tmp / "pretest.out"
+    ops.fake("fake-jt", f'echo "java tests 3 failures 0"; echo "PRETEST-CARRIER carrier=hosta duration_s=77 run=r"')
+    r = ops.source("shipq3.sh", f'OUT="{out_file}"; NEXUS_JT="{ops.bin}/fake-jt" pretest_run_recorded wt scope base "{jt_out}"; echo rc=$?')
+    assert "rc=0" in r.stdout
+    assert out_file.read_text().strip() == "PRETEST carrier=hosta duration_s=77 run=r"

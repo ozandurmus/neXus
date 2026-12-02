@@ -37,6 +37,9 @@ class OpsEnv:
             "NEXUS_FLAKY_ALLOWLIST": str(tmp / "allowlist.txt"),
             "NEXUS_FLAKY_LOG": str(tmp / "flaky.log"),
             "NEXUS_JT_TMP": str(tmp),
+            "NEXUS_JT_CARRIER": "mac",     # the tests drive the Mac path unless they set hosta (G1611)
+            "NEXUS_MAC_GRADLE_LOCK": str(tmp / "mac-gradle.lock"),
+            "NEXUS_MAC_GRADLE_POLL_S": "0.2",
             "NEXUS_MAIN_GREEN_TMP": str(tmp),
             "GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@example.invalid",
             "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@example.invalid",

@@ -9,11 +9,17 @@
 #                       appended (base = the lane's branch, repair_of=<lane>); a second failure (the meta carries
 #                       repair_of=) is held for the PO session (ship-queue/held, harness=FAIL)
 #   12 CONFLICT      -> queued as usual (harness=CONFLICT): the ship runner's port path handles it
-#   20 HELD_FOR_PO   -> ship-queue/held with the reason
+#   20 HELD_FOR_PO   -> ship-queue/held with the reason (two infrastructure deaths in a row: logged as ALERT, carrier named)
 #   30 NO_CHANGE     -> nothing to ship
 #   50 harness error -> retried once, then queued with harness=ERROR (the ship pretest still runs; never blocks on us)
 #   other            -> queued with harness=ERROR (same: the pretest gates it)
 # Harness runs that test on the Mac are serialized (one mkdir lock); runs carried to HOST-A use up to three slots.
+# Class 21 (G1611): HOST-A carries all test load by default (the harness's own default carrier is hosta; the off switch
+# below now says `--carrier mac` explicitly). A fallback to the Mac inside a carried run takes the Mac Gradle slot, so
+# at most one Gradle runs on the Mac whatever the number of lanes; an infrastructure death is retried once by the
+# harness and a second one ends as exit 20 with `infra_alert` in the report (logged here as ALERT naming the carrier).
+# Class 22 (G1611): a report that is a HARNESS_ERROR or belongs to another head than the lane's is deleted before the
+# harness runs again (gate_clean_report); only a report that passed for this very head is offered for reuse.
 # Versioned copy (tools/delivery/ops) of the live 2026-11-25 script; paths come from ops_lib.sh. Differences: the ship
 # entry keeps review_returned=1 (a returned review is reviewed again), and the file only defines functions when sourced.
 # Test seams: NEXUS_LANE_HARNESS (the harness script; default: the lane worktree's own tools/delivery/lane_harness.py),
@@ -36,7 +42,7 @@ gate_try_slot() {
 gate_lock() {
   local wt=${1:-} i slots=${NEXUS_HARNESS_HOSTA_SLOTS:-3}
   while :; do
-    if [ -n "$wt" ] && [ -n "$(gate_carrier "$wt")" ]; then
+    if [ -n "$wt" ] && [ "$(gate_carrier "$wt")" = "--carrier hosta" ]; then
       for i in $(seq 1 "$slots"); do gate_try_slot "$GATE_LOCK.hosta.$i" && return 0; done
     else
       gate_try_slot "$GATE_LOCK" && return 0
@@ -57,17 +63,39 @@ gate_integration() { if grep -q 'hosta_test_run.py' "$1/tools/delivery/checks.ya
 # steps, which the ship pretest still runs (PO 2026-11-25: the full gate slowed delivery while HOST-A was not ready).
 gate_profile() { [ -e "$OPS_STATE/GATE_QUICK" ] && echo "--profile quick"; return 0; }
 gate_carrier() {
-  [ -e "$OPS_STATE/GATE_CARRIER_OFF" ] && return 0
-  if grep -q '^hosta_carrier_cmd:' "$1/tools/delivery/checks.yaml" 2>/dev/null; then echo "--carrier hosta"; fi
+  grep -q '^hosta_carrier_cmd:' "$1/tools/delivery/checks.yaml" 2>/dev/null || return 0
+  if [ -e "$OPS_STATE/GATE_CARRIER_OFF" ]; then echo "--carrier mac"; else echo "--carrier hosta"; fi
+}
+
+# gate_clean_report <report> <worktree>: class 22. Prints "kept" or the reason the report was deleted. A report is never
+# reused when it is a HARNESS_ERROR (exit_code 50), unreadable, or was made for another head than the lane's own.
+gate_clean_report() {
+  local report=$1 wt=$2 head verdict
+  [ -e "$report" ] || { echo none; return 0; }
+  head=$(git -C "$wt" rev-parse HEAD 2>/dev/null)
+  verdict=$(python3 -c "import json,sys
+try:
+    r=json.load(open(sys.argv[1]))
+except Exception:
+    print('unreadable'); sys.exit(0)
+if r.get('exit_code')==50 or r.get('result')=='HARNESS_ERROR':
+    print('harness-error')
+elif not sys.argv[2] or r.get('head')!=sys.argv[2]:
+    print('stale-head')
+else:
+    print('kept')" "$report" "$head" 2>/dev/null)
+  case "$verdict" in kept) echo kept;; *) rm -f "$report"; echo "deleted ($verdict)";; esac
 }
 
 # gate_run_harness <name> <worktree> <meta> <report>: runs the harness once; prints its exit code.
 gate_run_harness() {
-  local n=$1 wt=$2 meta=$3 report=$4 allow="" harness
+  local n=$1 wt=$2 meta=$3 report=$4 allow="" harness reuse=""
   harness=${NEXUS_LANE_HARNESS:-$wt/tools/delivery/lane_harness.py}
   grep -q '^allow_paths=1' "$meta" 2>/dev/null && allow=--allow-paths
+  # Class 22: never an ERROR report, never one older than the lane head; what survives may be reused step by step.
+  [ "$(gate_clean_report "$report" "$wt")" = kept ] && reuse="--reuse-report $report"
   python3 "$harness" --worktree "$wt" --fetch --meta "$meta" --lane-name "$n" --queue-dir "$SQ" --report "$report" \
-    --log-dir "$L/harness-$n" --jobs 3 --integration "$(gate_integration "$wt")" $(gate_carrier "$wt") $(gate_profile) --keep-going $allow > "$L/harness-$n.out" 2>&1
+    --log-dir "$L/harness-$n" --jobs 3 --integration "$(gate_integration "$wt")" $(gate_carrier "$wt") $(gate_profile) $reuse --keep-going $allow > "$L/harness-$n.out" 2>&1
   echo $?
 }
 
@@ -108,6 +136,15 @@ for c in r.get('checks',[]):
 print('\n'.join(out))" "$1" 2>/dev/null
 }
 
+# gate_infra_alert <report>: the report's infra_alert (two infrastructure deaths in a row, the carrier named), or nothing.
+gate_infra_alert() {
+  python3 -c "import json,sys
+try:
+    print(str(json.load(open(sys.argv[1])).get('infra_alert') or '')[:300])
+except Exception:
+    pass" "$1" 2>/dev/null
+}
+
 # gate_tier_b <name>: production code outside the Estate UI gets a review before batching (PO 2026-11-23).
 gate_tier_b() {
   local n=$1 bfiles
@@ -134,13 +171,13 @@ gate_repair() {
 
 # gate_main <name>: run the harness on a finished lane and act on its typed exit code.
 gate_main() {
-  local n=$1 wt meta report t0 rc secs tag fails
+  local n=$1 wt meta report t0 rc secs tag fails alert
   wt=$OPS_CODO/nexus-q-$n; meta=$Q/done/$n.meta; [ -e "$meta" ] || meta=$Q/started/$n.meta
   mkdir -p "$L" "$SQ"
   gate_lock "$wt"; trap gate_unlock EXIT
   report=$L/harness-$n.json; t0=$(date +%s)
   rc=$(gate_run_harness "$n" "$wt" "$meta" "$report")
-  [ "$rc" = 50 ] && { glog "HARNESS $n error 50, retrying once"; rc=$(gate_run_harness "$n" "$wt" "$meta" "$report"); }
+  [ "$rc" = 50 ] && { glog "HARNESS $n error 50, retrying once"; rm -f "$report"; rc=$(gate_run_harness "$n" "$wt" "$meta" "$report"); }
   secs=$(( $(date +%s) - t0 ))
   case "$rc" in
     0|12|50)
@@ -161,7 +198,9 @@ gate_main() {
       fi;;
     20)
       gate_ship_entry "$n" "$meta" HELD "$report" "$SQ/held"
-      glog "HARNESS HELD $n in ${secs}s -> held for PO session: $(tail -3 "$L/harness-$n.out" 2>/dev/null | tr '\n' ' ' | cut -c1-200)";;
+      alert=$(gate_infra_alert "$report")
+      if [ -n "$alert" ]; then glog "ALERT HARNESS INFRA $n in ${secs}s -> held for PO session: $alert"
+      else glog "HARNESS HELD $n in ${secs}s -> held for PO session: $(tail -3 "$L/harness-$n.out" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"; fi;;
     30) glog "HARNESS NO_CHANGE $n: nothing to ship";;
     *)  # The live script skipped the tier B review here; an unexpected harness exit must not bypass it.
         gate_ship_entry "$n" "$meta" ERROR "$report" "$SQ"; gate_tier_b "$n"

@@ -19,6 +19,7 @@ import argparse
 from datetime import date
 import io
 import json
+import os
 from pathlib import Path
 import re
 import secrets
@@ -97,7 +98,11 @@ def project(semgrep_report: dict, gitleaks_report: list, accepted: list) -> tupl
 
 
 def kubectl(*args: str, data: bytes | None = None, timeout: int = 600) -> subprocess.CompletedProcess:
-    return subprocess.run(["kubectl", "-n", NS, *args], input=data, capture_output=True, timeout=timeout)
+    # The deploy account's own kubeconfig, as hosta_test_run_remote.py does: without it kubectl falls back to the
+    # root-only /etc/rancher/k3s/k3s.yaml over ssh and every scan answered "scan pod not created" (2026-12-02, class 30).
+    env = dict(os.environ)
+    env.setdefault("KUBECONFIG", os.environ.get("NEXUS_SCAN_KUBECONFIG", str(Path.home() / ".kube" / "config")))
+    return subprocess.run(["kubectl", "-n", NS, *args], input=data, capture_output=True, timeout=timeout, env=env)
 
 
 def _checked(result: subprocess.CompletedProcess, what: str) -> bytes:
