@@ -287,6 +287,8 @@ class Context:
     merge_base: str = ""
     head: str = ""
     tree: str = ""
+    tested_commit: str = ""
+    tested_tree: str = ""
     branch: str = ""
     changed: list = dataclasses.field(default_factory=list)
     tier: str = "A"
@@ -387,6 +389,8 @@ class Context:
         """Re-read HEAD, its tree id and the changed paths (after a derived-file commit moved the branch)."""
         self.head = self.git("rev-parse", "HEAD", check=True).stdout.strip()
         self.tree = self.git("rev-parse", "HEAD^{tree}", check=True).stdout.strip()
+        self.tested_commit = ""
+        self.tested_tree = ""
         self.merge_base = self.git("merge-base", self.base_sha, "HEAD").stdout.strip() or self.base_sha
         names = self.git("diff", "--name-only", "--no-renames", "-z", self.merge_base, "HEAD", check=True).stdout
         self.changed = sorted(p for p in names.split("\0") if p)
@@ -1268,6 +1272,38 @@ HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 
 # hosta_test_run.py reasons that mean the work on HOST-A died (a pod lost, never started or ended without a verdict): the
 # host was reached. Every other answerless or erroring run is "unreachable".
 HOSTA_DEATH_REASONS = ("preempted", "pod_not_started", "runner_ended_early", "no_summary", "deadline", "session_deadline")
+IMAGE_STALE_MAIN_NOTE = "IMAGE_STALE on current main: rebuild with hosta_test_runner_image.py on HOST-A"
+HEX40 = re.compile(r"[0-9a-f]{40}")
+
+
+def _hosta_merge_commit(ctx: Context) -> tuple[str, str, bool]:
+    """(commit_sha, tree_sha, on_current_main) for a HOST-A run, without touching the worktree (ship failure class 28).
+
+    When base_sha (refs/harness/<lane> under --fetch) has commits that HEAD does not, build a temporary merge commit
+    of (base_sha, HEAD) via `git merge-tree --write-tree` + `git commit-tree` so HOST-A tests the lane merged onto
+    current main (e.g. picking up dependency-file changes on main instead of getting IMAGE_STALE). When base_sha is
+    already an ancestor of HEAD, HEAD already carries current main. On a merge conflict (e.g. --keep-going after
+    main_conflict, or a rendered-file conflict), fall back to HEAD with on_current_main=False.
+    """
+    if ctx.base_sha == ctx.merge_base:
+        return ctx.head, ctx.tree, True
+    merged = ctx.git("merge-tree", "--write-tree", "--no-messages", ctx.base_sha, ctx.head)
+    if merged.returncode != 0:
+        return ctx.head, ctx.tree, False
+    tree_sha = merged.stdout.splitlines()[0].strip() if merged.stdout.strip() else ""
+    if not HEX40.fullmatch(tree_sha):
+        return ctx.head, ctx.tree, False
+    identity = []
+    if not ctx.git("config", "user.name").stdout.strip() or not ctx.git("config", "user.email").stdout.strip():
+        identity = ["-c", "user.name=lane-harness", "-c", "user.email=lane-harness@" + "localhost.invalid"]
+    message = "Temporary merge of %s onto %s for HOST-A test run\n" % (ctx.head[:12], ctx.base_ref)
+    committed = ctx.git(*identity, "commit-tree", tree_sha, "-p", ctx.base_sha, "-p", ctx.head, "-m", message)
+    if committed.returncode != 0:
+        return ctx.head, ctx.tree, False
+    merge_sha = committed.stdout.strip()
+    if not HEX40.fullmatch(merge_sha):
+        return ctx.head, ctx.tree, False
+    return merge_sha, tree_sha, True
 
 
 def _reusable(ctx: Context, step: dict) -> dict | None:
@@ -1337,9 +1373,12 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     run = {"plan": plan, "asked": asked, "used": "none", "reason": "", "phases": {}}
     if not asked:
         return run
+    tested_commit, tested_tree, merged_with_base = _hosta_merge_commit(ctx)
+    run.update({"tested_commit": tested_commit, "tested_tree": tested_tree, "lane_head": ctx.head,
+                "merged_with_base": merged_with_base})
     timeout = int(ctx.manifest.get("hosta_carrier_timeout_s", 2700))
     argv = ctx.expand(ctx.manifest.get("hosta_carrier_cmd") or HOSTA_CARRIER_CMD)
-    argv += ["--commit", ctx.head, "--base", ctx.base_sha, "--java", plan["java"], "--timeout", str(timeout)]
+    argv += ["--commit", tested_commit, "--base", ctx.base_sha, "--java", plan["java"], "--timeout", str(timeout)]
     argv += ["--tasks", ",".join(plan["tasks"])] if plan["tasks"] else []
     argv += ["--integration"] if plan["integration"] else []
     argv += ["--vitest"] if plan["vitest"] else []
@@ -1406,11 +1445,16 @@ def hosta_run(ctx: Context) -> dict:
                         again["hold"] = {"carrier": "hosta", "details": list(again["attempts"])}
                 run = again
             ctx.hosta = run
+            if run.get("tested_commit"):
+                ctx.tested_commit = run["tested_commit"]
+                ctx.tested_tree = run.get("tested_tree", "")
             ctx.extras["carrier"] = "mac" if run["used"] == "none" else run["used"]
             ctx.extras["hosta_run"] = {k: v for k, v in run.items() if k not in ("phases", "tail")}
             if run["used"] == "mac-fallback":
                 ctx.notes.append("carrier=mac-fallback: %s; %s ran on the Mac instead" % (run["reason"],
                                                                                      ", ".join(run["asked"])))
+                if run.get("status") == "IMAGE_STALE" and run.get("merged_with_base"):
+                    ctx.notes.append(IMAGE_STALE_MAIN_NOTE)
         return ctx.hosta
 
 
@@ -2051,7 +2095,8 @@ def build_report(ctx: Context, results: list, exit_code: int, started: float, er
         "schema": REPORT_SCHEMA, "result": RESULT_NAMES.get(exit_code, "UNKNOWN"), "exit_code": exit_code,
         "lane": ctx.meta["name"] or ctx.args.lane_name or ctx.branch, "branch": ctx.branch, "area": ctx.meta["area"],
         "backlog_id": ctx.meta["backlog_id"], "profile": ctx.args.profile, "tier": ctx.tier,
-        "tree_id": ctx.tree, "head": ctx.head, "base_ref": ctx.base_ref, "base_sha": ctx.base_sha,
+        "tree_id": ctx.tree, "head": ctx.head, "lane_head": ctx.head,
+        "tested_commit": ctx.tested_commit or ctx.head, "base_ref": ctx.base_ref, "base_sha": ctx.base_sha,
         "merge_base": ctx.merge_base, "manifest_sha256": ctx.manifest_sha, "started_at": time.strftime(
             "%Y-%m-%dT%H:%M:%S%z", time.localtime(started)), "finished_at": now(),
         "duration_s": round(time.time() - started, 1), "changed_paths": len(ctx.changed),
@@ -2201,6 +2246,9 @@ def main(argv: list | None = None) -> int:
     for record in report["checks"]:
         if record["status"] in STATUS_EXIT or record["status"] == "warn":
             print("  %-7s %-24s %s" % (record["status"].upper(), record["id"], record["detail"][:200]))
+    for note in report.get("notes") or []:
+        if note == IMAGE_STALE_MAIN_NOTE:
+            print(note)
     return exit_code
 
 

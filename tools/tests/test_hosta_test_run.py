@@ -913,3 +913,137 @@ def test_job_pins_ci_zone_and_locale_and_scales_only_the_sweep_request_timeout()
     job = remote.render_job(template(), RUN_NAME, IMAGE, scope(integration=False), 1800)
     env = {e["name"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
     assert "UI2_TEST_HTTP_TIMEOUT_S" not in env and {"TZ", "LANG"} <= env
+
+
+# --- Class 28: merge commit shipping & post-deploy test-runner image rebuild hook (hosta_deploy.sh) -------------------
+
+def test_hosta_test_run_ships_a_temporary_merge_commit_tree(host):
+    repo = host["repo"]
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)
+    git_cmd = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, env=env, capture_output=True, text=True).stdout.strip()
+    git_cmd("checkout", "-q", "-B", "main")
+    (repo / "ui2" / "build.gradle.kts").write_text("// old\n")
+    git_cmd("add", ".")
+    git_cmd("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "base")
+    git_cmd("checkout", "-q", "-b", "lane/x")
+    (repo / "ui2" / "worker" / "B.java").write_text("class B {}\n")
+    git_cmd("add", ".")
+    git_cmd("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "lane")
+    lane_head = git_cmd("rev-parse", "HEAD")
+    git_cmd("checkout", "-q", "main")
+    (repo / "ui2" / "build.gradle.kts").write_text("// updated on main\n")
+    git_cmd("add", ".")
+    git_cmd("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "main deps")
+    main_sha = git_cmd("rev-parse", "HEAD")
+    git_cmd("checkout", "-q", "lane/x")
+
+    merge_tree = git_cmd("merge-tree", "--write-tree", "--no-messages", main_sha, lane_head)
+    merge_sha = git_cmd("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit-tree", merge_tree,
+                        "-p", main_sha, "-p", lane_head, "-m", "temp merge")
+    code, result = run_driver(host, "--commit", merge_sha, "--base", main_sha)
+    assert code == 0 and result["status"] == "PASS"
+    assert result["commit"] == merge_sha and result["tree"] == merge_tree
+    workspace = host["state"] / "workspace"
+    assert (workspace / "ui2" / "build.gradle.kts").read_text() == "// updated on main\n"
+    assert (workspace / "ui2" / "worker" / "B.java").read_text() == "class B {}\n"
+    assert git_cmd("rev-parse", "HEAD") == lane_head and refs(host) == ""
+
+
+def test_hosta_deploy_fingerprint_list_matches_test_runner_pod_sh():
+    import re
+    pod = (ROOT / "tools" / "delivery" / "test_runner_pod.sh").read_text(encoding="utf-8")
+    block = re.search(r"fingerprint\(\)\s*\{(.*?)\n\}", pod, re.S)
+    assert block
+    for_line = re.search(r"for f in (.*?); do", block.group(1), re.S)
+    assert for_line
+    patterns = for_line.group(1).replace("\\\n", " ").split()
+    assert len(patterns) == 10
+    deploy = (ROOT / "tools" / "delivery" / "hosta_deploy.sh").read_text(encoding="utf-8")
+    match = re.search(r"^TEST_RUNNER_DEPENDENCY_RE='([^']+)'$", deploy, re.M)
+    assert match
+    regex = re.compile(match.group(1))
+    samples = [p.replace("*", "worker") if "/*/" in p else p.replace("*", "build") for p in patterns]
+    for sample in samples:
+        assert regex.fullmatch(sample), sample
+    for non_dep in ("ui2/worker/src/main/java/A.java", "ui2/frontend/src/App.tsx", "ui2/a/b/build.gradle.kts",
+                    "ui2/a/b/gradle.lockfile", "docs/README.md", "tools/delivery/hosta_deploy.sh"):
+        assert not regex.fullmatch(non_dep), non_dep
+
+
+def test_hosta_deploy_hook_runs_only_when_fingerprint_file_changed(tmp_path):
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    git_env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)
+    g = lambda *a: subprocess.run(["git", "-C", str(repo), *a], check=True, env=git_env, capture_output=True, text=True).stdout.strip()
+    g("init", "-q", "-b", "main")
+    (repo / "ui2" / "worker" / "src").mkdir(parents=True)
+    (repo / "ui2" / "frontend").mkdir(parents=True)
+    (repo / "ui2" / "build.gradle.kts").write_text("// v1\n")
+    (repo / "ui2" / "worker" / "src" / "A.java").write_text("class A {}\n")
+    (repo / "ui2" / "frontend" / "package-lock.json").write_text("{}\n")
+    g("add", ".")
+    g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c1")
+    c1 = g("rev-parse", "HEAD")
+
+    (repo / "ui2" / "worker" / "src" / "A.java").write_text("class A { int x; }\n")
+    g("add", ".")
+    g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c2 code only")
+    c2 = g("rev-parse", "HEAD")
+
+    (repo / "ui2" / "build.gradle.kts").write_text("// v2\n")
+    g("add", ".")
+    g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c3 dep change")
+    c3 = g("rev-parse", "HEAD")
+
+    (repo / "ui2" / "frontend" / "package-lock.json").write_text('{"lockfileVersion":3}\n')
+    g("add", ".")
+    g("-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "c4 frontend lock")
+    c4 = g("rev-parse", "HEAD")
+
+    calls_log = tmp_path / "calls.jsonl"
+    stub = tmp_path / "fake_image_build.py"
+    stub.write_text(
+        "import json, os, sys, time\n"
+        "with open(os.environ['CALLS_LOG'], 'a') as f:\n"
+        "    f.write(json.dumps({'argv': sys.argv[1:], 'kubeconfig': os.environ.get('KUBECONFIG', '')}) + '\\n')\n"
+        "if os.environ.get('FAKE_SLEEP'): time.sleep(float(os.environ['FAKE_SLEEP']))\n"
+        "sys.exit(int(os.environ.get('FAKE_EXIT', '0')))\n"
+    )
+    home = tmp_path / "home"
+    home.mkdir()
+    deploy_sh = str(ROOT / "tools" / "delivery" / "hosta_deploy.sh")
+
+    def run_hook(prev, deployed, **extra_env):
+        env = dict(os.environ, HOME=str(home), CALLS_LOG=str(calls_log),
+                   NEXUS_TEST_RUNNER_IMAGE_SCRIPT=str(stub), **extra_env)
+        return subprocess.run(
+            ["bash", "-c", 'source "$1" && maybe_rebuild_test_runner_image "$2" "$3" "$4"', "_",
+             deploy_sh, str(repo), prev, deployed],
+            env=env, capture_output=True, text=True, timeout=30)
+
+    # Non-dependency diff: hook is a no-op.
+    r = run_hook(c1, c2)
+    assert r.returncode == 0 and not calls_log.exists()
+    # Same commit or missing prev: no-op.
+    assert run_hook(c3, c3).returncode == 0 and not calls_log.exists()
+    assert run_hook("", c3).returncode == 0 and not calls_log.exists()
+    # Dependency file touched: runs build --commit <deployed> --record with KUBECONFIG=$HOME/.kube/config.
+    r = run_hook(c2, c3)
+    assert r.returncode == 0
+    seen = [json.loads(line) for line in calls_log.read_text().splitlines()]
+    assert seen == [{"argv": ["build", "--commit", c3, "--record"], "kubeconfig": str(home / ".kube" / "config")}]
+    # Image build failure is only logged, never fails the deploy.
+    r = run_hook(c3, c4, FAKE_EXIT="2")
+    assert r.returncode == 0 and "WARNING: test-runner image rebuild failed (exit 2)" in r.stderr
+    # Timeout bound stops a hung build and still never fails the deploy.
+    r = run_hook(c3, c4, FAKE_SLEEP="5", NEXUS_TEST_RUNNER_IMAGE_TIMEOUT_S="1")
+    assert r.returncode == 0 and "WARNING: test-runner image rebuild failed (exit 124)" in r.stderr
+
+
+def test_hosta_deploy_wires_post_deploy_hook_after_done():
+    source = (ROOT / "tools" / "delivery" / "hosta_deploy.sh").read_text(encoding="utf-8")
+    assert "NEXUS_TEST_RUNNER_IMAGE_TIMEOUT_S:-1200" in source
+    assert "/opt/nexus/tools/delivery/hosta_test_runner_image.py" in source
+    assert "declare -f diff_touches_test_runner_deps maybe_rebuild_test_runner_image" in source
+    assert source.index("prev_sha=") < source.index("nohup bash ~/run_build.sh")
+    assert source.index('if grep -q \'^Done\\.\' /tmp/nexus_build.log') < source.index("maybe_rebuild_test_runner_image /opt/nexus")
