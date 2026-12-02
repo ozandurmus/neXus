@@ -191,6 +191,22 @@ def _python_literal_findings(rel: Path, text: str) -> Iterable[PrivacyFinding]:
     return findings
 
 
+
+def _git_ignored_paths(root: Path) -> set[str]:
+    """Paths (files and whole directories, POSIX, relative) that Git ignores under ``root``; empty when not a Git tree."""
+    import subprocess
+    try:
+        out = subprocess.run(["git", "-C", str(root), "ls-files", "--others", "--ignored", "--exclude-standard",
+                              "--directory", "-z"], capture_output=True, timeout=120, check=True).stdout
+    except (OSError, subprocess.SubprocessError):
+        return set()
+    return {p.rstrip("/") for p in out.decode("utf-8", "surrogateescape").split("\0") if p}
+
+
+def _is_git_ignored(rel: Path, ignored: set[str]) -> bool:
+    parts = rel.parts
+    return any("/".join(parts[:i]) in ignored for i in range(1, len(parts) + 1))
+
 def scan_repository(repository_root: Path) -> PrivacyReport:
     root = Path(repository_root).resolve()
     if not root.is_dir():
@@ -210,10 +226,18 @@ def scan_repository(repository_root: Path) -> PrivacyReport:
         if child.is_dir() and child.name.lower() in FORBIDDEN_ROOT_DIRS:
             findings.append(PrivacyFinding(child.name, 0, "RUNTIME_DIRECTORY_PRESENT"))
 
+    ignored = _git_ignored_paths(root)
     for path in sorted(root.rglob("*")):
         rel = path.relative_to(root)
         parts_lower = [part.lower() for part in rel.parts]
         if ".git" in parts_lower:
+            skipped += 1
+            continue
+        if ignored and _is_git_ignored(rel, ignored):
+            # Generated output that Git ignores (Gradle build/, Vite dist/, caches) is not part of the repository
+            # candidate; the lane harness writes it in parallel with this scan, so a half-written file there must not
+            # fail the gate (2026-12-02, failure class "scanner reads gitignored build output"). Tracked files and
+            # untracked, non-ignored files are still scanned.
             skipped += 1
             continue
         if any(part in FORBIDDEN_DIRS_ANYWHERE for part in parts_lower):

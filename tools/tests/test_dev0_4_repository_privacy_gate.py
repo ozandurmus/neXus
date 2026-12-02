@@ -109,3 +109,28 @@ def test_scanner_self_exemption_follows_the_exported_layout(tmp_path):
     findings = scan_repository(current).findings
     assert findings
     assert all(f.path == "utils/repository_privacy.py" for f in findings)
+
+
+
+def _git_init(root: Path) -> None:
+    import subprocess
+    subprocess.run(["git", "init", "-q", str(root)], check=True)
+
+
+def test_git_ignored_build_output_is_skipped_but_source_beside_it_is_scanned(tmp_path):
+    _git_init(tmp_path)
+    _write(tmp_path, ".gitignore", "build/\ndist/\n")
+    for rel in ("ui2/worker/build/test-results/test/TEST-x.xml", "ui2/frontend/dist/assets/app.js"):
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"\xff\xfe half-written")
+    _write(tmp_path, "ui2/worker/NOTES.md", "endpoint: 10.23.45.67\n")
+    report = scan_repository(tmp_path)
+    assert {f.path for f in report.findings} == {"ui2/worker/NOTES.md"}
+
+
+def test_a_not_ignored_build_directory_is_still_scanned(tmp_path):
+    _git_init(tmp_path)
+    _write(tmp_path, "docs/build/notes.md", "endpoint: 10.23.45.67\n")
+    report = scan_repository(tmp_path)
+    assert {f.path for f in report.findings} == {"docs/build/notes.md"}
