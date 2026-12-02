@@ -137,3 +137,29 @@ it("shows nothing for a run that is not a stopped failover run", () => {
   show(run(undefined));
   expect(screen.queryByLabelText("Resume return step")).toBeNull();
 });
+
+it("a stopped resume with neither message nor outcome says the reason is not recorded", () => {
+  show(run({ ...eligible, canResume: false, refusal: "RESUME_ALREADY_USED", resumeId: "resume-opaque", state: "STOPPED", step: "READING_STATE", message: null, outcome: null }));
+  expect(screen.getByRole("status")).toHaveTextContent("Resume stopped: reason not recorded");
+});
+
+it("a stopped resume shows the failed check the server sent", () => {
+  show(run({ ...eligible, canResume: false, refusal: "RESUME_ALREADY_USED", resumeId: "resume-opaque", state: "STOPPED", step: "POST_RETURN",
+    message: "RETURN_TIMEOUT", outcome: "RETURN_TIMEOUT", failedCheck: "Roles confirmed" }));
+  expect(screen.getByText("Failed check: Roles confirmed")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("did not rejoin as Standby within 60 s");
+});
+
+it("a pending two-person request shows when it was made, when it expires and the policy", () => {
+  show(run({ ...eligible, canResume: false, resumeId: "resume-opaque", state: "PENDING_APPROVAL", step: "PENDING_APPROVAL", policy: "OPERATION_ADMIN_TWO_PERSON",
+    requestedAt: "2026-11-30T09:00:00Z", expiresAt: "2026-11-30T09:30:00Z", canApprove: false }));
+  expect(screen.getByRole("status")).toHaveTextContent("Resume awaiting second approval");
+  const line = document.querySelector("[data-resume-request]") as HTMLElement;
+  expect(line).toHaveTextContent("Requested 2026-11-30 12:00 GMT+3 · expires 2026-11-30 12:30 GMT+3 · policy two-person");
+});
+
+it("a pending request without its stamps says not recorded and shows an unknown policy as sent", () => {
+  show(run({ ...eligible, canResume: false, resumeId: "resume-opaque", state: "PENDING_APPROVAL", step: "PENDING_APPROVAL", canApprove: false,
+    policy: "FUTURE_POLICY" as never }));
+  expect(document.querySelector("[data-resume-request]")).toHaveTextContent("Requested not recorded · expires not recorded · policy FUTURE_POLICY");
+});

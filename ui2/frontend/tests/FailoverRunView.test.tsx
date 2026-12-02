@@ -59,3 +59,57 @@ it("an unknown mutation state is worded as unknown, never as nothing sent", () =
   expect(screen.getByRole("status")).toHaveTextContent("it is not known whether anything was sent");
   expect(screen.queryByText("Nothing was sent to a device.")).toBeNull();
 });
+
+const failRow = (device: string, hostname: string | null, over: Record<string, unknown> = {}) => ({ checkNo: 8, phase: "post", status: "FAIL", result: "FAIL", title: "Post 8", member: "x",
+  device_id: device, hostname, cluster_member_ref: "CLS-ROMEO-01", summary: "x", blocking: true, derived: "{}", observedAt: "2026-11-23T09:05:00Z", ...over });
+
+it("names the member of a failed check from the unit, never the raw reference", () => {
+  render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: "POSTCHECK_FAILED", checks: [failRow("m2", null)] as never })} />);
+  expect(screen.getByText(/Failed or unknown check: Post 8 · \w+ · FW-ROMEO-02$/)).toBeInTheDocument();
+});
+
+it("a check of a device that is not a member of the unit says Unknown member and never prints the id", () => {
+  const { container } = render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: "POSTCHECK_FAILED", checks: [failRow("device-not-in-unit", null)] as never })} />);
+  expect(screen.getByText(/Failed or unknown check: Post 8 · \w+ · Unknown member$/)).toBeInTheDocument();
+  expect(container.textContent).not.toContain("device-not-in-unit");
+});
+
+it("a masked unit names the failed check's member by its masked label", () => {
+  const masked = { ...unit, masked: true, members: [{ device_id: "m1", hostname: null, ha_role: "ACTIVE" }, { device_id: "m2", hostname: null, ha_role: "STANDBY" }],
+    maskedMembers: [{ device_id: "m1", ha_role: "ACTIVE", maskedLabel: "FW-TANGO-04" }, { device_id: "m2", ha_role: "STANDBY", maskedLabel: "FW-TANGO-05" }] } as CpFailoverUnit;
+  render(<FailoverRunView unit={masked} run={run({ mutationPossible: true, message: "POSTCHECK_FAILED", checks: [failRow("m1", null)] as never })} />);
+  expect(screen.getByText(/Failed or unknown check: Post 8 · \w+ · FW-TANGO-04$/)).toBeInTheDocument();
+});
+
+it("each phase group says when its newest check was observed, or that the time is not recorded", () => {
+  const recent = new Date(Date.now() - 5 * 60_000).toISOString();
+  const older = new Date(Date.now() - 3 * 3_600_000).toISOString();
+  const pre = (observedAt: string | null) => failRow("m1", "FW-ROMEO-01", { phase: "pre", status: "PASS", result: "PASS", checkNo: 1, title: "Pre 1", observedAt });
+  const { container } = render(<FailoverRunView unit={unit} run={run({ state: "POSTCHECK", message: null, checks: [
+    pre(older), { ...pre(recent), checkNo: 2, title: "Pre 2" },
+    failRow("m1", "FW-ROMEO-01", { phase: "post", status: "PASS", result: "PASS", checkNo: 3, title: "Post 3", observedAt: undefined }),
+    failRow("m1", "FW-ROMEO-01", { phase: "final", status: "PASS", result: "PASS", checkNo: 4, title: "Final 4", observedAt: older }),
+  ] as never })} />);
+  const text = (key: string) => container.querySelector(`[data-run-group='${key}'] [data-run-group-observed]`) as HTMLElement;
+  expect(text("pre")).toHaveTextContent("observed 5 min ago");
+  expect(text("pre").getAttribute("title")).toMatch(/GMT\+3/);
+  expect(text("post")).toHaveTextContent("observation time not recorded");
+  expect(text("final")).toHaveTextContent("observed 3 h ago");
+});
+
+it.each([
+  ["RETURN_PREEMPTION_POSSIBLE", "the cluster is not in Active Up mode"],
+  ["UNEXPECTED_ROLES", "Unexpected roles after the return command"],
+  ["RETURN_TIMEOUT", "did not rejoin as Standby within 60 s"],
+  ["OUTCOME_UNCERTAIN", "outcome is uncertain. It is not resent"],
+])("the Reason line words %s and keeps the code beside it", (code, sentence) => {
+  render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: code })} />);
+  const line = screen.getByText(/^Reason:/);
+  expect(line).toHaveTextContent(sentence);
+  expect(line).toHaveTextContent(`· ${code}`);
+});
+
+it("an unknown stop code is shown as sent, once", () => {
+  render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: "SOME_FUTURE_CODE" })} />);
+  expect(screen.getByText(/^Reason:/).textContent).toBe("Reason: SOME_FUTURE_CODE");
+});
