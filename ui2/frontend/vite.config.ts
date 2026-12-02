@@ -2,6 +2,16 @@ import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { PRODUCT_NAME } from "./src/brand/product";
 
+// Test workers (docs/design/TEST_SPEED_2026_12_02.md). UI2_VITEST_WORKERS caps the pool at that many workers: a ui2-test
+// pod sets it to its CPU limit (vitest's own default counts the host's cores, not the pod's). UI2_VITEST_POOL picks the
+// pool kind (forks, the vitest default, or threads). Unset, both stay vitest's defaults. Every test file keeps its own
+// isolated module graph either way (isolate stays on).
+const vitestWorkers = (() => {
+  const raw = Number.parseInt(process.env.UI2_VITEST_WORKERS ?? "", 10);
+  return Number.isInteger(raw) && raw > 0 ? raw : undefined;
+})();
+const vitestPool = process.env.UI2_VITEST_POOL === "threads" ? "threads" : "forks";
+
 // UI 2.0 frontend: build-time only (contract DIR-8). This config emits
 // static assets consumed by the `service` module; it never runs as a
 // long-lived Node process in production.
@@ -38,6 +48,14 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: ["./tests/setup.ts"],
+    pool: vitestPool,
+    isolate: true,
+    poolOptions: vitestWorkers
+      ? {
+          threads: { maxThreads: vitestWorkers, minThreads: 1 },
+          forks: { maxForks: vitestWorkers, minForks: 1 },
+        }
+      : {},
     // One suite-wide limit, generous because several lanes and the ship pretest share the machine; no per-test overrides.
     testTimeout: 30000,
     hookTimeout: 30000,

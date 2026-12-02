@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.system;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -15,7 +16,6 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 
 class BackgroundSnapshotTest {
 
@@ -53,7 +53,7 @@ class BackgroundSnapshotTest {
     }
 
     @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @ScaledTimeout(value = 30, unit = TimeUnit.SECONDS)
     void aStaleReadReturnsTheOldValueAtOnceAndRefreshesInTheBackground() throws Exception {
         MovableClock clock = new MovableClock();
         AtomicInteger computes = new AtomicInteger();
@@ -84,7 +84,7 @@ class BackgroundSnapshotTest {
     }
 
     @Test
-    @Timeout(value = 30, unit = TimeUnit.SECONDS)
+    @ScaledTimeout(value = 30, unit = TimeUnit.SECONDS)
     void aFailedRefreshKeepsThePreviousValue() throws Exception {
         MovableClock clock = new MovableClock();
         AtomicInteger computes = new AtomicInteger();

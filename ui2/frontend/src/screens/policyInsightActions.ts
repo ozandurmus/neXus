@@ -16,7 +16,7 @@ export const INSTALL_CAVEAT = "Proven for the stored management policy, not for 
 export const TYPE_LABEL: Readonly<Record<InsightType, string>> = {
   I1: "Fully shadowed, same action", I2: "Fully shadowed, different action", I3: "Shadowed by several rules together", I4: "Partly shadowed",
   I5: "Merge candidate (adjacent rules)", I6: "Overly broad", I7: "Promote (proven reorder)",
-  I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "Zero or old hits", I11: "Unused object", I12: "Duplicate objects",
+  I8: "Disabled rule", I9: "Expired or expiring schedule", I10: "Zero or old hits", I11: "Unused object", I12: "Duplicate objects", I13: "Unused member inside a used rule",
 };
 /** What the user does, one sentence per type; a grade other than PROVEN adds its own limit below the sentence. */
 export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
@@ -32,6 +32,7 @@ export const TYPE_SUGGESTION: Readonly<Record<InsightType, string>> = {
   I10: "Review: the stored counters show no recent use. This does not prove the rule is unused.",
   I11: "Remove the object or tighten the group that holds it.",
   I12: "Consolidate: these objects have the same type and the same values.",
+  I13: "Review: remove the member from the rule's cell (or from the group, when the group is used only by this rule). Not seen in the covered period; this is not proof that the object is unused.",
 };
 export const I5_NOT_PROVEN_SUGGESTION = "Not proven (work budget): whether these two adjacent rules can be merged is UNKNOWN.";
 /** I7 (design 4, decision record Q2): the inspection-change variant of the suggestion, and the one for a move the budget left unproven. */
@@ -198,6 +199,11 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
         : `${object} has no stored reference from a rule or group. Without the management's unused-object report this is a lower bound, not proof that it is unused.`;
     }
     case "I12": return `${insight.objectIds.length} objects have the same type and the same values${names.length ? `: ${names.join(", ")}` : ""}. They can be merged into one.`;
+    case "I13": {
+      const seen = insight.counter?.notSeenCoveredDays, covered = insight.counter?.coveredDays;
+      const counted = typeof seen === "number" && typeof covered === "number" ? ` for ${seen} of ${covered} covered days of the rule` : "";
+      return `${names.length === 1 ? `Member ${names[0]}` : "This member"} was not seen${counted}. Not seen in the covered period. This is not proof that the object is unused.`;
+    }
     default: return "UNKNOWN insight type.";
   }
 }

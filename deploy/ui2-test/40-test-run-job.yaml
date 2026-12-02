@@ -181,6 +181,14 @@ spec:
           value: "0"
         - name: TEST_VITEST
           value: "0"
+        # The runner's own CPU limit in whole CPUs (docs/design/TEST_SPEED_2026_12_02.md): Gradle test forks and vitest
+        # workers follow it instead of the host's 16 cores. Changing resources.limits.cpu below changes both.
+        - name: TEST_CPU_LIMIT
+          valueFrom:
+            resourceFieldRef:
+              containerName: runner
+              resource: limits.cpu
+              divisor: "1"
         - name: UI2_TEST_JDBC_URL
           value: jdbc:postgresql://127.0.0.1:5432/postgres
         - name: UI2_TEST_DB_PASSWORD_FILE

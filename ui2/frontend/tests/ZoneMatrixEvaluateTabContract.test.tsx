@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { clickWhenEnabled } from "./clickWhenEnabled";
 
 import { evaluationHeadlineText, evaluationProven, evaluationWitnessTraceHref } from "../src/screens/zonematrix/EvaluateTab";
 import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
@@ -201,7 +202,7 @@ async function openAndEvaluate(evaluation: ZoneMatrixEvaluationResponse, policie
   setupEvaluateServer(evaluation, policiesCan);
   render(<ZoneMatrixScreen />);
   fireEvent.click(await screen.findByRole("tab", { name: "Evaluate" }));
-  fireEvent.click(await screen.findByRole("button", { name: "Evaluate policy" }));
+  await clickWhenEnabled("Evaluate policy");
   return screen.findByTestId("evaluation-headline");
 }
 
@@ -295,7 +296,9 @@ describe("EvaluateTab contract 7.2: evaluationProven and lower-bound counts (ZM-
       expect(headline).toHaveTextContent("no proven violations in evaluated rules");
       expect(headline.textContent).not.toMatch(/\b0 rules violate/i);
       expect(screen.getByTestId("evaluation-counts")).toHaveTextContent("Violations: at least 0");
-      document.body.innerHTML = "";
+      // Unmount the screen of this iteration (not just empty the body): a still-mounted tree would keep running
+      // against the next iteration's fetch stub.
+      cleanup();
       vi.unstubAllGlobals();
     }
   });

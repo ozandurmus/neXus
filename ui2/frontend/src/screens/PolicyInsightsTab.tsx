@@ -15,7 +15,7 @@ export { COVER_ACTION_WORDS, INSTALL_CAVEAT, TYPE_LABEL, TYPE_SUGGESTION, raiseT
 
 /** Policy Insights phases P1, P2a, P2b, P2c-1 and P2c-2a (POLICY_INSIGHTS_DESIGN_2026_11_24.md): the Insights tab of a Check Point or Palo Alto package; a type the service could not evaluate is listed with its reason, never drawn as a zero. Read-only, stored evidence only. */
 const n = (value: number) => value.toLocaleString("en-US");
-export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12"];
+export const INSIGHT_TYPES: readonly InsightType[] = ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13"];
 export const INSIGHT_GRADES: readonly InsightGrade[] = ["PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"];
 const reasonClassWords = { LOGS: "traffic logs could decide", COLLECTION: "a new collection could decide", NOT_RESOLVABLE: "nothing in this design can decide" } as const;
 

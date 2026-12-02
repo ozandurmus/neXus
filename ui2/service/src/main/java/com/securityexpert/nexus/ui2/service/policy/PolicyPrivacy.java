@@ -111,7 +111,7 @@ public final class PolicyPrivacy {
         if (key.equals("memberId")) return names.maskPolicyName("member", text);
         // A firewall serial (PAN target selector, secondary field beside a hostname): never the value, never a hostname.
         if (key.equals("serial")) return names.maskSerial(text);
-        if (key.equals("dimension")) return Set.of("source", "destination", "service").contains(text) ? text : "UNKNOWN";
+        if (key.equals("dimension")) return Set.of("source", "destination", "service", "application").contains(text) ? text : "UNKNOWN";
         if (key.equals("observedSource") || key.equals("observedDestination"))
             return text.matches("[0-9.]+(?:/[0-9]{1,2})?") ? ips.maskText(text) : "Withheld in AIView";
         if (key.equals("observedService")) return text.matches("(?:tcp|udp)/[0-9]{1,5}(?:-[0-9]{1,5})?") ? text : "UNKNOWN";

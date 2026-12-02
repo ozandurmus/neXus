@@ -1,0 +1,19 @@
+{
+  "source": "docs/design/TEST_SPEED_2026_12_02.md section 1: test-task wall seconds per module (first suite start to last suite end in the JUnit XML), the lowest fresh value observed per module; integration from HOST-A 2026-11-25; vitest from batch D20261201-39. Re-measure with `test_shards.py measure <ui2-dir>` and replace.",
+  "tasks": {
+    ":architecture-tests:test": 13,
+    ":capability-registry:test": 3,
+    ":cli:test": 3,
+    ":job-engine:test": 7,
+    ":ldap-adapter:test": 17,
+    ":packet-analysis:test": 251,
+    ":persistence:test": 9,
+    ":platform-core:test": 2,
+    ":sanitizer:test": 183,
+    ":scheduler:test": 1,
+    ":service:test": 283,
+    ":worker:test": 157,
+    ":integration-tests:test": 321,
+    "vitest": 389
+  }
+}

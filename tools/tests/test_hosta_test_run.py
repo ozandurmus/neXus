@@ -213,8 +213,11 @@ def test_rendered_job_keeps_every_rule_and_drops_the_database_when_unused(integr
     assert job["spec"]["template"]["metadata"]["labels"]["nexus-test-run"] == RUN_NAME
     runner, = spec["containers"]
     assert runner["image"] == IMAGE
-    env = {e["name"]: e["value"] for e in runner["env"]}
+    env = {e["name"]: e.get("value") for e in runner["env"]}
     assert env["TEST_JAVA"] == "scoped" and env["TEST_GRADLE_TASKS"] == ":worker:test :architecture-tests:test"
+    # Forks and vitest workers follow the runner's own CPU limit (docs/design/TEST_SPEED_2026_12_02.md).
+    cpu, = [e for e in runner["env"] if e["name"] == "TEST_CPU_LIMIT"]
+    assert cpu["valueFrom"] == {"resourceFieldRef": {"containerName": "runner", "resource": "limits.cpu", "divisor": "1"}}
     assert env["TEST_INTEGRATION"] == ("1" if integration else "0")
     if integration:
         assert [c["name"] for c in spec["initContainers"]] == ["db-password", "postgres"]
@@ -344,7 +347,17 @@ assert args[:2] == ["-n", "ui2-test"], args
 args = args[2:]
 ready = os.path.join(state, "workspace", "ready")
 if args[:3] == ["create", "-f", "-"]:
-    open(os.path.join(state, "job.json"), "w").write(sys.stdin.read())
+    attempts = os.path.join(state, "create-attempts")
+    open(attempts, "a").write("x")
+    if mode == "quota" and len(open(attempts).read()) <= 2:
+        sys.stderr.write('Error from server (Forbidden): jobs.batch "x" is forbidden: exceeded quota: ui2-test\n')
+        sys.exit(1)
+    if mode == "refused":
+        sys.stderr.write("Error from server (Invalid): something else\n")
+        sys.exit(1)
+    text = sys.stdin.read()
+    open(os.path.join(state, "job.json"), "w").write(text)
+    open(os.path.join(state, "job-" + json.loads(text)["metadata"]["name"] + ".json"), "w").write(text)
     open(os.path.join(state, "created"), "w").write("")
 elif args[:2] == ["get", "pods"]:
     if mode == "never":
@@ -514,6 +527,75 @@ def test_sigterm_stops_the_session_deletes_the_job_and_the_ref(host):
     assert refs(host) == ""
 
 
+def test_a_job_the_quota_refuses_waits_for_room_and_another_refusal_is_an_error(host):
+    code, result = run_driver(host, FAKE_KUBE_MODE="quota")
+    assert code == 0 and result["status"] == "PASS", result
+    assert (host["state"] / "create-attempts").read_text() == "xxx"
+    (host["state"] / "create-attempts").unlink()
+    code, result = run_driver(host, FAKE_KUBE_MODE="refused")
+    assert code == 2 and (result["status"], result["reason"]) == ("ERROR", "host_side")
+    assert refs(host) == ""
+
+
+def sharded_repo(tmp):
+    """A candidate with three Gradle modules, so a full run has something to split."""
+    repo, _ = git_repo(tmp)
+    for module in ("service", "worker", "cli"):
+        (repo / "ui2" / module).mkdir(parents=True, exist_ok=True)
+        (repo / "ui2" / module / "build.gradle.kts").write_text("// " + module + "\n")
+    env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)
+    for command in (["add", "."], ["-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "m"]):
+        subprocess.run(["git", "-C", str(repo), *command], check=True, env=env, capture_output=True)
+    return repo, subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True,
+                                text=True).stdout.strip()
+
+
+def test_a_sharded_run_creates_one_job_per_shard_merges_their_summaries_and_cleans_everything(host, tmp_path):
+    repo, commit = sharded_repo(tmp_path / "sharded")
+    durations = tmp_path / "durations.json"
+    durations.write_text(json.dumps({"tasks": {":service:test": 300, ":worker:test": 200, ":cli:test": 50,
+                                               ":integration-tests:test": 250}}))
+    command = [sys.executable, str(ROOT / "tools" / "delivery" / "hosta_test_run.py"), "--repo", str(repo),
+               "--java", "full", "--integration", "--vitest"]
+    env = dict(host["env"], NEXUS_TEST_SHARDS="3", NEXUS_TEST_VITEST_POD="1", NEXUS_TEST_SHARD_DURATIONS=str(durations))
+    done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=180)
+    lines = done.stdout.strip().splitlines()
+    assert len(lines) == 1, done.stdout
+    result = json.loads(lines[0])
+    assert done.returncode == 0 and result["status"] == "PASS", result
+    # pods: 3 in the quota -> two java pods and the vitest pod, whatever NEXUS_TEST_SHARDS asks for
+    assert result["shard_plan"]["java_pods"] == 2 and result["shard_plan"]["vitest_pod"] is True
+    assert [s["scope"] for s in result["shards"]] == [
+        # longest first onto the lighter pod: service 300 | integration 250, worker 200 -> 450 | cli 50 -> 350
+        {"java": "scoped", "tasks": [":cli:test", ":service:test"], "integration": False, "vitest": False},
+        {"java": "scoped", "tasks": [":worker:test"], "integration": True, "vitest": False},
+        {"java": "none", "tasks": [], "integration": False, "vitest": True}]
+    assert result["scope"] == {"java": "full", "tasks": [], "integration": True, "vitest": True}
+    jobs = sorted(host["state"].glob("job-ui2-test-run-*.json"))
+    assert len(jobs) == 3
+    rendered = [json.loads(p.read_text()) for p in jobs]
+    with_db = [j for j in rendered if j["spec"]["template"]["spec"]["initContainers"]]
+    assert len(with_db) == 1, "only the integration shard carries the database"
+    deleted = (host["state"] / "deleted").read_text().split()
+    assert sorted(deleted) == sorted(s["run"] for s in result["shards"])
+    assert result["run"] == result["shards"][0]["run"]
+    # every shard answered the fake one-phase java summary: 3 x 40 tests in one merged java phase
+    assert [(p["name"], p["tests"]) for p in result["summary"]["phases"]] == [("java", 120)]
+    assert subprocess.run(["git", "-C", str(repo), "for-each-ref", "refs/test-run"], capture_output=True,
+                          text=True).stdout == ""
+
+
+def test_one_job_settings_give_the_former_single_job_run(host, tmp_path):
+    repo, _ = sharded_repo(tmp_path / "single")
+    command = [sys.executable, str(ROOT / "tools" / "delivery" / "hosta_test_run.py"), "--repo", str(repo),
+               "--java", "full", "--integration", "--vitest"]
+    env = dict(host["env"], NEXUS_TEST_SHARDS="1", NEXUS_TEST_VITEST_POD="0")
+    done = subprocess.run(command, env=env, capture_output=True, text=True, timeout=180)
+    result = json.loads(done.stdout.strip().splitlines()[-1])
+    assert done.returncode == 0 and "shards" not in result
+    assert len(list(host["state"].glob("job-ui2-test-run-*.json"))) == 1
+
+
 def test_a_result_for_another_run_is_refused():
     line = "RESULT " + json.dumps({"status": "PASS", "reason": "none", "run": "ui2-test-run-ffffffffffff",
                                    "commit": "a" * 40, "tree": "b" * 40,
@@ -543,7 +625,8 @@ mode=${FAKE_GRADLE_MODE:-pass}
 case " $* " in *" -x "*) phase=java other=integration ;; *" :integration-tests:test "*) phase=integration other=java ;;
                *) phase=java other=integration ;; esac
 bundle=no; [ -f frontend/dist/index.html ] && bundle=yes
-echo "$phase $PWD $GRADLE_USER_HOME bundle=$bundle" >> "$FAKE_LOG"
+cpu=none; for a in "$@"; do case "$a" in -Pui2.test.cpuLimit=*) cpu=${a#*=} ;; esac; done
+echo "$phase $PWD $GRADLE_USER_HOME bundle=$bundle cpu=$cpu" >> "$FAKE_LOG"
 if [ "$mode" = meet ]; then
   touch "$FAKE_LOG.$phase"
   for _ in $(seq 1 100); do [ -f "$FAKE_LOG.$other" ] && break; sleep 0.1; done
@@ -698,6 +781,50 @@ def test_pod_runs_java_and_integration_side_by_side_in_separate_project_dirs_and
 
 
 @pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+@pytest.mark.parametrize("env,expect", [
+    (dict(TEST_CPU_LIMIT="8"), {"java": "4", "integration": "4"}),                    # two Gradle phases share 8 CPUs
+    (dict(TEST_CPU_LIMIT="8", TEST_INTEGRATION="0"), {"java": "8"}),                  # a java shard: one fork per CPU
+    (dict(TEST_CPU_LIMIT="1"), {"java": "1", "integration": "1"}),                    # never below one
+    (dict(TEST_CPU_LIMIT=""), {"java": "none", "integration": "none"}),               # unknown: Gradle's own rule
+    (dict(TEST_CPU_LIMIT="8;id"), {"java": "none", "integration": "none"}),
+])
+def test_pod_gives_each_gradle_phase_its_share_of_the_cpu_limit(pod, env, expect):
+    code, _, stdout = run_pod(pod, **env)
+    assert code == 0, stdout
+    seen = {c[0]: c[4] for c in calls(pod) if c[0] != "npm"}
+    assert seen == {name: "cpu=" + value for name, value in expect.items()}
+
+
+FAKE_VITEST = r'''#!/usr/bin/env bash
+# Records the worker settings it was started with and writes one passing JUnit report.
+echo "vitest workers=${UI2_VITEST_WORKERS:-none} pool=${UI2_VITEST_POOL:-none}" >> "$FAKE_LOG"
+for a in "$@"; do case "$a" in --outputFile=*) out=${a#*=} ;; esac; done
+printf '<testsuites><testsuite name="t" tests="1" failures="0" errors="0" skipped="0"><testcase classname="tests/A.test.tsx" name="renders"/></testsuite></testsuites>\n' > "$out"
+'''
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+@pytest.mark.parametrize("env,expect", [
+    (dict(TEST_CPU_LIMIT="8"), "workers=8 pool=none"),                                 # a vitest pod: every CPU
+    (dict(TEST_CPU_LIMIT="8", TEST_VITEST_POOL="threads"), "workers=8 pool=threads"),
+    (dict(TEST_CPU_LIMIT="8", TEST_JAVA="scoped", TEST_GRADLE_TASKS=":worker:test"), "workers=4 pool=none"),
+    (dict(TEST_CPU_LIMIT=""), "workers=none pool=none"),
+    (dict(TEST_CPU_LIMIT="8", TEST_VITEST_POOL="vmThreads"), "workers=8 pool=none"),
+])
+def test_pod_gives_vitest_its_share_of_the_cpu_limit(pod, tmp_path, env, expect):
+    modules = tmp_path / "node_modules"
+    (modules / ".bin").mkdir(parents=True)
+    (modules / ".bin" / "vitest").write_text(FAKE_VITEST)
+    (modules / ".bin" / "vitest").chmod(0o755)
+    base = dict(TEST_JAVA="none", TEST_GRADLE_TASKS="", TEST_INTEGRATION="0", TEST_VITEST="1",
+                TEST_NODE_MODULES=str(modules))
+    code, summary, stdout = run_pod(pod, **dict(base, **env))
+    assert code == 0, stdout
+    assert [c[1:] for c in calls(pod) if c[0] == "vitest"] == [expect.split()]
+    assert "vitest" in [p["name"] for p in summary["phases"]]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
 def test_pod_integration_alone_uses_the_one_project_dir(pod):
     code, summary, _ = run_pod(pod, TEST_JAVA="none", TEST_GRADLE_TASKS="")
     assert [p["name"] for p in summary["phases"]] == ["integration"]
@@ -777,7 +904,7 @@ def test_runner_image_installs_full_icu_and_proves_a_product_stamp_at_build():
 
 def test_job_pins_ci_zone_and_locale_and_scales_only_the_sweep_request_timeout():
     runner, = template()["spec"]["template"]["spec"]["containers"]
-    env = {e["name"]: e["value"] for e in runner["env"]}
+    env = {e["name"]: e.get("value") for e in runner["env"]}
     assert env["TZ"] == "UTC" and env["LANG"] == "C.UTF-8"
     assert 30 <= int(env["UI2_TEST_HTTP_TIMEOUT_S"]) <= 600
     sweep = next(ROOT.glob("ui2/integration-tests/src/test/java/**/AiviewRawVersusMaskedSweepTest.java")).read_text()

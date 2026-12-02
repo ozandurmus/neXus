@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.scriptrunner;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -35,7 +36,6 @@ import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import org.junit.jupiter.api.io.TempDir;
 
 /**
@@ -1465,7 +1465,7 @@ class ScriptRunPodSpecHostileValueOracleTest {
     }
 
     @Test
-    @Timeout(180)
+    @ScaledTimeout(180)
     void check6LauncherTagsEveryLineAndKeepsTheExitCode(@TempDir Path tmp) throws Exception {
         List<Plan> plans = new ArrayList<>();
         for (int seed : SEEDS) {

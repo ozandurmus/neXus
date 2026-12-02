@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.integration.schema;
 
+import com.securityexpert.nexus.ui2.testsupport.ScaledTimeout;
 import com.securityexpert.nexus.ui2.integration.support.JobWindowTestPolicy;
 import static org.junit.jupiter.api.Assertions.*;
 import java.time.Duration;
@@ -10,14 +11,13 @@ import org.jooq.impl.DSL;
 import org.jooq.impl.DefaultExecuteListener;
 import org.jooq.ExecuteContext;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.Timeout;
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
 import com.securityexpert.nexus.ui2.persistence.*;
 import com.securityexpert.nexus.ui2.persistence.jobrecords.*;
 import com.securityexpert.nexus.ui2.persistence.policy.*;
 
 class PolicyCheckpointConcurrencyTest {
-    @Test @Timeout(30)
+    @Test @ScaledTimeout(30)
     void heartbeatAndEpochReclaimProceedWhileCheckpointInsertWaitsOnSnapshotLock() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("policy_checkpoint_lock")) {
             fixture.runFlyway();

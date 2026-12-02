@@ -316,11 +316,14 @@ class PolicyInsightsPanTest {
             String evidence = row.path("evidence").get(0).asText();
             assertTrue(PolicyInsights.EVIDENCE.contains(evidence) || PolicyHygiene.EVIDENCE.contains(evidence), evidence);
         }
-        assertEquals(Set.of("I10", "I11", "I12"), types, "the package has no hit counters: its rules are counted under I10 by named reason");
-        // Check Point keeps its P1 answer: nothing is listed as not evaluable.
+        // I13: the mocked ledger cannot be read, so it is named as not evaluable and never counted as zero findings.
+        assertEquals(Set.of("I10", "I11", "I12", "I13"), types, "the package has no hit counters: its rules are counted under I10 by named reason");
+        // Check Point keeps its P1 answer except I13: the ledger gives no Check Point rule key or cannot be read, so only I13 is listed.
         var cp = PolicyHygieneCheckPointScopeTest.cpSnapshot(PolicyHygieneTest.cpSection("s1", null,
             PolicyHygieneCheckPointScopeTest.cp("r1", 1, "Accept", "host", "any")));
-        assertEquals(0, json(query.insights(cp, 0, "", "", 90).body()).path("notEvaluable").size());
+        var cpNotEvaluable = json(query.insights(cp, 0, "", "", 90).body()).path("notEvaluable");
+        assertEquals(1, cpNotEvaluable.size());
+        assertEquals("I13", cpNotEvaluable.get(0).path("insightType").asText());
     }
 
     // Insight I6 (overly broad) for a Palo Alto package: the stored permissiveness level is exactly High.

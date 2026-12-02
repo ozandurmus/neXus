@@ -7,6 +7,13 @@ the host side (hosta_test_run_remote.py, sent from THIS checkout as the ssh comm
 the prebuilt test-runner image: Java scoped by pretest_scope.py (or full), :integration-tests:test against a PostgreSQL
 16 sidecar, optional vitest. Prints exactly one JSON line (status, counts, failed test names, durations) and exits:
 
+Shards (docs/design/TEST_SPEED_2026_12_02.md): a run with more than one unit of work is split by test_shards.py into
+several Jobs side by side -- the Java tasks and the integration phase packed longest-first into N Java pods
+(NEXUS_TEST_SHARDS, default 3, never more than the ui2-test quota fits for one run), vitest in a pod of its own
+(NEXUS_TEST_VITEST_POD, default 1) -- one ssh session each, and their summaries merge into the one JSON line below with
+the same contract (status, counts, failed names); `shards` and `shard_plan` add per-pod timings.
+NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
+
   0 PASS   1 FAIL (a test or compile failure in the candidate)   2 ERROR / TIMEOUT (runner, host or transport)
   3 NOT_CONFIGURED / IMAGE_STALE (the host cannot run this tree yet: run the same scope on the Mac instead)
 
@@ -38,6 +45,7 @@ REPO = HERE.parents[1]
 sys.path.insert(0, str(HERE))
 import hosta_test_run_remote as remote  # noqa: E402
 import pretest_scope  # noqa: E402
+import test_shards  # noqa: E402
 
 JOB_TEMPLATE = REPO / "deploy" / "ui2-test" / "40-test-run-job.yaml"
 EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
@@ -163,10 +171,26 @@ def stop_process(process):
             process.wait()
 
 
-def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monotonic):
-    tree = git(repo, "rev-parse", commit + "^{tree}").stdout.strip()
-    if not remote.SHA.fullmatch(tree):
-        raise ValueError("tree")
+class _SignalsHeld:
+    """A second signal must not cut a cleanup short; the caller's handlers come back afterwards. Only the main thread
+    may touch signal handlers: a shard's session thread cleans up without them (the main thread holds them)."""
+
+    def __enter__(self):
+        self.previous = {}
+        if threading.current_thread() is threading.main_thread():
+            self.previous = {sig: signal.signal(sig, signal.SIG_IGN)
+                             for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
+        return self
+
+    def __exit__(self, *exc):
+        for sig, handler in self.previous.items():
+            signal.signal(sig, handler)
+        return False
+
+
+def session(repo, commit, tree, scope, timeout_s, host, cancel=None, clock=time.monotonic):
+    """One Job on HOST-A for one scope: streams the candidate, waits for the host's RESULT line, cleans up. Returns the
+    result dict (never writes it). `cancel` (a threading.Event) ends the wait early as `interrupted`."""
     name = "ui2-test-run-" + uuid.uuid4().hex[:12]
     ref = "refs/test-run/%s-%s" % (name, commit)
     started = clock()
@@ -194,6 +218,9 @@ def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monoton
             if left <= 0:
                 result = {"status": "TIMEOUT", "reason": "session_deadline"}
                 break
+            if cancel is not None and cancel.is_set():
+                result = {"status": "ERROR", "reason": "interrupted"}
+                break
             try:
                 line = lines_queue.get(timeout=min(left, 1.0))
             except queue.Empty:
@@ -206,20 +233,126 @@ def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monoton
             if line != "." and len(lines) < 100:
                 lines.append(line[:200_000])
     finally:
-        # A second signal must not cut the cleanup short; the caller's handlers come back afterwards.
-        previous = {sig: signal.signal(sig, signal.SIG_IGN) for sig in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM)}
-        try:
+        with _SignalsHeld():
             stop_process(ssh)
             stop_process(bundle)
             git(repo, "update-ref", "-d", ref)
             if abnormal:
                 delete_job(host, name)
-        finally:
-            for sig, handler in previous.items():
-                signal.signal(sig, handler)
     result.setdefault("run", name)
     result.setdefault("commit", commit)
     result.setdefault("tree", tree)
+    result["wall_s"] = round(clock() - started)
+    return result
+
+
+def candidate_modules(repo, commit):
+    """The candidate's Gradle modules (ui2/<module>/build.gradle.kts at <commit>), for splitting a full run."""
+    listed = git(repo, "ls-tree", "-r", "--name-only", commit, "--", "ui2")
+    if listed.returncode:
+        return []
+    return sorted({p.split("/")[1] for p in listed.stdout.splitlines()
+                   if re.fullmatch(r"ui2/[a-z0-9-]+/build\.gradle\.kts", p)})
+
+
+def shard_plan(repo, commit, scope, env=None):
+    """The shard plan of this run (test_shards.py), or the one-Job plan when the settings, the durations or the quota
+    files cannot be read: sharding is a speed-up, never a reason for a run to fail."""
+    try:
+        conf = test_shards.settings(env)
+        return test_shards.plan(scope, candidate_modules(repo, commit), test_shards.load_durations(conf["durations"]),
+                                conf["default_s"], conf["shards"], test_shards.load_quota(),
+                                test_shards.load_pod_max(), test_shards.load_template(), conf["vitest_pod"])
+    except (OSError, ValueError, KeyError, TypeError) as error:
+        return {"shards": [scope], "java_pods": 1, "vitest_pod": False, "loads": [],
+                "why": "one Job: no shard plan (%s)" % str(error)[:80]}
+
+
+# Which shard decides a run that cannot pass: the host cannot run this tree (exit 3) before a runner error (exit 2).
+_STOP_RANK = {"NOT_CONFIGURED": 2, "IMAGE_STALE": 2, "ERROR": 1, "TIMEOUT": 1}
+
+
+def merge_results(results, commit, tree):
+    """One result from the shards' results, in the one-Job contract (status, reason, summary, queued_s, host_s, run,
+    commit, tree). A shard without a test verdict (NOT_CONFIGURED, IMAGE_STALE, ERROR, TIMEOUT) decides the run, with
+    its own summary when it has one; a shard cancelled because another one stopped first ("interrupted") never hides
+    that one's reason. Otherwise every shard has a PASS/FAIL summary and they merge (test_shards.merge_summaries):
+    counts summed, the worst phase status, failed names kept."""
+    merged = {"run": results[0].get("run", ""), "commit": commit, "tree": tree}
+    stopped = [r for r in results if r.get("status") not in ("PASS", "FAIL")]
+    if stopped:
+        real = [r for r in stopped if r.get("reason") != "interrupted"] or stopped
+        worst = max(real, key=lambda r: _STOP_RANK.get(r.get("status"), 1))
+        merged.update(status=worst.get("status") if worst.get("status") in EXIT else "ERROR",
+                      reason=worst.get("reason") or "runner")
+        if isinstance(worst.get("summary"), dict):
+            merged["summary"] = worst["summary"]
+    else:
+        summary = test_shards.merge_summaries([r["summary"] for r in results])
+        merged.update(status=summary["status"], reason=summary["reason"], summary=summary)
+    for key in ("queued_s", "host_s"):
+        values = [r[key] for r in results if type(r.get(key)) is int]
+        if values:
+            merged[key] = max(values)
+    return merged
+
+
+def _shard_report(result, scope):
+    """What the caller may keep per shard: names, scope, status and timings; never more than the summary carries."""
+    report = {"run": result.get("run", ""), "scope": scope, "status": result.get("status"),
+              "reason": result.get("reason"), "wall_s": result.get("wall_s")}
+    for key in ("queued_s", "host_s"):
+        if key in result:
+            report[key] = result[key]
+    if isinstance(result.get("summary"), dict):
+        report["phases"] = [{"name": p["name"], "status": p["status"], "duration_s": p["duration_s"],
+                             "tests": p["tests"]} for p in result["summary"]["phases"]]
+    return report
+
+
+def run_shards(repo, commit, tree, shards, timeout_s, host, clock=time.monotonic, runner=None):
+    """The shards side by side, one session each; returns (merged result, per-shard reports). A shard that ends without
+    a test verdict (ERROR, TIMEOUT, NOT_CONFIGURED, IMAGE_STALE) cancels the others: the run cannot pass any more.
+    HUP/INT/TERM (Stop in the main thread) cancels every shard and waits for their cleanups before it propagates."""
+    runner = runner or session
+    cancel = threading.Event()
+    results = [None] * len(shards)
+
+    def work(index, scope):
+        try:
+            results[index] = runner(repo, commit, tree, scope, timeout_s, host, cancel=cancel, clock=clock)
+        except Exception:  # noqa: BLE001 -- a shard's own failure is an ERROR of the run, never an unhandled thread
+            results[index] = {"status": "ERROR", "reason": "runner"}
+        if results[index].get("status") not in ("PASS", "FAIL"):
+            cancel.set()
+    threads = [threading.Thread(target=work, args=(i, s), daemon=True) for i, s in enumerate(shards)]
+    for thread in threads:
+        thread.start()
+    try:
+        for thread in threads:
+            while thread.is_alive():
+                thread.join(0.2)
+    except Stop:
+        cancel.set()
+        with _SignalsHeld():
+            for thread in threads:
+                thread.join(CLEANUP_TIMEOUT_S + 30)
+        raise
+    return merge_results(results, commit, tree), [_shard_report(r, s) for r, s in zip(results, shards)]
+
+
+def run(repo, commit, scope, timeout_s, host, out=sys.stdout, clock=time.monotonic, plan=None):
+    tree = git(repo, "rev-parse", commit + "^{tree}").stdout.strip()
+    if not remote.SHA.fullmatch(tree):
+        raise ValueError("tree")
+    started = clock()
+    plan = plan or shard_plan(repo, commit, scope)
+    if len(plan["shards"]) <= 1:
+        result = session(repo, commit, tree, scope, timeout_s, host, clock=clock)
+    else:
+        result, reports = run_shards(repo, commit, tree, plan["shards"], timeout_s, host, clock=clock)
+        result["shards"] = reports
+    result["shard_plan"] = {"java_pods": plan["java_pods"], "vitest_pod": plan["vitest_pod"], "why": plan["why"]}
     result["scope"] = scope
     result["wall_s"] = round(clock() - started)
     out.write(json.dumps(result, sort_keys=True) + "\n")
