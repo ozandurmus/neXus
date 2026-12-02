@@ -59,13 +59,16 @@ def test_the_record_fold_hook_is_called_once_per_shipped_batch_and_is_a_no_op_by
 # ---- failure handling stays as before, and gives up loudly ---------------------------------------------------------
 
 def test_a_failed_single_lane_goes_to_failed_with_one_fix_lane(ops):
-    inflight(ops, "B2", [LANE], ["FAILED batch/B2: unit tests did not pass (FAIL FooTest.bar)"], extra="allow_paths=1\n")
+    inflight(ops, "B2", [LANE], ["FAILED batch/B2: unit tests did not pass (FAIL FooTest.bar)"],
+             extra="allow_paths=1\napproved=po\nprio=1\n")
     run_finish(ops, "B2")
     assert (ops.sq / "failed" / f"{LANE}.ship").exists()
     briefs = list(ops.lq.glob("*-fix-*.brief"))
     assert len(briefs) == 1 and "make lane" in briefs[0].read_text()
     meta = briefs[0].with_suffix(".meta").read_text()
-    assert f"base=lane/q-{LANE}" in meta and "allow_paths=1" in meta and "claude_model=sonnet" in meta
+    assert f"base=lane/q-{LANE}" in meta and "claude_model=sonnet" in meta
+    # Class 6 (PO decision record 2026-12-02): the fix lane never inherits the person's approvals.
+    assert "allow_paths" not in meta and "approved" not in meta and "prio" not in meta
 
 
 def test_a_failed_fix_lane_gets_no_second_fix_and_an_alert(ops):

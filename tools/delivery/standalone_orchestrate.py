@@ -1111,6 +1111,114 @@ def _security_pregate_required() -> bool:
         return True
 
 
+def _premerge_pregate_enabled() -> bool:
+    """The pre-merge security pregate leaves the ship path (PO decision record 2026-12-02 decision (3)) only once semgrep
+    and gitleaks run per lane in the harness: until lane 20261202-0547-G1599-D47-ops-harness-one-gate-list-and-class-checks
+    ships that, it stays ON (review 2026-12-02). NEXUS_SECURITY_PREGATE_PREMERGE=0 turns it off (shipq3.sh exports the
+    delivery setting security_pregate_premerge, default 1); the deploy gate never changes."""
+    return os.environ.get("NEXUS_SECURITY_PREGATE_PREMERGE", "1").strip() != "0"
+
+
+# Ship windows (PO decision record 2026-12-02 decision (2), superseding the 2026-10-16 merge/deploy holds): the merge never
+# holds; only the production rollout waits for a slot of NEXUS_ROLLOUT_SLOT_MIN minutes at each job window start
+# (NEXUS_SHIP_WINDOW_STARTS, "HH:MM" or "HH" separated by spaces or commas, zone NEXUS_SHIP_WINDOW_TZ). The rollout of
+# the pods follows the deploy start by NEXUS_ROLLOUT_LEAD_MIN minutes (security gate and image build), so the deploy
+# start is held while start - lead <= now < start + slot - lead. shipq3.sh exports these from the delivery settings.
+# Nightly e2e hold (review 2026-12-02): the ui2-e2e CronJob (02:00 Europe/Istanbul) and a deploy's production e2e must not
+# run at once (one of them loses its machine session). The rollout must not land inside NEXUS_NIGHTLY_E2E_HOLD
+# ("HH:MM-HH:MM", several separated by commas; "off" or empty disables), so the deploy start is held while
+# hold_begin - lead <= now < hold_end - lead. Same switch (NEXUS_SHIP_WINDOWS) and zone as the slots.
+ROLLOUT_WINDOW_DEFAULTS = {"starts": "00:00 02:00 06:00 12:00 18:00", "tz": "Europe/Istanbul", "slot": 10, "lead": 7,
+                           "nightly_e2e_hold": "01:55-02:20"}
+
+
+def _hold_ranges(text: str) -> list:
+    """"HH:MM-HH:MM[, ...]" -> [(begin minute, length minutes)]; a range over midnight wraps; bad tokens are ignored."""
+    ranges = []
+    for token in re.split(r"[\s,]+", (text or "").strip()):
+        match = re.fullmatch(r"([01]?\d|2[0-3]):([0-5]\d)-([01]?\d|2[0-3]):([0-5]\d)", token)
+        if match:
+            begin = int(match.group(1)) * 60 + int(match.group(2))
+            end = int(match.group(3)) * 60 + int(match.group(4))
+            length = (end - begin) % 1440
+            if 0 < length <= 180:
+                ranges.append((begin, length))
+    return sorted(set(ranges))
+
+
+def _rollout_window_settings(env=None) -> dict:
+    env = os.environ if env is None else env
+    def minutes(key, default):
+        try:
+            value = int(str(env.get(key, "")).strip() or default)
+        except ValueError:
+            value = default
+        return max(0, min(value, 120))
+    starts = []
+    for token in re.split(r"[\s,]+", str(env.get("NEXUS_SHIP_WINDOW_STARTS") or ROLLOUT_WINDOW_DEFAULTS["starts"]).strip()):
+        match = re.fullmatch(r"([01]?\d|2[0-3])(?::([0-5]\d))?", token)
+        if match:
+            starts.append(int(match.group(1)) * 60 + int(match.group(2) or 0))
+    # Enabled only when the caller says so (shipq3.sh exports NEXUS_SHIP_WINDOWS from the settings, default 1); a manual
+    # ship outside the runner never held before and does not now.
+    hold = env.get("NEXUS_NIGHTLY_E2E_HOLD")
+    hold = ROLLOUT_WINDOW_DEFAULTS["nightly_e2e_hold"] if hold is None else str(hold)
+    return {"enabled": str(env.get("NEXUS_SHIP_WINDOWS", "0")).strip() == "1", "starts": sorted(set(starts)),
+            "tz": str(env.get("NEXUS_SHIP_WINDOW_TZ") or ROLLOUT_WINDOW_DEFAULTS["tz"]),
+            "slot": minutes("NEXUS_ROLLOUT_SLOT_MIN", ROLLOUT_WINDOW_DEFAULTS["slot"]),
+            "lead": minutes("NEXUS_ROLLOUT_LEAD_MIN", ROLLOUT_WINDOW_DEFAULTS["lead"]),
+            "e2e_holds": [] if hold.strip().lower() == "off" else _hold_ranges(hold)}
+
+
+def rollout_hold_seconds(now: dt.datetime, settings: dict) -> tuple[float, str]:
+    """Seconds the deploy start must still wait at `now` (aware datetime), and the window it waits for ("" = none).
+    Of several windows holding at once the one ending last counts; the wait loop re-checks, so chained windows add up."""
+    holds = settings.get("e2e_holds", [])
+    if not settings["enabled"] or ((not settings["starts"] or settings["slot"] <= 0) and not holds):
+        return 0.0, ""
+    try:
+        from zoneinfo import ZoneInfo
+        local = now.astimezone(ZoneInfo(settings["tz"]))
+    except Exception:  # noqa: BLE001 -- an unknown zone falls back to the host's local time, never to no hold
+        local = now.astimezone()
+    minute_of_day = local.hour * 60 + local.minute + local.second / 60.0
+    best = (0.0, "")
+    windows = [(start, settings["slot"], "%02d:%02d" % divmod(start, 60)) for start in settings["starts"]
+               if settings["slot"] > 0]
+    windows += [(begin, length, "nightly-e2e %02d:%02d" % divmod(begin, 60)) for begin, length in holds]
+    for start, length, label in windows:
+        for day in (-1440, 0, 1440):   # a window just after midnight held from the evening before
+            begin = start + day - settings["lead"]
+            if begin <= minute_of_day < begin + length:
+                wait = (begin + length - minute_of_day) * 60.0
+                if wait > best[0]:
+                    best = (wait, label)
+    return best
+
+
+def _rollout_slot_wait(now=None, sleep=time.sleep, env=None) -> float:
+    """Hold the deploy start while the rollout would land in a job window's slot; returns the seconds waited."""
+    settings = _rollout_window_settings(env)
+    waited = 0.0
+    while True:
+        current = now() if now else dt.datetime.now(dt.timezone.utc)
+        hold, window = rollout_hold_seconds(current, settings)
+        if hold <= 0:
+            break
+        if waited == 0.0:
+            print(json.dumps({"rollout_hold": window, "wait_s": round(hold), "slot_min": settings["slot"],
+                              "lead_min": settings["lead"]}), flush=True)
+        step = min(hold, 60.0)
+        sleep(step)
+        waited += step
+        longest = max([settings["slot"]] + [length for _, length in settings.get("e2e_holds", [])])
+        if waited > (settings["slot"] + longest + settings["lead"] + 2) * 60:   # bounded, whatever the clock does
+            break
+    if waited:
+        print(f"TIMING rollout_slot_wait {waited:.0f}", flush=True)
+    return waited
+
+
 class _SecurityPregate:
     """One running pre-merge gate: a background thread owning the wrapper process (its own process group).
 
@@ -1637,7 +1745,8 @@ def _ship(args: argparse.Namespace) -> int:
     pregate_tree = _git("rev-parse", ship_commit + "^{tree}")
     pregate_path = _security_verdict_path(ship_commit)
     # The pregate needs the preview's image; without a preview (or with the emergency skip) the deploy gate runs alone.
-    run_pregate = run_preview and skip_security is None
+    # Off by default since the PO decision record 2026-12-02 (3): the deploy gate on the production image stays.
+    run_pregate = run_preview and skip_security is None and _premerge_pregate_enabled()
     pregate = None
     url = ""
     previous_ship = _install_terminate_handlers()
@@ -1709,6 +1818,8 @@ def _ship(args: argparse.Namespace) -> int:
             args.force = True
             cmd_clean(args)
         return 0
+    # Only the rollout waits for its slot at a job window start (PO decision record 2026-12-02 (2)); the merge never holds.
+    _rollout_slot_wait()
     deploy_started = time.monotonic()
     if frontend_path:
         _deploy(skip_security, targets=FRONTEND_DEPLOY_TARGETS, packet_analysis_image=False)

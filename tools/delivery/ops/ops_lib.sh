@@ -33,12 +33,67 @@ sed_inplace() { local expr=$1 file=$2 tmp; tmp=$(mktemp) && sed "$expr" "$file" 
 age_label() { local s=$1; if [ "$s" -lt 120 ]; then echo "${s}s"; elif [ "$s" -lt 7200 ]; then echo "$((s / 60))m"; elif [ "$s" -lt 172800 ]; then echo "$((s / 3600))h"; else echo "$((s / 86400))d"; fi; }
 strip_ansi() { sed 's/\x1b\[[0-9;]*m//g' "$@"; }
 
+# ---- delivery settings (PO decision record 2026-12-02 delivery speed): settings, not constants ------------------------
+# $NEXUS_DELIVERY_SETTINGS (default $OPS_STATE/delivery-settings.conf) holds key=value lines; NEXUS_<KEY> in the
+# environment overrides the file. Keys: ship_windows (1/0), ship_window_starts, ship_window_tz, rollout_slot_min,
+# rollout_lead_min, nightly_e2e_hold, security_pregate_premerge, wip_limit, wip_default, wip_floor, wip_capacity_hours,
+# wip_min_stamped_items, conflict_scan_min, batch_size.
+OPS_SETTINGS=${NEXUS_DELIVERY_SETTINGS:-$OPS_STATE/delivery-settings.conf}
+# ops_setting <key> <default>: the environment, then the settings file's last key= line, then the default.
+ops_setting() {
+  local e v
+  e=NEXUS_$(printf '%s' "$1" | tr 'a-z' 'A-Z'); v=${!e:-}
+  [ -n "$v" ] || v=$(field "$1" "$OPS_SETTINGS")
+  echo "${v:-$2}"
+}
+# ops_now: the stage timestamp format of the ship entries (ISO 8601 with the UTC offset; BSD and GNU date).
+ops_now() { date '+%Y-%m-%dT%H:%M:%S%z'; }
+# wip_limit: the ship-queue depth above which lane refill and the planner stop (PO decision record 2026-12-02 (4));
+# prints "<N> <source>": the wip_limit setting, else the measured ship-queue/WIP_LIMIT (daily-metrics.py), never below
+# wip_floor (default 3), else wip_default (default 10, the former NEXUS_SHIP_QUEUE_CAP code default). daily-metrics.py
+# writes WIP_LIMIT only once wip_min_stamped_items (default 20) shipped items carry stage timestamps (review 2026-12-02:
+# a first run with no stamps must not drop the limit to the floor), so until then the default holds.
+wip_limit() {
+  local v floor def; floor=$(ops_setting wip_floor 3); case "$floor" in ''|*[!0-9]*) floor=3;; esac
+  v=$(ops_setting wip_limit ""); case "$v" in ''|*[!0-9]*) ;; *) echo "$v setting"; return 0;; esac
+  v=$(head -1 "$OPS_STATE/ship-queue/WIP_LIMIT" 2>/dev/null | awk '{print $1}'); case "$v" in ''|*[!0-9]*) ;; *)
+    [ "$v" -lt "$floor" ] && v=$floor; echo "$v measured"; return 0;; esac
+  def=$(ops_setting wip_default 10); case "$def" in ''|*[!0-9]*) def=10;; esac
+  [ "$def" -lt "$floor" ] && def=$floor
+  echo "$def default"
+}
+# stamp_entry <ship-entry> <key> [value]: append key=value without moving the entry's mtime (the queue is oldest first).
+stamp_entry() {
+  local f=$1 k=$2 v=${3:-} keep
+  [ -n "$v" ] || v=$(ops_now)
+  keep=$(mktemp) || return 1
+  touch -r "$f" "$keep" && echo "$k=$v" >> "$f" && touch -r "$keep" "$f"; rm -f "$keep"
+}
+
 # ---- after=<lane name> in a lane brief's .meta (lane-runner.sh header): a dependent brief waits until that lane has shipped ----
 # after_deps <meta>: the lane names of every after= line. after_shipped <lane>: ship-runner.sh moves a shipped item to
 # ship-queue/done/<name>.ship (finish_batch and the "already on main" path), and that file is the only shipped marker.
 # after_waiting <meta>: succeeds when at least one after= lane has not shipped yet.
+# after_resolve <lane>: the lane a dependency stands for now (review 2026-12-02). An item moved to reland/ (or to failed/
+# by a ship-time conflict) whose port lane was queued carries relanded_as=<port lane>; an item superseded because its
+# commits are contained in another item carries superseded_by=<lane> and superseded_kind=containment. The dependency then
+# follows that lane (at most 5 hops) instead of waiting for a done/ marker that will never be written.
 after_deps() { grep -E '^after=' "$1" 2>/dev/null | cut -d= -f2- | tr -d ' \r' | grep -v '^$' || true; }
-after_shipped() { [ -e "$OPS_STATE/ship-queue/done/$1.ship" ]; }
+after_resolve() {
+  local d=$1 i=0 nx sq=$OPS_STATE/ship-queue
+  while [ "$i" -lt 5 ] && [ ! -e "$sq/done/$d.ship" ]; do
+    nx=""
+    if [ -e "$sq/reland/$d.ship" ]; then nx=$(field relanded_as "$sq/reland/$d.ship")
+    elif [ -e "$sq/failed/$d.ship" ]; then nx=$(field relanded_as "$sq/failed/$d.ship")
+    elif [ -e "$sq/superseded/$d.ship" ] && [ "$(field superseded_kind "$sq/superseded/$d.ship")" = containment ]; then
+      nx=$(field superseded_by "$sq/superseded/$d.ship")
+    fi
+    nx=$(printf '%s' "$nx" | tr -d ' \r'); [ -n "$nx" ] && [ "$nx" != "$d" ] || break
+    d=$nx; i=$((i + 1))
+  done
+  printf '%s\n' "$d"
+}
+after_shipped() { [ -e "$OPS_STATE/ship-queue/done/$(after_resolve "$1").ship" ]; }
 after_waiting() { local d; for d in $(after_deps "$1"); do after_shipped "$d" || return 0; done; return 1; }
 
 # ---- flaky allowlist (council item 9 / review 2026-11-24: re-run only listed tests, never security tests) ----------

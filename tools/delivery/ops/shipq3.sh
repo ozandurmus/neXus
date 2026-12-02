@@ -6,6 +6,11 @@
 # harness's own --reuse-report logic), the verdict is written without running jt.sh. Otherwise the pretest runs as
 # before. The ship out file says which path was taken: "PRETEST reused harness report: ..." or "PRETEST ran: ...".
 # NEXUS_SHIP_ITEMS names the batch's ship entries (ship-runner.sh: ship-queue/inflight/<id>).
+# Single-tree reuse (PO decision record 2026-12-02 policy 7): a reused harness report turns the pretest into a smoke --
+# the project-state governance checks jt.sh runs first (seconds; NEXUS_PRETEST_SMOKE overrides the command); the
+# preview still builds the image from the tree and runs its e2e. Its out-file line is "PRETEST smoke ...".
+# Ship windows (decision (2) of the same record): the merge never holds; only the rollout waits for its slot at a job
+# window start, in standalone_orchestrate.py (_rollout_slot_wait). The settings are exported to it below.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 S=$OPS_STATE/logs; J=$OPS_STATE; REPO=$OPS_REPO
 
@@ -20,29 +25,47 @@ pretest_decide() {
 }
 # pretest_green <jt-output>: the jt.sh verdict (fail closed: no "failures 0" line is a failure).
 pretest_green() { grep -q "failures 0" "$1" && ! grep -qE "FAIL COMPILE|tsc-FAIL|tools-FAIL|vitest-FAIL" "$1"; }
-# pretest_execute <worktree> <scope> <base-ref> <output>: 0 = green. A reused harness PASS writes its line, runs nothing.
+PRETEST_SMOKE_DEFAULT='python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py && python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check'
+# pretest_smoke <worktree> <output>: 0 = green; the smoke of a tree whose harness PASS report is reused.
+pretest_smoke() {
+  local log rc
+  log=$(cd "$1" && bash -c "${NEXUS_PRETEST_SMOKE:-$PRETEST_SMOKE_DEFAULT}" 2>&1); rc=$?
+  { echo "PRETEST smoke (harness report reused: $PRETEST_WHY)"; printf '%s\n' "$log" | tail -40
+    [ "$rc" = 0 ] && echo "smoke-ok" || echo "tools-FAIL smoke (exit $rc)"; } > "$2"
+  return "$rc"
+}
+# pretest_execute <worktree> <scope> <base-ref> <output>: 0 = green. A reused harness PASS runs only the smoke.
 pretest_execute() {
-  if [ "${PRETEST_PATH:-ran}" = reused ]; then echo "PRETEST reused harness report: $PRETEST_WHY" > "$4"; return 0; fi
+  if [ "${PRETEST_PATH:-ran}" = reused ]; then pretest_smoke "$1" "$4"; return; fi
   bash "${NEXUS_JT:-$OPS_DIR/jt.sh}" "$1" "$2" "$3" > "$4" 2>&1
   pretest_green "$4"
+}
+# prev_failed_after_merge <previous-out-file>: 0 when that ship merged (its log, <out>.log beside <out>.out, has the
+# "merged" line) and ended FAILED, not SHIPPED.
+prev_failed_after_merge() {
+  grep -q '^FAILED' "$1" 2>/dev/null && ! grep -q '^SHIPPED' "$1" 2>/dev/null && grep -q '"merged": "' "${1%.out}.log" 2>/dev/null
 }
 # Sourced (tests): functions only.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 OUT=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); WAIT=$2; BR=$3; TITLE=$4; NOTES=$5; LOG=$6; shift 6
-# Development mode (PO 2026-11-03): scheduled jobs are suspended, so ships no longer wait for job windows.
-# Set NEXUS_SHIP_WINDOWS=1 to restore the 00/06/12/18 holds.
-# Deploy hold (PO 2026-10-16 windows; narrowed 2026-11-22 "hızlı deploy şart"): only the MERGE and DEPLOY wait, never
-# the preview or the unit tests. No merge in hours 00/02/06/12/18 (collection windows, 02:00 backup and nightly e2e) nor
-# after :40 of the hour before one (a deploy takes about 12 minutes). The wait sits in the verdict writer, which gates
-# the merge (--await-pretest), so the pretest timeout is raised to cover a whole hold.
-# Window trial (PO 2026-11-23 "12:00'de kontrollü deneme"): hours listed in ship-queue/WINDOW_TRIAL (e.g. "12") are not
-# held inside the hour, and the lead-in ends at :53 instead of :40: the merge then reaches the pod rollout (security
-# gate ~5 min + images ~1.5 min) right at the window start, when the collection jobs run (p95 2 minutes).
-trial() { grep -qw "$1" $OPS_STATE/ship-queue/WINDOW_TRIAL 2>/dev/null; }
-hold() { [ "${NEXUS_SHIP_WINDOWS:-1}" = 1 ] || return 0; while :; do h=$(TZ=Europe/Istanbul date +%H); m=$(TZ=Europe/Istanbul date +%M); hn=$(( (10#$h + 1) % 24 ))
-  trial $((10#$h)) && break; trial $hn && [ $((10#$m)) -ge 53 ] && break
-  case $h in 00|02|06|12|18) sleep 60; continue;; esac
-  case $hn in 0|2|6|12|18) [ $((10#$m)) -ge 40 ] && { sleep 60; continue; };; esac; break; done; }
+# Ship windows (PO decision record 2026-12-02 decision (2); supersedes the 2026-10-16 merge/deploy hold in hours
+# 00/02/06/12/18 from :40 of the hour before, its 2026-11-22 narrowing and the 2026-11-23 WINDOW_TRIAL): the merge never
+# holds. Only the production rollout waits, for rollout_slot_min minutes at each job window start in ship_window_starts
+# (zone ship_window_tz; rollout_lead_min = minutes from the deploy start to the pod rollout). Settings, not constants.
+export NEXUS_SHIP_WINDOWS="$(ops_setting ship_windows 1)"
+export NEXUS_SHIP_WINDOW_STARTS="$(ops_setting ship_window_starts '00:00 02:00 06:00 12:00 18:00')"
+export NEXUS_SHIP_WINDOW_TZ="$(ops_setting ship_window_tz Europe/Istanbul)"
+export NEXUS_ROLLOUT_SLOT_MIN="$(ops_setting rollout_slot_min 10)"
+export NEXUS_ROLLOUT_LEAD_MIN="$(ops_setting rollout_lead_min 7)"
+# Nightly e2e hold (review 2026-12-02): the ui2-e2e CronJob runs at 02:00 Europe/Istanbul (deploy/ui2/70-e2e-job.yaml)
+# and a deploy's production e2e running beside it makes one of them lose its machine session. The rollout (and so the
+# production e2e right after it) does not land inside nightly_e2e_hold ("HH:MM-HH:MM", several separated by commas;
+# "off" disables), zone ship_window_tz. A setting, not a constant; moving the CronJob would be a deploy/ change.
+export NEXUS_NIGHTLY_E2E_HOLD="$(ops_setting nightly_e2e_hold '01:55-02:20')"
+# Pre-merge security pregate (PO decision record 2026-12-02 decision (3), amended by the review of 2026-12-02): it stays
+# ON until lane 20261202-0547-G1599-D47-ops-harness-one-gate-list-and-class-checks ships per-lane semgrep/gitleaks in the
+# lane harness; only that lane may turn it off (security_pregate_premerge=0 in delivery-settings.conf).
+export NEXUS_SECURITY_PREGATE_PREMERGE="$(ops_setting security_pregate_premerge 1)"
 export NEXUS_PRETEST_TIMEOUT_S=9000
 [ -n "$WAIT" ] && until grep -qE "^DONE|^FAILED" "$WAIT" 2>/dev/null; do sleep 60; done
 [ -n "$WAIT" ] && grep -q "^FAILED" "$WAIT" && ! grep -q "^SHIPPED" "$WAIT" && { echo "FAILED $BR: previous ship in the chain failed; stopped" >> $OUT; echo DONE >> $OUT; exit 1; }
@@ -86,7 +109,10 @@ pretest_decide $W "$ITEMS" >> $OUT
     [ -n "$AFTER" ] && until grep -q "^DONE" "$AFTER" 2>/dev/null; do sleep 15; done
     # The ship ahead was rolled back: main still holds its change until the queued revert ships, so do not merge on it.
     if [ -n "$AFTER" ] && grep -q "^ROLLED BACK" "$AFTER"; then echo "FAIL previous ship rolled back; not merged on top of it" > $VERDICT
-    else hold; echo PASS > $VERDICT; fi
+    # The ship ahead merged and then failed (e.g. its deploy security gate): main is red until its fix ships
+    # (ship-runner.sh sets MAIN_RED), so do not merge on it either.
+    elif [ -n "$AFTER" ] && prev_failed_after_merge "$AFTER"; then echo "FAIL previous ship failed after its merge; not merged on top of it" > $VERDICT
+    else echo PASS > $VERDICT; fi
   else echo "FAIL unit tests ($(grep -E 'java tests|FAIL' $S/pretest-$LOG.out | head -4 | tr '\n' ' '))" > $VERDICT; fi ) &
 PRETEST_PID=$!
 cd "$REPO" && git checkout -q main && fetchm && git merge -q --ff-only $M

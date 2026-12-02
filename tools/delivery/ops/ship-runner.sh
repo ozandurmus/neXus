@@ -5,11 +5,17 @@
 # Each round: up to BATCH items (oldest first) become ONE commit on origin/main in $NEXUS_OPS_CODO/nexus-shiprun (each lane's
 # own diff from its merge-base); a lane that conflicts is left out and gets a port lane; then shipq3.sh ships it
 # (scoped unit tests, preview e2e, security gate, merge, deploy, prod e2e) and the runner waits for its DONE line.
-# SHIPPED: lane worktrees removed (PO 2026-11-20), items to done/. FAILED: a multi-lane batch is split (single=1);
-# a single lane goes to failed/ with one fix lane; an infrastructure failure (VPN, security gate, busy deploy) keeps
+# SHIPPED: lane worktrees removed (PO 2026-11-20), items to done/. FAILED: blame by file first, else a multi-lane batch is
+# bisected into two halves that ship as groups (group=<ID>a|b; PO decision record 2026-12-02); a single lane goes to
+# failed/ with one fix lane; an infrastructure failure (VPN, security gate, busy deploy) keeps
 # the item queued and pauses the runner after the second one in a row (ship-queue/PAUSED; delete it to resume).
 # Versioned copy (tools/delivery/ops, 2026-11-24 review): the state-sync trigger is replaced by record_fold_hook (a no-op);
 # a lane the runner gives up on (no second fix, no third port) is logged as ALERT and listed by status.sh and watch-check.sh.
+# Queue policy (PO_DECISION_RECORD_2026_12_02_DELIVERY_SPEED.md, lane G1581): an item whose diff is frontend-only ships
+# alone ahead of the batches (express, after prio=1); duplicates move to superseded/ (class 4); every conflict_scan_min
+# minutes each queued item is merge-tree'd against origin/main and a real conflict queues its port lane at once and moves
+# the item to reland/ (class 5); allow_paths/approved/prio are never inherited by a fix lane (class 6); every entry carries
+# the stage timestamps queued_at, harness_done_at, review_done_at, batch_start_at and live_at (daily-metrics.py).
 # The file only defines functions when sourced (tests); it runs the loop when executed.
 # launchd: com.securityexpert.overwatch.ship-runner (KeepAlive), log $NEXUS_OPS_STATE/logs/ship-runner.log
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
@@ -70,9 +76,8 @@ busy() {
     ps -o command= -p "$p" | head -1 | grep -qE 'shell-snapshots|^/bin/zsh -c' && continue
     return 0
   done; return 1; }
-in_hold() { [ "${NEXUS_SHIP_WINDOWS:-1}" = 1 ] || return 1; local h m hn; h=$(TZ=Europe/Istanbul date +%H); m=$(TZ=Europe/Istanbul date +%M); hn=$(( (10#$h + 1) % 24 ))
-  case $h in 00|06|12|18|02) return 0;; esac
-  case $hn in 0|6|12|18) [ $((10#$m)) -ge 20 ] && return 0;; esac; return 1; }
+# No batch or merge hold here: only the production rollout waits for its slot at a job window start
+# (standalone_orchestrate.py _rollout_slot_wait; PO decision record 2026-12-02 decision (2), superseding the 2026-10-16 holds).
 rm_lane_wt() { local n=$1; [ -d "$OPS_CODO/nexus-q-$n" ] && git -C "$REPO" worktree remove --force "$OPS_CODO/nexus-q-$n" 2>/dev/null; return 0; }
 # Sweep (2026-11-30: 142 worktrees, ~70 GB, filled the Mac disk): rm_lane_wt runs only on SHIPPED, port and no-op, so failed,
 # superseded, held and fix lanes kept their worktrees. Every 30 minutes remove a lane worktree older than 2 hours whose lane is
@@ -92,6 +97,8 @@ sweep_lane_wts() {
   done
   git -C "$REPO" worktree prune >/dev/null 2>&1
   [ "$c" -gt 0 ] && log "SWEEP removed $c lane worktree(s) of lanes not running"
+  # express_item's per-tip cache (.express-cache/<sha>): entries older than 2 days are of tips long shipped or replaced.
+  [ -d "$J/.express-cache" ] && find "$J/.express-cache" -type f -mmin +2880 -delete 2>/dev/null
   # Orphaned vitest WORKERS ("node (vitest N)", parent gone, ppid 1) of killed lanes keep their heap (~20 GB on 2026-11-30).
   # Never the vitest main ("node (vitest)"): a nohup'd pretest's main also has ppid 1 (D20261130-42 was killed that way).
   local p k=0
@@ -159,7 +166,7 @@ finish_batch() {
   [ ${#ok[@]} -eq 0 ] && { rm -rf "$D"; return 0; }
   if grep -q '^SHIPPED' "$OUT"; then
     infra=0; log "SHIPPED batch/$ID: ${names[*]}"
-    for i in "${!ok[@]}"; do mv "${ok[$i]}" "$SQ/done/"; rm_lane_wt "${names[$i]}"; done
+    for i in "${!ok[@]}"; do stamp_entry "${ok[$i]}" live_at; mv "${ok[$i]}" "$SQ/done/"; rm_lane_wt "${names[$i]}"; done
     # State sync used to queue a Sonnet lane here after every 2 shipped batches (13 lanes/day, 18 % of all lane starts on
     # 2026-11-24). The records are now folded deterministically from what merged (a later lane); until then this is a no-op.
     record_fold_hook "${names[*]}"
@@ -171,6 +178,14 @@ finish_batch() {
   for i in "${!ok[@]}"; do mv "${ok[$i]}" "$SQ/"; ok[$i]="$SQ/$(basename "${ok[$i]}")"; done
   rm -rf "$D"
   why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|HTTP (429|5[0-9][0-9])|Too Many Requests' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
+  # A deploy-gate (security gate) failure AFTER the merge is a code failure, never infrastructure (review 2026-12-02): the
+  # change is on main, so a re-queued item would only reach done/ through the "already on main" path, as if it had shipped.
+  if deploy_gate_failed_after_merge "$ID" "$why"; then deploy_gate_failure "$ID" "$why"; return 0; fi
+  # The batch ahead failed after its merge (shipq3.sh would not merge on top of it): these items are not at fault and
+  # stay queued; MAIN_RED (set for the batch ahead) keeps them until the fix for main has shipped.
+  if echo "$why" | grep -q 'previous ship failed after its merge'; then
+    log "batch/$ID not merged: the batch ahead failed after its merge; items stay queued"; return 0
+  fi
   # A failed batch never merges under its own ID again (retry/split ship new IDs): close its PR so GitHub lists only live work (4 stale PRs 2026-11-23).
   ( cd "$REPO" && gh pr list --head "batch/$ID" --state open --json number -q ".[].number" 2>/dev/null | xargs -I{} gh pr close {} --comment "Batch failed; its changes are retried or split into later batches by the ship runner." >/dev/null 2>&1 )
   # A unit-test or compile failure is never infrastructure: its summary quotes test titles, and one title holding "SSH"
@@ -214,17 +229,20 @@ finish_batch() {
   fi
   if [ -n "$culprit" ]; then
     log "blame: ${names[$culprit]} (failure names its files); the other lanes stay queued"
+    for i in "${!ok[@]}"; do [ "$i" = "$culprit" ] || entry_drop_key "${ok[$i]}" group; done
     ok=("${ok[$culprit]}"); names=("${names[$culprit]}")
   fi
   if [ ${#ok[@]} -gt 1 ]; then
-    for f in "${ok[@]}"; do echo "single=1" >> "$f"; done; log "batch split: lanes ship one by one"
+    bisect_batch "$ID" "${ok[@]}"
   else
     f=${ok[0]}; n=${names[0]}; br=$(field branch "$f"); mv "$f" "$SQ/failed/"
     # Pipeline fix lanes (NN-fix-<lane>) get no second fix; review-fix lanes (NN-fix-review-*) are new work and may.
     case "$n" in *[0-9]-port-[0-9]*|*[0-9]-fix-[0-9]*) log "ALERT no second fix for $n; left in failed/";;
       *) migfix=""; [[ "$why" == *"not above main"* ]] && migfix=$'\n'"This failure is a migration number clash: rebase onto origin/main, get a new number with bash $OPS_DIR/reserve-migration.sh fix-$n, git mv the migration to that V number, replace every reference to the old number in this branch's files, run the migration/schema tests, commit."
          secfix=""; [ "$sec_pregate_blocked" -eq 1 ] && secfix=$'\n'"$(printf '%s' "$sec_summary" | strip_worktree_paths)"
-         extra=""; grep -q '^allow_paths=1' "$SQ/failed/$(basename "$f")" && extra="allow_paths=1"   # a fix lane inherits the person's guarded-path approval (271 held 2026-11-23)
+         # Class 6 (PO decision record 2026-12-02): a fix lane never inherits allow_paths/approved/prio; only the
+         # orchestrator writes them on a ship record (G1529 auto-released through an inherited allow_paths).
+         extra=""
          clean_why=$(printf '%s' "$why" | strip_worktree_paths)
          diag=$(inline_log_tail "pretest-ship-$ID.out" "$L/pretest-ship-$ID.out"; inline_log_tail "ship-$ID.log" "$L/ship-$ID.log"; ci_failed_excerpt "$why" || true)
          lane_brief "fix-$n" "$br" "# Task: make lane $n pass the ship pipeline
@@ -235,9 +253,220 @@ changes (not by weakening the test), run that test and the module's tests, commi
     esac; rm_lane_wt "$n"
   fi
 }
+# deploy_gate_failed_after_merge <ID> <why>: 0 when batch/<ID> merged ("merged" line in its ship log) and the deploy-time
+# security gate then failed: the failure names the security gate, or the ship log holds the deploy gate's summary with
+# "passed": false (the pre-merge pregate's summary carries its own "SECURITY PREGATE SUMMARY:" prefix and is not this).
+deploy_gate_failed_after_merge() {
+  local log="$L/ship-$1.log"
+  grep -q '"merged": "' "$log" 2>/dev/null || return 1
+  echo "$2" | grep -qiE 'security gate' && ! echo "$2" | grep -qiE 'pre-merge security gate' && return 0
+  grep -qE '^\{"passed":[[:space:]]*false' "$log" 2>/dev/null
+}
+# deploy_gate_failure <ID> <why>: every item of the batch to failed/ (stamped deploy_gate_failed_at, so no path ever moves
+# it to done/), MAIN_RED set (main-green.sh's gate: only mainfix=1 items ship until main is green again; main-green keeps
+# this kind of MAIN_RED while main is still at the merged commit), one fix lane on origin/main marked mainfix=1, and an
+# automatic revert queued by shipq3.sh marked mainfix=1 too, so it may ship while main is red.
+deploy_gate_failure() {
+  local ID=$1 why=$2 sha f n names_l="" summary clean_why
+  sha=$(grep -oE '"merged": "[0-9a-f]+"' "$L/ship-$ID.log" 2>/dev/null | tail -1 | grep -oE '[0-9a-f]{7,}')
+  summary=$(grep -E '^\{"passed":' "$L/ship-$ID.log" 2>/dev/null | tail -1 | cut -c1-600)
+  infra=0
+  for f in "${ok[@]}"; do
+    n=$(field name "$f"); names_l="$names_l $n"
+    stamp_entry "$f" deploy_gate_failed_at; mv "$f" "$SQ/failed/"; rm_lane_wt "$n"
+  done
+  echo "${sha:0:8}: deploy-security-gate batch/$ID" > "$SQ/MAIN_RED"
+  log "ALERT DEPLOY GATE FAILED after merge of batch/$ID (${sha:0:8}):$names_l -> failed/, MAIN_RED set, fix lane queued"
+  f="$SQ/000-fix-revert-ship-$ID.ship"
+  [ -e "$f" ] && ! grep -q '^mainfix=1' "$f" && stamp_entry "$f" mainfix 1
+  clean_why=$(printf '%s' "$why" | strip_worktree_paths)
+  lane_brief "fix-secgate-$ID" "origin/main" "# Task: fix the security finding that blocked the deploy of batch/$ID
+Always read/edit files using repo-relative paths inside your current worktree; never call read_file on paths outside it.
+Batch $ID (lanes:$names_l) was merged into main as ${sha:0:12}, then the deploy-time security gate blocked its production
+image: $clean_why
+Gate summary (counts only): ${summary:-not in the ship log}
+This worktree is on origin/main. If main already holds a revert of that commit (\`git log origin/main\`), re-apply the
+batch's change (\`git show ${sha:0:12}\`) together with the fix. Find the finding from the summary and the change, fix it in
+the code (never by weakening a scanner rule, an allowlist or a test), run the tests the change touches, commit." "mainfix=1"
+}
 # record_fold_hook <names>: called once per SHIPPED batch. A no-op for now: the state-sync lanes it replaces are gone, and
 # the deterministic record fold (build_history, backlog, CURRENT_STATE from the merged commits) comes in a later lane.
 record_fold_hook() { :; }
+
+# ---- queue policy (PO_DECISION_RECORD_2026_12_02_DELIVERY_SPEED.md, section 2) ----------------------------------------
+# queue_port <name> <branch> <merge-base> <where>: queue the port lane of an item that no longer applies to main. The
+# entry (already in ship-queue/<where>/) gets relanded_as=<port lane>, so a brief waiting with after=<name> follows the
+# port lane (after_resolve in ops_lib.sh) instead of waiting forever.
+# Review-fix lanes (NN-fix-review-*) may be ported like any lane; pipeline fix lanes may not (265/267/268 dropped 2026-11-23).
+queue_port() {
+  local n=$1 br=$2 mb=$3 where=$4
+  case "$n" in *estate*) log "no port for $n (PO 2026-11-23: Estate work stopped)";; *[0-9]-port-*[0-9]-port-*|*[0-9]-fix-[0-9]*) log "ALERT no third port for $n; left in $where/";;
+    *) lane_brief "port-$n" "origin/main" "# Task: carry lane $n onto the current main
+Branch $br holds finished work that no longer applies cleanly to origin/main. Re-apply its changes on this worktree
+(\`git diff $mb $br\` shows them; \`git log $mb..$br\` explains them), resolving conflicts so both main's newer work and
+the lane's change are kept. Run the tests the change touches, then commit with the lane's original message." \
+         && [ -e "$SQ/$where/$n.ship" ] && stamp_entry "$SQ/$where/$n.ship" relanded_as "$LAST_LANE_BRIEF";;
+  esac; rm_lane_wt "$n"
+}
+# entry_drop_key <entry> <key>: remove every key= line, keeping the entry's mtime (the queue is oldest first).
+entry_drop_key() {
+  local f=$1 k=$2 keep
+  grep -q "^$k=" "$f" 2>/dev/null || return 0
+  keep=$(mktemp) || return 1; touch -r "$f" "$keep"; sed_inplace "/^$k=/d" "$f"; touch -r "$keep" "$f"; rm -f "$keep"
+}
+# bisect_batch <ID> <entries...>: a failed batch nobody could be blamed for ships again as two halves (group=<ID>a and
+# group=<ID>b), never as single ships; a half of one item is a single ship. Policy 1 of the 2026-12-02 record.
+bisect_batch() {
+  local id=$1 half i=0 f tag; shift
+  half=$(( ($# + 1) / 2 ))
+  for f in "$@"; do
+    i=$((i + 1)); if [ "$i" -le "$half" ]; then tag=${id}a; else tag=${id}b; fi
+    entry_drop_key "$f" group; stamp_entry "$f" group "$tag"
+  done
+  log "batch bisected: $half + $(( $# - half )) lane(s) ship as groups ${id}a / ${id}b"
+}
+# express_item <entry>: 0 when the item's diff against origin/main qualifies for the frontend-only fast path
+# (ui2/frontend source/tests/e2e plus documentation and rendered project files), decided by the orchestrator's own
+# classify_change. Cached per branch tip; any error means "not express" (the item simply batches as before).
+express_item() {
+  local br tip cache kind mb
+  br=$(field branch "$1"); tip=$(git -C "$REPO" rev-parse -q --verify "$br^{commit}" 2>/dev/null) || return 1
+  cache="$J/.express-cache/$tip"
+  if [ ! -f "$cache" ]; then
+    mb=$(git -C "$REPO" merge-base "$br" origin/main 2>/dev/null) || return 1
+    kind=$(git -C "$REPO" diff --raw -z --no-renames "$mb" "$br" 2>/dev/null | python3 -c 'import sys
+sys.path.insert(0, sys.argv[1])
+import standalone_orchestrate as so
+print(so.classify_change(sys.stdin.read())["kind"])' "$(dirname "$OPS_DIR")" 2>/dev/null) || return 1
+    mkdir -p "$J/.express-cache"; echo "$kind" > "$cache"
+  fi
+  [ "$(cat "$cache" 2>/dev/null)" = frontend ]
+}
+# lane_seq <name>: the all-time lane number G<n> of a standard lane name, else 0.
+lane_seq() { local g; g=$(printf '%s' "$1" | sed -nE 's/^[0-9]{8}-[0-9]{4}-G([0-9]+)-D[0-9]+-.*/\1/p'); echo "${g:-0}"; }
+# entry_backlog_id <entry>: backlog_id= of the ship entry, else of the lane's meta (lane-queue/done/<name>.meta).
+entry_backlog_id() {
+  local v; v=$(field backlog_id "$1"); [ -n "$v" ] || v=$(field backlog_id "$LQ/done/$(field name "$1").meta")
+  printf '%s' "$v" | tr -d ' \r'
+}
+# is_later <entry-a> <entry-b>: 0 when b was queued after a (lane number, else mtime).
+is_later() {
+  local sa sb; sa=$(lane_seq "$(field name "$1")"); sb=$(lane_seq "$(field name "$2")")
+  if [ "$sa" -gt 0 ] && [ "$sb" -gt 0 ] && [ "$sa" != "$sb" ]; then [ "$sb" -gt "$sa" ]; return; fi
+  [ "$(file_mtime "$2")" -gt "$(file_mtime "$1")" ]
+}
+# supersede <entry> <by-name> <why> <kind>: move a duplicate to ship-queue/superseded/ (class 4), recording
+# superseded_by=<by-name> and superseded_kind=<containment|backlog>. A containment entry's dependents (after=) follow the
+# item that contains it (after_resolve in ops_lib.sh) and raise no AFTER-BLOCKED.
+supersede() {
+  local n; n=$(field name "$1"); mkdir -p "$SQ/superseded"
+  stamp_entry "$1" superseded_by "$2"; stamp_entry "$1" superseded_kind "${4:-containment}"
+  mv "$1" "$SQ/superseded/"
+  log "SUPERSEDED $n by $2 ($3)"; rm_lane_wt "$n"
+}
+# supersede_duplicates: class 4 (D-13/14: an old and a new version of one lane in the same batch). A queued item is
+# superseded when every commit of it is contained in another queued or in-flight item (its branch is an ancestor of the
+# other's; of two identical branches the earlier entry goes), or when a later queued item carries the same backlog_id --
+# unless that later item names it in after= (a follow-up, not a replacement).
+supersede_duplicates() {
+  local f g n gn br gb bt gt bid
+  for f in "$SQ"/*.ship; do
+    [ -e "$f" ] || continue
+    n=$(field name "$f"); br=$(field branch "$f")
+    bt=$(git -C "$REPO" rev-parse -q --verify "$br^{commit}" 2>/dev/null) || continue
+    git -C "$REPO" merge-base --is-ancestor "$bt" origin/main 2>/dev/null && continue   # already on main: the batch loop drops it
+    bid=$(entry_backlog_id "$f")
+    for g in "$SQ"/*.ship "$SQ"/inflight/*/*.ship; do
+      [ -e "$g" ] && [ "$g" != "$f" ] || continue
+      gn=$(field name "$g"); gb=$(field branch "$g")
+      gt=$(git -C "$REPO" rev-parse -q --verify "$gb^{commit}" 2>/dev/null) || continue
+      if [ "$gt" = "$bt" ]; then
+        case "$g" in "$SQ"/inflight/*) supersede "$f" "$gn" "same commits, already in flight"; break;; esac
+        is_later "$f" "$g" && { supersede "$f" "$gn" "same commits, queued later"; break; }
+        continue
+      fi
+      if git -C "$REPO" merge-base --is-ancestor "$bt" "$gt" 2>/dev/null; then
+        supersede "$f" "$gn" "all its commits are contained in it"; break
+      fi
+      if [ -n "$bid" ] && [ "$(entry_backlog_id "$g")" = "$bid" ] && is_later "$f" "$g" \
+         && ! after_deps "$LQ/done/$gn.meta" | grep -qxF "$n"; then
+        supersede "$f" "$gn" "same backlog id $bid, queued later" backlog; break
+      fi
+    done
+  done
+}
+# scan_conflicts: class 5 (conflicts found only at ship time). At most every conflict_scan_min minutes, merge every
+# queued item against origin/main with git merge-tree; a conflict outside the runner-merged files (GEN, PROJECT_JSON)
+# queues the port lane at once and moves the item to ship-queue/reland/. Items under review are left for the next scan.
+scan_conflicts() {
+  local stamp="$J/.conflict-scan" every f n br out rc bad
+  every=$(ops_setting conflict_scan_min 10)
+  [ -n "$(find "$stamp" -mmin -"$every" 2>/dev/null)" ] && return 0
+  touch "$stamp"
+  git -C "$REPO" fetch -q origin main 2>/dev/null || { log "conflict scan: fetch failed; next scan later"; return 0; }
+  for f in "$SQ"/*.ship; do
+    [ -e "$f" ] || continue
+    grep -q '^review=pending' "$f" && continue
+    n=$(field name "$f"); br=$(field branch "$f")
+    git -C "$REPO" rev-parse -q --verify "$br^{commit}" >/dev/null 2>&1 || continue
+    out=$(git -C "$REPO" merge-tree --write-tree --name-only --no-messages origin/main "$br" 2>/dev/null); rc=$?
+    [ "$rc" = 1 ] || continue   # 0 clean; >1 an error, never a verdict
+    bad=$(printf '%s\n' "$out" | tail -n +2 | grep -v '^$' | grep -vE "$GEN" | grep -vE "$PROJECT_JSON" || true)
+    [ -n "$bad" ] || continue
+    log "EARLY CONFLICT $n with main: $(printf '%s\n' "$bad" | head -3 | tr '\n' ' ')-> reland/ and port lane"
+    mkdir -p "$SQ/reland"; mv "$f" "$SQ/reland/"
+    queue_port "$n" "$br" "$(git -C "$REPO" merge-base "$br" origin/main 2>/dev/null)" reland
+  done
+}
+# stamp_stages: queued_at (when missing: the entry's mtime) and review_done_at (once a tier B review has passed) on every
+# queued entry, without moving its mtime. harness-gate.sh writes queued_at and harness_done_at when it creates the entry.
+stamp_stages() {
+  local f
+  for f in "$SQ"/*.ship; do
+    [ -e "$f" ] || continue
+    grep -q '^queued_at=' "$f" || stamp_entry "$f" queued_at "$(date -r "$(file_mtime "$f")" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null || ops_now)"
+    grep -q '^reviewed=' "$f" && ! grep -q '^review=pending' "$f" && ! grep -q '^review_done_at=' "$f" && stamp_entry "$f" review_done_at
+  done
+  return 0
+}
+# eligible <entry>: 0 when the item may be batched now (no tier B review running; main green or this is its fix).
+eligible() {
+  grep -q '^review=pending' "$1" && return 1   # tier B review still running (b-review.sh)
+  # Main-green gate (main-green.sh, PO 2026-11-24): while main is red only the fix for main ships.
+  [ -e "$SQ/MAIN_RED" ] && ! grep -q '^mainfix=1' "$1" && return 1
+  return 0
+}
+# select_batch <items...>: sets SEL (the entries) and SEL_MODE (express | group | single | batch). prio=1 items lead;
+# otherwise the first frontend-only item ships alone (express); a bisected group ships whole; a grouped item never
+# joins another batch.
+select_batch() {
+  local f first="" grp
+  SEL=(); SEL_MODE=batch
+  for f in "$@"; do eligible "$f" && { first=$f; break; }; done
+  [ -n "$first" ] || return 0
+  if ! grep -q '^prio=1' "$first"; then
+    for f in "$@"; do eligible "$f" && [ -z "$(field group "$f")" ] && ! grep -q '^single=1' "$f" && express_item "$f" \
+      && { SEL=("$f"); SEL_MODE=express; return 0; }; done
+  fi
+  grp=$(field group "$first")
+  if [ -n "$grp" ]; then
+    for f in "$@"; do eligible "$f" && [ "$(field group "$f")" = "$grp" ] && SEL+=("$f"); done
+    SEL_MODE=group; return 0
+  fi
+  for f in "$@"; do
+    eligible "$f" || continue
+    [ -n "$(field group "$f")" ] && continue
+    if grep -q '^single=1' "$f"; then [ ${#SEL[@]} -eq 0 ] && { SEL=("$f"); SEL_MODE=single; }; break; fi
+    SEL+=("$f"); [ ${#SEL[@]} -ge "$BATCH" ] && break
+  done
+}
+# harness_tree <entry>: the tree id of the item's harness report ("" when unreadable).
+harness_tree() {
+  local r; r=$(field harness_report "$1"); [ -f "$r" ] || return 0
+  python3 -c 'import json,sys
+try: print(json.load(open(sys.argv[1])).get("tree_id") or "")
+except Exception: print("")' "$r" 2>/dev/null
+}
 
 infra=0; SELF_UPDATE=0
 # The checkout the runner scripts run from.
@@ -278,7 +507,10 @@ ship_main() {
     for d in "$SQ"/inflight/*/; do [ -d "$d" ] && finish_batch "$(basename "$d")"; done
     self_update_if_idle
     sweep_lane_wts
+    stamp_stages
     [ -e "$SQ/PAUSED" ] && { sleep 60; continue; }
+    supersede_duplicates
+    scan_conflicts
     # Pipelined ships (PO 2026-11-22): at most two batches in flight; a new one starts only once the one in flight has
     # merged, so its preview and unit tests run during that batch's deploy and prod e2e, and it merges after it ends.
     inflight=$(ls -d "$SQ"/inflight/*/ 2>/dev/null | wc -l | tr -d ' ')
@@ -297,24 +529,18 @@ ship_main() {
     items=(); while IFS= read -r f; do items+=("$f"); done < <( { P=$(grep -l '^prio=1' "$SQ"/*.ship 2>/dev/null); [ -n "$P" ] && ls -tr $P 2>/dev/null; ls "$SQ"/*-state-sync*.ship 2>/dev/null; D=$(grep -l '^deferred=1' "$SQ"/*.ship 2>/dev/null); [ -n "$D" ] && ls -tr $D 2>/dev/null; ls -tr "$SQ"/*.ship 2>/dev/null | grep -vxF "$D" | grep -E '/([0-9]+-|[0-9]{8}-[0-9]{4}-G[0-9]+-D[0-9]+-)(port|fix)-'; ls -tr "$SQ"/*.ship 2>/dev/null | grep -vxF "$D" | grep -vE '/([0-9]+-|[0-9]{8}-[0-9]{4}-G[0-9]+-D[0-9]+-)(port|fix)-'; } | awk 'NF && !seen[$0]++' )
     [ ${#items[@]} -eq 0 ] && { sleep 60; continue; }
     [ -z "$AFTER" ] && busy && { sleep 60; continue; }
-    # Do not build a batch inside a ship hold (shipq3 would sit on it while newer lanes finish): hours 00/02/06/12/18
-    # and after :20 of the hour before 00/06/12/18 (job windows, PO 2026-10-16).
-    # No batch hold here any more: shipq3 holds only the merge and deploy (2026-11-22), the preview runs in any hour.
-    # Gather: with lanes still running, give a short batch up to 3 minutes to fill (was 10; PO 2026-11-22 fast fixes) before shipping it.
-    age=$(( $(date +%s) - $(file_mtime "${items[0]}") ))
-    if [ ${#items[@]} -lt "$BATCH" ] && [ "$age" -lt 180 ] && pgrep -f "claude_task[.]sh|argon_task_neon[.]py" >/dev/null; then sleep 60; continue; fi
-    # PO 2026-11-24 "tek tek": while ship-queue/ONE_BY_ONE exists every ship carries one item.
-    if [ -e "$SQ/ONE_BY_ONE" ]; then BATCH=1; else BATCH=$BATCH0; fi
-    sel=()
-    for f in "${items[@]}"; do
-      grep -q '^review=pending' "$f" && continue   # tier B review still running (b-review.sh)
-      # Main-green gate (main-green.sh, PO 2026-11-24): while main is red only the fix for main ships.
-      [ -e "$SQ/MAIN_RED" ] && ! grep -q '^mainfix=1' "$f" && continue
-      if grep -q '^single=1' "$f"; then [ ${#sel[@]} -eq 0 ] && sel=("$f"); break; fi
-      sel+=("$f"); [ ${#sel[@]} -ge "$BATCH" ] && break
-    done
-    # Nothing eligible (main red and no mainfix item, or all under review): wait instead of exiting on an empty sel.
-    [ ${#sel[@]} -eq 0 ] && { sleep 60; continue; }
+    # PO 2026-11-24 "tek tek": while ship-queue/ONE_BY_ONE exists every ship carries one item. The batch size is the
+    # launchd argument unless the setting batch_size names one (2026-12-02: 3).
+    if [ -e "$SQ/ONE_BY_ONE" ]; then BATCH=1; else BATCH=$(ops_setting batch_size "$BATCH0"); fi
+    select_batch "${items[@]}"
+    # Nothing eligible (main red and no mainfix item, or all under review): wait instead of exiting on an empty selection.
+    [ ${#SEL[@]} -eq 0 ] && { sleep 60; continue; }
+    # Gather: with lanes still running, give a short batch up to 3 minutes to fill (was 10; PO 2026-11-22 fast fixes) before
+    # shipping it. An express, group or single ship never waits for company.
+    age=$(( $(date +%s) - $(file_mtime "${SEL[0]}") ))
+    if [ "$SEL_MODE" = batch ] && [ ${#SEL[@]} -lt "$BATCH" ] && [ "$age" -lt 180 ] && pgrep -f "claude_task[.]sh|argon_task_neon[.]py" >/dev/null; then sleep 60; continue; fi
+    [ "$SEL_MODE" = express ] && log "EXPRESS $(field name "${SEL[0]}"): frontend-only, ships alone ahead of the batches"
+    sel=("${SEL[@]}")
     git -C "$REPO" fetch -q origin main || { log "fetch failed"; sleep 120; continue; }
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1; git -C "$REPO" worktree prune
     git -C "$REPO" worktree add -q --detach "$WT" origin/main || { log "worktree add failed"; sleep 300; continue; }
@@ -324,6 +550,10 @@ ship_main() {
       br=$(field branch "$f"); n=$(field name "$f")
       git rev-parse -q --verify "$br" >/dev/null || { log "FAILED $n: branch $br missing"; mv "$f" "$SQ/failed/"; continue; }
       mb=$(git merge-base "$br" origin/main); files=$(git diff --name-only "$mb" "$br")
+      # An item whose merge failed the deploy gate is on main but never shipped: it never reaches done/ this way.
+      if [ -z "$files" ] && grep -q '^deploy_gate_failed_at=' "$f"; then
+        log "ALERT $n is on main but failed the deploy gate; to failed/, not done/"; mv "$f" "$SQ/failed/"; continue
+      fi
       [ -z "$files" ] && { log "nothing to ship for $n (already on main)"; mv "$f" "$SQ/done/"; rm_lane_wt "$n"; continue; }
       if ! grep -q '^allow_paths=1' "$f" && echo "$files" | grep -qE "$GUARD" && agy_only; then
         agy_only_guard_review "$n" "$f" "$br" "$mb" "$files"
@@ -354,13 +584,7 @@ ship_main() {
         log "CONFLICT $n with main: $( (git diff --name-only --diff-filter=U; head -2 /tmp/shiprun.err) | head -3 | tr '\n' ' ')"
         git reset -q --hard HEAD; git clean -fdq
         mv "$f" "$SQ/failed/"
-        # Review-fix lanes (NN-fix-review-*) may be ported like any lane; pipeline fix lanes may not (265/267/268 dropped 2026-11-23).
-        case "$n" in *estate*) log "no port for $n (PO 2026-11-23: Estate work stopped)";; *[0-9]-port-*[0-9]-port-*|*[0-9]-fix-[0-9]*) log "ALERT no third port for $n; left in failed/";;
-          *) lane_brief "port-$n" "origin/main" "# Task: carry lane $n onto the current main
-Branch $br holds finished work that no longer applies cleanly to origin/main. Re-apply its changes on this worktree
-(\`git diff $mb $br\` shows them; \`git log $mb..$br\` explains them), resolving conflicts so both main's newer work and
-the lane's change are kept. Run the tests the change touches, then commit with the lane's original message.";;
-        esac; rm_lane_wt "$n"; continue
+        queue_port "$n" "$br" "$mb" failed; continue
       fi
       git -c user.name="$(git config user.name)" -c user.email="$(git config user.email)" commit -q --no-verify -m "tmp $n"
       ok+=("$f"); names+=("$n"); subjects+=("$(git log -1 --format=%s "$br")")
@@ -390,7 +614,14 @@ the lane's change are kept. Run the tests the change touches, then commit with t
     [ "$(git -C "$REPO" rev-list --count origin/main..batch/$ID)" = 1 ] || { log "batch/$ID is not one commit on origin/main; items stay queued"; cd "$J"; sleep 300; continue; }
     cd "$J" || exit 1
     git -C "$REPO" worktree remove --force "$WT" >/dev/null 2>&1
-    mkdir -p "$SQ/inflight/$ID"; for f in "${ok[@]}"; do mv "$f" "$SQ/inflight/$ID/"; done
+    # Single-tree reuse (2026-12-02 policy 7): a lone item whose shipped tree is the tree its harness PASS report names
+    # reuses that report in shipq3.sh (pretest_reuse.py) and its pretest is only the smoke.
+    if [ ${#ok[@]} -eq 1 ]; then
+      ht=$(harness_tree "${ok[0]}"); st=$(git -C "$REPO" rev-parse "batch/$ID^{tree}" 2>/dev/null)
+      if [ -n "$ht" ] && [ "$ht" = "$st" ]; then log "EXACT TREE batch/$ID: the harness-tested tree ships; report reused, pretest is a smoke"
+      else log "tree of batch/$ID differs from the harness report (main moved since the lane's base); the pretest runs"; fi
+    fi
+    mkdir -p "$SQ/inflight/$ID"; for f in "${ok[@]}"; do stamp_entry "$f" batch_start_at; mv "$f" "$SQ/inflight/$ID/"; done
     log "SHIPPING batch/$ID: ${names[*]}${AFTER:+ (pipelined behind $(basename "$AFTER" .out | sed 's/^ship-//'))}"
     OUT=$L/ship-$ID.out; rm -f "$OUT"
     # NEXUS_SHIP_ITEMS: shipq3.sh reuses a harness PASS for the exact shipped tree (PO 2026-11-25 option A).

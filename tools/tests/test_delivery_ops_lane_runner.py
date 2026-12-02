@@ -1,6 +1,8 @@
 """lane-runner.sh (tools/delivery/ops): distinct lane outcomes, exit 3 never silent, FAILED_WORKTREE re-queued once."""
+import datetime as dt
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -169,6 +171,80 @@ def test_the_real_agy_429_lines_are_a_quota_hit(ops):
                           'AGY_ERROR: {"short_error":"RESOURCE_EXHAUSTED (code 429): Individual quota reached."}')
     out = finish(ops)
     assert (ops.lq / ".agy-limited-gemini-4-carbon-high").exists() and (ops.lq / f"{LANE}.brief").exists()
+
+
+# ---- review 2026-12-02 item 5 (failure class 15): a usage limit is never "done" ---------------------------------------
+
+@pytest.mark.parametrize("line", [
+    "You've hit your 5-hour limit · resets 3am (Europe/Istanbul)",
+    "You've hit your weekly limit · resets Dec 4, 9am (Europe/Istanbul)",
+    "Claude AI usage limit reached|1796169600",
+])
+@pytest.mark.parametrize("exit_line", ["[argon] exit=0 head=abc x", "[argon] exit=1 head=abc x",
+                                       "[lane] no commit made\n[argon] exit=3 head=abc x"])
+def test_a_usage_limit_line_is_its_own_outcome_whatever_the_exit_code(ops, line, exit_line):
+    assert outcome(ops, f"working\n{line}\n{exit_line}\n") == "USAGE_LIMIT"
+
+
+@pytest.mark.parametrize("text", [
+    "Findings: the agy quota note, a rate limit of 429 per window and usage limit wording.\n[argon] exit=0 head=abc x\n",
+    "- Failure class 15: a lane that hit your 5-hour limit is re-queued\n[argon] exit=0 head=abc x\n",
+    "You've hit your 5-hour limit\n" + "report line\n" * 5 + "[argon] exit=0 head=abc x\n",
+])
+def test_a_report_that_only_names_the_limit_is_not_a_usage_limit(ops, text):
+    assert outcome(ops, text) == "OK"
+
+
+def test_a_long_lane_killed_by_the_usage_limit_is_requeued_unchanged_and_starts_pause_until_the_reset(ops):
+    now = int(time.time())
+    reset = now + 5400
+    ops.write_lane(LANE, "[argon] exit=1 head=abc x", age_s=3 * 3600,
+                   meta="base=origin/main\nclaude_model=opus\nlabel=L1-1\nall_time=1\nqueued_as=x\n",
+                   report=f"Claude AI usage limit reached|{reset}")
+    (ops.lq / "started" / f"{LANE}.brief").write_text("the original brief\n")
+    out = finish(ops)
+    assert (ops.lq / f"{LANE}.brief").read_text() == "the original brief\n"
+    assert (ops.lq / f"{LANE}.meta").read_text() == "base=origin/main\nclaude_model=opus\n"
+    assert (ops.lq / "done" / f"{LANE}.outcome").read_text().strip() == "USAGE_LIMIT_REQUEUED"
+    assert (ops.lq / "PAUSED_UNTIL").read_text().split()[0] == str(reset)
+    assert "USAGE LIMIT in" in out and not (ops.lq / "PAUSED").exists() and gate_calls(ops) == []
+    r = ops.source("lane-runner.sh", "usage_paused && echo PAUSED_NOW")
+    assert "PAUSED_NOW" in r.stdout
+    # A second hit on the same lane is re-queued again (not FAILED): the limit is not the lane's fault.
+    (ops.lq / f"{LANE}.brief").unlink()
+    ops.write_lane(LANE, "[argon] exit=1 head=abc x", age_s=900, report=f"Claude AI usage limit reached|{reset}")
+    finish(ops)
+    assert (ops.lq / f"{LANE}.brief").exists()
+
+
+def test_the_pause_ends_at_the_reset_time(ops):
+    (ops.lq / "PAUSED_UNTIL").write_text(f"{int(time.time()) - 5} usage limit hit by x\n")
+    r = ops.source("lane-runner.sh", "usage_paused || echo RUNNING")
+    assert "RUNNING" in r.stdout and "usage-limit pause over" in r.stdout and not (ops.lq / "PAUSED_UNTIL").exists()
+    r = ops.source("lane-runner.sh", "usage_pause 200 a; usage_pause 100 b; cat \"$Q/PAUSED_UNTIL\"")
+    assert r.stdout.split()[0] == "200"
+
+
+@pytest.mark.parametrize("line,expected", [
+    # now = 1796100000 = 2026-12-01 07:40 Europe/Istanbul (UTC+3)
+    ("You've hit your 5-hour limit · resets 3pm (Europe/Istanbul)", "2026-12-01 15:00"),
+    ("You've hit your 5-hour limit · resets 3am (Europe/Istanbul)", "2026-12-02 03:00"),
+    ("You've hit your weekly limit · resets Dec 4, 9:30am (Europe/Istanbul)", "2026-12-04 09:30"),
+    ("Claude usage limit reached. Your limit will reset at 11pm (Europe/Istanbul).", "2026-12-01 23:00"),
+    ("Claude AI usage limit reached|1796184000", "2026-12-02 07:00"),
+    ("usage limit reached", "2026-12-01 08:40"),          # no readable reset: now + NEXUS_USAGE_LIMIT_PAUSE_S
+])
+def test_the_reset_time_is_read_from_the_line(ops, line, expected):
+    r = ops.source("lane-runner.sh", f'usage_reset_epoch "{line}"', extra_env={"NEXUS_NOW_EPOCH": "1796100000"})
+    epoch = int(r.stdout.strip())
+    got = dt.datetime.fromtimestamp(epoch, dt.timezone(dt.timedelta(hours=3))).strftime("%Y-%m-%d %H:%M")
+    assert got == expected
+
+
+def test_the_loop_waits_while_usage_paused():
+    src = (OPS_DIR / "lane-runner.sh").read_text()
+    loop = src[src.index("lane_main() {"):]
+    assert loop.index("if usage_paused; then sleep 60; continue; fi") < loop.index("start_next_lane")
 
 
 def test_a_running_lane_is_left_alone(ops):

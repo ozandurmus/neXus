@@ -42,3 +42,9 @@ first-time-right 80 %; PO-session time per shipped change halved.
 
 Merge/deploy decoupling (D4); CodeQL and dependency-scan trigger changes; a non-production build host; raising the lane
 cap. Each comes back to the PO with options.
+
+## 5. Later decisions (append-only pointer)
+
+- 2026-12-02: D4 decided for the rollout hold (merge never holds, only the rollout waits a slot at each job window
+  start), the pre-merge security pregate left the ship path, and the lane refill/planner cap became a WIP limit tied
+  to measured ship capacity: `PO_DECISION_RECORD_2026_12_02_DELIVERY_SPEED.md`.

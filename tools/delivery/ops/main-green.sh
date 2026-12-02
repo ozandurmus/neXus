@@ -41,6 +41,10 @@ mg_once() {
       first=$(grep -hE "^ FAIL |^FAILED |error TS" "$MG_TMP"/main-green-*.log | head -3 | cut -c1-200 | tr '\n' ';')
       log "RED ${sha:0:8}:$fails | $first"
       [ -e "$SQ/MAIN_RED" ] || log "MAIN_RED set: ship-runner ships only mainfix=1 items"; echo "${sha:0:8}:$fails" > "$SQ/MAIN_RED"
+    elif grep -q "^${sha:0:8}: deploy-security-gate" "$SQ/MAIN_RED" 2>/dev/null; then
+      # ship-runner.sh set MAIN_RED because the deploy gate blocked this very commit after its merge: these checks do not
+      # run that gate, so their green does not clear it; the next commit on main (the fix or the revert) does.
+      log "GREEN ${sha:0:8} (checks); MAIN_RED kept: the deploy security gate failed on this commit"
     else
       log "GREEN ${sha:0:8}"
       [ -e "$SQ/MAIN_RED" ] && { rm -f "$SQ/MAIN_RED"; log "MAIN_RED cleared"; }

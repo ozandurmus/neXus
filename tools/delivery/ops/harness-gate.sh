@@ -72,11 +72,18 @@ gate_run_harness() {
 }
 
 # gate_ship_entry <name> <meta> <harness-tag> <report> <dir>: the ship entry, bound to the harness report.
+# Class 6 (PO decision record 2026-12-02): allow_paths, approved and prio are never copied from a lane meta into a ship
+# record; only the orchestrator writes them on the record (G1529 shipped on an inherited allow_paths). backlog_id (the
+# ship runner's duplicate check) and the stage timestamps queued_at (the lane ended and its gate started: the outcome
+# file archive_lane wrote) and harness_done_at (now) are written here. mainfix (the fix lane ship-runner.sh queues for a
+# red main, e.g. after a deploy-gate failure past the merge) travels with the entry so it may ship while MAIN_RED is set.
 gate_ship_entry() {
-  local n=$1 meta=$2 tag=$3 report=$4 dir=$5
+  local n=$1 meta=$2 tag=$3 report=$4 dir=$5 q
   mkdir -p "$dir"
-  { echo "branch=lane/q-$n"; echo "name=$n"; grep -E '^(allow_paths|title|review_returned)=' "$meta" 2>/dev/null
-    echo "harness=$tag"; echo "harness_report=$report"; } > "$dir/$n.ship"
+  q=$(date -r "$(file_mtime "$Q/done/$n.outcome")" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)
+  [ -e "$Q/done/$n.outcome" ] && [ -n "$q" ] || q=$(ops_now)
+  { echo "branch=lane/q-$n"; echo "name=$n"; grep -E '^(title|review_returned|backlog_id|mainfix)=' "$meta" 2>/dev/null
+    echo "harness=$tag"; echo "harness_report=$report"; echo "queued_at=$q"; echo "harness_done_at=$(ops_now)"; } > "$dir/$n.ship"
 }
 
 # gate_failed_checks <report>: "- <check>: <detail>" plus bounded output_tail for every failed or errored check of the report.
