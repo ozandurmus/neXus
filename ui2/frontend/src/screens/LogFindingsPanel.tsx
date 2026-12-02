@@ -21,7 +21,7 @@ import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
   countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
+  LOG_RETENTION_NOTE, layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
 } from "./logFindingsModel";
 import { cardsOf } from "./logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
@@ -118,7 +118,7 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
           ? "evidence: none recorded"
           : `evidence: ${finding.evidence_pointers.length} pointer${finding.evidence_pointers.length === 1 ? "" : "s"} (chunk ${finding.evidence_pointers[0].chunk_id}, offset ${finding.evidence_pointers[0].offset})`}
       </Typography>
-      <LogFindingEvidenceLines pointers={finding.evidence_pointers} />
+      <LogFindingEvidenceLines pointers={finding.evidence_pointers} evidenceState={finding.evidence_state} />
       {clusterMember && <LogFindingPeerLine findingId={finding.finding_id} />}
       {suppressionLine(finding) && (
         <Typography data-testid="finding-suppression" variant="body2" sx={{ mt: 0.75 }}>{suppressionLine(finding)}</Typography>
@@ -193,6 +193,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           ))}
         </Stack>
       </Box>
+      <Typography data-testid="log-findings-kept" variant="caption" sx={{ color: m3.onSurfaceVar }}>{LOG_RETENTION_NOTE}</Typography>
       <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
       <LogFindingCards cards={cardsOf(f)} complete={f.cards_complete} />
       {f.findings.length === 0 ? (

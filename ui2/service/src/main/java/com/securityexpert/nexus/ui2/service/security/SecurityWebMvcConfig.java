@@ -291,6 +291,7 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
             Map.entry("GET /api/v2/log-findings/chips", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/coverage", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/budget", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("GET /api/v2/log-findings/retention", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/*", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("POST /api/v2/log-findings/*/acknowledge", ActionRegistry.LOG_FINDING_ACKNOWLEDGE),
             // Log detection engine P2, the fleet rare-events view (design section 9): two reads of system_log_read, no write.

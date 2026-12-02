@@ -72,8 +72,8 @@ forbidden_tokens_skip_suffixes: [.md]
 # class lands here only through a reviewed change, and names that look security-relevant are refused regardless.
 flaky_allowlist: []
 
-# `--carrier hosta` (PO 2026-11-25, option A): java_scoped, integration and frontend_vitest run in ONE ui2-test pod on
-# HOST-A (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md). The harness appends --commit --base --java scoped|full|none
+# `--carrier hosta` (PO 2026-11-25, option A; the default since G1611): java_scoped, integration and frontend_vitest run in
+# ONE ui2-test pod on HOST-A (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md). The harness appends --commit --base --java scoped|full|none
 # [--integration] [--vitest] --timeout; exit 0 PASS, 1 FAIL (failed tests named per phase), 2/3 runner error -> the same
 # steps run on the Mac and the report says carrier=mac-fallback.
 hosta_carrier_cmd: ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
@@ -247,5 +247,15 @@ steps:
     # PO 2026-11-25: the ui2-test namespace (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md) carries the integration
     # suite off the Mac; exit 0 PASS, 1 FAIL, 2 ERROR, 3 NOT_CONFIGURED/IMAGE_STALE.
     hosta_cmd: ["python3", "tools/delivery/hosta_test_run.py", "--repo", ".", "--java", "none", "--integration"]
+  # 7d. Class 23 (G1611): a lane that adds or changes a migration runs the PostgreSQL 16 schema tests
+  #    (AuditRedactionPolicyTest, AuditPresentationAllowlistMatchesLiveSchemaTest, MigrationLint, the Flyway apply tests)
+  #    in every profile, quick included. After `integration`: when that step runs in the profile it already covers them.
+  - id: migration_integration
+    builtin: migration_integration
+    group: java
+    profiles: [lane, pretest]
+    tree_bound: true
+    when: '^ui2/service/src/main/resources/db/migration/'
+    timeout_s: 3000
   # 8. The brief's own acceptance commands (`accept=` lines of the lane meta).
   - {id: accept, builtin: accept, timeout_s: 1800}

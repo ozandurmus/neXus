@@ -148,6 +148,7 @@ import com.securityexpert.nexus.ui2.service.security.AiviewReachableRoutes;
  * GET /api/v2/job-window                            | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | JobWindowController#status: JobWindowPolicy and BusinessHours booleans, minutes, zone id and ISO timestamps
  * GET /api/v2/backups/policies                      | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | BackupPolicyRepository.BackupPolicy via BackupPolicyController#toBody: fixed default id, cron, integers and timestamps
  * GET /api/v2/log-findings/budget                   | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | LogFindingReadService#budget: booleans, window_days, percentile/count integers and PROVISIONAL constants over seeded findings
+ * GET /api/v2/log-findings/retention                | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | LogRetentionService#read: fixed table names, row counts, ISO days and instants, outcome words and the kept sentence
  * GET /api/v2/system/pods                           | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | SystemStatusService#pods: DiskHeadroomService counters and quarantined_by_role counts over seeded endpoint_admission
  * GET /api/v2/zone-matrix/template                  | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | ZoneMatrixService#template: ZoneMatrixTemplate static constants and role capability booleans
  * GET /project-plan                                 | PLANE_2 | NO_IDENTITY_FIELDS_REVIEWED     | ProjectPlanReader#read: static repository governance JSON projection with zero runtime device or user rows
@@ -217,6 +218,7 @@ class AiviewPolicyDomainsJobsOpsSweepTest {
             "GET /api/v2/job-window",
             "GET /api/v2/backups/policies",
             "GET /api/v2/log-findings/budget",
+            "GET /api/v2/log-findings/retention",
             "GET /api/v2/system/pods",
             "GET /api/v2/zone-matrix/template",
             "GET /project-plan",
@@ -272,6 +274,8 @@ class AiviewPolicyDomainsJobsOpsSweepTest {
                     "com.securityexpert.nexus.ui2.persistence.artefact.BackupPolicyRepository.BackupPolicy via BackupPolicyController#toBody (singleton 'default' policy_id, cron, integers, ISO instants)"),
             Map.entry("GET /api/v2/log-findings/budget",
                     "com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService#budget (booleans, window_days, percentile/count integers, PROVISIONAL budget constants)"),
+            Map.entry("GET /api/v2/log-findings/retention",
+                    "com.securityexpert.nexus.ui2.service.logdetect.LogRetentionService#read (fixed table names, row counts, ISO days and instants, outcome words, the kept sentence)"),
             Map.entry("GET /api/v2/system/pods",
                     "com.securityexpert.nexus.ui2.service.system.SystemStatusService#pods (DiskHeadroomService counters, quarantined_by_role module counts, non-K8s unavailable reason)"),
             Map.entry("GET /api/v2/zone-matrix/template",
@@ -1428,6 +1432,7 @@ class AiviewPolicyDomainsJobsOpsSweepTest {
         out.add(new Call("GET /api/v2/job-window", "/api/v2/job-window", "job-window"));
         out.add(new Call("GET /api/v2/backups/policies", "/api/v2/backups/policies", "backup-policies"));
         out.add(new Call("GET /api/v2/log-findings/budget", "/api/v2/log-findings/budget", "log-findings-budget"));
+        out.add(new Call("GET /api/v2/log-findings/retention", "/api/v2/log-findings/retention", "log-findings-retention"));
         out.add(new Call("GET /api/v2/system/pods", "/api/v2/system/pods", "system-pods"));
         out.add(new Call("GET /api/v2/zone-matrix/template", "/api/v2/zone-matrix/template", "zone-matrix-template"));
         out.add(new Call("GET /project-plan", "/project-plan", "project-plan"));
@@ -1821,6 +1826,11 @@ class AiviewPolicyDomainsJobsOpsSweepTest {
         JsonNode budget = JSON.readTree(bodies.get("GET /api/v2/log-findings/budget"));
         assertTrue(budget.path("evaluable").asBoolean(), "log-findings/budget evaluable over seeded coverage");
         assertTrue(budget.path("critical_total").asInt() >= 1, "log-findings/budget counts seeded CRITICAL finding");
+
+        JsonNode retention = JSON.readTree(bodies.get("GET /api/v2/log-findings/retention"));
+        assertEquals("Kept: findings 180 days, event counts 30 days then daily", retention.path("kept").asText(), "log-findings/retention kept sentence");
+        assertEquals(5, retention.path("tables").size(), "log-findings/retention lists the five managed tables");
+        assertEquals("log_event_count", retention.path("tables").path(0).path("store").asText(), "table names are not pseudonymised under aiview");
 
         JsonNode pods = JSON.readTree(bodies.get("GET /api/v2/system/pods"));
         assertTrue(pods.path("disk").isObject(), "system/pods disk payload");

@@ -71,11 +71,16 @@ class SystemLogReadSecurityRouteTest {
         var mapped = SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.entrySet().stream()
                 .filter(e -> ActionRegistry.SYSTEM_LOG_READ.equals(e.getValue()) && !e.getKey().contains("/api/v2/log-templates")) // counted in LogTemplateSecurityRouteTest
                 .map(Map.Entry::getKey).sorted().toList();
-        // Eight system-log read routes plus the five log detection engine reads (findings, chips, coverage, budget, one
+        // The system-log read routes, plus the log detection engine reads (findings, chips, coverage, budget, retention, one
         // finding), which share the action so the aiview action set stays what the PO decided, and the one suppression list
-        // read (design section 7.3), whose writes are their own security_admin actions.
-        assertEquals(8 + 5 + 1, mapped.size(), mapped.toString());
-        assertEquals(5, mapped.stream().filter(r -> r.contains("/api/v2/log-findings")).count(), mapped.toString());
+        // read (design section 7.3), whose writes are their own security_admin actions. The finding reads are named, not
+        // counted: a new finding read must be added here and in LogFindingSecurityRouteTest.
+        Set<String> findingReads = Set.of("GET /api/v2/log-findings", "GET /api/v2/log-findings/chips",
+                "GET /api/v2/log-findings/coverage", "GET /api/v2/log-findings/budget",
+                "GET /api/v2/log-findings/retention", "GET /api/v2/log-findings/*");
+        assertEquals(findingReads, mapped.stream().filter(r -> r.contains("/api/v2/log-findings"))
+                .collect(java.util.stream.Collectors.toSet()), mapped.toString());
+        assertEquals(ROUTES.size() + findingReads.size() + 1, mapped.size(), mapped.toString());
         assertEquals(1, mapped.stream().filter(r -> r.contains("/api/v2/log-suppressions")).count(), mapped.toString());
         assertTrue(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.values().stream()
                 .noneMatch(ActionRegistry.SYSTEM_LOG_READ_UNMASKED::equals));

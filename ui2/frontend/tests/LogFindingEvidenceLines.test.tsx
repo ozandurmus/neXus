@@ -144,3 +144,37 @@ describe("LogFindingEvidenceLines", () => {
     expect(cliCommand({ chunk_id: "c", offset: 5, length: 3 })).toBe("syslog-view c offset=5 limit=1024");
   });
 });
+
+describe("LogFindingEvidenceLines evidence state (design 8.5)", () => {
+  const stated = (p: ReturnType<typeof pointers>, state: "AVAILABLE" | "EXPIRED" | "UNKNOWN" | undefined) => render(
+    <ThemeProvider theme={m3Theme}>
+      <JobWindowContext.Provider value={{ open: true, label: null }}><LogFindingEvidenceLines pointers={p} evidenceState={state} /></JobWindowContext.Provider>
+    </ThemeProvider>);
+
+  it("says the evidence expired and that the counts are kept, with or without pointers, and reads nothing by itself", () => {
+    stated(pointers(2), "EXPIRED");
+    expect(screen.getByTestId("finding-evidence-expired").textContent).toBe("Evidence expired; the counts above are kept");
+    expect(mocks.read).not.toHaveBeenCalled();
+  });
+
+  it("shows the expiry sentence even when the finding holds no pointer", () => {
+    stated([], "EXPIRED");
+    expect(screen.getByTestId("finding-evidence-expired").textContent).toBe("Evidence expired; the counts above are kept");
+  });
+
+  it("an unreadable evidence state reads UNKNOWN and never the expiry sentence", () => {
+    stated(pointers(1), "UNKNOWN");
+    expect(screen.getByTestId("finding-evidence-unknown").textContent).toContain("UNKNOWN");
+    expect(screen.queryByTestId("finding-evidence-expired")).toBeNull();
+    expect(document.body.textContent).not.toContain("Evidence expired");
+  });
+
+  it("an available or unstated state shows no state sentence and nothing for no pointers", () => {
+    const first = stated(pointers(1), "AVAILABLE");
+    expect(screen.queryByTestId("finding-evidence-expired")).toBeNull();
+    expect(screen.queryByTestId("finding-evidence-unknown")).toBeNull();
+    first.unmount();
+    const second = stated([], undefined);
+    expect(second.container.textContent).toBe("");
+  });
+});

@@ -18,7 +18,7 @@ import pytest
 
 from tools.delivery import lane_harness as lh
 from tools.delivery import pretest_scope
-from tools.tests.test_lane_harness import (FAKE_BIN_MODE, PRE, REAL_MANIFEST, commit, fake_npx, git, repo, run_harness,  # noqa: F401
+from tools.tests.test_lane_harness import (FAKE_BIN_MODE, mac_carrier_by_default, PRE, REAL_MANIFEST, commit, fake_npx, git, repo, run_harness,  # noqa: F401
                                           statuses, write)
 
 ROOT = Path(__file__).resolve().parents[2]

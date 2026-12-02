@@ -1053,6 +1053,15 @@
       "priority": "P2",
       "target": "docs/design/FAILOVER_EXECUTION_CP_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__retention",
+      "category": "engineering",
+      "title": "Log detection retention (design 8.5): expire old findings and coverage, roll event counts up to days, show what is kept",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

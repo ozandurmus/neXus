@@ -85,6 +85,14 @@ def statuses(report: dict) -> dict:
     return {check["id"]: check["status"] for check in report["checks"]}
 
 
+@pytest.fixture(autouse=True)
+def mac_carrier_by_default(tmp_path, monkeypatch):
+    """The harness's default carrier is HOST-A (class 21); these tests drive the Mac steps unless they ask for hosta, and
+    the Mac Gradle slot lives in the test's own directory."""
+    monkeypatch.setenv("NEXUS_HARNESS_CARRIER", "mac")
+    monkeypatch.setenv("NEXUS_MAC_GRADLE_LOCK", str(tmp_path / "mac-gradle.lock"))
+
+
 PRE = [{"id": "preconditions", "builtin": "preconditions"}]
 FAKE_BIN_MODE = stat.S_IRWXU
 
@@ -766,7 +774,8 @@ def test_carrier_hosta_runner_error_falls_back_to_the_mac(carrier, exit_code, an
     commit(repo)
     code, report, calls = carrier["run"](exit_code, answer, "--jobs", "1")
     checks = checks_by_id(report)
-    assert code == 0 and len(calls) == 1
+    # class 21: an unreachable or erroring runner is asked once more; a host that cannot run this tree (3) is not
+    assert code == 0 and len(calls) == (1 if exit_code == 3 else 2)
     assert report["carrier"] == "mac-fallback" and report["hosta_run"]["used"] == "mac-fallback"
     assert any(note.startswith("carrier=mac-fallback") for note in report["notes"])
     for step_id in ("java_scoped", "frontend_vitest"):
@@ -805,12 +814,12 @@ def test_carrier_hosta_passes_the_mac_scope(carrier):
     assert code == 0 and "--integration" not in calls[0] and statuses(report)["integration"] == "skipped"
 
 
-def test_carrier_mac_is_the_default_and_never_calls_the_runner(carrier, tmp_path):
+def test_carrier_mac_never_calls_the_runner(carrier, tmp_path):
     repo = carrier["repo"]
     write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
     commit(repo)
     state = tmp_path / "stub-state"
-    code, report = run_harness(repo, tmp_path, PRE + CARRIED_STEPS, "--jobs", "1",
+    code, report = run_harness(repo, tmp_path, PRE + CARRIED_STEPS, "--jobs", "1", "--carrier", "mac",
                                hosta_carrier_cmd=["{python}", str(tmp_path / "hosta_stub.py"), str(state)])
     assert code == 0 and report["carrier"] == "mac" and not (state / "calls").exists()
     assert "carrier" not in checks_by_id(report)["java_scoped"].get("extra", {})

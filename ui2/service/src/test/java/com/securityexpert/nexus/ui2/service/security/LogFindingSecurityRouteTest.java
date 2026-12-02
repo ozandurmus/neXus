@@ -36,7 +36,8 @@ class LogFindingSecurityRouteTest {
     private static final String BASE = "/api/v2/log-findings";
     private static final Map<String, String> READS = Map.of(
             "GET " + BASE, "list", "GET " + BASE + "/chips", "chips", "GET " + BASE + "/coverage", "coverage",
-            "GET " + BASE + "/budget", "budget", "GET " + BASE + "/" + "a".repeat(32), "one");
+            "GET " + BASE + "/budget", "budget", "GET " + BASE + "/retention", "retention",
+            "GET " + BASE + "/" + "a".repeat(32), "one");
 
     @Test
     void theActionsAreRegisteredWithTheirRoles() {

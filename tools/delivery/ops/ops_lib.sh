@@ -132,6 +132,30 @@ vitest_gate() {
   echo "vitest-FAIL (re-run of $ff failed)"; return 1
 }
 
+# ---- the Mac Gradle slot (failure class 21, G1611) ------------------------------------------------------------------------
+# Eight lanes of Gradle daemons killed each other on the Mac ("Gradle build daemon disappeared unexpectedly"). HOST-A
+# carries the test load; whatever still runs Gradle on the Mac (a fallback, ProjectPlanReaderTest, a flaky re-run) takes
+# this one slot first: a mkdir lock holding the owner's pid, the protocol of lane_harness.mac_gradle_slot, so the harness
+# and jt.sh exclude each other. A lock whose owner is gone is taken over.
+OPS_MAC_GRADLE_LOCK=${NEXUS_MAC_GRADLE_LOCK:-/tmp/nexus-mac-gradle.lock}
+MAC_GRADLE_HELD=""
+mac_gradle_lock_stale() {
+  local pid; pid=$(cat "$OPS_MAC_GRADLE_LOCK/pid" 2>/dev/null)
+  if [ -z "$pid" ]; then [ $(( $(date +%s) - $(file_mtime "$OPS_MAC_GRADLE_LOCK") )) -gt 30 ]; return; fi
+  ! kill -0 "$pid" 2>/dev/null
+}
+mac_gradle_lock() {
+  while ! mkdir "$OPS_MAC_GRADLE_LOCK" 2>/dev/null; do
+    mac_gradle_lock_stale && { rm -rf "$OPS_MAC_GRADLE_LOCK"; continue; }
+    sleep "${NEXUS_MAC_GRADLE_POLL_S:-5}"
+  done
+  echo $$ > "$OPS_MAC_GRADLE_LOCK/pid"; MAC_GRADLE_HELD=1
+}
+mac_gradle_unlock() { [ -n "$MAC_GRADLE_HELD" ] && rm -rf "$OPS_MAC_GRADLE_LOCK"; MAC_GRADLE_HELD=""; return 0; }
+# infra_death <log-file>: 0 when a failed Gradle run's log shows the process died of infrastructure, not a test.
+INFRA_DEATH_RE='Gradle build daemon disappeared unexpectedly|Out of memory: Kill|Killed: 9|Cannot allocate memory|unable to create (new )?native thread|There is insufficient memory for the Java Runtime|Could not create the Java Virtual Machine'
+infra_death() { grep -qE "$INFRA_DEATH_RE" "$1" 2>/dev/null; }
+
 # ---- lane briefs (shared by ship-runner.sh and b-review.sh) -------------------------------------------------------------
 # lane_brief <name> <base> <text> [extra meta lines...]: queue one lane (Sonnet, engine claude) under a standard name.
 lane_brief() {

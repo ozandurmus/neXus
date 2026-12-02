@@ -23,6 +23,15 @@ pretest_decide() {
     PRETEST_PATH=ran; PRETEST_WHY=${why:-no batch items given}; echo "PRETEST ran: $PRETEST_WHY"
   fi
 }
+# pretest_record <jt-output>: the line for the ship log (class 21, G1611): where the pretest ran and for how long. jt.sh's
+# last PRETEST-CARRIER line (carrier=hosta | mac-fallback | mac, duration_s=N); no such line = the smoke of a reused
+# harness report (the tests ran in the lane harness) or a pretest command that does not say.
+pretest_record() {
+  local line; line=$(grep '^PRETEST-CARRIER ' "$1" 2>/dev/null | tail -1)
+  if [ -n "$line" ]; then echo "PRETEST ${line#PRETEST-CARRIER }"
+  elif [ "${PRETEST_PATH:-ran}" = reused ]; then echo "PRETEST carrier=none (smoke only; the tests ran in the lane harness)"
+  else echo "PRETEST carrier=unknown"; fi
+}
 # pretest_green <jt-output>: the jt.sh verdict (fail closed: no "failures 0" line is a failure).
 pretest_green() { grep -q "failures 0" "$1" && ! grep -qE "FAIL COMPILE|tsc-FAIL|tools-FAIL|vitest-FAIL" "$1"; }
 PRETEST_SMOKE_DEFAULT='python3 -m pytest -q -p no:cacheprovider tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py && python3 tools/delivery/build_history_index.py --check && python3 tools/delivery/project_queue.py check'
@@ -40,6 +49,8 @@ pretest_execute() {
   bash "${NEXUS_JT:-$OPS_DIR/jt.sh}" "$1" "$2" "$3" > "$4" 2>&1
   pretest_green "$4"
 }
+# pretest_run_recorded <worktree> <scope> <base-ref> <output>: pretest_execute, then its carrier line into the ship log.
+pretest_run_recorded() { pretest_execute "$@"; local rc=$?; pretest_record "$4" >> "$OUT"; return $rc; }
 # prev_failed_after_merge <previous-out-file>: 0 when that ship merged (its log, <out>.log beside <out>.out, has the
 # "merged" line) and ended FAILED, not SHIPPED.
 prev_failed_after_merge() {
@@ -108,7 +119,7 @@ SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --b
 # NEXUS_PRETEST_FULL=1 asks for the full suite: never reuse then.
 ITEMS=${NEXUS_SHIP_ITEMS-$OPS_STATE/ship-queue/inflight/${LOG#ship-}}; [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && ITEMS=""
 pretest_decide $W "$ITEMS" >> $OUT
-( if pretest_execute $W "$SCOPE" "$M" $S/pretest-$LOG.out; then
+( if pretest_run_recorded $W "$SCOPE" "$M" $S/pretest-$LOG.out; then
     [ -n "$AFTER" ] && until grep -q "^DONE" "$AFTER" 2>/dev/null; do sleep 15; done
     # The ship ahead was rolled back: main still holds its change until the queued revert ships, so do not merge on it.
     if [ -n "$AFTER" ] && grep -q "^ROLLED BACK" "$AFTER"; then echo "FAIL previous ship rolled back; not merged on top of it" > $VERDICT
