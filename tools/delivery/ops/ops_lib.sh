@@ -170,3 +170,11 @@ lane_brief() {
   ops_log "queued lane $nn (base $base)"
   LAST_LANE_BRIEF=$nn
 }
+
+# pipeline_state_tick: refresh the pipeline snapshot and push it to HOST-A for the watchdog (hosta_pipeline_watchdog.py).
+# Detached and bounded (15 s inside pipeline_state.py); every failure is ignored, a runner never waits on it.
+pipeline_state_tick() {
+  [ -f "$OPS_DIR/pipeline_state.py" ] || return 0
+  ( python3 "$OPS_DIR/pipeline_state.py" --state "$OPS_STATE" --push >/dev/null 2>&1 & ) 2>/dev/null
+  return 0
+}

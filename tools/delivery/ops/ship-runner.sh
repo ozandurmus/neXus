@@ -618,6 +618,7 @@ ship_main() {
     for d in "$SQ"/inflight/*/; do [ -d "$d" ] && finish_batch "$(basename "$d")"; done
     for d in "$SQ"/isolating/*/; do [ -d "$d" ] && finish_isolation "$(basename "$d")"; done
     self_update_if_idle
+    pipeline_state_tick
     sweep_lane_wts
     stamp_stages
     [ -e "$SQ/PAUSED" ] && { sleep 60; continue; }

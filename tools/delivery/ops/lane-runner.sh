@@ -589,6 +589,7 @@ lane_main() {
   while true; do
     lane_self_check
     finish_pass
+    pipeline_state_tick
     # PAUSED: no new lane starts (2026-11-20: agy quota exhausted and headless claude auth expired drained the queue).
     if [ -e "$Q/PAUSED" ]; then sleep 60; continue; fi
     # PAUSED_UNTIL: a usage limit (class 15) pauses lane starts until the reset time it named.
