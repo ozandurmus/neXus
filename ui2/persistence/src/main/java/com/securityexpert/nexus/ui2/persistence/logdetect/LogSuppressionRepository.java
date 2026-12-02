@@ -15,15 +15,39 @@ import java.util.Optional;
 public interface LogSuppressionRepository {
     String RULE_KIND_MARKER = "MARKER";
     String RULE_KIND_TEMPLATE = "TEMPLATE";
+    String SCOPE_DEVICES = "DEVICES";
+    String SCOPE_COHORT = "COHORT";
 
     /**
      * One suppression. {@code revokedAt} is null while it was never revoked; an expired one has {@code expiresAt} in the
-     * past. The reasons are bounded operator text.
+     * past. The reasons are bounded operator text. {@code scope} is {@code DEVICES} (a list of 1 to 20 device ids, no cohort
+     * words) or {@code COHORT} (no device ids; {@code cohortVendor} and {@code cohortSourceKey} are closed words: the
+     * devices-table vendor word and the log source key, design 6.4 and PO record 2026-11-24 row 10).
      */
-    record SuppressionRow(String suppressionId, String ruleKind, String ruleKey, List<String> deviceIds, String reason,
-            String createdBy, Instant createdAt, Instant expiresAt, Instant revokedAt, String revokedBy, String revokeReason) {
+    record SuppressionRow(String suppressionId, String ruleKind, String ruleKey, String scope, List<String> deviceIds,
+            String cohortVendor, String cohortSourceKey, String reason, String createdBy, Instant createdAt, Instant expiresAt,
+            Instant revokedAt, String revokedBy, String revokeReason) {
         public SuppressionRow {
             deviceIds = List.copyOf(deviceIds);
+        }
+
+        /** A suppression on a list of devices (scope {@code DEVICES}). */
+        public SuppressionRow(String suppressionId, String ruleKind, String ruleKey, List<String> deviceIds, String reason,
+                String createdBy, Instant createdAt, Instant expiresAt, Instant revokedAt, String revokedBy, String revokeReason) {
+            this(suppressionId, ruleKind, ruleKey, SCOPE_DEVICES, deviceIds, null, null, reason, createdBy, createdAt, expiresAt,
+                    revokedAt, revokedBy, revokeReason);
+        }
+
+        /** A suppression on the cohort of one vendor and one log source (scope {@code COHORT}). */
+        public static SuppressionRow cohort(String suppressionId, String ruleKind, String ruleKey, String vendor, String sourceKey,
+                String reason, String createdBy, Instant createdAt, Instant expiresAt, Instant revokedAt, String revokedBy,
+                String revokeReason) {
+            return new SuppressionRow(suppressionId, ruleKind, ruleKey, SCOPE_COHORT, List.of(), vendor, sourceKey, reason,
+                    createdBy, createdAt, expiresAt, revokedAt, revokedBy, revokeReason);
+        }
+
+        public boolean isCohort() {
+            return SCOPE_COHORT.equals(scope);
         }
 
         /** {@code ACTIVE}, {@code EXPIRED} or {@code REVOKED} at {@code now}: a revoked one stays revoked after its expiry. */
@@ -47,6 +71,18 @@ public interface LogSuppressionRepository {
 
     /** Active suppressions (not revoked, not expired at {@code now}), or with {@code includeInactive} the expired and revoked ones too; newest first, at most 500. */
     List<SuppressionRow> list(boolean includeInactive, Instant now);
+
+    /**
+     * The stored vendor word of a device ({@code devices.vendor_hint}), or empty when the device is not stored. A cohort
+     * suppression never holds a finding of a device whose vendor is not stored.
+     */
+    Optional<String> deviceVendor(String deviceId);
+
+    /**
+     * How many devices the cohort of {@code vendor} and {@code sourceKey} has in the stored log coverage today: distinct
+     * devices of that stored vendor with a coverage row of that source. Zero means the cohort names no device.
+     */
+    int cohortDevices(String vendor, String sourceKey);
 
     /** For each of the findings that an active suppression holds now: the suppression's reference. Findings not held are absent. */
     Map<String, Reference> referencesFor(Collection<String> findingIds);

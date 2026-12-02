@@ -28,16 +28,23 @@ public final class JooqLogSuppressionRepository implements LogSuppressionReposit
     public static final String UNSUPPRESS_ACTION = "log_finding_unsuppress";
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final int MAX_LIST = 500;
-    private static final String COLUMNS = "suppression_id, rule_kind, rule_key, array_to_string(device_ids, ',') as device_ids, "
-            + "reason, created_by, created_at, expires_at, revoked_at, revoked_by, revoke_reason";
+    /** What device_ids holds for a cohort row (V294 keeps V282's one-to-twenty device check); never a valid device id, never read. */
+    private static final String COHORT_PLACEHOLDER = "*";
+    private static final String COLUMNS = "suppression_id, rule_kind, rule_key, scope, array_to_string(device_ids, ',') as device_ids, "
+            + "cohort_vendor, cohort_source_key, reason, created_by, created_at, expires_at, revoked_at, revoked_by, revoke_reason";
 
     /**
      * Whether the suppression {@code sp} (an active one) holds the finding {@code f}: the rule key names the finding's
-     * marker (layer A) or template (layer B), the device is listed, and a layer-A finding of severity weight 1.0 (an S = 1.0
+     * marker (layer A) or template (layer B), the device is listed (scope DEVICES) or the finding's device has the stored vendor
+     * {@code cohort_vendor} and the finding's source key is {@code cohort_source_key} (scope COHORT; a device with no stored
+     * vendor is never held), and a layer-A finding of severity weight 1.0 (an S = 1.0
      * marker) is never held, whatever a row says (design section 7.3). Both aliases are fixed: {@code f} is
      * {@code log_finding}, {@code sp} is {@code log_finding_suppression}.
      */
-    static final String HOLDS = "sp.revoked_at is null and sp.expires_at > now() and f.device_id = any(sp.device_ids) "
+    static final String HOLDS = "sp.revoked_at is null and sp.expires_at > now() "
+            + "and ((sp.scope = 'DEVICES' and f.device_id = any(sp.device_ids)) "
+            + "or (sp.scope = 'COHORT' and f.source_key = sp.cohort_source_key and exists "
+            + "(select 1 from devices dv where dv.device_id = f.device_id and dv.vendor_hint = sp.cohort_vendor))) "
             + "and not (f.layer = 'A' and f.severity_weight >= 1.0) "
             + "and ((sp.rule_kind = 'MARKER' and f.layer = 'A' and f.marker_id = sp.rule_key) "
             + "or (sp.rule_kind = 'TEMPLATE' and f.layer = 'B' and f.template_id = sp.rule_key))";
@@ -63,11 +70,13 @@ public final class JooqLogSuppressionRepository implements LogSuppressionReposit
         for (String d : row.deviceIds()) {
             if (!ID.matcher(d).matches()) throw new IllegalArgumentException("device id outside the closed character set");
         }
+        String devices = row.isCohort() ? COHORT_PLACEHOLDER : String.join(",", row.deviceIds());
         return audited.inTransaction(actorFingerprint, SUPPRESS_ACTION, dsl -> {
-            dsl.execute("insert into log_finding_suppression(suppression_id, rule_kind, rule_key, device_ids, reason, created_by, "
-                    + "created_at, expires_at) values ({0}, {1}, {2}, cast({3} as text[]), {4}, {5}, {6}, {7})",
-                    row.suppressionId(), row.ruleKind(), row.ruleKey(), "{" + String.join(",", row.deviceIds()) + "}",
-                    row.reason(), actorFingerprint, utc(row.createdAt()), utc(row.expiresAt()));
+            dsl.execute("insert into log_finding_suppression(suppression_id, rule_kind, rule_key, scope, device_ids, cohort_vendor, "
+                    + "cohort_source_key, reason, created_by, created_at, expires_at) "
+                    + "values ({0}, {1}, {2}, {8}, cast({3} as text[]), cast({9} as text), cast({10} as text), {4}, {5}, {6}, {7})",
+                    row.suppressionId(), row.ruleKind(), row.ruleKey(), "{" + devices + "}",
+                    row.reason(), actorFingerprint, utc(row.createdAt()), utc(row.expiresAt()), row.scope(), row.cohortVendor(), row.cohortSourceKey());
             return select(dsl, row.suppressionId()).orElseThrow();
         });
     }
@@ -114,16 +123,31 @@ public final class JooqLogSuppressionRepository implements LogSuppressionReposit
         });
     }
 
+    @Override
+    public Optional<String> deviceVendor(String deviceId) {
+        return transactions.inTransaction(dsl -> dsl.fetchOptional("select vendor_hint from devices where device_id = {0}", deviceId)
+                .map(r -> r.get("vendor_hint", String.class)).filter(v -> !v.isBlank()));
+    }
+
+    @Override
+    public int cohortDevices(String vendor, String sourceKey) {
+        return transactions.inTransaction(dsl -> dsl.fetchOne("select count(distinct c.device_id) as n from log_coverage c "
+                + "join devices dv on dv.device_id = c.device_id where dv.vendor_hint = {0} and c.source_key = {1}",
+                vendor, sourceKey).get("n", Integer.class));
+    }
+
     private static Optional<SuppressionRow> select(DSLContext dsl, String id) {
         return dsl.fetchOptional("select " + COLUMNS + " from log_finding_suppression where suppression_id = {0}", id)
                 .map(JooqLogSuppressionRepository::row);
     }
 
     private static SuppressionRow row(Record r) {
-        String devices = r.get("device_ids", String.class);
+        String devices = "COHORT".equals(r.get("scope", String.class)) ? null : r.get("device_ids", String.class);
         return new SuppressionRow(r.get("suppression_id", String.class), r.get("rule_kind", String.class),
-                r.get("rule_key", String.class), devices == null || devices.isEmpty() ? List.of() : Arrays.asList(devices.split(",")),
-                r.get("reason", String.class), r.get("created_by", String.class), instant(r, "created_at"), instant(r, "expires_at"),
+                r.get("rule_key", String.class), r.get("scope", String.class),
+                devices == null || devices.isEmpty() ? List.of() : Arrays.asList(devices.split(",")),
+                r.get("cohort_vendor", String.class), r.get("cohort_source_key", String.class), r.get("reason", String.class),
+                r.get("created_by", String.class), instant(r, "created_at"), instant(r, "expires_at"),
                 instant(r, "revoked_at"), r.get("revoked_by", String.class), r.get("revoke_reason", String.class));
     }
 

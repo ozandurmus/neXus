@@ -23,11 +23,14 @@ class InMemoryLogSuppressionRepository implements LogSuppressionRepository {
     final List<String> audit = new ArrayList<>();
     Supplier<Instant> now = Instant::now;
     Supplier<Collection<FindingRow>> findings = List::of;
+    /** The stored vendor word of a device (a device absent here has no stored vendor) and the devices with coverage per vendor|source. */
+    final Map<String, String> vendors = new LinkedHashMap<>();
+    final Map<String, Integer> cohortSizes = new LinkedHashMap<>();
 
     /** Whether an active suppression holds the finding at the repository's clock. */
     boolean holds(FindingRow f) {
         Instant at = now.get();
-        return rows.stream().anyMatch(s -> LogSuppressionRules.holds(s, f, at));
+        return rows.stream().anyMatch(s -> LogSuppressionRules.holds(s, f, vendors.get(f.deviceId()), at));
     }
 
     @Override
@@ -47,8 +50,8 @@ class InMemoryLogSuppressionRepository implements LogSuppressionRepository {
         for (int i = 0; i < rows.size(); i++) {
             SuppressionRow r = rows.get(i);
             if (!r.suppressionId().equals(id) || r.revokedAt() != null) continue;
-            SuppressionRow revoked = new SuppressionRow(r.suppressionId(), r.ruleKind(), r.ruleKey(), r.deviceIds(), r.reason(),
-                    r.createdBy(), r.createdAt(), r.expiresAt(), at, actor, reason);
+            SuppressionRow revoked = new SuppressionRow(r.suppressionId(), r.ruleKind(), r.ruleKey(), r.scope(), r.deviceIds(),
+                    r.cohortVendor(), r.cohortSourceKey(), r.reason(), r.createdBy(), r.createdAt(), r.expiresAt(), at, actor, reason);
             rows.set(i, revoked);
             audit.add(actor + "|UNSUPPRESS|" + id);
             return Optional.of(revoked);
@@ -63,12 +66,22 @@ class InMemoryLogSuppressionRepository implements LogSuppressionRepository {
     }
 
     @Override
+    public Optional<String> deviceVendor(String deviceId) {
+        return Optional.ofNullable(vendors.get(deviceId));
+    }
+
+    @Override
+    public int cohortDevices(String vendor, String sourceKey) {
+        return cohortSizes.getOrDefault(vendor + "|" + sourceKey, 0);
+    }
+
+    @Override
     public Map<String, Reference> referencesFor(Collection<String> findingIds) {
         Map<String, Reference> out = new LinkedHashMap<>();
         Instant at = now.get();
         for (FindingRow f : findings.get()) {
             if (!findingIds.contains(f.findingId())) continue;
-            rows.stream().filter(s -> LogSuppressionRules.holds(s, f, at)).findFirst()
+            rows.stream().filter(s -> LogSuppressionRules.holds(s, f, vendors.get(f.deviceId()), at)).findFirst()
                     .ifPresent(s -> out.put(f.findingId(), new Reference(s.suppressionId(), s.reason(), s.expiresAt(), "ACKNOWLEDGED".equals(f.reviewState()))));
         }
         return out;
