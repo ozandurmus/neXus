@@ -16,12 +16,14 @@ public final class ReadinessCheckView {
     /** "Traffic and ARP (information)": check 10 of Cisco ASA and FortiGate, check 8 of Palo Alto. Never blocking. */
     private static final int TRAFFIC_ARP=10,PAN_TRAFFIC_ARP=8;
     private static final String TRAFFIC_ARP_TITLE="Traffic and ARP (information)";
+    /** FortiGate failover runs (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §9): what the switch measured. Never blocking. */
+    private static final int FGT_SWITCH_MEASUREMENT=11;
 
     public static Map<String,Object> fields(String vendor,int no,String member,String status,JsonNode d,Instant observedAt) {
         if ("cisco_asa".equals(vendor)) return Map.of("title",asaTitle(no),"member",member,"result",status,
             "blocking",no!=9 && no!=TRAFFIC_ARP,"summary",asaSummary(no,status,d));
         if ("fortinet".equals(vendor)) return Map.of("title",fgtTitle(no),"member",member,"result",status,
-            "blocking",no!=6 && no!=9 && no!=TRAFFIC_ARP,"summary",fgtSummary(no,status,d));
+            "blocking",no!=6 && no!=9 && no!=TRAFFIC_ARP && no!=FGT_SWITCH_MEASUREMENT,"summary",fgtSummary(no,status,d));
         boolean pan="palo_alto".equals(vendor);
         // A VSX chassis has no traffic interface in VS0: each Virtual System's unit measures its own traffic.
         boolean perVirtualSystem=!pan && no==8 && "NOT_EVALUATED".equals(status)
@@ -57,8 +59,20 @@ public final class ReadinessCheckView {
             case 1 -> "HA mode and members"; case 2 -> "Heartbeat links"; case 3 -> "Monitored interfaces";
             case 4 -> "Configuration sync"; case 5 -> "Session pickup"; case 6 -> "Sessions carried (not evaluated yet)";
             case 7 -> "Version parity"; case 8 -> "Switch preconditions"; case 9 -> "Last failover (information)";
-            case TRAFFIC_ARP -> TRAFFIC_ARP_TITLE; default -> "Check";
+            case TRAFFIC_ARP -> TRAFFIC_ARP_TITLE; case FGT_SWITCH_MEASUREMENT -> "Switch measurement (information)"; default -> "Check";
         };
+    }
+    /** The switch measurement in words: the settle time, the session behaviour and the poll counts (counts only). */
+    private static String fgtMeasurement(String status,JsonNode d) {
+        String dropped=switch(d.path("sessionDropped").asText()) {
+            case "true" -> "the session to the device dropped after the command";
+            case "false" -> "the device answered the command";
+            default -> "whether the session dropped is unknown (no answer before the timeout)";
+        };
+        String polls=d.path("polls").asInt()+" polls, "+d.path("unreachablePolls").asInt()+" without an answer";
+        if ("PASS".equals(status) && d.path("settleSeconds").isNumber())
+            return "New roles confirmed "+d.path("settleSeconds").asLong()+" s after the command; "+dropped+"; "+polls;
+        return "New roles not confirmed within "+d.path("budgetSeconds").asLong()+" s; "+dropped+"; "+polls;
     }
     /** FortiGate: reason codes and counts only, and always "as the primary reports"; never a serial, host name, address or version. */
     private static String fgtSummary(int no,String status,JsonNode d) {
@@ -86,13 +100,14 @@ public final class ReadinessCheckView {
             case 6 -> "Not evaluated yet";
             case 7 -> pass ? "Same software version on both members (derived: health OK and both in sync, as the primary reports)"
                 : "The primary cannot report its secondary's software version";
-            case 8 -> pass ? "Override disabled, secondary uptime above the margin, no failover flag latched"
+            case 8 -> pass ? "Override disabled and no failover flag latched (HA uptime against the margin: information)"
                 : "UNKNOWN".equals(status) ? "Override, uptime or failover flag missing or not recognised"
                 : "OVERRIDE_ENABLED".equals(reason) ? "Override is enabled" : "FAILOVER_FLAG_LATCHED".equals(reason) ? "A failover flag is latched"
                 : "Secondary uptime is below the margin";
             case 9 -> "WARN".equals(status) ? "Last failover less than 6 hours ago"
                 : pass ? "Last failover more than 6 hours ago" : "Last failover time not available";
             case TRAFFIC_ARP -> trafficArpSummary(d,true);
+            case FGT_SWITCH_MEASUREMENT -> fgtMeasurement(status,d);
             default -> "Check result unavailable";
         };
     }

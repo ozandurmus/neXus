@@ -25,6 +25,7 @@ import { isActiveRole, isStandbyRole, observedRoles, readinessStopReason } from 
 import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FailoverHistory } from "./FailoverHistory";
 import { FailoverRunView } from "./FailoverRunView";
+import { FgtExecutionSwitchControl } from "./FgtExecutionSwitchControl";
 import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, reasonLine } from "./failoverRowModel";
 import { DEFAULT_VALIDITY_MINUTES, VALIDITY_MINUTES, WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX, recoveryLabel } from "./failoverShared";
 import { useFailoverUnit } from "./useFailoverUnit";
@@ -98,6 +99,7 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         </Box>
       </Box>
       {unit.refusalReason && <Typography color="error" data-unit-refusal title={unit.refusalReason}>{refusalWords(unit)}</Typography>}
+      {unit.vendor === "fortinet" && <FgtExecutionSwitchControl onChanged={onRefreshUnits} />}
       {uf.executionDisabled
         ? <>
           <Typography variant="body2" data-failover-execution-disabled title={unit.failoverRefusal ?? "FAILOVER_VENDOR_NOT_AVAILABLE"}>
@@ -164,8 +166,13 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         </Box>
         {allVirtualSystems && <Typography data-sequence-warning>Every virtual system of this chassis is failed over one after another (never in parallel: one failover write at a time across the fleet), in VSID order, each in its own run with its own pre-checks, switch, post-checks and return. VS0 is not part of it. The sequence stops at the first virtual system that does not succeed.</Typography>}
         {chassis && !allVirtualSystems && <Typography data-vs0-scope>VS0 fails over on its own. It is checked and confirmed on VS0 alone; the virtual systems are separate units and do not have to move with it.</Typography>}
-        <Typography>Intended role swap: current active becomes DOWN/suspended; current standby/passive becomes active. The former active is then returned to standby/passive after successful checks.</Typography>
-        <Typography>Traffic may be interrupted. The run may stop with one member DOWN. Intervention may be required.</Typography>
+        {unit.vendor === "fortinet"
+          ? <><Typography data-fgt-failover-scope>Intended role swap: the primary's HA uptime is reset (diagnose sys ha reset-uptime, HA override disabled), so the
+            secondary becomes primary. The former primary stays secondary; there is no return step and {PRODUCT_NAME} never fails back by itself.</Typography>
+            <Typography>Traffic may be interrupted while the roles move. The session to the cluster address may drop; {PRODUCT_NAME} then reconnects and waits
+              for the new roles. If they are not confirmed in time the run stops as unknown and needs a person.</Typography></>
+          : <><Typography>Intended role swap: current active becomes DOWN/suspended; current standby/passive becomes active. The former active is then returned to standby/passive after successful checks.</Typography>
+            <Typography>Traffic may be interrupted. The run may stop with one member DOWN. Intervention may be required.</Typography></>}
         <Typography data-failover-flow>{uf.single ? "The failover starts as soon as you confirm. Nothing more is asked."
           : singleAdmin === false ? "A second administrator must agree before anything is sent. The failover then starts from this page; nothing more is asked of you."
           : "The failover starts as soon as you confirm, unless your role needs a second administrator to agree first. Nothing more is asked of you."}</Typography>

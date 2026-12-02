@@ -172,9 +172,11 @@ class AiviewFailoverIncidentsSweepTest {
 
     /** Routes aiview must be refused on (401/403), with nothing in the refusal: NOT COVERED. */
     static final Set<String> MUST_BE_REFUSED = Set.of(
-            "GET /api/v2/asa-failover/incidents", "GET /api/v2/fgt-failover/incidents",
+            // FortiGate approvals and incidents are mapped since FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md (FROZEN):
+            // the Palo Alto read flow under CP_FAILOVER_READ, so they are swept like the Palo Alto routes, not refused.
+            "GET /api/v2/asa-failover/incidents",
             "GET /api/v2/asa-failover/config-syncs/*", "GET /api/v2/fgt-failover/config-syncs/*",
-            "GET /api/v2/asa-failover/approvals", "GET /api/v2/fgt-failover/approvals",
+            "GET /api/v2/asa-failover/approvals",
             "GET /api/v2/failover/*/executions/*");
 
     /** Reachable routes that answer a refusal and no record (status other than 200): NOT COVERED. */
@@ -184,10 +186,12 @@ class AiviewFailoverIncidentsSweepTest {
      * Reachable routes that answer HTTP 200 with an empty list in this test's boot because
      * {@code AsaFailoverReadinessSwitch} and {@code FgtFailoverReadinessSwitch} stay at their default {@code OFF}
      * ({@code CpFailoverService#runs}: {@code readinessUnavailable}): NOT COVERED here; covered with both readiness
-     * switches enabled in {@link AiviewRawVersusMaskedSweepTest}.
+     * switches enabled in {@link AiviewRawVersusMaskedSweepTest}. The FortiGate approvals view also answers 200 [] here:
+     * {@code CpFailoverService#approvals} lists nothing while FortiGate execution is not offered (the execution switch
+     * stays at its seeded OFF), even over the seeded FortiGate approval row.
      */
     static final Set<String> EMPTY_WITH_DEFAULT_READINESS_SWITCH = Set.of(
-            "GET /api/v2/asa-failover/runs", "GET /api/v2/fgt-failover/runs");
+            "GET /api/v2/asa-failover/runs", "GET /api/v2/fgt-failover/runs", "GET /api/v2/fgt-failover/approvals");
 
     /** Markers expected on every prefix's fleet summary ({@code CpFailoverController#summary} lists all five seeded pairs). */
     static final Set<String> SUMMARY_MARKERS = Set.of(
@@ -229,7 +233,8 @@ class AiviewFailoverIncidentsSweepTest {
             Map.entry("GET /api/v2/asa-failover/summary", SUMMARY_MARKERS),
             Map.entry("GET /api/v2/fgt-failover/summary", SUMMARY_MARKERS),
             Map.entry("GET /api/v2/cp-failover/approvals", Set.of("approval")),
-            Map.entry("GET /api/v2/pan-failover/approvals", Set.of("approval")));
+            Map.entry("GET /api/v2/pan-failover/approvals", Set.of("approval")),
+            Map.entry("GET /api/v2/fgt-failover/incidents", Set.of("incident-stopped")));
 
     private static Ui2PostgresFixture fixture;
     private static ConfigurableApplicationContext context;
@@ -423,6 +428,9 @@ class AiviewFailoverIncidentsSweepTest {
         readinessRun(repo, e, e.pan(), 1);
         readinessRun(repo, e, e.asa(), 1);
         readinessRun(repo, e, e.fgt(), 1);
+        // FortiGate approvals are readable since the FortiGate execution contract (FROZEN 2026-12-02): one request
+        // approval (no run): with the execution switch at its seeded OFF the approvals view must still show none of it.
+        requestApprovalOnly(repo, e, e.fgt());
         stoppedRunWithIncident(repo, e, e.cp1());
         stoppedRunWithIncident(repo, e, e.pan());
         seedConfigSync(e);
@@ -502,6 +510,13 @@ class AiviewFailoverIncidentsSweepTest {
         repo.state(decision.runId(), "DONE", "DONE", "READY", null, freeText(e, p, "readiness finished"));
         runIds.computeIfAbsent(p.name(), k -> new ArrayList<>()).add(decision.runId());
         markers.put(decision.runId(), "run-readiness");
+    }
+
+    private static void requestApprovalOnly(JooqCpFailoverRepository repo, Estate e, Pair p) {
+        var request = repo.createRequestApproval(UUID.randomUUID().toString(), p.cluster(), null, p.clusterId(), p.members(),
+                Instant.now().minusSeconds(60), Instant.now().plusSeconds(3600), freeText(e, p, "approval"), Ui2Rows.ACTOR,
+                p.vendor(), JooqCpFailoverRepository.ADMIN_SINGLE);
+        markers.put(request.approval().id(), "approval");
     }
 
     private static JooqCpFailoverRepository.Decision admitted(JooqCpFailoverRepository repo, Estate e, Pair p) {

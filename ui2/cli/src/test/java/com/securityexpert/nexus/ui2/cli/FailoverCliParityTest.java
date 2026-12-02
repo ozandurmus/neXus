@@ -67,6 +67,8 @@ class FailoverCliParityTest {
         table.put("POST /runs/{id}/resume-return/approve", new String[] {"failover-resume-approve", RUN, "RES-1"});
         table.put("GET /incidents", new String[] {"failover-incidents"});
         table.put("POST /runs/{id}/incident/release", new String[] {"failover-incident-release", RUN, "--reason", "r"});
+        table.put("GET /execution-switch", new String[] {"failover-execution-switch"});
+        table.put("POST /execution-switch", new String[] {"failover-execution-switch-set", "on", "--reason", "pilot 2026-12-02"});
         return table;
     }
 
@@ -176,7 +178,7 @@ class FailoverCliParityTest {
     void everyControllerRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(17, routes.size(), "the controller's mapping count changed; extend FailoverCli and this table: " + routes);
+        assertEquals(19, routes.size(), "the controller's mapping count changed; extend FailoverCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no FailoverCli command in this test's table");
@@ -192,8 +194,10 @@ class FailoverCliParityTest {
                 assertFalse(seen.isEmpty(), row.getValue()[0]);
                 Seen last = seen.get(seen.size() - 1);
                 assertEquals(row.getKey(), last.key(), "the command for " + row.getKey() + " must send exactly that route");
-                // The two configuration-sync commands are Palo Alto only; every other command defaults to Check Point.
-                String expectedPlane = row.getValue()[0].startsWith("failover-config-sync") ? PLANES.get("palo_alto") : PLANES.get("check_point");
+                // The two configuration-sync commands are Palo Alto only, the two execution-switch commands FortiGate only; every
+                // other command defaults to Check Point.
+                String expectedPlane = row.getValue()[0].startsWith("failover-config-sync") ? PLANES.get("palo_alto")
+                    : row.getValue()[0].startsWith("failover-execution-switch") ? PLANES.get("fortinet") : PLANES.get("check_point");
                 assertEquals(expectedPlane, last.plane(), row.getValue()[0] + " must reach its plane without a --vendor option");
                 // Only failover-start reads the approval list first; every other command is one call.
                 assertEquals("failover-start".equals(row.getValue()[0]) ? 2 : 1, seen.size(), row.getValue()[0]);
@@ -248,10 +252,10 @@ class FailoverCliParityTest {
     }
 
     @Test
-    @DisplayName("execution commands reach the Check Point and Palo Alto planes only")
+    @DisplayName("execution commands reach the Check Point, Palo Alto and FortiGate planes only (FortiGate: FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md)")
     void executionCommandsKeepTheirTwoPlanes(@TempDir Path home) throws Exception {
         withServer(home, (cli, seen) -> {
-            for (String vendor : List.of("check_point", "palo_alto")) {
+            for (String vendor : List.of("check_point", "palo_alto", "fortinet")) {
                 String plane = PLANES.get(vendor);
                 List<String[]> writes = List.of(
                         new String[] {"failover-incidents"},
@@ -300,6 +304,13 @@ class FailoverCliParityTest {
     @DisplayName("approve, revoke, start, incident release, resume and config sync send the bodies the screens send")
     void writeBodies(@TempDir Path home) throws Exception {
         withServer(home, (cli, seen) -> {
+            Seen fgtSwitch = one(cli, seen, "failover-execution-switch-set", "off", "--reason", "pilot finished");
+            assertEquals(PLANES.get("fortinet"), fgtSwitch.plane());
+            assertEquals("POST /execution-switch", fgtSwitch.key());
+            assertEquals("{\"enabled\":false,\"reason\":\"pilot finished\"}", fgtSwitch.body());
+            Seen fgtStart = lastOf(cli, seen, "failover-start", CLUSTER, UNIT, REQUEST, "--confirm-warning", "--vendor", "fortinet");
+            assertEquals(PLANES.get("fortinet"), fgtStart.plane());
+            assertTrue(fgtStart.body().contains("\"scheduledFor\":null"), "a FortiGate start is immediate");
             assertEquals("{\"clusterId\":\"" + CLUSTER + "\",\"unitId\":\"" + UNIT + "\",\"revision\":3}",
                     one(cli, seen, "failover-approve", REQUEST, CLUSTER, UNIT, "3").body());
             Seen revoke = one(cli, seen, "failover-revoke-approval", REQUEST);
@@ -370,7 +381,7 @@ class FailoverCliParityTest {
     }
 
     @Test
-    @DisplayName("usage errors exit 2 and send nothing, including execution commands on Cisco ASA or FortiGate")
+    @DisplayName("usage errors exit 2 and send nothing, including execution commands on Cisco ASA")
     void usageErrorsSendNothing(@TempDir Path home) throws Exception {
         List<String[]> bad = new ArrayList<>(List.of(
                 new String[] {"failover-summary", "--vendor", "juniper"},
@@ -403,8 +414,13 @@ class FailoverCliParityTest {
                 new String[] {"failover-resume-approve", RUN},
                 new String[] {"failover-config-sync", CLUSTER, UNIT, "--source", "DEV-A"},
                 new String[] {"failover-config-sync-status"}));
+        bad.add(new String[] {"failover-execution-switch-set", "maybe", "--reason", "pilot 2026-12-02"});
+        bad.add(new String[] {"failover-execution-switch-set", "on"});
+        bad.add(new String[] {"failover-execution-switch", "--vendor", "fortinet"});
+        bad.add(new String[] {"failover-request-approval", CLUSTER, UNIT, "--reason", "r", "--until", "2026-12-01T10:00:00Z", "--operation",
+                "FAILOVER_ALL_VIRTUAL_SYSTEMS", "--vendor", "fortinet"});
         // Execution commands on a readiness-only vendor fail at argument parsing: SecurityWebMvcConfig maps none of them there.
-        for (String vendor : List.of("cisco_asa", "fortinet")) {
+        for (String vendor : List.of("cisco_asa")) {
             for (String[] args : List.of(
                     new String[] {"failover-incidents"},
                     new String[] {"failover-approvals", CLUSTER, UNIT},

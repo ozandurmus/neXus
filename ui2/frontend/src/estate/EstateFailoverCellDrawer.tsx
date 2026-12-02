@@ -27,6 +27,7 @@ export interface FailoverCellTarget {
   readonly unit?: {
     readonly vendor?: string;
     readonly failoverRefusal?: string | null;
+    readonly executionOffered?: boolean;
   };
   readonly vendor?: string;
   readonly failoverRefusal?: string | null;
@@ -47,7 +48,7 @@ export function EstateFailoverCellDrawer({
   const headingText = target ? `${target.checkTitle} · ${target.unitLabel}` : "";
   const refusal = target?.unit?.failoverRefusal ?? target?.failoverRefusal ?? null;
   const vendor = target?.unit?.vendor ?? target?.vendor;
-  const execDisabled = failoverExecutionDisabled(vendor);
+  const execDisabled = failoverExecutionDisabled(vendor, target?.unit?.executionOffered);
   return (
     <Drawer
       anchor="right"

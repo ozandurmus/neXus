@@ -29,6 +29,16 @@ public class FailoverConfiguration {
         return com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverReadinessSwitch.fromEnvironment();
     }
 
+    /**
+     * FortiGate failover execution switch (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §2): the database row of V297,
+     * read on every request; changed only by a security_admin through CpFailoverService (audited).
+     */
+    @Bean
+    public com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch fgtFailoverExecutionSwitch(
+            com.securityexpert.nexus.ui2.persistence.TransactionBoundary transactionBoundary) {
+        return new com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch(transactionBoundary);
+    }
+
     @Bean
     public FailoverPilotAllowlist failoverPilotAllowlist(
             com.securityexpert.nexus.ui2.persistence.device.DeviceRepository devices) {

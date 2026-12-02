@@ -127,11 +127,14 @@ class PathValidationFenceTest {
         assertEquals(v252.replace("WHEN capability = 'packet_analysis_run' THEN 'packet_analysis'",
                 "WHEN capability = 'packet_analysis_run' THEN 'packet_analysis' WHEN capability = 'script_run' THEN 'script_runner'"),
                 v258);
+        // V297 (FortiGate failover execution, PO 2026-12-02) is V258's mapping plus one failover capability and nothing else.
+        String v297 = caseBody(Files.readString(migrations.resolve("V297__fgt_failover_execution.sql")));
+        assertEquals(v258.replace("'fgt_failover_readiness') THEN 'failover'", "'fgt_failover_readiness','fgt_cluster_failover') THEN 'failover'"), v297);
         try (var files = Files.list(migrations)) {
             assertEquals(List.of("V178__pan_config_sync_remediation.sql", "V188__path_analysis_validation.sql",
                     "V207__credential_failure_alert.sql", "V212__asa_failover_readiness.sql",
                     "V247__fgt_failover_readiness.sql", "V252__static_route_r0_preview.sql",
-                    "V258__script_execution_slice2.sql"),
+                    "V258__script_execution_slice2.sql", "V297__fgt_failover_execution.sql"),
                     files.map(p -> p.getFileName().toString()).filter(n -> {
                         try {
                             return Files.readString(migrations.resolve(n)).contains("CREATE OR REPLACE FUNCTION ui2_job_module")

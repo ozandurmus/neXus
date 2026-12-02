@@ -36,7 +36,7 @@ export function useFailoverUnit({ unit, shown, singleAdmin, onRefreshUnits }: { 
   const seenAt = useRef(unit.readinessObservedAt);
   seenAt.current = unit.readinessObservedAt;
   const remember = (value: Draft) => { sessionStorage.setItem(storageKey, JSON.stringify(value)); setDraft(value); };
-  const executionDisabled = failoverExecutionDisabled(unit.vendor);
+  const executionDisabled = failoverExecutionDisabled(unit.vendor, unit.executionOffered);
   const refresh = useCallback(async () => {
     try {
       const [windows, list] = await Promise.all([
@@ -57,7 +57,7 @@ export function useFailoverUnit({ unit, shown, singleAdmin, onRefreshUnits }: { 
         if (!firstSight || (seen && (!seenAt.current || Date.parse(seen) > Date.parse(seenAt.current)))) onRefreshUnits();
       }
     } catch (e) { setLoaded(false); setArmed(false); setError(errorText(e)); }
-  }, [unit.unitId, unit.clusterId, unit.vendor, onRefreshUnits]);
+  }, [unit.unitId, unit.clusterId, unit.vendor, unit.executionOffered, onRefreshUnits]);
   useEffect(() => { if (shown) void refresh(); }, [shown, refresh]);
   const pending = approvals.find(a => !a.revokedAt && Date.parse(a.windowUntil) > Date.now() && a.policy === "OPERATION_ADMIN_TWO_PERSON" && !a.approved);
   const bound = approvals.find(a => a.requestId === draft?.requestId && !a.revokedAt && Date.parse(a.windowUntil) > Date.now());

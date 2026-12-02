@@ -72,6 +72,7 @@ export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
   pan_failover_readiness: "Palo Alto readiness check",
   asa_cluster_failover: "Cisco ASA readiness check",
   fgt_failover_readiness: "FortiGate readiness check",
+  fgt_cluster_failover: "FortiGate failover",
   pan_failover_config_sync: "Palo Alto HA configuration sync",
   cp_failover_start: "Check Point failover",
   pan_failover_start: "Palo Alto failover",
@@ -224,6 +225,21 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   FAILOVER_VENDOR_NOT_AVAILABLE: "Failover is not available for this vendor",
   ASA_READINESS_SWITCH_OFF: "Cisco ASA readiness is switched off",
   FGT_READINESS_SWITCH_OFF: "FortiGate readiness is switched off",
+  // FortiGate failover execution (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md): stop reasons in words.
+  // Neutral wording: the run view and the history say separately whether anything was sent (shared codes such as
+  // POSTCHECK_FAILED also name readiness stops).
+  FGT_FAILOVER_EXECUTION_OFF: "FortiGate failover execution is switched off",
+  FGT_SCHEDULE_NOT_OFFERED: "A FortiGate failover starts immediately; it cannot be scheduled",
+  FAILED_PRECHECK: "Stopped at the pre-checks",
+  SENT_NOT_CONFIRMED: "The switch was sent but the new roles were not confirmed in time",
+  POSTCHECK_FAILED: "A post-check did not pass",
+  UNEXPECTED_PROMPT_NOT_ANSWERED: "The device asked a question that was not answered",
+  WRITE_REFUSED_BY_DEVICE: "The device refused the switch command",
+  PRIMARY_CHANGED_BEFORE_WRITE: "The primary changed after the pre-checks",
+  PRIMARY_NOT_IDENTIFIED_BEFORE_WRITE: "The primary could not be identified before the switch",
+  ANSWERING_UNIT_NOT_IDENTIFIED: "The unit answering on the cluster address could not be identified",
+  OVERRIDE_NOT_DISABLED: "HA override is not disabled",
+  CONTEXT_MOVES_NOT_APPROVED: "The global context could not be entered",
   PRIVILEGE_NOT_15: "SSH account is not at privilege level 15",
 };
 

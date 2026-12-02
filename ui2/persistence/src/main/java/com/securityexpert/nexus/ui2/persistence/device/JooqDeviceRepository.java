@@ -492,8 +492,39 @@ public final class JooqDeviceRepository
                 .toList());
     }
 
+    /**
+     * The reference of an enrolled single-address FortiGate (FGCP) cluster: the unit is named by its one device (the
+     * secondary has no address of its own). docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §1.
+     */
+    public static final String FGT_SINGLE_PREFIX = "fgt-single|";
+
+    /** True for a FortiGate single-address unit reference: such a unit has exactly one enrolled member. */
+    public static boolean fortigateSingle(String cluster, String vendor) {
+        return "fortinet".equals(vendor) && cluster != null && cluster.startsWith(FGT_SINGLE_PREFIX)
+            && cluster.length() > FGT_SINGLE_PREFIX.length();
+    }
+
+    /** Two members for every unit, one for a FortiGate single-address unit. */
+    public static int failoverUnitSize(String cluster, String vendor) {
+        return fortigateSingle(cluster, vendor) ? 1 : 2;
+    }
+
     /** Reuse the ordinary unit resolver inside the caller's admission transaction. */
     public static List<String> enrolledFailoverMembers(DSLContext dsl, String cluster, String vendor) {
+        if (fortigateSingle(cluster, vendor)) {
+            // The one enrolled FortiGate gateway the reference names, only while no corroborated peer resolves a cluster
+            // reference for it (the service's own single-address rule); disabled or not enrolled -> no member.
+            String device = cluster.substring(FGT_SINGLE_PREFIX.length());
+            var row = dsl.fetchOne("select d.device_id, d.vendor_hint, d.role, d.disabled, d.enrollment_state, "
+                + "s.cluster_member_ref from devices d join (" + DEVICE_SUMMARY_SELECT + "where d.device_id = {0}) s "
+                + "on s.device_id = d.device_id where d.device_id = {0}", device);
+            if (row == null || !"fortinet".equals(row.get("vendor_hint", String.class))
+                    || !"gateway".equals(row.get("role", String.class)) || Boolean.TRUE.equals(row.get("disabled", Boolean.class))
+                    || !java.util.Set.of("ENROLLED", "DEGRADED").contains(row.get("enrollment_state", String.class))
+                    || row.get("cluster_member_ref", String.class) != null)
+                return List.of();
+            return List.of(device);
+        }
         var resolved = dsl.fetch("select resolved.device_id, resolved.vendor_hint, resolved.role, "
             + "enrolled.disabled, enrolled.enrollment_state from (" + FIND_MEMBERS_BY_CLUSTER_QUERY
             + ") resolved join devices enrolled on enrolled.device_id=resolved.device_id order by resolved.device_id", cluster);

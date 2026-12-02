@@ -45,7 +45,7 @@ export function CpFailoverPanel({ memberDeviceId, vendor = "check_point", initia
   // one fact the server already publishes that follows the same rule: `canRelease` on the incidents read is true exactly
   // for the role that approves and starts alone. It words the dialog and nothing else; no role token is read here, and the
   // policy in the server's answer to the request decides what happens. A screen that already read the incidents passes them in.
-  const startable = units.some(unit => unit.canStart && unit.masked !== true && !failoverExecutionDisabled(unit.vendor));
+  const startable = units.some(unit => unit.canStart && unit.masked !== true && !failoverExecutionDisabled(unit.vendor, unit.executionOffered));
   useEffect(() => {
     if (!startable) return;
     if (incidents) {

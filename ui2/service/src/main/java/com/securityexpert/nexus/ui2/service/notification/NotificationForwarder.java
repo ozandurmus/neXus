@@ -254,7 +254,7 @@ public class NotificationForwarder {
             return dsl.fetch(
                 "select j.job_id, j.job_type, j.target_device_id, d.observed_hostname, j.terminal_reason, j.finished_at "
                         + "from jobs j left join devices d on d.device_id = j.target_device_id "
-                        + "where (j.state = 'FAILED' or (j.job_type in ('cp_cluster_failover','pan_cluster_failover','cp_mds_export') "
+                        + "where (j.state = 'FAILED' or (j.job_type in ('cp_cluster_failover','pan_cluster_failover','fgt_cluster_failover','cp_mds_export') "
                         + "and j.state = 'OUTCOME_UNKNOWN')) and j.finished_at > {0} "
                         + "order by j.finished_at limit 200",
                 Timestamp.from(from));
@@ -271,6 +271,7 @@ public class NotificationForwarder {
             }
             String device = "cp_cluster_failover".equals(r.get("job_type", String.class)) ? "CP failover unit"
                     : "pan_cluster_failover".equals(r.get("job_type", String.class)) ? "PAN failover unit"
+                    : "fgt_cluster_failover".equals(r.get("job_type", String.class)) ? "FortiGate failover unit"
                     : identity.isRaw() ? (r.get("observed_hostname", String.class) != null
                             ? r.get("observed_hostname", String.class) : r.get("target_device_id", String.class))
                     : identity.device(r, "target_device_id");

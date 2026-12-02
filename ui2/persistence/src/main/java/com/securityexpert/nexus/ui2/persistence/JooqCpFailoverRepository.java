@@ -28,7 +28,7 @@ public class JooqCpFailoverRepository {
         public String code() { return getMessage(); }
     }
 
-    private enum SendResult { NOT_SENT, REPLIED, NO_REPLY }
+    private enum SendResult { NOT_SENT, REPLIED, DROPPED, NO_REPLY }
 
     public record Approval(String id, String clusterRef, String vsId, Instant from, Instant until,
             String reason, String approvedBy, Instant revokedAt) {}
@@ -37,6 +37,13 @@ public class JooqCpFailoverRepository {
     public static final String TWO_PERSON = "OPERATION_ADMIN_TWO_PERSON";
     /** Approval operations (V137, V256): one unit's failover, or every VS of a VSLS chassis in sequence. */
     public static final String OPERATION_FAILOVER = "FAILOVER";
+    /** The job (and capability) of a FortiGate failover run; FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §2. */
+    public static final String FGT_FAILOVER_JOB = "fgt_cluster_failover";
+    /**
+     * Delivery of a FortiGate write whose literal was written to the channel and whose session then ended before the prompt
+     * returned (contract §4): sent, never "not sent", and never a reply. Only the role observation confirms it.
+     */
+    public static final String SESSION_DROPPED_AFTER_SEND = "SESSION_DROPPED_AFTER_SEND";
     public static final String OPERATION_ALL_VIRTUAL_SYSTEMS = "FAILOVER_ALL_VIRTUAL_SYSTEMS";
     public record RequestApproval(Approval approval, long revision, String unitRef,
             String memberSetRevision, String policy, int policyVersion, String initiatedBy,
@@ -319,7 +326,8 @@ public class JooqCpFailoverRepository {
         return audited.inTransaction(actor,"failover_request_create",dsl -> {
             lockAdmission(dsl);
             List<String> current=JooqDeviceRepository.enrolledFailoverMembers(dsl,cluster,vendor);
-            if (current.size()!=2 || !Set.copyOf(current).equals(members)) throw new IllegalArgumentException("MEMBER_SET_CHANGED");
+            if (current.size()!=JooqDeviceRepository.failoverUnitSize(cluster,vendor) || !Set.copyOf(current).equals(members))
+                throw new IllegalArgumentException("MEMBER_SET_CHANGED");
             String revision=memberSetRevision(members);
             Record existing=dsl.fetchOne("select * from failover_approval where approval_id={0}",id);
             if (existing!=null) {
@@ -345,9 +353,9 @@ public class JooqCpFailoverRepository {
                 + "window_from,window_until,reason,approved_by,approved_at,vendor,request_revision,unit_ref,"
                 + "member_set_revision,target_member_ids,operation,policy,policy_version,initiated_by,execution_nonce) "
                 + "values({0},{1},{2},{3},{4},{5},{6},case when {6}::text is null then null else clock_timestamp() end,"
-                + "{7},1,{8},{9},jsonb_build_array({10}::text,{11}::text),{16},{12},{13},{14},{15}) returning *",
+                + "{7},1,{8},{9}," + targetArray(current.size(),10,11) + ",{16},{12},{13},{14},{15}) returning *",
                 id,cluster,vsId,Timestamp.from(from),Timestamp.from(until),reason,ADMIN_SINGLE.equals(policy)?actor:null,
-                vendor,unitRef,revision,current.get(0),current.get(1),policy,APPROVAL_POLICY_VERSION,actor,UUID.randomUUID().toString(),
+                vendor,unitRef,revision,current.get(0),secondOrFirst(current),policy,APPROVAL_POLICY_VERSION,actor,UUID.randomUUID().toString(),
                 operation));
         });
     }
@@ -500,7 +508,8 @@ public class JooqCpFailoverRepository {
                 if (step != null) return new Decision(step, null);
             }
             List<String> members = JooqDeviceRepository.enrolledFailoverMembers(dsl, cluster, vendor);
-            if (members.size()!=2 || !members.contains(targetDeviceId)) return new Decision("CLUSTER_NOT_ELIGIBLE", null);
+            if (members.size()!=JooqDeviceRepository.failoverUnitSize(cluster,vendor) || !members.contains(targetDeviceId))
+                return new Decision("CLUSTER_NOT_ELIGIBLE", null);
             if (!Set.copyOf(members).equals(binding))
                 return new Decision("MEMBER_SET_CHANGED", null);
             Decision refusal = admissionDecision(dsl, cluster, members, null);
@@ -508,8 +517,8 @@ public class JooqCpFailoverRepository {
             dsl.execute("update failover_approval set warning_confirmed_at=clock_timestamp() where approval_id={0}",requestId);
             String id = UUID.randomUUID().toString();
             dsl.execute("insert into failover_run(run_id,cluster_ref,vs_id,approval_id,requested_by,scheduled_for,state,step,vendor,target_member_ids,request_revision) "
-                + "values({0},{1},{2},{3},{4},{5},'PLANNED','PLANNED',{6},jsonb_build_array({7}::text,{8}::text),1)", id, cluster, vsId,
-                a.get("approval_id", String.class), actor, Timestamp.from(scheduledFor), vendor, members.get(0), members.get(1));
+                + "values({0},{1},{2},{3},{4},{5},'PLANNED','PLANNED',{6}," + targetArray(members.size(),7,8) + ",1)", id, cluster, vsId,
+                a.get("approval_id", String.class), actor, Timestamp.from(scheduledFor), vendor, members.get(0), secondOrFirst(members));
             if (immediate) admit(dsl, id, targetDeviceId, actor, vendor);
             return new Decision("ADMITTED", id);
         });
@@ -794,10 +803,13 @@ public class JooqCpFailoverRepository {
         String jobId = UUID.randomUUID().toString();
         if ("cisco_asa".equals(vendor) && !"READINESS".equals(runKind))
             throw new IllegalStateException("A Cisco ASA pair has readiness runs only");
-        if ("fortinet".equals(vendor) && !"READINESS".equals(runKind))
-            throw new IllegalStateException("A FortiGate cluster has readiness runs only");
+        // FortiGate failover runs (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN): a single-address unit only.
+        if ("fortinet".equals(vendor) && !"READINESS".equals(runKind)
+                && !JooqDeviceRepository.fortigateSingle(dsl.fetchOne("select cluster_ref from failover_run where run_id={0}",
+                    runId).get("cluster_ref",String.class),vendor))
+            throw new IllegalStateException("A FortiGate failover run needs a single-address FortiGate unit");
         String kind = "cisco_asa".equals(vendor) ? "asa_cluster_failover"
-            : "fortinet".equals(vendor) ? "fgt_failover_readiness"
+            : "fortinet".equals(vendor) ? ("READINESS".equals(runKind) ? "fgt_failover_readiness" : FGT_FAILOVER_JOB)
             : "palo_alto".equals(vendor)
             ? ("READINESS".equals(runKind) ? "pan_failover_readiness" : "pan_cluster_failover")
             : ("READINESS".equals(runKind) ? "cp_failover_readiness" : "cp_cluster_failover");
@@ -952,7 +964,7 @@ public class JooqCpFailoverRepository {
             + "left join failover_dispatch_intent i on i.run_id=q.execution_id and i.observation<>'CONFIRMED' "
             + "where q.active and (q.cluster_ref={0} or q.quarantined_member_ids @> jsonb_build_array({1}::text) "
             + "or q.quarantined_member_ids @> jsonb_build_array({2}::text)) "
-            + "order by i.nonce nulls last,q.execution_id limit 1", cluster, members.get(0), members.get(1));
+            + "order by i.nonce nulls last,q.execution_id limit 1", cluster, members.get(0), secondOrFirst(members));
         if (incident != null) return new Decision("OPEN_INCIDENT", null, incident.get("dispatch_ref", String.class));
         if (!dsl.fetch("select 1 from failover_dispatch_intent i where run_id is distinct from {0} "
                 + "and delivery<>'NOT_SENT' and (observation='NOT_OBSERVED' or (observation='OUTCOME_UNKNOWN' and exists "
@@ -971,10 +983,11 @@ public class JooqCpFailoverRepository {
     }
 
     private static String validateTarget(DSLContext dsl, Record r, List<String> members, String target) {
-        if (members.size()!=2 || !members.contains(target)) return "CLUSTER_NOT_ELIGIBLE";
+        if (members.size()!=JooqDeviceRepository.failoverUnitSize(r.get("cluster_ref", String.class),r.get("vendor", String.class))
+                || !members.contains(target)) return "CLUSTER_NOT_ELIGIBLE";
         boolean unchanged = Boolean.TRUE.equals(dsl.fetchOne("select target_member_ids = "
-            + "jsonb_build_array({1}::text,{2}::text) as unchanged from failover_run where run_id={0}",
-            r.get("run_id", String.class), members.get(0), members.get(1)).get("unchanged", Boolean.class));
+            + targetArray(members.size(),1,2) + " as unchanged from failover_run where run_id={0}",
+            r.get("run_id", String.class), members.get(0), secondOrFirst(members)).get("unchanged", Boolean.class));
         if (!unchanged) return "MEMBER_SET_CHANGED";
         return admissionRefusal(dsl, r.get("cluster_ref", String.class), members, r.get("run_id", String.class));
     }
@@ -1115,6 +1128,18 @@ public class JooqCpFailoverRepository {
     }
 
     /**
+     * The bound member array of a run or request: two members for every unit (the SQL text unchanged), one for a FortiGate
+     * single-address unit (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §1), whose second bind is then unused.
+     */
+    static String targetArray(int size,int first,int second) {
+        return size==1 ? "jsonb_build_array({"+first+"}::text)" : "jsonb_build_array({"+first+"}::text,{"+second+"}::text)";
+    }
+    /** The second member, or the first again for a one-member unit (a bind the one-member SQL never reads). */
+    static String secondOrFirst(List<String> members) {
+        return members.get(members.size()>1 ? 1 : 0);
+    }
+
+    /**
      * The locked intent is the dispatch linearization point. Reconciliation skips it until this bounded
      * invocation ends; it is never assigned to another sender. Do not hold module/admission locks across
      * transport: endpoint lease renewal uses independent transactions. Only a safe reply bit or a proven
@@ -1122,6 +1147,19 @@ public class JooqCpFailoverRepository {
      * A rollback after send retains the already committed intent and therefore blocks fleet admission.
      */
     public boolean dispatch(Dispatch intent, java.util.function.Supplier<Boolean> send) {
+        return dispatchDelivery(intent,() -> Boolean.TRUE.equals(send.get()) ? Delivery.REPLIED : Delivery.NO_REPLY)==Delivery.REPLIED;
+    }
+
+    /**
+     * What the single send of a dispatch learned. {@code SENT_AFTER_WRITE_SESSION_DROPPED} only for a sender that knows its
+     * literal was written to the channel before the session ended (FortiGate, contract
+     * FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §4): recorded as {@link #SESSION_DROPPED_AFTER_SEND}, never a
+     * reply, and the run goes on to observe the roles; only {@link #confirmDispatch} on observed roles confirms it.
+     */
+    public enum Delivery { REPLIED, SENT_AFTER_WRITE_SESSION_DROPPED, NO_REPLY }
+
+    /** {@link #dispatch} with the three-way send result; CP and PAN use the boolean form, whose behaviour is unchanged. */
+    public Delivery dispatchDelivery(Dispatch intent, java.util.function.Supplier<Delivery> send) {
         if (!mutationEnabled || intent==null) throw new IllegalStateException("DISPATCH_REFUSED");
         // Consume once in a separate committed transaction. Even a lost commit reply cannot cause replay.
         boolean claimed=audited.inTransaction("system:failover-worker","failover_dispatch_claim",intent.runId(),dsl -> {
@@ -1130,7 +1168,7 @@ public class JooqCpFailoverRepository {
                 + "and run_id={1} and job_id={2} and lease_epoch={3} and not dispatch_claimed "
                 + "and observation='NOT_OBSERVED'",intent.nonce(),intent.runId(),intent.jobId(),intent.epoch())==1;
         });
-        if (!claimed) return false;
+        if (!claimed) return Delivery.NO_REPLY;
         SendResult result=audited.inTransaction("system:failover-worker", "failover_dispatch_reply", intent.runId(), dsl -> {
             if (!dispatchLock(dsl,intent.runId())) return SendResult.NO_REPLY;
             Record row=dsl.fetchOne("select * from failover_dispatch_intent where nonce={0} and run_id={1} "
@@ -1147,8 +1185,8 @@ public class JooqCpFailoverRepository {
             List<String> members=JooqDeviceRepository.enrolledFailoverMembers(dsl,
                 run.get("cluster_ref",String.class),run.get("vendor",String.class));
             if (validateTarget(dsl,run,members,row.get("member_ref",String.class))!=null) return SendResult.NO_REPLY;
-            boolean replied;
-            try { replied=Boolean.TRUE.equals(send.get()); }
+            Delivery delivered;
+            try { delivered=send.get(); if (delivered==null) delivered=Delivery.NO_REPLY; }
             catch (NotSent notSent) {
                 lockAdmission(dsl);
                 requireOne(dsl.execute("update failover_dispatch_intent set delivery='NOT_SENT' where nonce={0}",intent.nonce()));
@@ -1161,18 +1199,21 @@ public class JooqCpFailoverRepository {
                     + "terminal_reason='MUTATION_DISABLED_BEFORE_SEND',finished_at=now() where job_id={0}",intent.jobId()));
                 return SendResult.NOT_SENT;
             }
-            catch (RuntimeException uncertain) { replied=false; }
+            catch (RuntimeException uncertain) { delivered=Delivery.NO_REPLY; }
+            boolean replied=delivered==Delivery.REPLIED;
+            boolean dropped=delivered==Delivery.SENT_AFTER_WRITE_SESSION_DROPPED;
             requireOne(dsl.execute("update failover_dispatch_intent set delivery={1} where nonce={0}",
-                intent.nonce(),replied?"REPLY_RECEIVED":"UNKNOWN"));
+                intent.nonce(),replied?"REPLY_RECEIVED":dropped?SESSION_DROPPED_AFTER_SEND:"UNKNOWN"));
             requireOne(dsl.execute("update job_step_attempt set outcome={1},matched_expectation=false,error_class={2} "
                 + "where attempt_id={0}",row.get("attempt_id"),replied?"REPLY_RECEIVED":"OUTCOME_UNKNOWN",
-                replied?null:"DELIVERY_UNCERTAIN"));
-            if (!replied) unknown(dsl,intent.runId(),intent.jobId(),"DELIVERY_UNCERTAIN",null);
-            return replied?SendResult.REPLIED:SendResult.NO_REPLY;
+                replied?null:dropped?SESSION_DROPPED_AFTER_SEND:"DELIVERY_UNCERTAIN"));
+            if (!replied && !dropped) unknown(dsl,intent.runId(),intent.jobId(),"DELIVERY_UNCERTAIN",null);
+            return replied?SendResult.REPLIED:dropped?SendResult.DROPPED:SendResult.NO_REPLY;
         });
         // Propagate only after the terminal state and intent have committed together.
         if (result==SendResult.NOT_SENT) throw new NotSent();
-        return result==SendResult.REPLIED;
+        return result==SendResult.REPLIED ? Delivery.REPLIED
+            : result==SendResult.DROPPED ? Delivery.SENT_AFTER_WRITE_SESSION_DROPPED : Delivery.NO_REPLY;
     }
 
     /** Independent role observations, never the write reply, confirm the requested effect. */
@@ -1181,7 +1222,7 @@ public class JooqCpFailoverRepository {
             if (!dispatchLock(dsl,intent.runId()) || !owns(dsl,intent.jobId(),intent.epoch())) return false;
             return dsl.execute("update failover_dispatch_intent set observation='CONFIRMED' where nonce={0} "
                 + "and lease_epoch={1} and run_id={2} and job_id={3} "
-                + "and delivery='REPLY_RECEIVED' and observation='NOT_OBSERVED'",
+                + "and delivery in ('REPLY_RECEIVED','" + SESSION_DROPPED_AFTER_SEND + "') and observation='NOT_OBSERVED'",
                 intent.nonce(),intent.epoch(),intent.runId(),intent.jobId())==1;
         });
     }

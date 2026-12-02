@@ -189,7 +189,7 @@ final class NotificationMailRouter {
                         ? backup + " and (j.state = 'FAILED' or (j.job_type = 'cp_mds_export' and j.state = 'OUTCOME_UNKNOWN')"
                             + " or (j.state = 'COMPLETED' and j.terminal_reason like 'partial:%'))"
                         : "not " + backup + " and (j.state = 'FAILED' or "
-                            + "(j.job_type in ('cp_cluster_failover','pan_cluster_failover') and j.state = 'OUTCOME_UNKNOWN'))";
+                            + "(j.job_type in ('cp_cluster_failover','pan_cluster_failover','fgt_cluster_failover') and j.state = 'OUTCOME_UNKNOWN'))";
                 rows = dsl.fetch("select j.job_id, j.job_type, j.terminal_reason, j.finished_at, "
                         + "coalesce(d.observed_hostname, j.target_device_id) as device_name, d.observed_hostname as observed_hostname, "
                         + "j.target_device_id as target_device_id from jobs j "
@@ -201,7 +201,8 @@ final class NotificationMailRouter {
                     String jobType = r.get("job_type", String.class);
                     String deviceName = "cp_cluster_failover".equals(jobType)
                             ? "CP failover unit" : "pan_cluster_failover".equals(jobType)
-                            ? "PAN failover unit" : safe(identity.device(r, "target_device_id"));
+                            ? "PAN failover unit" : "fgt_cluster_failover".equals(jobType)
+                            ? "FortiGate failover unit" : safe(identity.device(r, "target_device_id"));
                     String reason = safe(identity.text(r.get("terminal_reason", String.class)));
                     String ref = "/operations/jobs/" + r.get("job_id", String.class);
                     lines.add(finishedAt + "  " + deviceName + "  " + jobType + ": " + reason + "  " + ref);

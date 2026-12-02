@@ -52,6 +52,10 @@ public record GateRow(
         return new CanonicalCommandKey(vendor, platformRoleScope, shellContext, transportKind, canonicalCommandKey);
     }
 
+    /** The FortiGate failover write (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md §3, FROZEN): gate id and exact literal. */
+    public static final String FGT_RESET_UPTIME_GATE = "fgt_failover_reset_uptime";
+    public static final String FGT_RESET_UPTIME_COMMAND = "diagnose sys ha reset-uptime";
+
     /**
      * C4 §3.3 step 7 keeps the class 2/3/4 denylist, except for exact
      * failover forms approved by the frozen vendor contracts.
@@ -76,6 +80,10 @@ public record GateRow(
                         && "<request><high-availability><state><suspend/></state></high-availability></request>".equals(canonicalCommandKey))
                     || ("pan_failover_functional".equals(gateId)
                         && "<request><high-availability><state><functional/></state></high-availability></request>".equals(canonicalCommandKey))))
+                // PO 2026-12-02 (PO_DECISION_RECORD_2026_12_02_FORTIGATE_FAILOVER_EXECUTION.md, RATIFIED): the one FortiGate form.
+                && !("fortinet".equals(vendor) && "fortigate".equals(platformRoleScope)
+                    && "top_or_global".equals(shellContext) && "SSH_EXEC".equals(transportKind)
+                    && FGT_RESET_UPTIME_GATE.equals(gateId) && FGT_RESET_UPTIME_COMMAND.equals(canonicalCommandKey))
                 || actionClass == ActionClass.CLASS_3_CONFIGURATION_WRITE && !isPanConfigSync()
                 || actionClass == ActionClass.CLASS_4_POLICY_DEPLOYMENT);
         return isSignedOff && isHighClass;

@@ -269,6 +269,9 @@ class AuditRedactionPolicyTest {
             "failover_quarantine.execution_id", "failover_quarantine.quarantined_at",
             "failover_quarantine.quarantined_member_ids", "failover_quarantine.reason",
             "failover_quarantine.second_approver_id",
+            // failover_vendor_execution_switch (V297): the FortiGate execution switch's vendor, state and change time
+            "failover_vendor_execution_switch.enabled", "failover_vendor_execution_switch.updated_at",
+            "failover_vendor_execution_switch.vendor",
             // pan_config_sync (V178)
             "pan_config_sync.business_hours_ack_at", "pan_config_sync.cluster_ref", "pan_config_sync.device_status",
             "pan_config_sync.finished_at", "pan_config_sync.followup_readiness_run_id",
@@ -938,6 +941,8 @@ class AuditRedactionPolicyTest {
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
+            // V297: the FortiGate failover execution switch reason and actor.
+            "failover_vendor_execution_switch.reason", 2, "failover_vendor_execution_switch.updated_by", 2,
             // V161: keyed content identities are redacted like the anchors.
             "system_log_chunk.plaintext_hmac", 2, "system_log_file.content_hmac", 2,
             // V184: a device virtual-router name.

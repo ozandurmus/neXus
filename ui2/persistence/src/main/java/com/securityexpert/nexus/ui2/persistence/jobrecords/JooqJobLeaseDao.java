@@ -187,7 +187,7 @@ public final class JooqJobLeaseDao implements JobLeaseDao {
      * stored-data work, which sends nothing to a device.
      */
     static final List<String> BUSINESS_HOURS_CLAIM_EXEMPT = Stream.concat(
-            Stream.of("cp_cluster_failover", "pan_cluster_failover"), JobWindowPolicy.STORED_DATA_JOB_TYPES.stream())
+            Stream.of("cp_cluster_failover", "pan_cluster_failover", "fgt_cluster_failover"), JobWindowPolicy.STORED_DATA_JOB_TYPES.stream())
             .sorted().toList();
 
     /**

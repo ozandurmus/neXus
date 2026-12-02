@@ -190,6 +190,7 @@ const FAILOVER_JOB_TYPES = new Set([
   "fgt_failover_readiness",
   "cp_cluster_failover",
   "pan_cluster_failover",
+  "fgt_cluster_failover",
   "cp_failover_resume",
   "pan_failover_config_sync",
 ]);

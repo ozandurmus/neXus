@@ -20,8 +20,9 @@ import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAd
  * Opaque-unit API for the Check Point and Palo Alto failover screens. The Cisco ASA prefix serves the read endpoints and
  * the readiness request only (docs/design/PO_DECISION_REQUEST_2026_11_13_ASA_FAILOVER_READINESS.md): its other routes
  * are unmapped at the gate chain, and every write entry point here and in the service refuses a Cisco ASA vendor. The
- * FortiGate prefix (/api/v2/fgt-failover, docs/design/PO_DECISION_RECORD_2026_11_17_FGT_FAILOVER_READINESS_READS.md) is
- * mapped and refused the same way.
+ * FortiGate prefix (/api/v2/fgt-failover) serves the same flow as Palo Alto while FortiGate execution is offered
+ * (docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN: readiness on, the database execution switch ON,
+ * the global mutation switch on), immediate starts only; otherwise it is refused like Cisco ASA.
  */
 @RestController
 @RequestMapping({"/api/v2/cp-failover", "/api/v2/pan-failover", "/api/v2/asa-failover", "/api/v2/fgt-failover"})
@@ -86,10 +87,22 @@ public final class CpFailoverController {
             : path.startsWith("/api/v2/fgt-failover") ? "fortinet"
             : path.startsWith("/api/v2/pan-failover") ? "palo_alto" : "check_point";
     }
-    private static void refuseAsa(HttpServletRequest request) {
-        String vendor=vendor(request);
-        if ("cisco_asa".equals(vendor) || "fortinet".equals(vendor)) throw new CpFailoverService.Refusal(CpFailoverService.VENDOR_NOT_AVAILABLE);
+    /** Containment actions (approval revoke, incident release): only Cisco ASA is refused; a FortiGate whose execution
+     *  switch was turned OFF as containment must still release its incident and revoke its approvals (review 2026-12-02). */
+    private void refuseAsaOnly(HttpServletRequest request) {
+        if ("cisco_asa".equals(vendor(request))) throw new CpFailoverService.Refusal(CpFailoverService.VENDOR_NOT_AVAILABLE);
     }
+    private void refuseAsa(HttpServletRequest request) {
+        String vendor=vendor(request);
+        if ("cisco_asa".equals(vendor) || "fortinet".equals(vendor) && !service.executionOffered(vendor))
+            throw new CpFailoverService.Refusal(CpFailoverService.VENDOR_NOT_AVAILABLE);
+    }
+    /** Readiness only (Cisco ASA always; FortiGate while its execution is not offered): no approval, start or schedule. */
+    private boolean readinessOnly(String vendor) {
+        return "cisco_asa".equals(vendor) || "fortinet".equals(vendor) && !service.executionOffered(vendor);
+    }
+    /** The run stepper's steps: FortiGate has no return step (PRECHECK, FAILOVER, CONFIRM, POSTCHECK). */
+    static final List<String> FGT_STEPS = List.of("PRECHECK","FAILING_OVER","CONFIRMING","POSTCHECK","DONE");
     private static Map<String,Object> approval(JooqCpFailoverRepository.Approval a) {
         Map<String,Object> m=new LinkedHashMap<>();
         m.put("approvalId",a.id()); m.put("windowFrom",a.from()); m.put("windowUntil",a.until());
@@ -102,7 +115,7 @@ public final class CpFailoverController {
         m.put("state",r.state()); m.put("step",r.step()); m.put("outcome",r.outcome());
         m.put("failedCheck",r.failedCheck()); m.put("message",r.message());
         m.put("kind",r.kind());
-        m.put("steps",List.of("PRECHECK","FAILING_OVER","SWITCHED","POSTCHECK","RETURNING","DONE"));
+        m.put("steps","fortinet".equals(r.vendor()) ? FGT_STEPS : List.of("PRECHECK","FAILING_OVER","SWITCHED","POSTCHECK","RETURNING","DONE"));
         return m;
     }
     /** A run of the list: the run view plus {@code mutationPossible} (null = not known); the incident stays in the detail. */
@@ -240,11 +253,13 @@ public final class CpFailoverController {
                 m.put("masked",masked);
                 // Role facts; a unit the server never fails over says so in failoverRefusal (the VSX chassis), and every
                 // approval or start for it is refused server-side whatever these flags say.
-                boolean asa="cisco_asa".equals(vendor) || "fortinet".equals(vendor);
-                // Cisco ASA is readiness only: no approval, start or schedule control, whatever the role.
+                boolean asa=readinessOnly(vendor) || "fortinet".equals(vendor) && !CpFailoverService.fortigateSingleUnit(u);
+                // Cisco ASA (and FortiGate while its execution is off) is readiness only: no approval, start or schedule
+                // control, whatever the role. A FortiGate start is immediate only: never scheduled.
                 m.put("canApprove",!asa && canApprove);
                 m.put("canStart",!asa && canStart);
-                m.put("canSchedule",!asa && canStart);
+                m.put("canSchedule",!asa && canStart && !"fortinet".equals(vendor));
+                if ("fortinet".equals(vendor)) m.put("executionOffered",!asa);
                 if (u.vsxChassis()) {
                     var plan=CpFailoverService.chassisPlan(u,units,readiness);
                     putChassisPlan(m,plan);
@@ -254,6 +269,7 @@ public final class CpFailoverController {
                     service.latestSequence(u).ifPresent(q -> m.put("sequence",sequenceView(q)));
                 }
                 if (asa) { m.put("canRunReadiness",canStart || service.mayRunReadiness(actor)); m.put("failoverRefusal",CpFailoverService.VENDOR_NOT_AVAILABLE); }
+                else if ("fortinet".equals(vendor)) m.put("canRunReadiness",canStart || service.mayRunReadiness(actor));
                 eligibility(m,u,readiness.get(u.id()),incidents);
                 putConfigSync(m,u,vendor,readiness.get(u.id()),masked,actor);
                 return m;
@@ -287,8 +303,10 @@ public final class CpFailoverController {
                     : com.securityexpert.nexus.ui2.service.failover.HaPairView.of(v, s.unit().members(),
                         s.readiness().checks(), s.readiness().observedAt())).toMap()));
             eligibility(m,s.unit(),s.readiness(),incidents);
-            if ("cisco_asa".equals(s.vendor()) || "fortinet".equals(s.vendor()))
-                m.put("failoverRefusal", CpFailoverService.VENDOR_NOT_AVAILABLE);
+            boolean listedOnly=readinessOnly(s.vendor())
+                || "fortinet".equals(s.vendor()) && !CpFailoverService.fortigateSingleUnit(s.unit());
+            if (listedOnly) m.put("failoverRefusal", CpFailoverService.VENDOR_NOT_AVAILABLE);
+            if ("fortinet".equals(s.vendor())) m.put("executionOffered", !listedOnly);
             if (s.unit().vsxChassis()) {
                 // The fleet list knows the chassis's own readiness: the mode, hence the VS0 action, or why it is not offered.
                 var plan=CpFailoverService.chassisPlan(s.unit(),List.of(s.unit()),
@@ -396,7 +414,7 @@ public final class CpFailoverController {
     }
     @PostMapping("/approvals/{approvalId}/revoke")
     public ResponseEntity<?> revoke(@PathVariable String approvalId,HttpServletRequest request) {
-        return result(() -> { refuseAsa(request); return Map.of("revoked",service.revoke(approvalId,actor(request))); });
+        return result(() -> { refuseAsaOnly(request); return Map.of("revoked",service.revoke(approvalId,actor(request))); });
     }
     @PostMapping("/runs")
     public ResponseEntity<?> start(@RequestBody RunRequest body,HttpServletRequest request) {
@@ -626,6 +644,40 @@ public final class CpFailoverController {
         });
     }
     /**
+     * The FortiGate failover execution switch (contract §2): every failover reader sees whether it is on and when it last
+     * changed; the actor and the reason are not shown. FortiGate prefix only.
+     */
+    @GetMapping("/execution-switch")
+    public ResponseEntity<?> executionSwitch(HttpServletRequest request) {
+        return result(() -> {
+            if (!"fortinet".equals(vendor(request))) throw new CpFailoverService.Refusal("SETTING_NOT_SUPPORTED");
+            Map<String,Object> view=new LinkedHashMap<>();
+            var setting=service.fgtExecutionSetting(actor(request));
+            // An unreadable setting is reported as unknown, never as off-by-default or on.
+            view.put("state",setting.map(v -> v.enabled() ? "ON" : "OFF").orElse("UNKNOWN"));
+            view.put("updatedAt",setting.map(v -> (Object) v.updatedAt()).orElse(null));
+            view.put("executionOffered",service.executionOffered("fortinet"));
+            view.put("canChange",!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request) && service.mayReleaseIncident(actor(request)));
+            return view;
+        });
+    }
+    public record ExecutionSwitchRequest(Boolean enabled, String reason) {}
+    /** security_admin only (route action fgt_failover_execution_switch); the reason is mandatory; audited. */
+    @PostMapping("/execution-switch")
+    public ResponseEntity<?> setExecutionSwitch(@RequestBody ExecutionSwitchRequest body, HttpServletRequest request) {
+        return result(() -> {
+            if (!"fortinet".equals(vendor(request))) throw new CpFailoverService.Refusal("SETTING_NOT_SUPPORTED");
+            if (body==null || body.enabled()==null) throw new IllegalArgumentException("enabled is required");
+            var changed=service.setFgtExecution(actor(request),body.enabled(),body.reason());
+            Map<String,Object> view=new LinkedHashMap<>();
+            view.put("state",changed.enabled() ? "ON" : "OFF");
+            view.put("updatedAt",changed.updatedAt());
+            view.put("executionOffered",service.executionOffered("fortinet"));
+            view.put("canChange",!PrivacyMaskingResponseBodyAdvice.isReplayViewer(request) && service.mayReleaseIncident(actor(request)));
+            return view;
+        });
+    }
+    /**
      * Release one run's incident (security_admin, route action cp_failover_incident_release). The body carries
      * the reason only: the actor is the session (GateChainInterceptor); any other field, such as a caller-named
      * approver, is refused rather than ignored.
@@ -634,7 +686,7 @@ public final class CpFailoverController {
     public ResponseEntity<?> releaseIncident(@PathVariable String runId,
             @RequestBody(required = false) Map<String,Object> body, HttpServletRequest request) {
         return result(() -> {
-            refuseAsa(request);
+            refuseAsaOnly(request);
             if (body!=null && !java.util.Set.of("reason").containsAll(body.keySet()))
                 throw new IllegalArgumentException("only a reason may be supplied");
             Object reason=body==null ? null : body.get("reason");

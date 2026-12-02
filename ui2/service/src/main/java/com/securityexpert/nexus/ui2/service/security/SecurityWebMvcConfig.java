@@ -228,6 +228,21 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
             Map.entry("GET /api/v2/fgt-failover/runs", ActionRegistry.CP_FAILOVER_READ),
             Map.entry("GET /api/v2/fgt-failover/runs/*", ActionRegistry.CP_FAILOVER_READ),
             Map.entry("POST /api/v2/fgt-failover/units/*/readiness", ActionRegistry.CP_READINESS_START),
+            // FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md (FROZEN, PO 2026-12-02): the Palo Alto write flow under the
+            // same actions and roles; the service refuses every write while FortiGate execution is not offered (the database
+            // switch, readiness and the global mutation switch). No resume and no config sync for FortiGate.
+            Map.entry("GET /api/v2/fgt-failover/approvals", ActionRegistry.CP_FAILOVER_READ),
+            Map.entry("POST /api/v2/fgt-failover/approvals", ActionRegistry.CP_FAILOVER_APPROVE),
+            Map.entry("POST /api/v2/fgt-failover/approvals/*/approve", ActionRegistry.CP_FAILOVER_APPROVE),
+            Map.entry("POST /api/v2/fgt-failover/approvals/*/revoke", ActionRegistry.CP_FAILOVER_APPROVE),
+            Map.entry("POST /api/v2/fgt-failover/runs", ActionRegistry.CP_FAILOVER_START),
+            Map.entry("GET /api/v2/fgt-failover/incidents", ActionRegistry.CP_FAILOVER_READ),
+            Map.entry("POST /api/v2/fgt-failover/runs/*/incident/release", ActionRegistry.CP_FAILOVER_INCIDENT_RELEASE),
+            Map.entry("GET /api/v2/fgt-failover/execution-switch", ActionRegistry.CP_FAILOVER_READ),
+            // Every failover GET is mapped under the Check Point and Palo Alto prefixes too; there it answers SETTING_NOT_SUPPORTED.
+            Map.entry("GET /api/v2/cp-failover/execution-switch", ActionRegistry.CP_FAILOVER_READ),
+            Map.entry("GET /api/v2/pan-failover/execution-switch", ActionRegistry.CP_FAILOVER_READ),
+            Map.entry("POST /api/v2/fgt-failover/execution-switch", ActionRegistry.FGT_FAILOVER_EXECUTION_SWITCH),
             Map.entry("POST /role-bindings/selections", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("GET /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("POST /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
