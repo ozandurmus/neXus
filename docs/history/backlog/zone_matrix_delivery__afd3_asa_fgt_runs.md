@@ -1,0 +1,5 @@
+# Zone matrix AFD-3: ASA and FortiGate runs, triggers, listing, HA counting, ACE identity
+
+status: planned · target: ZONE_MATRIX_CONTRACT Amendment 2026-11-30 A.5 AFD-3
+
+2026-12-01: delivery step AFD-3 of ZONE_MATRIX_CONTRACT Amendment 2026-11-30 (A.5). Stored Cisco ASA and FortiGate policies are evaluated by durable runs: a run starts on publish and on each new stored configuration artefact `collected_at` (once per artefact, never on an unreadable time), staleness uses that time with the interim 24-hour threshold, and the stored policies leave the "not evaluated" list (a unit with no readable stored configuration keeps "not evaluated: policy not collected"). The headline counts an ASA ACE bound to several interfaces once (Q4) and an HA pair with policy pairing outcome SAME once while both members are CURRENT (Q2); an edited ASA ACE resolves its old finding as "rule changed" (Q3, only when the same ACL carries a new violating ACE). Automated validation only (ZoneMatrixAsaFgtRunsTest, synthetic configurations); no device command, migration or frequency change. A.6 rows AF-6, AF-7, AF-8, AF-16, AF-17 and AF-19 read AUTOMATED_VALIDATED.

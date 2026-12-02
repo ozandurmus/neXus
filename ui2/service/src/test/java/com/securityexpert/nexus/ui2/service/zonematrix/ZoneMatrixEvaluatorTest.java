@@ -748,15 +748,13 @@ class ZoneMatrixEvaluatorTest {
         assertEquals(List.of("10.250.0.0-10.250.0.255"), res.zoneDefinitionGaps().get(0).unassignedPrivateRanges());
         assertFalse(res.zoneDefinitionGaps().get(1).unassignedPrivateRanges().isEmpty());
 
-        // Amendment 2026-11-30: stored FortiGate snapshots are not evaluated in this phase and say so (ASA is evaluated
-        // since delivery step AFD-1: ZoneMatrixAsaEvaluatorTest); any other vendor keeps section 5.8's
+        // Amendment 2026-11-30: ASA is evaluated since delivery step AFD-1 and FortiGate since AFD-2
+        // (ZoneMatrixAsaEvaluatorTest, ZoneMatrixFortiGateEvaluatorTest); any other vendor keeps section 5.8's
         // "not evaluated: policy not collected". Nothing else of the result depends on the text.
         Map<String, List<String>> expected = Map.of(
-                "FGT", List.of("VENDOR_NOT_EVALUATED_IN_PHASE",
-                        "not evaluated in this phase: stored ASA / FortiGate policy is not read by the zone matrix yet"),
                 "X", List.of("POLICY_NOT_COLLECTED", "not evaluated: policy not collected"));
         EvaluationResult reference = null;
-        for (String vendor : List.of("FGT", "X")) {
+        for (String vendor : List.of("X")) {
             PolicySnapshot nonEval = new PolicySnapshot(meta("pol-" + vendor, vendor, vendor + "-Policy"), List.of(), Map.of());
             EvaluationResult nr = ZoneMatrixEvaluator.evaluate(nonEval, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
             assertFalse(nr.evaluated());
@@ -847,7 +845,7 @@ class ZoneMatrixEvaluatorTest {
 
     @Test
     @SuppressWarnings("unchecked")
-    void policyListSaysStoredAsaAndFortiGatePoliciesAreNotReadYetAndKeepsPolicyNotCollectedForOtherVendors() {
+    void policyListEvaluatesStoredAsaAndFortiGatePoliciesAndKeepsPolicyNotCollectedForOtherVendors() {
         var fx = buildStandardMatrix(null);
         fx.snapshots().put("pol-pan", new PolicySnapshot(meta("pol-pan", "PAN", "PAN-Policy"), List.of(), Map.of()));
         for (String vendor : List.of("ASA", "FGT", "X")) {
@@ -855,16 +853,14 @@ class ZoneMatrixEvaluatorTest {
         }
         for (View view : List.of(View.MASKED, View.NAMES)) {
             Map<String, Object> list = fx.service().policies(view, true);
-            // Delivery step AFD-1: the stored ASA policy is listed for an on-demand evaluation too (PAN and ASA).
-            assertEquals(2, ((List<?>) list.get("policies")).size(), view.name());
+            // Delivery steps AFD-1 / AFD-2 / AFD-3: the stored ASA and FortiGate policies are evaluable (PAN, ASA, FGT)
+            // and no longer in the not-evaluated list, which keeps only the other vendor (A.2).
+            assertEquals(3, ((List<?>) list.get("policies")).size(), view.name());
             Map<String, String> reasonByVendor = new TreeMap<>();
             for (Map<String, Object> row : (List<Map<String, Object>>) list.get("not_evaluated")) {
                 reasonByVendor.put((String) row.get("vendor"), (String) row.get("reason"));
             }
-            assertEquals(Map.of(
-                    "ASA", ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON,
-                    "FGT", ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON,
-                    "X", "not evaluated: policy not collected"), reasonByVendor, view.name());
+            assertEquals(Map.of("X", "not evaluated: policy not collected"), reasonByVendor, view.name());
         }
     }
 

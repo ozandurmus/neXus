@@ -74,6 +74,18 @@ import java.util.Set;
  * finding that has no per-pair map supplies its single {@code firstObservedAnyVersion} for every pair of its set: a
  * lower bound that can only make "since when" earlier, never later, so it never hides history.
  *
+ * <h2>Cisco ASA identity (Amendment 2026-11-30, A.1 Q3 and Q4)</h2>
+ * An ASA rule uid is the engineering key of {@link ZoneMatrixAsaRuleKey} (ACL, digest of the resolved content,
+ * occurrence index); position and binding are not part of it, so inserting or moving an ACE keeps the finding and its
+ * {@code firstObservedAt}. Editing an ACE changes its digest: the old key is absent from the run, which would read as
+ * {@link ResolutionReason#RULE_REMOVED_OR_DISABLED}; when the same ACL (compared by its opaque reference, never by name)
+ * carries a violating ACE that no open finding matches, the absent key is read as an edit and resolves as
+ * {@link ResolutionReason#RULE_CHANGED} (or {@link ResolutionReason#MATRIX_VERSION_CHANGED}, as for any rule), naming the
+ * new finding when exactly one such ACE exists. An ACE edited into a compliant, denied or disabled one leaves no new
+ * violating ACE and keeps the shared "removed or disabled" reason: without the key set of the earlier run the engine
+ * cannot tell it from a removal. An ACL bound to several interfaces gives one evaluation per binding with the same key;
+ * {@link #collapseAsaBindings} makes them one finding (flags joined, bindings listed as context in the section name).
+ *
  * <h2>Reappearance</h2>
  * A violation that returns after its finding was resolved is a new finding ({@code NEW}); it inherits the
  * any-version date from the resolved history ({@code ZM-42}) but not {@code firstObservedAt}.
@@ -207,8 +219,9 @@ public final class ZoneMatrixFindingLifecycle {
         }
         boolean complete = run.evaluated() && "COMPLETE".equals(run.coverage()) && run.failureCount() == 0;
 
+        List<RuleEvaluation> runRules = collapseAsaBindings(run.rules());
         Map<RuleKey, List<RuleEvaluation>> byRule = new LinkedHashMap<>();
-        for (RuleEvaluation ev : run.rules()) {
+        for (RuleEvaluation ev : runRules) {
             byRule.computeIfAbsent(ruleKey(ev.identity()), k -> new ArrayList<>()).add(ev);
         }
         Map<PairKey, Instant> history = pairHistory(known);
@@ -222,6 +235,8 @@ public final class ZoneMatrixFindingLifecycle {
                 throw new IllegalArgumentException("two open findings share one identity");
             }
         }
+
+        Map<String, List<RuleEvaluation>> newAsaViolationsByAcl = newAsaViolationsByAcl(runRules, openKeys);
 
         for (KnownFinding prior : known) {
             if (prior.status() != Status.OPEN) continue;
@@ -262,18 +277,80 @@ public final class ZoneMatrixFindingLifecycle {
                 out.add(resolved(prior, reason, otherViolation == null ? null : otherViolation.identity(),
                         runVersionId, now, history));
             } else {
-                out.add(resolved(prior, ResolutionReason.RULE_REMOVED_OR_DISABLED, null, runVersionId, now, history));
+                List<RuleEvaluation> edited = newAsaViolationsByAcl.getOrDefault(
+                        ZoneMatrixAsaRuleKey.aclRefOf(id.ruleUid()), List.of());
+                if (edited.isEmpty()) {
+                    out.add(resolved(prior, ResolutionReason.RULE_REMOVED_OR_DISABLED, null, runVersionId, now, history));
+                } else {
+                    ResolutionReason reason = prior.versionId().equals(runVersionId)
+                            ? ResolutionReason.RULE_CHANGED
+                            : ResolutionReason.MATRIX_VERSION_CHANGED;
+                    out.add(resolved(prior, reason, edited.size() == 1 ? edited.get(0).identity() : null,
+                            runVersionId, now, history));
+                }
             }
         }
 
         Set<FullKey> created = new LinkedHashSet<>();
-        for (RuleEvaluation ev : run.rules()) {
+        for (RuleEvaluation ev : runRules) {
             if (!ZoneMatrixEvaluator.OUTCOME_VIOLATION.equals(ev.outcome())) continue;
             FullKey key = fullKey(ev.identity());
             if (openKeys.contains(key) || !created.add(key)) continue;
             out.add(created(ev, runVersionId, now, history));
         }
         return new Result(policyId, runVersionId, complete, out);
+    }
+
+    /**
+     * One evaluation per (ACL, ACE) (Q4): the violating evaluations of an ASA ACL bound to several interfaces share one
+     * key and one pair set, so they are one finding. The first evaluation stays; its flags are joined with the others'
+     * (a binding that is followed by unmodelled {@code out} lists keeps the flag), and the section names of every binding
+     * are listed in its section name as context. Every other evaluation, and every vendor but ASA, is returned as is.
+     */
+    public static List<RuleEvaluation> collapseAsaBindings(List<RuleEvaluation> rules) {
+        Map<FullKey, Integer> firstAt = new HashMap<>();
+        Map<Integer, List<String>> bindings = new HashMap<>();
+        List<RuleEvaluation> out = new ArrayList<>(rules.size());
+        for (RuleEvaluation ev : rules) {
+            if (!ZoneMatrixEvaluator.OUTCOME_VIOLATION.equals(ev.outcome()) || !ZoneMatrixAsaRuleKey.isKey(ev.ruleUid())) {
+                out.add(ev);
+                continue;
+            }
+            FullKey key = fullKey(ev.identity());
+            Integer at = firstAt.get(key);
+            if (at == null) {
+                firstAt.put(key, out.size());
+                bindings.put(out.size(), new ArrayList<>(List.of(String.valueOf(ev.sectionName()))));
+                out.add(ev);
+                continue;
+            }
+            RuleEvaluation first = out.get(at);
+            Set<String> flags = new LinkedHashSet<>(first.flags());
+            flags.addAll(ev.flags());
+            List<String> names = bindings.get(at);
+            if (ev.sectionName() != null && !names.contains(ev.sectionName())) names.add(ev.sectionName());
+            out.set(at, new RuleEvaluation(first.identity(), first.ruleId(), first.ruleUid(), first.ruleNumber(),
+                    first.ruleName(), first.sectionId(), String.join(", ", names), first.inlineParentPath(),
+                    first.targetDeviceIds(), first.vendorFromZones(), first.vendorToZones(), first.outcome(),
+                    first.reason(), first.highestSeverity(), flags, first.coveringRuleId(), first.touchedPairs(),
+                    first.violatedCells(), first.undecidedParts(), first.natViewSummary()));
+        }
+        return out;
+    }
+
+    /** Violating ASA evaluations that no open finding matches, by the opaque reference of their ACL. */
+    private static Map<String, List<RuleEvaluation>> newAsaViolationsByAcl(
+            List<RuleEvaluation> runRules, Set<FullKey> openKeys) {
+        Map<String, List<RuleEvaluation>> out = new LinkedHashMap<>();
+        Set<FullKey> seen = new LinkedHashSet<>();
+        for (RuleEvaluation ev : runRules) {
+            if (!ZoneMatrixEvaluator.OUTCOME_VIOLATION.equals(ev.outcome())) continue;
+            String acl = ZoneMatrixAsaRuleKey.aclRefOf(ev.ruleUid());
+            FullKey key = fullKey(ev.identity());
+            if (acl == null || openKeys.contains(key) || !seen.add(key)) continue;
+            out.computeIfAbsent(acl, k -> new ArrayList<>()).add(ev);
+        }
+        return out;
     }
 
     /**

@@ -263,9 +263,14 @@ public final class CpFailoverController {
     @GetMapping("/summary")
     public ResponseEntity<?> summary(HttpServletRequest request) {
         Map<String,Boolean> incidents = new java.util.HashMap<>();
-        return result(() -> service.summary(actor(request)).stream().map(s -> {
+        return result(() -> {
+        // The two readiness switches (ids and booleans only): why an ASA or FortiGate pair shows no readiness. An unreadable
+        // switch leaves the field out, so the screen says "unknown" and never "off".
+        Map<String,Boolean> switches = readinessSwitches();
+        return service.summary(actor(request)).stream().map(s -> {
             Map<String,Object> m = unit(s.unit());
             m.put("vendor", s.vendor());
+            if (switches != null) m.put("readinessSwitches", switches);
             m.put("masked", PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
             m.put("activeWindow", s.activeWindow());
             m.put("lastRunState", s.lastRunState());
@@ -320,7 +325,12 @@ public final class CpFailoverController {
                 }
             } else m.put("readiness", null);
             return m;
-        }).toList());
+        }).toList();
+        });
+    }
+    private Map<String,Boolean> readinessSwitches() {
+        try { return service.readinessSwitches().orElse(null); }
+        catch (RuntimeException unreadable) { return null; }
     }
     /**
      * Read-only role projection on check 1 for Cisco ASA and FortiGate readiness runs whose stored check-1 JSON omitted

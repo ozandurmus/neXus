@@ -1,6 +1,8 @@
 import { useCallback, useMemo, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
+import MenuItem from "@mui/material/MenuItem";
+import TextField from "@mui/material/TextField";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
@@ -11,6 +13,9 @@ import { m3 } from "../../theme/m3Theme";
 import { Hint, SectionTitle, panelSx } from "./zoneMatrixUi";
 import { stalenessHeadlineText } from "./ViolationsTab";
 import { runFailureWords } from "./zoneMatrixRunFailureWords";
+import { coverageItemText } from "./coverageItemWords";
+import { ALL_VENDORS, coverageVendorOptions, matchesCoverageVendor, showingText } from "./coverageVendorFilter";
+import { UNKNOWN_VENDOR_VALUE } from "./violationFilters";
 import {
   SummaryReadFailure, ThresholdNote, ageText, flagWords, stalenessReasonWords, summaryGate, useEnsureSummary,
   type ZoneSummaryHandle,
@@ -55,6 +60,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
   const [inFlightPolicies, setInFlightPolicies] = useState<ReadonlySet<string>>(() => new Set());
   const [submissionNotice, setSubmissionNotice] = useState<string | null>(null);
   const [submissionError, setSubmissionError] = useState<readonly string[] | null>(null);
+  const [vendor, setVendor] = useState(ALL_VENDORS);
 
   const canTriggerRun = Boolean(data?.can?.evaluate) && data !== null && !data.masked && data.active_version !== null;
 
@@ -113,7 +119,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
           <StatusChip tone={p.coverage === "COMPLETE" ? "ok" : p.coverage === "INCOMPLETE" ? "warn" : "unknown"}
             label={p.coverage === "COMPLETE" || p.coverage === "INCOMPLETE" ? p.coverage : "UNKNOWN"} />
           {p.coverage_items.length > 0
-            ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{p.coverage_items.map((c, i) => <li key={i}>{c}</li>)}</Box>
+            ? <Box component="ul" sx={{ m: 0, pl: 2 }}>{p.coverage_items.map((c, i) => <li key={i} data-testid="coverage-item">{coverageItemText(c)}</li>)}</Box>
             : p.has_complete_run ? <Box sx={{ color: m3.onSurfaceVar }}>No coverage item is listed.</Box>
             : <Box sx={{ color: m3.onSurfaceVar }}>No complete run: coverage is not known.</Box>}
         </Box>
@@ -162,8 +168,25 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
     { key: "reason", header: "Why it is not evaluated", width: 360, wrap: true, render: (r) => <StatusChip tone="unknown" label={r.reason} /> },
   ], []);
 
+  const vendorOptions = useMemo(() => {
+    const options = coverageVendorOptions(data?.policies ?? [], data?.not_evaluated ?? []);
+    // A selected vendor that a reload no longer lists stays selectable, so the filter never silently resets.
+    return vendor !== ALL_VENDORS && !options.some((o) => o.value === vendor)
+      ? [...options, { value: vendor, label: vendor === UNKNOWN_VENDOR_VALUE ? "Vendor unknown" : vendor }]
+      : options;
+  }, [data, vendor]);
+  const shownPolicies = useMemo(
+    () => (data?.policies ?? []).filter((p) => matchesCoverageVendor(p, vendor)),
+    [data, vendor],
+  );
+  const shownNotEvaluated = useMemo(
+    () => (data?.not_evaluated ?? []).filter((r) => matchesCoverageVendor(r, vendor)),
+    [data, vendor],
+  );
+
   const gate = summaryGate(summary, "Zone matrix coverage");
   if (gate !== null || data === null) return <Box sx={{ pt: 1.5 }}>{gate}</Box>;
+  const filtered = vendor !== ALL_VENDORS;
 
   return (
     <Stack gap={2} sx={{ pt: 1.5 }} aria-busy={summary.loading}>
@@ -189,12 +212,23 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
             ))}
           </Alert>
         ) : null}
+        <TextField select size="small" label="Vendor" value={vendor} sx={{ minWidth: 160, alignSelf: "flex-start" }}
+          onChange={(e) => setVendor(e.target.value)} inputProps={{ "data-testid": "coverage-vendor-filter" }}>
+          <MenuItem value={ALL_VENDORS}>All vendors</MenuItem>
+          {vendorOptions.map((v) => <MenuItem key={v.value} value={v.value}>{v.label}</MenuItem>)}
+        </TextField>
+        {filtered ? (
+          <Hint><span data-testid="coverage-policies-showing">{showingText(shownPolicies.length, data.policies.length, "policies")}</span>.
+            {" "}The vendor filter narrows the lists only; the headline above stays the run&apos;s own.</Hint>
+        ) : null}
         <DataTable
           ariaLabel="Policy coverage"
           columns={columns}
-          rows={data.policies}
+          rows={shownPolicies}
           rowKey={(p) => p.policy_id}
-          emptyText="No stored Check Point or Palo Alto policy is listed. This is not a statement that nothing needs evaluating."
+          emptyText={filtered && data.policies.length > 0
+            ? "No listed policy has this vendor. This is not a statement that nothing needs evaluating."
+            : "No stored Check Point or Palo Alto policy is listed. This is not a statement that nothing needs evaluating."}
         />
       </Box>
 
@@ -205,13 +239,20 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
         {data.not_evaluated.length === 0 && data.policies.length === 0 && data.state === "NO_ACTIVE_VERSION" ? (
           <StatePanel variant="empty" title={data.state_text} />
         ) : (
+          <>
+          {filtered ? (
+            <Hint><span data-testid="coverage-not-evaluated-showing">{showingText(shownNotEvaluated.length, data.not_evaluated.length, "policies not evaluated")}</span>.</Hint>
+          ) : null}
           <DataTable
             ariaLabel="Policies not evaluated"
             columns={notEvaluatedColumns}
-            rows={data.not_evaluated}
+            rows={shownNotEvaluated}
             rowKey={(r) => r.id}
-            emptyText="The response lists no policy that is not evaluated."
+            emptyText={filtered && data.not_evaluated.length > 0
+              ? "No policy that is not evaluated has this vendor."
+              : "The response lists no policy that is not evaluated."}
           />
+          </>
         )}
       </Box>
     </Stack>

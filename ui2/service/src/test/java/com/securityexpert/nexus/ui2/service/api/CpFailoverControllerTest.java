@@ -180,6 +180,43 @@ class CpFailoverControllerTest {
         assertEquals("CHECK_NOT_READY",((Map<?,?>)rows.get(1)).get("refusalReason"));
     }
 
+    private java.util.List<?> asaSummaryRows(CpFailoverService service) {
+        var unit=new CpFailoverService.Unit("opaque-asa","opaque-asa","CLS-ROMEO-02",null,java.util.List.of(
+            pairMember("opaque-1","cisco_asa","active"),pairMember("opaque-2","cisco_asa","standby")));
+        when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(
+            new CpFailoverService.Summary(unit,"cisco_asa",false,null,null,null,null,false,false)));
+        var request=new MockHttpServletRequest();
+        request.setServletPath("/api/v2/cp-failover/summary");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
+        return (java.util.List<?>)new CpFailoverController(service).summary(request).getBody();
+    }
+
+    /** The summary names the two readiness switches by vendor id, booleans only; execution stays refused. */
+    @org.junit.jupiter.api.Test
+    void summaryCarriesBothReadinessSwitchesAsIdsAndBooleans() {
+        var service=mock(CpFailoverService.class);
+        var switches=new java.util.LinkedHashMap<String,Boolean>();
+        switches.put("cisco_asa",false); switches.put("fortinet",true);
+        when(service.readinessSwitches()).thenReturn(java.util.Optional.of(switches));
+        var row=(Map<?,?>)asaSummaryRows(service).get(0);
+        var shown=(Map<?,?>)row.get("readinessSwitches");
+        assertEquals(java.util.Set.of("cisco_asa","fortinet"),shown.keySet());
+        assertEquals(Boolean.FALSE,shown.get("cisco_asa"));
+        assertEquals(Boolean.TRUE,shown.get("fortinet"));
+        assertEquals("FAILOVER_VENDOR_NOT_AVAILABLE",row.get("failoverRefusal"));
+    }
+
+    /** An unreadable configuration reads absent: the screen then says "unknown", never "off". */
+    @org.junit.jupiter.api.Test
+    void unreadableReadinessSwitchesReadAbsent() {
+        var absent=mock(CpFailoverService.class);
+        when(absent.readinessSwitches()).thenReturn(java.util.Optional.empty());
+        assertFalse(((Map<?,?>)asaSummaryRows(absent).get(0)).containsKey("readinessSwitches"));
+        var failing=mock(CpFailoverService.class);
+        when(failing.readinessSwitches()).thenThrow(new IllegalStateException("unreadable"));
+        assertFalse(((Map<?,?>)asaSummaryRows(failing).get(0)).containsKey("readinessSwitches"));
+    }
+
     /** ASA and FortiGate summary and run-detail responses carry read-only check-1 roles, mode and failoverRefusal. */
     @org.junit.jupiter.api.Test
     void asaAndFortigateSummaryAndDetailProjectObservedRolesModeAndFailoverRefusal() {

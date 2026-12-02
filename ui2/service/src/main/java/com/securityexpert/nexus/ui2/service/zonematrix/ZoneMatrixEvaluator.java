@@ -24,9 +24,10 @@ public final class ZoneMatrixEvaluator {
     public static final String COVERAGE_POLICY_NOT_COLLECTED = "POLICY_NOT_COLLECTED";
     public static final String POLICY_NOT_COLLECTED_REASON = "not evaluated: policy not collected";
     /**
-     * Coverage code and reason of a stored Cisco ASA or FortiGate policy: it is collected and stored, but no delivery step
-     * of the zone matrix reads it yet (contract Amendment 2026-11-30, which supersedes the 5.8 sentence "no policy
-     * collection exists" for these two vendors). Not evaluated, never a proven zero.
+     * Coverage code and reason that a stored Cisco ASA or FortiGate policy carried while no delivery step of the zone
+     * matrix read it (contract Amendment 2026-11-30, A.2). Delivery step AFD-3 evaluates both vendors, so no source gets
+     * this text any more; the constants stay because runs, findings and reports stored before keep their stored text
+     * and readers still recognise it.
      */
     public static final String COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE = "VENDOR_NOT_EVALUATED_IN_PHASE";
     public static final String VENDOR_NOT_EVALUATED_IN_PHASE_REASON =
@@ -44,21 +45,26 @@ public final class ZoneMatrixEvaluator {
     public static final String COVERAGE_ASA_NAT_UNPARSED = "ASA_NAT_UNPARSED";
 
     /**
-     * True for the vendors whose policy is collected and stored but not (yet) listed as evaluable by the zone matrix.
-     * Cisco ASA is evaluated on demand since delivery step AFD-1, but its listing wording stays until AFD-3 (A.2).
+     * Coverage codes of a stored FortiGate policy (Amendment 2026-11-30, A.4, delivery step AFD-2). Each is a coverage
+     * item, never a verdict, and carries a count only: a policy that carries one never reads as "no violations".
      */
-    public static boolean isStoredNotYetEvaluatedVendor(String vendor) {
-        return "ASA".equals(vendor) || "FGT".equals(vendor);
-    }
+    public static final String COVERAGE_FGT_ZONE_INTRAZONE_ALLOW_NOT_EVALUATED = "FGT_ZONE_INTRAZONE_ALLOW_NOT_EVALUATED";
+    public static final String COVERAGE_FGT_POLICY_TABLES_NOT_ANALYSED = "FGT_POLICY_TABLES_NOT_ANALYSED";
+    public static final String COVERAGE_FGT_NAT_NOT_ANALYSED = "FGT_NAT_NOT_ANALYSED";
+    public static final String COVERAGE_FGT_DEFAULT_SETTING_UNPROVEN = "FGT_DEFAULT_SETTING_UNPROVEN";
 
-    /** The not-evaluated reason of a policy source of {@code vendor} that the zone matrix does not evaluate. */
+    /**
+     * The not-evaluated reason of a policy source of {@code vendor} that the zone matrix does not evaluate. Cisco ASA and
+     * FortiGate are evaluated from AFD-3 on, so a source that reaches this point (an unknown vendor, or an enrolled ASA /
+     * FortiGate unit with no readable stored configuration, A.2) is "policy not collected".
+     */
     public static String notEvaluatedReason(String vendor) {
-        return isStoredNotYetEvaluatedVendor(vendor) ? VENDOR_NOT_EVALUATED_IN_PHASE_REASON : POLICY_NOT_COLLECTED_REASON;
+        return POLICY_NOT_COLLECTED_REASON;
     }
 
     /** The coverage code that goes with {@link #notEvaluatedReason(String)}. */
     public static String notEvaluatedCoverageCode(String vendor) {
-        return isStoredNotYetEvaluatedVendor(vendor) ? COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE : COVERAGE_POLICY_NOT_COLLECTED;
+        return COVERAGE_POLICY_NOT_COLLECTED;
     }
 
     public static final String OUTCOME_VIOLATION = "VIOLATION";
@@ -82,7 +88,9 @@ public final class ZoneMatrixEvaluator {
             "action semantics not modelled",
             "inline layer cleanup not collected",
             "depends on user identity",
-            "NAT translation unresolved");
+            "NAT translation unresolved",
+            // Amendment 2026-11-30, A.4 5.4: a FortiGate setting absent without a cited default (AF-12).
+            ZoneMatrixPolicyBridge.FGT_DEFAULT_UNPROVEN);
 
     public static final Set<String> UNKNOWN_REASONS = Set.of(
             "analysis budget",
@@ -389,7 +397,8 @@ public final class ZoneMatrixEvaluator {
 
         PolicySnapshot.Metadata meta = snapshot.metadata();
         String vendor = meta == null || meta.vendor() == null ? "" : meta.vendor();
-        if (!"CP".equals(vendor) && !"PAN".equals(vendor) && !ZoneMatrixPolicyBridge.ASA.equals(vendor)) {
+        if (!"CP".equals(vendor) && !"PAN".equals(vendor) && !ZoneMatrixPolicyBridge.ASA.equals(vendor)
+                && !ZoneMatrixPolicyBridge.FGT.equals(vendor)) {
             Headline emptyHeadline = buildHeadline(compiled.citation.versionNumber(), List.of(), "INCOMPLETE", 0, 0, 1);
             return new EvaluationResult(
                     ENGINE_VERSION,
@@ -1250,6 +1259,8 @@ public final class ZoneMatrixEvaluator {
             }
         } else if (ZoneMatrixPolicyBridge.ASA.equals(prepared.vendor())) {
             addAsaCoverageItems(snapshot, items);
+        } else if (ZoneMatrixPolicyBridge.FGT.equals(prepared.vendor())) {
+            addFgtCoverageItems(snapshot, prepared, items);
         } else if ("CP".equals(prepared.vendor())) {
             items.add(new CoverageItem("CP_GLOBAL_IMPLIED_RULES_NOT_COLLECTED",
                     "Global Properties implied rules not collected"));
@@ -1328,6 +1339,59 @@ public final class ZoneMatrixEvaluator {
         if (natUnparsed > 0) {
             items.add(new CoverageItem(COVERAGE_ASA_NAT_UNPARSED, "ASA NAT rules that are not read: " + natUnparsed
                     + " (NAT is not analysed)"));
+        }
+    }
+
+    /**
+     * FortiGate coverage items (A.4 5.2, A.5 AFD-2, AF-12): counts only, no interface, zone, VDOM or policy names. A zone
+     * that allows intrazone traffic is never evaluated; the other policy tables (local-in, proxy, NGFW policy-based,
+     * multicast, DoS, legacy) and central SNAT are counted as not analysed; a policy that waits on a setting with no
+     * cited default is counted and keeps the policy INCOMPLETE.
+     */
+    private static void addFgtCoverageItems(PolicySnapshot snapshot, PreparedPolicy prepared, List<CoverageItem> items) {
+        int intrazoneAllow = 0, otherTables = 0, centralSnat = 0, unprovenPolicies = 0, unprovenZones = 0;
+        for (PolicySnapshot.Section section : snapshot.sections()) {
+            if ("FGT implicit".equals(section.source())) {
+                for (PolicySnapshot.Rule r : section.rules()) {
+                    // The mapper's synthetic intrazone-allow rule: placed from a zone to the same zone, action accept.
+                    List<String> from = r.extras().getOrDefault("from", List.of());
+                    if ("accept".equals(r.action()) && from.size() == 1 && !"any".equals(from.get(0))
+                            && from.equals(r.extras().getOrDefault("to", List.of()))) {
+                        intrazoneAllow++;
+                    }
+                }
+            } else if ("FGT not evaluated".equals(section.source())) {
+                otherTables += section.rules().size();
+            } else if ("FGT NAT".equals(section.source()) && "FGT central SNAT".equals(section.name())) {
+                centralSnat += section.rules().size();
+            } else if (ZoneMatrixPolicyBridge.FGT_POLICY_SOURCE.equals(section.source())) {
+                for (PolicySnapshot.Rule r : section.rules()) {
+                    if (r.extras().containsKey("fgt-missing-default")) unprovenPolicies++;
+                }
+            }
+        }
+        for (PolicySnapshot.PolicyObject o : snapshot.objects().values()) {
+            if ("zone".equals(o.type()) && "UNKNOWN".equals(o.status())) unprovenZones++;
+        }
+        if (intrazoneAllow > 0 || unprovenZones > 0) {
+            items.add(new CoverageItem(COVERAGE_FGT_ZONE_INTRAZONE_ALLOW_NOT_EVALUATED,
+                    "FortiGate zone intrazone traffic not evaluated: " + intrazoneAllow + " zone(s) allow traffic between "
+                            + "their member interfaces" + (unprovenZones > 0 ? ", " + unprovenZones
+                            + " zone(s) have no proven intrazone setting" : "")));
+        }
+        if (otherTables > 0) {
+            items.add(new CoverageItem(COVERAGE_FGT_POLICY_TABLES_NOT_ANALYSED,
+                    "FortiGate entries in other policy tables not analysed: " + otherTables
+                            + " (local-in, proxy, NGFW policy-based, multicast, DoS and legacy tables)"));
+        }
+        if (centralSnat > 0) {
+            items.add(new CoverageItem(COVERAGE_FGT_NAT_NOT_ANALYSED,
+                    "FortiGate central SNAT rules not analysed: " + centralSnat));
+        }
+        if (unprovenPolicies > 0) {
+            items.add(new CoverageItem(COVERAGE_FGT_DEFAULT_SETTING_UNPROVEN,
+                    "FortiGate policies with a setting absent and no cited default: " + unprovenPolicies
+                            + " (not decided, never read as the default)"));
         }
     }
 

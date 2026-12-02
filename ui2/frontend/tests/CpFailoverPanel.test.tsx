@@ -60,7 +60,17 @@ it.each([false, true, undefined])("reports stopped mutation certainty %s without
 });
 it.each(["UNSUPPORTED_MODE", "IDENTITY_NOT_RECORDED", "OPEN_INCIDENT", "INSUFFICIENT_EVIDENCE"])("lists refusal %s and prevents starting", async refusalReason => {
   api.units.mockResolvedValue([{ ...unit, refusalReason }]); setup(); await screen.findByLabelText("Failover detail CLS-ROMEO-01");
-  expect(screen.getByText(refusalReason)).toBeInTheDocument(); expect(screen.getByRole("button", { name: "Fail over" })).toBeDisabled(); expect(api.start).not.toHaveBeenCalled();
+  const line = document.querySelector("[data-unit-refusal]") as HTMLElement;
+  expect(line).toHaveAttribute("title", refusalReason); expect(line.textContent).not.toBe(refusalReason); expect(line.textContent).not.toMatch(/^[A-Z_]+$/);
+  expect(screen.getByRole("button", { name: "Fail over" })).toBeDisabled(); expect(api.start).not.toHaveBeenCalled();
+});
+it("words a Palo Alto active-active pair's unsupported mode and keeps the code on hover", async () => {
+  api.units.mockResolvedValue([{ ...unit, vendor: "palo_alto", mode: "active-active", refusalReason: "UNSUPPORTED_MODE" }]);
+  render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor="palo_alto" /></ThemeProvider>);
+  await screen.findByLabelText("Failover detail CLS-ROMEO-01");
+  const line = document.querySelector("[data-unit-refusal]") as HTMLElement;
+  expect(line).toHaveTextContent("Cluster mode not supported (Active/active)"); expect(line).toHaveAttribute("title", "UNSUPPORTED_MODE");
+  expect(screen.getByText(/Mode:/)).toHaveTextContent("Mode: Active/active"); expect(screen.queryByText(/active-active/)).toBeNull();
 });
 it("aiview remains read-only even with inconsistent server permission flags", async () => {
   api.units.mockResolvedValue([{ ...unit, masked: true }]); setup(); await screen.findByLabelText("Failover detail CLS-ROMEO-01");
@@ -440,6 +450,10 @@ it.each([
   render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor={vendor} /></ThemeProvider>);
   expect(await screen.findByLabelText(`${label} failover`)).toBeInTheDocument();
   expect(screen.getByText(`Failover execution not enabled for ${label}`)).toBeInTheDocument();
+  // The caption names the refusal in words; the code is only the hover title (no raw code is a caption).
+  const caption = document.querySelector("[data-failover-refusal-caption]") as HTMLElement;
+  expect(caption).toHaveTextContent("Failover is not available for this vendor"); expect(caption.textContent).not.toContain("FAILOVER_VENDOR_NOT_AVAILABLE");
+  expect(caption).toHaveAttribute("title", "FAILOVER_VENDOR_NOT_AVAILABLE");
   await waitFor(() => expect(api.runs).toHaveBeenCalled());
   expect(api.approvals).not.toHaveBeenCalled();
   expect(screen.queryByRole("button", { name: /Start failover|Fail over/ })).toBeNull();

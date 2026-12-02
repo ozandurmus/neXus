@@ -424,7 +424,8 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
         const listedOnly = vendor === "cisco_asa" || units.some(unit => unit.readinessAvailable === false);
         const pair = units.find(unit => unit.haView);
         return <Box component="li" key={cluster.ref} sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", py: 0.75 }}><Typography variant="body2">{cluster.title}</Typography><VendorBadge vendor={vendor} />{listedOnly && <Typography variant="body2">{vendorDisplayName(vendor)}</Typography>}{listedOnly
-          ? <><Typography variant="caption" title="FAILOVER_VENDOR_NOT_AVAILABLE">Readiness not available yet</Typography>{pair && <HaPairLine row={pair} />}</>
+          ? <><Typography variant="caption" title="FAILOVER_VENDOR_NOT_AVAILABLE">Readiness not available yet</Typography>
+            <Typography variant="caption" data-readiness-switch-line>{readinessSwitchLine(vendor, units)}. {EXECUTION_NOT_AVAILABLE_LINE}.</Typography>{pair && <HaPairLine row={pair} />}</>
           : <Typography variant="caption" title="UNSUPPORTED_MODE"><Presented label={readinessReasonLabel("UNSUPPORTED_MODE")} raw="UNSUPPORTED_MODE" /> · Readiness: not evaluated</Typography>}</Box>;
       })}</Box>
     </Box>}
@@ -435,6 +436,18 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
       : <StatePanel variant="empty" title="No clusters match these filters" />)}
     </>}
   </Box>;
+}
+
+/** The platform setting that is the reason a Cisco ASA or FortiGate pair has no readiness; the server's booleans, never a guess. */
+export const SWITCH_OFF_LINE = "Readiness is switched off for this vendor in the platform settings";
+export const SWITCH_ON_LINE = "Readiness is on; no result stored yet";
+export const SWITCH_UNKNOWN_LINE = "Readiness state unknown";
+export const EXECUTION_NOT_AVAILABLE_LINE = "Failover execution is not available for this vendor";
+/** A missing field (an older server, an unreadable configuration) reads as unknown, never as off. */
+export function readinessSwitchLine(vendor: string | undefined, units: readonly CpFailoverSummary[]): string {
+  const switches = units.find(unit => unit.readinessSwitches)?.readinessSwitches;
+  const on = vendor === "cisco_asa" ? switches?.cisco_asa : vendor === "fortinet" ? switches?.fortinet : undefined;
+  return typeof on !== "boolean" ? SWITCH_UNKNOWN_LINE : on ? SWITCH_ON_LINE : SWITCH_OFF_LINE;
 }
 
 function clusterModeLine(mode: string) {
