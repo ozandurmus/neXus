@@ -19,6 +19,7 @@ import { clusterModeWord, readinessReasonLabel, statusWord } from "../../shell/p
 import { formatStamp, relativeAge } from "../../shell/time";
 import { m3 } from "../../theme/m3Theme";
 import { FailoverIncidentsPanel, type SharedIncidents } from "../FailoverIncidentsPanel";
+import { HaPairLine } from "../HaPairLine";
 import { PanConfigSyncAction } from "../PanConfigSyncAction";
 import { readinessWarningChecks, readyWord } from "../readinessWarnings";
 import { isActiveRole, isStandbyRole, observedRoles, readinessStopReason } from "../ReadinessChecksTable";
@@ -85,6 +86,7 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{failoverVendorLabel(unit.vendor)} · Mode: <span title={unit.mode ?? undefined}>{clusterModeWord(unit.mode)}</span>{!unit.vendor || unit.vendor === "check_point" ? ` · Recovery mode: ${recoveryLabel(unit.recoveryMode)}` : ""}</Typography>
       </Box>
       <Typography variant="body2">{active || standby ? <>Active: {active || "Not observed"} <span aria-hidden>→</span> Standby: {standby || "Not observed"}</> : "Roles not observed"}</Typography>
+      {summary?.haView && <HaPairLine row={summary} />}
       <Box sx={{ display: "flex", gap: 1.5, alignItems: "center", flexWrap: "wrap" }}>
         <Chip size="small" label={verdictWord} data-detail-verdict sx={{ bgcolor: verdictColors[0], color: verdictColors[1] }} />
         {unit.masked && <Chip size="small" label="AIView Pseudonymized" sx={{ bgcolor: m3.sc, color: m3.onSurfaceVar }} />}
