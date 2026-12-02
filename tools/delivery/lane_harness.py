@@ -9,7 +9,7 @@ judged, so a ship pretest can reuse a PASS for that exact tree instead of runnin
   lane_harness.py --worktree DIR [--base origin/main] [--fetch] [--meta FILE] [--queue-dir DIR] [--report FILE]
                   [--profile lane|pretest] [--integration auto|local|hosta|skip] [--carrier mac|hosta]
                   [--reuse-report FILE] [--agent-log FILE --agent-exit N] [--no-commit-derived] [--keep-going]
-                  [--allow-paths] [--jobs N] [--pytest-workers N]
+                  [--allow-paths] [--jobs N] [--pytest-workers N] [--dry-run]
 
 Exit codes (typed, so the runner never has to grep text):
    0 pass            10 a check failed          12 conflict with fresh main     20 held for the Product Owner
@@ -22,7 +22,13 @@ HOST-A hand-off (`--integration hosta`) runs that runner and nothing else.
 `--carrier hosta` (PO 2026-11-25, option A: the laptop keeps only agents and runners) carries java_scoped, integration
 and frontend_vitest to HOST-A's ui2-test namespace in ONE tools/delivery/hosta_test_run.py call with the scope the Mac
 would have used; every other step stays on the Mac. A runner error (exit 2/3, no answer, a timeout) never blocks
-delivery: the same steps run on the Mac and the report says `carrier: mac-fallback`."""
+delivery: the same steps run on the Mac and the report says `carrier: mac-fallback`.
+
+One gate list (G1599): every profile selects its test steps from tools/delivery/pretest_scope.py `gate_list`, the
+function the ship pretest uses, so a PASS (quick included) means the pretest's test set passed for this tree. The same
+build added the per-lane semgrep + gitleaks scan on HOST-A (security_diff_scan, through tools/security/lane_diff_scan.sh)
+and the ship-failure-class checks wall_clock_asserts (8), test_shape_rules (17, 18, advisory), time_shift (1) and
+screen_smoke (11). `--dry-run` prints the plan for a tree without running anything."""
 from __future__ import annotations
 
 import argparse
@@ -31,7 +37,6 @@ import dataclasses
 import fcntl
 import glob
 import hashlib
-import importlib.util
 import io
 import json
 import os
@@ -325,7 +330,8 @@ class Context:
                 out += self.gradle_flags()
             else:
                 text = str(item).replace("{python}", sys.executable).replace("{base}", self.base_ref) \
-                    .replace("{worktree}", str(self.worktree)).replace("{pytest_workers}", str(self.pytest_workers()))
+                    .replace("{worktree}", str(self.worktree)).replace("{pytest_workers}", str(self.pytest_workers())) \
+                    .replace("{merge_base}", self.merge_base).replace("{head}", self.head)
                 if "{snapshot}" in text:
                     text = text.replace("{snapshot}", str(self.snapshot()))
                 out.append(text)
@@ -944,7 +950,10 @@ def _get_scope(ctx: Context) -> dict:
                 raise ValueError("unknown scope")
         except (ValueError, IndexError):
             ctx.scope = {"scope": "full", "gradle_tasks": [], "frontend": True, "modules": [],
-                         "why": "pretest_scope.py gave no usable answer; full suite"}
+                         "why": "pretest_scope.py gave no usable answer; full suite", "project_plan_reader": True}
+        # The pretest set this harness run selected its test steps from (one gate list), readable in the report.
+        ctx.extras["gate_list"] = {k: ctx.scope.get(k) for k in ("scope", "gradle_tasks", "frontend", "why",
+                                                                   "tool_tests", "project_plan_reader")}
     return ctx.scope
 
 
@@ -1150,7 +1159,7 @@ def step_accept(ctx: Context, step: dict) -> Out:
 # -- the HOST-A carrier (--carrier hosta) ------------------------------------------------------------------------------
 
 # builtin -> the hosta_test_run.py phase that carries it
-CARRIED = {"java_scoped": "java", "module_tests": "java", "integration": "integration", "frontend_vitest": "vitest"}
+CARRIED = {"java_scoped": "java", "integration": "integration", "frontend_vitest": "vitest"}
 HOSTA_CARRIER_CMD = ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
 
@@ -1176,10 +1185,6 @@ def hosta_plan(ctx: Context) -> dict:
     java, tasks = "none", []
     if wanted("java_scoped") and (ctx.worktree / "ui2" / "gradlew").exists():
         java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
-    elif wanted("module_tests") and (ctx.worktree / "ui2" / "gradlew").exists():
-        # The quick profile skips java_scoped; the changed modules' own tests are still carried (one Java phase per run).
-        tasks, _ = module_test_tasks(ctx)
-        java = "scoped" if tasks else "full"
     integration = wanted("integration") and ctx.args.integration == "hosta"
     vitest = wanted("frontend_vitest") and _frontend(ctx) is not None and _frontend_needed(ctx)
     return {"java": java, "integration": integration, "vitest": vitest, "tasks": tasks}
@@ -1299,71 +1304,251 @@ def step_vitest(ctx: Context, step: dict) -> Out:
     return on_carrier(ctx, step, "vitest", step_frontend_vitest)
 
 
-# -- module_tests: every test of each Java module whose production code changed ---------------------------------------
-# 2026-12-01 (G1356): a branch that passed the quick profile broke six existing tests of the service module, and the
-# failure showed up only 25 minutes into a ship batch. java_scoped already runs `:<module>:test` in the lane and pretest
-# profiles; the quick profile leaves it out, so this step runs exactly the changed modules' full test tasks there, on the
-# same carrier (HOST-A's ui2-test namespace under `--carrier hosta`; the Mac only as the carrier's own fallback).
+# -- ship failure classes 1, 8, 11, 17, 18 and the per-lane security scan (G1599) ---------------------------------------
+# The ship-failure class list (SHIP_FAILURE_CLASSES.md in the ops state directory) names one general control per class
+# that failed a ship batch; these are the harness-side ones. Each looks at what THIS lane adds, never at code on main.
 
-MODULE_MAIN_JAVA = re.compile(r"^ui2/([a-z0-9-]+)/src/main/java/")
+TIME_SOURCE = re.compile(r"System\.(?:currentTimeMillis|nanoTime)\(\)|Instant\.now\(\)|Duration\.between\(|performance\.now\(\)"
+                         r"|Date\.now\(\)|new Date\(\)\.getTime\(\)|\btime\.(?:time|monotonic|perf_counter)(?:_ns)?\(\)"
+                         r"|\b\w*(?:[Ee]lapsed|[Tt]ook|[Ww]all[Cc]lock|wall_clock)\w*\b|\b(?:millis|nanos|duration\w*|\w+Duration)\b")
+# An UPPER bound against a literal or an ALL_CAPS constant (`elapsed < 20000`, `isLessThan(LIMIT_MS)`, `toBeLessThan(500)`):
+# a load spike only ever makes a measured duration longer, so a lower bound (`duration > 0`) is not this class.
+CONSTANT = r"(?:Duration\.of\w+\(\s*)?(?:[0-9][0-9_]*(?:\.[0-9]+)?[lLfFdD]?|[A-Z][A-Z0-9_]{2,})\b"
+BOUND = re.compile(r"<=?\s*" + CONSTANT + r"|\b" + CONSTANT + r"\s*>=?|(?:isLessThan|isLessThanOrEqualTo|isAtMost|isBetween"
+                   r"|isShorterThan|toBeLessThan|toBeLessThanOrEqual|lessThan|lessThanOrEqualTo)\(\s*(?:[\w.]+\s*,\s*)?" + CONSTANT)
+ASSERTION = re.compile(r"\bassert\w*\b|\bexpect\(|\bassertThat\(|\bcheck\(|\brequire\(")
+TIMEOUT_ASSERT = re.compile(r"\bassertTimeout(?:Preemptively)?\(\s*Duration\.of\w+\(\s*[0-9]")
 
 
-def _pretest_scope():
-    """tools/delivery/pretest_scope.py by path: this file runs as a script and is imported as tools.delivery.*."""
-    spec = importlib.util.spec_from_file_location("lane_harness_pretest_scope", Path(__file__).with_name("pretest_scope.py"))
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
+def added_test_lines(ctx: Context) -> list:
+    """(path, line, text) of every line the lane adds to a test file."""
+    tests = [p for p in ctx.changed if TEST_PATH.search(p)]
+    return added_lines(ctx, tests) if tests else []
 
 
-def module_test_tasks(ctx: Context) -> tuple:
-    """([`:<module>:test`, ...], why) for every Gradle module with a changed file under src/main/java. A module the
-    settings file does not list is not guessed at: the list is then empty and the caller runs every test task."""
+def wall_clock_findings(rows: list) -> list:
+    """Class 8 (G1541 harness: assertTrue(millis < 20000) flaked under load): an ADDED assertion that compares a measured
+    duration with a constant. A bound built by a scaled helper (class 12, `-Dui2.test.timeScale`) is not one."""
+    found = []
+    for path, line_no, text in rows:
+        code = text.split("//")[0] if not path.endswith(".py") else text.split("#")[0]
+        if re.search(r"scale|cpu", code, re.I):       # a scaled bound (class 12) or thread CPU time is not wall clock
+            continue
+        if TIMEOUT_ASSERT.search(code) or (ASSERTION.search(code) and TIME_SOURCE.search(code) and BOUND.search(code)):
+            found.append("%s:%d" % (path, line_no))
+    return found
+
+
+def step_wall_clock_asserts(ctx: Context, step: dict) -> Out:
+    findings = wall_clock_findings(added_test_lines(ctx))
+    if findings:
+        return Out("fail", "a new wall-clock duration assertion (elapsed time against a constant flakes under load, ship "
+                   "failure class 8): bound an operation count instead, or use the scaled timeout helper: "
+                   + "; ".join(findings[:10]) + (" (+%d more)" % (len(findings) - 10) if len(findings) > 10 else ""),
+                   extra={"findings": findings[:50]})
+    return Out("pass", "no new wall-clock duration assertion in the changed tests")
+
+
+LATEST_MIGRATION = re.compile(r"(?i)(?=.*\b(?:migration|flyway)\w*)(?=.*(?:\blatest\b|\bnewest\b|\blast\w*\(|max\(|\.size\(\)\s*-\s*1"
+                              r"|\[-1\]|\.at\(-1\)|reversed\(|Comparator\.reverseOrder))")
+COUNT_LITERAL = re.compile(r"(?:assertEquals\(\s*[0-9][0-9\s+*-]*,|hasSize\(\s*[0-9][0-9\s+*-]*\)|toHaveLength\(\s*[0-9]"
+                           r"|toHaveCount\(\s*[0-9]|assert\s+len\(.*\)\s*==\s*[0-9])")
+# A tally of literals (`8 + 5 + 1`) is the shape of a shared-registry count; otherwise the line must name a registry.
+LITERAL_TALLY = re.compile(r"(?:assertEquals|hasSize|toHaveLength)\(\s*[0-9]+(?:\s*\+\s*[0-9]+)+\s*[,)]")
+REGISTRY_WORD = re.compile(r"\b(?:[Rr]outes?|ROUTES|\w*Registry|registry|\w*Allowlist|ACTIONS|actions\(\)|capabilities)\b")
+
+
+def step_test_shape_rules(ctx: Context, step: dict) -> Out:
+    """Classes 17 and 18 (advisory): a new test that computes "the newest migration" breaks when another lane adds one; a
+    count literal over a shared registry breaks when two lanes each add an entry. Membership in an explicit set does not."""
+    notes = []
+    rows = added_test_lines(ctx)
+    latest = ["%s:%d" % (p, n) for p, n, t in rows if LATEST_MIGRATION.search(t)]
+    counts = ["%s:%d" % (p, n) for p, n, t in rows
+              if LITERAL_TALLY.search(t) or (COUNT_LITERAL.search(t) and REGISTRY_WORD.search(t))]
+    if latest:
+        notes.append("computes the latest migration (class 17: target your own version explicitly): " + "; ".join(latest[:5]))
+    if counts:
+        notes.append("count literal over a shared registry (class 18: assert membership in an explicit set): "
+                     + "; ".join(counts[:5]))
+    if notes:
+        return Out("fail", " | ".join(notes), extra={"latest_migration": latest[:20], "registry_counts": counts[:20]})
+    return Out("pass", "no latest-migration computation or registry count literal added")
+
+
+# Per-lane semgrep + gitleaks on HOST-A (PO 2026-12-02 01:10: these leave the pre-merge pregate; trivy stays at deploy).
+SECURITY_SCAN_CMD = ["bash", "tools/security/lane_diff_scan.sh", "--repo", "{worktree}", "--base", "{merge_base}",
+                     "--commit", "{head}"]
+
+
+def step_security_diff_scan(ctx: Context, step: dict) -> Out:
+    """The host gate's semgrep rule packs and gitleaks configuration over the files this lane changed, run on HOST-A by
+    tools/security/lane_diff_scan.sh. Findings are file:line and rule id only; the matched value never crosses."""
+    if not [p for p in ctx.changed if (ctx.worktree / p).is_file()]:
+        return Out("skipped", "no changed file left in the tree")
+    argv = ctx.expand(ctx.manifest.get("security_scan_cmd") or SECURITY_SCAN_CMD)
+    rc, tail, timed_out = ctx.run(argv, step_id="security-diff-scan", timeout=step.get("timeout_s", 900))
+    answer = _last_json(read_tail(ctx.log_dir / "security-diff-scan.log", 1 << 20)) or {}
+    status = answer.get("status")
+    if timed_out:
+        return Out("error", "the HOST-A security scan timed out; not a finding")
+    if status == "PASS" and rc == 0:
+        return Out("pass", "semgrep + gitleaks on HOST-A: no blocking finding in %s changed file(s)" % answer.get("files", "?"),
+                   extra={"counts": answer.get("counts", {})})
+    if status == "FAIL" and rc == 1:
+        rows = [f for f in answer.get("findings") or [] if isinstance(f, dict)]
+        listed = ["%s %s (%s)" % (re.sub(r"[^A-Za-z0-9._/:@+-]", "_", str(f.get("location", "?")))[:160],
+                                  re.sub(r"[^A-Za-z0-9._:-]", "_", str(f.get("rule", "?")))[:80], f.get("tool", "?"))
+                  for f in rows]
+        return Out("fail", "semgrep/gitleaks blocking finding(s) on HOST-A (file:line, value withheld): " + "; ".join(listed[:10])
+                   + (" (+%d more)" % (len(listed) - 10) if len(listed) > 10 else ""), "\n".join(listed[:40]),
+                   {"findings": listed[:50], "counts": answer.get("counts", {})})
+    if status in ("NOT_CONFIGURED", "UNAVAILABLE") and rc == 3:
+        return Out("warn", "HOST-A security scan %s (%s): not run for this lane; the deploy gate still scans"
+                   % (status, str(answer.get("reason", ""))[:80]), extra={"scan": status})
+    return Out("error", "HOST-A security scan gave no usable verdict (exit %s, %s); not a finding" % (rc, status or "no answer"),
+               clip(tail, 8))
+
+
+# Class 1 (12-01 D-02, D-15: a fixture date fell out of "the last 7 days"): the lane's changed and added vitest files run
+# today and with the clock moved forward; a test that passes today and fails shifted is a time bomb.
+VITEST_FILE = re.compile(r"^ui2/frontend/(tests/.+\.test\.tsx?)$")
+CLOCK_SHIFT_ENV = "NEXUS_TEST_CLOCK_SHIFT_DAYS"
+
+
+def _vitest_results(ctx: Context, front: Path, files: list, step_id: str, env: dict, timeout: int) -> dict | None:
+    """{(file, full name): status} from vitest's JSON reporter, None when it wrote no report."""
+    out = ctx.log_dir / (step_id + ".json")
+    out.unlink(missing_ok=True)
+    ctx.run(["npx", "vitest", "run", "--reporter=json", "--outputFile=" + str(out), *files], step_id=step_id, cwd=front,
+            env=env, timeout=timeout)
     try:
-        pretest_scope = _pretest_scope()
-        known = pretest_scope.modules_of(ctx.worktree)
-    except (OSError, ValueError, ImportError) as error:
-        return [], "module list unreadable (%s); every test task" % str(error)[:80]
-    changed = sorted({m.group(1) for m in map(MODULE_MAIN_JAVA.match, ctx.changed) if m})
-    changed = [m for m in changed if m not in pretest_scope.NOT_IN_PRESHIP]
-    unknown = [m for m in changed if m not in known]
-    if unknown:
-        return [], "unknown module %s; every test task" % unknown[0]
-    return [":%s:test" % m for m in changed], "changed production code in: " + ", ".join(changed)
+        data = json.loads(out.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    results = {}
+    for suite in data.get("testResults") or []:
+        name = str(suite.get("name", ""))
+        rel = os.path.relpath(name, str(front)) if os.path.isabs(name) else name
+        for case in suite.get("assertionResults") or []:
+            results[(rel, str(case.get("fullName") or case.get("title") or ""))] = case.get("status")
+    return results
 
 
-def step_module_tests_local(ctx: Context, step: dict) -> Out:
-    ui2 = ctx.worktree / "ui2"
-    if not (ui2 / "gradlew").exists():
-        return Out("skipped", "no ui2/gradlew in this tree")
-    tasks, why = module_test_tasks(ctx)
-    prebuilt, problem = _gradle_frontend_flags(ctx)
+def step_time_shift(ctx: Context, step: dict) -> Out:
+    front = _frontend(ctx)
+    added = ctx.git("diff", "--name-only", "--diff-filter=AM", "--no-renames", "-z", ctx.merge_base, "HEAD").stdout
+    files = sorted(m.group(1) for m in map(VITEST_FILE.match, added.split("\0")) if m)
+    if front is None or not files:
+        return Out("skipped", "no changed or added vitest file")
+    problem = _ensure_modules(ctx, front)
     if problem:
         return problem
-    for stale in ui2.glob("*/build/test-results/test/*.xml"):
-        stale.unlink(missing_ok=True)
-    flags = ctx.gradle_flags() + prebuilt
-    argv = ["./gradlew", *flags, *(tasks or ["test", "-x", ":integration-tests:test"]), "--continue", "-q"]
-    rc, tail, timed_out = ctx.run(argv, step_id="module-tests", cwd=ui2, timeout=step.get("timeout_s", 3000))
-    total, failures = parse_junit(ui2)
-    summary = "%s: %d tests, %d failure(s)" % (why, total, len(failures))
+    days = int(step.get("shift_days", 30))
+    timeout = step.get("timeout_s", 900)
+    today = _vitest_results(ctx, front, files, "time-shift-today", {}, timeout)
+    shifted = _vitest_results(ctx, front, files, "time-shift-shifted", {CLOCK_SHIFT_ENV: str(days)}, timeout)
+    if today is None or shifted is None:
+        return Out("error", "vitest wrote no JSON report for the %s run" % ("today" if today is None else "shifted"))
+    bombs = sorted("%s > %s" % key for key, status in today.items() if status == "passed" and shifted.get(key) != "passed")
+    extra = {"files": files, "shift_days": days, "tests": len(today)}
+    if bombs:
+        return Out("fail", "%d test(s) pass today and fail with the clock +%d days (date-bound fixture, ship failure class 1;"
+                   " build dates relative to the test's clock or pin it with vi.setSystemTime): %s"
+                   % (len(bombs), days, "; ".join(bombs[:8]) + (" (+%d more)" % (len(bombs) - 8) if len(bombs) > 8 else "")),
+                   "\n".join(bombs[:30]), dict(extra, failed=bombs[:50]))
+    return Out("pass", "%d test(s) in %d changed vitest file(s) also pass with the clock +%d days" % (len(today), len(files), days),
+               extra=extra)
+
+
+# Class 11 (D20261201-40: the preview e2e failed on a changed screen): every screen route a lane's src/screens/ change
+# reaches is rendered once in a headless browser before the ship.
+SCREEN_PATH = re.compile(r"^ui2/frontend/(src/screens/.+\.tsx?)$")
+LAZY_SCREEN = re.compile(r'const\s+(\w+)\s*=\s*lazyNamed\(\(\)\s*=>\s*import\("\./([^"]+)"\)')
+IMPORT_SPEC = re.compile(r'(?:\bfrom\s+|\bimport\s*\(\s*|^\s*import\s+)"(\.{1,2}/[^"]+)"', re.M)
+SCREEN_SMOKE_GAP = ("no screen smoke runs against a local build: e2e/screens.spec.ts logs in with a machine session to a "
+                    "deployed preview and asserts golden-database data, so it cannot run here; the preview e2e still runs it")
+
+
+def _resolve_import(src: Path, base: Path, spec: str) -> Path | None:
+    target = (base.parent / spec).resolve()
+    for candidate in (target, *(target.with_name(target.name + ext) for ext in (".ts", ".tsx")),
+                      target / "index.ts", target / "index.tsx"):
+        if candidate.is_file() and src in candidate.parents:
+            return candidate
+    return None
+
+
+def affected_screens(front: Path, changed: list) -> tuple:
+    """([screen ids], why): the product screens of src/App.tsx whose module graph contains a changed src/screens/ file.
+    App.tsx unreadable or the mapping not found -> every screen id the file names (fail closed)."""
+    touched = {front / m.group(1) for m in map(SCREEN_PATH.match, changed) if m}
+    if not touched:
+        return [], "no src/screens/ change"
+    src = (front / "src").resolve()
+    try:
+        app = (front / "src/App.tsx").read_text(encoding="utf-8")
+    except OSError:
+        return [], "src/App.tsx unreadable"
+    modules = {name: path for name, path in LAZY_SCREEN.findall(app)}
+    block = re.search(r"const PRODUCT_SCREENS[^{]*\{(.*?)\n\};", app, re.S)
+    pairs = re.findall(r"^\s*(\w+):\s*(\w+),", block.group(1), re.M) if block else []
+    if not pairs:
+        return [], "no PRODUCT_SCREENS map in src/App.tsx"
+    graph: dict = {}
+
+    def deps(path: Path) -> set:
+        if path not in graph:
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                text = ""
+            graph[path] = {r for r in (_resolve_import(src, path, spec) for spec in IMPORT_SPEC.findall(text)) if r}
+        return graph[path]
+
+    touched = {p.resolve() for p in touched}
+    hit = []
+    for screen, component in pairs:
+        root = _resolve_import(src, src / "App.tsx", "./" + modules[component]) if component in modules else None
+        if root is None:
+            hit.append(screen)          # a screen this parser cannot follow is rendered rather than guessed clean
+            continue
+        seen, todo = set(), [root]
+        while todo:
+            node = todo.pop()
+            if node in seen:
+                continue
+            seen.add(node)
+            todo.extend(deps(node) - seen)
+        if seen & touched:
+            hit.append(screen)
+    return hit, "%d changed screen file(s)" % len(touched)
+
+
+def step_screen_smoke(ctx: Context, step: dict) -> Out:
+    front = _frontend(ctx)
+    if front is None:
+        return Out("skipped", "no ui2/frontend in this tree")
+    screens, why = affected_screens(front, ctx.changed)
+    if not screens:
+        return Out("skipped", why)
+    extra = {"screens": screens}
+    ctx.extras["screen_smoke"] = {"screens": screens}
+    command = ctx.manifest.get("screen_smoke_cmd")
+    if not command:
+        ctx.extras["screen_smoke"]["gap"] = SCREEN_SMOKE_GAP
+        return Out("warn", "changed screen route(s) %s NOT rendered here: %s" % (", ".join(screens), SCREEN_SMOKE_GAP),
+                   extra=dict(extra, gap=True))
+    built = _build_frontend(ctx, front, 900)
+    if built.status != "pass":
+        return built
+    rc, tail, timed_out = ctx.run(ctx.expand(command), step_id="screen-smoke", cwd=front,
+                                  env={"SCREEN_SMOKE_SCREENS": ",".join(screens)}, timeout=step.get("timeout_s", 900))
     if rc == 0:
-        return Out("pass", summary, extra={"tests": total})
-    listing = "\n".join("FAIL %s.%s | %s" % (c.split(".")[-1], n, m) for _, c, n, m in failures[:30])
-    return Out("fail", "%s; %s" % ("timed out" if timed_out else "gradle exit %s" % rc, summary), listing or tail,
-               {"tests": total})
-
-
-def step_module_tests(ctx: Context, step: dict) -> Out:
-    started = time.time()
-    out = on_carrier(ctx, step, "java", step_module_tests_local)
-    tasks, why = module_test_tasks(ctx)
-    # The added duration, readable without walking the checks: how long the changed modules' tests took, where, how many.
-    ctx.extras["module_tests"] = {"tasks": tasks or ["test"], "why": why, "status": out.status,
-                                  "duration_s": round(time.time() - started if out.duration_s is None else out.duration_s, 1),
-                                  "carrier": (out.extra or {}).get("carrier", "mac")}
-    out.extra = dict(out.extra or {}, tasks=tasks)
-    return out
+        return Out("pass", "rendered %d changed screen route(s) in a headless browser: %s" % (len(screens), ", ".join(screens)),
+                   extra=extra)
+    return Out("fail", "screen render smoke %s for %s" % ("timed out" if timed_out else "failed (exit %s)" % rc,
+                                                           ", ".join(screens)), tail, extra)
 
 
 BUILTINS = {
@@ -1371,8 +1556,10 @@ BUILTINS = {
     "guarded_paths": step_guarded_paths, "declared_paths": step_declared_paths, "derived_files": step_derived_files,
     "whitespace": step_whitespace, "secret_scan": step_secret_scan, "forbidden_tokens": step_forbidden_tokens,
     "migration_rule": step_migration_rule, "test_integrity": step_test_integrity, "queue_overlap": step_queue_overlap,
-    "java_scoped": step_java, "module_tests": step_module_tests, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
+    "java_scoped": step_java, "frontend_tsc": step_frontend_tsc, "frontend_vitest": step_vitest,
     "frontend_build": step_frontend_build, "integration": step_integration, "accept": step_accept,
+    "wall_clock_asserts": step_wall_clock_asserts, "test_shape_rules": step_test_shape_rules,
+    "security_diff_scan": step_security_diff_scan, "time_shift": step_time_shift, "screen_smoke": step_screen_smoke,
 }
 
 
@@ -1429,23 +1616,24 @@ def load_reuse(path: str | None, ctx: Context) -> dict | None:
     return report
 
 
-# --profile quick (PO 2026-11-25): the lane profile without the heavy test steps; the ship pretest runs them. Used by the
-# gate while the Mac or HOST-A cannot carry every lane's full test load without slowing delivery.
-QUICK_SKIPPED = ("java_scoped", "java_project_plan_reader", "frontend_build", "frontend_vitest", "integration")
+# --profile quick (PO 2026-11-25): the lane profile without the steps that are not part of the ship pretest's test set.
+# One gate list (G1599, ship failure class 3): the pretest's set -- tooling checks, ProjectPlanReaderTest, the Gradle tasks
+# and frontend tests of pretest_scope.gate_list -- runs in every profile, quick included, so a harness PASS means the
+# pretest set already passed for this tree. Only the production bundle build (Gradle builds it when the service is in
+# scope) and the PostgreSQL integration suite (the ship's own integration step) stay out of quick.
+QUICK_SKIPPED = ("frontend_build", "integration")
 
 
 def step_selected(ctx: Context, step: dict, profile: str) -> str | None:
     """None when the step runs, else the reason it is skipped."""
     if profile == "quick":
-        if "quick" in step.get("profiles", ()):         # a step written for the quick profile (module_tests)
+        if "quick" in step.get("profiles", ()):         # a step written for the quick profile only
             profile = "quick"
         elif step["id"] in QUICK_SKIPPED or step.get("builtin") in QUICK_SKIPPED:
-            return "heavy step: the quick profile leaves it to the ship pretest"
+            return "not in the pretest test set: the quick profile leaves it to the ship"
         else:
             profile = "lane"
     if profile not in step.get("profiles", ["lane"]):
-        if step.get("builtin") == "module_tests":
-            return "java_scoped already runs the changed modules' tests in profile %s" % profile
         return "not in profile %s" % profile
     if step.get("when") and not ctx.any_changed(step["when"], step.get("when_not")):
         return "no changed path matches its `when`"
@@ -1510,6 +1698,9 @@ def _run_group(ctx: Context, steps: list, records: dict, name: str | None) -> No
             ctx.stop_run(step["id"])
 
 
+WAITING_GROUPS = ("security",)
+
+
 def _blocks(steps: list, jobs: int) -> list:
     """[("seq", [step]), ("par", {group: [steps]})]: consecutive grouped steps form one parallel block, and any ungrouped
     step is a barrier. One job means the plain manifest order."""
@@ -1546,7 +1737,9 @@ def run_steps(ctx: Context) -> tuple:
             continue
         ctx.concurrent = True
         begun = time.time()
-        with ThreadPoolExecutor(max_workers=ctx.args.jobs) as pool:
+        # A group that only waits on a host (the HOST-A security scan) does not take one of the --jobs CPU slots.
+        workers = ctx.args.jobs + sum(1 for name in payload if name in WAITING_GROUPS)
+        with ThreadPoolExecutor(max_workers=workers) as pool:
             futures = {name: pool.submit(_run_group, ctx, group_steps, records, name) for name, group_steps in payload.items()}
             try:
                 for future in futures.values():
@@ -1565,6 +1758,22 @@ def run_steps(ctx: Context) -> tuple:
     ctx.extras["parallel"] = {"jobs": ctx.args.jobs, "pytest_workers": ctx.pytest_workers(), "cpu_count": os.cpu_count(),
                               "concurrent": ctx.concurrent, "groups": groups, "wall_s": round(time.time() - started, 1)}
     return results, exit_code
+
+
+def dry_run_plan(ctx: Context) -> dict:
+    """What a run of this tree would do, without doing it: the selected steps in manifest order (with group), the skipped
+    ones with their reason, the pretest gate list the test steps follow and the screen routes screen_smoke would render."""
+    selected, skipped = [], {}
+    for step in ctx.manifest["steps"]:
+        why = step_selected(ctx, step, ctx.args.profile)
+        if why:
+            skipped[step["id"]] = why
+        else:
+            selected.append({"id": step["id"], "group": step.get("group") or ""})
+    front = _frontend(ctx)
+    screens = affected_screens(front, ctx.changed)[0] if front is not None else []
+    return {"dry_run": True, "profile": ctx.args.profile, "tree_id": ctx.tree, "changed_paths": len(ctx.changed),
+            "selected": selected, "skipped": skipped, "gate_list": get_scope(ctx), "screens": screens}
 
 
 def repair_hint(results: list) -> str:
@@ -1653,6 +1862,8 @@ def parse_args(argv: list | None = None) -> argparse.Namespace:
     parser.add_argument("--pytest-workers", type=int, default=0, help="xdist workers for the tooling suite (default: derived "
                         "from the CPU count and --jobs)")
     parser.add_argument("--list", action="store_true", help="print the manifest's steps and exit")
+    parser.add_argument("--dry-run", action="store_true", help="print which steps this tree and profile select (and why the "
+                        "others are skipped), the pretest gate list and the changed screens; run nothing, write no report")
     args = parser.parse_args(argv)
     if args.integration == "auto":
         args.integration = "hosta" if args.carrier == "hosta" else "local"
@@ -1699,6 +1910,9 @@ def main(argv: list | None = None) -> int:
             raise HarnessError("base ref %s does not resolve" % ctx.base_ref)
         ctx.base_sha = resolved.stdout.strip()
         ctx.refresh()
+        if args.dry_run:
+            print(json.dumps(dry_run_plan(ctx)))
+            return EXIT_PASS
         ctx.reuse = load_reuse(args.reuse_report, ctx)
         if ctx.reuse:
             ctx.notes.append("reusing a PASS report for tree %s" % ctx.tree[:12])

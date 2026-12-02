@@ -9,7 +9,10 @@
 #   id          unique, stable (appears in harness-report.json)
 #   builtin     a function of lane_harness.py (git / queue / language logic that a command line cannot express)
 #   cmd         argv list, run in the worktree (`{python}` is this interpreter, `{base}` the base ref)
-#   profiles    which `--profile` runs it: lane (default, everything) and/or pretest (tests only, what jt.sh ran)
+#   profiles    which `--profile` runs it: lane (default, everything) and/or pretest (tests only, what jt.sh ran).
+#               `quick` runs every lane step except QUICK_SKIPPED in lane_harness.py (the bundle build and the
+#               integration suite): one gate list (G1599) -- the test steps are selected by pretest_scope.gate_list,
+#               the function the ship pretest uses, so a quick PASS already covers the pretest's test set.
 #   when        regex over the changed paths; the step runs only when one path matches
 #   when_not    paths matching this regex are ignored for `when`
 #   tree_bound  true: the result depends only on the tree, so `--reuse-report` may reuse a PASS for the same tree id
@@ -75,6 +78,17 @@ flaky_allowlist: []
 # steps run on the Mac and the report says carrier=mac-fallback.
 hosta_carrier_cmd: ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 hosta_carrier_timeout_s: 2700
+
+# Per-lane semgrep + gitleaks on the changed files, run on HOST-A with the host gate's rule packs and gitleaks
+# configuration (PO 2026-12-02 01:10: these leave the pre-merge pregate; trivy stays at the deploy gate). Placeholders
+# {worktree} {merge_base} {head}; the script prints one JSON verdict line, exit 0 PASS, 1 FAIL, 2 ERROR, 3 NOT_CONFIGURED /
+# UNAVAILABLE (a warning: the deploy gate still scans).
+security_scan_cmd: ["bash", "tools/security/lane_diff_scan.sh", "--repo", "{worktree}", "--base", "{merge_base}",
+                    "--commit", "{head}"]
+# Class 11: a command that renders the changed screen routes (SCREEN_SMOKE_SCREENS=a,b) of a local production build in a
+# headless browser. Not set: the e2e screens smoke needs a deployed preview and a machine session, so screen_smoke
+# reports the changed routes and that gap as a warning until a local-fixture smoke exists.
+# screen_smoke_cmd: ["npx", "playwright", "test", "--config", "<a local-build config>"]
 
 # validate-job steps that have no local twin by design.
 ci_exempt:
@@ -145,8 +159,13 @@ steps:
   - {id: forbidden_tokens, builtin: forbidden_tokens, when: '^ui2/', tree_bound: true}
   - {id: migration_rule, builtin: migration_rule}
   - {id: test_integrity, builtin: test_integrity, severity: warn}
+  # Ship failure class 8: a new wall-clock duration assertion (elapsed time against a constant) in a test.
+  - {id: wall_clock_asserts, builtin: wall_clock_asserts, when: '(^|/)(tests?|__tests__)/|\.test\.[jt]sx?$|Test\.java$'}
+  # Classes 17 and 18, advisory: "the newest migration is mine" and count literals over a shared registry.
+  - {id: test_shape_rules, builtin: test_shape_rules, severity: warn, when: '(^|/)(tests?|__tests__)/|\.test\.[jt]sx?$|Test\.java$'}
   - {id: queue_overlap, builtin: queue_overlap, severity: warn}
-  # 6. Project-state and tooling tests, the same selection `validate` runs (minus the Playwright browser test).
+  # 6. Project-state and tooling tests, the same selection `validate` runs (minus the Playwright browser test). The first
+  #    three test files are the pretest's own tooling checks (pretest_scope.PRETEST_TOOL_TESTS).
   - id: project_state_consistency
     cmd: ["{python}", "-m", "pytest", "-q", "-p", "no:cacheprovider", "tools/tests/test_live_project_governance.py"]
     profiles: [lane, pretest]
@@ -171,28 +190,26 @@ steps:
     tree_bound: true
     ci_twin: "Project file size budgets"
     timeout_s: 300
+  # 7. The heavy block: groups run at the same time. The per-lane security scan on HOST-A is its own group (it waits on the
+  #    host, not on this machine's CPU).
+  - {id: security_diff_scan, builtin: security_diff_scan, group: security, timeout_s: 900}
   - id: live_tooling_regression
     # `validate` runs `python -m pytest -q -n 2 --dist worksteal` over pytest.ini's testpaths (the `full-regression` job
     # `-n auto`); the browser test is the only exclusion, and it is not part of the declared lane runtime. The worker
-    # count is a machine property: {pytest_workers} is 5 on a 10-core Mac at --jobs 3.
+    # count is a machine property: {pytest_workers} is 5 on a 10-core Mac at --jobs 3. The governance and budget files
+    # already ran as their own steps above (project_state_consistency, project_file_budgets): not run twice.
     cmd: ["{python}", "-m", "pytest", "-q", "-n", "{pytest_workers}", "--dist", "worksteal", "-p", "no:cacheprovider",
-          "--ignore=tools/tests/test_orchestrator_dashboard_browser.py"]
+          "--ignore=tools/tests/test_orchestrator_dashboard_browser.py",
+          "--ignore=tools/tests/test_live_project_governance.py", "--ignore=tools/tests/test_project_files_budget.py"]
     group: tools
     profiles: [lane, pretest]
     tree_bound: true
     ci_twin: "Live tooling regression"
     timeout_s: 1800
-  # 7. Java: scoped by pretest_scope.py (module, dependents, architecture tests), the full suite when unsure.
+  # 7a. Java: the Gradle tasks of pretest_scope.gate_list (module, dependents, architecture tests), the full suite when
+  #    unsure -- the same selection jt.sh runs before a ship, in every profile (G1599: the quick profile's changed-module
+  #    `module_tests` step was a second, narrower list and is gone).
   - {id: java_scoped, builtin: java_scoped, group: java, profiles: [lane, pretest], tree_bound: true, timeout_s: 3000}
-  # The quick profile leaves java_scoped to the ship pretest; a changed module's own tests still run (2026-12-01, G1356: six
-  # service tests broke 25 minutes into a ship batch). In lane/pretest java_scoped already covers them, so only `quick`.
-  - id: module_tests
-    builtin: module_tests
-    when: '^ui2/[a-z0-9-]+/src/main/java/'
-    group: java
-    profiles: [quick]
-    tree_bound: true
-    timeout_s: 3000
   # A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main).
   - id: java_project_plan_reader
     when: '^project/'
@@ -202,12 +219,18 @@ steps:
     profiles: [lane, pretest]
     tree_bound: true
     timeout_s: 900
-  # 8. Frontend: the production build first (the Java group waits for the same bundle instead of building it again),
+  # 7b. Frontend: the production build first (the Java group waits for the same bundle instead of building it again),
   #    then tsc and vitest (fails closed).
   - {id: frontend_build, builtin: frontend_build, group: frontend, profiles: [lane, pretest], tree_bound: true, timeout_s: 900}
   - {id: frontend_tsc, builtin: frontend_tsc, group: frontend, profiles: [lane, pretest], tree_bound: true, timeout_s: 900}
   - {id: frontend_vitest, builtin: frontend_vitest, group: frontend, profiles: [lane, pretest], tree_bound: true, timeout_s: 1800}
-  # 9. PostgreSQL 16 integration suite, when the workflow's own path rule would run it.
+  # Class 1: the lane's changed and added vitest files again with the clock +30 days (tests/setup.ts reads the flag).
+  - {id: time_shift, builtin: time_shift, group: frontend, tree_bound: true, timeout_s: 900, shift_days: 30,
+     when: '^ui2/frontend/tests/.+\.test\.tsx?$'}
+  # Class 11: every screen route a src/screens/ change reaches, rendered once (screen_smoke_cmd above).
+  - {id: screen_smoke, builtin: screen_smoke, group: frontend, severity: warn, tree_bound: true, timeout_s: 900,
+     when: '^ui2/frontend/src/screens/'}
+  # 7c. PostgreSQL 16 integration suite, when the workflow's own path rule would run it.
   - id: integration
     builtin: integration
     group: java                # after the scoped Java run: one Gradle at a time in ui2/
@@ -224,5 +247,5 @@ steps:
     # PO 2026-11-25: the ui2-test namespace (docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md) carries the integration
     # suite off the Mac; exit 0 PASS, 1 FAIL, 2 ERROR, 3 NOT_CONFIGURED/IMAGE_STALE.
     hosta_cmd: ["python3", "tools/delivery/hosta_test_run.py", "--repo", ".", "--java", "none", "--integration"]
-  # 10. The brief's own acceptance commands (`accept=` lines of the lane meta).
+  # 8. The brief's own acceptance commands (`accept=` lines of the lane meta).
   - {id: accept, builtin: accept, timeout_s: 1800}
