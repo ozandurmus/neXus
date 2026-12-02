@@ -308,6 +308,40 @@ class ZoneMatrixRunStorageTest {
      * with the version each was found against; nothing before the period, nothing at its exclusive end, and nothing
      * from a run that did not complete (its resolutions roll back with it).
      */
+    @Test void finishedRunCountCountsFinishedRunsOfOneVersionAndSnapshotOnly() throws Exception {
+        try (Connection db = fixture.appConnection()) {
+            ZoneMatrixRunRepository repository = new JooqZoneMatrixRunRepository(
+                    new JooqTransactionBoundary(DSL.using(db, SQLDialect.POSTGRES)));
+            String policy = "pol-count-" + UUID.randomUUID();
+            Instant snap = Instant.parse("2026-11-23T12:00:00Z");
+            Instant other = snap.plusSeconds(600);
+            Instant at = Instant.parse("2026-11-23T12:10:00Z");
+            assertEquals(0, repository.finishedRunCount(policy, VERSION, snap));
+            assertEquals(0, repository.finishedRunCount(policy, VERSION, null));
+
+            String first = UUID.randomUUID().toString();
+            repository.start(new NewRun(first, VERSION, 1, SHA, policy, "step3-v1", at, snap));
+            assertEquals(0, repository.finishedRunCount(policy, VERSION, snap), "a RUNNING run is not finished");
+            assertTrue(repository.fail(first, FailureReason.POOL_SATURATED, at.plusSeconds(1), snap));
+            assertEquals(1, repository.finishedRunCount(policy, VERSION, snap));
+
+            String second = UUID.randomUUID().toString();
+            repository.start(new NewRun(second, VERSION, 1, SHA, policy, "step3-v1", at.plusSeconds(60), snap));
+            assertTrue(repository.fail(second, FailureReason.INTERRUPTED_AT_STARTUP, at.plusSeconds(61)));
+            assertEquals(2, repository.finishedRunCount(policy, VERSION, snap));
+
+            String otherSnapshot = UUID.randomUUID().toString();
+            repository.start(new NewRun(otherSnapshot, VERSION, 1, SHA, policy, "step3-v1", at.plusSeconds(120), other));
+            assertTrue(repository.fail(otherSnapshot, FailureReason.POOL_SATURATED, at.plusSeconds(121), other));
+            String otherVersion = UUID.randomUUID().toString();
+            repository.start(new NewRun(otherVersion, VERSION_TWO, 2, SHA_TWO, policy, "step3-v1", at.plusSeconds(180), snap));
+            assertTrue(repository.fail(otherVersion, FailureReason.POOL_SATURATED, at.plusSeconds(181), snap));
+            assertEquals(2, repository.finishedRunCount(policy, VERSION, snap), "another snapshot or version is not counted");
+            assertEquals(1, repository.finishedRunCount(policy, VERSION, other));
+            assertEquals(1, repository.finishedRunCount(policy, VERSION_TWO, snap));
+        }
+    }
+
     @Test void zm32_findingsResolvedForAnyReasonAreReadByHalfOpenPeriodFromCompleteRunsOnly() throws Exception {
         try (Connection db = fixture.appConnection()) {
             ZoneMatrixRunRepository repository = new JooqZoneMatrixRunRepository(

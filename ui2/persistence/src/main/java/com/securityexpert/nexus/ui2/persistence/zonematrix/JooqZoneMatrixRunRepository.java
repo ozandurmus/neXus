@@ -205,6 +205,14 @@ public final class JooqZoneMatrixRunRepository implements ZoneMatrixRunRepositor
                 policySourceId, versionId)).map(JooqZoneMatrixRunRepository::run));
     }
 
+    @Override public int finishedRunCount(String policySourceId, String versionId, Instant snapshotCollectedAt) {
+        if (snapshotCollectedAt == null) return 0;
+        return transactions.inTransaction(dsl -> dsl.fetchOne("select count(*) as n from zone_matrix_run "
+                + "where policy_source_id = {0} and version_id = {1} and state in ('COMPLETE', 'FAILED') "
+                + "and snapshot_collected_at = {2}::timestamptz",
+                policySourceId, versionId, odt(snapshotCollectedAt)).get("n", Integer.class));
+    }
+
     @Override public List<Finding> findingsOf(String completeRunId) {
         return transactions.inTransaction(dsl -> dsl.fetch("select " + FINDING_COLUMNS
                 + " from zone_matrix_finding f join zone_matrix_run r on r.run_id = f.run_id "

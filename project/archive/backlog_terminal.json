@@ -1017,6 +1017,24 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_step_4b2__observed_pins_po",
+      "category": "policy",
+      "title": "[PO] Three OBSERVED_ run-lifecycle pins - done when each is ratified or made a DEFECT pin",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT 5.1",
+      "note": ""
+    },
+    {
+      "id": "aiview_masking_leak_audit__pseudonym_exhaustion",
+      "category": "Security",
+      "title": "Pseudonym registry: exhaustion fails closed with PSEUDONYM_REGISTRY_EXHAUSTED",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO 2026-11-30",
+      "note": ""
     }
   ]
 }
