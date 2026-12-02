@@ -10,6 +10,27 @@ public record PolicySnapshot(Metadata metadata, List<Section> sections, Map<Stri
     public PolicySnapshot(Metadata metadata, List<Section> sections, Map<String, PolicyObject> objects) {
         this(metadata, sections, objects, List.of());
     }
+    /**
+     * The same snapshot with every schedule object read in the device's stored configured zone (PO 2026-11-30 B10); a null
+     * zone returns this snapshot unchanged, so a device whose zone is not stored keeps UNKNOWN schedules.
+     */
+    public PolicySnapshot withScheduleZone(java.time.ZoneId zone) {
+        if (zone == null || objects.values().stream().noneMatch(o -> o.schedule() != null)) return this;
+        Map<String, PolicyObject> stamped = new java.util.LinkedHashMap<>(objects);
+        stamped.replaceAll((id, o) -> o.schedule() == null ? o : new PolicyObject(o.id(), o.name(), o.type(), o.members(),
+                o.values(), o.status(), o.schedule().withConfiguredZone(zone)));
+        return new PolicySnapshot(metadata, sections, java.util.Collections.unmodifiableMap(stamped), failures);
+    }
+    /**
+     * A device timezone as a stored configuration states it. Only an IANA region id the runtime knows (for example the
+     * Check Point {@code set timezone} value or the PAN-OS {@code deviceconfig/system/timezone} value) is a zone; a vendor
+     * index, an offset text or anything else is not read as one (UNKNOWN: field presence is not field semantics).
+     */
+    public static java.util.Optional<java.time.ZoneId> configuredZone(String text) {
+        if (text == null) return java.util.Optional.empty();
+        String id = text.strip();
+        return java.time.ZoneId.getAvailableZoneIds().contains(id) ? java.util.Optional.of(java.time.ZoneId.of(id)) : java.util.Optional.empty();
+    }
     public record CollectionFailure(String layerRef, String reason, String layerName, int offset, String natUidProbe) {
         /**
          * The by-UID read outcome is an opaque enum, and only a name-not-unique NAT failure may carry one. A stored
