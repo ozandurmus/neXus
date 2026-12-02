@@ -20,6 +20,9 @@ public final class LogSuppressionRules {
     /** A layer-B template id (closed form; a provisional template starts with {@code p}). */
     private static final Pattern TEMPLATE_KEY = Pattern.compile("[tp][0-9a-f]{31}");
     private static final Pattern MARKER_KEY = Pattern.compile("[a-z][a-z0-9_.]{1,47}");
+    /** A vendor word of the devices table and a log source key (closed words; the migration checks the same forms). */
+    private static final Pattern VENDOR_WORD = Pattern.compile("[a-z][a-z0-9_]{1,47}");
+    private static final Pattern SOURCE_WORD = Pattern.compile("[a-z][a-z0-9_]{1,39}");
 
     private LogSuppressionRules() {
     }
@@ -41,13 +44,53 @@ public final class LogSuppressionRules {
         return HardwareMarkers.byId(ruleKey).map(HardwareMarkers.Marker::suppressible).orElse(true);
     }
 
-    /**
-     * Whether the rule and device list of {@code s} name {@code f}, whatever the dates: a layer-A finding by its marker id, a
-     * layer-B finding by its template id. A layer-A finding of severity weight 1.0 (an S = 1.0 marker) is never named: it can
-     * be acknowledged, never suppressed, even if a row for it were forced in.
-     */
+    public static boolean validVendor(String vendor) {
+        return vendor != null && VENDOR_WORD.matcher(vendor).matches();
+    }
+
+    public static boolean validSourceKey(String sourceKey) {
+        return sourceKey != null && SOURCE_WORD.matcher(sourceKey).matches();
+    }
+
+    private static final java.util.Map<String, String> VENDOR_WORDS = java.util.Map.of(
+            "check_point", "Check Point", "palo_alto", "Palo Alto", "infoblox", "Infoblox", "radware", "Radware",
+            "bluecoat", "Blue Coat", "cisco_asa", "Cisco ASA", "fortinet", "Fortinet", "pulse_secure", "Pulse Secure");
+
+    /** The words of a vendor word, for a sentence: {@code check_point} reads "Check Point"; an unknown word has its underscores spaced. */
+    public static String vendorWords(String vendor) {
+        return VENDOR_WORDS.getOrDefault(vendor, vendor.replace('_', ' '));
+    }
+
+    /** The words of a log source key, for a sentence: {@code cp_messages} reads "cp messages" (the key, spaced). */
+    public static String sourceWords(String sourceKey) {
+        return sourceKey.replace('_', ' ');
+    }
+
+    /** "Cohort: Check Point, source cp messages": the one-line reading of a cohort scope (design 6.4: same vendor and same source). */
+    public static String cohortLabel(String vendor, String sourceKey) {
+        return "Cohort: " + vendorWords(vendor) + ", source " + sourceWords(sourceKey);
+    }
+
+    /** {@link #matches(SuppressionRow, FindingRow, String)} with no stored vendor: a cohort suppression names nothing. */
     public static boolean matches(SuppressionRow s, FindingRow f) {
-        if (!s.deviceIds().contains(f.deviceId())) return false;
+        return matches(s, f, null);
+    }
+
+    /**
+     * Whether the rule and scope of {@code s} name {@code f}, whatever the dates: a layer-A finding by its marker id, a
+     * layer-B finding by its template id. A layer-A finding of severity weight 1.0 (an S = 1.0 marker) is never named: it can
+     * be acknowledged, never suppressed, even if a row for it were forced in. Scope {@code DEVICES} names the listed devices;
+     * scope {@code COHORT} names a finding whose device has the stored vendor {@code deviceVendor} equal to the cohort's
+     * vendor and whose source key is the cohort's source (design 6.4). A device with no stored vendor ({@code deviceVendor}
+     * null) is never named by a cohort: the finding stays visible (fail closed).
+     */
+    public static boolean matches(SuppressionRow s, FindingRow f, String deviceVendor) {
+        if (s.isCohort()) {
+            if (deviceVendor == null || s.cohortVendor() == null || s.cohortSourceKey() == null) return false;
+            if (!deviceVendor.equals(s.cohortVendor()) || !s.cohortSourceKey().equals(f.sourceKey())) return false;
+        } else if (!LogSuppressionRepository.SCOPE_DEVICES.equals(s.scope()) || !s.deviceIds().contains(f.deviceId())) {
+            return false;
+        }
         boolean layerA = f.layerB() == null;
         if (layerA && f.severityWeight() >= 1.0) return false;
         if (LogSuppressionRepository.RULE_KIND_MARKER.equals(s.ruleKind())) return layerA && s.ruleKey().equals(f.markerId());
@@ -59,6 +102,11 @@ public final class LogSuppressionRules {
 
     /** Active and naming the finding: the finding reads as {@code SUPPRESSED}. */
     public static boolean holds(SuppressionRow s, FindingRow f, Instant now) {
-        return "ACTIVE".equals(s.state(now)) && matches(s, f);
+        return holds(s, f, null, now);
+    }
+
+    /** As {@link #holds(SuppressionRow, FindingRow, Instant)} with the stored vendor word of the finding's device (null: none stored). */
+    public static boolean holds(SuppressionRow s, FindingRow f, String deviceVendor, Instant now) {
+        return "ACTIVE".equals(s.state(now)) && matches(s, f, deviceVendor);
     }
 }

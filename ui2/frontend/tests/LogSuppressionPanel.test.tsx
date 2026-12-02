@@ -5,7 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { JobWindowContext } from "../src/shell/JobWindow";
 import { LogFindingsPanel } from "../src/screens/LogFindingsPanel";
-import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer, LogSuppressionsAnswer } from "../src/auth/adminApi";
+import type { LogCohortPreview, LogCoverageAnswer, LogFinding, LogFindingsAnswer, LogSuppressionsAnswer } from "../src/auth/adminApi";
 
 /**
  * Suppressing a finding rule on a device (design section 7.3), as the findings panel shows it. Masked synthetic state only
@@ -48,12 +48,13 @@ const coverage: LogCoverageAnswer = { ...envelope, device_id: DEVICE, window_day
 const suppressions = (mayWrite: boolean): LogSuppressionsAnswer => ({ suppressions: [], include: "active", counts: "active suppressions", may_write: mayWrite });
 
 interface Calls { readonly posts: { readonly url: string; readonly body: unknown }[] }
-function stub(list: LogFinding[], mayWrite: boolean, calls: Calls = { posts: [] }, createStatus = 200): Calls {
+function stub(list: LogFinding[], mayWrite: boolean, calls: Calls = { posts: [] }, createStatus = 200, cohort?: LogCohortPreview): Calls {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (init?.method === "POST") {
       calls.posts.push({ url, body: init.body ? JSON.parse(String(init.body)) : null });
       return createStatus === 200 ? json({ suppression: {} }) : json({ error: "MARKER_NOT_SUPPRESSIBLE" }, createStatus);
     }
+    if (url.startsWith("/api/v2/log-suppressions?cohort_device_id=")) return json({ ...suppressions(mayWrite), ...(cohort ? { cohort_preview: cohort } : {}) });
     if (url.startsWith("/api/v2/log-suppressions")) return json(suppressions(mayWrite));
     if (url.startsWith("/api/v2/log-findings/coverage")) return json(coverage);
     if (url.startsWith("/api/v2/log-findings?")) return json(findings(list));
@@ -176,5 +177,55 @@ describe("log finding suppression in the findings panel", () => {
     view();
     fireEvent.click(await screen.findByRole("button", { name: "Show suppressed" }));
     expect(screen.getByTestId("finding-suppression").textContent).toContain("(also acknowledged)");
+  });
+
+  describe("the cohort scope (all devices of one vendor and log source)", () => {
+    const cohort: LogCohortPreview = {
+      available: true, vendor: "check_point", vendor_words: "Check Point", source_key: "cp_messages", source_words: "cp messages", devices: 3,
+      counts: "stored devices of this vendor with log coverage of this source today",
+    };
+
+    it("offers the scope choice with the cohort pre-filled from the finding and says how many devices it has today", async () => {
+      const calls = stub([finding()], true, { posts: [] }, 200, cohort);
+      view();
+      fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
+      const choice = await screen.findByRole("radio", { name: /All devices of this vendor and log source \(cohort\): Check Point, source cp messages \(3 devices today\)/ });
+      expect((choice as HTMLInputElement).disabled).toBe(false);
+      expect((screen.getByRole("radio", { name: /These devices/ }) as HTMLInputElement).checked).toBe(true);
+      fireEvent.click(choice);
+      fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "known noise on every unit" } });
+      fireEvent.click(screen.getByRole("button", { name: "Review" }));
+      const text = screen.getByTestId("suppress-confirm-text").textContent ?? "";
+      expect(text).toContain("whole cohort (Check Point, log source cp messages)");
+      expect(text).toContain("The cohort has 3 devices today");
+      expect(text).toContain("devices that join it later are covered too");
+      expect(text).toContain("stays created and counted");
+      expect(calls.posts).toEqual([]);
+      fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
+      await waitFor(() => expect(calls.posts).toHaveLength(1));
+      expect(calls.posts[0].body).toEqual({ rule_key: "hw.edac.ce", scope: "COHORT", vendor: "check_point", source_key: "cp_messages", days: 14, reason: "known noise on every unit" });
+    });
+
+    it("keeps the device list as the default and sends no cohort words for it", async () => {
+      const calls = stub([finding()], true, { posts: [] }, 200, cohort);
+      view();
+      fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
+      await screen.findByRole("radio", { name: /All devices of this vendor/ });
+      fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "noise" } });
+      fireEvent.click(screen.getByRole("button", { name: "Review" }));
+      expect(screen.getByTestId("suppress-confirm-text").textContent).toContain("on this device for 14 days");
+      fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
+      await waitFor(() => expect(calls.posts).toHaveLength(1));
+      expect(calls.posts[0].body).toEqual({ rule_key: "hw.edac.ce", device_ids: [DEVICE], days: 14, reason: "noise" });
+    });
+
+    it("does not offer the cohort when the device's vendor is not stored, and says why", async () => {
+      stub([finding()], true, { posts: [] }, 200, { available: false, note: "The vendor of this device is not stored, so its cohort is unknown; a suppression for the cohort is not offered." });
+      view();
+      fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
+      const choice = await screen.findByRole("radio", { name: /All devices of this vendor and log source \(cohort\)/ });
+      expect((choice as HTMLInputElement).disabled).toBe(true);
+      expect((await screen.findByTestId("suppress-cohort-note")).textContent).toContain("vendor of this device is not stored");
+    });
   });
 });

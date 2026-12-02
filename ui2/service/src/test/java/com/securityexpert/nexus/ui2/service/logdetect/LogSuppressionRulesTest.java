@@ -108,4 +108,52 @@ class LogSuppressionRulesTest {
         assertFalse(LogSuppressionRules.holds(suppression("MARKER", "hw.edac.ce", List.of("FW-TANGO-04"), NOW, null), f, NOW), "expired");
         assertFalse(LogSuppressionRules.holds(suppression("MARKER", "hw.edac.ce", List.of("FW-TANGO-04"), NOW.plusSeconds(99), NOW), f, NOW), "revoked");
     }
+
+    private static SuppressionRow cohort(String vendor, String source, String key) {
+        return SuppressionRow.cohort("00000000-0000-0000-0000-000000000002", "MARKER", key, vendor, source, "known noise on a vendor",
+                "actor-synthetic", NOW.minusSeconds(3600), NOW.plusSeconds(1000), null, null, null);
+    }
+
+    @Test
+    void aCohortHoldsAFindingOfItsVendorAndSourceOnly() {
+        SuppressionRow s = cohort("check_point", "cp_messages", "hw.edac.ce");
+        FindingRow f = layerA("FW-TANGO-04", "hw.edac.ce", 0.8);
+        assertTrue(LogSuppressionRules.holds(s, f, "check_point", NOW));
+        assertFalse(LogSuppressionRules.holds(s, f, "palo_alto", NOW), "another vendor");
+        assertFalse(LogSuppressionRules.holds(s, f, null, NOW), "no stored vendor: never held");
+        assertFalse(LogSuppressionRules.holds(cohort("check_point", "pan_system", "hw.edac.ce"), f, "check_point", NOW), "another source");
+        assertFalse(LogSuppressionRules.holds(cohort("check_point", "cp_messages", "hw.mce"), f, "check_point", NOW), "another marker");
+        assertFalse(LogSuppressionRules.holds(s, f, NOW), "the two-argument form has no vendor and so never holds a cohort");
+    }
+
+    @Test
+    void aCohortNeverHoldsAnS1MarkerAndExpiredOrRevokedOnesHoldNothing() {
+        FindingRow critical = layerA("FW-TANGO-04", "hw.edac.ue", 1.0);
+        assertFalse(LogSuppressionRules.holds(cohort("check_point", "cp_messages", "hw.edac.ue"), critical, "check_point", NOW));
+        FindingRow f = layerA("FW-TANGO-04", "hw.edac.ce", 0.8);
+        SuppressionRow expired = SuppressionRow.cohort("00000000-0000-0000-0000-000000000002", "MARKER", "hw.edac.ce", "check_point",
+                "cp_messages", "noise", "a", NOW.minusSeconds(100), NOW, null, null, null);
+        SuppressionRow revoked = SuppressionRow.cohort("00000000-0000-0000-0000-000000000002", "MARKER", "hw.edac.ce", "check_point",
+                "cp_messages", "noise", "a", NOW.minusSeconds(100), NOW.plusSeconds(100), NOW, "a", "reopened");
+        assertFalse(LogSuppressionRules.holds(expired, f, "check_point", NOW));
+        assertFalse(LogSuppressionRules.holds(revoked, f, "check_point", NOW));
+    }
+
+    @Test
+    void aCohortSuppressionOfATemplateHoldsALayerBFindingOfItsCohort() {
+        SuppressionRow s = SuppressionRow.cohort("00000000-0000-0000-0000-000000000002", "TEMPLATE", TEMPLATE, "check_point", "cp_messages",
+                "noise", "a", NOW.minusSeconds(100), NOW.plusSeconds(100), null, null, null);
+        assertTrue(LogSuppressionRules.holds(s, layerB("FW-TANGO-04", TEMPLATE), "check_point", NOW));
+        assertFalse(LogSuppressionRules.holds(s, layerA("FW-TANGO-04", "hw.edac.ce", 0.8), "check_point", NOW));
+    }
+
+    @Test
+    void theWordsOfAVendorAndASourceReadAsASentence() {
+        assertEquals("Cohort: Check Point, source cp messages", LogSuppressionRules.cohortLabel("check_point", "cp_messages"));
+        assertEquals("Cohort: Cisco ASA, source asa syslog", LogSuppressionRules.cohortLabel("cisco_asa", "asa_syslog"));
+        assertEquals("Cohort: new vendor, source x1", LogSuppressionRules.cohortLabel("new_vendor", "x1"));
+        assertTrue(LogSuppressionRules.validVendor("check_point"));
+        assertFalse(LogSuppressionRules.validVendor("Check Point"));
+        assertFalse(LogSuppressionRules.validSourceKey("cp messages"));
+    }
 }
