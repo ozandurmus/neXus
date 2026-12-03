@@ -161,6 +161,57 @@ class ComplianceServiceCacheParityTest {
     }
 
     @Test
+    @SuppressWarnings("unchecked")
+    void firewallsViewNeverCountsAFirewallWithoutEvidenceAsPassing() {
+        configs.put("dev-0", "C1=on\nC2=on\nC3=on\nC4=on\nC5=on\nC6=on\n");      // all evidenced, no failure
+        configs.put("dev-1", "C1=off\nC2=on\nC3=on\nC4=on\nC5=on\nC6=on\n");     // one critical failure
+        configs.put("dev-2", "C1=?\nC2=?\nC3=?\nC4=?\nC5=?\nC6=?\n");           // zero failures, zero evidence
+        configs.put("dev-3", "UNEVALUABLE");                                          // evaluation fails: no items
+        ComplianceService current = service(ComplianceService.PARALLELISM);
+        Map<String, Object> view = current.getFirewalls();
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) view.get("firewalls");
+        assertThat(rows).hasSize(DEVICES);
+        Map<String, Map<String, Object>> byId = new java.util.HashMap<>();
+        rows.forEach(r -> byId.put((String) r.get("device_id"), r));
+        assertThat(byId.get("dev-0").get("status")).isEqualTo("PASS");
+        assertThat(byId.get("dev-1").get("status")).isEqualTo("FAIL");
+        assertThat(((Number) byId.get("dev-1").get("critical_fail_count")).intValue()).isEqualTo(1);
+        assertThat(byId.get("dev-2").get("status")).isEqualTo("DATA_UNAVAILABLE");
+        assertThat(((Number) byId.get("dev-2").get("evidenced_checks")).intValue()).isZero();
+        assertThat(byId.get("dev-3").get("status")).isEqualTo("DATA_UNAVAILABLE");
+        assertThat(rows).noneMatch(r -> "PASS".equals(r.get("status")) && ((Number) r.get("evidenced_checks")).intValue() == 0);
+        int total = ((Number) view.get("passing_firewalls")).intValue() + ((Number) view.get("failing_firewalls")).intValue()
+                + ((Number) view.get("data_unavailable_firewalls")).intValue();
+        assertThat(total).isEqualTo(DEVICES);
+        assertThat(rows.get(0).get("status")).isEqualTo("FAIL"); // most critical failures first
+        assertThat(rows.get(0)).containsKeys("hostname", "vendor", "evaluated_at");
+        assertThat(rows.stream().map(r -> r.get("device_id"))).doesNotContain("dev-other");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void overviewCarriesEvaluationTimesAndAGapBreakdownThatSumsToTheGaps() {
+        ComplianceService current = service(ComplianceService.PARALLELISM);
+        Map<String, Object> overview = current.getOverview();
+        assertThat(overview.get("newest_evaluated_at")).isEqualTo("2026-09-23T09:00:00Z");
+        assertThat(overview.get("oldest_evaluated_at")).isEqualTo("2026-09-23T09:00:00Z");
+        Map<String, Object> breakdown = (Map<String, Object>) overview.get("data_gap_breakdown");
+        assertThat(breakdown.keySet()).containsExactlyElementsOf(ComplianceService.GAP_REASONS);
+        assertThat(breakdown.values().stream().mapToLong(v -> ((Number) v).longValue()).sum())
+                .isEqualTo(((Number) overview.get("data_gaps")).longValue());
+    }
+
+    @Test
+    void gapReasonIsAClosedCategoryAndAnUnknownCauseIsNeverInvented() {
+        assertThat(ComplianceService.gapReason(Map.of("message", "Required command is pending collector gate approval (G-1)")))
+                .isEqualTo("COMMAND_NOT_APPROVED");
+        assertThat(ComplianceService.gapReason(Map.of("message", "Device has no configuration collected. Run 'Collect now' first.")))
+                .isEqualTo("NO_STORED_CONFIGURATION");
+        assertThat(ComplianceService.gapReason(Map.of("message", "anything else"))).isEqualTo("NOT_DECIDABLE_FROM_CONFIGURATION");
+        assertThat(ComplianceService.gapReason(Map.of())).isEqualTo("NOT_DECIDABLE_FROM_CONFIGURATION");
+    }
+
+    @Test
     void fortinetAndAsaTargetsContributeToComplianceFigures() {
         DeviceRepository repo = (DeviceRepository) Proxy.newProxyInstance(getClass().getClassLoader(),
                 new Class<?>[] {DeviceRepository.class}, (p, m, a) -> m.getName().startsWith("find") ? Optional.empty() : null);

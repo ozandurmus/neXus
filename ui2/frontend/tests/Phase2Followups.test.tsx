@@ -97,8 +97,8 @@ describe("the Compliance screen with ?device= (item 1)", () => {
     expect(screen.getByText("Passing · 0")).toBeInTheDocument();
     // c2 passes fleet-wide but fails on this device: the Outcome cell is the device's own word, its name on hover
     const row = screen.getByText("Control c2").closest("tr")!;
-    expect(within(row).getByText("Non-Compliant").closest("[title]")).toHaveAttribute("title", "FW-TANGO-04: FAIL");
-    expect(within(row).getAllByRole("cell")).toHaveLength(6);
+    expect(within(row).getByText("Fail").closest("[title]")).toHaveAttribute("title", "FW-TANGO-04: FAIL");
+    expect(within(row).getAllByRole("cell")).toHaveLength(5);
     fireEvent.click(screen.getByRole("button", { name: "Passing · 0" }));
     expect(await screen.findByRole("status")).toHaveTextContent("No controls matching filter criteria.");
     // the chip's × removes the filter and the URL parameter; the fleet list is back

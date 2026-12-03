@@ -1,4 +1,5 @@
 import type { LogCoverageAnswer, LogCoverageSummary, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingSeverity, LogP2Status } from "../auth/adminApi";
+import type { LogCohortPreview, LogSuppressionRequest } from "../auth/adminApi";
 import type { Tone } from "../shell/tone";
 
 /**
@@ -262,10 +263,40 @@ export function suppressionInputError(daysText: string, reason: string): string 
   return null;
 }
 
+export type SuppressionScope = "DEVICES" | "COHORT";
+
+/** Whether the cohort of this finding's device is known and has devices: only then is the cohort scope offered. */
+export function cohortOffered(preview: LogCohortPreview | null | undefined): preview is LogCohortPreview & { readonly vendor: string; readonly source_key: string } {
+  return !!preview && preview.available && !!preview.vendor && !!preview.source_key && (preview.devices ?? 0) > 0;
+}
+
+/** "All devices of Check Point with log source cp messages (3 devices today)". */
+export function cohortChoiceLabel(preview: LogCohortPreview | null | undefined): string {
+  if (!cohortOffered(preview)) return "All devices of this vendor and log source (cohort)";
+  const n = preview.devices ?? 0;
+  return `All devices of this vendor and log source (cohort): ${preview.vendor_words}, source ${preview.source_words} (${n} device${n === 1 ? "" : "s"} today)`;
+}
+
+/** The request body of the chosen scope: the finding's device, or the cohort of the finding's vendor and source. */
+export function suppressionRequest(f: LogFinding, scope: SuppressionScope, preview: LogCohortPreview | null | undefined, days: number, reason: string): LogSuppressionRequest {
+  const rule_key = suppressionRuleKey(f);
+  if (scope === "COHORT" && cohortOffered(preview)) {
+    return { rule_key, scope: "COHORT", vendor: preview.vendor, source_key: preview.source_key, days, reason };
+  }
+  return { rule_key, device_ids: [f.device_id], days, reason };
+}
+
 /** The confirmation sentence: what is suppressed, where, until when, and what is not lost. */
-export function suppressionConfirmText(f: LogFinding, days: number): string {
-  return `Suppress ${suppressionRuleKey(f)} on this device for ${days} day${days === 1 ? "" : "s"}? The finding stays created and `
-    + "counted and is listed under suppressed; it leaves the chip and the open counts until the suppression expires or is revoked.";
+export function suppressionConfirmText(f: LogFinding, days: number, scope: SuppressionScope = "DEVICES", preview?: LogCohortPreview | null): string {
+  const length = `${days} day${days === 1 ? "" : "s"}`;
+  const kept = "The finding stays created and counted and is listed under suppressed; it leaves the chip and the open counts until the "
+    + "suppression expires or is revoked.";
+  if (scope === "COHORT" && cohortOffered(preview)) {
+    const n = preview.devices ?? 0;
+    return `Suppress ${suppressionRuleKey(f)} for the whole cohort (${preview.vendor_words}, log source ${preview.source_words}) for ${length}? `
+      + `The cohort has ${n} device${n === 1 ? "" : "s"} today; devices that join it later are covered too. ${kept}`;
+  }
+  return `Suppress ${suppressionRuleKey(f)} on this device for ${length}? ${kept}`;
 }
 
 /** "Suppressed until 2026-12-13: known noise (also acknowledged)"; null for a finding no suppression holds. */

@@ -420,4 +420,28 @@ public interface LogDetectionRepository {
      * an empty device list gives an empty list.
      */
     List<SoftwareStretch> currentSoftwareStretches(Collection<String> deviceIds);
+
+    /** Lines, matched lines and lines without a device-local time of the INDEXED chunks of one source (counters only). */
+    record SourceLines(String sourceKey, long lines, long matched, long unparsed) {
+    }
+
+    /**
+     * How far the indexer is under one masking rule set and marker list version (design 7.4, G980-D15): aggregates only,
+     * no device id, no line. {@code storedChunks} are the stored, not pruned chunks of a closed collection window;
+     * {@code pendingChunks} is the {@link #pendingChunks} definition counted without a limit; {@code statusChunks} counts the
+     * index rows of these versions per status (an older version's row is not counted); {@code sources} cover INDEXED chunks
+     * only; {@code newestIndexedAt} is the newest INDEXED row (null when none). Findings are all stored findings:
+     * {@code findingsBySeverity} per severity word and {@code findingDevices} distinct devices.
+     */
+    record IndexProgress(long storedChunks, long pendingChunks, Map<String, Long> statusChunks, List<SourceLines> sources,
+            Instant newestIndexedAt, Map<String, Long> findingsBySeverity, long findingDevices) {
+        public IndexProgress {
+            statusChunks = Map.copyOf(statusChunks);
+            sources = List.copyOf(sources);
+            findingsBySeverity = Map.copyOf(findingsBySeverity);
+        }
+    }
+
+    /** The indexer's progress under these versions; one read, counts only. */
+    IndexProgress indexProgress(String maskingRuleSet, String markerListVersion);
 }

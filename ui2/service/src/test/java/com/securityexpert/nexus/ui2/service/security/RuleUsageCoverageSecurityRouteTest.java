@@ -39,7 +39,8 @@ class RuleUsageCoverageSecurityRouteTest {
         method.setAccessible(true);
         assertEquals(ActionRegistry.POLICY_READ, method.invoke(interceptor, "GET", ROUTE));
         for (String verb : new String[] {"POST", "PUT", "PATCH", "DELETE"}) assertNull(method.invoke(interceptor, verb, ROUTE), verb);
-        assertEquals(1, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream().filter(k -> k.contains("rule-usage-coverage")).count());
+        assertEquals(Set.of("GET /api/v2/policy/policies/*/rule-usage-coverage"), SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.keySet().stream()
+                .filter(k -> k.contains("rule-usage-coverage")).collect(java.util.stream.Collectors.toSet()), "the allowlisted routes");
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER),
             new ActionRegistry().find(ActionRegistry.POLICY_READ).orElseThrow().requiredRoleTokens());
     }

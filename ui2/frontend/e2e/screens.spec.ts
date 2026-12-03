@@ -61,9 +61,9 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
       break;
     }
     case "compliance": {
-      const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Control · code & title" }) });
-      // Six cells distinguish a real control from the one-cell loading/empty placeholder.
-      await expect.poll(() => table.getByRole("row").nth(1).getByRole("cell").count()).toBe(6);
+      const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Control", exact: true }) });
+      // Five cells distinguish a real control from the one-cell loading/empty placeholder.
+      await expect.poll(() => table.getByRole("row").nth(1).getByRole("cell").count()).toBe(5);
       break;
     }
     case "backups":

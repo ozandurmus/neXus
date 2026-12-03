@@ -155,6 +155,12 @@ public class LogDetectionConfiguration {
         }, Clock.systemUTC());
     }
 
+    /** The pipeline status read (how far the indexer is, what it could not read); counts only. */
+    @Bean
+    public LogPipelineStatusService logPipelineStatusService(LogDetectionRepository repository) {
+        return new LogPipelineStatusService(repository, Clock.systemUTC());
+    }
+
     @Bean
     public LogSuppressionRepository logSuppressionRepository(TransactionBoundary transactions) {
         return new JooqLogSuppressionRepository(transactions);

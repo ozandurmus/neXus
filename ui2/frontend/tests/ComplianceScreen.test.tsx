@@ -11,11 +11,25 @@ const GUIDANCE = { summary: "Review password policy", steps: ["Open vendor setti
 const OVERVIEW = {
   total_firewalls: 105, evaluated_firewalls: 102, assured_compliance_pct: 28.9, evidence_coverage_pct: 82.5,
   observed_compliance_pct: 34.7, critical_deficiencies: 172, data_gaps: 428,
-  frameworks: [{ framework: "CIS Benchmark", score_pct: 28.9, total_controls: 2448, pass_count: 708, fail_count: 1312, data_unavailable_count: 428 }],
+  newest_evaluated_at: "2026-12-03T10:15:00Z", oldest_evaluated_at: "2026-12-03T08:00:00Z",
+  data_gap_breakdown: { COMMAND_NOT_APPROVED: 300, NO_STORED_CONFIGURATION: 28, NOT_DECIDABLE_FROM_CONFIGURATION: 100 },
+  frameworks: [
+    { framework: "CIS Benchmark", score_pct: 28.9, total_controls: 2448, pass_count: 708, fail_count: 1312, data_unavailable_count: 428 },
+    { framework: "NIST SP 800-53", score_pct: 40, total_controls: 100, pass_count: 40, fail_count: 10, data_unavailable_count: 50 },
+  ],
+};
+
+const FIREWALLS = {
+  total_firewalls: 3, passing_firewalls: 1, failing_firewalls: 1, data_unavailable_firewalls: 1,
+  firewalls: [
+    { device_id: "d1", hostname: "FW-TANGO-04", vendor: "check_point", status: "FAIL", pass_count: 35, fail_count: 22, data_unavailable_count: 2, critical_fail_count: 6, evidenced_checks: 57, total_checks: 59, evaluated_at: "2026-12-03T10:15:00Z" },
+    { device_id: "d2", hostname: "FW-JULIET-06", vendor: "palo_alto", status: "PASS", pass_count: 48, fail_count: 0, data_unavailable_count: 0, critical_fail_count: 0, evidenced_checks: 48, total_checks: 48, evaluated_at: "2026-12-03T10:15:00Z" },
+    { device_id: "d3", hostname: "FW-BRAVO-02", vendor: "fortinet", status: "DATA_UNAVAILABLE", pass_count: 0, fail_count: 0, data_unavailable_count: 30, critical_fail_count: 0, evidenced_checks: 0, total_checks: 30, evaluated_at: null },
+  ],
 };
 
 const control = (id: string, category: string, status: "PASS" | "FAIL" | "DATA_UNAVAILABLE", counts: [number, number, number], affected: string[] = []) => ({
-  control_id: id, title: `Control ${id}`, description: null, family: category === "Authentication" ? "AC" : "AU", severity: "HIGH", category, frameworks: [{ framework: "CIS", reference: "2.1.1" }],
+  control_id: id, title: `Control ${id}`, description: null, family: category === "Authentication" ? "AC" : "AU", severity: "HIGH", category, frameworks: [{ framework: "CIS", reference: "2.1.1" }, { framework: "NIST_800_53", reference: category === "Authentication" ? "AC-7" : "AU-2" }],
   status, compliance_pct: 40, target_device_count: counts[0] + counts[1] + counts[2],
   pass_count: counts[0], fail_count: counts[1], data_unavailable_count: counts[2], affected_devices: affected,
   ...(status === "DATA_UNAVAILABLE" ? { missing_reason: "command not in the collection scope" } : {}),
@@ -23,7 +37,7 @@ const control = (id: string, category: string, status: "PASS" | "FAIL" | "DATA_U
 
 function stub() {
   vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(
-    url.includes("/api/v2/compliance/controls/") ? {
+    url.includes("/api/v2/compliance/firewalls") ? FIREWALLS : url.includes("/api/v2/compliance/controls/") ? {
       control_id: "c1", title: "Control c1", severity: "HIGH", status: "FAIL", rationale: "Reduces credential exposure",
       frameworks: [], expected: [{ vendor: "check_point", text: "at least 5" }], devices: [
         { device_id: "d1", hostname: "FW-TANGO-04", vendor: "check_point", status: "FAIL", observed_value: "3", message: "Too low", guidance: GUIDANCE },
@@ -48,7 +62,9 @@ describe("Compliance -- UI review 2026-09-23", () => {
   it("labels framework checks as control checks with the shared stacked bar", async () => {
     stub();
     render(<ComplianceScreen />);
-    expect(await screen.findByText("2448 control checks (control × firewall)")).toBeInTheDocument();
+    await screen.findByText("Control c1");
+    // the framework pill states its own counts (pass, fail, no evidence of total checks), not a separate card
+    expect(screen.getByRole("button", { name: /CIS Benchmark/ })).toHaveAttribute("title", "708 pass · 1312 fail · 428 no evidence of 2448 checks");
     expect(screen.getByRole("heading", { name: "Compliance" })).toBeInTheDocument();
   });
 
@@ -57,12 +73,109 @@ describe("Compliance -- UI review 2026-09-23", () => {
     render(<ComplianceScreen />);
     expect(await screen.findByRole("button", { name: "Re-check" })).toBeInTheDocument();
     expect(screen.getByText("Not yet checked · 1")).toBeInTheDocument();
-    expect(screen.getByText("Evidenced controls passing")).toBeInTheDocument();
+    expect(screen.getByText("Evidenced Passing")).toBeInTheDocument();
+  });
+
+  it("shows one compact four-stat strip with the explanations in tooltips, and a header with coverage and the last check", async () => {
+    stub();
+    render(<ComplianceScreen />);
+    const strip = await screen.findByTestId("executive-strip");
+    for (const label of ["Evidenced Passing", "Evidence Coverage", "Critical Failing Checks", "Data Gaps (No Evidence)"]) {
+      expect(strip.querySelector(`[data-kpi="${label}"]`)).not.toBeNull();
+    }
+    expect(strip.querySelectorAll("[data-kpi]")).toHaveLength(4);
+    expect(strip.querySelector('[data-kpi="Evidenced Passing"] [data-kpi-figure]')).toHaveTextContent("34.7%");
+    expect(strip.querySelector('[data-kpi="Data Gaps (No Evidence)"] [data-kpi-figure]')).toHaveTextContent("428");
+    // the helper sentence is a tooltip label, with the gap reasons from the closed breakdown
+    expect(within(strip).getByRole("img", { name: /About Data Gaps \(No Evidence\).*300 command not approved for collection.*28 no stored configuration/ })).toBeInTheDocument();
+    expect(screen.getByText(/102 of 105 firewalls assessed · last check .*2026.* \(oldest /)).toBeInTheDocument();
+    expect(screen.queryByText("Checks awaiting evidence: the command a control needs is not in the collection scope yet")).toBeNull();
+  });
+
+  it("filters by framework pill, re-bases the strip and writes ?framework=", async () => {
+    stub();
+    render(<ComplianceScreen />);
+    await screen.findByText("Control c1");
+    const pills = screen.getByRole("group", { name: "Framework" });
+    expect(within(pills).getAllByRole("button").map((b) => b.textContent)).toEqual(
+      ["All 34.7%", "CIS Benchmark 35%", "NIST SP 800-53 80%", "PCI-DSS v4.0.1 UNKNOWN", "Financial Baseline UNKNOWN"]);
+    fireEvent.click(within(pills).getByRole("button", { name: /NIST SP 800-53/ }));
+    expect(within(pills).getByRole("button", { name: /NIST SP 800-53/ })).toHaveAttribute("aria-pressed", "true");
+    expect(new URLSearchParams(window.location.search).get("framework")).toBe("NIST");
+    expect(document.querySelector('[data-kpi="Evidenced Passing"] [data-kpi-figure]')).toHaveTextContent("80%");
+    expect(document.querySelector('[data-kpi="Data Gaps (No Evidence)"] [data-kpi-figure]')).toHaveTextContent("50");
+  });
+
+  it("replaces the stacked tables with a 3-way segmented control, Controls first, and no Non-Compliant column", async () => {
+    stub();
+    render(<ComplianceScreen />);
+    await screen.findByText("Control c1");
+    const tabs = screen.getByRole("tablist", { name: "Compliance view" });
+    expect(within(tabs).getAllByRole("tab").map((t) => t.textContent)).toEqual(["Controls", "By Firewall", "Control Families"]);
+    expect(within(tabs).getByRole("tab", { name: "Controls" })).toHaveAttribute("aria-selected", "true");
+    expect(screen.queryByText("Control families")).toBeNull();
+    expect(screen.queryByText("Non-Compliant")).toBeNull();
+    const row = screen.getByText("Control c1").closest("tr")!;
+    expect(row).toHaveAttribute("data-control-id", "c1");
+    expect(within(row).getByText("22 / 62 fail")).toBeInTheDocument();
+    expect(within(row).getByRole("img", { name: "40 pass · 22 fail · 0 no evidence of 62" })).toBeInTheDocument();
+    expect(row.textContent).not.toContain("c1 ·"); // the raw id left the row
+    const gapRow = screen.getByText("Control c3").closest("tr")!;
+    expect(within(gapRow).getByText("No evidence on 62")).toBeInTheDocument();
+  });
+
+  it("By Firewall keeps a firewall with no evidence apart from a verified passing one, and a row opens its checks", async () => {
+    stub();
+    render(<ComplianceScreen />);
+    await screen.findByText("Control c1");
+    fireEvent.click(screen.getByRole("tab", { name: "By Firewall" }));
+    expect(new URLSearchParams(window.location.search).get("view")).toBe("firewalls");
+    expect(screen.getByText(/1 failing · 1 passing with evidence · 1 with no evidence \(neither passing nor failing\)/)).toBeInTheDocument();
+    const passing = screen.getByText("FW-JULIET-06").closest("tr")!;
+    const unevidenced = screen.getByText("FW-BRAVO-02").closest("tr")!;
+    expect(within(passing).getByText("Passing")).toBeInTheDocument();
+    expect(within(unevidenced).getByText("No evidence")).toBeInTheDocument();
+    expect(within(unevidenced).queryByText("Passing")).toBeNull();
+    expect(screen.getAllByRole("row")[1]).toHaveTextContent("FW-TANGO-04"); // most critical failures first
+    fireEvent.click(screen.getByText("FW-TANGO-04").closest("tr")!);
+    expect(new URLSearchParams(window.location.search).get("device")).toBe("d1");
+    expect(await screen.findByTestId("device-filter-chip")).toBeInTheDocument();
+  });
+
+  it("By Firewall says UNKNOWN when the firewall read fails and leaves the other views whole", async () => {
+    stub();
+    const base = (fetch as unknown as ReturnType<typeof vi.fn>).getMockImplementation()!;
+    vi.stubGlobal("fetch", vi.fn((url: string, init?: unknown) => url.includes("/api/v2/compliance/firewalls")
+      ? Promise.resolve(new Response("{}", { status: 500 })) : base(url, init)));
+    render(<ComplianceScreen />);
+    expect(await screen.findByText("Control c1")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "By Firewall" }));
+    expect(screen.getByText(/firewall status UNKNOWN/)).toBeInTheDocument();
+  });
+
+  it("groups controls by requirement, keeps ?control= deep links working and ungroups again", async () => {
+    window.history.replaceState(null, "", "/?group=requirement");
+    stub();
+    render(<ComplianceScreen />);
+    await screen.findByText("Control c1");
+    expect(screen.getByRole("button", { name: "Group by requirement" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Group by requirement" }));
+    expect(new URLSearchParams(window.location.search).get("group")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Group by requirement" }));
+    expect(new URLSearchParams(window.location.search).get("group")).toBe("requirement");
+    const headers = [...document.querySelectorAll("[data-requirement]")].map((r) => r.getAttribute("data-requirement"));
+    expect(headers).toEqual(["AC-7", "AU-2"]);
+    expect(screen.getByText(/2 controls .* 22 of 124 checks fail/)).toBeInTheDocument();
+    fireEvent.click(screen.getByText("Control c1"));
+    expect(new URLSearchParams(window.location.search).get("control")).toBe("c1");
+    fireEvent.click(screen.getByRole("button", { name: "Group by requirement", hidden: true }));
+    expect(document.querySelectorAll("[data-requirement]")).toHaveLength(0);
   });
 
   it("shows control families with checks, coverage and findings", async () => {
     stub();
     render(<ComplianceScreen />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Control Families" }));
     const table = (await screen.findByText("Control families")).closest("div")!.parentElement!;
     const auth = within(table).getByText("AC · Access Control").closest("tr")!;
     expect(auth.textContent).toContain("124"); // checks 62 + 62
@@ -71,10 +184,10 @@ describe("Compliance -- UI review 2026-09-23", () => {
     expect(logging.textContent).toContain("0%"); // no evidence at all
   });
 
-  it("names a data gap 'Evidence not collected', never an internal cause, and never invents a device", async () => {
+  it("names a data gap 'No evidence' in the rows and 'Evidence not collected' in the drawer, never an internal cause, and never invents a device", async () => {
     stub();
     render(<ComplianceScreen />);
-    expect((await screen.findAllByText("Evidence not collected")).length).toBeGreaterThan(0);
+    expect((await screen.findAllByText("No evidence on 62")).length).toBeGreaterThan(0);
     fireEvent.click(screen.getByText("Control c1"));
     expect(await screen.findByText(/at least 5/)).toBeInTheDocument();
     expect(screen.getByText("FW-JULIET-06")).toBeInTheDocument();
@@ -131,6 +244,7 @@ describe("control families", () => {
   it("filters by family and keeps the URL", async () => {
     stub();
     render(<ComplianceScreen />);
+    fireEvent.click(await screen.findByRole("tab", { name: "Control Families" }));
     fireEvent.click((await screen.findByText("AC · Access Control")).closest("tr")!);
     expect(screen.getByText("Family: AC · Access Control")).toBeInTheDocument();
     expect(window.location.search).toContain("family=AC");
@@ -161,19 +275,13 @@ describe("Compliance -- counts reconcile (UI review 2026-10-17)", () => {
       ] }), { status: 200 }))));
   }
 
-  it("claims the CIS card carries the same totals only when it does", async () => {
+  it("states the check total beside the coverage figure, from the overview, and drops the scope paragraph", async () => {
     stubCounts(186);
     render(<ComplianceScreen />);
-    expect(await screen.findByText(/186 control checks \(one control on one firewall\)/)).toBeInTheDocument();
-    expect(screen.getByText(/every control maps to CIS, so the CIS card shows the same totals/)).toBeInTheDocument();
-    expect(screen.getByText("186 control checks (control × firewall)")).toBeInTheDocument();
-  });
-
-  it("drops the claim when the totals differ", async () => {
-    stubCounts(194);
-    render(<ComplianceScreen />);
-    expect(await screen.findByText(/186 control checks \(one control on one firewall\)/)).toBeInTheDocument();
-    expect(screen.queryByText(/so the CIS card shows the same totals/)).toBeNull();
+    await screen.findByText("Control c1");
+    expect(document.querySelector('[data-kpi="Evidence Coverage"]')).toHaveTextContent("of 186 checks");
+    expect(screen.queryByText(/every control maps to CIS/)).toBeNull();
+    expect(screen.queryByText(/one control on one firewall\)/)).toBeNull();
   });
 });
 
@@ -190,11 +298,11 @@ describe("KPI badges state facts, not judgements (post-release review 2026-10-18
       }), { status: 200 }))));
     render(<ComplianceScreen />);
     // B4: the headline figure is the evidenced pass share (34.7 %), never the assured share that counts unevidenced as failed
-    expect(await screen.findByText("17.5% have no evidence")).toBeInTheDocument();
-    expect(screen.getByText("34.7%")).toBeInTheDocument();
-    expect(screen.getByText("102 of 105 firewalls")).toBeInTheDocument();
+    await screen.findByText("Control c1");
+    expect(document.querySelector('[data-kpi="Evidenced Passing"] [data-kpi-figure]')).toHaveTextContent("34.7%");
+    expect(screen.getByText(/^102 of 105 firewalls assessed · last check /)).toBeInTheDocument();
     expect(screen.getByText(/of 2,448 checks/)).toBeInTheDocument();
-    expect(screen.getByText("172 critical · 3 firewalls")).toBeInTheDocument();
+    expect(document.querySelector('[data-kpi="Critical Failing Checks"]')).toHaveTextContent("172on 3 firewalls");
     expect(screen.queryByText(/Improvement Needed|High Assurance|Immediate Action|Zero Critical/)).toBeNull();
   });
 });
@@ -215,12 +323,12 @@ describe("stale-data banner on Compliance (UI review 2026-11-05, B1)", () => {
   it("shows no banner when enough devices are fresh, or when the freshness could not be read", async () => {
     stubWithFleet(120, 132);
     const { unmount } = render(<ComplianceScreen />);
-    await screen.findByText("Evidenced controls passing");
+    await screen.findByText("Evidenced Passing");
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
     unmount();
     stub();
     render(<ComplianceScreen />);
-    await screen.findByText("Evidenced controls passing");
+    await screen.findByText("Evidenced Passing");
     expect(screen.queryByRole("status", { name: "Data freshness warning" })).toBeNull();
   });
 
@@ -229,8 +337,9 @@ describe("stale-data banner on Compliance (UI review 2026-11-05, B1)", () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(
       url.includes("/compliance/overview") ? { ...OVERVIEW, frameworks: [fw("Financial Baseline"), fw("NIST SP 800-53"), fw("CIS Benchmark")] } : { controls: [] }), { status: 200 }))));
     render(<ComplianceScreen />);
-    await screen.findAllByText("37.5% of evidenced controls pass, 20% have no evidence");
-    const order = [...document.querySelectorAll("[data-framework]")].map((e) => e.getAttribute("data-framework"));
-    expect(order).toEqual(["CIS Benchmark", "NIST SP 800-53", "Financial Baseline"]);
+    await screen.findByText("Evidenced Passing");
+    // the pills are a fixed row; each carries the evidenced pass share (30 / (30 + 50) = 37.5 %) of its own framework
+    const pills = within(screen.getByRole("group", { name: "Framework" })).getAllByRole("button").map((b) => b.textContent);
+    expect(pills).toEqual(["All 34.7%", "CIS Benchmark 37.5%", "NIST SP 800-53 37.5%", "PCI-DSS v4.0.1 UNKNOWN", "Financial Baseline 37.5%"]);
   });
 });

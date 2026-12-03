@@ -76,7 +76,9 @@ describe("Compliance control drawer is addressable (roadmap 3.6)", () => {
     expect(await screen.findByRole("button", { name: "Close control detail" })).toBeInTheDocument();
     expect(await screen.findByText("Too low")).toBeInTheDocument();
     expect(document.querySelector(".MuiDrawer-paper")?.textContent).toContain("Control c2");
-    expect(screen.getByText("34.7% of evidenced controls pass, 17.5% have no evidence · 2,448 checks · 102 of 105 firewalls · 172 critical failing · re-check time not recorded")).toBeInTheDocument();
+    // the compact strip carries the headline as its accessible description; the header states coverage and the last check
+    expect(screen.getByTestId("executive-strip")).toHaveAttribute("aria-description", "34.7% of evidenced controls pass, 17.5% have no evidence · 2,448 checks · 102 of 105 firewalls · 172 critical failing · re-check time not recorded");
+    expect(screen.getByText("102 of 105 firewalls assessed · last check time not recorded")).toBeInTheDocument();
   });
 
   it("writes ?control= when a row opens, removes it on close, and closes on the browser's Back", async () => {

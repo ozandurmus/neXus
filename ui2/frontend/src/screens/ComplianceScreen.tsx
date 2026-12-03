@@ -1,4 +1,4 @@
-import { Fragment, useState, useMemo, useEffect, useCallback, useRef } from "react";
+import { Fragment, type ReactNode, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { ComplianceGuidance, observedValue } from "./ComplianceGuidance";
 import { PRODUCT_NAME } from "../brand/product";
 import { downloadRemediationReport } from "./complianceReport";
@@ -70,11 +70,11 @@ import TableCell from "@mui/material/TableCell";
 import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
+import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
+import { LABEL_UPPER, ROLE_COLORS, TYPE, UNKNOWN_HATCH } from "../theme/tokens";
 
-import { ScreenHeader, MetricGrid, ScreenRoot } from "../shell/ScreenLayout";
-import { KpiCard } from "../shell/KpiCard";
-import { StatusPill } from "../shell/StatusPill";
+import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { Icon } from "../shell/Icon";
 import { M3Button } from "../shell/M3Widgets";
 import { StackedBar, STATUS } from "../shell/Charts";
@@ -89,10 +89,12 @@ import {
   getDeviceCompliance,
   getComplianceOverview,
   getComplianceControls,
+  getComplianceFirewalls,
   getOverview,
   getComplianceControlDetail,
   triggerComplianceEvaluation,
   type ComplianceOverview,
+  type ComplianceFirewallsResponse,
   type ComplianceControlItem,
   type ComplianceControlDetail,
   type DeviceComplianceResult,
@@ -100,6 +102,30 @@ import {
 
 type StatusFilter = "ALL" | "FAILING" | "UNAVAILABLE" | "PASSING";
 type SortMode = "SEVERITY" | "ID";
+type ComplianceView = "controls" | "firewalls" | "families";
+const VIEWS: readonly { readonly id: ComplianceView; readonly label: string }[] = [
+  { id: "controls", label: "Controls" }, { id: "firewalls", label: "By Firewall" }, { id: "families", label: "Control Families" },
+];
+const FRAMEWORK_PILLS: readonly { readonly key: string; readonly label: string }[] = [
+  { key: "ALL", label: "All" }, { key: "CIS", label: "CIS Benchmark" }, { key: "NIST", label: "NIST SP 800-53" },
+  { key: "PCI", label: "PCI-DSS v4.0.1" }, { key: "FINANCIAL", label: "Financial Baseline" },
+];
+const FRAMEWORK_QUERY: Record<string, string> = { CIS: "CIS", NIST: "NIST", PCI: "PCI", FINANCIAL: "FINANCIAL" };
+const viewFromUrl = (): ComplianceView => {
+  const v = urlParam("view");
+  return v === "firewalls" || v === "families" ? v : "controls";
+};
+
+/** The requirement a control maps to in one framework (`NIST AC-7`); a control can map to several, or to none. */
+export function requirementsOf(c: ComplianceControlItem, framework: string): string[] {
+  const out: string[] = [];
+  for (const f of c.frameworks ?? []) {
+    if (!f.framework.toUpperCase().includes(framework)) continue;
+    const ref = (f.reference || f.clauseId || "").trim();
+    if (ref && !out.includes(ref)) out.push(ref);
+  }
+  return out;
+}
 
 const SEVERITY_RANK: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3 };
 const STATUS_RANK: Record<string, number> = { FAIL: 0, DATA_UNAVAILABLE: 1, PASS: 2 };
@@ -137,28 +163,59 @@ export function familyOf(c: ComplianceControlItem): string {
   return "Unmapped";
 }
 
-function ComplianceMetricCard({
-  title,
-  count,
-  note,
-  badge,
-}: {
-  readonly title: string;
-  readonly count: string | null;
-  readonly note: string;
-  readonly badge?: { readonly label: string; readonly tone: "ok" | "warn" | "bad" | "neutral" };
-}) {
+/** A pass / fail / no-evidence bar whose accessible name states the three counts (the hatch is the no-evidence mark). */
+function CheckBar({ pass, fail, gap, width = 120 }: { readonly pass: number; readonly fail: number; readonly gap: number; readonly width?: number }) {
+  const total = pass + fail + gap;
   return (
-    <KpiCard label={title} value={count} state={count === null ? "unknown" : undefined} sentence={note}
-      badge={badge ? <StatusPill tone={badge.tone} word={badge.label} /> : undefined} />
+    <Box role="img" aria-label={`${pass} pass · ${fail} fail · ${gap} no evidence of ${total}`}
+      sx={{ display: "flex", height: 8, width, borderRadius: "4px", overflow: "hidden", bgcolor: m3.scHigh }}>
+      {total > 0 && <>
+        <Box sx={{ width: `${(100 * pass) / total}%`, bgcolor: STATUS.good }} />
+        <Box sx={{ width: `${(100 * fail) / total}%`, bgcolor: STATUS.critical }} />
+        <Box sx={{ width: `${(100 * gap) / total}%`, bgcolor: STATUS.neutral, backgroundImage: UNKNOWN_HATCH }} />
+      </>}
+    </Box>
   );
 }
+
+/** One figure of the Executive Strip: label with an info tooltip, the figure (UNKNOWN, never 0, when not read), one unit phrase. */
+function StripStat({ label, value, unit, help, children }: { readonly label: string; readonly value: string | null; readonly unit?: string; readonly help: string; readonly children?: ReactNode }) {
+  return (
+    <Box data-kpi={label} sx={{ flex: "1 1 200px", minWidth: 0, px: 2, py: 1, borderRight: `1px solid ${m3.outlineVar}`, "&:last-of-type": { borderRight: "none" } }}>
+      <Stack direction="row" spacing={0.5} alignItems="center">
+        <Typography component="span" sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>{label}</Typography>
+        <Tooltip title={help} arrow>
+          <Box component="span" role="img" aria-label={`About ${label}: ${help}`} tabIndex={0} sx={{ cursor: "help", color: m3.onSurfaceVar, display: "inline-flex" }}><Icon name="info" size={14} /></Box>
+        </Tooltip>
+      </Stack>
+      <Stack direction="row" spacing={1} alignItems="baseline" sx={{ flexWrap: "wrap" }}>
+        {value === null
+          ? <Typography component="span" data-kpi-word sx={{ fontSize: 20, fontWeight: 600, color: ROLE_COLORS.unknown.fg, px: 0.75, borderRadius: "4px", bgcolor: ROLE_COLORS.unknown.bg, backgroundImage: UNKNOWN_HATCH }}>UNKNOWN</Typography>
+          : <Typography component="span" data-kpi-figure sx={{ fontSize: 22, fontWeight: 600, color: m3.onSurface }}>{value}</Typography>}
+        {unit && value !== null ? <Typography component="span" sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{unit}</Typography> : null}
+        {children}
+      </Stack>
+    </Box>
+  );
+}
+
+const SEVERITY_SX = (severity: string) => ({
+  fontWeight: 600, fontSize: 11, height: 22,
+  bgcolor: severity === "CRITICAL" ? m3.errorContainer : severity === "HIGH" ? m3.attentionContainer : severity === "MEDIUM" ? m3.warningContainer : m3.scHigh,
+  color: severity === "CRITICAL" ? m3.onErrorContainer : severity === "HIGH" ? m3.onAttentionContainer : severity === "MEDIUM" ? m3.onWarningContainer : m3.onSurfaceVar,
+});
+
+const pctOrNull = (n: number | undefined | null) => (n === undefined || n === null ? null : `${n}%`);
 
 export function ComplianceScreen() {
   const [overview, setOverview] = useState<ComplianceOverview | null>(null);
   const [controls, setControls] = useState<readonly ComplianceControlItem[]>([]);
+  const [firewalls, setFirewalls] = useState<ComplianceFirewallsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [reEvaluating, setReEvaluating] = useState(false);
+  const [recheckError, setRecheckError] = useState(false);
+  const [view, setView] = useState<ComplianceView>(viewFromUrl);
+  const [groupByRequirement, setGroupByRequirement] = useState(() => urlParam("group") === "requirement");
   const [searchQuery, setSearchQuery] = useState(() => urlParam("q") ?? "");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>(() =>
     urlParam("result") === "fail" ? "FAILING" : urlParam("result") === "unavailable" ? "UNAVAILABLE" : "ALL");
@@ -187,7 +244,6 @@ export function ComplianceScreen() {
   const [familyFilter, setFamilyFilter] = useState(() => urlParam("family") ?? "");
   const [vendorFilter, setVendorFilter] = useState(() => urlParam("vendor") ?? "ALL");
   const [sortMode, setSortMode] = useState<SortMode>("SEVERITY");
-  const controlsRef = useRef<HTMLDivElement>(null);
   const [loadError, setLoadError] = useState<{ message: string; restricted: boolean } | null>(null);
   // B1: the fleet's data freshness for the stale-evidence banner, from the Overview read; a failed read shows no banner.
   const [fleetFreshness, setFleetFreshness] = useState<{ readonly freshness: FleetFreshness; readonly newestAt: string | null } | null>(null);
@@ -204,12 +260,15 @@ export function ComplianceScreen() {
   const loadData = useCallback(async () => {
     try {
       setLoading(true);
-      const [ov, ctrlRes] = await Promise.all([
+      const [ov, ctrlRes, fwRes] = await Promise.all([
         getComplianceOverview(),
         getComplianceControls(),
+        // The firewall roll-up is additive: its failure leaves the other views whole and the By Firewall view UNKNOWN.
+        getComplianceFirewalls().catch(() => null),
       ]);
       setOverview(ov);
       setControls(ctrlRes.controls ?? []);
+      setFirewalls(fwRes && Array.isArray(fwRes.firewalls) ? fwRes : null);
       setLoadError(null);
     } catch (e) {
       const err = e as { status?: number; message?: string };
@@ -264,18 +323,19 @@ export function ComplianceScreen() {
     }
   };
 
+  const changeView = (next: ComplianceView) => { setView(next); writeUrlParams({ view: next === "controls" ? null : next }); };
+  const changeGroup = (on: boolean) => { setGroupByRequirement(on); writeUrlParams({ group: on ? "requirement" : null }); };
+  const changeFramework = (key: string) => { setFrameworkFilter(key); writeUrlParams({ framework: key === "ALL" ? null : FRAMEWORK_QUERY[key] }); };
+
   const selectFamily = (name: string) => {
     const family = name.split(" · ")[0];
     setFamilyFilter(family);
-    const url = new URL(window.location.href);
-    if (family) url.searchParams.set("family", family);
-    else url.searchParams.delete("family");
-    window.history.pushState({}, "", url);
-    controlsRef.current?.scrollIntoView?.({ behavior: "smooth" });
+    writeUrlParams({ family: family || null }, "push");
+    if (family) changeView("controls");
   };
 
   useEffect(() => {
-    const onPop = () => setFamilyFilter(urlParam("family") ?? "");
+    const onPop = () => { setFamilyFilter(urlParam("family") ?? ""); setView(viewFromUrl()); };
     window.addEventListener("popstate", onPop);
     return () => window.removeEventListener("popstate", onPop);
   }, []);
@@ -283,10 +343,11 @@ export function ComplianceScreen() {
   const handleReEvaluate = async () => {
     try {
       setReEvaluating(true);
+      setRecheckError(false);
       await triggerComplianceEvaluation();
       await loadData();
-    } catch (e) {
-      console.error("Re-evaluation failed", e);
+    } catch {
+      setRecheckError(true);
     } finally {
       setReEvaluating(false);
     }
@@ -305,7 +366,7 @@ export function ComplianceScreen() {
   const filteredControls = useMemo(() => {
     return scoped.controls.filter((c) => {
       if (familyFilter && familyOf(c).split(" · ")[0] !== familyFilter) return false;
-      // Search
+      // Search (the raw control id stays searchable although the row no longer shows it)
       const q = searchQuery.toLowerCase().trim();
       if (q) {
         const inTitle = c.title.toLowerCase().includes(q);
@@ -340,6 +401,23 @@ export function ComplianceScreen() {
       return true;
     }).sort((a, b) => compareControls(deviceScope ? { ...a, status: statusOf(a) } : a, deviceScope ? { ...b, status: statusOf(b) } : b, sortMode));
   }, [scoped, statusOf, deviceScope, searchQuery, statusFilter, severityFilter, frameworkFilter, familyFilter, vendorFilter, sortMode]);
+
+  /**
+   * Group by requirement: the clause of the selected framework is the join key (catalog data, never the title), so
+   * `NIST AC-7` shows each vendor's control under one header. Under `All` the grouping framework is NIST, the one
+   * whose clauses are not per vendor. A control mapped to several clauses appears under each, and a control with no
+   * mapping is listed last rather than dropped.
+   */
+  const groupingFramework = frameworkFilter === "ALL" ? "NIST" : frameworkFilter;
+  const requirementGroups = useMemo(() => {
+    if (!groupByRequirement) return null;
+    const by = new Map<string, ComplianceControlItem[]>();
+    for (const c of filteredControls) {
+      const reqs = requirementsOf(c, groupingFramework);
+      for (const r of reqs.length > 0 ? reqs : [""]) by.set(r, [...(by.get(r) ?? []), c]);
+    }
+    return [...by.entries()].sort(([a], [b]) => (a === "" ? 1 : b === "" ? -1 : a.localeCompare(b, "en", { numeric: true })));
+  }, [groupByRequirement, filteredControls, groupingFramework]);
 
   /** The vendors the controls were evaluated on, with how many controls each covers (the order a reader expects). */
   const vendorOptions = useMemo(() => {
@@ -402,26 +480,102 @@ export function ComplianceScreen() {
   };
 
   const scopeChecks = controls.reduce((n, c) => n + c.pass_count + c.fail_count + c.data_unavailable_count, 0);
-  const subtitle = complianceHeadline(overview, scopeChecks, loading && !overview ? "loading" : loadError ? "failed" : "loaded");
-  const cisChecks = overview?.frameworks.find((f) => f.framework === "CIS Benchmark")?.total_controls ?? null;
-  // KPI badges state facts, not judgements (post-release review 2026-10-18, R12): the share of all checks, and the
-  // critical failures with the number of distinct firewalls they fall on (from the controls' failing-device lists).
-  const totalChecks = overview?.control_checks ?? (controls.length > 0 ? scopeChecks : null);
-  const criticalFirewalls = controls.length > 0
-    ? new Set(controls.filter((c) => c.severity === "CRITICAL" && c.fail_count > 0).flatMap((c) => c.affected_devices ?? [])).size : null;
+  const headline = complianceHeadline(overview, scopeChecks, loading && !overview ? "loading" : loadError ? "failed" : "loaded");
+  // The compact header line: firewall coverage and the last check, stated only from what the service recorded.
+  const lastCheck = overview?.newest_evaluated_at ? `last check ${formatUtc(overview.newest_evaluated_at)}` : "last check time not recorded";
+  const subtitle = loading && !overview ? "Reading the compliance evaluation…"
+    : !overview ? "Firewall coverage UNKNOWN · last check UNKNOWN"
+    : overview.evaluated_firewalls === 0 ? "No framework assigned · nothing assessed yet"
+    : `${overview.evaluated_firewalls} of ${overview.total_firewalls} firewalls assessed · ${lastCheck}`
+      + (overview.oldest_evaluated_at && overview.oldest_evaluated_at !== overview.newest_evaluated_at ? ` (oldest ${formatUtc(overview.oldest_evaluated_at)})` : "")
+      + ((overview.pending_reevaluation ?? 0) > 0 ? ` · ${overview.pending_reevaluation} catching up` : "");
+
+  // The strip follows the framework pill: a framework's own pass / fail / no-evidence counts re-base the figures.
+  const frameworkEntry = frameworkFilter === "ALL" ? null
+    : (overview?.frameworks ?? []).find((f) => frameworkFromUrl(f.framework) === frameworkFilter) ?? null;
+  const stripPassPct = !overview ? null : frameworkEntry ? evidencedShares(frameworkEntry.pass_count, frameworkEntry.fail_count, frameworkEntry.data_unavailable_count).passPct : overview.observed_compliance_pct;
+  const stripCoverage = !overview ? null : frameworkEntry
+    ? (frameworkEntry.total_controls > 0 ? Math.round((1000 * (frameworkEntry.pass_count + frameworkEntry.fail_count)) / frameworkEntry.total_controls) / 10 : null)
+    : overview.evidence_coverage_pct;
+  const stripChecks = frameworkEntry ? frameworkEntry.total_controls : (overview?.control_checks ?? (controls.length > 0 ? scopeChecks : null));
+  const stripGaps = !overview ? null : frameworkEntry ? frameworkEntry.data_unavailable_count : overview.data_gaps;
+  const criticalControls = controls.filter((c) => c.severity === "CRITICAL" && c.fail_count > 0
+    && (frameworkFilter === "ALL" || c.frameworks?.some((f) => f.framework.toUpperCase().includes(frameworkFilter))));
+  const stripCritical = !overview ? null : frameworkEntry ? (controls.length > 0 ? criticalControls.reduce((n, c) => n + c.fail_count, 0) : null) : overview.critical_deficiencies;
+  const criticalFirewalls = controls.length > 0 ? new Set(criticalControls.flatMap((c) => c.affected_devices ?? [])).size : null;
+  const gapBreakdown = overview?.data_gap_breakdown ? Object.entries(overview.data_gap_breakdown).filter(([, n]) => n > 0) : [];
+
+  const gapReasonWord = (code: string) => ({
+    COMMAND_NOT_APPROVED: "command not approved for collection",
+    NO_STORED_CONFIGURATION: "no stored configuration",
+    NOT_DECIDABLE_FROM_CONFIGURATION: "configuration does not decide it",
+  } as Record<string, string>)[code] ?? "reason not classified";
+
+  const renderControlRow = (c: ComplianceControlItem, key: string) => {
+    const status = statusOf(c);
+    const mappedRef = c.frameworks?.find((f) => frameworkFilter === "ALL" || f.framework.toUpperCase().includes(frameworkFilter)) ?? c.frameworks?.[0];
+    return (
+      <TableRow key={key} hover data-control-id={c.control_id} onClick={() => openControl(c)} sx={{ cursor: "pointer" }}>
+        <TableCell>
+          <Stack spacing={0.25}>
+            <Typography sx={{ fontWeight: 600, fontSize: 14, color: m3.onSurface }}>{c.title}</Typography>
+            <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: "wrap", gap: 0.5 }}>
+              {(c.vendors ?? []).map((v) => (
+                <Chip key={v} size="small" variant="outlined" label={vendorLabel(v)} title={v}
+                  sx={{ height: 20, fontSize: 10.5, color: m3.onSurfaceVar, borderColor: m3.outlineVar }} />
+              ))}
+              {mappedRef && (
+                <Typography variant="body2" sx={{ fontSize: 11.5, color: m3.onSurfaceVar }}
+                  title={(c.frameworks ?? []).map((f) => `${f.framework.replace("_", " ")} ${f.reference || f.clauseId || ""}`.trim()).join(" · ")}>
+                  {`${mappedRef.framework.replace("_", " ")} ${mappedRef.reference || mappedRef.clauseId || ""}`.trim()}
+                </Typography>
+              )}
+            </Stack>
+          </Stack>
+        </TableCell>
+        <TableCell><Chip size="small" label={c.severity} sx={SEVERITY_SX(c.severity)} /></TableCell>
+        <TableCell>
+          {deviceScope?.state === "loaded" ? (
+            <Chip size="small" title={`${deviceScope.name}: ${status}`}
+              label={status === "PASS" ? "Pass" : status === "FAIL" ? "Fail" : "No evidence"}
+              sx={{ fontWeight: 600, fontSize: 12, bgcolor: status === "PASS" ? m3.successContainer : status === "FAIL" ? m3.errorContainer : m3.scHigh,
+                color: status === "PASS" ? m3.onSuccessContainer : status === "FAIL" ? m3.onErrorContainer : m3.neutralInk,
+                backgroundImage: status === "DATA_UNAVAILABLE" ? UNKNOWN_HATCH : undefined }} />
+          ) : c.pass_count + c.fail_count === 0 && c.data_unavailable_count > 0 ? (
+            <Typography sx={{ fontSize: 13, color: m3.neutralInk }}>No evidence on {c.data_unavailable_count}</Typography>
+          ) : (
+            <Typography sx={{ fontSize: 13, fontWeight: c.fail_count > 0 ? 700 : 400, color: c.fail_count > 0 ? m3.criticalInk : m3.onSurface }}>
+              {c.fail_count} / {c.target_device_count} fail
+            </Typography>
+          )}
+        </TableCell>
+        <TableCell>
+          <Stack direction="row" spacing={1} alignItems="center">
+            <CheckBar pass={c.pass_count} fail={c.fail_count} gap={c.data_unavailable_count} />
+            <Typography component="span" sx={{ fontSize: 11.5, color: m3.neutralInk, whiteSpace: "nowrap" }}>
+              {c.data_unavailable_count > 0 ? `${c.data_unavailable_count} no evidence` : ""}
+            </Typography>
+          </Stack>
+        </TableCell>
+        <TableCell align="right"><IconButton size="small" aria-label={`Open ${c.title}`} onClick={(e) => { e.stopPropagation(); openControl(c); }}>→</IconButton></TableCell>
+      </TableRow>
+    );
+  };
+
+  const selectStyle = { padding: "8px 12px", borderRadius: "8px", border: `1px solid ${m3.outlineVar}`, backgroundColor: m3.scLow, fontSize: 13, fontWeight: 500, color: m3.onSurface } as const;
+  const search = searchQuery.toLowerCase().trim();
+  const visibleFirewalls = (firewalls?.firewalls ?? []).filter((f) => !search || (f.hostname ?? "").toLowerCase().includes(search) || f.vendor.toLowerCase().includes(search));
+  const tableCard = { bgcolor: m3.scLowest, borderRadius: "10px", boxShadow: "none", border: "1px solid", borderColor: m3.outlineVar, overflow: "hidden" } as const;
 
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader
+        overline="Compliance Posture"
         title="Compliance"
         subtitle={subtitle}
         actions={
           <Stack direction="row" spacing={1.5}>
-            <M3Button
-              emphasis="outlined"
-              onClick={handleReEvaluate}
-              disabled={reEvaluating || loading}
-            >
+            <M3Button emphasis="outlined" onClick={handleReEvaluate} disabled={reEvaluating || loading}>
               {reEvaluating ? "Checking..." : "Re-check"}
             </M3Button>
             <M3Button emphasis="filled" icon="download" onClick={exportAuditReport} disabled={loading || controls.length === 0}>
@@ -430,104 +584,236 @@ export function ComplianceScreen() {
           </Stack>
         }
       />
+      {recheckError && <Typography role="alert" sx={{ color: m3.criticalInk, fontSize: 13 }}>The re-check could not be completed. The figures below are the last stored evaluation.</Typography>}
 
       <StaleEvidenceBanner freshness={fleetFreshness?.freshness ?? null} newestAt={fleetFreshness?.newestAt} what="Compliance results" />
-
-      {/* 4 Top KPI Cards */}
-      {/* Evaluation scope (Astra review 2026-09-23): the headline is every control on every evaluated firewall, not one
-          framework; every control maps to CIS, which is why the CIS card carries the same totals. */}
-      {/* Said only when it is true: the CIS total is computed separately (UI review 2026-10-17, 2515 against 2523). */}
-      {overview && overview.evaluated_firewalls > 0 && (
-        <Typography variant="body2" sx={{ color: m3.onSurfaceVar, mt: -1 }}>
-          Scope: all {controls.length} controls on {overview.evaluated_firewalls} of {overview.total_firewalls} evaluated firewalls
-          {" · "}{scopeChecks} control checks (one control on one firewall)
-          {scopeChecks === cisChecks ? " · every control maps to CIS, so the CIS card shows the same totals." : "."}
-          {(overview.pending_reevaluation ?? 0) > 0 && ` · ${overview.pending_reevaluation} firewall(s) shown with their previous evaluation while being re-evaluated`}
-        </Typography>
-      )}
-      <MetricGrid>
-        {/* B4 (UI review 2026-11-05): the pass share over the checks that have evidence; no-evidence is its own share, never a fail. */}
-        <ComplianceMetricCard
-          title="Evidenced controls passing"
-          count={overview ? `${overview.observed_compliance_pct}%` : null}
-          badge={{
-            label: !overview ? "UNKNOWN" : `${noEvidenceFromCoverage(overview.evidence_coverage_pct)}% have no evidence`,
-            tone: !overview ? "neutral" : overview.evidence_coverage_pct < 100 ? "warn" : "neutral",
-          }}
-          note="Passing checks among the checks with evidence (pass + fail); a check without evidence is not counted as failed"
-        />
-        <ComplianceMetricCard
-          title="Checks with evidence"
-          count={overview ? `${overview.evidence_coverage_pct}%` : null}
-          badge={{
-            // The check total moved to the note: badge and total together overflowed the card (PO 2026-11-24).
-            label: !overview ? "UNKNOWN" : `${overview.evaluated_firewalls} of ${overview.total_firewalls} firewalls`,
-            tone: "neutral",
-          }}
-          note={overview ? `Checks whose data was collected${totalChecks !== null ? `, of ${totalChecks.toLocaleString("en-US")} checks` : ""} · ${overview.assured_compliance_pct}% of all checks are evidenced and pass` : "Checks whose data was collected"}
-        />
-        <ComplianceMetricCard
-          title="Critical failing checks"
-          count={overview ? String(overview.critical_deficiencies) : null}
-          badge={{
-            label: !overview ? "UNKNOWN"
-              : `${overview.critical_deficiencies} critical${criticalFirewalls !== null && overview.critical_deficiencies > 0 ? ` · ${criticalFirewalls} ${criticalFirewalls === 1 ? "firewall" : "firewalls"}` : ""}`,
-            // Zero is neutral, never green; a count above zero keeps the critical colour with its word.
-            tone: !overview || overview.critical_deficiencies === 0 ? "neutral" : "bad",
-          }}
-          note="Checks of a critical-severity control that failed (one control on one firewall counts once)"
-        />
-        <ComplianceMetricCard
-          title="Data Gaps"
-          count={overview ? String(overview.data_gaps) : null}
-          badge={{
-            // Zero is neutral, never green: no gap is an absence, not an achievement.
-            label: !overview ? "UNKNOWN" : overview.data_gaps > 0 ? "Evidence not collected" : "No data gaps",
-            tone: !overview ? "neutral" : overview.data_gaps > 0 ? "warn" : "neutral",
-          }}
-          note="Checks awaiting evidence: the command a control needs is not in the collection scope yet"
-        />
-      </MetricGrid>
 
       {loadError && (loadError.restricted
         ? <StatePanel variant="restricted" title="Compliance" body="This account can not view compliance results." />
         : <StatePanel variant="error" title="Compliance could not be read" body="The results below may be missing." code={loadError.message}
             action={<M3Button emphasis="text" onClick={loadData}>Retry</M3Button>} />)}
 
-      {/* Framework cards: the same stacked Pass / Fail / Unavailable bar as the Overview (review §3) */}
-      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))" }}>
-        {/* The PO's primary frameworks first (CIS, then NIST); the figure is the evidenced pass share (B4). */}
-        {primaryFrameworksFirst(overview?.frameworks ?? [], (f) => f.framework).map((f) => {
-          const shares = evidencedShares(f.pass_count, f.fail_count, f.data_unavailable_count);
+      {/* Executive Strip: four figures, one row; the explanations are in the info tooltips (the headline is the strip's accessible description). */}
+      <Card data-testid="executive-strip" role="group" aria-label="Compliance summary" aria-description={headline}
+        sx={{ ...tableCard, display: "flex", flexWrap: "wrap" }}>
+        <StripStat label="Evidenced Passing" value={pctOrNull(stripPassPct)} unit={stripChecks !== null && overview ? `of checks with evidence` : undefined}
+          help="Passing checks among the checks with evidence (pass + fail). A check without evidence is not counted as failed." />
+        <StripStat label="Evidence Coverage" value={pctOrNull(stripCoverage)} unit={stripChecks !== null ? `of ${stripChecks.toLocaleString("en-US")} checks` : undefined}
+          help="Checks whose data was collected over all checks. A check is one control on one firewall." />
+        <StripStat label="Critical Failing Checks" value={stripCritical === null ? null : String(stripCritical)}
+          unit={criticalFirewalls !== null && (stripCritical ?? 0) > 0 ? `on ${criticalFirewalls} ${criticalFirewalls === 1 ? "firewall" : "firewalls"}` : undefined}
+          help="Failed checks of critical-severity controls. A zero is shown as 0, never as a pass." />
+        <StripStat label="Data Gaps (No Evidence)" value={stripGaps === null ? null : String(stripGaps)} unit={stripGaps !== null ? "checks" : undefined}
+          help={`Checks that could not be judged: neither pass nor fail.${gapBreakdown.length > 0 ? ` By reason: ${gapBreakdown.map(([k, n]) => `${n} ${gapReasonWord(k)}`).join("; ")}.` : ""}`}>
+          {(stripGaps ?? 0) > 0 && <M3Button emphasis="text" onClick={() => { setStatusFilter("UNAVAILABLE"); changeView("controls"); }}>Show controls</M3Button>}
+        </StripStat>
+      </Card>
+
+      {/* Framework filter pills: one row, the same filter the table below applies (and `?framework=`). */}
+      <Stack direction="row" role="group" aria-label="Framework" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+        {FRAMEWORK_PILLS.map(({ key, label }) => {
+          const entry = key === "ALL" ? null : (overview?.frameworks ?? []).find((f) => frameworkFromUrl(f.framework) === key) ?? null;
+          const pct = key === "ALL" ? overview?.observed_compliance_pct ?? null
+            : entry ? evidencedShares(entry.pass_count, entry.fail_count, entry.data_unavailable_count).passPct : null;
+          const active = frameworkFilter === key;
           return (
-          <Card key={f.framework} data-framework={f.framework} sx={{ bgcolor: m3.scLowest, boxShadow: "none", borderRadius: "10px", p: 2, display: "flex",
-                                         flexDirection: "column", gap: 1, border: "1px solid", borderColor: m3.outlineVar }}>
-            <Stack direction="row" justifyContent="space-between" alignItems="baseline">
-              <Typography sx={{ fontSize: 14, fontWeight: 600, color: m3.onSurface }}>{f.framework}</Typography>
-              <Typography sx={{ fontSize: 15, fontWeight: 700, color: m3.onSurface }}>{shares.passPct === null ? "UNKNOWN" : `${shares.passPct}%`}</Typography>
-            </Stack>
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
-              {evidencedHeadline(shares.passPct, shares.noEvidencePct)}
-            </Typography>
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{f.total_controls} control checks (control × firewall)</Typography>
-            <StackedBar parts={[
-              { label: "Pass", count: f.pass_count, color: STATUS.good },
-              { label: "Fail", count: f.fail_count, color: STATUS.critical },
-              { label: "Unavailable (no evidence)", count: f.data_unavailable_count, color: STATUS.neutral },
-            ]} />
-            <Stack direction="row" spacing={2} sx={{ mt: 0.25 }}>
-              <Typography variant="body2" sx={{ color: m3.goodInk, fontWeight: 500 }}>{f.pass_count} pass</Typography>
-              <Typography variant="body2" sx={{ color: m3.criticalInk, fontWeight: 500 }}>{f.fail_count} fail</Typography>
-              <Typography variant="body2" sx={{ color: m3.neutralInk, fontWeight: 500 }}>{f.data_unavailable_count} no evidence</Typography>
-            </Stack>
-          </Card>
+            <Chip key={key} clickable data-framework={entry?.framework ?? label} aria-pressed={active} onClick={() => changeFramework(key)}
+              title={entry ? `${entry.pass_count} pass · ${entry.fail_count} fail · ${entry.data_unavailable_count} no evidence of ${entry.total_controls} checks` : undefined}
+              label={`${label} ${pct === null ? (overview ? "UNKNOWN" : "") : `${pct}%`}`.trim()}
+              sx={{ bgcolor: active ? m3.primaryContainer : m3.scLow, color: active ? m3.onPrimaryContainer : m3.onSurface, fontWeight: active ? 600 : 400 }} />
           );
         })}
-      </Box>
+      </Stack>
+      {frameworkFilter === "FINANCIAL" && (
+        <Typography data-testid="financial-baseline-notice" sx={{ fontSize: 12.5, color: m3.onSurfaceVar }}>
+          Financial baseline: {FINANCIAL_BASELINE_NOTICE}
+        </Typography>
+      )}
 
-      {/* Control families (review §3, from the M3 study): where an audit reviewer starts */}
-      {families.length > 0 && (
-        <Card sx={{ bgcolor: m3.scLowest, borderRadius: "10px", boxShadow: "none", border: "1px solid", borderColor: m3.outlineVar, overflow: "hidden" }}>
+      {/* Three views of one evaluation */}
+      <Stack direction="row" role="tablist" aria-label="Compliance view" spacing={0.5}
+        sx={{ alignSelf: "flex-start", p: 0.5, bgcolor: m3.scLow, borderRadius: "10px", border: `1px solid ${m3.outlineVar}` }}>
+        {VIEWS.map(({ id, label }) => (
+          <Box key={id} component="button" type="button" role="tab" aria-selected={view === id} onClick={() => changeView(id)}
+            sx={{ border: 0, cursor: "pointer", px: 2, py: 0.75, borderRadius: "8px", fontSize: 13.5, fontWeight: view === id ? 600 : 500,
+              bgcolor: view === id ? m3.primaryContainer : "transparent", color: view === id ? m3.onPrimaryContainer : m3.onSurface }}>{label}</Box>
+        ))}
+      </Stack>
+
+      {view === "controls" && (<>
+      {/* Filter and Search Bar: sticky, so the filters stay in reach on a 64-control page (UI review 2026-10-18, F-14) */}
+      <Card data-sticky-filter-bar sx={{ position: "sticky", top: 0, zIndex: 3, bgcolor: m3.scLowest, borderRadius: "10px", p: 1.5, boxShadow: "none", border: "1px solid", borderColor: m3.outlineVar }}>
+        <Stack spacing={1.25}>
+          <Stack direction={{ xs: "column", md: "row" }} spacing={1.5} alignItems="center">
+            <Box sx={{ flex: 1, display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.5, bgcolor: m3.scLow, border: "1px solid", borderColor: m3.outlineVar, borderRadius: "10px", width: "100%" }}>
+              <Icon name="search" size={20} />
+              <InputBase placeholder="Search controls (ID, title, PCI / CIS reference, keyword)..." value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)} sx={{ flex: 1, fontSize: 14 }} />
+              {searchQuery && <IconButton size="small" onClick={() => setSearchQuery("")}>✕</IconButton>}
+            </Box>
+            <Stack direction="row" spacing={1} alignItems="center">
+              <select aria-label="Severity Filter" value={severityFilter} onChange={(e) => setSeverityFilter(e.target.value)} style={selectStyle}>
+                <option value="ALL">All Severities</option>
+                <option value="CRITICAL">Critical</option>
+                <option value="HIGH">High</option>
+                <option value="MEDIUM">Medium</option>
+                <option value="LOW">Low</option>
+              </select>
+              <select aria-label="Sort controls" value={sortMode} onChange={(e) => setSortMode(e.target.value as SortMode)} style={selectStyle}>
+                <option value="SEVERITY">Sort: non-compliant, most severe first</option>
+                <option value="ID">Sort: control ID</option>
+              </select>
+              <Chip clickable aria-pressed={groupByRequirement} label="Group by requirement" onClick={() => changeGroup(!groupByRequirement)}
+                sx={{ bgcolor: groupByRequirement ? m3.secondaryContainer : m3.scLow, fontWeight: groupByRequirement ? 600 : 400 }} />
+            </Stack>
+          </Stack>
+
+          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
+            {/* One device's checks (the device header's Compliance pill): named by its masked name, removable here. */}
+            {deviceScope && (
+              <Chip data-testid="device-filter-chip" color="primary" variant="outlined"
+                label={deviceScope.state === "loaded" ? `Device: ${deviceScope.name} · ${scoped.controls.length} checks`
+                  : deviceScope.state === "loading" ? "Device: reading its checks…" : "Device: UNKNOWN · its checks could not be read"}
+                onDelete={clearDevice} deleteIcon={<span aria-label="Remove device filter" role="img">✕</span>} />
+            )}
+            {familyFilter && <Chip label={`Family: ${familyFilter} · ${NIST_FAMILIES[familyFilter] ?? "Unmapped"}`} onDelete={() => selectFamily("")} />}
+            <Chip clickable label={`All · ${scoped.controls.length}`} onClick={() => setStatusFilter("ALL")}
+              sx={{ bgcolor: statusFilter === "ALL" ? m3.primaryContainer : m3.scLow, color: statusFilter === "ALL" ? m3.onPrimaryContainer : m3.onSurface, fontWeight: statusFilter === "ALL" ? 600 : 400 }} />
+            <Chip clickable label={`Failing · ${failingCount}`} onClick={() => setStatusFilter("FAILING")}
+              sx={{ bgcolor: statusFilter === "FAILING" ? m3.errorContainer : m3.scLow, color: statusFilter === "FAILING" ? m3.onErrorContainer : m3.onSurface, fontWeight: statusFilter === "FAILING" ? 600 : 400 }} />
+            <Chip clickable label={`Not yet checked · ${unavailCount}`} onClick={() => setStatusFilter("UNAVAILABLE")}
+              sx={{ bgcolor: statusFilter === "UNAVAILABLE" ? m3.warningContainer : m3.scLow, color: statusFilter === "UNAVAILABLE" ? m3.onWarningContainer : m3.onSurface, fontWeight: statusFilter === "UNAVAILABLE" ? 600 : 400 }} />
+            <Chip clickable label={`Passing · ${passingCount}`} onClick={() => setStatusFilter("PASSING")}
+              sx={{ bgcolor: statusFilter === "PASSING" ? m3.successContainer : m3.scLow, color: statusFilter === "PASSING" ? m3.onSuccessContainer : m3.onSurface, fontWeight: statusFilter === "PASSING" ? 600 : 400 }} />
+            {/* Vendor pills beside the outcome pills: neutral, they are identity, not status */}
+            {vendorOptions.length > 0 && <Box component="span" aria-hidden sx={{ width: "1px", alignSelf: "stretch", bgcolor: m3.outlineVar, mx: 0.5 }} />}
+            {vendorOptions.length > 0 && (
+              <Stack direction="row" spacing={1} role="group" aria-label="Vendor filter" sx={{ flexWrap: "wrap", gap: 1 }}>
+                <Chip clickable label="All vendors" aria-pressed={vendorFilter === "ALL"} onClick={() => setVendorFilter("ALL")}
+                  sx={{ bgcolor: vendorFilter === "ALL" ? m3.secondaryContainer : m3.scLow, fontWeight: vendorFilter === "ALL" ? 600 : 400 }} />
+                {vendorOptions.map(([v, n]) => (
+                  <Chip key={v} clickable label={`${vendorLabel(v)} · ${n}`} title={v} aria-pressed={vendorFilter === v} onClick={() => setVendorFilter(v)}
+                    sx={{ bgcolor: vendorFilter === v ? m3.secondaryContainer : m3.scLow, fontWeight: vendorFilter === v ? 600 : 400 }} />
+                ))}
+              </Stack>
+            )}
+          </Stack>
+        </Stack>
+      </Card>
+
+      {requirementGroups && (
+        <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+          Grouped by {groupingFramework === "NIST" ? "NIST SP 800-53" : FRAMEWORK_PILLS.find((p) => p.key === groupingFramework)?.label} requirement
+          {frameworkFilter === "ALL" ? " (select a framework to group by its clauses)" : ""} · a control mapped to more than one requirement appears under each, so group totals are not added up.
+        </Typography>
+      )}
+
+      <Card sx={tableCard}>
+        <TableContainer>
+          <Table size="medium">
+            <TableHead sx={{ bgcolor: m3.scLow }}>
+              <TableRow>
+                <TableCell>Control</TableCell>
+                <TableCell sx={{ width: 110 }}>Severity</TableCell>
+                <TableCell sx={{ width: 170 }}>{deviceScope?.state === "loaded" ? `Outcome on ${deviceScope.name}` : "Failing / Firewalls"}</TableCell>
+                <TableCell sx={{ width: 280 }}>Pass · Fail · No evidence</TableCell>
+                <TableCell sx={{ width: 70 }} align="right">Detail</TableCell>
+              </TableRow>
+            </TableHead>
+            <TableBody>
+              {loading ? (
+                <TableRow><TableCell colSpan={5} align="center" sx={{ py: 6 }}>
+                  <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>Loading compliance controls...</Typography>
+                </TableCell></TableRow>
+              ) : filteredControls.length === 0 ? (
+                <TableRow><TableCell colSpan={5} align="center" sx={{ py: 6 }}>
+                  <Typography variant="body2" role="status" sx={{ color: m3.onSurfaceVar }}>
+                    {deviceScope?.state === "loading" ? "Reading the device's checks…"
+                      : deviceScope?.state === "failed" ? "The device's checks could not be read. Remove the device filter, or reload to try again."
+                      : "No controls matching filter criteria."}
+                  </Typography>
+                </TableCell></TableRow>
+              ) : requirementGroups ? (
+                requirementGroups.map(([req, list]) => {
+                  const fail = list.reduce((n, c) => n + c.fail_count, 0);
+                  const total = list.reduce((n, c) => n + c.target_device_count, 0);
+                  return (
+                    <Fragment key={`group-${req}`}>
+                      <TableRow data-requirement={req || "none"} sx={{ bgcolor: m3.scLow }}>
+                        <TableCell colSpan={5} sx={{ fontWeight: 600 }}>
+                          {req ? `${groupingFramework === "NIST" ? "NIST" : groupingFramework} ${req}` : "No mapped requirement"}
+                          <Typography component="span" sx={{ ml: 1.5, fontSize: 12.5, fontWeight: 400, color: m3.onSurfaceVar }}>
+                            {list.length} {list.length === 1 ? "control" : "controls"} · {[...new Set(list.flatMap((c) => c.vendors ?? []))].map(vendorLabel).join(", ") || "vendor not recorded"} · {fail} of {total} checks fail
+                          </Typography>
+                        </TableCell>
+                      </TableRow>
+                      {list.map((c) => renderControlRow(c, `${req}|${c.control_id}`))}
+                    </Fragment>
+                  );
+                })
+              ) : (
+                filteredControls.map((c) => renderControlRow(c, c.control_id))
+              )}
+            </TableBody>
+          </Table>
+        </TableContainer>
+      </Card>
+      </>)}
+
+      {view === "firewalls" && (
+        <Card sx={tableCard}>
+          <Box sx={{ px: 2, pt: 1.5, pb: 1 }}>
+            <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+              {firewalls === null
+                ? (loading ? "Reading the firewalls…" : "The firewall roll-up could not be read: firewall status UNKNOWN.")
+                : `${firewalls.failing_firewalls} failing · ${firewalls.passing_firewalls} passing with evidence · ${firewalls.data_unavailable_firewalls} with no evidence (neither passing nor failing) · all frameworks`}
+            </Typography>
+          </Box>
+          <TableContainer>
+            <Table size="small">
+              <TableHead sx={{ bgcolor: m3.scLow }}>
+                <TableRow>
+                  <TableCell>Firewall</TableCell>
+                  <TableCell>Vendor</TableCell>
+                  <TableCell>Status</TableCell>
+                  <TableCell align="right">Critical failing</TableCell>
+                  <TableCell align="right">Failing</TableCell>
+                  <TableCell align="right">No evidence</TableCell>
+                  <TableCell sx={{ width: 160 }}>Pass · Fail · No evidence</TableCell>
+                </TableRow>
+              </TableHead>
+              <TableBody>
+                {visibleFirewalls.length === 0 ? (
+                  <TableRow><TableCell colSpan={7} align="center" sx={{ py: 5 }}>
+                    <Typography variant="body2" role="status" sx={{ color: m3.onSurfaceVar }}>{firewalls === null ? "No firewall rows." : "No firewalls matching the search."}</Typography>
+                  </TableCell></TableRow>
+                ) : visibleFirewalls.map((f) => (
+                  <TableRow key={f.device_id} hover data-device-id={f.device_id} sx={{ cursor: "pointer" }}
+                    onClick={() => { setDeviceParam(f.device_id); writeUrlParams({ device: f.device_id, view: null }, "push"); setView("controls"); }}>
+                    <TableCell sx={{ fontWeight: 600 }}>{f.hostname ?? "name UNKNOWN"}</TableCell>
+                    <TableCell>{vendorLabel(f.vendor)}</TableCell>
+                    <TableCell>
+                      <Chip size="small" label={f.status === "FAIL" ? "Failing" : f.status === "PASS" ? "Passing" : "No evidence"}
+                        title={f.status === "DATA_UNAVAILABLE" ? "No check could be judged on this firewall; it is not compliant and not failing." : undefined}
+                        sx={{ fontWeight: 600, fontSize: 12,
+                          bgcolor: f.status === "FAIL" ? m3.errorContainer : f.status === "PASS" ? m3.successContainer : m3.scHigh,
+                          color: f.status === "FAIL" ? m3.onErrorContainer : f.status === "PASS" ? m3.onSuccessContainer : m3.neutralInk,
+                          backgroundImage: f.status === "DATA_UNAVAILABLE" ? UNKNOWN_HATCH : undefined }} />
+                    </TableCell>
+                    <TableCell align="right" sx={{ fontWeight: f.critical_fail_count > 0 ? 700 : 400 }}>{f.critical_fail_count}</TableCell>
+                    <TableCell align="right">{f.fail_count}</TableCell>
+                    <TableCell align="right">{f.data_unavailable_count}</TableCell>
+                    <TableCell><CheckBar pass={f.pass_count} fail={f.fail_count} gap={f.data_unavailable_count} width={140} /></TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </TableContainer>
+        </Card>
+      )}
+
+      {view === "families" && (
+        <Card sx={tableCard}>
           <Box sx={{ px: 2, pt: 1.75, pb: 0.5 }}>
             <Typography sx={{ fontSize: 16, fontWeight: 600 }}>Control families</Typography>
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>grouped by NIST SP 800-53 family · a check is one control on one firewall · coverage = checks with evidence · click a family to see its controls</Typography>
@@ -549,13 +835,7 @@ export function ComplianceScreen() {
                   <TableCell sx={{ fontWeight: 600 }}>{f.name}</TableCell>
                   <TableCell align="right">{f.controls}</TableCell>
                   <TableCell align="right">{f.checks}</TableCell>
-                  <TableCell>
-                    <StackedBar height={8} parts={[
-                      { label: "Pass", count: f.pass, color: STATUS.good },
-                      { label: "Fail", count: f.fail, color: STATUS.critical },
-                      { label: "Unavailable", count: f.unavailable, color: STATUS.neutral },
-                    ]} />
-                  </TableCell>
+                  <TableCell><CheckBar pass={f.pass} fail={f.fail} gap={f.unavailable} width={200} /></TableCell>
                   <TableCell align="right">{f.checks > 0 ? `${Math.round((100 * (f.pass + f.fail)) / f.checks)}%` : "UNKNOWN"}</TableCell>
                   <TableCell align="right" sx={{ fontWeight: 600, color: f.fail > 0 ? m3.criticalInk : m3.onSurfaceVar }}>{f.fail}</TableCell>
                 </TableRow>
@@ -565,369 +845,6 @@ export function ComplianceScreen() {
         </Card>
       )}
 
-      {/* Filter and Search Bar: sticky, so the filters stay in reach on a 64-control page (UI review 2026-10-18, F-14) */}
-      <Card
-        data-sticky-filter-bar
-        sx={{
-          position: "sticky",
-          top: 0,
-          zIndex: 3,
-          bgcolor: m3.scLowest,
-          borderRadius: "10px",
-          p: 2,
-          boxShadow: "none",
-          border: "1px solid",
-          borderColor: m3.outlineVar,
-        }}
-      >
-        <Stack spacing={2}>
-          <Stack direction={{ xs: "column", md: "row" }} spacing={2} alignItems="center">
-            {/* Search Input */}
-            <Box
-              sx={{
-                flex: 1,
-                display: "flex",
-                alignItems: "center",
-                gap: 1,
-                px: 1.5,
-                py: 0.75,
-                bgcolor: m3.scLow,
-                border: "1px solid",
-                borderColor: m3.outlineVar,
-                borderRadius: "10px",
-                width: "100%",
-              }}
-            >
-              <Icon name="search" size={20} />
-              <InputBase
-                placeholder="Search controls (ID, title, PCI / CIS reference, keyword)..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                sx={{ flex: 1, fontSize: 14 }}
-              />
-              {searchQuery && (
-                <IconButton size="small" onClick={() => setSearchQuery("")}>
-                  ✕
-                </IconButton>
-              )}
-            </Box>
-
-            {/* Severity and Framework Dropdowns */}
-            <Stack direction="row" spacing={1}>
-              <select
-                aria-label="Severity Filter"
-                value={severityFilter}
-                onChange={(e) => setSeverityFilter(e.target.value)}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: "8px",
-                  border: `1px solid ${m3.outlineVar}`,
-                  backgroundColor: m3.scLow,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  color: m3.onSurface,
-                }}
-              >
-                <option value="ALL">All Severities</option>
-                <option value="CRITICAL">Critical</option>
-                <option value="HIGH">High</option>
-                <option value="MEDIUM">Medium</option>
-                <option value="LOW">Low</option>
-              </select>
-
-              <select
-                aria-label="Framework Filter"
-                value={frameworkFilter}
-                onChange={(e) => setFrameworkFilter(e.target.value)}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: "8px",
-                  border: `1px solid ${m3.outlineVar}`,
-                  backgroundColor: m3.scLow,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  color: m3.onSurface,
-                }}
-              >
-                <option value="ALL">All Frameworks</option>
-                <option value="CIS">CIS Benchmark</option>
-                <option value="PCI">PCI-DSS v4.0.1</option>
-                <option value="NIST">NIST SP 800-53</option>
-                <option value="FINANCIAL">Financial Baseline</option>
-              </select>
-
-              <select
-                aria-label="Sort controls"
-                value={sortMode}
-                onChange={(e) => setSortMode(e.target.value as SortMode)}
-                style={{
-                  padding: "8px 12px",
-                  borderRadius: "8px",
-                  border: `1px solid ${m3.outlineVar}`,
-                  backgroundColor: m3.scLow,
-                  fontSize: 13,
-                  fontWeight: 500,
-                  color: m3.onSurface,
-                }}
-              >
-                <option value="SEVERITY">Sort: non-compliant, most severe first</option>
-                <option value="ID">Sort: control ID</option>
-              </select>
-            </Stack>
-          </Stack>
-
-          {frameworkFilter === "FINANCIAL" && (
-            <Typography data-testid="financial-baseline-notice" sx={{ fontSize: 12.5, color: m3.onSurfaceVar }}>
-              Financial baseline: {FINANCIAL_BASELINE_NOTICE}
-            </Typography>
-          )}
-
-          {/* Status Filter Pills */}
-          <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-            {/* One device's checks (the device header's Compliance pill): named by its masked name, removable here. */}
-            {deviceScope && (
-              <Chip data-testid="device-filter-chip" color="primary" variant="outlined"
-                label={deviceScope.state === "loaded" ? `Device: ${deviceScope.name} · ${scoped.controls.length} checks`
-                  : deviceScope.state === "loading" ? "Device: reading its checks…" : "Device: UNKNOWN · its checks could not be read"}
-                onDelete={clearDevice} deleteIcon={<span aria-label="Remove device filter" role="img">✕</span>} />
-            )}
-            {familyFilter && <Chip label={`Family: ${familyFilter} · ${NIST_FAMILIES[familyFilter] ?? "Unmapped"}`} onDelete={() => selectFamily("")} />}
-            <Chip
-              clickable
-              label={`All · ${scoped.controls.length}`}
-              onClick={() => setStatusFilter("ALL")}
-              sx={{
-                bgcolor: statusFilter === "ALL" ? m3.primaryContainer : m3.scLow,
-                color: statusFilter === "ALL" ? m3.onPrimaryContainer : m3.onSurface,
-                fontWeight: statusFilter === "ALL" ? 600 : 400,
-              }}
-            />
-            <Chip
-              clickable
-              label={`Failing · ${failingCount}`}
-              onClick={() => setStatusFilter("FAILING")}
-              sx={{
-                bgcolor: statusFilter === "FAILING" ? m3.errorContainer : m3.scLow,
-                color: statusFilter === "FAILING" ? m3.onErrorContainer : m3.onSurface,
-                fontWeight: statusFilter === "FAILING" ? 600 : 400,
-              }}
-            />
-            <Chip
-              clickable
-              label={`Not yet checked · ${unavailCount}`}
-              onClick={() => setStatusFilter("UNAVAILABLE")}
-              sx={{
-                bgcolor: statusFilter === "UNAVAILABLE" ? m3.warningContainer : m3.scLow,
-                color: statusFilter === "UNAVAILABLE" ? m3.onWarningContainer : m3.onSurface,
-                fontWeight: statusFilter === "UNAVAILABLE" ? 600 : 400,
-              }}
-            />
-            <Chip
-              clickable
-              label={`Passing · ${passingCount}`}
-              onClick={() => setStatusFilter("PASSING")}
-              sx={{
-                bgcolor: statusFilter === "PASSING" ? m3.successContainer : m3.scLow,
-                color: statusFilter === "PASSING" ? m3.onSuccessContainer : m3.onSurface,
-                fontWeight: statusFilter === "PASSING" ? 600 : 400,
-              }}
-            />
-            {/* Vendor pills beside the outcome pills: neutral, they are identity, not status */}
-            {vendorOptions.length > 0 && <Box component="span" aria-hidden sx={{ width: "1px", alignSelf: "stretch", bgcolor: m3.outlineVar, mx: 0.5 }} />}
-            {vendorOptions.length > 0 && (
-              <Stack direction="row" spacing={1} role="group" aria-label="Vendor filter" sx={{ flexWrap: "wrap", gap: 1 }}>
-                <Chip clickable label="All vendors" aria-pressed={vendorFilter === "ALL"} onClick={() => setVendorFilter("ALL")}
-                  sx={{ bgcolor: vendorFilter === "ALL" ? m3.secondaryContainer : m3.scLow, fontWeight: vendorFilter === "ALL" ? 600 : 400 }} />
-                {vendorOptions.map(([v, n]) => (
-                  <Chip key={v} clickable label={`${vendorLabel(v)} · ${n}`} title={v} aria-pressed={vendorFilter === v} onClick={() => setVendorFilter(v)}
-                    sx={{ bgcolor: vendorFilter === v ? m3.secondaryContainer : m3.scLow, fontWeight: vendorFilter === v ? 600 : 400 }} />
-                ))}
-              </Stack>
-            )}
-          </Stack>
-        </Stack>
-      </Card>
-
-      {/* Controls Table */}
-      <Card ref={controlsRef}
-        sx={{
-          bgcolor: m3.scLowest,
-          borderRadius: "10px",
-          boxShadow: "none",
-          border: "1px solid",
-          borderColor: m3.outlineVar,
-          overflow: "hidden",
-        }}
-      >
-        <TableContainer>
-          <Table size="medium">
-            <TableHead sx={{ bgcolor: m3.scLow }}>
-              <TableRow>
-                <TableCell>Control · code & title</TableCell>
-                <TableCell sx={{ width: 110 }}>Severity</TableCell>
-                <TableCell sx={{ width: 100 }} align="right">Firewalls</TableCell>
-                <TableCell sx={{ width: 190 }}>Pass · Fail · Unavailable</TableCell>
-                <TableCell sx={{ width: 150 }}>Outcome</TableCell>
-                <TableCell sx={{ width: 70 }} align="right">Detail</TableCell>
-              </TableRow>
-            </TableHead>
-            <TableBody>
-              {loading ? (
-                <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
-                    <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-                      Loading compliance controls...
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ) : filteredControls.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={6} align="center" sx={{ py: 6 }}>
-                    <Typography variant="body2" role="status" sx={{ color: m3.onSurfaceVar }}>
-                      {deviceScope?.state === "loading" ? "Reading the device's checks…"
-                        : deviceScope?.state === "failed" ? "The device's checks could not be read. Remove the device filter, or reload to try again."
-                        : "No controls matching filter criteria."}
-                    </Typography>
-                  </TableCell>
-                </TableRow>
-              ) : (
-                filteredControls.map((c) => (
-                  <TableRow
-                    key={c.control_id}
-                    hover
-                    onClick={() => openControl(c)}
-                    sx={{ cursor: "pointer" }}
-                  >
-                    <TableCell>
-                      <Stack spacing={0.5}>
-                        <Typography sx={{ fontWeight: 600, fontSize: 14, color: m3.onSurface }}>
-                          {c.title}
-                        </Typography>
-                        <Stack direction="row" spacing={1} alignItems="center" sx={{ flexWrap: "wrap", gap: 0.5 }}>
-                          <Typography variant="body2" sx={{ fontFamily: MONO, color: m3.onSurfaceVar, fontSize: 11.5 }}>
-                            {c.control_id}
-                          </Typography>
-                          {(c.vendors ?? []).map((v) => (
-                            <Chip key={v} size="small" variant="outlined" label={vendorLabel(v)} title={v}
-                              sx={{ height: 20, fontSize: 10.5, color: m3.onSurfaceVar, borderColor: m3.outlineVar }} />
-                          ))}
-                          {c.frameworks?.slice(0, 3).map((f, idx) => (
-                            <Chip
-                              key={f.reference || f.clauseId || idx}
-                              size="small"
-                              label={`${f.framework.replace("_", " ")} ${f.reference || f.clauseId || ""}`}
-                              sx={{
-                                height: 20,
-                                fontSize: 10.5,
-                                bgcolor: m3.secondaryContainer,
-                                color: m3.onSecondaryContainer,
-                              }}
-                            />
-                          ))}
-                          {c.frameworks && c.frameworks.length > 3 && (
-                            <Typography variant="body2" sx={{ fontSize: 11, color: m3.onSurfaceVar }}>
-                              +{c.frameworks.length - 3} more
-                            </Typography>
-                          )}
-                        </Stack>
-                      </Stack>
-                    </TableCell>
-
-                    <TableCell>
-                      <Chip
-                        size="small"
-                        label={c.severity}
-                        sx={{
-                          fontWeight: 600,
-                          fontSize: 11,
-                          height: 24,
-                          bgcolor:
-                            c.severity === "CRITICAL"
-                              ? m3.errorContainer
-                              : c.severity === "HIGH"
-                              ? m3.attentionContainer
-                              : c.severity === "MEDIUM"
-                              ? m3.warningContainer
-                              : m3.scHigh,
-                          color:
-                            c.severity === "CRITICAL"
-                              ? m3.onErrorContainer
-                              : c.severity === "HIGH"
-                              ? m3.onAttentionContainer
-                              : c.severity === "MEDIUM"
-                              ? m3.onWarningContainer
-                              : m3.onSurfaceVar,
-                        }}
-                      />
-                    </TableCell>
-
-                    <TableCell align="right">
-                      <Typography sx={{ fontSize: 13, fontWeight: 500 }}>{c.target_device_count}</Typography>
-                    </TableCell>
-
-                    <TableCell>
-                      {/* Segmented Stacked Bar (Green / Red / Amber) */}
-                      <Stack spacing={0.5}>
-                        <StackedBar height={8} parts={[
-                          { label: "Pass", count: c.pass_count, color: STATUS.good },
-                          { label: "Fail", count: c.fail_count, color: STATUS.critical },
-                          { label: "Unavailable (no evidence)", count: c.data_unavailable_count, color: STATUS.neutral },
-                        ]} />
-                        <Typography variant="body2" sx={{ fontSize: 11, color: m3.onSurfaceVar }}>
-                          {c.pass_count} · {c.fail_count} · {c.data_unavailable_count} · {c.compliance_pct}% assured
-                        </Typography>
-                      </Stack>
-                    </TableCell>
-
-                    <TableCell>
-                      {/* The device's own outcome when one is in scope (its name on hover); the control's otherwise. */}
-                      {(() => {
-                        const status = statusOf(c);
-                        return (
-                          <Chip
-                            size="small"
-                            title={deviceScope?.state === "loaded" ? `${deviceScope.name}: ${status}` : c.status}
-                            label={
-                              status === "PASS"
-                                ? "Compliant"
-                                : status === "FAIL"
-                                ? "Non-Compliant"
-                                : "Evidence not collected"
-                            }
-                            sx={{
-                              fontWeight: 600,
-                              fontSize: 12,
-                              bgcolor:
-                                status === "PASS"
-                                  ? m3.successContainer
-                                  : status === "FAIL"
-                                  ? m3.errorContainer
-                                  : m3.scHigh,
-                              color:
-                                status === "PASS"
-                                  ? m3.onSuccessContainer
-                                  : status === "FAIL"
-                                  ? m3.onErrorContainer
-                                  : m3.neutralInk,
-                            }}
-                          />
-                        );
-                      })()}
-                    </TableCell>
-
-                    <TableCell align="right">
-                      <IconButton size="small" onClick={() => openControl(c)}>
-                        →
-                      </IconButton>
-                    </TableCell>
-                  </TableRow>
-                ))
-              )}
-            </TableBody>
-          </Table>
-        </TableContainer>
-      </Card>
-
       {/* Control Detail Drawer */}
       <Drawer
         anchor="right"
@@ -935,7 +852,7 @@ export function ComplianceScreen() {
         onClose={closeControl}
         PaperProps={{
           sx: {
-            width: { xs: "100%", md: 560 },
+            width: { xs: "100%", md: 720 },
             p: 3,
             bgcolor: m3.surface,
           },
@@ -1039,7 +956,11 @@ export function ComplianceScreen() {
             </Card>}
             {detail && <Card sx={{ p: 2 }}>
               <Typography sx={{ fontWeight: 600 }}>Framework mappings</Typography>
-              {detail.frameworks?.map((f, i) => <Typography key={i}>{f.framework.replace("_", " ")} · {f.reference || f.clauseId || ""}</Typography>)}
+              <Typography variant="body2" sx={{ fontFamily: MONO, color: m3.onSurfaceVar, mb: 0.5 }}>Control ID: {selectedControl.control_id}</Typography>
+              <Stack direction="row" sx={{ flexWrap: "wrap", gap: 0.5 }}>
+                {detail.frameworks?.map((f, i) => <Chip key={i} size="small" label={`${f.framework.replace("_", " ")} · ${f.reference || f.clauseId || ""}`}
+                  sx={{ bgcolor: m3.secondaryContainer, color: m3.onSecondaryContainer }} />)}
+              </Stack>
             </Card>}
           </Stack>
         )}

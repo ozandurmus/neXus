@@ -41,6 +41,18 @@ class ComplianceControllerTest {
         assertTrue(!result.toString().contains("remediation"));
     }
 
+    @Test
+    void firewallsEndpointAnswersFromTheStoredEvaluationsAndFleetRecheckRefreshesFirst() {
+        ComplianceService service = org.mockito.Mockito.mock(ComplianceService.class);
+        Map<String, Object> firewalls = Map.of("total_firewalls", 1, "firewalls", List.of(Map.of(
+                "device_id", "synthetic-device", "hostname", "FW-TANGO-01", "status", "DATA_UNAVAILABLE")));
+        org.mockito.Mockito.when(service.getFirewalls()).thenReturn(firewalls);
+        org.mockito.Mockito.when(service.getOverview()).thenReturn(Map.of("total_firewalls", 1));
+        ComplianceController controller = new ComplianceController(service);
+        assertEquals(firewalls, controller.getFirewalls().getBody());
+        assertEquals(Map.of("total_firewalls", 1), controller.evaluate(null).getBody());
+        org.mockito.Mockito.verify(service).refreshInBackground();
+    }
 
     static class FakeDeviceRepository implements DeviceRepository {
         @Override
