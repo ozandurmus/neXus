@@ -99,7 +99,7 @@ export function actionWord(action: string) {
   const spaced = action.replace(/-/g, " ").replace(/\bnat\b/i, "NAT");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
-function actionColor(action: string) { const tone = actionTone(action); return tone === "allow" ? m3.goodInk : tone === "deny" ? m3.error : m3.onSurfaceVar; }
+function actionColor(action: string) { const tone = actionTone(action); return tone === "allow" ? m3.goodInk : m3.onSurfaceVar; }
 function actionGlyph(action: string) { return allowAction.test(action) ? "✓" : /reject|reset/i.test(action) ? "⊘" : /^(deny|drop|block)$/i.test(action) ? "✕" : natAction.test(action) ? "⇄" : "?"; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
@@ -236,7 +236,7 @@ export function permissivenessWords(rule: Pick<PolicyRule, "permissiveness">): P
   const reasons = p.reasons.length ? p.reasons : known ? ["No broad element found"] : ["Requires analysis"];
   return { level: known ? p.level : "Unknown", word: known ? p.level : "UNKNOWN", reasons, known };
 }
-function permissivenessColor(level: PermissivenessLevel) { return level === "High" ? m3.error : level === "Medium" ? m3.warningInk : level === "Low" ? m3.goodInk : m3.neutralInk; }
+function permissivenessColor(level: PermissivenessLevel) { return level === "High" ? m3.error : level === "Medium" ? m3.warningInk : m3.neutralInk; }
 
 export type ObjectKind = "any" | "host" | "network" | "range" | "group" | "service" | "application" | "zone" | "user" | "time" | "other" | "unresolved";
 export const OBJECT_KIND_WORDS: Record<ObjectKind, string> = { any: "Any", host: "Host", network: "Network", range: "Address range", group: "Group", service: "Service", application: "Application", zone: "Zone", user: "User", time: "Time object", other: "Object", unresolved: "Unresolved object" };

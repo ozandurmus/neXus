@@ -1047,6 +1047,7 @@ public final class PolicyQueryService {
         body.put("unionCover", map(report.unionCover())); body.put("partialShadow", map(report.partialShadow()));
         body.put("merge", map(report.merge())); body.put("safeReorder", map(report.safeReorder()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
+        if (report.panObjects() != null) body.put("panObjects", panObjectsView(report.panObjects()));
         body.put("insights", rows.stream().skip((long) page * 200).limit(200).map(this::insightRow).toList());
         return new PolicyResponse(body);
     }
@@ -1069,6 +1070,13 @@ public final class PolicyQueryService {
         var index = evidenceIndex(snapshot);
         var wanted = new HashSet<>(insight.objectIds());
         var objects = index == null ? List.<Map<String, Object>>of() : index.objects.stream().filter(o -> wanted.contains(String.valueOf(o.get("uid")))).toList();
+        if (report.panObjects() != null) objects = insight.objectIds().stream().map(id -> report.panObjects().items().get(id)).filter(Objects::nonNull).map(item -> {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("id", item.id()); row.put("uid", item.id()); row.put("name", item.name()); row.put("type", item.type());
+            // Member names are raw vendor object names, never opaque ids: only their count travels (AIView).
+            row.put("values", item.values()); row.put("memberCount", item.members().size()); row.put("status", item.status());
+            return (Map<String, Object>) row;
+        }).toList();
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("insight", insightRow(insight)); body.put("rules", rules); body.put("objects", objects);
         // The comparison view names the objects in each rule's cells; the same projection the rule detail carries.
@@ -1081,7 +1089,7 @@ public final class PolicyQueryService {
         var union = unionCover(snapshot, hygiene);
         var partial = partialShadow(snapshot, hygiene, union);
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
-            unusedMembers(snapshot));
+            unusedMembers(snapshot), panObjectsReader.apply(snapshot));
     }
     /**
      * The I13 inputs of one snapshot from the usage ledger (read only; {@link PolicyInsightsUnusedMemberFacts}). Without a
@@ -1096,6 +1104,81 @@ public final class PolicyQueryService {
     void useLedger(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository repository, PolicyInsightsUnusedMemberFacts.RuleKeys keys, java.time.Clock clock) {
         this.ledger = repository; this.ledgerRuleKeys = keys; this.ledgerClock = clock;
     }
+    /** Test seam: the read of a package's Palo Alto I11/I12 answer; production reads the stored inventory ({@link #panObjects}). */
+    volatile java.util.function.Function<PolicySnapshot, PanObjectInsights.Result> panObjectsReader = this::panObjects;
+    private static final org.slf4j.Logger PAN_LOG = org.slf4j.LoggerFactory.getLogger(PolicyQueryService.class);
+    private record CachedPanSource(String revision, PanObjectInsights.Source source) {}
+    private final Map<String, CachedPanSource> panSources = new LinkedHashMap<>(4, 0.75f, true);
+    private record CachedPanRefs(String version, PanObjectInsights.Refs refs) {}
+    private final Map<String, CachedPanRefs> panRefs = new LinkedHashMap<>(64, 0.75f, true);
+    /**
+     * Palo Alto I11/I12 of one package (contract 4): read from the stored object inventory of the package's chain scopes and of
+     * every device group of its source. Null when the package holds no inventory links or any chain scope is not RESOLVED
+     * and readable; the Insights then keep their package-level NOT_EVALUABLE rows. Any failure reading the inventory is the
+     * same answer, logged, never an empty result.
+     */
+    private PanObjectInsights.Result panObjects(PolicySnapshot snapshot) {
+        var meta = snapshot.metadata();
+        if (!"PAN".equals(meta.vendor()) || panInventory == null || PanSnapshotHydrator.degraded(snapshot)) return null;
+        try {
+            var links = panInventory.links(meta.id());
+            if (links == null || links.isEmpty()) return null;
+            var source = panSource(snapshot);
+            return source == null ? null : PanObjectInsights.evaluate(source, links.stream().map(com.securityexpert.nexus.ui2.policy.PanScopeLink::scopeRef).toList());
+        } catch (RuntimeException unavailable) {
+            PAN_LOG.warn("Palo Alto object inventory could not be read for Insights; I11 and I12 stay not evaluable ({})", unavailable.getClass().getSimpleName());
+            return null;
+        }
+    }
+    /** The scope tree, readable items and device-group references of the package's source, cached by what the stored rows say changed. */
+    private synchronized PanObjectInsights.Source panSource(PolicySnapshot own) {
+        String sourceId = own.metadata().sourceId();
+        var nodes = panInventory.sourceScopes(sourceId);
+        var snapshots = repository.panSnapshots(sourceId);
+        if (nodes == null || nodes.isEmpty() || snapshots == null) return null;
+        StringBuilder revision = new StringBuilder(sourceId);
+        for (var node : nodes) revision.append('|').append(node.scopeRef()).append(',').append(node.generation()).append(',').append(node.collectedAt())
+            .append(',').append(node.attemptStatus());
+        for (var stored : snapshots) revision.append('|').append(stored.policyId()).append(',').append(stored.version());
+        var cached = panSources.get(sourceId);
+        if (cached != null && cached.revision().equals(revision.toString())) return cached.source();
+        List<PanObjectInsights.Scope> scopes = new ArrayList<>();
+        Map<String, List<com.securityexpert.nexus.ui2.policy.PanScopeItem>> items = new LinkedHashMap<>();
+        for (var node : nodes) {
+            scopes.add(new PanObjectInsights.Scope(node.scopeRef(), node.scopeKind(), node.parentRef(), node.depth(), node.scopeName(),
+                node.collectedAt() == null ? null : node.collectedAt().toInstant(), node.attemptStatus()));
+            try { items.put(node.scopeRef(), hydrator.items(new com.securityexpert.nexus.ui2.policy.PanScopeLink(node.depth(), node.scopeRef(), node.generation(), node.contentHash()))); }
+            catch (RuntimeException unreadable) { /* an unreadable scope is absent: every object it could reference reads NOT_EVALUABLE */ }
+        }
+        Map<String, PanObjectInsights.Refs> groups = new LinkedHashMap<>();
+        for (var stored : snapshots) {
+            var refs = panRefs(stored);
+            if (stored.containerId() != null) groups.put(stored.containerId(), refs);
+        }
+        var source = new PanObjectInsights.Source(List.copyOf(scopes), items, groups);
+        panSources.put(sourceId, new CachedPanSource(revision.toString(), source));
+        if (panSources.size() > 3) panSources.remove(panSources.keySet().iterator().next());
+        return source;
+    }
+    private static PanObjectInsights.Refs panRefsOf(PolicySnapshot snapshot) {
+        java.time.Instant at;
+        try { at = java.time.Instant.parse(snapshot.metadata().collectedAt()); } catch (RuntimeException unparsable) { at = null; }
+        return new PanObjectInsights.Refs(at, snapshot.failures().isEmpty() && at != null, PanObjectInsights.references(snapshot));
+    }
+    /** References of a stored device-group snapshot, read without rebuilding its object map (the rule closure is all they need). */
+    private PanObjectInsights.Refs panRefs(com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository.SourceSnapshot stored) {
+        var held = panRefs.get(stored.policyId());
+        if (held != null && held.version().equals(stored.version())) return held.refs();
+        PanObjectInsights.Refs refs;
+        try {
+            var row = repository.findVersioned(stored.policyId());
+            refs = row.isEmpty() ? unreadableRefs() : panRefsOf(read(row.get().snapshotJson(), PolicySnapshot.class));
+            if (row.isPresent()) panRefs.put(stored.policyId(), new CachedPanRefs(row.get().version(), refs));
+        } catch (RuntimeException unreadable) { refs = unreadableRefs(); }
+        if (panRefs.size() > 400) panRefs.remove(panRefs.keySet().iterator().next());
+        return refs;
+    }
+    private static PanObjectInsights.Refs unreadableRefs() { return new PanObjectInsights.Refs(null, false, Set.of()); }
     private record CachedMerge(PolicySnapshot snapshot, PolicyMerge.Result result) {}
     private final Map<String, CachedMerge> mergeCache = new LinkedHashMap<>(8, 0.75f, true);
     /**
@@ -1183,10 +1266,34 @@ public final class PolicyQueryService {
         }
         return result;
     }
+    /**
+     * What the Palo Alto object counts of a package count and how old the evidence is: one row per chain scope (Shared first)
+     * with the objects it defines, how many are referenced, INDICATED, not evaluable and in a duplicate set, plus the fixed
+     * sentence that says what is counted. The scope name travels as {@code scopeName} so AIView masks it.
+     */
+    private static Map<String, Object> panObjectsView(PanObjectInsights.Result result) {
+        Map<String, Object> view = new LinkedHashMap<>();
+        view.put("countsNote", PolicyInsights.PAN_OBJECTS_NOTE);
+        List<Map<String, Object>> scopes = new ArrayList<>();
+        for (var summary : result.scopes()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("scopeRef", summary.scope().ref()); row.put("scopeKind", summary.scope().kind()); row.put("scopeName", summary.scope().name());
+            row.put("depth", summary.scope().depth()); row.put("collectedAt", summary.scope().collectedAt() == null ? null : summary.scope().collectedAt().toString());
+            row.put("objects", summary.objects()); row.put("referenced", summary.referenced()); row.put("indicated", summary.indicated());
+            row.put("notEvaluable", summary.notEvaluable()); row.put("duplicateSets", summary.duplicateSets());
+            scopes.add(row);
+        }
+        view.put("scopes", scopes);
+        view.put("oldestCollectedAt", result.oldest() == null ? null : result.oldest().toString());
+        return view;
+    }
     private Map<String, Object> notEvaluableRow(PolicyInsights.NotEvaluable n) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("insightType", n.insightType()); row.put("evidenceGrade", "NOT_EVALUABLE"); row.put("evidence", List.of(n.evidence()));
-        row.put("rules", n.rules()); row.put("raiseTo", Map.of("evidenceGrade", n.raiseGrade(), "insightNeeds", n.needs()));
+        row.put("rules", n.rules());
+        // A reason that applies to some objects of the package (not to the whole package): the number of objects it counts.
+        if (n.objects() != null) row.put("objects", n.objects());
+        row.put("raiseTo", Map.of("evidenceGrade", n.raiseGrade(), "insightNeeds", n.needs()));
         return row;
     }
     private Map<String, Object> insightRow(PolicyInsights.Insight i) {
@@ -1518,8 +1625,9 @@ public final class PolicyQueryService {
         return "RESOLVED".equals(object.status()) && FILLABLE.contains(object.type()) && object.values().isEmpty() && object.members().isEmpty();
     }
     /**
-     * The index the hygiene and Insights engines get. Palo Alto stays without one: its I11 and I12 are NOT_EVALUABLE until
-     * the Insights build (contract 4, PANINV-14 onward) defines what an unreferenced object is there.
+     * The index the hygiene and Insights engines get. Palo Alto stays without one on purpose: its domain index holds the whole
+     * visible chain without scope, so a Check Point style where-used pass would count across scopes. Its I11 and I12 come from
+     * {@link PanObjectInsights}, read per scope from the stored inventory ({@link #panObjects}).
      */
     private PolicyDomainIndex evidenceIndex(PolicySnapshot snapshot) {
         return "PAN".equals(snapshot.metadata().vendor()) ? null : inventoryIndex(snapshot);

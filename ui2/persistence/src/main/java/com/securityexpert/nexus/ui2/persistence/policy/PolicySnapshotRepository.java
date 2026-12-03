@@ -64,6 +64,15 @@ public final class PolicySnapshotRepository {
             return List.copyOf(entries);
         });
     }
+    /** One stored Palo Alto device-group snapshot of a source, without its document: the container and the row version. */
+    public record SourceSnapshot(String policyId, String containerId, String collectedAt, String version) {}
+    /** The stored Palo Alto snapshots of one source (one per device group), by id; the version changes whenever the content does. */
+    public List<SourceSnapshot> panSnapshots(String sourceId) {
+        return transactions.inTransaction(db -> db.fetch("select policy_id, metadata->>'containerId' as container, metadata->>'collectedAt' as collected, "
+                + VERSION + " as version from policy_snapshot where metadata->>'sourceId' = {0} and metadata->>'vendor' = 'PAN' order by policy_id", sourceId)
+            .map(row -> new SourceSnapshot(row.get("policy_id", String.class), row.get("container", String.class),
+                row.get("collected", String.class), row.get("version", String.class))));
+    }
     public Optional<String> find(String id) {
         return transactions.inTransaction(db -> db.fetch("select snapshot::text as snapshot from policy_snapshot where policy_id = {0}", id)
                 .stream().findFirst().map(row -> row.get("snapshot", String.class)));

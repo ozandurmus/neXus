@@ -4,7 +4,11 @@ import java.io.IOException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.HexFormat;
@@ -60,8 +64,47 @@ public final class ProjectPlanReader {
 
     private final Path projectDirectory;
 
+    /** A review no older than this many days is FRESH. */
+    static final long FRESH_MAX_AGE_DAYS = 7;
+    /** A review no older than this many days (and older than FRESH) is AGING; beyond it, STALE. */
+    static final long AGING_MAX_AGE_DAYS = 30;
+
+    private final Clock clock;
+
     public ProjectPlanReader(Path projectDirectory) {
+        this(projectDirectory, Clock.systemUTC());
+    }
+
+    ProjectPlanReader(Path projectDirectory, Clock clock) {
         this.projectDirectory = Objects.requireNonNull(projectDirectory, "projectDirectory");
+        this.clock = Objects.requireNonNull(clock, "clock");
+    }
+
+    /**
+     * Snapshot freshness: UNAVAILABLE when the projection is missing; STALE when it was
+     * reviewed against a build other than the recorded current build; otherwise by the age
+     * of reviewed_at (FRESH, AGING, STALE), and UNKNOWN when either build is absent or blank, or when that date is absent or
+     * unparseable (or in the future).
+     */
+    static String computeFreshness(boolean productAvailable, Object reviewedBuild, Object currentBuild,
+            Object reviewedAt, LocalDate today) {
+        if (!productAvailable) return "UNAVAILABLE";
+        if (reviewedBuild == null || currentBuild == null
+                || asString(reviewedBuild).isBlank() || asString(currentBuild).isBlank()) {
+            return "UNKNOWN";
+        }
+        if (!Objects.equals(reviewedBuild, currentBuild)) return "STALE";
+        LocalDate reviewed;
+        try {
+            String text = asString(reviewedAt);
+            reviewed = LocalDate.parse(text.length() > 10 ? text.substring(0, 10) : text);
+        } catch (RuntimeException e) {
+            return "UNKNOWN";
+        }
+        long age = ChronoUnit.DAYS.between(reviewed, today);
+        if (age < 0) return "UNKNOWN";
+        if (age <= FRESH_MAX_AGE_DAYS) return "FRESH";
+        return age <= AGING_MAX_AGE_DAYS ? "AGING" : "STALE";
     }
 
     public Map<String, Object> read() {
@@ -230,10 +273,18 @@ public final class ProjectPlanReader {
                 metadataWarnings.add("Java product build source is missing: " + id);
             }
         }
-        String freshness = !productAvailable ? "UNAVAILABLE"
-                : Objects.equals(product.get("reviewed_current_build"), roadmap.get("current_build"))
-                        ? "UNKNOWN" : "STALE";
-        if ("STALE".equals(freshness)) metadataWarnings.add("Java classification review predates the current recorded build.");
+        String freshness = computeFreshness(productAvailable, product.get("reviewed_current_build"),
+                roadmap.get("current_build"), product.get("reviewed_at"), LocalDate.now(clock.withZone(ZoneOffset.UTC)));
+        if (productAvailable && !Objects.equals(product.get("reviewed_current_build"), roadmap.get("current_build"))) {
+            metadataWarnings.add("Java classification review predates the current recorded build.");
+        }
+        // Authoritative current build: the roadmap's recorded build when build history carries it,
+        // else the newest Java product build. Never an older product-build-only head.
+        String recordedCurrent = asString(roadmap.get("current_build"));
+        String currentProductBuild = !recordedCurrent.isEmpty()
+                && builds.stream().anyMatch(b -> recordedCurrent.equals(asString(b.get("build"))))
+                        ? recordedCurrent
+                        : (productBuilds.isEmpty() ? null : asString(productBuilds.get(0).get("build")));
         int archivedBuildCount = archivedBuilds.size();
         Map<String, Object> sourceMetadata = new LinkedHashMap<>();
         sourceMetadata.put("revision", sha256(Stream.of(roadmapLoad, registryLoad, backlogLoad,
@@ -273,7 +324,7 @@ public final class ProjectPlanReader {
         payload.put("source_metadata", sourceMetadata);
         payload.put("converted_lessons", lessons);
         payload.put("excluded_backlog_count", excludedBacklogCount);
-        payload.put("current_product_build", productBuilds.isEmpty() ? null : productBuilds.get(0).get("build"));
+        payload.put("current_product_build", currentProductBuild);
         payload.put("build_history", productBuilds);
         payload.put("archived_build_count", archivedBuildCount);
         payload.put("metadata_warnings", metadataWarnings);

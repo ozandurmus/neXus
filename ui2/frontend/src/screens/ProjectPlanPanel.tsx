@@ -481,6 +481,19 @@ function WarningsAndNotesSection({ warnings, notes }: { readonly warnings: strin
 }
 
 /** Java product scope, delivery gates and separately labeled historical lessons. */
+/** Says why the snapshot freshness reads as it does; UNKNOWN is only ever "no review date". */
+export function freshnessExplanation(plan: ProjectPlanView): string {
+  const meta = plan.source_metadata;
+  const freshness = meta?.freshness ?? "UNKNOWN";
+  const reviewedBuild = meta?.reviewed_current_build ?? null;
+  if (freshness === "UNAVAILABLE") return "The Java product plan snapshot is unavailable.";
+  if (reviewedBuild !== (plan.current_build ?? null)) {
+    return `The review covers ${reviewedBuild ?? "no recorded build"}, but the recorded current build is ${plan.current_build ?? "UNKNOWN"}.`;
+  }
+  if (freshness === "UNKNOWN") return "The review date is absent or unreadable, so the age of the review is UNKNOWN.";
+  return `The review covers the recorded current build ${plan.current_build ?? "UNKNOWN"}; freshness is the age of that review.`;
+}
+
 export function ProjectPlanPanel() {
   const { data: plan, error, rawError, refresh } = useFetchOnMount(() => getProjectPlan(), describeApiError);
 
@@ -505,6 +518,7 @@ export function ProjectPlanPanel() {
       <Section title="Java UI2 product roadmap">
         <Typography variant="body2" component="div">Current recorded product build: {plan.current_product_build ?? "UNKNOWN"}. Deployed software version: {plan.deployed_commit ? <>{plan.deployed_commit.slice(0, 12)}{plan.deployed_at ? <> · deployed <Stamp at={plan.deployed_at} /></> : null}</> : "UNKNOWN"}.</Typography>
         <Typography variant="body2" component="div">Source review: <Stamp at={plan.source_metadata?.reviewed_at} /> · Freshness: {plan.source_metadata?.freshness ?? "UNKNOWN"}</Typography>
+        <Typography variant="body2" component="div" data-testid="freshness-explanation">{freshnessExplanation(plan)}</Typography>
         <Typography variant="body2" sx={{ overflowWrap: "anywhere" }}>Source revision: {plan.source_metadata?.revision ?? "UNKNOWN"}</Typography>
         <Typography variant="body2">{plan.source_metadata?.update_policy}</Typography>
         <Box sx={{ alignSelf: "flex-start" }}><M3Button emphasis="outlined" onClick={refresh}>Refresh project plan</M3Button></Box>

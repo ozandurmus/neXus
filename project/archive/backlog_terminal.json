@@ -1134,6 +1134,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_insights_i11_i12",
+      "category": "policy",
+      "title": "PAN Insights I11/I12 (PANINV-14..22) - done when computed and shown",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

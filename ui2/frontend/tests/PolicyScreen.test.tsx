@@ -5,7 +5,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyScreen, collectionOutcome, progress, csvCell, collectedLabel, sourceStatusLabel, collectionStalled, runningLabel, collectionSummaryLine, usageRequest, oldestCollectedAt, snapshotDot } from "../src/screens/PolicyScreen";
 import { PolicyRuleTable, RULE_ROW_HEIGHT } from "../src/screens/PolicyRuleViewer";
 import { loadErrorText } from "../e2e/safety";
-import { expandByText, findButtonByText, findByAria, getFieldByLabel } from "./fastQueries";
+import { expandByText, openPicker, findButtonByText, findByAria, getFieldByLabel } from "./fastQueries";
 import type { PolicyMetadata, PolicyPage, PolicyRule, PolicyCollectionStatus } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "container-1",
@@ -40,6 +40,7 @@ function mockFetch(result: PolicyPage = page) {
 function mount() { return render(<ThemeProvider theme={m3Theme}><PolicyScreen /></ThemeProvider>); }
 // The first source opens on its own, so navigation starts at the container.
 async function navigate() {
+  await openPicker();
   await expandByText(metadata.sourceName);
   fireEvent.click(await findButtonByText(metadata.containerName));
   fireEvent.click(await findByAria(`Policy ${metadata.name}`));
@@ -49,13 +50,13 @@ async function pickItem(trigger: HTMLElement, name: string) {
   fireEvent.click(trigger);
   fireEvent.click(await screen.findByRole("menuitem", { name }));
 }
-const collectTrigger = (name: string) => screen.findByRole("button", { name: `Collection actions for ${name}` });
+const collectTrigger = async (name: string) => { await openPicker(); return screen.findByRole("button", { name: `Collection actions for ${name}` }); };
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 
 it("renders masked management navigation, assignments, section collapse, negation and disabled rules", async () => {
   mockFetch(); mount(); await navigate();
   const table = await screen.findByRole("region", { name: "Policy rulebase" });
-  expect(screen.getAllByText("MGR-BRAVO-01").length).toBeGreaterThan(0);
+  expect(screen.getAllByText(/MGR-BRAVO-01/).length).toBeGreaterThan(0);
   expect(screen.getAllByText("FW-TANGO-04").length).toBeGreaterThan(0);
   expect(screen.getByLabelText("Sync UNKNOWN")).toBeInTheDocument();
   expect(screen.queryByText(/FW-TANGO-04.*VS-ROMEO-01/)).toBeNull();
@@ -115,7 +116,7 @@ it("sends only the name/comment search and resets pagination", async () => {
 });
 it("keeps an unassigned policy navigable and a device jump scoped to its assignments", async () => {
   window.history.replaceState(null, "", "?screen=policy&device_id=missing-device");
-  mockFetch(); mount();
+  mockFetch(); mount(); await openPicker();
   await screen.findByRole("button", { name: metadata.sourceName, expanded: true });
   expect(await screen.findByText("No policy containers in this snapshot.")).toBeInTheDocument();
   expect(screen.getByRole("status", { name: "No assigned policy snapshot" })).toHaveTextContent("This device has no stored policy snapshot.");
@@ -137,7 +138,7 @@ it("offers first collection on an empty MDS and sends only opaque scope with CSR
       : input.endsWith("/collect") ? { jobId: "job-1" } : { policies: [], devices: [] };
     return new Response(JSON.stringify(body), { status: init?.method === "POST" ? 202 : 200 });
   });
-  vi.stubGlobal("fetch", fetch); mount();
+  vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   await pickItem(await collectTrigger("MGR-BRAVO-01"), "Collect changes");
   await screen.findByText("Collecting · 0 steps");
   const call = fetch.mock.calls.find(([url]) => url.endsWith("/collect"));
@@ -150,6 +151,7 @@ it("uses server authorization and exposes no collection action to AIView", async
   mockFetch(); mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
   expect(screen.queryByRole("button", { name: /^Collection actions for / })).toBeNull();
+  await openPicker();
   fireEvent.click(screen.getByRole("button", { name: "Selection actions" }));
   expect(screen.queryByRole("menuitem", { name: "Collect selected" })).toBeNull();
   expect(screen.getByRole("menuitem", { name: "Export selected rules (CSV)" })).toBeInTheDocument();
@@ -163,6 +165,7 @@ it("offers domain collection with its opaque reference and reports queue refusal
   }));
   mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
+  await openPicker();
   const actions = screen.getAllByRole("button", { name: /^Collection actions for / });
   expect(actions).toHaveLength(2);
   expect(actions[1]).toHaveAccessibleName(`Collection actions for ${metadata.containerName}`);
@@ -183,6 +186,7 @@ it("queues Panorama node collection with opaque intent and hides DG-specific act
   });
   vi.stubGlobal("fetch", fetch); mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
+  await openPicker();
   const actions = screen.getAllByRole("button", { name: /^Collection actions for / });
   expect(actions).toHaveLength(1); await pickItem(actions[0], "Collect changes");
   await screen.findByText("Collecting · 0 steps");
@@ -193,11 +197,11 @@ it("queues Panorama node collection with opaque intent and hides DG-specific act
 it("badges the stored local firewall policy under AIView", async () => {
   mockFetch({ ...page, policyKind: "LOCAL_FIREWALL" }); mount(); await navigate();
   expect(await screen.findByText("local firewall policy")).toBeInTheDocument();
-  expect(screen.getByText(/Stored local configuration/)).toBeInTheDocument();
+  expect(screen.getByText(/Stored local config/)).toBeInTheDocument();
 });
 
 it("loads catalog counts and shows the first source's containers without any click, then expands each level on request", async () => {
-  const fetch = mockFetch(); mount();
+  const fetch = mockFetch(); mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
   expect(within(tree).getByRole("group", { name: "Policy source" })).toBeInTheDocument();
   expect(fetch.mock.calls).toHaveLength(2);
@@ -216,9 +220,12 @@ it("loads catalog counts and shows the first source's containers without any cli
   expect(fetch.mock.calls.some(([url]) => url.includes("/policies/"))).toBe(false);
   fireEvent.click(policy);
   await screen.findByRole("region", { name: "Policy rulebase" });
-  expect(policy).toHaveAttribute("aria-pressed", "true");
-  expect(toggle).toHaveAttribute("aria-expanded", "true");
-  expect(toggle).not.toHaveAttribute("aria-pressed");
+  // Choosing a policy closes the picker; reopened, the tree shows it pressed and its container open.
+  await openPicker();
+  const reopened = within(screen.getByRole("navigation", { name: "Management policies" }));
+  expect(reopened.getByRole("button", { name: /^Policy / })).toHaveAttribute("aria-pressed", "true");
+  expect(reopened.getByRole("button", { name: metadata.containerName })).toHaveAttribute("aria-expanded", "true");
+  expect(reopened.getByRole("button", { name: metadata.containerName })).not.toHaveAttribute("aria-pressed");
 });
 
 // Two sources: the first Panorama-like with two containers, the second a Check Point-like one with one container and no gateways.
@@ -232,7 +239,7 @@ function mockTwoSources() {
   vi.stubGlobal("fetch", fetch); return fetch;
 }
 it("auto-expands only the first source and toggles each source with an explicit chevron", async () => {
-  mockTwoSources(); mount();
+  mockTwoSources(); mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
   const [one, two] = await waitFor(() => { const groups = within(tree).getAllByRole("group", { name: "Policy source" }); expect(groups).toHaveLength(2); return groups; });
   const first = within(one).getByRole("button", { name: "MGR-BRAVO-01" }), other = within(two).getByRole("button", { name: "MGR-ROMEO-02" });
@@ -256,7 +263,7 @@ it("auto-expands only the first source and toggles each source with an explicit 
 });
 it("summarizes every stored container until one is opened, using only loaded data", async () => {
   vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-01T15:00:00Z"));
-  mockTwoSources(); mount();
+  mockTwoSources(); mount(); await openPicker();
   const summary = await screen.findByRole("region", { name: "Stored policy containers" });
   vi.useRealTimers();
   expect(screen.queryByText("No assigned policy snapshot")).toBeNull();
@@ -277,6 +284,7 @@ it("summarizes every stored container until one is opened, using only loaded dat
   expect(await screen.findByRole("region", { name: "Policy rulebase" })).toBeInTheDocument();
   expect(screen.queryByRole("region", { name: "Stored policy containers" })).toBeNull();
   // The tree follows the click-through: its container is open and the policy is the pressed one.
+  await openPicker();
   const tree = screen.getByRole("navigation", { name: "Management policies" });
   expect(within(tree).getByRole("button", { name: "DOM-TANGO-02" })).toHaveAttribute("aria-expanded", "true");
   expect(within(tree).getByRole("button", { name: "Policy OBJ-POLICY-02", pressed: true })).toBeInTheDocument();
@@ -292,7 +300,7 @@ it("states unknown rule counts and many gateways honestly in the summary", async
   expect(row).toHaveTextContent("FW-TANGO-01, FW-TANGO-02, FW-TANGO-03 +2 more");
 });
 it("filters the summary with the tree search and says so when nothing matches", async () => {
-  mockTwoSources(); mount();
+  mockTwoSources(); mount(); await openPicker();
   const summary = await screen.findByRole("region", { name: "Stored policy containers" });
   fireEvent.change(screen.getByLabelText("Search containers, policies"), { target: { value: "ROMEO-03" } });
   expect(within(summary).getAllByRole("row")).toHaveLength(2);
@@ -303,7 +311,7 @@ it("filters the summary with the tree search and says so when nothing matches", 
 it("keeps batch and collection actions out of the tree pane until a menu is opened, with every action reachable", async () => {
   vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(input === "/api/v2/policy/sources"
     ? { canCollect: true, sources: [{ sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN" }] } : { policies: [metadata], devices: metadata.targets }), { status: 200 })));
-  mount();
+  mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
   await within(tree).findByRole("button", { name: "Collection actions for MGR-BRAVO-01" });
   for (const name of ["Collect selected", "Export selected rules (CSV)", "Collect changes", "Full refresh (incl. hit counts)"]) {
@@ -399,6 +407,7 @@ it("discovers automatic collections and stops all pending polling on unmount", a
   vi.useFakeTimers();
   let view: ReturnType<typeof mount> | undefined;
   await act(async () => { view = mount(); });
+  await openPicker();
   expect(screen.getByText("Collecting · 4/8")).toBeInTheDocument();
   expect(screen.queryByRole("button", { name: /^Collection actions for / })).toBeNull();
   view!.unmount();
@@ -410,7 +419,7 @@ it("keeps an uncollected source navigable with an accessible empty state without
   const fetch = vi.fn(async (input: string) => new Response(JSON.stringify(input === "/api/v2/policy/sources"
     ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: "PAN" }], canCollect: true }
     : { sources: [], containers: [] }), { status: 200 }));
-  vi.stubGlobal("fetch", fetch); mount();
+  vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
   await waitFor(() => expect(fetch.mock.calls).toHaveLength(2));
   expect(within(tree).getByRole("button", { expanded: true, name: metadata.sourceName })).toBeInTheDocument();
@@ -427,7 +436,7 @@ it("displays each latest collection outcome without treating a partial completio
     { sourceId: "pan-partial", sourceName: "MGR-TANGO-02", vendor: "PAN", collection: { jobId: "job-2", state: "COMPLETED", reason: "PARTIAL_SNAPSHOT access target=layer-1: TIMEOUT", step: 4, total: 8 } },
     { sourceId: "pan-2", sourceName: "MGR-ROMEO-03", vendor: "PAN", collection: { jobId: "job-3", state: "COMPLETED", reason: "", step: 8, total: 8 } },
   ] }), { status: 200 }));
-  vi.stubGlobal("fetch", fetch); mount();
+  vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   await screen.findByRole("button", { name: "MGR-BRAVO-01" });
   expect(screen.getByText("Last collection failed at collection step 2 of 8 — access was refused")).toBeInTheDocument();
   expect(screen.getByText(/Completed with gaps \(unit count unknown\) · UNKNOWN/)).toBeInTheDocument();
@@ -493,7 +502,7 @@ it("colours the tree's snapshot dots by age: a container as its stalest package,
   const fresh = { ...metadata, id: "policy-2", name: "OBJ-POLICY-02", collectedAt: "2026-10-30T06:00:00Z" };
   vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(input === "/api/v2/policy/sources"
     ? { canCollect: false, sources: [{ sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN" }] } : { policies: [metadata, fresh], devices: [] }), { status: 200 })));
-  mount();
+  mount(); await openPicker();
   const tree = await screen.findByRole("navigation", { name: "Management policies" });
   const containerDot = (await within(tree).findByRole("button", { name: metadata.containerName })).querySelector("[data-freshness]")!;
   expect(containerDot).toHaveAttribute("data-freshness", "old");
@@ -552,6 +561,7 @@ it("shows layer and rule progress and labels incomplete layers with reached offs
     return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
   }));
   mount();
+  await openPicker();
   expect(await screen.findByText("Collecting · unit 2/5, rules fetched 4000")).toBeInTheDocument();
   await navigate();
   expect(await screen.findByText("OBJ-LAYER-02 · offset 4000: Last collection failed — the time limit was reached")).toBeInTheDocument();
@@ -560,13 +570,13 @@ it("keeps UUIDs out of primary names and the empty state inside content only", a
   const id = "00000000-0000-4000-8000-000000000001";
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ canCollect: false,
     sources: [{ sourceId: id, sourceName: `Panorama ${id}`, vendor: "PAN" }] }), { status: 200 })));
-  mount();
+  mount(); await openPicker();
   await screen.findByRole("button", { name: "Management server" });
   expect(screen.queryByText(new RegExp(id))).toBeNull();
   const content = screen.getByRole("region", { name: "Policy content" });
   expect(within(content).getByRole("status", { name: "No collected policy" })).toBeInTheDocument();
   expect(within(screen.getByRole("navigation")).queryByText("No assigned policy snapshot")).toBeNull();
-  expect(within(content).getByLabelText("Jump to device's policy")).toBeInTheDocument();
+  await openPicker(); expect(screen.getByLabelText("Jump to device's policy")).toBeInTheDocument();
 });
 it("keeps every collection failure sentence clear of the screen load-error guard", async () => {
   const reasons = ["TIMEOUT", "TimedOut", "JOB_DEADLINE", "HTTP_403", "AuthenticationFailed", "HostKeyRejected",
@@ -576,7 +586,7 @@ it("keeps every collection failure sentence clear of the screen load-error guard
     collection: { jobId: `job-${index}`, state: "FAILED", reason, step: 2, total: index % 2 ? 0 : 8 },
   }));
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ canCollect: false, sources }), { status: 200 })));
-  mount();
+  mount(); await openPicker();
   await screen.findByRole("button", { name: "MGR-TANGO-01" });
   const sentences = screen.getAllByText(/^Last collection/);
   expect(sentences).toHaveLength(sources.length);
@@ -590,7 +600,7 @@ it("shows a human failure and relative time once with admin-only details and tra
     sources: [{ sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "CP",
       collection: { jobId: "job-1", state: "FAILED", reason, step: 12, total: 55, collectedAt: at, hasTranscript: true } }] }), { status: 200 })));
   respond(true);
-  const view = mount();
+  const view = mount(); await openPicker();
   const sentence = await screen.findByText(/Last collection failed.*the reply was incomplete/);
   expect(sentence).toHaveTextContent("8 min ago");
   expect(screen.getAllByText(/Last collection failed/)).toHaveLength(1);
@@ -603,6 +613,7 @@ it("shows a human failure and relative time once with admin-only details and tra
   fireEvent.click(within(disclosure).getByRole("button", { name: "Download" }));
   await waitFor(() => expect(fetch).toHaveBeenCalledWith("/jobs/job-1/transcript", expect.anything()));
   view.unmount(); respond(false); mount();
+  await openPicker();
   await screen.findByText(/Last collection failed/);
   expect(screen.queryByText("Details")).toBeNull();
   expect(screen.queryByText(reason)).toBeNull();
@@ -620,6 +631,7 @@ it("refreshes opened navigation and the selected rulebase automatically after po
   });
   vi.stubGlobal("fetch", fetch); mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
+  await openPicker();
   const source = screen.getByRole("group", { name: "Policy source" });
   expect(within(source).getByText("Collecting · 6/8")).toBeInTheDocument();
   const before = fetch.mock.calls.filter(([url]) => url.includes("/policies/")).length;
@@ -636,6 +648,7 @@ it("refreshes opened navigation and the selected rulebase automatically after po
 it("jumps to a loaded assigned policy from the content header", async () => {
   mockFetch(); mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
+  await openPicker();
   fireEvent.mouseDown(screen.getByLabelText("Jump to device's policy"));
   fireEvent.click(await screen.findByRole("option", { name: "FW-TANGO-04" }));
   expect(screen.getByRole("button", { name: `Policy ${metadata.name}`, pressed: true })).toBeInTheDocument();
@@ -656,6 +669,7 @@ it.each([true, false])("gates source progress cancellation with canCancel=%s", a
     return new Response(JSON.stringify(body), { status: init?.method === "POST" ? 202 : 200 });
   });
   vi.stubGlobal("fetch", fetch); mount();
+  await openPicker();
   await screen.findByText("Collecting · 2/5");
   if (!canCancel) { expect(screen.queryByRole("button", { name: "Cancel" })).toBeNull(); return; }
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -689,7 +703,7 @@ it("reaches all 54 catalog containers even when the collection source is ineligi
     containerName: `DOM-TANGO-${i}`, name: `OBJ-POLICY-${i}`, ruleCount: i + 1 }));
   vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(input.endsWith("/sources")
     ? { sources: [], canCollect: false } : { policies, devices: metadata.targets }), { status: 200 })));
-  mount();
+  mount(); await openPicker();
   await screen.findByText("Panorama · 54 containers");
   expect(screen.getAllByRole("group", { name: "Policy container" })).toHaveLength(54);
   expect(screen.getByText("1 policies · 54 rules")).toBeInTheDocument();
@@ -706,14 +720,16 @@ it("shows the latest source job after refresh without leaking previous totals", 
   fetch.mockImplementation(async (input: string) => new Response(JSON.stringify(input.endsWith("/sources")
     ? { sources: [{ sourceId: metadata.sourceId, sourceName: metadata.sourceName, vendor: "PAN", collection: latest }], canCollect: false }
     : treeBody(input) ?? page), { status: 200 }));
-  mount();
+  mount(); await openPicker();
   expect(await screen.findByText(/failed at collection step 60 of 60/)).toBeInTheDocument();
   latest = { jobId: "job-new", state: "COMPLETED", reason: "COLLECTION_FAILED", step: 4, total: 0 };
   fireEvent.click(screen.getByRole("button", { name: "Refresh snapshots" }));
+  await openPicker();
   expect(await screen.findByText("Collected · UNKNOWN")).toBeInTheDocument();
   expect(screen.queryByText(/failed at collection/)).toBeNull();
   latest = { jobId: "job-next", state: "EXECUTING", reason: "", step: 1, total: 0 };
   fireEvent.click(screen.getByRole("button", { name: "Refresh snapshots" }));
+  await openPicker();
   expect(await screen.findByText("Collecting · 1 steps")).toBeInTheDocument();
   expect(screen.queryByText(/60 of 60/)).toBeNull();
 });
@@ -726,6 +742,7 @@ it("selects containers and policies and exports all masked pages without collect
   const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
   mount(); await navigate();
   await screen.findByRole("region", { name: "Policy rulebase" });
+  await openPicker();
   const menu = screen.getByRole("button", { name: "Selection actions" });
   fireEvent.click(menu);
   expect(await screen.findByRole("menuitem", { name: "Export selected rules (CSV)" })).toHaveAttribute("aria-disabled", "true");
@@ -752,7 +769,7 @@ it("deduplicates selected PAN policies into one authorized source collection", a
     : input.endsWith("/devices") ? { policies: [metadata, { ...metadata, id: "policy-2", name: "OBJ-POLICY-02" }], devices: metadata.targets }
     : input === "/session/status" ? { csrf_token: "synthetic-csrf" }
     : init?.method === "POST" ? { jobId: "job-selected" } : page), { status: init?.method === "POST" ? 202 : 200 }));
-  vi.stubGlobal("fetch", fetch); mount();
+  vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   const menu = await screen.findByRole("button", { name: "Selection actions" });
   fireEvent.click(menu);
   expect(await screen.findByRole("menuitem", { name: "Collect selected" })).toHaveAttribute("aria-disabled", "true");
@@ -781,7 +798,7 @@ it("collects selected CP domains sequentially and refreshes after each completio
     else body = { csrf_token: "synthetic-csrf" };
     return new Response(JSON.stringify(body), { status: init?.method === "POST" ? 202 : 200 });
   });
-  vi.stubGlobal("fetch", fetch); mount();
+  vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   fireEvent.click(await screen.findByRole("checkbox", { name: `Select ${metadata.containerName}` }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select DOM-ROMEO-02" }));
   fireEvent.click(screen.getByRole("button", { name: "Selection actions" }));
@@ -851,6 +868,7 @@ it.each(["running", "stalled", "completed", "gaps", "failed"])("renders the %s c
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ canCollect: false,
     sources: [{ sourceId: "source-progress", sourceName: "MGR-BRAVO-01", vendor: "CP", collection: job }] }), { status: 200 })));
   mount();
+  await openPicker();
   await screen.findByRole("button", { name: "MGR-BRAVO-01" });
   if (state === "running" || state === "stalled") {
     expect(within(screen.getByRole("group", { name: "Policy source" })).getByRole("status")).toHaveTextContent(/Running for 23 min · 14\/43 packages · 2,701 rules · last activity/);
@@ -885,7 +903,7 @@ it("folds an MDS card's domains and failure codes into one status line plus Deta
   expect(collectionSummaryLine(unknown, false)).toBe("2 domains: 2 collected (1 incomplete) · NAT: unknown — vendor reported a name that is not unique (1 package)");
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ canCollect: true,
     sources: [{ sourceId: "source-mds", sourceName: "MGR-BRAVO-01", vendor: "CP", collection: job }] }), { status: 200 })));
-  mount();
+  mount(); await openPicker();
   const card = await screen.findByRole("group", { name: "Policy source" });
   await within(card).findByText(/Completed with gaps \(2 units\)/);
   expect(within(card).getByText("3 domains: 1 reused, 2 collected · 2 unit failures")).toBeInTheDocument();
@@ -927,7 +945,7 @@ it("full refresh submits FULL and reused-domain progress retains the original hi
       } }], canCollect: true } : treeBody(input) ?? page;
     return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
   });
-  vi.stubGlobal("fetch", fetch); mount();
+  vi.stubGlobal("fetch", fetch); mount(); await openPicker();
   // The card shows one compact line; the per-domain list sits behind Details with GMT+3 times and the raw ISO on hover.
   expect(await screen.findByText("1 domain: 1 reused")).toBeInTheDocument();
   const card = screen.getByRole("group", { name: "Policy source" });
@@ -988,4 +1006,15 @@ it("sends sort and order to the policy rules API, resets to page 1, and shows no
 
   fireEvent.click(actionHeader());
   await waitFor(() => expect(screen.queryByText(/not evaluation order/)).toBeNull());
+});
+it("shows one top scope bar: Policy heading, the picker label of the open policy, and the not-runtime chip; the tree is not a permanent column", async () => {
+  mockFetch(); mount();
+  expect(screen.queryByRole("navigation", { name: "Management policies" })).toBeNull();
+  await navigate();
+  await screen.findByRole("region", { name: "Policy rulebase" });
+  const bar = screen.getByTestId("scope-bar");
+  expect(within(bar).getByRole("heading", { name: "Policy" })).toBeInTheDocument();
+  expect(within(bar).getByRole("button", { name: new RegExp(`${metadata.sourceName} › .*${metadata.name}`) })).toBeInTheDocument();
+  expect(within(bar).getByText("Management intent · not runtime")).toBeInTheDocument();
+  expect(screen.queryByRole("navigation", { name: "Management policies" })).toBeNull();
 });

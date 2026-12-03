@@ -48,6 +48,9 @@ final class PanSnapshotHydrator {
         }
     }
 
+    /** The items of one stored generation, through the same bounded cache the snapshot rebuild uses; unreadable throws. */
+    List<PanScopeItem> items(PanScopeLink link) { return read(link); }
+
     private List<PanScopeItem> read(PanScopeLink link) {
         String key = link.generation() + "|" + link.contentHash();
         synchronized (items) {
