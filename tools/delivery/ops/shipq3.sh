@@ -110,7 +110,7 @@ PY
   [ -n "$msg" ] || return 0
   local an ae
   an=$(git -C "$wt" config user.name 2>/dev/null || echo "nexus-ops")
-  ae=$(git -C "$wt" config user.email 2>/dev/null || echo "${OPS_NOREPLY:-noreply@localhost}")
+  ae=$(git -C "$wt" config user.email 2>/dev/null || echo "$OPS_NOREPLY")
   ( cd "$wt" && GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_COMMITTER_NAME="$an" GIT_COMMITTER_EMAIL="$ae" \
       git commit -q --no-verify -m "Auto-renumber stale migration(s) above main" -m "$msg" ) || return 1
   if [ -n "$repo" ] && [ -n "$br" ]; then
