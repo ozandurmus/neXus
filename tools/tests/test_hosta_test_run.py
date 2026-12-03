@@ -1305,15 +1305,17 @@ def test_the_driver_accepts_a_run_of_only_the_new_phases(host):
 
 @pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
 def test_pod_pytest_puts_venv_bin_on_path_and_sets_writable_home(pod, tmp_path):
-    """Subprocesses spawning `python3` or `git` resolve venv python, get safe HOME/TMPDIR/git config, and do not inherit parent TEST_* vars."""
-    env = dict(_tooling(tmp_path, pod), TEST_PYTEST="1", HOME="/nonexistent")
+    """Subprocesses spawning `python3` or `git` resolve venv python, get safe HOME/TMPDIR/git config, and do not inherit parent TEST_*/GRADLE_*/USER vars."""
+    env = dict(_tooling(tmp_path, pod), TEST_PYTEST="1", HOME="/nonexistent",
+               GRADLE_USER_HOME="/gradle-home", GRADLE_RO_DEP_CACHE="/opt/gradle-ro-cache",
+               USER="default", LOGNAME="default", LNAME="default", USERNAME="default")
     bin_dir = tmp_path / "pybin"
     bin_dir.mkdir()
     interp = bin_dir / "python"
     interp.write_text(
         FAKE_PYTHON.replace(
             'echo "python $PWD',
-            'echo "py_env PATH_HEAD=${PATH%%:*} HOME=$HOME TMPDIR=$TMPDIR GITCFG=${GIT_CONFIG_GLOBAL:-unset} LEAK_PYTEST=${TEST_PYTEST:-unset}" >> "$FAKE_LOG"\necho "python $PWD',
+            'echo "py_env PATH_HEAD=${PATH%%:*} HOME=$HOME TMPDIR=$TMPDIR GITCFG=${GIT_CONFIG_GLOBAL:-unset} LEAK_PYTEST=${TEST_PYTEST:-unset} LEAK_GRADLE=${GRADLE_USER_HOME:-unset} LEAK_RO=${GRADLE_RO_DEP_CACHE:-unset} LEAK_USER=${USER:-unset}:${LOGNAME:-unset}:${LNAME:-unset}:${USERNAME:-unset}" >> "$FAKE_LOG"\necho "python $PWD',
         )
     )
     interp.chmod(0o755)
@@ -1330,3 +1332,6 @@ def test_pod_pytest_puts_venv_bin_on_path_and_sets_writable_home(pod, tmp_path):
     gitcfg = Path(logged[0][4].split("=", 1)[1])
     assert gitcfg.is_file() and "directory = *" in gitcfg.read_text()
     assert logged[0][5] == "LEAK_PYTEST=unset"
+    assert logged[0][6] == "LEAK_GRADLE=unset"
+    assert logged[0][7] == "LEAK_RO=unset"
+    assert logged[0][8] == "LEAK_USER=unset:unset:unset:unset"
