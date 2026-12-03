@@ -18,6 +18,7 @@ import { M3Button } from "../../shell/M3Widgets";
 import { clusterModeWord, readinessReasonLabel, statusWord } from "../../shell/presenters";
 import { formatStamp, relativeAge } from "../../shell/time";
 import { m3 } from "../../theme/m3Theme";
+import { useFallbackIncidents } from "./useFallbackIncidents";
 import { FailoverIncidentsPanel, type SharedIncidents } from "../FailoverIncidentsPanel";
 import { HaPairLine } from "../HaPairLine";
 import { PanConfigSyncAction } from "../PanConfigSyncAction";
@@ -50,11 +51,14 @@ const isVirtualSystem = (unit: CpFailoverUnit) => unit.unitKind === "VIRTUAL_SYS
  * server's refusal), then Now, the checks by consequence, the virtual systems (a chassis) and the history. Everything the server
  * decides is rendered as sent; nothing here decides who may start or approve.
  */
-export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], incidents, onSelectUnit, onRefreshUnits }: {
+export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], incidents: screenIncidents, onSelectUnit, onRefreshUnits }: {
   unit: CpFailoverUnit; units: CpFailoverUnit[]; singleAdmin: boolean | null | undefined; summaryRows?: readonly CpFailoverSummary[];
   incidents?: SharedIncidents; onSelectUnit: (unitId: string) => void; onRefreshUnits: () => void;
 }) {
   const uf = useFailoverUnit({ unit, shown: true, singleAdmin, onRefreshUnits });
+  // Without a screen's read, the incidents list and the run's Release incident share this one fallback read.
+  const fallbackIncidents = useFallbackIncidents(!screenIncidents);
+  const incidents = screenIncidents ?? fallbackIncidents;
   const label = unitLabel(unit);
   const summary = summaryRows.find(row => row.unitId === unit.unitId);
   const chassis = unit.unitKind === "VSX_CHASSIS";
@@ -128,7 +132,7 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
       {sequence && <Typography variant="body2" role="status" data-sequence-state={sequence.state}>
         All virtual systems: {sequence.state === "RUNNING" ? `virtual system ${sequence.started} of ${sequence.total} running`
           : `${readinessReasonLabel(sequence.outcome ?? sequence.state)}${sequence.failedVsId ? ` (VSID ${sequence.failedVsId})` : ""}`}</Typography>}
-      {uf.run && <FailoverRunView run={uf.run} unit={unit} onChanged={() => { onRefreshUnits(); void uf.refresh(); }} />}
+      {uf.run && <FailoverRunView run={uf.run} unit={unit} incidents={incidents} onChanged={() => { onRefreshUnits(); void uf.refresh(); }} />}
       {uf.error && !dialogOpen && <Stack direction="row" spacing={1} alignItems="center"><Typography role="alert" color="error">{uf.error}</Typography>
         {uf.canRetry && <M3Button emphasis="outlined" disabled={uf.busy} onClick={uf.retry}>Retry</M3Button>}</Stack>}
     </Stack>

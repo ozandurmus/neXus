@@ -535,3 +535,23 @@ it("shows the stopped sequence with its failed VSID in words", async () => {
   expect(await screen.findByText(/Stopped: a virtual system run did not succeed \(VSID 2\)/)).toHaveAttribute("data-sequence-state", "STOPPED");
   expect(screen.queryByText(/virtual system 3 of 3/)).toBeNull();
 });
+
+it("without an incidents prop, releasing from the run view clears the incident list above it (one shared read)", async () => {
+  const incident = { incidentRef: "run-opaque", clusterId: unit.clusterId, unitId: unit.unitId, cluster_member_ref: "CLS-ROMEO-01", reason: "MUTATION_STOPPED",
+    openedAt: "2026-10-20T10:00:00Z", incidentActive: true, blocksEstate: false, unresolvedSends: 0, members: [] };
+  api.incidents.mockResolvedValueOnce({ canRelease: true, roleNote: null, incidents: [incident] }).mockResolvedValue({ canRelease: true, roleNote: null, incidents: [] });
+  api.release.mockResolvedValue({ incidentRef: "run-opaque", status: "RELEASED" });
+  api.runs.mockResolvedValue([{ runId: "run-opaque", kind: "FAILOVER", state: "STOPPED" }]);
+  api.detail.mockResolvedValue(run({ state: "STOPPED", step: "POSTCHECK", mutationPossible: true, incidentRef: "run-opaque", kind: "FAILOVER",
+    resume: { eligible: true, refusal: null, canResume: false, businessHoursInside: false, businessHours: "08:00-20:00", state: "DONE", step: "DONE", outcome: "RETURN_VERIFIED" } }));
+  setup();
+  const card = await screen.findByRole("group", { name: "Failover incident run-opaque" });
+  const runButton = await waitFor(() => { const el = document.querySelector("[data-run-release-incident] button"); expect(el).not.toBeNull(); return el as HTMLElement; });
+  expect(within(card).getByRole("button", { name: "Release incident" })).toBeInTheDocument();
+  fireEvent.click(runButton);
+  fireEvent.change(await screen.findByLabelText(/Reason/), { target: { value: "Verified out of band" } });
+  fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Release" }));
+  await waitFor(() => expect(api.release).toHaveBeenCalledWith("run-opaque", "Verified out of band"));
+  await waitFor(() => expect(screen.queryByRole("group", { name: "Failover incident run-opaque" })).toBeNull());
+  expect(document.querySelector("[data-run-release-incident]")).toBeNull();
+});
