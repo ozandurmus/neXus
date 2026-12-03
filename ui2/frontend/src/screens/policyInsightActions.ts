@@ -1,4 +1,4 @@
-import type { InsightGrade, InsightNeeds, InsightType, PolicyInsight, PolicyInsightDetail } from "../auth/adminApi";
+import type { InsightGrade, InsightNeeds, InsightOverlapDimensions, InsightType, PolicyInsight, PolicyInsightDetail } from "../auth/adminApi";
 import { readPreference, writePreference } from "../shell/preference";
 import { toCsv } from "./DeviceShared";
 import { actionWord } from "./PolicyRuleViewer";
@@ -79,6 +79,24 @@ export const COVER_ACTION_WORDS: Readonly<Record<string, string>> = {
   DIFFERENT: "At least one covering rule has another action: which rule is right is a question of intent.",
   INLINE_LAYER: "At least one covering rule is an Apply Layer rule; its inline layer's verdict is not analysed.",
 };
+/**
+ * I4: how each LISTED overlapping earlier rule lies against the rule, per match cell, in closed words only (no address, name
+ * or count of values). The words are the column names of the rule table; zones and install-on are not part of this reading.
+ */
+export const OVERLAP_DIMENSION_WORDS: Readonly<Record<string, string>> = { source: "source", destination: "destination", service: "service", application: "application" };
+export const OVERLAP_NOT_COMPUTED = "Overlap region not computed for this package.";
+export const OVERLAP_SCOPE_NOTE = "Per overlapping rule, compared cell by cell: source, destination, service and application. Zones and install-on are not part of this reading.";
+export function overlapRows(counter: Readonly<Record<string, unknown>> | undefined): InsightOverlapDimensions[] {
+  const raw = counter?.overlapDimensions;
+  return Array.isArray(raw) ? (raw as unknown[]).filter((r): r is InsightOverlapDimensions => !!r && typeof r === "object" && typeof (r as InsightOverlapDimensions).ruleId === "string") : [];
+}
+/** "covers all of <dimensions>; part of <dimensions>; not judged in: <dimensions>" for one overlapping rule; an unknown word reads UNKNOWN. */
+export function overlapRegionText(row: InsightOverlapDimensions): string {
+  const words = (list: unknown) => (Array.isArray(list) ? list : []).map(w => OVERLAP_DIMENSION_WORDS[String(w)] ?? "UNKNOWN").join(", ");
+  const whole = words(row.overlapWhole), part = words(row.overlapPart), unknown = words(row.overlapUnknown);
+  const out = [whole && `covers all of ${whole}`, part && `part of ${part}`, unknown && `not judged in: ${unknown}`].filter(Boolean);
+  return out.length ? out.join("; ") : "not judged in: UNKNOWN";
+}
 const NEEDS_WORDS: Readonly<Record<InsightNeeds, string>> = {
   NONE: "nothing", TRAFFIC_LOGS: "traffic logs", COUNTER_SAMPLES: "hit-counter samples over time", NEW_COLLECTION: "a new collection",
   VENDOR_REPORT: "the management's unused-object report", NOT_RESOLVABLE: "nothing in this design",

@@ -113,4 +113,32 @@ class NotificationRelayCredentialCliTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void mailModeShowsAndSetsOnlyThatFieldThroughTheScreensPutRoute(@TempDir Path home) throws Exception {
+        List<Seen> seen = new CopyOnWriteArrayList<>();
+        String stored = "{\"smtp_enabled\":true,\"mail_mode\":\"combined\",\"notification_identity\":\"masked\"}";
+        HttpServer server = serve(seen, stored);
+        try {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            assertEquals(0, exitAndOut(cli(home, server), out, "notifications-mail-mode")[0]);
+            assertEquals("{\"mail_mode\":\"combined\"}", out.toString(StandardCharsets.UTF_8).strip());
+            seen.clear();
+            assertEquals(0, exitAndOut(cli(home, server), new ByteArrayOutputStream(), "notifications-mail-mode", "per_type")[0]);
+            assertEquals("PUT", seen.get(1).method());
+            assertEquals("/api/v2/config/notifications", seen.get(1).path());
+            assertEquals("csrf-token-1", seen.get(1).csrf());
+            assertEquals(stored.replace("\"combined\"", "\"per_type\""), seen.get(1).body());
+        } finally {
+            server.stop(0);
+        }
+        seen.clear();
+        server = serve(seen, "{\"smtp_enabled\":true}");
+        try {
+            assertEquals(0, exitAndOut(cli(home, server), new ByteArrayOutputStream(), "notifications-mail-mode", "per_type")[0]);
+            assertEquals("{\"mail_mode\":\"per_type\",\"smtp_enabled\":true}", seen.get(1).body());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

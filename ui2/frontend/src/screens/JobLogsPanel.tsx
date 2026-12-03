@@ -41,6 +41,7 @@ import {
   downloadJobsCsv,
   downloadScriptRunOutput,
   getJobStats,
+  getScript,
   getScriptRun,
   jobFacets,
   listDevices,
@@ -537,6 +538,10 @@ export function JobLogsPanel({
   const [state, setState] = useState(pillRequest ? JOB_PILLS.find((p) => p.id === pillRequest.pill)!.states : initialState);
   const [jobType, setJobType] = useState(initialJobType);
   const [deviceId, setDeviceId] = useState("");
+  // `?script_id=<id>` narrows the list to the runs of one script (Script Execution contract 3.6); the address owns it, so
+  // the chip, the link in the script's run history and Back / Forward agree.
+  const [scriptId, setScriptId] = useState(() => urlParam("script_id") ?? "");
+  const [scriptName, setScriptName] = useState<string | null>(null);
   // The Failed pill defaults to the last seven days (B6) unless the address names a window of its own.
   const startsOnFailed = (pillRequest ? JOB_PILLS.find((p) => p.id === pillRequest.pill)!.states : initialState) === FAILED_STATES && !initialSinceHours;
   const [sinceLocal, setSinceLocal] = useState(initialSinceHours ? hoursAgoLocal(initialSinceHours) : startsOnFailed ? hoursAgoLocal(FAILED_DEFAULT_HOURS) : "");
@@ -566,6 +571,7 @@ export function JobLogsPanel({
     state: state || undefined,
     job_type: jobType || undefined,
     device_id: deviceId || undefined,
+    script_id: scriptId || undefined,
     since: localInputToIso(sinceLocal),
     until: localInputToIso(untilLocal),
     q: text.trim() || undefined,
@@ -624,7 +630,7 @@ export function JobLogsPanel({
   // Top failure reasons (B6): while the Failed state is selected, the newest failed jobs of the same window and filters are
   // read once per change of filter (not on the live-polling tick) and counted by reason.
   const reasonKey = state === FAILED_STATES
-    ? JSON.stringify({ job_type: params.job_type, device_id: params.device_id, since: params.since, until: params.until, q: params.q }) : null;
+    ? JSON.stringify({ job_type: params.job_type, device_id: params.device_id, script_id: params.script_id, since: params.since, until: params.until, q: params.q }) : null;
   const [reasons, setReasons] = useState<{ readonly top: readonly FailureReason[]; readonly read: number; readonly total: number } | "failed" | null>(null);
   useEffect(() => {
     if (reasonKey === null) { setReasons(null); return; }
@@ -641,6 +647,24 @@ export function JobLogsPanel({
     if (!pillRequest || pillRequest.seq === 0) return;
     applyState(JOB_PILLS.find((p) => p.id === pillRequest.pill)!.states);
   }, [pillRequest?.pill, pillRequest?.seq]);
+
+  // The script the chip names: its name when readable, its id otherwise (never a blank chip).
+  useEffect(() => {
+    setScriptName(null);
+    if (!scriptId) return;
+    let active = true;
+    getScript(scriptId)
+      .then((script) => { if (active) setScriptName(typeof script.name === "string" && script.name.trim() ? script.name.trim() : null); })
+      .catch(() => { if (active) setScriptName(null); });
+    return () => { active = false; };
+  }, [scriptId]);
+  // Back / Forward and an in-app link follow the address: the script filter is whatever `script_id` says now.
+  useUrlParamSync("script_id", useCallback((value: string | null) => { setScriptId(value ?? ""); setPageNumber(1); }, []));
+  const clearScriptFilter = () => {
+    setScriptId("");
+    resetToFirstPage();
+    writeUrlParams({ script_id: null }, "replace");
+  };
 
   // Back / Forward re-open or close the job detail the URL names.
   useUrlParamSync("job", useCallback((value: string | null) => setExpandedJobId(value), []));
@@ -693,7 +717,10 @@ export function JobLogsPanel({
     return isRestricted(error)
       ? <RestrictedPanel area="Job logs" />
       : <StatePanel variant="error" title="Job logs unavailable" body={errorMessage(error)} code={errorCode(error)}
-          action={<Button size="small" variant="outlined" onClick={fetchJobs} sx={{ textTransform: "none" }}>Retry</Button>} />;
+          action={<Stack direction="row" spacing={1}>
+            <Button size="small" variant="outlined" onClick={fetchJobs} sx={{ textTransform: "none" }}>Retry</Button>
+            {scriptId && <Button size="small" variant="outlined" onClick={clearScriptFilter} sx={{ textTransform: "none" }}>Remove script filter</Button>}
+          </Stack>} />;
   }
   if (page === null) return <StatePanel variant="empty" title="Job logs" body="Loading…" />;
 
@@ -701,7 +728,7 @@ export function JobLogsPanel({
   const deviceOptions = Object.entries(devices)
     .filter((entry): entry is [string, JobDeviceEntry & { name: string }] => Boolean(entry[1].name))
     .sort((a, b) => a[1].name.localeCompare(b[1].name));
-  const isDefaultFilter = state === initialState && !jobType && !deviceId && !sinceLocal && !untilLocal && !text.trim();
+  const isDefaultFilter = state === initialState && !jobType && !deviceId && !scriptId && !sinceLocal && !untilLocal && !text.trim();
   const activePill = pillForState(state);
   const counts = byState === "failed" ? null : byState;
   // The column exists only while a row on this page can open a transcript (P1-4B): an empty column says nothing.
@@ -812,6 +839,15 @@ export function JobLogsPanel({
           sx={{ m: 0 }}
         />
       </Stack>
+
+      {scriptId && (
+        <Stack direction="row" spacing={1} alignItems="center" data-testid="script-filter">
+          <Chip size="small" label={`Script: ${scriptName ?? scriptId}`} onDelete={clearScriptFilter}
+            deleteIcon={<span aria-label="Remove script filter" role="img">×</span>}
+            sx={{ borderRadius: "8px", height: 28, fontSize: 13, fontWeight: 500, bgcolor: m3.scHigh, color: m3.onSurface }} />
+          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>script_run jobs of this script only</Typography>
+        </Stack>
+      )}
 
       {(!page.targetSortable || page.idsOnlySearch) && (
         <Typography variant="caption" data-masked-note sx={{ color: m3.onSurfaceVar, mt: -1 }}>

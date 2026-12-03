@@ -52,6 +52,13 @@ export interface PathSecurity {
   readonly deciding_rule: PathRule | null;
   readonly undecidable_rules: readonly PathRule[];
 }
+/** A rule the hop's access evaluation left out as proven expired: identity, or only the withheld marker for a caller without policy_read. */
+export interface PathSkippedRule {
+  readonly rule_id?: string | null;
+  readonly rule_number?: number | null;
+  readonly rule_name?: string | null;
+  readonly rule_identity?: string;
+}
 export interface PathHop {
   readonly hop_index: number;
   readonly node_id: string;
@@ -68,6 +75,10 @@ export interface PathHop {
   readonly nat: PathNat | null;
   readonly security: PathSecurity | null;
   readonly post_nat_security: PathSecurity | null;
+  /** Rules skipped because every schedule they use had ended (capped list, full count, instant judged at); absent = none reported. */
+  readonly skipped_expired_rules?: readonly PathSkippedRule[];
+  readonly skipped_expired_total?: number;
+  readonly skipped_expired_as_of?: string | null;
   readonly policy_stale: boolean;
   readonly policy_collected_at: string | null;
   readonly own_verdict: string;

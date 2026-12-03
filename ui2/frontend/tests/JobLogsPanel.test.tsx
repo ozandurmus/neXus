@@ -246,3 +246,72 @@ it("keeps the Target sort and the full search when the page is not masked", asyn
   expect(screen.queryByText(MASKED_SEARCH_NOTE, { exact: false })).toBeNull();
   expect(screen.getByPlaceholderText("job id, device id or reason…")).toBeInTheDocument();
 });
+
+// Script Execution contract 3.6: the Jobs screen filtered on one script's runs. Synthetic ids only.
+describe("script_id filter (runs of one script)", () => {
+  function stubScriptApi(scriptAnswer: { status: number; body: unknown }, calls: string[]) {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      calls.push(url);
+      if (url.startsWith("/api/v2/jobs/facets")) return Promise.resolve(new Response(JSON.stringify({ states: ["COMPLETED"], job_types: ["script_run"] })));
+      if (url.startsWith("/api/v2/jobs/stats")) return Promise.resolve(new Response(JSON.stringify({ total: 0, total_24h: 0, completed_24h: 0, failed_24h: 0, running: 0 })));
+      if (url.startsWith("/api/v2/jobs")) {
+        return Promise.resolve(new Response(JSON.stringify({ items: [{ job_id: "job-s-1", job_type: "script_run", state: "COMPLETED", target_kind: "script", device_name: "nightly-audit" }], page: 1, page_size: 50, total: 1 })));
+      }
+      if (url === "/api/v2/scripts/scr-alpha-01") return Promise.resolve(new Response(JSON.stringify(scriptAnswer.body), { status: scriptAnswer.status }));
+      if (url === "/devices") return Promise.resolve(new Response(JSON.stringify({ devices: [] })));
+      return Promise.resolve(new Response("{}", { status: 404 }));
+    }));
+  }
+
+  it("reads script_id from the address, sends it, names the script in a chip and removes it", async () => {
+    window.history.replaceState(null, "", "/?screen=operations&tab=jobs&script_id=scr-alpha-01");
+    const calls: string[] = [];
+    stubScriptApi({ status: 200, body: { script_id: "scr-alpha-01", name: "nightly-audit" } }, calls);
+
+    render(<JobLogsPanel />);
+
+    const chip = await screen.findByText("Script: nightly-audit");
+    expect(chip).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((u) => u.startsWith("/api/v2/jobs?") && u.includes("script_id=scr-alpha-01") && u.includes("page=1") && u.includes("page_size=50"))).toBe(true));
+
+    fireEvent.click(screen.getByRole("img", { name: "Remove script filter" }));
+
+    await waitFor(() => expect(screen.queryByText("Script: nightly-audit")).toBeNull());
+    expect(window.location.search).not.toContain("script_id");
+    const before = calls.length;
+    await waitFor(() => expect(calls.slice(before - 1).some((u) => u.startsWith("/api/v2/jobs?") && !u.includes("script_id"))).toBe(true));
+  });
+
+  it("shows the id, never a blank chip, when the script name cannot be read", async () => {
+    window.history.replaceState(null, "", "/?script_id=scr-alpha-01");
+    stubScriptApi({ status: 403, body: { error: "forbidden" } }, []);
+
+    render(<JobLogsPanel />);
+
+    expect(await screen.findByText("Script: scr-alpha-01")).toBeInTheDocument();
+  });
+
+  it("follows an in-app change of the address to another script", async () => {
+    window.history.replaceState(null, "", "/?script_id=scr-alpha-01");
+    const calls: string[] = [];
+    stubScriptApi({ status: 200, body: { script_id: "scr-alpha-01", name: "nightly-audit" } }, calls);
+    render(<JobLogsPanel />);
+    await screen.findByText("Script: nightly-audit");
+
+    window.history.replaceState(null, "", "/?script_id=scr-bravo-02");
+    window.dispatchEvent(new Event("nx:urlchange"));
+
+    expect(await screen.findByText("Script: scr-bravo-02")).toBeInTheDocument();
+    await waitFor(() => expect(calls.some((u) => u.startsWith("/api/v2/jobs?") && u.includes("script_id=scr-bravo-02"))).toBe(true));
+  });
+
+  it("offers no chip without a script_id", async () => {
+    const calls: string[] = [];
+    stubScriptApi({ status: 200, body: {} }, calls);
+    render(<JobLogsPanel />);
+    await screen.findByText("1–1 of 1 jobs");
+    expect(screen.queryByTestId("script-filter")).toBeNull();
+    expect(calls.some((u) => u.includes("script_id"))).toBe(false);
+  });
+});

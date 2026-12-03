@@ -15,6 +15,7 @@ import org.springframework.stereotype.Service;
 import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonProperty;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.platform.ScriptExecutionJob;
 
 /**
  * Jobs screen reads. Product Owner P0 (2026-09-22, backlog
@@ -88,17 +89,24 @@ public final class JobLogQueryService {
      */
     public record JobQuery(Optional<String> state, Optional<String> jobType, Optional<String> deviceId,
             Optional<Instant> since, Optional<Instant> until, Optional<String> text, int page, int pageSize,
-            Optional<String> sort, Optional<String> order, boolean masked) {
+            Optional<String> sort, Optional<String> order, boolean masked, Optional<String> scriptId) {
 
         public JobQuery(Optional<String> state, Optional<String> jobType, Optional<String> deviceId,
                 Optional<Instant> since, Optional<Instant> until, Optional<String> text, int page, int pageSize) {
-            this(state, jobType, deviceId, since, until, text, page, pageSize, Optional.empty(), Optional.empty(), false);
+            this(state, jobType, deviceId, since, until, text, page, pageSize, Optional.empty(), Optional.empty(), false,
+                    Optional.empty());
         }
 
         public JobQuery(Optional<String> state, Optional<String> jobType, Optional<String> deviceId,
                 Optional<Instant> since, Optional<Instant> until, Optional<String> text, int page, int pageSize,
                 Optional<String> sort, Optional<String> order) {
-            this(state, jobType, deviceId, since, until, text, page, pageSize, sort, order, false);
+            this(state, jobType, deviceId, since, until, text, page, pageSize, sort, order, false, Optional.empty());
+        }
+
+        public JobQuery(Optional<String> state, Optional<String> jobType, Optional<String> deviceId,
+                Optional<Instant> since, Optional<Instant> until, Optional<String> text, int page, int pageSize,
+                Optional<String> sort, Optional<String> order, boolean masked) {
+            this(state, jobType, deviceId, since, until, text, page, pageSize, sort, order, masked, Optional.empty());
         }
 
         public JobQuery {
@@ -106,8 +114,21 @@ public final class JobLogQueryService {
             pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, pageSize));
             sort = sort == null ? Optional.empty() : sort.map(String::strip).filter(s -> !s.isEmpty());
             order = order == null ? Optional.empty() : order.map(String::strip).filter(s -> !s.isEmpty());
+            scriptId = scriptId == null ? Optional.empty() : scriptId.map(String::strip).filter(s -> !s.isEmpty());
+            // An id that is not a valid identifier is refused (the controller answers 400); an unknown valid id is an
+            // empty page, never an error. The id is opaque: exact equality only, and it is never echoed back.
+            scriptId.ifPresent(id -> {
+                if (!isValidScriptId(id)) {
+                    throw new IllegalArgumentException("script_id must be a valid identifier");
+                }
+            });
             orderByOf(sort.orElse(""), order.orElse(""), masked);
         }
+    }
+
+    /** The same identifier shape the Script Execution routes accept for a script id. */
+    public static boolean isValidScriptId(String id) {
+        return id != null && !id.isBlank() && id.length() <= 128 && id.matches("[A-Za-z0-9._:-]+");
     }
 
     /**
@@ -503,7 +524,14 @@ public final class JobLogQueryService {
                 bindings.addAll(states);
             }
         });
-        query.jobType().filter(s -> !s.isBlank()).ifPresent(s -> {
+        query.scriptId().ifPresent(id -> {
+            // The runs of one script: the job type is forced to script_run (a job_type filter beside it is not applied),
+            // and target_ref is <script_id>@<version>, so the script is the part before the '@', by exact equality.
+            clauses.add("(j.job_type = ? and j.target_kind = 'script' and split_part(j.target_ref, '@', 1) = ?)");
+            bindings.add(ScriptExecutionJob.CAPABILITY);
+            bindings.add(id);
+        });
+        query.jobType().filter(s -> !s.isBlank()).filter(s -> query.scriptId().isEmpty()).ifPresent(s -> {
             // An exact type, or a vendor-neutral suffix (Overview links: "inventory_collect" matches
             // cp_inventory_collect and pan_inventory_collect; "backup" matches every *_backup type).
             clauses.add("(j.job_type = ? or j.job_type like ?)");

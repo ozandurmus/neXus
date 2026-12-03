@@ -1034,6 +1034,15 @@
       "priority": "P1",
       "target": "docs/design/FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md",
       "note": ""
+    },
+    {
+      "id": "notification__combined_alert_digest",
+      "category": "notification",
+      "title": "Notification: one combined alert mail per send cycle and recipient set instead of one mail per type (notification.mail.mode combined|per_type)",
+      "status": "in_progress",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }

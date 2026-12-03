@@ -35,13 +35,13 @@ public class NotificationSettingsStore {
                 + "syslog_enabled = {0}, syslog_host = {1}, syslog_port = {2}, syslog_protocol = {3}, syslog_facility = {4}, "
                 + "smtp_enabled = {5}, smtp_host = {6}, smtp_port = {7}, smtp_starttls = {8}, smtp_from = {9}, smtp_to = {10}, "
                 + "forward_audit_to_syslog = {11}, notify_job_failure = {12}, notification_identity = {14}, "
-                + "smtp_credential_ref = {15}, "
+                + "smtp_credential_ref = {15}, mail_mode = {16}, "
                 + "updated_at = now(), updated_by = {13} "
                 + "where settings_id = 'default'",
                 s.syslogEnabled(), blankToNull(s.syslogHost()), s.syslogPort(), s.syslogProtocol(), s.syslogFacility(),
                 s.smtpEnabled(), blankToNull(s.smtpHost()), s.smtpPort(), s.smtpStarttls(), blankToNull(s.smtpFrom()),
                 blankToNull(s.smtpTo()), s.forwardAuditToSyslog(), s.notifyJobFailure(), actorFingerprint,
-                s.notificationIdentity(), blankToNull(s.smtpCredentialRef()));
+                s.notificationIdentity(), blankToNull(s.smtpCredentialRef()), s.mailMode());
             for (NotificationRoute route : s.routes()) {
                 dsl.execute("update notification_routes set enabled = {0}, recipients = {1}, updated_at = now(), "
                         + "updated_by = {2} where type = {3}", route.enabled(), blankToNull(route.recipients()),
@@ -94,6 +94,8 @@ public class NotificationSettingsStore {
                 instant(updated), routes,
                 "raw".equals(r.get("notification_identity", String.class)) ? NotificationSettings.IDENTITY_RAW
                         : NotificationSettings.IDENTITY_MASKED,
-                r.get("smtp_credential_ref", String.class));
+                r.get("smtp_credential_ref", String.class),
+                "per_type".equals(r.get("mail_mode", String.class)) ? NotificationSettings.MAIL_MODE_PER_TYPE
+                        : NotificationSettings.MAIL_MODE_COMBINED);
     }
 }

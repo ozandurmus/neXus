@@ -49,7 +49,7 @@ class PolicyPartialShadowPanDifferentialTest {
                 expected.put(id, new PolicyPartialShadow.Partial(PolicyPartialShadow.PARTIAL, null, List.copyOf(overlapping), sameAction));
                 if (sameAction) same++; else different++;
             }
-            assertEquals(expected, result.rules(), "I4 differs from the enumeration in trial " + index);
+            assertEquals(expected, PolicyPartialShadowTest.withoutDimensions(result.rules()), "I4 differs from the enumeration in trial " + index);
             for (var e : result.rules().entrySet()) {
                 assertTrue(t.byId().get(e.getKey()).readable(), "only a readable rule is a subject: trial " + index);
                 for (Rule o : e.getValue().overlapping()) {
@@ -68,7 +68,7 @@ class PolicyPartialShadowPanDifferentialTest {
                         assertEquals(PolicyPartialShadow.BUDGET, e.getValue().reason());
                         assertFalse(e.getValue().sameAction());
                         assertTrue(e.getValue().overlapping().isEmpty());
-                    } else assertEquals(expected.get(e.getKey()), e.getValue(), "wrong I4 " + e.getKey() + " at work " + b[0] + " in trial " + index);
+                    } else assertEquals(expected.get(e.getKey()), PolicyPartialShadowTest.withoutDimensions(Map.of(e.getKey(), e.getValue())).get(e.getKey()), "wrong I4 " + e.getKey() + " at work " + b[0] + " in trial " + index);
                 }
                 assertTrue(limited.partial() <= result.partial() && limited.differentAction() <= result.differentAction(), "trial " + index);
             }

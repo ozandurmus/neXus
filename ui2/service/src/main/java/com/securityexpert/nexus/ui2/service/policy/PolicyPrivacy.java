@@ -116,7 +116,7 @@ public final class PolicyPrivacy {
         if (key.equals("observedSource") || key.equals("observedDestination"))
             return text.matches("[0-9.]+(?:/[0-9]{1,2})?") ? ips.maskText(text) : "Withheld in AIView";
         if (key.equals("observedService")) return text.matches("(?:tcp|udp)/[0-9]{1,5}(?:-[0-9]{1,5})?") ? text : "UNKNOWN";
-        if (Set.of("periodStart", "periodEnd", "firstTime", "lastTime").contains(key)) {
+        if (Set.of("periodStart", "periodEnd", "firstTime", "lastTime", "schedulesAsOf").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return ""; }
         }
         if (key.equals("objectReason")) return objectUsageReason(text);
@@ -176,6 +176,7 @@ public final class PolicyPrivacy {
         if (key.equals("reorderResult")) return PolicyReorder.OFFERED.contains(text) ? text : "UNKNOWN";
         if (key.equals("equivalence")) return PolicyReorder.EQUIVALENCE.contains(text) ? text : PolicyReorder.NOT_PROVEN;
         if (key.equals("crossedReason")) return PolicyReorder.CROSSED_REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("overlapWhole") || key.equals("overlapPart") || key.equals("overlapUnknown")) return PolicyPartialShadow.DIMENSION_WORDS.contains(text) ? text : "UNKNOWN";
         if (key.equals("insightCaveats")) return PolicyInsights.INSTALL_STATE_NOT_VERIFIED.equals(text) ? text : "UNKNOWN";
         if (key.equals("insightScope")) return Set.of("package", "domain").contains(text) ? text : "UNKNOWN";
         if (key.equals("insightRole")) return Set.of("subject", "covering", "overlapping", "promoteAbove", "crossed", "merged").contains(text) ? text : "UNKNOWN";

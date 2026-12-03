@@ -24,7 +24,7 @@ import {
 } from "./PathDiagram";
 import { HopDeviceBadge, HopDeviceCheck, PathValidationPanel } from "./PathValidationPanel";
 import { hopValidation, verifiedBranchId, type ValidationHopView } from "./pathValidationWords";
-import { VERDICT_SENTENCE, branchEndCode, dependsOn, explain, ruleLabel, ruleWithheld, verdictTone, verdictWord } from "./pathWords";
+import { VERDICT_SENTENCE, branchEndCode, dependsOn, explain, ruleLabel, ruleWithheld, skippedExpiredNote, verdictTone, verdictWord } from "./pathWords";
 import type { PathVerification } from "./usePathValidation";
 
 export {
@@ -331,6 +331,7 @@ export function HopCard({
           {explain("STALE_OR_OUT_OF_SYNC_POLICY")}
         </Typography>
       )}
+      <SkippedExpired hop={hop} />
       <Typography variant="body1" data-testid={`hop-${hop.hop_index}-reason`} sx={{ color: m3.onSurface }}>
         {explain(hop.verdict_reason)}
       </Typography>
@@ -375,6 +376,19 @@ function ReturnHopRow({ hop }: { readonly hop: PathReturnHop }) {
       <Typography component="span" variant="body2"><RouteText route={hop.route} /> · out <EndpointText e={hop.egress} /></Typography>
       {hop.reasons.length > 0 && <Typography component="span" variant="body2" sx={{ color: m3.onSurfaceVar }}>{hop.reasons.map(explain).join(" ")}</Typography>}
     </Box>
+  );
+}
+
+/** One line per hop that skipped rules whose every schedule had ended; a hop that skipped none prints nothing. */
+function SkippedExpired({ hop }: { readonly hop: PathHop }) {
+  const note = skippedExpiredNote(hop);
+  if (!note) return null;
+  return (
+    <Typography variant="body2" data-testid={`hop-${hop.hop_index}-skipped-expired`} sx={{ color: m3.onSurfaceVar }}>
+      {note.lead} {note.asOf ? <Timestamp at={note.asOf} age={false} /> : "an unknown time"}
+      {note.named.length > 0 ? <>: {note.named.join("; ")}</> : null}
+      {note.more > 0 && note.named.length > 0 ? <>{" "}<Box component="span" data-testid={`hop-${hop.hop_index}-skipped-expired-more`}>+{note.more} more</Box></> : null}
+    </Typography>
   );
 }
 

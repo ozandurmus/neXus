@@ -207,4 +207,74 @@ class JobLogControllerTest {
         }
         org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).query(any());
     }
+
+    @Test
+    void scriptIdFilterReachesTheQueryAnInvalidIdIs400AndTheMaskedViewKeepsItsProjection() {
+        var jobs = mock(JobLogQueryService.class);
+        var masking = mock(PrivacyMaskingResponseBodyAdvice.class);
+        var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
+        when(jobs.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        when(jobs.exportCsv(any())).thenReturn("");
+        when(jobs.exportRows(any())).thenReturn(List.of());
+        var request = new MockHttpServletRequest();
+
+        // A valid id, even an unknown one, is a normal page (never 404) and reaches the query as given.
+        org.junit.jupiter.api.Assertions.assertEquals(200, controller.listJobs("failed", null, null, "2026-11-20T10:00:00Z",
+                null, null, 1, 50, null, null, false, "script-synthetic-1", request).getStatusCode().value());
+        var captor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
+        org.mockito.Mockito.verify(jobs).query(captor.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(Optional.of("script-synthetic-1"), captor.getValue().scriptId());
+        org.junit.jupiter.api.Assertions.assertEquals(Optional.of("failed"), captor.getValue().state());
+        assertTrue(captor.getValue().since().isPresent());
+
+        // An id that is not a valid identifier is 400, on the list and on the export, and nothing is queried for it.
+        for (String bad : List.of("a b", "x'; drop table jobs;--", "a@1", "x".repeat(129))) {
+            org.junit.jupiter.api.Assertions.assertEquals(400, controller.listJobs(null, null, null, null, null, null, 1,
+                    50, null, null, false, bad, request).getStatusCode().value(), bad);
+            org.junit.jupiter.api.Assertions.assertEquals(400, controller.exportCsv(null, null, null, null, null, null,
+                    null, null, bad, request).getStatusCode().value(), bad);
+        }
+        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.times(1)).query(any());
+        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).exportCsv(any());
+
+        // The export takes the same filter.
+        org.junit.jupiter.api.Assertions.assertEquals(200, controller.exportCsv(null, null, null, null, null, null, null,
+                null, "script-synthetic-1", request).getStatusCode().value());
+        var exportCaptor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
+        org.mockito.Mockito.verify(jobs).exportCsv(exportCaptor.capture());
+        org.junit.jupiter.api.Assertions.assertEquals(Optional.of("script-synthetic-1"), exportCaptor.getValue().scriptId());
+    }
+
+    @Test
+    void theMaskedViewGetsTheSameMaskedProjectionForAScriptFilterAndTheFilterValueIsNotEchoed() {
+        var jobs = mock(JobLogQueryService.class);
+        byte[] key = "01234567890123456789012345678901".getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        var masking = new PrivacyMaskingResponseBodyAdvice(
+                new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(key),
+                new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(key));
+        var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
+        Instant at = Instant.parse("2026-11-20T10:00:00Z");
+        when(jobs.exportRows(any())).thenReturn(List.of(
+                new JobEvent("j-scr", "script_run", null, "script-raw-name-quebec", "COMPLETED", "SUCCESS", null, at,
+                        null, null, false, null, "script", "script-synthetic-1@1")));
+        var replay = new MockHttpServletRequest();
+        replay.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+
+        var response = controller.exportCsv(null, null, null, null, null, null, null, null, "script-synthetic-1", replay);
+
+        org.junit.jupiter.api.Assertions.assertEquals(200, response.getStatusCode().value());
+        String csv = new String(response.getBody(), java.nio.charset.StandardCharsets.UTF_8);
+        assertFalse(csv.contains("script-raw-name-quebec"), "raw script name reached the aiview CSV: " + csv);
+        assertFalse(csv.contains("script-synthetic-1"), "the filter value is not echoed: " + csv);
+        var captor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
+        org.mockito.Mockito.verify(jobs).exportRows(captor.capture());
+        assertTrue(captor.getValue().masked());
+        org.junit.jupiter.api.Assertions.assertEquals(Optional.of("script-synthetic-1"), captor.getValue().scriptId());
+
+        // The JSON page for aiview: the same masked page object, the request filter is not part of its fields.
+        when(jobs.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        var page = controller.listJobs(null, null, null, null, null, null, 1, 50, null, null, false,
+                "script-synthetic-1", replay).getBody();
+        assertFalse(String.valueOf(page).contains("script-synthetic-1"), String.valueOf(page));
+    }
 }

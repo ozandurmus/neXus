@@ -65,6 +65,15 @@ describe("NotificationSettingsPanel", () => {
     expect(screen.getByText("Only a Security Admin can change this setting.")).toBeInTheDocument();
   });
 
+  it("defaults to one combined alert mail and saves per_type only after an explicit choice", async () => {
+    render(<NotificationSettingsPanel />);
+    const combined = await screen.findByRole("radio", { name: "One combined mail per cycle (recommended)" });
+    expect(combined).toBeChecked();
+    fireEvent.click(screen.getByRole("radio", { name: "One mail per notification type" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ mail_mode: "per_type" })));
+  });
+
   describe("relay credential", () => {
     // Built at runtime: a secret-shaped value must never be a literal in the tree.
     const planted = ["pw", Math.random().toString(36).slice(2), Date.now().toString(36)].join("-");

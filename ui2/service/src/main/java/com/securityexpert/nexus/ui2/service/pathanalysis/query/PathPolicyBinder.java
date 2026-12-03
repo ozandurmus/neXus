@@ -44,6 +44,8 @@ public final class PathPolicyBinder {
     public static final Duration MAX_POLICY_AGE = Duration.ofHours(24);
     static final String CONTEXT_PHYSICAL = "physical";
     private static final int PREPARED_KEPT = 16;
+    /** A prepared view judges schedules at its preparation instant; it is reused only while that instant is this close to the query's. */
+    static final Duration PREPARED_REUSE = Duration.ofMinutes(15);
 
     private final PathPolicyCatalog catalog;
 
@@ -51,7 +53,7 @@ public final class PathPolicyBinder {
             HopPolicyEvaluator.Binding binding) {
     }
 
-    private record PreparedEntry(WeakReference<PolicySnapshot> snapshot, HopPolicyEvaluator.Prepared prepared) {
+    private record PreparedEntry(WeakReference<PolicySnapshot> snapshot, HopPolicyEvaluator.Prepared prepared, Instant asOf) {
     }
 
     private final Map<PreparedKey, PreparedEntry> prepared = new LinkedHashMap<>(16, 0.75f, true);
@@ -135,7 +137,7 @@ public final class PathPolicyBinder {
                 .anyMatch(t -> t.deviceId().equals(deviceId) && t.context().equals(context.get())
                         && "OUT_OF_SYNC".equals(t.syncStatus()));
         boolean stale = outOfSync || collectedAt.isEmpty() || collectedAt.get().plus(MAX_POLICY_AGE).isBefore(now);
-        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding), collectedAt, stale);
+        return new HopPolicySource.Bound(prepare(policyId, snapshot, device, binding, now), collectedAt, stale);
     }
 
     private static boolean targets(PolicySnapshot.Metadata m, String deviceId, String context) {
@@ -154,18 +156,20 @@ public final class PathPolicyBinder {
     }
 
     private HopPolicyEvaluator.Prepared prepare(String policyId, PolicySnapshot snapshot, HopPolicyEvaluator.Device device,
-            HopPolicyEvaluator.Binding binding) {
+            HopPolicyEvaluator.Binding binding, Instant now) {
         var key = new PreparedKey(policyId, device.deviceId(), device.context(), device.panSerial(), binding);
         synchronized (prepared) {
             PreparedEntry entry = prepared.get(key);
-            if (entry != null && entry.snapshot().get() == snapshot) {
+            if (entry != null && entry.snapshot().get() == snapshot && !now.isBefore(entry.asOf()) && !entry.asOf().plus(PREPARED_REUSE).isBefore(now)) {
                 return entry.prepared();
             }
         }
         // Prepared outside the lock: a large policy must not hold every other query.
-        HopPolicyEvaluator.Prepared made = HopPolicyEvaluator.prepare(snapshot, device, binding);
+        // Schedules are judged at the query's instant (the Policy lookup's rule: a rule is left out only when proven expired).
+        HopPolicyEvaluator.Prepared made = HopPolicyEvaluator.prepare(snapshot, device, binding, HopPolicyEvaluator.DEFAULT_WORK, now,
+                catalog.scheduleObjects(snapshot));
         synchronized (prepared) {
-            prepared.put(key, new PreparedEntry(new WeakReference<>(snapshot), made));
+            prepared.put(key, new PreparedEntry(new WeakReference<>(snapshot), made, now));
             while (prepared.size() > PREPARED_KEPT) {
                 prepared.remove(prepared.keySet().iterator().next());
             }

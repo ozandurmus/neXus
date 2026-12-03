@@ -87,13 +87,15 @@ export interface PolicyInsight {
   /**
    * I10: the counter evidence (hits, first/last hit, source, collection time, window); I11/I12: counts; I3: coveringRules
    * and coverAction (SAME | DIFFERENT | INLINE_LAYER), or unionReason when the work budget ran out; I4: overlappingRules and
-   * moreOverlapping (the overlapping rules listed are capped at 10), or partialReason when the work budget ran out; I7:
+   * moreOverlapping (the overlapping rules listed are capped at 10) and overlapDimensions (per listed rule, a closed per-dimension summary; absent when not computed), or partialReason when the work budget ran out; I7:
    * reorderResult (SAFE | SAFE_INSPECTION_CHANGES), equivalence (EQUIVALENT | CHANGES | NOT_PROVEN), crossedRules,
    * moreCrossed, decidingRules, changedRules, changedBoxes and crossedProof (per rule: ruleId, crossedReason, inspectionChanges),
    * or reorderReason when the work budget ran out.
    */
   counter: Record<string, string | number | boolean | string[] | null>;
 }
+/** I4: how one listed overlapping earlier rule lies against the rule, per cell (source, destination, service, application): the three lists are closed words. */
+export interface InsightOverlapDimensions { ruleId: string; overlapWhole: string[]; overlapPart: string[]; overlapUnknown: string[] }
 
 export interface PolicyInsightWaiting {
   blockingRuleId: string | null;
@@ -360,8 +362,12 @@ export interface PolicyLookupDecision {
   decidingRule: PolicyLookupRule | null; undecidableRules: PolicyLookupRule[];
 }
 
+/** A rule the lookup left out because every schedule it names is proven expired (skippedExpiredTotal counts all of them; the rows are capped). */
+export interface PolicyLookupSkippedRule { ruleId: string; number: number; name: string }
 export interface PolicyLookupResult extends PolicyLookupDecision {
   policyId: string; collectedAt: string; limitations: string;
+  /** The instant rule schedules were judged at (absent from a result stored before it existed). */
+  schedulesAsOf?: string; skippedExpiredRules?: PolicyLookupSkippedRule[]; skippedExpiredTotal?: number;
   query: { querySource: string; queryDestination: string; queryService: string };
   parts: (PolicyLookupDecision & { querySource: string; queryDestination: string })[];
 }

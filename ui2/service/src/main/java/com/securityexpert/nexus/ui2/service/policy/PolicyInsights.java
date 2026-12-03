@@ -443,9 +443,28 @@ public final class PolicyInsights {
         refs.add(subject);
         for (Rule c : partial.overlapping().subList(0, Math.min(MAX_OVERLAPPING, partial.overlapping().size())))
             refs.add(new RuleRef(c.id(), c.number(), c.name(), "overlapping"));
+        Map<String, Object> counter = new LinkedHashMap<>();
+        counter.put("overlappingRules", partial.overlapping().size());
+        counter.put("moreOverlapping", Math.max(0, partial.overlapping().size() - MAX_OVERLAPPING));
+        overlapDimensions(partial, counter);
         out.add(new Insight(id, "I4", PROVEN, "package", List.copyOf(refs), List.of(), PROVEN, NONE, List.of(INSTALL_STATE_NOT_VERIFIED),
-            List.of(I4_PARTIAL), Map.of("overlappingRules", partial.overlapping().size(),
-                "moreOverlapping", Math.max(0, partial.overlapping().size() - MAX_OVERLAPPING))));
+            List.of(I4_PARTIAL), Collections.unmodifiableMap(counter)));
+    }
+
+    /**
+     * The I4 overlap region as a closed per-dimension summary: per listed overlapping rule its id and the dimensions
+     * (source, destination, service, application) in which it covers the subject wholly, in part, or could not be judged.
+     * Words only, no value and no count of values. Absent when the engine produced none.
+     */
+    private static void overlapDimensions(PolicyPartialShadow.Partial partial, Map<String, Object> counter) {
+        if (partial.dimensions().isEmpty()) return;
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (var d : partial.dimensions()) {
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("ruleId", d.ruleId()); row.put("overlapWhole", d.whole()); row.put("overlapPart", d.part()); row.put("overlapUnknown", d.unknown());
+            rows.add(Collections.unmodifiableMap(row));
+        }
+        counter.put("overlapDimensions", List.copyOf(rows));
     }
 
     /**

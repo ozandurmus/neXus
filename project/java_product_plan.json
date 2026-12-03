@@ -176,6 +176,7 @@
     "failover_controlled_execution__ha_pair_detail_state": "java_feature",
     "failover_screens__revoke_before_run": "java_feature",
     "policy_schedule_expiry_margin__zone_matrix": "java_feature",
+    "schedule_objects__trace_skip_proven_expired": "java_feature",
     "rule_object_usage__other_rule_rows_unknown": "java_feature",
     "rule_object_usage__log_time_zone_offsets": "java_feature",
     "rule_object_usage__bind_rows_by_rule_identity": "java_feature",
@@ -480,6 +481,7 @@
     "recertification_council__convene": "java_feature",
     "policy_collection_gaps__pre12_counts": "java_feature",
     "policy_collection_gaps__pre12_widen_po": "java_feature",
+    "policy_collection_gaps__lookup_skips_proven_expired": "java_feature",
     "policy_collection_gaps__object_duplicate_sets": "java_feature",
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run": "agent_operations",
     "policy_change_event_trigger__fact_check": "java_feature",
@@ -491,6 +493,7 @@
     "script_execution_module__create_form_next_fires": "java_feature",
     "script_execution_module__slice3_notify": "java_feature",
     "script_execution_module__slice4_screen_cli": "java_feature",
+    "script_execution_module__runs_in_jobs_filter": "java_feature",
     "aiview_masking_leak_audit__get_route_sweep": "java_debt",
     "aiview_masking_leak_audit__non_get_sweep": "java_debt",
     "aiview_masking_leak_audit__masker_oracles": "java_debt",
@@ -580,7 +583,9 @@
     "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature",
     "failover_controlled_execution__run_view_words": "java_feature",
     "failover_controlled_execution__fortigate_execution": "java_feature",
-    "zone_matrix_delivery__first_observed_future_filter": "java_feature"
+    "zone_matrix_delivery__first_observed_future_filter": "java_feature",
+    "policy_insights_p2__i4_overlap_dimensions": "java_feature",
+    "notification__combined_alert_digest": "java_feature"
   },
   "converted_lessons": [
     {

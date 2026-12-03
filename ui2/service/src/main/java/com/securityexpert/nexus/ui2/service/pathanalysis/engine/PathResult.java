@@ -6,6 +6,7 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator;
 import com.securityexpert.nexus.ui2.service.policy.HopPolicyEvaluator.Tuple;
 
 /**
@@ -93,14 +94,17 @@ public record PathResult(PathQuery query, String topologySnapshotId, Instant com
      * {@code verdict} is its place in the lattice: {@code CONDITIONAL} when an earlier hop is UNKNOWN and the own
      * evaluation is decided. {@code postNatSecurity} is present only for a Check Point hop with destination NAT.
      * When {@code policyStale}, the security fields are the last-known evaluation shown as context only.
+     * {@code skippedExpired}: the rules the access evaluation left out because every schedule they use is proven expired,
+     * with the instant that was judged at (empty when no access evaluation ran).
      */
     public record Hop(int index, String nodeId, String nodeKind, String vendor, String context,
             Optional<String> routingTable, Optional<String> deviceId, Endpoint ingress, Endpoint egress, Tuple packetIn,
             Tuple packetOut, Optional<RouteUsed> route, Optional<NatApplied> nat, Optional<Security> security,
             Optional<Security> postNatSecurity, boolean policyStale, Optional<Instant> policyCollectedAt,
             String ownVerdict, String verdict, String reason, List<String> reasons, List<String> caveats,
-            List<String> notes, Set<String> flags) {
+            List<String> notes, Set<String> flags, Optional<HopPolicyEvaluator.ExpiredSkip> skippedExpired) {
         public Hop {
+            skippedExpired = skippedExpired == null ? Optional.empty() : skippedExpired;
             reasons = List.copyOf(reasons);
             caveats = List.copyOf(caveats);
             notes = List.copyOf(notes);

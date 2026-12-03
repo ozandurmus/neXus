@@ -8,6 +8,7 @@ import com.securityexpert.nexus.ui2.service.privacy.*;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneCheckPointScopeTest.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneTest.NOW;
+import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneTest.cell;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneTest.cpSection;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneTest.object;
 import static org.junit.jupiter.api.Assertions.*;
@@ -29,6 +30,13 @@ class PolicyPartialShadowTest {
     static PolicyPartialShadow.Result partial(PolicySnapshot snapshot) {
         var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
         return PolicyPartialShadow.analyze(snapshot, hygiene, PolicyUnionCover.analyze(snapshot, hygiene));
+    }
+
+    /** The verdicts without the per-dimension reading, for comparison with a brute-force model that has no such reading. */
+    static Map<String, PolicyPartialShadow.Partial> withoutDimensions(Map<String, PolicyPartialShadow.Partial> rules) {
+        Map<String, PolicyPartialShadow.Partial> out = new LinkedHashMap<>();
+        rules.forEach((id, p) -> out.put(id, new PolicyPartialShadow.Partial(p.status(), p.reason(), p.overlapping(), p.sameAction())));
+        return out;
     }
 
     @Test void oneEarlierSameActionRuleOverlappingPartOfTheRuleIsProvenI4() {
@@ -208,6 +216,97 @@ class PolicyPartialShadowTest {
         var detail = query.insightDetail(snapshot, body.path("insights").get(0).path("insightId").asText(), 90).orElseThrow();
         assertEquals(body.path("insights").get(0).path("rules").size(), ((List<?>) detail.body().get("rules")).size());
     }
+    // ---- the overlap region as a closed per-dimension summary ----
+    static Rule withService(Rule r, String service) {
+        return new Rule(r.id(), r.uuid(), r.number(), r.name(), r.enabled(), r.source(), r.destination(), cell(service), r.application(), r.action(), r.log(), r.comment(), r.extras());
+    }
+    @SuppressWarnings("unchecked")
+    static List<Map<String, Object>> dims(PolicyInsights.Insight insight) { return (List<Map<String, Object>>) insight.counter().get("overlapDimensions"); }
+
+    @Test void anEarlierRuleThatHoldsTheSourceButNotTheWholeSubjectIsPartInTheSourceAndWholeElsewhere() {
+        // r1 (lower /25) lies inside the subject's /24 source; destination, service and application are "any" on both sides.
+        var snapshot = snapshot(cpSection("s1", null, cp("r1", 1, "Accept", "lo", "any"), cp("r2", 2, "Accept", "net", "any")));
+        var row = dims(i4(snapshot).get(0)).get(0);
+        assertEquals("r1", row.get("ruleId"));
+        assertEquals(List.of("destination", "service", "application"), row.get("overlapWhole"));
+        assertEquals(List.of("source"), row.get("overlapPart"));
+        assertEquals(List.of(), row.get("overlapUnknown"));
+    }
+    @Test void anEarlierRuleThatCoversTheSourceFullyButTheServiceInPartIsPartInTheService() {
+        // The subject allows tcp 400-500; r1 allows the same sources but only tcp 443: the service is the part dimension.
+        var snapshot = snapshot(cpSection("s1", null, withService(cp("r1", 1, "Accept", "net", "any"), "port"), withService(cp("r2", 2, "Accept", "net", "any"), "ports")));
+        var insight = i4(snapshot).get(0);
+        assertEquals(List.of("r2", "r1"), ids(insight));
+        var row = dims(insight).get(0);
+        assertEquals(List.of("source", "destination", "application"), row.get("overlapWhole"));
+        assertEquals(List.of("service"), row.get("overlapPart"));
+        assertEquals(List.of(), row.get("overlapUnknown"));
+    }
+    @Test void everyListedRuleIsPartInAtLeastOneDimensionBecauseAWholeRuleWouldCoverTheSubject() {
+        // An earlier rule that holds the subject in every dimension covers it: that is I1, never an I4 with a listed rule.
+        var snapshot = snapshot(cpSection("s1", null, cp("r1", 1, "Accept", "net", "any"), cp("r2", 2, "Accept", "lo", "any")));
+        assertTrue(i4(snapshot).isEmpty());
+        assertEquals(1, PolicyInsightsTest.of(report(snapshot), "I1").size());
+        var capped = new ArrayList<Rule>();
+        for (int i = 1; i <= PolicyInsights.MAX_OVERLAPPING + 2; i++) capped.add(cp("r" + i, i, "Accept", "lo", "any"));
+        capped.add(cp("rs", capped.size() + 1, "Accept", "net", "any"));
+        var insight = i4(snapshot(cpSection("s1", null, capped.toArray(Rule[]::new)))).stream().filter(i -> ids(i).get(0).equals("rs")).findFirst().orElseThrow();
+        assertEquals(PolicyInsights.MAX_OVERLAPPING, dims(insight).size(), "one row per LISTED rule");
+        for (var row : dims(insight)) assertFalse(((List<?>) row.get("overlapPart")).isEmpty(), String.valueOf(row.get("ruleId")));
+        assertEquals(ids(insight).subList(1, ids(insight).size()), dims(insight).stream().map(r -> r.get("ruleId")).toList());
+    }
+    @Test void aReadingThatRunsOutOfItsWorkIsUnknownNeverGuessed() {
+        var net = new PolicyRegion.Dim(false, Map.of("ipv4", List.of(new PolicyNormalization.Range(0, 255))));
+        var lo = new PolicyRegion.Dim(false, Map.of("ipv4", List.of(new PolicyNormalization.Range(0, 127))));
+        var subject = new PolicyRegion.Box(List.of(net, PolicyRegion.Dim.ANY, PolicyRegion.Dim.ANY, PolicyRegion.Dim.ANY));
+        var earlier = new PolicyRegion.Box(List.of(lo, PolicyRegion.Dim.ANY, PolicyRegion.Dim.ANY, PolicyRegion.Dim.ANY));
+        var rules = List.of(cp("r1", 1, "Accept", "lo", "any"));
+        var judged = PolicyPartialShadow.dimensions(subject, rules, List.of(earlier), PolicyPartialShadow.RULE_WORK).get(0);
+        assertEquals(List.of("source"), judged.part()); assertTrue(judged.unknown().isEmpty());
+        var none = PolicyPartialShadow.dimensions(subject, rules, List.of(earlier), 0).get(0);
+        // Without any work the source (which needs a range subtraction) is unknown, never guessed whole or part; a cell that is
+        // "any" on both sides needs no work and is still read.
+        assertEquals(List.of("source"), none.unknown());
+        assertEquals(List.of("destination", "service", "application"), none.whole());
+        assertTrue(none.part().isEmpty());
+    }
+    @Test void anExhaustedBudgetStillMakesTheI4NotEvaluableWithNoRegion() {
+        var snapshot = snapshot(cpSection("s1", null, cp("r1", 1, "Accept", "lo", "any"), cp("r3", 2, "Accept", "net", "any")));
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        var union = PolicyUnionCover.analyze(snapshot, hygiene);
+        var partial = PolicyPartialShadow.analyze(snapshot, hygiene, union, 1, 1);
+        for (var insight : PolicyInsightsTest.of(PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90, union, partial), "I4")) {
+            assertEquals("NOT_EVALUABLE", insight.grade());
+            assertFalse(insight.counter().containsKey("overlapDimensions"));
+        }
+    }
+    @Test void theRegionIsAlsoProducedForPaloAlto() {
+        String za = PolicyUnionCoverTest.ZA, zb = PolicyUnionCoverTest.ZB;
+        var snapshot = PolicyUnionCoverTest.panSnapshot(PolicyUnionCoverTest.panSection("DG-TANGO-01", "pre-rulebase",
+            PolicyUnionCoverTest.panRule("r1", 1, "allow", List.of(za), List.of(zb), "lo", "any", "svc-p1", Map.of()),
+            PolicyUnionCoverTest.panRule("r2", 2, "allow", List.of(za), List.of(zb), "net", "any", "svc-p1", Map.of())));
+        var row = dims(i4(snapshot).get(0)).get(0);
+        assertEquals("r1", row.get("ruleId"));
+        assertEquals(List.of("source"), row.get("overlapPart"));
+        assertEquals(List.of("destination", "service", "application"), row.get("overlapWhole"));
+    }
+    @Test void theAiviewProjectionKeepsTheRegionWordsAndNothingElse() {
+        var mapper = new ObjectMapper();
+        var names = new TopologyNamePseudonymizer(new byte[32]); var ips = new SubnetPreservingIpMasker(new byte[32]);
+        var query = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips);
+        var snapshot = snapshot(cpSection("s1", null, cp("r1", 1, "Accept", "lo", "any"), cp("r2", 2, "Accept", "net", "any")));
+        JsonNode raw = mapper.valueToTree(query.insights(snapshot, 0, "I4", "", 90).body());
+        assertEquals("source", raw.path("insights").get(0).path("counter").path("overlapDimensions").get(0).path("overlapPart").get(0).asText());
+        JsonNode masked = mapper.valueToTree(PolicyPrivacy.mask(mapper.convertValue(query.insights(snapshot, 0, "I4", "", 90).body(), Map.class), "", names, ips));
+        var row = masked.path("insights").get(0).path("counter").path("overlapDimensions").get(0);
+        assertEquals(raw.path("insights").get(0).path("counter").path("overlapDimensions").get(0), row, "closed words and an opaque rule id pass unchanged");
+        assertFalse(masked.toString().contains("192.0.2"), "no address");
+        for (String key : List.of("overlapWhole", "overlapPart", "overlapUnknown")) {
+            assertEquals("service", PolicyPrivacy.mask("service", key, names, ips));
+            assertEquals("UNKNOWN", PolicyPrivacy.mask("192.0.2.9", key, names, ips));
+            assertEquals("UNKNOWN", PolicyPrivacy.mask("OBJ-RULE-7", key, names, ips));
+        }
+    }
     @Test void aiviewKeepsOnlyTheClosedPartialReasonWords() {
         var mapper = new ObjectMapper();
         var names = new TopologyNamePseudonymizer(new byte[32]); var ips = new SubnetPreservingIpMasker(new byte[32]);
@@ -312,7 +411,7 @@ class PolicyPartialShadowTest {
                 expected.put(id, new PolicyPartialShadow.Partial(PolicyPartialShadow.PARTIAL, null, List.copyOf(overlapping), same));
                 if (same) partials++; else diffActions++;
             }
-            assertEquals(expected, result.rules(), "PAN I4 mismatch in trial " + trial);
+            assertEquals(expected, withoutDimensions(result.rules()), "PAN I4 mismatch in trial " + trial);
 
             var limited = PolicyPartialShadow.analyze(snapshot, hygiene, union, 20 + random.nextInt(120), 10 + random.nextInt(60));
             for (var e : limited.rules().entrySet()) {
@@ -321,7 +420,7 @@ class PolicyPartialShadowTest {
                     assertEquals(PolicyPartialShadow.BUDGET, e.getValue().reason());
                     assertFalse(e.getValue().sameAction());
                 } else {
-                    assertEquals(expected.get(e.getKey()), e.getValue(), "limited budget wrong PAN I4 in trial " + trial);
+                    assertEquals(expected.get(e.getKey()), withoutDimensions(Map.of(e.getKey(), e.getValue())).get(e.getKey()), "limited budget wrong PAN I4 in trial " + trial);
                 }
             }
         }

@@ -202,7 +202,7 @@ class NotificationMailRouterTest {
             }
             return new MockResult[] { new MockResult(result.size(), result) };
         }), SQLDialect.POSTGRES);
-        NotificationMailRouter.tick(dsl, settings(25), NotificationIdentity.raw(), (settings, recipients, subject, body) -> {
+        NotificationMailRouter.tick(dsl, settings(25).withMailMode("per_type"), NotificationIdentity.raw(), (settings, recipients, subject, body) -> {
             if (subject.contains("Other job failures")) throw new IOException("synthetic refusal");
         });
         assertEquals(1, updates.stream().filter(s -> s.contains("watermark_audit")).count());
@@ -280,6 +280,127 @@ class NotificationMailRouterTest {
                     NotificationMailRouter.subject("admin_event", 1), NotificationMailRouter.digest(List.of("one synthetic event")));
             assertTrue(received.join().contains("one synthetic event"));
         }
+    }
+
+    /** Two due types (admin_event for one set, job_failure for another unless {@code sameRecipients}), recording SQL and mails. */
+    private static DSLContext twoTypes(boolean sameRecipients, List<String> updates) {
+        DSLContext create = DSL.using(SQLDialect.POSTGRES);
+        return DSL.using(new MockConnection(ctx -> {
+            String sql = ctx.sql();
+            Result<Record> result;
+            if (sql.contains("from notification_routes order by type")) {
+                result = rows(create, new String[] { "type", "enabled", "recipients", "watermark_audit", "watermark_time" },
+                        new String[] { "admin_event", "true", "admin@example.test", "10", AT },
+                        new String[] { "job_failure", "true", sameRecipients ? "ADMIN@example.test" : "ops@example.test", "10", AT });
+            } else if (sql.contains("from audit_log")) {
+                result = rows(create, new String[] { "audit_id", "action_id", "row_pk", "occurred_at" },
+                        new String[] { "11", "role_binding_create", "synthetic-role", "2026-09-27 10:01:00" });
+            } else if (sql.contains("from jobs j")) {
+                result = rows(create, new String[] { "job_id", "job_type", "terminal_reason", "finished_at", "device_name" },
+                        new String[] { "job-1", "inventory", "synthetic failure", "2026-09-27 10:01:00", "FW-TANGO-04" });
+            } else {
+                if (sql.startsWith("update notification_routes")) updates.add(sql + " " + java.util.Arrays.toString(ctx.bindings()));
+                result = rows(create, new String[] { "empty" });
+            }
+            return new MockResult[] { new MockResult(result.size(), result) };
+        }), SQLDialect.POSTGRES);
+    }
+
+    private record Sent(List<String> recipients, String subject, String text, String html) {}
+
+    private static NotificationMailRouter.Mailer recording(List<Sent> sent) {
+        return new NotificationMailRouter.Mailer() {
+            @Override
+            public void send(NotificationSettings s, List<String> r, String subject, String body) {
+                sent.add(new Sent(r, subject, body, body));
+            }
+
+            @Override
+            public void send(NotificationSettings s, List<String> r, String subject, String text, String html) {
+                sent.add(new Sent(r, subject, text, html));
+            }
+        };
+    }
+
+    @Test
+    void twoTypesDueInOneCycleLeaveInOneCombinedMailWithTwoSections() {
+        List<String> updates = new ArrayList<>();
+        List<Sent> sent = new ArrayList<>();
+        NotificationMailRouter.tick(twoTypes(true, updates), settings(25), NotificationIdentity.raw(), recording(sent));
+        assertEquals(1, sent.size());
+        Sent mail = sent.getFirst();
+        assertEquals(MailBrand.name() + " – 2 alert(s): Other job failures x 1, Administration changes x 1", mail.subject());
+        assertTrue(mail.text().contains("==== Other job failures x 1") && mail.text().contains("==== Administration changes x 1"),
+                mail.text());
+        assertTrue(mail.text().indexOf("Other job failures x 1") < mail.text().indexOf("Administration changes x 1"));
+        assertTrue(mail.html().contains("Other job failures x 1") && mail.html().contains("Administration changes x 1"));
+        assertTrue(mail.text().contains("FW-TANGO-04"), mail.text());
+        // Each type keeps its own watermark, both advanced because the one mail carried both.
+        assertEquals(2, updates.stream().filter(u -> u.contains("watermark_audit")).count(), updates.toString());
+    }
+
+    @Test
+    void differentRecipientSetsGetTheirOwnMailAndNothingLeaksAcrossSets() {
+        List<Sent> sent = new ArrayList<>();
+        NotificationMailRouter.tick(twoTypes(false, new ArrayList<>()), settings(25), NotificationIdentity.raw(), recording(sent));
+        assertEquals(2, sent.size());
+        for (Sent mail : sent) {
+            assertEquals(1, mail.recipients().size());
+            boolean admin = mail.recipients().contains("admin@example.test");
+            assertTrue(mail.subject().contains(admin ? "Administration changes" : "Other job failures"), mail.subject());
+            assertFalse(mail.subject().contains(admin ? "Other job failures" : "Administration changes"), mail.subject());
+            assertFalse(mail.text().contains(admin ? "Other job failures" : "Administration changes"), mail.text());
+        }
+    }
+
+    @Test
+    void aSendFailureAdvancesNoWatermarkOfTheTypesThatMailCarried() {
+        List<String> updates = new ArrayList<>();
+        NotificationMailRouter.tick(twoTypes(true, updates), settings(25), NotificationIdentity.raw(),
+                (settings, recipients, subject, body) -> {
+                    throw new IOException("synthetic refusal");
+                });
+        assertEquals(0, updates.stream().filter(u -> u.contains("watermark_audit")).count(), updates.toString());
+        assertTrue(updates.stream().anyMatch(u -> u.contains("last_error") && u.contains("job_failure")));
+        assertTrue(updates.stream().anyMatch(u -> u.contains("last_error") && u.contains("admin_event")));
+    }
+
+    @Test
+    void aFailedMailOfOneRecipientSetDoesNotHoldBackTheOtherSet() {
+        List<String> updates = new ArrayList<>();
+        NotificationMailRouter.tick(twoTypes(false, updates), settings(25), NotificationIdentity.raw(),
+                (settings, recipients, subject, body) -> {
+                    if (recipients.contains("ops@example.test")) throw new IOException("synthetic refusal");
+                });
+        assertEquals(1, updates.stream().filter(u -> u.contains("watermark_audit")).count(), updates.toString());
+        assertTrue(updates.stream().anyMatch(u -> u.contains("last_error") && u.contains("job_failure")));
+    }
+
+    @Test
+    void perTypeModeKeepsOneMailPerTypeWithTheEarlierSubject() {
+        List<Sent> sent = new ArrayList<>();
+        NotificationMailRouter.tick(twoTypes(true, new ArrayList<>()), settings(25).withMailMode("per_type"),
+                NotificationIdentity.raw(), recording(sent));
+        assertEquals(2, sent.size());
+        assertTrue(sent.stream().anyMatch(m -> m.subject().equals(MailBrand.name() + " – Administration changes: 1 event(s)")),
+                sent.toString());
+        assertTrue(sent.stream().anyMatch(m -> m.subject().equals(MailBrand.name() + " – Other job failures: 1 event(s)")));
+    }
+
+    @Test
+    void mailModeDefaultsToCombinedAndRefusesUnknownValues() {
+        assertFalse(settings(25).perTypeMail());
+        assertEquals("combined", settings(25).mailMode());
+        assertTrue(settings(25).withMailMode("per_type").perTypeMail());
+        assertTrue(settings(25).withMailMode("weekly").problems().stream().anyMatch(p -> p.contains("mail mode")));
+        assertTrue(settings(25).problems().stream().noneMatch(p -> p.contains("mail mode")));
+    }
+
+    @Test
+    void testMailPerTypeStillRendersTheSingleTypeTemplate() {
+        var sample = NotificationMailTemplate.renderSample("backup_failure");
+        assertTrue(sample.subject().contains("Backup failures"), sample.subject());
+        assertTrue(sample.subject().endsWith("event(s)"), sample.subject());
     }
 
     private static NotificationSettings settings(int port) {

@@ -156,14 +156,24 @@ public final class NotificationMailTemplate {
         String brand = MailBrand.cleanLabel(productName, "Overwatch");
         String env = MailBrand.cleanLabel(environment, "production");
         String normalizedBaseUrl = MailBrand.normalizeBaseUrl(baseUrl);
-        int eventCount = batch.lines().size();
-        String subject = brand + " – " + spec.title() + ": " + eventCount + " event(s)";
+        String subject = brand + " – " + spec.title() + ": " + batch.lines().size() + " event(s)";
+        Section s = section(type, batch, normalizedBaseUrl);
+        String text = buildText(spec, brand, env, normalizedBaseUrl, s.word(), s.summary(), s.table(), s.security());
+        String html = buildHtml(spec, brand, env, normalizedBaseUrl, s.band(), s.word(), s.summary(), s.table(), s.security());
+        return new RenderedMail(type, subject, text, html, s.band());
+    }
+
+    /** One type's projected content: what both the single-type and the combined mail are built from. */
+    private record Section(TypeTemplateSpec spec, int eventCount, Band band, String word, String summary, Table table,
+            SecurityView security) {}
+
+    private static Section section(String type, NotificationMailRouter.Batch batch, String normalizedBaseUrl) {
+        TypeTemplateSpec spec = spec(type);
         List<List<String>> rows = !batch.rows().isEmpty() || !batch.scans().isEmpty()
                 ? batch.rows()
                 : parseLines(type, batch.lines());
         Band band = resolveBand(spec, rows, batch.scans());
         String word = bandWord(type, band);
-
         String summary;
         Table table = null;
         SecurityView security = null;
@@ -174,9 +184,100 @@ public final class NotificationMailTemplate {
             table = project(type, rows, normalizedBaseUrl);
             summary = summarize(type, rows);
         }
-        String text = buildText(spec, brand, env, normalizedBaseUrl, word, summary, table, security);
-        String html = buildHtml(spec, brand, env, normalizedBaseUrl, band, word, summary, table, security);
-        return new RenderedMail(type, subject, text, html, band);
+        return new Section(spec, batch.lines().size(), band, word, summary, table, security);
+    }
+
+    /** One type's batch of a combined mail, in the order the router collected it. */
+    public record CombinedPart(String type, NotificationMailRouter.Batch batch) {}
+
+    /**
+     * One mail for several types (notification.mail.mode = combined): subject
+     * {@code <brand> – N alert(s): <title> x a, <title> x b}, one section per type in the order given (the router passes the
+     * fixed most-severe-first order), each with the same projection, "and N more" cap, links and masking as the single-type
+     * mail; the header band is the most severe of the sections. {@code type} of the result is {@code "combined"}.
+     */
+    public static RenderedMail renderCombined(List<CombinedPart> parts, String productName, String baseUrl,
+            String environment) {
+        String brand = MailBrand.cleanLabel(productName, "Overwatch");
+        String env = MailBrand.cleanLabel(environment, "production");
+        String normalizedBaseUrl = MailBrand.normalizeBaseUrl(baseUrl);
+        List<Section> sections = new ArrayList<>();
+        int total = 0;
+        StringBuilder counts = new StringBuilder();
+        for (CombinedPart part : parts) {
+            Section s = section(part.type(), part.batch(), normalizedBaseUrl);
+            sections.add(s);
+            total += s.eventCount();
+            if (counts.length() > 0) counts.append(", ");
+            counts.append(s.spec().title()).append(" x ").append(s.eventCount());
+        }
+        Band top = Band.NEUTRAL;
+        for (Section s : sections) {
+            if (s.band().ordinal() < top.ordinal()) top = s.band();
+        }
+        String subject = brand + " – " + total + " alert(s): " + counts;
+
+        StringBuilder text = new StringBuilder(2048);
+        text.append(brand).append(" – ").append(total).append(" alert(s) [").append(top.label).append("]\n");
+        for (Section s : sections) {
+            text.append("\n==== ").append(s.spec().title()).append(" x ").append(s.eventCount())
+                    .append(" [").append(s.word()).append("] ====\n\n");
+            appendTextBody(text, s.spec(), normalizedBaseUrl, s.summary(), s.table(), s.security());
+        }
+        text.append('\n').append(footerLine(brand, env)).append('\n');
+
+        StringBuilder html = new StringBuilder(8192);
+        html.append("<!DOCTYPE html><html lang=\"en\"><head>")
+                .append("<meta http-equiv=\"Content-Type\" content=\"text/html; charset=UTF-8\">")
+                .append("<meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\">")
+                .append("<title>").append(escapeHtml(subject)).append("</title></head>")
+                .append("<body style=\"margin:0;padding:24px 12px;background-color:#f1f5f9;font-family:").append(FONT_STACK).append(";color:#0f172a;\">")
+                .append("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" width=\"100%\" style=\"border-collapse:collapse;background-color:#f1f5f9;\">")
+                .append("<tr><td align=\"center\" style=\"padding:0;\">")
+                .append("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" width=\"680\" style=\"width:100%;max-width:680px;border-collapse:collapse;background-color:#ffffff;border:1px solid #cbd5e1;\">")
+                .append("<tr><td bgcolor=\"").append(top.barHex).append("\" style=\"background-color:").append(top.barHex)
+                .append(";height:6px;line-height:6px;font-size:6px;\">&nbsp;</td></tr>")
+                .append("<tr><td style=\"padding:20px 24px 16px 24px;border-bottom:1px solid #e2e8f0;\">")
+                .append("<div style=\"font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:#475569;\">")
+                .append(escapeHtml(brand)).append("</div>")
+                .append("<div style=\"font-size:20px;font-weight:700;color:#0f172a;margin-top:4px;\">")
+                .append(total).append(" alert(s)</div>")
+                .append("<div style=\"font-size:13px;color:#475569;margin-top:4px;\">")
+                .append(escapeHtml(counts.toString())).append("</div></td></tr>");
+        for (Section s : sections) {
+            Band band = s.band();
+            html.append("<tr><td style=\"padding:16px 24px 4px 24px;border-top:1px solid #e2e8f0;\">")
+                    .append("<table role=\"presentation\" cellpadding=\"0\" cellspacing=\"0\" border=\"0\" width=\"100%\" style=\"border-collapse:collapse;\">")
+                    .append("<tr><td valign=\"top\" style=\"padding:0;font-size:16px;font-weight:700;color:#0f172a;\">")
+                    .append(escapeHtml(s.spec().title())).append(" x ").append(s.eventCount()).append("</td>")
+                    .append("<td valign=\"top\" align=\"right\" style=\"padding:0;white-space:nowrap;\">")
+                    .append("<span style=\"display:inline-block;padding:4px 10px;background-color:").append(band.pillBgHex)
+                    .append(";color:").append(band.pillTextHex).append(";border:1px solid ").append(band.barHex)
+                    .append(";font-size:11px;font-weight:700;letter-spacing:0.04em;\">")
+                    .append(escapeHtml(s.word())).append("</span></td></tr></table></td></tr>");
+            html.append("<tr><td style=\"padding:8px 24px 8px 24px;\">")
+                    .append("<div style=\"font-size:14px;line-height:1.5;color:#1e293b;font-weight:600;\">")
+                    .append(escapeHtml(s.summary())).append("</div></td></tr>");
+            html.append("<tr><td style=\"padding:8px 24px 12px 24px;\">");
+            if (s.security() != null) {
+                appendSecurityContent(html, s.security());
+            } else if (s.table() != null) {
+                appendTable(html, s.table(), normalizedBaseUrl);
+            }
+            html.append("</td></tr>");
+            html.append("<tr><td style=\"padding:0 24px 16px 24px;font-size:13px;line-height:1.5;color:#1e293b;\">")
+                    .append("<b>What to do:</b> ").append(escapeHtml(s.spec().whatToDo()));
+            if (normalizedBaseUrl != null) {
+                html.append(" <a href=\"").append(escapeHtml(normalizedBaseUrl + s.spec().screenPath()))
+                        .append("\" style=\"color:#0f172a;font-weight:600;\">Open ")
+                        .append(escapeHtml(s.spec().screenLabel())).append("</a>");
+            }
+            html.append("</td></tr>");
+        }
+        html.append("<tr><td bgcolor=\"#f8fafc\" style=\"padding:14px 24px;background-color:#f8fafc;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.5;color:#64748b;\">")
+                .append(escapeHtml(footerLine(brand, env)))
+                .append("</td></tr></table></td></tr></table></body></html>");
+        return new RenderedMail("combined", subject, text.toString(), html.toString(), top);
     }
 
     /** Renders a synthetic sample mail for "Send test" and offline template previews. */
@@ -811,6 +912,14 @@ public final class NotificationMailTemplate {
             String word, String summary, Table table, SecurityView security) {
         StringBuilder t = new StringBuilder(1024);
         t.append(brand).append(" – ").append(spec.title()).append(" [").append(word).append("]\n\n");
+        appendTextBody(t, spec, baseUrl, summary, table, security);
+        t.append('\n').append(footerLine(brand, environment)).append('\n');
+        return t.toString();
+    }
+
+    /** Summary, table or security view, and the what-to-do lines: the plain-text body of one type. */
+    private static void appendTextBody(StringBuilder t, TypeTemplateSpec spec, String baseUrl, String summary,
+            Table table, SecurityView security) {
         t.append(summary).append("\n\n");
         if (security != null) {
             if (!security.grid().isEmpty()) {
@@ -854,9 +963,8 @@ public final class NotificationMailTemplate {
         if (baseUrl != null) {
             t.append("Open ").append(spec.screenLabel()).append(": ").append(baseUrl).append(spec.screenPath()).append('\n');
         }
-        t.append('\n').append(footerLine(brand, environment)).append('\n');
-        return t.toString();
     }
+
 
     // ---------------------------------------------------------------- HTML
 

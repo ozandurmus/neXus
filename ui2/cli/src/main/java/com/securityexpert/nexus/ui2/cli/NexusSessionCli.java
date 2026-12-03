@@ -102,6 +102,8 @@ final class NexusSessionCli {
         System.out.println("  notifications | notifications-test <syslog|mail>  remote logging / SMTP relay settings and a test send");
         System.out.println("  notifications-relay-credential [<referenceId>|none]  show or set the SMTP relay login (a credential-store reference id;");
         System.out.println("                                                 never a secret); none = no login. A login needs STARTTLS on");
+        System.out.println("  notifications-mail-mode [combined|per_type]    show or set notification.mail.mode: one combined alert mail per cycle and");
+        System.out.println("                                                 recipient set (default), or one mail per notification type");
         System.out.println("  ldap                                           LDAP (Active Directory) settings; never the bind password");
         System.out.println("  ldap-set <settings.json> [--password-file <f>] save LDAP settings; the bind password is prompted");
         System.out.println("                                                 (blank keeps the stored one for the same servers)");
@@ -126,7 +128,7 @@ final class NexusSessionCli {
         System.out.println("  backup-size-accept <deviceId> <reason>         security_admin: accept a new backup size (releases the last-good pin)");
         System.out.println("  policy | policy-set <on|off> <cron> <retentionDays> <snapshotDepth>");
         System.out.println("  backup-store-quotas | backup-store-quota-set <store> <bytes|clear>   per-store storage quota (no quota = unlimited)");
-        System.out.println("  jobs [state=.. job_type=.. device_id=.. since=.. until=.. q=.. page=.. page_size=..]");
+        System.out.println("  jobs [state=.. job_type=.. device_id=.. script_id=.. since=.. until=.. q=.. page=.. page_size=..]");
         System.out.println("  jobs-export <dest.csv> [same filters]");
         System.out.println("  changes [from=.. to=.. kinds=USER,NEXUS_JOB,DEVICE_EVENT vendor=.. device=.. cursor=.. limit=..]");
         System.out.println("                                                 Operations > Change feed: who changed what, when (24 h by default; masked for aiview)");
@@ -222,6 +224,7 @@ final class NexusSessionCli {
                 case "storage" -> print(call("GET", "/api/v2/system/storage", null));
                 case "notifications" -> print(call("GET", "/api/v2/config/notifications", null));
                 case "notifications-relay-credential" -> relayCredential(args);
+                case "notifications-mail-mode" -> mailMode(args);
                 case "ldap" -> print(call("GET", LDAP_SETTINGS, null));
                 case "ldap-set" -> ldapSet(args);
                 case "ldap-test" -> ldapTest(args);
@@ -574,6 +577,34 @@ final class NexusSessionCli {
         String updated = found.find()
                 ? found.replaceFirst(replacement)
                 : body.replaceFirst("\\{", Matcher.quoteReplacement("{\"smtp_credential_ref\":" + value + ","));
+        return print(call("PUT", NOTIFICATIONS, updated));
+    }
+
+    private static final Pattern MAIL_MODE_FIELD = Pattern.compile("\"mail_mode\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*\"");
+
+    /**
+     * notification.mail.mode: without an argument the current mode; with {@code combined} or {@code per_type}, the saved
+     * settings are read, the one field is replaced and they are saved through the screen's own route (security_admin,
+     * validated and audited there).
+     */
+    private int mailMode(String[] args) throws IOException, InterruptedException {
+        HttpResponse<byte[]> current = call("GET", NOTIFICATIONS, null);
+        if (current.statusCode() / 100 != 2) {
+            return print(current);
+        }
+        String body = new String(current.body(), StandardCharsets.UTF_8);
+        Matcher found = MAIL_MODE_FIELD.matcher(body);
+        if (args.length < 2) {
+            System.out.println("{" + (found.find() ? found.group() : "\"mail_mode\":\"combined\"") + "}");
+            return 0;
+        }
+        if (!"combined".equals(args[1]) && !"per_type".equals(args[1])) {
+            throw new UsageException("notifications-mail-mode [combined|per_type]");
+        }
+        String replacement = Matcher.quoteReplacement("\"mail_mode\":\"" + args[1] + "\"");
+        String updated = found.find()
+                ? found.replaceFirst(replacement)
+                : body.replaceFirst("\\{", Matcher.quoteReplacement("{" + replacement + ","));
         return print(call("PUT", NOTIFICATIONS, updated));
     }
 
