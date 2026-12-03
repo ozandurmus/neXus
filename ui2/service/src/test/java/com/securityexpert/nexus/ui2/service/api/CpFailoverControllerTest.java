@@ -31,6 +31,43 @@ class CpFailoverControllerTest {
         }
     }
 
+    private static MockHttpServletRequest revokeRequest(String plane) {
+        var request=new MockHttpServletRequest();
+        request.setServletPath("/api/v2/"+plane+"/approvals/approval-a/revoke");
+        request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");
+        return request;
+    }
+
+    /** PO 2026-12-01 item 3b: the answer keeps `revoked` and names why a withdrawal did not happen. */
+    @ParameterizedTest
+    @org.junit.jupiter.params.provider.EnumSource(com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult.class)
+    void revokeAnswersTheClosedReasonBesideRevoked(com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult result) {
+        for (String plane : new String[]{"cp-failover","pan-failover"}) {
+            var service=mock(CpFailoverService.class);
+            when(service.revoke("approval-a","synthetic-actor")).thenReturn(result);
+            var answer=new CpFailoverController(service).revoke("approval-a",revokeRequest(plane));
+            assertEquals(200,answer.getStatusCode().value());
+            assertEquals(Map.of("revoked",result==com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult.REVOKED,
+                "reason",result.name()),answer.getBody());
+        }
+    }
+
+    @org.junit.jupiter.api.Test
+    void revokeStaysRefusedForAsaAndForANonAdministrator() {
+        for (String plane : new String[]{"asa-failover"}) {
+            var service=mock(CpFailoverService.class);
+            var answer=new CpFailoverController(service).revoke("approval-a",revokeRequest(plane));
+            assertEquals(409,answer.getStatusCode().value());
+            assertEquals(Map.of("code",CpFailoverService.VENDOR_NOT_AVAILABLE),answer.getBody());
+            verify(service,never()).revoke(anyString(),anyString());
+        }
+        var service=mock(CpFailoverService.class);
+        when(service.revoke("approval-a","synthetic-actor")).thenThrow(new CpFailoverService.Refusal("WRONG_ROLE"));
+        var answer=new CpFailoverController(service).revoke("approval-a",revokeRequest("cp-failover"));
+        assertEquals(409,answer.getStatusCode().value());
+        assertEquals(Map.of("code","WRONG_ROLE"),answer.getBody());
+    }
+
     private static com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord member(String id) {
         return new com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord(id,"gateway","check_point",
             com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState.ENROLLED,java.util.Optional.empty(),

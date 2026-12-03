@@ -458,11 +458,43 @@ public class JooqCpFailoverRepository {
             .map(JooqCpFailoverRepository::approval));
     }
 
-    public boolean revoke(String id, String actor) {
+    /** The closed answer of {@link #revoke}: what the server did with a withdrawal request. */
+    public enum RevokeResult {
+        /** The approval was withdrawn now. */
+        REVOKED,
+        /** The approval had been withdrawn before; nothing changed. */
+        ALREADY_REVOKED,
+        /** A run or a sequence already consumed the approval (or its chassis parent); nothing changed. */
+        ALREADY_USED,
+        /** No approval has this id; nothing changed. */
+        NOT_FOUND;
+
+        public boolean revoked() { return this == REVOKED; }
+    }
+
+    /**
+     * Withdraws an approval, but only before a run starts (PO 2026-12-01 item 3b). Under the admission lock and the
+     * approval row lock the request paths take, the approval is refused with {@code ALREADY_USED} when a
+     * {@code failover_run} or a {@code failover_sequence} references it, or references its chassis parent
+     * (a per-VS child row carries {@code parent_approval_id}; the record id is resolved the way
+     * {@link #actorAuthorityRefusal} does). A revoke and a start for one approval therefore serialize: exactly one wins.
+     * The refusal is returned from inside the audited transaction, as the request paths return theirs.
+     */
+    public RevokeResult revoke(String id, String actor) {
         return audited.inTransaction(actor, "failover_approval_revoke", dsl -> {
             lockAdmission(dsl);
+            Record a = dsl.fetchOne("select approval_id,revoked_at,parent_approval_id from failover_approval "
+                + "where approval_id={0} for update", id);
+            if (a == null) return RevokeResult.NOT_FOUND;
+            if (a.get("revoked_at") != null) return RevokeResult.ALREADY_REVOKED;
+            String parent = a.get("parent_approval_id", String.class);
+            String record = parent != null ? parent : a.get("approval_id", String.class);
+            if (dsl.fetchOne("select (exists(select 1 from failover_run where approval_id in ({0},{1})) "
+                    + "or exists(select 1 from failover_sequence where approval_id in ({0},{1}))) as used", id, record)
+                    .get("used", Boolean.class)) return RevokeResult.ALREADY_USED;
             return dsl.execute("update failover_approval set revoked_at=clock_timestamp(),revoked_by={1} "
-                + "where approval_id={0} and revoked_at is null", id, actor) == 1;
+                + "where approval_id={0} and revoked_at is null", id, actor) == 1
+                ? RevokeResult.REVOKED : RevokeResult.ALREADY_REVOKED;
         });
     }
 

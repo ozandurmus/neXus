@@ -50,19 +50,29 @@ describe("ChangeDiff", () => {
 
   it("shows an object list as added, removed and unchanged by name, with the IDs on hover and in Object IDs only", () => {
     const { row, lineOf } = mount(modified);
-    expect(lineOf("destination", "added").textContent).toBe("Added: Net_198.51.100.0/24");
-    expect(lineOf("destination", "removed").textContent).toBe("Removed: Host_192.0.2.11");
-    expect(lineOf("destination", "unchanged").textContent).toBe("Unchanged: 1 object");
+    expect(lineOf("destination", "added").textContent).toBe("+ AddedNet_198.51.100.0/24");
+    expect(lineOf("destination", "removed").textContent).toBe("- RemovedHost_192.0.2.11");
+    expect(lineOf("destination", "unchanged").textContent).toBe("Show 1 unchanged object");
     expect(within(lineOf("destination", "added")).getByText("Net_198.51.100.0/24")).toHaveAttribute("title", `Object ID ${ID.c}`);
     // no ID in the row itself: the only place the text holds one is the closed "Object IDs" fold
-    const ids = lineOf("destination", "ids") as HTMLDetailsElement;
-    expect(ids.open).toBe(false);
-    expect(ids.querySelector("summary")?.textContent).toBe("Object IDs");
+    const ids = lineOf("destination", "ids");
+    expect(ids.querySelector("li")).toBeNull();
+    expect(ids.querySelector("button")?.textContent).toBe("Technical IDs (UUIDs)");
+    fireEvent.click(ids.querySelector("button")!);
     const outside = [...row("destination").querySelectorAll("[data-line]")].filter((el) => el !== ids).map((el) => el.textContent).join(" ");
     expect(outside).not.toMatch(/00000000-/);
     expect([...ids.querySelectorAll("li")].map((li) => li.textContent)).toEqual([
       `Added · Net_198.51.100.0/24 · ${ID.c}`, `Removed · Host_192.0.2.11 · ${ID.b}`, `Unchanged · Host_192.0.2.10 · ${ID.a}`,
     ]);
+  });
+
+  it("folds unchanged objects behind a toggle and marks each delta with a tinted badge", () => {
+    const { lineOf, row } = mount(modified);
+    expect(lineOf("destination", "unchanged").textContent).not.toMatch(/Host_192\.0\.2\.10/);
+    fireEvent.click(within(lineOf("destination", "unchanged")).getByRole("button", { name: "Show 1 unchanged object" }));
+    expect(lineOf("destination", "unchanged").textContent).toMatch(/Host_192\.0\.2\.10/);
+    expect(row("destination").querySelector('[data-delta="added"]')?.textContent).toBe("+ Added");
+    expect(row("destination").querySelector('[data-delta="removed"]')?.textContent).toBe("- Removed");
   });
 
   it("shows a second same-named object with a distinct ID in the row and in Object IDs", () => {
@@ -71,8 +81,9 @@ describe("ChangeDiff", () => {
       { op: "+", text: `destination: ${refs([ID.a, "Host_192.0.2.10"], [ID.b, "Host_192.0.2.10"])}` },
     ]);
     expect(details.querySelector("summary")?.textContent).toBe("Diff · Destination +1");
-    expect(lineOf("destination", "added").textContent).toBe("Added: Host_192.0.2.10");
-    expect(lineOf("destination", "unchanged").textContent).toBe("Unchanged: 1 object");
+    expect(lineOf("destination", "added").textContent).toBe("+ AddedHost_192.0.2.10");
+    expect(lineOf("destination", "unchanged").textContent).toBe("Show 1 unchanged object");
+    fireEvent.click(lineOf("destination", "ids").querySelector("button")!);
     expect([...lineOf("destination", "ids").querySelectorAll("li")].map((li) => li.textContent)).toEqual([
       `Added · Host_192.0.2.10 · ${ID.b}`, `Unchanged · Host_192.0.2.10 · ${ID.a}`,
     ]);
@@ -81,7 +92,7 @@ describe("ChangeDiff", () => {
   it("shows only the changed keys of extras, the log halves, and the appended part of the comment marked", () => {
     const { row, lineOf } = mount(modified);
     const keys = [...row("extras").querySelectorAll("[data-key]")];
-    expect(keys.map((k) => k.textContent)).toEqual(["Log setting: LOGPROFILE-ALPHA-01 (removed)", "target/negate: no (added)"]);
+    expect(keys.map((k) => k.textContent)).toEqual(["- RemovedLog setting: LOGPROFILE-ALPHA-01", "+ Addedtarget/negate: no"]);
     expect(lineOf("log", "log").textContent).toBe("Log at session start: UNKNOWN → no; at session end: UNKNOWN → yes");
     const comment = lineOf("comment", "text");
     expect(comment.textContent).toBe("12755895 → 12755895 24023036");
@@ -96,7 +107,7 @@ describe("ChangeDiff", () => {
     ]);
     expect(lineOf("comment", "text").querySelector("del")?.textContent).toBe("web");
     expect(lineOf("comment", "text").querySelector("ins")?.textContent).toBe("api");
-    expect(row("extras").querySelector("[data-key]")?.textContent).toBe("Zones to: any → any, ZONE-BRAVO-02");
+    expect(row("extras").querySelector("[data-key]")?.textContent).toBe("~ ModifiedZones to: any → any, ZONE-BRAVO-02");
     expect(row("extras").querySelector("[data-key] [title]")).toHaveAttribute("title", "to");
   });
 
@@ -132,7 +143,8 @@ describe("ChangeDiff", () => {
     expect(added.lineOf("source", "after").textContent).toBe("Host_192.0.2.10, Net_198.51.100.0/24");
     expect(added.lineOf("log", "log").textContent).toBe("Log at session start: no; at session end: yes");
     expect([...added.row("extras").querySelectorAll("[data-key]")].map((k) => k.textContent)).toEqual(["Zones to: any", "Zones from: ZONE-ALPHA-01"]);
-    expect(added.container.querySelector("dl")?.textContent).not.toMatch(/→|\(added\)|Added:/);
+    expect(added.container.querySelector("dl")?.textContent).not.toMatch(/→|Modified|Added/);
+    fireEvent.click(added.lineOf("source", "ids").querySelector("button")!);
     expect([...added.lineOf("source", "ids").querySelectorAll("li")].map((li) => li.textContent))
       .toEqual([`After · Host_192.0.2.10 · ${ID.a}`, `After · Net_198.51.100.0/24 · ${ID.b}`]);
     added.unmount();
@@ -141,7 +153,7 @@ describe("ChangeDiff", () => {
     expect(removed.details.querySelector("summary")?.textContent).toBe("Diff · 5 fields removed");
     expect(removed.lineOf("source", "before").textContent).toBe("Host_192.0.2.10, Net_198.51.100.0/24");
     expect(removed.lineOf("action", "text").textContent).toBe("allow");
-    expect(removed.container.querySelector("dl")?.textContent).not.toMatch(/→|\(removed\)|Removed:/);
+    expect(removed.container.querySelector("dl")?.textContent).not.toMatch(/→|Modified|Removed/);
   });
 
   it("shows a value it cannot read exactly as stored, beside the readable rows", () => {

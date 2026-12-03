@@ -368,12 +368,22 @@ public final class ChangeFeedService {
             String installedOn = targets.size() > 1 ? "installed on " + targets.size() + " gateways" : null;
             String detail = observed ? "time observed at collection, not the change time" : null;
             if (installedOn != null) detail = detail == null ? installedOn : detail + " · " + installedOn;
+            String collectedAt = row.get("observedAt") == null ? null : String.valueOf(row.get("observedAt"));
+            String policyId = String.valueOf(row.get("policyId"));
+            ChangeEvent.Batch batch = new ChangeEvent.Batch("batch:" + policyId + ":" + (collectedAt == null ? time : collectedAt),
+                    "COLLECTION", policyId, collectedAt);
+            ChangeEvent.Attribution attribution = new ChangeEvent.Attribution(
+                    row.get("attributionState") == null ? null : String.valueOf(row.get("attributionState")),
+                    row.get("actorReason") == null ? null : String.valueOf(row.get("actorReason")),
+                    row.get("changedAt") == null ? null : String.valueOf(row.get("changedAt")),
+                    row.get("changedAtBasis") == null ? null : String.valueOf(row.get("changedAtBasis")),
+                    collectedAt, batch, targets.stream().map(t -> String.valueOf(t.get("name"))).toList());
             events.add(new ChangeEvent("policy:" + row.get("revision"), Kind.USER, "policy_rule_history", time, "UTC", null, vendor,
                     deviceId, deviceName, String.valueOf(row.getOrDefault("changedBy", PolicyChangesService.UNKNOWN_ACTOR)), what,
                     detail,
                     "removed".equals(changeType) ? Tone.WARN : Tone.NEUTRAL, diff,
                     new Links(deviceId == null ? null : PanConfigEvents.deviceLink(deviceId), String.valueOf(row.get("policyId")),
-                            String.valueOf(row.get("ruleId")), null, null)));
+                            String.valueOf(row.get("ruleId")), null, null), attribution));
         }
         return SourceResult.of("policy_rule_history", Kind.USER, events, rows.size() >= PolicyChangesService.RECENT_BATCH,
                 "stored rule revisions with field diffs; the actor is the vendor's last-modifier where stored, else UNKNOWN");

@@ -414,7 +414,8 @@ public final class CpFailoverController {
     }
     @PostMapping("/approvals/{approvalId}/revoke")
     public ResponseEntity<?> revoke(@PathVariable String approvalId,HttpServletRequest request) {
-        return result(() -> { refuseAsaOnly(request); return Map.of("revoked",service.revoke(approvalId,actor(request))); });
+        return result(() -> { refuseAsaOnly(request); var answer=service.revoke(approvalId,actor(request));
+            return Map.of("revoked",answer.revoked(),"reason",answer.name()); });
     }
     @PostMapping("/runs")
     public ResponseEntity<?> start(@RequestBody RunRequest body,HttpServletRequest request) {

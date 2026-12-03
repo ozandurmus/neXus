@@ -59,6 +59,17 @@ describe("readiness reasons", () => {
     ["ALL_VIRTUAL_SYSTEMS_FAILED_OVER", "All virtual systems failed over"],
   ])("says %s in words", (code, words) => expect(readinessReasonLabel(code)).toBe(words));
 
+  it.each([
+    "FAILOVER_TIMEOUT", "RETURN_TIMEOUT", "UNEXPECTED_ROLES", "RETURN_PREEMPTION_POSSIBLE", "OUTCOME_UNCERTAIN",
+    "WINDOW_EXPIRED", "DISPATCH_OWNER_LOST", "POLL_BUDGET_EXHAUSTED", "READINESS_WRITE_REFUSED",
+  ])("the run-level stop code %s reads as one sentence that says what the operator may do", code => {
+    const words = readinessReasonLabel(code);
+    expect(words).not.toBe(code);
+    expect(words).toMatch(/^[A-Z][^.]*[.]$/);
+    expect(words).not.toMatch(/\b(safe|safely|ok)\b/i);
+    expect(words).not.toMatch(/[A-Z]{3,}_[A-Z]{3,}/);
+  });
+
   it("passes a sentence the server wrote, or an unknown code, through unchanged", () => {
     expect(readinessReasonLabel("the readiness job was cancelled before the run started")).toBe("the readiness job was cancelled before the run started");
     expect(readinessReasonLabel("SOME_FUTURE_CODE")).toBe("SOME_FUTURE_CODE");

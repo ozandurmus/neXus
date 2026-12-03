@@ -16,7 +16,7 @@ import {
  * one row per changed field -- an object list as what was added and removed by name, `extras` as the keys that
  * changed, the log setting as its two halves, a text as before and after with the changed words marked. The same
  * rows serve an added rule (only "after") and a removed rule (only "before"). Object IDs stay out of the rows and
- * are one hover or one "Object IDs" fold away. The Raw toggle shows the exact stored lines, so nothing is lost.
+ * are one hover or one "Technical IDs (UUIDs)" toggle away; unchanged objects fold behind a "Show N unchanged objects" toggle. The Raw toggle shows the exact stored lines, so nothing is lost.
  *
  * Any other diff -- and a rule diff the client cannot pair reliably -- is the raw mono block alone, as before.
  * Names are rendered as they arrive: the masked view stays masked because nothing here rewrites a value.
@@ -60,6 +60,17 @@ function RawLines({ lines }: { readonly lines: ChangeFeedEvent["diff"] }) {
   );
 }
 
+/** The tinted marker that makes a delta scannable: green "+ Added", red "- Removed", neutral "~ Modified". */
+function Delta({ kind }: { readonly kind: "added" | "removed" | "modified" }) {
+  const spec = kind === "added" ? { glyph: "+", word: "Added", ink: m3.onSuccessContainer, bg: m3.successContainer }
+    : kind === "removed" ? { glyph: "-", word: "Removed", ink: m3.onErrorContainer, bg: m3.errorContainer }
+    : { glyph: "~", word: "Modified", ink: m3.onSurface, bg: m3.scLow };
+  return (
+    <Box component="span" data-delta={kind} sx={{ display: "inline-block", mr: 0.75, px: 0.75, lineHeight: "18px", fontSize: TYPE.label.fontSize, fontWeight: 600,
+                                             borderRadius: "4px", color: spec.ink, bgcolor: spec.bg, whiteSpace: "nowrap" }}>{`${spec.glyph} ${spec.word}`}</Box>
+  );
+}
+
 const INK = { added: m3.onSuccessContainer, removed: m3.onErrorContainer, muted: m3.onSurfaceVar } as const;
 
 function Rows({ changes }: { readonly changes: readonly FieldChange[] }) {
@@ -86,20 +97,22 @@ function FieldBody({ change }: { readonly change: FieldChange }) {
       ? <Box sx={{ color: INK.muted }}>No key changed (key order only)</Box>
       : <>{change.keys.map((k) => <KeyLine key={k.key} change={k} side={change.side} />)}</>;
     case "log": return <Box data-line="log">{logSentence(change)}</Box>;
-    case "text": return (
+    case "text": return (<>
+      {change.side === "both" && <Box><Delta kind="modified" /></Box>}
       <Box data-line="text">
         {change.before !== null && <Segments segments={change.beforeSegments} as="del" />}
         {change.side === "both" && ` ${ARROW} `}
         {change.after !== null && <Segments segments={change.afterSegments} as="ins" />}
       </Box>
-    );
-    default: return (
+    </>);
+    default: return (<>
+      {change.side === "both" && <Box><Delta kind="modified" /></Box>}
       <Box data-line="raw" title="Not readable as a value; shown as stored" sx={{ fontFamily: MONO }}>
         {change.before !== null && <Box component="span" sx={{ color: change.side === "both" ? INK.removed : undefined }}>{change.before}</Box>}
         {change.side === "both" && ` ${ARROW} `}
         {change.after !== null && <Box component="span" sx={{ color: change.side === "both" ? INK.added : undefined }}>{change.after}</Box>}
       </Box>
-    );
+    </>);
   }
 }
 
@@ -119,12 +132,11 @@ function Segments({ segments, as }: { readonly segments: readonly TextSegment[];
 /** One changed key of a JSON object: "key: before -> after", or its one value with (added) / (removed). */
 function KeyLine({ change, side }: { readonly change: KeyChange; readonly side: Side }) {
   const label = <Box component="span" title={change.key} sx={{ color: INK.muted }}>{`${change.label}: `}</Box>;
-  if (change.state === "changed") return <Box data-key={change.key}>{label}{`${change.before} ${ARROW} ${change.after}`}</Box>;
+  if (change.state === "changed") return <Box data-key={change.key}>{side === "both" && <Delta kind="modified" />}{label}{`${change.before} ${ARROW} ${change.after}`}</Box>;
   const value = change.state === "added" ? change.after : change.before;
   return (
     <Box data-key={change.key}>
-      {label}{value}
-      {side === "both" && <Box component="span" sx={{ color: change.state === "added" ? INK.added : INK.removed }}>{` (${change.state})`}</Box>}
+      {side === "both" && <Delta kind={change.state} />}{label}{value}
     </Box>
   );
 }
@@ -152,6 +164,7 @@ function was(ref: RefItem): string {
 
 function RefsBody({ change }: { readonly change: RefsChange }) {
   const { added, removed, unchanged } = change;
+  const [showUnchanged, setShowUnchanged] = useState(false);
   const reidentified = unchanged.filter((ref) => ref.previous !== undefined);
   const groups: readonly (readonly [string, readonly RefItem[]])[] = change.side === "after" ? [["After", added]]
     : change.side === "before" ? [["Before", removed]] : [["Added", added], ["Removed", removed], ["Unchanged", unchanged]];
@@ -162,25 +175,44 @@ function RefsBody({ change }: { readonly change: RefsChange }) {
       {change.side === "after" && line("after", undefined, added.length > 0 ? <Names refs={added} /> : "(none)")}
       {change.side === "before" && line("before", undefined, removed.length > 0 ? <Names refs={removed} /> : "(none)")}
       {change.side === "both" && <>
-        {added.length > 0 && line("added", INK.added, <>Added: <Names refs={added} /></>)}
-        {removed.length > 0 && line("removed", INK.removed, <>Removed: <Names refs={removed} /></>)}
-        {line("unchanged", INK.muted, `Unchanged: ${plural(unchanged.length, "object")}`)}
+        {added.length > 0 && line("added", INK.added, <><Delta kind="added" /><Names refs={added} /></>)}
+        {removed.length > 0 && line("removed", INK.removed, <><Delta kind="removed" /><Names refs={removed} /></>)}
+        {unchanged.length > 0 && line("unchanged", INK.muted, <>
+          <Box component="button" type="button" aria-expanded={showUnchanged} onClick={() => setShowUnchanged((on) => !on)}
+            sx={{ font: "inherit", fontSize: TYPE.label.fontSize, color: m3.primary, background: "none", border: 0, p: 0, cursor: "pointer", textDecoration: "underline",
+                  "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
+            {showUnchanged ? `Hide ${plural(unchanged.length, "unchanged object")}` : `Show ${plural(unchanged.length, "unchanged object")}`}
+          </Box>
+          {showUnchanged && <Box data-line="unchanged-names" sx={{ mt: 0.25 }}><Names refs={unchanged} /></Box>}
+        </>)}
         {change.reordered && line("reordered", INK.muted, "Same objects, order changed")}
         {reidentified.length > 0 && line("reidentified", undefined, <>Same name, different object: <Names refs={reidentified} /></>)}
       </>}
       {change.keys.map((k) => <KeyLine key={k.key} change={k} side={change.side} />)}
-      {hasIds && (
-        <Box component="details" data-line="ids" sx={{ "& > summary": { cursor: "pointer", fontSize: TYPE.label.fontSize, color: INK.muted } }}>
-          <Box component="summary">Object IDs</Box>
-          <Box component="ul" sx={{ m: 0, pl: 2, fontFamily: MONO, color: INK.muted }}>
-            {groups.flatMap(([group, refs]) => refs.map((ref, index) => (
-              <li key={`${group}:${ref.name}:${index}`}>
-                {`${group} · ${ref.name} · ${ref.id ?? "no ID stored"}${ref.previous ? ` (was ${was(ref)})` : ""}`}
-              </li>
-            )))}
-          </Box>
+      {hasIds && <TechnicalIds groups={groups} />}
+    </>
+  );
+}
+
+/** The raw object UUIDs, collapsed behind a secondary toggle: they are evidence, not what an operator scans for. */
+function TechnicalIds({ groups }: { readonly groups: readonly (readonly [string, readonly RefItem[]])[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Box data-line="ids">
+      <Box component="button" type="button" aria-expanded={open} onClick={() => setOpen((on) => !on)}
+        sx={{ font: "inherit", fontSize: TYPE.label.fontSize, color: INK.muted, background: "none", border: 0, p: 0, cursor: "pointer", textDecoration: "underline",
+              "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
+        Technical IDs (UUIDs)
+      </Box>
+      {open && (
+        <Box component="ul" sx={{ m: 0, pl: 2, fontFamily: MONO, color: INK.muted }}>
+          {groups.flatMap(([group, refs]) => refs.map((ref, index) => (
+            <li key={`${group}:${ref.name}:${index}`}>
+              {`${group} · ${ref.name} · ${ref.id ?? "no ID stored"}${ref.previous ? ` (was ${was(ref)})` : ""}`}
+            </li>
+          )))}
         </Box>
       )}
-    </>
+    </Box>
   );
 }

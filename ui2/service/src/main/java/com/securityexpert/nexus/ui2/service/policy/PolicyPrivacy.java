@@ -34,6 +34,7 @@ public final class PolicyPrivacy {
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
+        if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
         if (key.equals("mergesAccepted")) return value instanceof Number ? value : null;
         if (key.equals("mergesBudgetStopped")) return value instanceof Boolean ? value : null;
         if (key.equals("mergesEmptyReason")) return closedWord(value, MERGE_EMPTY_REASONS);
@@ -145,10 +146,16 @@ public final class PolicyPrivacy {
         if (key.equals("queryService")) return text.matches("any|(?:tcp|udp)/[0-9]{1,5}") ? text : "UNKNOWN";
         if (key.equals("changedBy") && (text.equals(PolicyChangesService.UNKNOWN_ACTOR)
                 || text.matches("AMBIGUOUS \\([0-9]{1,3} administrators before the commit\\)"))) return text;
-        if (key.equals("changedBy") && com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.isPendingOutcomeActor(text))
+        if ((key.equals("changedBy") || key.equals("actorName")) && com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.isPendingOutcomeActor(text))
             return com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.pendingOutcomeActor(
                 names.maskPolicyName("last-modifier",
                     com.securityexpert.nexus.ui2.persistence.policy.PolicyChangeActorRepository.extractPendingOutcomeAdmin(text)));
+        if (key.equals("attributionState")) return PolicyChangesService.ATTRIBUTION_STATES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("actorReason")) return PolicyChangesService.ACTOR_REASONS.contains(text) ? text : "UNCLASSIFIED";
+        if (key.equals("changedAtBasis")) return PolicyChangesService.TIME_BASES.contains(text) ? text : "OBSERVED_AT_COLLECTION";
+        if (key.equals("changedAt") || key.equals("observedAt")) {
+            try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
         if (key.equals("actorState")) return Set.of("MATCHED", "AMBIGUOUS").contains(text) ? text : "UNKNOWN";
         if (key.equals("nextCursor")) return text.matches("[A-Za-z0-9_-]{1,1024}") ? text : "";
         if (key.equals("revision")) return text.matches("[0-9]+") ? text : "";
@@ -217,7 +224,7 @@ public final class PolicyPrivacy {
         if (key.equals("changeType")) return Set.of("added", "removed", "modified").contains(text) ? text : "UNKNOWN";
         if (key.equals("ruleType")) return Set.of("universal", "interzone", "intrazone").contains(text) ? text : "UNKNOWN";
         if (Set.of("from", "to", "source-user", "category").contains(key) && text.equals("any")) return text;
-        if (key.equals("changedBy")) return names.maskPolicyName("last-modifier", text);
+        if (key.equals("changedBy") || key.equals("actorName")) return names.maskPolicyName("last-modifier", text);
         if (key.equals("policyName")) return names.maskPolicyName("policy", text);
         if (key.equals("comment")) return "Withheld in AIView";
         if (key.equals("sourceName")) return names.maskDeviceName(text, null);

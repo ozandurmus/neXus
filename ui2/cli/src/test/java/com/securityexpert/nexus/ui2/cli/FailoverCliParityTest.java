@@ -301,6 +301,26 @@ class FailoverCliParityTest {
     }
 
     @Test
+    @DisplayName("a revoke that did not withdraw the request prints the server's reason as sent and in words")
+    void revokePrintsTheReason(@TempDir Path home) throws Exception {
+        String[][] answers = {
+            {"REVOKED", "true", null},
+            {"ALREADY_USED", "false", "The failover has already started, so the request can no longer be withdrawn."},
+            {"ALREADY_REVOKED", "false", "This request was already withdrawn."},
+            {"NOT_FOUND", "false", "This request no longer exists."}};
+        for (String[] answer : answers) {
+            String json = "{\"revoked\":" + answer[1] + ",\"reason\":\"" + answer[0] + "\"}";
+            withServer(home, request -> new Reply(200, json), (cli, seen) -> {
+                Result result = run(cli, "failover-revoke-approval", REQUEST);
+                assertEquals(0, result.code(), answer[0]);
+                assertEquals(json, result.out().trim(), answer[0]);
+                if (answer[2] == null) assertEquals("", result.err(), answer[0]);
+                else assertEquals(answer[0] + ": " + answer[2], result.err().trim());
+            });
+        }
+    }
+
+    @Test
     @DisplayName("approve, revoke, start, incident release, resume and config sync send the bodies the screens send")
     void writeBodies(@TempDir Path home) throws Exception {
         withServer(home, (cli, seen) -> {

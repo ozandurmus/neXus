@@ -28,6 +28,12 @@ class CpFailoverPlainSqlTest {
             members.iterator().next(),immediate,"check_point",members,approval.approval().id(),approval.revision(),
             approval.executionNonce(),true,approval.policy());
     }
+    private static void revokeAtDatabase(Ui2PostgresFixture fixture,String actor,String approvalId) {
+        new com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary(new JooqTransactionBoundary(
+            DSL.using(fixture.appDataSource(),SQLDialect.POSTGRES))).inTransaction(actor,"synthetic_revoke",dsl -> dsl.execute(
+            "update failover_approval set revoked_at=clock_timestamp(),revoked_by={1} where approval_id={0} and revoked_at is null",
+            approvalId,actor));
+    }
     @Test
     void everyPlainSqlStatementExecutesAgainstTheMigratedSchema() throws Exception {
         try (var fixture = Ui2PostgresFixture.createAndMigrate("failover_sql")) {
@@ -84,7 +90,10 @@ class CpFailoverPlainSqlTest {
             repository.state(scheduled.runId(), "DONE", "DONE", "SYNTHETIC", null, null);
             var revocable=approve(repository,cluster,null,members,actor);
             var expired = start(repository,revocable,members,actor,false);
-            assertTrue(repository.revoke(revocable.approval().id(), actor));
+            // A run already exists for this approval, so the server refuses the withdrawal (PO 2026-12-01 item 3b);
+            // the scheduled-start window check is exercised with a row revoked at the database, as an older release could.
+            assertEquals(JooqCpFailoverRepository.RevokeResult.ALREADY_USED,repository.revoke(revocable.approval().id(), actor));
+            revokeAtDatabase(fixture,actor,revocable.approval().id());
             assertEquals("WINDOW_EXPIRED", repository.startDue(expired.runId(), device));
             assertFalse(repository.windowValid(expired.runId()));
 
@@ -114,7 +123,8 @@ class CpFailoverPlainSqlTest {
                 dsl.execute("update failover_approval set vs_id='changed' where approval_id={0}",two.approval().id())));
             assertThrows(org.jooq.exception.DataAccessException.class,() -> audited.inTransaction(actor,"synthetic_test",dsl ->
                 dsl.execute("update failover_approval set policy_version=2 where approval_id={0}",two.approval().id())));
-            repository.revoke(two.approval().id(),actor);
+            assertEquals(JooqCpFailoverRepository.RevokeResult.ALREADY_USED,repository.revoke(two.approval().id(),actor));
+            revokeAtDatabase(fixture,actor,two.approval().id());
             assertEquals("APPROVAL_REVOKED",repository.mutationAdmission(dualRun.runId(),cluster,null,"check_point",members,
                 true,repository.detail(dualRun.runId()).orElseThrow().run().jobId(),1));
 

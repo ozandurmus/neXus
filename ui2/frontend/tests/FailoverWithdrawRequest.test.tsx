@@ -109,6 +109,20 @@ it("a withdrawn-already answer reads 'already withdrawn or used' and keeps the r
   expect(screen.getByRole("button", WITHDRAW)).toBeEnabled(); expect(screen.getByText("Awaiting second approval")).toBeInTheDocument();
 });
 
+it.each([
+  ["ALREADY_USED", "The failover has already started, so the request can no longer be withdrawn."],
+  ["ALREADY_REVOKED", "This request was already withdrawn."],
+  ["NOT_FOUND", "This request no longer exists."],
+] as const)("a revoked:false answer with reason %s shows its words and refreshes the list", async (reason, words) => {
+  api.approvals.mockResolvedValue([twoPerson()]); api.revoke.mockResolvedValue({ revoked: false, reason });
+  await show();
+  const before = api.approvals.mock.calls.length;
+  fireEvent.click(await screen.findByRole("button", WITHDRAW));
+  expect(await screen.findByRole("alert")).toHaveTextContent(words);
+  expect(screen.getByRole("alert")).not.toHaveTextContent("already withdrawn or used");
+  expect(api.approvals.mock.calls.length).toBeGreaterThan(before);
+});
+
 it("a refusal shows the server's own text and keeps the request visible", async () => {
   api.approvals.mockResolvedValue([twoPerson()]); api.revoke.mockRejectedValue({ status: 403, body: { error: "FORBIDDEN" } });
   await show();

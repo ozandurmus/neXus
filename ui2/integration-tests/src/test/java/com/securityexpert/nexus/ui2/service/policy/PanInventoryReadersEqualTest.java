@@ -40,7 +40,10 @@ class PanInventoryReadersEqualTest {
         fixture = Ui2PostgresFixture.create("pan_inventory_readers");
         fixture.runFlyway();
         tx = new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES));
-        query = new PolicyQueryService(tx, JSON, new TopologyNamePseudonymizer(new byte[32]));
+        // Pinned clock: the schedule state carries its evaluation instant, and two reads must compare equal.
+        query = new PolicyQueryService(tx, JSON, new TopologyNamePseudonymizer(new byte[32]), null,
+            new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32]),
+            java.time.Clock.fixed(java.time.Instant.parse("2026-12-01T10:00:00Z"), java.time.ZoneOffset.UTC));
     }
     @AfterAll static void close() { if (fixture != null) fixture.close(); }
 

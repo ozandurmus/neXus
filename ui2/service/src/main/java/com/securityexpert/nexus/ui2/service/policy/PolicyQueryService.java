@@ -15,6 +15,7 @@ public final class PolicyQueryService {
     private static final List<String> REF_EXTRAS = List.of("time", "schedule", "install-on", "vpn", "content",
             "translated-source", "translated-destination", "translated-service", "translated-source-fallback", "translated-destination-dynamic");
     private final TransactionBoundary transactionsForSearch;
+    private final java.time.Clock scheduleClock;
     private final PolicySnapshotRepository repository;
     private final com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository panInventory;
     private final PanSnapshotHydrator hydrator;
@@ -35,6 +36,13 @@ public final class PolicyQueryService {
     @org.springframework.beans.factory.annotation.Autowired
     public PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names,
             LocalFirewallPolicyService local, com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips) {
+        this(transactions, mapper, names, local, ips, java.time.Clock.systemUTC());
+    }
+    /** The clock that evaluates stored schedules (object list state); tests pin it. */
+    public PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names,
+            LocalFirewallPolicyService local, com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips,
+            java.time.Clock clock) {
+        this.scheduleClock = clock;
         this.transactionsForSearch = transactions;
         this.ips = ips;
         this.local = local;
@@ -279,12 +287,25 @@ public final class PolicyQueryService {
         return domainObjects(source, domain, page, q, type, hygiene, masked, "", "");
     }
     public Optional<PolicyResponse> domainObjects(String source, String domain, int page, String q, String type, String hygiene, boolean masked, String sort, String order) {
+        return domainObjects(source, domain, page, q, type, hygiene, masked, sort, order, "");
+    }
+    /** {@code scheduleState}: "" or one of active, upcoming, expired, expiring, unknown; it narrows before paging and the total follows. */
+    public Optional<PolicyResponse> domainObjects(String source, String domain, int page, String q, String type, String hygiene, boolean masked,
+            String sort, String order, String scheduleState) {
         if (!validObjectSort(sort, order)) throw new IllegalArgumentException("Invalid object sort");
+        if (!PolicyScheduleState.validFilter(scheduleState)) throw new IllegalArgumentException("Invalid schedule state");
         var index = domainIndex(source, domain);
         if (index.inventories.isEmpty() && index.snapshots.isEmpty()) return Optional.empty();
         var views = views(index, masked);
         String needle = q.toLowerCase(Locale.ROOT);
         var objects = index.objects;
+        // One instant per request; each row with a schedule is evaluated at it (the cached rows are never changed).
+        java.time.Instant evaluatedAt = PolicyScheduleState.truncate(scheduleClock.instant());
+        var scheduleStates = new HashMap<Integer, Map<String, Object>>();
+        for (int i = 0; i < objects.size(); i++) {
+            var state = PolicyScheduleState.of(objects.get(i).get("schedule"), evaluatedAt);
+            if (state != null) scheduleStates.put(i, state);
+        }
         String sortKey = sort == null ? "" : sort.strip();
         Comparator<Integer> comparator = sortKey.isEmpty()
             ? Comparator.comparing(i -> hygiene.equals("duplicates")
@@ -299,10 +320,12 @@ public final class PolicyQueryService {
                 case "empty" -> Boolean.TRUE.equals(objects.get(i).get("emptyGroup"));
                 case "single" -> Boolean.TRUE.equals(objects.get(i).get("singleMember"));
                 default -> true;
-            }).filter(i -> needle.isEmpty() || views.text()[i].contains(needle)).boxed()
+            }).filter(i -> PolicyScheduleState.matches(scheduleState, scheduleStates.get(i)))
+            .filter(i -> needle.isEmpty() || views.text()[i].contains(needle)).boxed()
             .sorted(comparator).toList();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("objects", items.stream().skip((long) page * 200).limit(200).map(objects::get).toList());
+        body.put("objects", items.stream().skip((long) page * 200).limit(200)
+            .map(i -> withScheduleState(objects.get(i), scheduleStates.get(i))).toList());
         body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
         body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
         var inventory = panInventoryView(index);
@@ -368,6 +391,12 @@ public final class PolicyQueryService {
         view.put("scopes", scopes); view.put("oldestCollectedAt", oldest == null ? null : oldest.toString());
         view.put("inventoryNote", PAN_INVENTORY_NOTE);
         return view;
+    }
+    private static Map<String, Object> withScheduleState(Map<String, Object> row, Map<String, Object> state) {
+        if (state == null) return row;
+        var copy = new LinkedHashMap<String, Object>(row);
+        copy.put("scheduleState", state);
+        return copy;
     }
     private static Comparator<Integer> objectComparator(List<Map<String, Object>> objects, PolicyDomainIndex.Views views, String sort, String order) {
         Comparator<Integer> tiebreak = Comparator.comparing(i -> String.valueOf(objects.get(i).get("id")));

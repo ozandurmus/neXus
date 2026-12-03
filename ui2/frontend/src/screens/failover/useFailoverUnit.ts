@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { approveCpFailover, getCpFailoverRun, listCpFailoverApprovals, listCpFailoverRuns, revokeCpFailoverApproval, secondApproveCpFailover, startCpFailover, runCpFailoverReadiness,
   type CpFailoverApproval, type CpFailoverOperation, type CpFailoverRun, type CpFailoverRunDetail, type CpFailoverUnit } from "../../auth/adminApi";
 import { failoverExecutionDisabled } from "./failoverRowModel";
+import { revokeRefusalWords } from "./failoverRevokeWords";
 import { DEFAULT_VALIDITY_MINUTES, activeStates, errorText, failoverReadinessVerdict, isDirectoryUnreachable, type Draft } from "./failoverShared";
 import { resumePolls } from "./ResumeReturn";
 
@@ -150,11 +151,12 @@ export function useFailoverUnit({ unit, shown, singleAdmin, onRefreshUnits }: { 
     }
   });
   const secondApprove = () => pending && void act(() => secondApproveCpFailover(unit, pending.requestId!, pending.revision!));
-  // A request that has not started a run only; the server refuses (or answers revoked: false) for one already withdrawn or used.
+  // A request that has not started a run only; the server refuses (revoked: false with a reason) one already withdrawn, started or unknown.
   const withdraw = () => withdrawable && void act(async () => {
-    if (!(await revokeCpFailoverApproval(unit, withdrawable.approvalId)).revoked) {
+    const answer = await revokeCpFailoverApproval(unit, withdrawable.approvalId);
+    if (!answer.revoked) {
       await refresh();
-      throw new Error("The request was already withdrawn or used.");
+      throw new Error(revokeRefusalWords(answer.reason));
     }
     sessionStorage.removeItem(storageKey); setDraft(null);
   });
