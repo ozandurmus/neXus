@@ -691,3 +691,29 @@ def test_a_hosta_carried_gate_takes_a_hosta_slot_and_the_off_switch_takes_the_ma
     (ops.state / "GATE_CARRIER_OFF").write_text("x\n")
     r = ops.source("harness-gate.sh", f'gate_lock "{ops.codo}/nexus-q-{LANE}"; ls -d "$GATE_LOCK"* | xargs -n1 basename; gate_unlock')
     assert r.stdout.split() == [".harness-lock"]
+
+
+def test_approved_held_report_is_reused_when_allow_paths_is_set(ops, shipped):
+    wt, items = shipped
+    checks = [
+        {"id": "guarded_paths", "status": "held"},
+        {"id": "java_scoped", "status": "pass"},
+    ]
+    report = add_item(ops, items, "lane-h", wt, harness="HELD", exit_code=20, complete=False, checks=checks)
+    assert reuse(ops, wt, items)[0] == 1
+    ship_file = items / "lane-h.ship"
+    ship_file.write_text(ship_file.read_text() + "allow_paths=1\n")
+    rc, why = reuse(ops, wt, items)
+    assert rc == 0 and "lane-h" in why
+    bad = json.loads(report.read_text())
+    bad["checks"].append({"id": "java_scoped", "status": "fail"})
+    report.write_text(json.dumps(bad))
+    assert reuse(ops, wt, items)[0] == 1
+
+
+def test_gate_tier_b_skips_b_review_unless_enabled(ops):
+    ops.write_lane(LANE, "done")
+    (ops.sq / f"{LANE}.ship").write_text(f"branch=lane/q-{LANE}\nname={LANE}\n")
+    r = ops.source("harness-gate.sh", f'gate_tier_b "{LANE}" && echo RAN || echo SKIPPED')
+    assert r.stdout.strip() == "SKIPPED"
+    assert "review=pending" not in (ops.sq / f"{LANE}.ship").read_text()

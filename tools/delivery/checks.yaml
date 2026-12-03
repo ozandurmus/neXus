@@ -198,6 +198,8 @@ steps:
     # `-n auto`); the browser test is the only exclusion, and it is not part of the declared lane runtime. The worker
     # count is a machine property: {pytest_workers} is 5 on a 10-core Mac at --jobs 3. The governance and budget files
     # already ran as their own steps above (project_state_consistency, project_file_budgets): not run twice.
+    # PO 2026-12-03: run on the Mac only when Python tooling or pytest config changed, not on every Java/UI lane.
+    when: '^(tools/|pytest\.ini$|requirements|pyproject\.toml$)'
     cmd: ["{python}", "-m", "pytest", "-q", "-n", "{pytest_workers}", "--dist", "worksteal", "-p", "no:cacheprovider",
           "--ignore=tools/tests/test_orchestrator_dashboard_browser.py",
           "--ignore=tools/tests/test_live_project_governance.py", "--ignore=tools/tests/test_project_files_budget.py"]

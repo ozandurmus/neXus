@@ -105,8 +105,8 @@ case "$PA_BUILD" in 0|1) ;; *) echo "NEXUS_BUILD_PACKET_ANALYSIS_IMAGE must be 0
 SX_BUILD="${NEXUS_BUILD_SCRIPT_EXEC_IMAGE:-1}"
 case "$SX_BUILD" in 0|1) ;; *) echo "NEXUS_BUILD_SCRIPT_EXEC_IMAGE must be 0 or 1" >&2; exit 64 ;; esac
 
-# Module e2e cadence (module_deploy.py --module-e2e): "each" (default) or "edges" (first and last rollout step only).
-MODULE_E2E="${NEXUS_MODULE_E2E:-each}"
+# Module e2e cadence (module_deploy.py --module-e2e): "edges" (default, PO 2026-12-03) or "each".
+MODULE_E2E="${NEXUS_MODULE_E2E:-edges}"
 case "$MODULE_E2E" in each|edges) ;; *) echo "NEXUS_MODULE_E2E must be each or edges" >&2; exit 64 ;; esac
 # Drain wait (s) for worker/policy while only yield-capable jobs hold the barrier (module_deploy.py --yield-wait-limit);
 # 0 = the long --wait-limit throughout.
