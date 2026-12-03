@@ -60,6 +60,18 @@ public final class ZoneMatrixEvidenceReport {
             + "rule-level, not flow-level; destination and static NAT are evaluated in a dual view (the original "
             + "and the translated destination).";
 
+    /**
+     * The four fixed limitations sentences of Amendment 2026-11-30 A.3 (Cisco ASA and FortiGate), verbatim, each stated
+     * once in the Statements section after {@link #LIMITATIONS_TEXT}.
+     */
+    public static final List<String> ASA_FORTIGATE_LIMITATION_SENTENCES = List.of(
+            "ASA and FortiGate results are read from the stored running configuration of the unit; they are "
+                    + "configured intent, not observed traffic or install state.",
+            "ASA access rules match real addresses; an ACE written with a translated address is not modelled.",
+            "Security-level and same-security checks that run before ACLs are not evaluated.",
+            "FortiGate policy order and VIP semantics follow the cited sources; where a source does not state them "
+                    + "the finding says UNKNOWN.");
+
     private static final String UNKNOWN = "UNKNOWN";
     private static final String CONFIRMED = "CONFIRMED";
 
@@ -501,10 +513,11 @@ public final class ZoneMatrixEvidenceReport {
         List<List<Cell>> nrows = new ArrayList<>();
         for (NotEvaluated n : in.notEvaluated()) {
             nrows.add(List.of(Cell.text(orUnknown(n.subject())), Cell.text(orUnknown(n.kind())),
-                    Cell.text(orUnknown(n.reason()))));
+                    Cell.text(orUnknown(n.reason())), Cell.text(notEvaluatedCode(n.reason()))));
         }
         Table notEvaluated = new Table("scope-not-evaluated", "Vendors, policies and devices not evaluated", List.of(
-                new Column("subject", "Subject"), new Column("kind", "Kind"), new Column("reason", "Reason")),
+                new Column("subject", "Subject"), new Column("kind", "Kind"), new Column("reason", "Reason"),
+                new Column("code", "Coverage code")),
                 nrows, "None reported by the caller (this is not proof that every device was evaluated).");
 
         List<List<Cell>> gapRows = new ArrayList<>();
@@ -536,6 +549,20 @@ public final class ZoneMatrixEvidenceReport {
                         + " subjects not evaluated.", "Stored evidence on the active version in the selected policy scope: "
                         + gapCount);
         return new Section("scope", "Scope and coverage", List.of(), List.of(), List.of(policies, notEvaluated, gaps), notes);
+    }
+
+    /**
+     * The coverage code of the two fixed not-evaluated reasons of Amendment 2026-11-30 A.2, read from the reason text
+     * exactly; any other reason (a run stored earlier, "no COMPLETE evaluation run") carries no code in the entry.
+     */
+    private static String notEvaluatedCode(String reason) {
+        if (ZoneMatrixEvaluator.VENDOR_NOT_EVALUATED_IN_PHASE_REASON.equals(reason)) {
+            return ZoneMatrixEvaluator.COVERAGE_VENDOR_NOT_EVALUATED_IN_PHASE;
+        }
+        if (ZoneMatrixEvaluator.POLICY_NOT_COLLECTED_REASON.equals(reason)) {
+            return ZoneMatrixEvaluator.COVERAGE_POLICY_NOT_COLLECTED;
+        }
+        return "not stored with the entry";
     }
 
     private static String coverage(String coverage) {
@@ -685,8 +712,11 @@ public final class ZoneMatrixEvidenceReport {
     // ---- fixed sentences
 
     private static Section statements() {
-        return new Section("statements", "Statements", List.of(), List.of(), List.of(),
-                List.of(ACCEPTED_DEVIATIONS_SENTENCE, LIMITATIONS_TEXT));
+        List<String> notes = new ArrayList<>();
+        notes.add(ACCEPTED_DEVIATIONS_SENTENCE);
+        notes.add(LIMITATIONS_TEXT);
+        notes.addAll(ASA_FORTIGATE_LIMITATION_SENTENCES);
+        return new Section("statements", "Statements", List.of(), List.of(), List.of(), List.copyOf(notes));
     }
 
     // ------------------------------------------------------------------ small helpers

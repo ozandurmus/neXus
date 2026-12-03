@@ -21,8 +21,17 @@ export function findButtonByText(text: string): Promise<HTMLElement> {
   return screen.findByText(text, { selector: "button" });
 }
 
+/** The policy tree lives in the scope bar's picker (PO 2026-12-03): open it when it is closed. Synchronous on purpose, so it also works under fake timers. */
+export async function openPicker(): Promise<void> {
+  if (document.querySelector('nav[aria-label="Management policies"]')) return;
+  const trigger = document.querySelector<HTMLElement>('[data-testid="scope-bar"] button[aria-haspopup="dialog"]');
+  if (!trigger) throw new Error("policy picker trigger not rendered");
+  fireEvent.click(trigger);
+}
+
 /** Ensure a tree node button (source or container) is expanded: opens it only when it is collapsed, so auto-expanded nodes are not toggled shut. */
 export async function expandByText(text: string): Promise<HTMLElement> {
+  await openPicker();
   const button = await findButtonByText(text);
   if (button.getAttribute("aria-expanded") === "false") fireEvent.click(button);
   return button;
