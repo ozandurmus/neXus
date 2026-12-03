@@ -1,6 +1,6 @@
 import { SshHostKeyPanel } from "./SshHostKeyPanel";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { URL_CHANGE_EVENT, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { inFreshnessBucket } from "../shell/freshness";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -1028,6 +1028,8 @@ function CompactScreenHeader({ title, subtitle, back, actions }: { readonly titl
 export type FormFilter = "all" | "cluster" | "standalone" | "manager" | "appliance";
 const FORM_FILTERS: readonly FormFilter[] = ["all", "cluster", "standalone", "manager", "appliance"];
 
+const FILTER_URL_PARAMS = ["vendor", "form", "scope", "problems", "inventory_age", "hotfix_level", "sw_version", "sw_major", "hw_model", "change_state", "cluster_diff"] as const;
+
 /** `?form=cluster|standalone|manager|appliance` (the Fleet summary's Form chips); the older `?scope=cluster` still lands on clusters. */
 export function formFromUrl(form: string | null, scope: string | null): FormFilter {
   if (form && (FORM_FILTERS as readonly string[]).includes(form)) return form as FormFilter;
@@ -1124,6 +1126,43 @@ export function InventoryScreen() {
   const [initialTab] = useState<string | null>(() => urlParam("tab"));
   const [changedOnly, setChangedOnly] = useState<boolean>(() => urlParam("change_state") === "changed");
   const [diffOnly, setDiffOnly] = useState<boolean>(() => urlParam("cluster_diff") === "present");
+  // Fleet summary chips link to `?screen=inventory&...` while this screen may already be mounted: re-apply the URL-backed
+  // filters when (and only when) one of them changes in the address, clearing any that the new address no longer carries.
+  const filterUrlSignature = () => FILTER_URL_PARAMS.map((n) => urlParam(n) ?? "").join("\u0001");
+  const lastFilterUrlRef = useRef<string>(filterUrlSignature());
+  // A local change of a URL-backed filter drops the stale filter params from the address, so that clicking the same
+  // Fleet summary chip again is a real address change and re-applies its filter.
+  const dropUrlFilters = () => {
+    lastFilterUrlRef.current = FILTER_URL_PARAMS.map(() => "").join("\u0001");
+    writeUrlParams(Object.fromEntries(FILTER_URL_PARAMS.map((n) => [n, null])), "replace");
+  };
+  useEffect(() => {
+    const onUrlChange = () => {
+      const screen = urlParam("screen");
+      if (screen && screen !== "inventory") return;
+      const signature = filterUrlSignature();
+      if (signature === lastFilterUrlRef.current) return;
+      lastFilterUrlRef.current = signature;
+      setVendorFilter(urlParam("vendor") || "all");
+      setScopeFilter(formFromUrl(urlParam("form"), urlParam("scope")));
+      setProblemsOnly(urlParam("problems") === "1");
+      setAgeFilter(urlParam("inventory_age"));
+      setHotfixFilter(urlParam("hotfix_level"));
+      setVersionFilter(urlParam("sw_version") ? { kind: "exact", value: urlParam("sw_version")! }
+        : urlParam("sw_major") ? { kind: "major", value: urlParam("sw_major")! } : null);
+      setModelFilter(urlParam("hw_model"));
+      setChangedOnly(urlParam("change_state") === "changed");
+      setDiffOnly(urlParam("cluster_diff") === "present");
+      if (FILTER_URL_PARAMS.some((n) => urlParam(n))) { setStateFilter("all"); setSavedDiffers(false); setListCollapsed(false); setListOverlay(false); }
+    };
+    window.addEventListener("popstate", onUrlChange);
+    window.addEventListener(URL_CHANGE_EVENT, onUrlChange);
+    return () => {
+      window.removeEventListener("popstate", onUrlChange);
+      window.removeEventListener(URL_CHANGE_EVENT, onUrlChange);
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const [changedIds, setChangedIds] = useState<ReadonlySet<string> | null>(null);
   const [diffRefs, setDiffRefs] = useState<ReadonlySet<string> | null>(null);
   useEffect(() => {
@@ -1329,14 +1368,14 @@ export function InventoryScreen() {
                 {diffOnly && <StatusChip tone="attn" label="clusters whose members differ" dense />}
                 <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{filteredCountLabel}</Typography>
                 <Box component="span" role="button" tabIndex={0} sx={{ cursor: "pointer", fontSize: 12, color: m3.primary }}
-                  onClick={() => { setAgeFilter(null); setHotfixFilter(null); setVersionFilter(null); setModelFilter(null); setChangedOnly(false); setDiffOnly(false); }}>clear</Box>
+                  onClick={() => { dropUrlFilters(); setAgeFilter(null); setHotfixFilter(null); setVersionFilter(null); setModelFilter(null); setChangedOnly(false); setDiffOnly(false); }}>clear</Box>
               </Box>
             )}
             <FilterBar settings={<ListSettingsMenu settings={[{ title: "View", options: [{ value: "flat", label: "Flat list" }, { value: "manager", label: "By manager" }], value: listView, onChange: (x: string) => setListView(x as typeof listView) }, { title: "Sort", options: [{ value: "name_asc", label: "Name (A→Z)" }, { value: "name_desc", label: "Name (Z→A)" }, { value: "vendor", label: "Vendor (A→Z)" }], value: sortMode, onChange: (x: string) => setSortMode(x as typeof sortMode) }]} />}>
             <FilterRow
               dimension="Vendor"
               value={vendorFilter}
-              onChange={setVendorFilter}
+              onChange={(v: string) => { dropUrlFilters(); setVendorFilter(v); }}
               options={[
                 { value: "all", label: "All", count: total },
                 ...[...vendorCounts].sort(([a], [b]) => vendorLabel(a).localeCompare(vendorLabel(b)))
@@ -1346,7 +1385,7 @@ export function InventoryScreen() {
             <FilterRow
               dimension="Scope"
               value={scopeFilter}
-              onChange={setScopeFilter}
+              onChange={(v: FormFilter) => { dropUrlFilters(); setScopeFilter(v); }}
               options={[
                 { value: "all", label: "All", count: total },
                 { value: "cluster", label: "Clusters", count: `${clusters.enrolled} enrolled · ${clusters.active} active` },
@@ -1384,7 +1423,7 @@ export function InventoryScreen() {
                     bgcolor: savedDiffers ? m3.secondaryContainer : m3.scLow, color: savedDiffers ? m3.onSecondaryContainer : m3.onSurface }} />
               )}
               {devices !== null && (
-                <Chip size="small" clickable aria-pressed={problemsOnly} onClick={() => setProblemsOnly((v) => !v)} title={PROBLEM_DEFINITION}
+                <Chip size="small" clickable aria-pressed={problemsOnly} onClick={() => { dropUrlFilters(); setProblemsOnly((v) => !v); }} title={PROBLEM_DEFINITION}
                   label={`Problems only · ${devices.filter(isProblemDevice).length}`}
                   sx={{ height: 24, fontSize: 12, borderRadius: "8px", border: `1px solid ${problemsOnly ? m3.primary : m3.outlineVar}`,
                     bgcolor: problemsOnly ? m3.secondaryContainer : m3.scLow, color: problemsOnly ? m3.onSecondaryContainer : m3.onSurface }} />
