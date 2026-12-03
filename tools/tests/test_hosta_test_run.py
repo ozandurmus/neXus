@@ -1300,3 +1300,27 @@ def test_the_driver_accepts_a_run_of_only_the_new_phases(host):
     lines = result.stdout.strip().splitlines()
     assert result.returncode == 0 and len(lines) == 1
     assert json.loads(lines[0])["scope"] == {"java": "none", "tasks": [], "integration": False, "vitest": False, "pytest": True}
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_pytest_puts_venv_bin_on_path_and_sets_writable_home(pod, tmp_path):
+    """Subprocesses spawning `python3` or `git` must resolve the image venv interpreter and have a writable HOME."""
+    env = dict(_tooling(tmp_path, pod), TEST_PYTEST="1", HOME="/nonexistent")
+    bin_dir = tmp_path / "pybin"
+    bin_dir.mkdir()
+    interp = bin_dir / "python"
+    interp.write_text(
+        FAKE_PYTHON.replace(
+            'echo "python $PWD',
+            'echo "py_env PATH_HEAD=${PATH%%:*} HOME=$HOME" >> "$FAKE_LOG"\necho "python $PWD',
+        )
+    )
+    interp.chmod(0o755)
+    env["TEST_PYTHON"] = str(interp)
+    code, summary, stdout = run_pod(pod, **env)
+    assert code == 0, stdout
+    assert summary["phases"][0]["status"] == "PASS"
+    logged = [c for c in calls(pod) if c[0] == "py_env"]
+    assert logged and logged[0][1] == f"PATH_HEAD={bin_dir}"
+    assert logged[0][2].startswith("HOME=") and logged[0][2] != "HOME=/nonexistent"
+    assert Path(logged[0][2].split("=", 1)[1]).is_dir()
