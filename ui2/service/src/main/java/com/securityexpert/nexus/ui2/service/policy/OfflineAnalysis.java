@@ -59,7 +59,7 @@ public final class OfflineAnalysis {
     }
     static Map<String, Object> analyze(PolicySnapshot snapshot, InputStream input, Map<String, String> mapping, long maxBytes, int maxRows, String ruleId) throws IOException {
         var csv = new OfflineCsv(input, maxBytes); var headers = csv.next(); var columns = OfflineCsv.mapping(headers, mapping);
-        var engine = PolicyLookup.prepare(snapshot, WORK);
+        var engine = PolicyLookup.prepare(snapshot, WORK, ExpirySkip.NONE);
         var traffic = new LinkedHashMap<String, Traffic>(); var names = new HashMap<String, Set<String>>();
         for (Section section : snapshot.sections()) {
             if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;

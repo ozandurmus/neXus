@@ -147,7 +147,7 @@ class PanInventoryReadersEqualTest {
         });
         new TreeMap<>(snapshot.objects()).keySet().forEach(id -> out.put("object " + id, attempt(() -> query.object(snapshot, id).body())));
         for (String q : List.of("192.0.2.1", "198.51.100.2", "203.0.113.1"))
-            out.put("lookup " + q, attempt(() -> PolicyLookup.evaluate(snapshot, new PolicyLookup.Query(q, "192.0.2.50", "tcp/443", "ZONE-IN", "ZONE-OUT", null, null), 250_000).body()));
+            out.put("lookup " + q, attempt(() -> PolicyLookup.evaluate(snapshot, new PolicyLookup.Query(q, "192.0.2.50", "tcp/443", "ZONE-IN", "ZONE-OUT", null, null), 250_000, ExpirySkip.NONE).body()));
         String source = snapshot.metadata().sourceId(), domain = snapshot.metadata().containerId();
         for (String hygiene : List.of("", "duplicates", "empty", "single", "unused")) for (boolean masked : List.of(false, true)) {
             out.put("domainObjects " + hygiene + masked, attempt(() -> query.domainObjects(source, domain, 0, "", "", hygiene, masked).map(PolicyResponse::body).map(PanInventoryReadersEqualTest::withoutInventoryView).orElse(null)));

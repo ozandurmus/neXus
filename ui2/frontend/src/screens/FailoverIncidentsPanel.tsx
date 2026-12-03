@@ -4,9 +4,14 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { M3Button } from "../shell/M3Widgets";
 import { m3 } from "../theme/m3Theme";
+import { vendorLabel } from "../shell/presenters";
+import { failoverVendorLabel } from "./failover/failoverRowModel";
 import { formatStamp } from "../shell/time";
 import { ReleaseIncidentDialog } from "./failover/ReleaseIncidentDialog";
 import { listFailoverIncidents, type FailoverIncident, type FailoverIncidents } from "../auth/adminApi";
+
+/** A known failover vendor keeps its failover display name; any other id is shown as it came, never as Check Point. */
+const incidentVendorLabel = (vendor: string) => ["cisco_asa", "fortinet", "palo_alto", "check_point"].includes(vendor.trim()) ? failoverVendorLabel(vendor.trim()) : vendorLabel(vendor);
 
 /**
  * Open failover incidents and estate-wide unresolved sends (PO decision 2026-10-20 item 1). Every reader sees
@@ -41,7 +46,7 @@ export function FailoverIncidentsPanel({ clusterId, onReleased, shared }: { clus
     {shown.map(incident => <Card key={incident.incidentRef} sx={{ p: 2, bgcolor: m3.scLow }} role="group"
       aria-label={`Failover incident ${incident.incidentRef}`}>
       <Typography variant="subtitle2" color="error">
-        Failover incident · {incident.maskedName ?? incident.cluster_member_ref}
+        Failover incident · {incident.maskedName ?? incident.cluster_member_ref}{incident.vendor?.trim() ? ` · ${incidentVendorLabel(incident.vendor)}` : ""}
       </Typography>
       <Typography variant="body2">
         {incident.incidentActive ? "Incident open: no failover on this unit or its members until it is released."

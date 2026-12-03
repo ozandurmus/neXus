@@ -31,8 +31,8 @@ import { isPastFresh } from "../shell/freshness";
 import { urlParam } from "../shell/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { isActiveRole, isStandbyRole, observedRoles, primaryReportsPeer, primaryRolesConfirmed, readinessStopReason } from "./ReadinessChecksTable";
+import { HaPairLine, HaPairVerdict } from "./HaPairLine";
 import { configSyncSettlingText, panConfigSyncPhase } from "./PanConfigSyncAction";
-import { HaPairLine } from "./HaPairLine";
 import { PRODUCT_NAME } from "../brand/product";
 import { readinessWarningChecks, readyWord } from "./readinessWarnings";
 import { INCIDENTS_UNREADABLE, incidentsUnreadableRow, STATE_ORDER, SEGMENTS, chassisRollup, ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisVs0Offered, failoverButtonLabel, failoverExecutionDisabled, failoverVendorLabel, inSegment, reasonLine, rowState,
@@ -331,6 +331,8 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
             sx={{ color: m3.onSurfaceVar }}> ({relativeAge(readinessRolesAt, now)})</Typography>}
           {hasInventoryRoles && <Typography component="span" variant="caption" data-role-source="inventory"
             sx={{ color: m3.onSurfaceVar }}> (inventory)</Typography>}
+          {/* ASA / FortiGate: the pair verdict and its reason beside the role words; never HEALTHY without the stored pair facts. */}
+          <HaPairVerdict row={summaryFailed ? undefined : row} vendor={vendor} compact />
         </TableCell>
         <TableCell data-reason-line>
           {rowError && <Typography variant="caption" component="div" role={rowError.cancelled ? "status" : "alert"} data-run-notice={rowError.cancelled ? "neutral" : "error"}
@@ -342,7 +344,6 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
             {reason.more > 0 && <Chip size="small" label={`+${reason.more} more`} sx={{ ml: 0.75, height: 20, fontSize: 11 }} />}
             {reason.code && <Typography component="span" variant="caption" sx={{ color: m3.onSurfaceVar }}> · {reason.code}</Typography>}
           </Box>
-          {!nested && row?.haView && row.readinessAvailable !== false && row.haView.state !== "HEALTHY" && <HaPairLine row={row} />}
         </TableCell>
         <TableCell onClick={event => event.stopPropagation()}>
           {at ? <>

@@ -147,7 +147,7 @@ class IncompleteSnapshotAbsenceClaimsOracleTest {
     static final String[] SERVICES = {"tcp/80", "tcp/443", "udp/22", "tcp/22"};
     static Map<String, Claim> lookup(PolicySnapshot snapshot, String in, String out) {
         Map<String, Claim> claims = new TreeMap<>();
-        var prepared = PolicyLookup.prepare(snapshot, 250_000);
+        var prepared = PolicyLookup.prepare(snapshot, 250_000, ExpirySkip.NONE);
         for (int i = 0; i < SERVICES.length; i++) {
             Map<String, Object> body = prepared.evaluate(new PolicyLookup.Query("192.0.2." + (1 + i), "192.0.2." + (3 + 2 * i), SERVICES[i], in, out, null, null)).body();
             String verdict = (String) body.get("verdict");
@@ -158,7 +158,8 @@ class IncompleteSnapshotAbsenceClaimsOracleTest {
     static Map<String, Claim> hopSecurity(PolicySnapshot snapshot, String in, String out) {
         Map<String, Claim> claims = new TreeMap<>();
         var target = snapshot.metadata().targets().get(0);
-        var prepared = HopPolicyEvaluator.prepare(snapshot, new Device(target.deviceId(), target.context(), null), Binding.NONE);
+        var prepared = HopPolicyEvaluator.prepare(snapshot, new Device(target.deviceId(), target.context(), null), Binding.NONE,
+            HopPolicyEvaluator.DEFAULT_WORK, ExpirySkip.NONE, null);
         for (int i = 0; i < SERVICES.length; i++) {
             String[] service = SERVICES[i].split("/");
             var verdict = prepared.security(new Tuple("192.0.2." + (1 + i), "192.0.2." + (3 + 2 * i), service[0], Integer.parseInt(service[1])), in, out);

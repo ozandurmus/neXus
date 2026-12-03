@@ -623,7 +623,7 @@ public final class PathEngine {
             return new Hop(ctx.index(), node.nodeId(), node.kind().name(), node.vendor(), node.context(), node.routingTable(),
                     node.activeMemberDeviceId(), ingressEnd, egressEnd, ctx.tuple(), out, used, nat, pre, post, stale,
                     ctx.bound().flatMap(HopPolicySource.Bound::collectedAt), own, verdict, reason, dedupe(reasons),
-                    dedupe(caveats), dedupe(notes), flags);
+                    dedupe(caveats), dedupe(notes), flags, Optional.ofNullable(hop).map(HopPolicyEvaluator.Hop::skippedExpired));
         }
 
         private static Security security(HopPolicyEvaluator.Verdict v) {

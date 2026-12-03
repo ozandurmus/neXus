@@ -127,6 +127,9 @@
         },
         "undecidable_rules" : [ ]
       },
+      "skipped_expired_rules" : [ ],
+      "skipped_expired_total" : 0,
+      "skipped_expired_as_of" : "2026-11-04T08:00:00Z",
       "policy_stale" : false,
       "policy_collected_at" : "2026-11-04T05:00:00Z",
       "own_verdict" : "ALLOWED",
@@ -205,6 +208,9 @@
         "undecidable_rules" : [ ]
       },
       "post_nat_security" : null,
+      "skipped_expired_rules" : [ ],
+      "skipped_expired_total" : 0,
+      "skipped_expired_as_of" : "2026-11-04T08:00:00Z",
       "policy_stale" : false,
       "policy_collected_at" : "2026-11-04T05:00:00Z",
       "own_verdict" : "ALLOWED",
@@ -406,6 +412,9 @@
         },
         "undecidable_rules" : [ ]
       },
+      "skipped_expired_rules" : [ ],
+      "skipped_expired_total" : 0,
+      "skipped_expired_as_of" : "2026-11-04T08:00:00Z",
       "policy_stale" : false,
       "policy_collected_at" : "2026-11-04T05:00:00Z",
       "own_verdict" : "ALLOWED",
@@ -484,6 +493,9 @@
         "undecidable_rules" : [ ]
       },
       "post_nat_security" : null,
+      "skipped_expired_rules" : [ ],
+      "skipped_expired_total" : 0,
+      "skipped_expired_as_of" : "2026-11-04T08:00:00Z",
       "policy_stale" : false,
       "policy_collected_at" : "2026-11-04T05:00:00Z",
       "own_verdict" : "DENIED",
@@ -612,6 +624,9 @@
         "undecidable_rules" : [ ]
       },
       "post_nat_security" : null,
+      "skipped_expired_rules" : [ ],
+      "skipped_expired_total" : 0,
+      "skipped_expired_as_of" : "2026-11-04T08:00:00Z",
       "policy_stale" : false,
       "policy_collected_at" : "2026-11-04T05:00:00Z",
       "own_verdict" : "ALLOWED",
@@ -746,6 +761,9 @@
         "undecidable_rules" : [ ]
       },
       "post_nat_security" : null,
+      "skipped_expired_rules" : [ ],
+      "skipped_expired_total" : 0,
+      "skipped_expired_as_of" : "2026-11-04T08:00:00Z",
       "policy_stale" : false,
       "policy_collected_at" : "2026-11-04T05:00:00Z",
       "own_verdict" : "DENIED",

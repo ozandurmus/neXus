@@ -100,3 +100,22 @@ it("uses the screen's one read when it is handed in, and asks it to reload after
   expect(api.incidents).not.toHaveBeenCalled();
   expect(onReleased).toHaveBeenCalled();
 });
+
+it("shows an unrecognised incident vendor as it came, never as Check Point", async () => {
+  api.incidents.mockResolvedValue({ canRelease: false, roleNote: null, incidents: [{ ...incident, vendor: " other_vendor " }] });
+  view();
+  expect(await screen.findByText("Failover incident · CLS-ROMEO-01 · other_vendor")).toBeInTheDocument();
+});
+
+it.each([["cisco_asa", "Cisco ASA"], ["fortinet", "FortiGate"], ["palo_alto", "Palo Alto"], ["check_point", "Check Point"]])(
+  "names the vendor of a %s incident beside the cluster", async (vendor, label) => {
+    api.incidents.mockResolvedValue({ canRelease: false, roleNote: null, incidents: [{ ...incident, vendor }] });
+    view();
+    expect(await screen.findByText(`Failover incident · CLS-ROMEO-01 · ${label}`)).toBeInTheDocument();
+  });
+
+it("an incident without a vendor names none, and never claims Check Point", async () => {
+  api.incidents.mockResolvedValue({ canRelease: false, roleNote: null, incidents: [{ ...incident, vendor: null }] });
+  view();
+  expect(await screen.findByText("Failover incident · CLS-ROMEO-01")).toBeInTheDocument();
+});

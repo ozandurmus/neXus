@@ -1134,6 +1134,33 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "asa_fortinet_cluster_view__failover_pair_verdict",
+      "category": "vendor",
+      "title": "Failover screens for Cisco ASA and FortiGate pairs: the HA pair verdict on every readiness row and in the failover detail, and the Failover tab on the cluster page (read-only)",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 5",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__lookup_skips_proven_expired",
+      "category": "policy",
+      "title": "Policy lookup: skip a rule whose schedule is proven expired, print schedules as of",
+      "status": "done",
+      "priority": "P1",
+      "target": "orchestrator decision 2026-12-01 08:25 item 8",
+      "note": ""
+    },
+    {
+      "id": "schedule_objects__trace_skip_proven_expired",
+      "category": "policy",
+      "title": "Trace hop evaluation skips a proven-expired rule and says as of",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO_DECISION_2026_12_01_0825_ITEM_8",
+      "note": ""
     }
   ]
 }

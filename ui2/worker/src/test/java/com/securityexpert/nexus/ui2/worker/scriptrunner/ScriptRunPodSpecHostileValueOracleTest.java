@@ -1499,11 +1499,11 @@ class ScriptRunPodSpecHostileValueOracleTest {
                 Files.write(data, a.bytes());
                 boolean longLine = a.text().length() > 2000;
                 if (longLine) {
-                    script.append("sleep 0.4\n"); // settle margin: a long line is written in several chunks; keep it clear of the other stream under host load
+                    script.append("sleep 0.5\n"); // settle margin: a long line is written in several chunks; keep it clear of the other stream under host load
                 }
                 script.append("cat '").append(data).append("'").append(a.stderr() ? " >&2" : "").append('\n');
                 if (longLine) {
-                    script.append("sleep 0.4\n"); // settle margin: a long line is written in several chunks; keep it clear of the other stream under host load
+                    script.append("sleep 0.5\n"); // settle margin: a long line is written in several chunks; keep it clear of the other stream under host load
                 }
             }
             script.append("exit ").append(plan.exitCode()).append('\n');
