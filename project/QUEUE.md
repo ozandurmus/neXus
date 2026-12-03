@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-03T17:12:12Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-03T17:48:54Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -27,6 +27,8 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-03T17:12:12Z
 - P1/planned asa_fortigate_policy_model__real_env_checklist
 - P1/planned cyberark_archive_key_custody
 - P1/planned enterprise_phase0_logging_monitoring_scans
+- P1/planned log_detection_engine_design_open_questions
+- P1/planned log_detection_p1_shadow_validation
 - P1/planned policy_change_event_trigger
 - P1/planned policy_change_event_trigger__cp_pilot
 - P1/planned policy_change_event_trigger__fact_check
@@ -43,8 +45,10 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-03T17:12:12Z
 - P1/planned rule_recertification_campaigns__rou_ledger_l11_counters
 - P1/planned rule_recertification_campaigns__rou_ledger_l1_l3_measure
 - P1/planned rule_recertification_campaigns__rou_ledger_l5_l6_intake
+- P1/planned rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values
 - P1/planned rule_recertification_campaigns__rou_ledger_l9_insights
 - P1/planned script_execution_module__real_env_run
+- P1/planned system_log_template_census_run
 - P1/planned verify_first_scheduled_mds_export_and_asa_saved_state
 - P1/planned verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run
 - P1/planned zone_matrix_delivery__bank_inputs
@@ -72,8 +76,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-03T17:12:12Z
 - P2/planned ha_policy_pair_merge_and_count
 - P2/planned hosta_test_namespace_apply
 - P2/planned https_configuration_collect
-- P2/planned log_detection_engine_design_open_questions
-- P2/planned log_detection_p1_shadow_validation
 - P2/planned mc_device_health_read_decision
 - P2/planned module_per_pod_split
 - P2/planned nspm_wave1_acceptance
@@ -86,7 +88,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-03T17:12:12Z
 - P2/planned product_rename_identity
 - P2/planned reports_r2
 - P2/planned support_bundle_collection_s3_s8
-- P2/planned system_log_template_census_run
 - P2/planned task_executor_automation_module
 - P2/planned ubi_base_glibc_fix_pending
 - P2/planned zone_matrix_attention_severity_po

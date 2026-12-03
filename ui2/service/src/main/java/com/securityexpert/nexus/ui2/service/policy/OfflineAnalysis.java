@@ -30,7 +30,8 @@ public final class OfflineAnalysis {
     static final class RowProblem extends RuntimeException {
         RowProblem(String reason) { super(reason, null, false, false); }
     }
-    private static final class Traffic {
+    /** Package-private for the ledger day intake ({@link RouLedgerDayIntake}), which feeds it one S1 row at a time. */
+    static final class Traffic {
         final Section section; final Rule rule;
         final NavigableMap<Long, Long> source = new TreeMap<>(), destination = new TreeMap<>(), service = new TreeMap<>();
         /** Earliest and latest valid row time per observed value; a value seen only by rows without a time has no entry. */
@@ -243,12 +244,26 @@ public final class OfflineAnalysis {
         return feed(rule, count, time, source, destination, protocol, port);
     }
     /** Adds one attributed row to a rule's observed values; returns the number of new distinct values. */
-    private static int feed(Traffic rule, long count, Instant time, String source, String destination, String protocol, String port) {
+    static int feed(Traffic rule, long count, Instant time, String source, String destination, String protocol, String port) {
         rule.flows += count; rule.time(time);
         long sourceKey = PolicyRuleQuery.interval(source)[0], destinationKey = PolicyRuleQuery.interval(destination)[0];
         long serviceKey = (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port);
         stamp(rule.sourceTimes, sourceKey, time); stamp(rule.destinationTimes, destinationKey, time); stamp(rule.serviceTimes, serviceKey, time);
         return add(rule.source, sourceKey, count) + add(rule.destination, destinationKey, count) + add(rule.service, serviceKey, count);
+    }
+    /**
+     * The ledger day intake's row: like {@link #feed} for one aggregated S1 row that carries a first and a last time. Both times are stamped on
+     * every observed value, so an object's first/last seen cover the whole span of the row.
+     */
+    static int feedSpan(Traffic rule, long count, Instant first, Instant last, String source, String destination, String protocol, String port) {
+        int fresh = feed(rule, count, first, source, destination, protocol, port);
+        if (last != null && !last.equals(first)) {
+            rule.time(last);
+            long sourceKey = PolicyRuleQuery.interval(source)[0], destinationKey = PolicyRuleQuery.interval(destination)[0];
+            long serviceKey = (protocol.equals("udp") ? 65536L : 0) + Integer.parseInt(port);
+            stamp(rule.sourceTimes, sourceKey, last); stamp(rule.destinationTimes, destinationKey, last); stamp(rule.serviceTimes, serviceKey, last);
+        }
+        return fresh;
     }
     /** A row the log gives to another rule while the engine decides this one: its values are kept apart from the observed ones, so they never make an object USED. */
     private static int feedOther(Traffic rule, long count, String source, String destination, String protocol, String port) {
@@ -407,7 +422,7 @@ public final class OfflineAnalysis {
         return false;
     }
     /** One-rule mode: per-object USED / NOT_SEEN / NOT_AUDITABLE / UNKNOWN states, tree order. */
-    private static final class Usage {
+    static final class Usage {
         static final int MAX = 2000;
         static final Set<String> GROUPS = Set.of("group", "address-group", "service-group");
         static final String INCOMPLETE = "snapshot collection incomplete";

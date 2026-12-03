@@ -339,6 +339,16 @@ public interface LogDetectionRepository {
     /** Audited acknowledgement: records the action and sets the finding's review state in one transaction. */
     Optional<FindingRow> acknowledge(String actorFingerprint, String findingId, String note);
 
+    /**
+     * The newest {@code ACKNOWLEDGE} row of {@code log_finding_action} of each finding named, in one read: who (the stored
+     * actor fingerprint), when and the optional note ({@code null} when none was written). A finding with no such row is
+     * absent from the answer; every id must be a 32-character lowercase hex finding id.
+     */
+    Map<String, AcknowledgementRow> latestAcknowledgements(Collection<String> findingIds);
+
+    record AcknowledgementRow(String findingId, String actor, Instant at, String note) {
+    }
+
     /** Distinct device ids of the evidence on a day, for the fleet counters of the budget view. */
     int devicesWithCoverage(LocalDate day);
 

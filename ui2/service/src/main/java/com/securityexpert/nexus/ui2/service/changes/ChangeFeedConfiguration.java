@@ -10,6 +10,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.changes.JooqChangeFeedRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceConfigurationRepository;
 import com.securityexpert.nexus.ui2.service.boot.DeviceCompositionConfiguration.ArtefactStoreAccess;
 import com.securityexpert.nexus.ui2.service.policy.PolicyChangesService;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -21,10 +22,11 @@ public class ChangeFeedConfiguration {
 
     @Bean
     public ChangeFeedService changeFeedService(TransactionBoundary transactions, PolicyChangesService policy,
-            ArtefactStoreAccess artefacts, DeviceRepository devices, TopologyNamePseudonymizer names, LogMasking masking) {
+            ArtefactStoreAccess artefacts, DeviceRepository devices, TopologyNamePseudonymizer names, LogMasking masking,
+            DeviceConfigurationRepository configuration) {
         ChunkTextReader reader = new ChunkTextReader(artefacts.storeOrNull());
         return new ChangeFeedService(new JooqChangeFeedRepository(transactions), policy, reader,
-                plainProjection(devices, names), maskedProjection(devices, names, masking));
+                plainProjection(devices, names), maskedProjection(devices, names, masking), configuration);
     }
 
     /** The plain per-request projection: inventory names as they are. Shared with Packet Analysis > Device events. */

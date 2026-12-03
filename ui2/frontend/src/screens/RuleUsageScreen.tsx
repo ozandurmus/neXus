@@ -9,6 +9,8 @@ import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/
 import { PolicyOfflineTab, type RuleUsageMode } from "./PolicyOfflineTab";
 import { policyOptionLabel } from "./PolicyLookupTab";
 import { policyFailureText } from "./PolicyRuleViewer";
+import { RuleUsageLedgerPanel } from "./RuleUsageLedgerPanel";
+import { RuleUsageLedgerCalendar } from "./RuleUsageLedgerCalendar";
 
 /**
  * `?mode=rule|policy` names the analysis; anything else is `auto`: the uploaded file decides (a log with a rule column is
@@ -50,14 +52,16 @@ export function RuleUsageScreen() {
           : <StatePanel variant="error" title="Stored policies could not be read" body={policyFailureText(failure, "The policy catalog could not be loaded.")} />)
         : catalog.length === 0 ? <StatePanel variant="empty" title="No stored policy to analyse against"
             body="Rule object usage reads the collected policy snapshots. None is stored yet; collect a management source from Policy first." />
-        : <PolicyOfflineTab policy={known} mode={mode} policyLabel={label}
+        : <><PolicyOfflineTab policy={known} mode={mode} policyLabel={label}
             onMode={(value) => { setMode(value); writeUrlParams({ mode: value }); }}
             openRule={(ruleId, policyId) => navigateTo(`?screen=policy&policy_id=${encodeURIComponent(policyId)}&rule=${encodeURIComponent(ruleId)}`)}
             policyPicker={<TextField select fullWidth size="small" label="Policy snapshot" value={known}
               onChange={(e) => { setPolicy(e.target.value); writeUrlParams({ policy_id: e.target.value }); }}>
               <MenuItem value="">No policy chosen</MenuItem>
               {catalog.map((p) => <MenuItem key={p.id} value={p.id}>{policyOptionLabel(p, catalog)}</MenuItem>)}
-            </TextField>} />}
+            </TextField>} />
+          {known && <RuleUsageLedgerPanel policy={known} targets={catalog.find((p) => p.id === known)?.targets ?? []} />}
+          {known && <RuleUsageLedgerCalendar policy={known} />}</>}
     </ScreenRoot>
   );
 }

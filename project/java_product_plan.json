@@ -425,6 +425,7 @@
     "log_detection_engine_design_open_questions__upgrade_novelty": "java_feature",
     "log_detection_engine_design_open_questions__retention": "java_feature",
     "log_detection_engine_design_open_questions__suppress_cohort_scope": "java_feature",
+    "log_detection_engine_design_open_questions__acknowledge_note": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
     "log_detection_p1_shadow_validation__budget_panel": "java_feature",
     "log_detection_p1_shadow_validation__finding_time_lines": "java_feature",
@@ -535,7 +536,9 @@
     "rule_recertification_campaigns__rou_ledger_l1_l3_measure": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l4_storage": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l5_l6_intake": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",
@@ -588,7 +591,8 @@
     "failover_controlled_execution__fortigate_execution": "java_feature",
     "zone_matrix_delivery__first_observed_future_filter": "java_feature",
     "policy_insights_p2__i4_overlap_dimensions": "java_feature",
-    "notification__combined_alert_digest": "java_feature"
+    "notification__combined_alert_digest": "java_feature",
+    "change_tracking__feed_config_deviation_source": "java_feature"
   },
   "converted_lessons": [
     {
