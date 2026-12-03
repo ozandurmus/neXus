@@ -179,10 +179,10 @@ class AuditCoverageCompletenessTest {
             Map.entry("log_event_count", "V272: evidence rows of the log detection engine (marker id, closed-vocabulary key token, "
                     + "bucket, count, at most three pointers); derived by the service as a system job and recomputable; an audit row "
                     + "per evidence row would only copy the counts the table already holds"),
-            Map.entry("log_event_count_daily", "V295: daily roll-up of evidence rows older than 30 days (counts per device, source, "
+            Map.entry("log_event_count_daily", "V300: daily roll-up of evidence rows older than 30 days (counts per device, source, "
                     + "marker, key token and day; no pointer, no line), written by the retention pass in the service as a system job; "
                     + "recomputable in kind from the evidence the roll-up replaced and a copy of counts the evidence table already held"),
-            Map.entry("log_retention_state", "V295: one counter row per table the log detection retention pass manages (last pass "
+            Map.entry("log_retention_state", "V300: one counter row per table the log detection retention pass manages (last pass "
                     + "time, rows removed and rolled up, outcome); written by the pass as a system job, no operator input; the removal "
                     + "of audited action rows is itself recorded by trg_audit_log_finding_action with the system actor"),
             Map.entry("log_coverage", "V272: coverage state per device, source and collection window, derived by the service as a "

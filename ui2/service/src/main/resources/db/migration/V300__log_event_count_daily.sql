@@ -1,4 +1,4 @@
--- V295 -- log detection engine, retention (design section 8.5, PROVISIONAL values).
+-- V300 -- log detection engine, retention (design section 8.5, PROVISIONAL values).
 -- Authority: docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md (FROZEN 2026-11-24) section 8.5 (retention) and section 8.3
 -- ("one migration at implementation time"); PO_DECISION_RECORD_2026_11_24_LOG_DETECTION_ENGINE.md.
 -- Schema only. Two derived tables and four indexes:
