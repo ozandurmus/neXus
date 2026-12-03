@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.changes;
 
-import java.util.HashMap;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -17,11 +18,15 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
  * throwing, and the source that needed it reports itself unavailable instead of showing raw text.
  */
 public final class DefaultProjection implements Projection {
-    private record Device(String hostname, String clusterRef, String vendor) {
+    private record Device(String hostname, String clusterRef, String vendor, String role, boolean enrolled) {
+    }
+
+    /** One device the configuration collection reads: its opaque id and vendor hint. */
+    public record ConfigurationDevice(String deviceId, String vendor) {
     }
 
     private final boolean masked;
-    private final Map<String, Device> devices = new HashMap<>();
+    private final Map<String, Device> devices = new LinkedHashMap<>();
     private final TopologyNamePseudonymizer names;
     private final LogMasking.Session session; // null in the plain view, or when masking is unavailable
     private final RuntimeException sessionFailure;
@@ -34,7 +39,8 @@ public final class DefaultProjection implements Projection {
         this.sessionFailure = sessionFailure;
         for (DeviceSummaryRecord d : inventory) {
             devices.put(d.deviceId(), new Device(d.observedHostname().filter(s -> !s.isBlank()).orElse(null),
-                    d.clusterMemberRef().filter(s -> !s.isBlank()).orElse(null), d.vendorHint()));
+                    d.clusterMemberRef().filter(s -> !s.isBlank()).orElse(null), d.vendorHint(), d.role(),
+                    d.enrollmentState() == com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState.ENROLLED));
         }
     }
 
@@ -70,6 +76,23 @@ public final class DefaultProjection implements Projection {
             throw sessionFailure != null ? sessionFailure : new IllegalStateException("masking session unavailable");
         }
         return session.maskLine(raw);
+    }
+
+    /**
+     * The inventory devices the configuration collection reads, by the rule of {@code ConfigurationCollectService}:
+     * enrolled gateways, and Check Point management servers (the other management servers are not gated for it).
+     * A device outside this list is not "never read"; it is not read by design.
+     */
+    public List<ConfigurationDevice> configurationDevices() {
+        List<ConfigurationDevice> out = new ArrayList<>();
+        for (Map.Entry<String, Device> e : devices.entrySet()) {
+            Device d = e.getValue();
+            if (!d.enrolled() || d.vendor() == null) continue;
+            boolean gateway = "gateway".equals(d.role());
+            boolean checkPointManagement = "management_server".equals(d.role()) && "check_point".equals(d.vendor());
+            if (gateway || checkPointManagement) out.add(new ConfigurationDevice(e.getKey(), d.vendor()));
+        }
+        return out;
     }
 
     /** A policy or package name: itself, or its deterministic policy pseudonym. */

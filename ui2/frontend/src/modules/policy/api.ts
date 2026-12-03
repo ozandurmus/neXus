@@ -118,15 +118,25 @@ export interface PolicyInsightCounts {
 
 export interface PolicyInsightNotEvaluable {
   insightType: InsightType; evidenceGrade: "NOT_EVALUABLE"; evidence: string[]; rules: number | null;
+  /** Palo Alto I11: the number of objects this reason applies to (a reason that covers some objects, not the whole package). Absent otherwise. */
+  objects?: number;
   raiseTo: { evidenceGrade: InsightGrade; insightNeeds: string };
 }
-
+/** One chain scope of a Palo Alto package's I11/I12 counts: what it defines and how many of those are referenced, INDICATED, not evaluable or in a duplicate set. */
+export interface PolicyPanObjectsScope {
+  scopeRef: string; scopeKind: "SHARED" | "DEVICE_GROUP" | "UNKNOWN"; scopeName: string | null; depth: number; collectedAt: string | null;
+  objects: number; referenced: number; indicated: number; notEvaluable: number; duplicateSets: number;
+}
+/** What the Palo Alto object counts count (fixed sentence), per chain scope, and the age of the oldest evidence used. */
+export interface PolicyPanObjects { countsNote: string; scopes: PolicyPanObjectsScope[]; oldestCollectedAt: string | null }
 export interface PolicyInsightsPage {
   vendor: string;
   /** False for a package whose vendor has no insights (neither Check Point nor Palo Alto): that is not "nothing found". */
   supported: boolean;
   /** Types or passes the service could not evaluate for this package, each with its reason: never a zero (design 3.1). `rules` null means the whole package. Absent from an older service. */
   notEvaluable?: PolicyInsightNotEvaluable[];
+  /** Palo Alto only, and only when the chain's object inventory is RESOLVED: what I11 and I12 count, per scope, with the evidence age. Absent otherwise. */
+  panObjects?: PolicyPanObjects;
   insights?: PolicyInsight[]; counts?: PolicyInsightCounts;
   byType?: Record<string, number>; byGrade?: Record<string, number>;
   /** Phase P2a: the I3 union-cover pass in numbers. Absent from an older service. */
@@ -144,7 +154,7 @@ export interface PolicyInsightsPage {
 }
 
 export interface PolicyInsightDetail {
-  insight: PolicyInsight; rules: PolicyRuleDetail["rule"][]; objects: { id: string; uid: string; name: string; type: string; values?: string[]; members?: string[]; ruleCount?: number; groupCount?: number }[];
+  insight: PolicyInsight; rules: PolicyRuleDetail["rule"][]; objects: { id: string; uid: string; name: string; type: string; values?: string[]; members?: string[]; memberCount?: number; ruleCount?: number; groupCount?: number }[];
   /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
   ruleObjects?: PolicyObject[];
   days: number; collectedAt?: string; complete?: boolean;
@@ -562,6 +572,33 @@ export interface ChangeFeedEvent {
 }
 
 export interface ChangeFeedCoverage { readonly source: string; readonly kind: ChangeKind; readonly state: string; readonly note: string; readonly events: number }
+/** One device of the "last successful read per device" block: the newest primary configuration read and whether a read failed after it. */
+export interface ChangeFeedReadRow {
+  readonly device_id: string;
+  readonly device_name: string;
+  readonly vendor: string | null;
+  readonly state: "READ" | "LAST_READ_FAILED" | "NEVER_READ";
+  /** The collection time of the newest successful read (ISO); null when the device was never read. */
+  readonly newest_read_at: string | null;
+  /** True when the newest read is older than `stale_after_hours`: changes since may be missing. */
+  readonly stale: boolean;
+  /** Configuration jobs that failed after the newest read (inside the failure look-back). */
+  readonly failed_reads_since: number;
+}
+export interface ChangeFeedReadBlock {
+  readonly state: "OK" | "UNAVAILABLE";
+  readonly note: string;
+  readonly stale_after_hours: number;
+  readonly failure_lookback_days: number;
+  readonly cap: number;
+  /** OK, CAPPED (the job records hit their bound) or UNAVAILABLE (whether a read failed is unknown). */
+  readonly failed_reads: "OK" | "CAPPED" | "UNAVAILABLE";
+  readonly counts: { readonly read: number; readonly last_read_failed: number; readonly never_read: number; readonly stale: number } | null;
+  readonly total: number;
+  readonly shown: number;
+  readonly more: number;
+  readonly rows: readonly ChangeFeedReadRow[];
+}
 
 export interface ChangeFeedPage {
   readonly events: readonly ChangeFeedEvent[];
@@ -574,6 +611,8 @@ export interface ChangeFeedPage {
   readonly masked: boolean;
   readonly ordering_note: string;
   readonly coverage: readonly ChangeFeedCoverage[];
+  /** Absent from an older service, and null when the USER kind is not requested; the panel then shows no per-device block. */
+  readonly coverage_by_device?: ChangeFeedReadBlock | null;
 }
 
 export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; cursor?: string; limit?: number }

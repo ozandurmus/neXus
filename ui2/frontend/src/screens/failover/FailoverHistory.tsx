@@ -7,6 +7,7 @@ import { jobOutcomeWord, readinessReasonLabel, requestFailure, statusWord } from
 import { m3 } from "../../theme/m3Theme";
 import { formatStamp } from "../../shell/time";
 import { FailoverRunView } from "./FailoverRunView";
+import { resumeHistoryShort } from "./resumeHistoryLine";
 
 const PAGE = 10;
 /** The run's end in words: the outcome when the server recorded one, else its state; a stop code is shown as its label. */
@@ -92,6 +93,7 @@ export function FailoverHistory({ runs, unit }: { runs: readonly CpFailoverRun[]
         <Typography variant="body2" sx={{ fontWeight: 600 }}>{runOutcomeWord(run)}</Typography>
         {(severity => severity && <Typography variant="body2" data-run-stop-severity={severity.actionNeeded ? "action-needed" : "nothing-sent"}
           sx={{ fontWeight: severity.actionNeeded ? 600 : undefined, color: severity.actionNeeded ? m3.onWarningContainer : m3.onSurfaceVar }}>{severity.text}</Typography>)(runStopSeverity(run))}
+        {(text => text && <Typography variant="body2" data-run-resume-short sx={{ color: m3.onSurfaceVar }}>{text}</Typography>)(resumeHistoryShort(run))}
         <Button size="small" aria-expanded={opened?.runId === run.runId} onClick={() => void open(run.runId)} sx={{ textTransform: "none", ml: "auto" }}>Open run</Button>
       </Box>
       {opened?.runId === run.runId && <Box sx={{ mt: 1 }}>

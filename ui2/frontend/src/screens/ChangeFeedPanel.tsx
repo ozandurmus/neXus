@@ -5,7 +5,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { getChangeFeed, listDevices, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
+import { getChangeFeed, listDevices, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
 import { M3Button } from "../shell/M3Widgets";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
@@ -17,6 +17,9 @@ import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, ROLE_COLORS, TYPE, type StateRole } from "../theme/tokens";
 import { ChangeDiff } from "./ChangeDiff";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
+import {
+  CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, READ_ROWS_SHOWN, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
+} from "./changeFeedConfigModel";
 
 /**
  * Operations > Change feed (mockup "Cihaz logları için dört ekran" 2026-10-17, screen 3; PO 2026-10-20): one vertical
@@ -49,6 +52,7 @@ const SOURCE_LABELS: Readonly<Record<string, string>> = {
   pan_config: "Palo Alto config log",
   device_policy_install: "Policy installs",
   policy_change_evidence: "Policy change evidence",
+  [CONFIG_SOURCE]: "Device configuration",
   jobs: `${PRODUCT_NAME} jobs`,
   cp_cpwd_elg: "Check Point cpwd",
   device_crash_alert: "Crash and dump alerts",
@@ -82,6 +86,7 @@ export function coverageWord(state: string): string {
     case "UNAVAILABLE": return "UNKNOWN";
     case "NOT_PERMITTED": return "Not permitted";
     case "OFF": return "Reader off";
+    case "EMPTY": return "Nothing stored";
     default: return state;
   }
 }
@@ -212,6 +217,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
       )}
 
       {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />}
+      {data && data.coverage_by_device && <LastReadPerDevice block={data.coverage_by_device} />}
 
       {data && data.events.length === 0 && (
         <StatePanel variant="empty" title="No stored change in this range"
@@ -316,12 +322,67 @@ function BatchCard({ batch }: { readonly batch: BatchGroup }) {
   );
 }
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/** The newest successful configuration read of every device the filters select; an unread or stale device is named, never "no changes". */
+function LastReadPerDevice({ block }: { readonly block: ChangeFeedReadBlock }) {
+  const nowMs = Date.now();
+  const staleAfter = block.stale_after_hours ?? STALE_AFTER_HOURS_DEFAULT;
+  const rows = block.rows.slice(0, READ_ROWS_SHOWN);
+  const hidden = block.more + (block.rows.length - rows.length);
+  const failedNote = failedReadsNote(block.failed_reads);
+  return (
+    <Box component="section" aria-label="Last successful read per device" data-testid="last-read-per-device"
+      sx={{ display: "flex", flexDirection: "column", gap: 0.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLowest }}>
+      <Typography variant="subtitle2" sx={{ color: m3.onSurface }}>Last successful read per device</Typography>
+      {block.state !== "OK" ? (
+        <Typography variant="caption" role="status" sx={{ color: m3.onSurfaceVar }}>
+          UNKNOWN: the per-device read state could not be read ({block.note}). Changes may be missing.
+        </Typography>
+      ) : (
+        <>
+          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{countsLine(block.counts, block.total, staleAfter)}</Typography>
+          {failedNote && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{failedNote}</Typography>}
+          {block.rows.length === 0 && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>No enrolled device matches the vendor and device filters.</Typography>}
+          <Box component="ul" aria-label="Devices" sx={{ listStyle: "none", m: 0, p: 0, display: "grid", gap: 0.5 }}>
+            {rows.map((row) => {
+              const words = readWords(row, nowMs, staleAfter);
+              return (
+                <Box component="li" key={row.device_id} data-device-state={row.state} data-stale={words.flag ? "true" : "false"}
+                  sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "baseline" }}>
+                  <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>{row.device_name}</Box>
+                  <StatusPill tone={words.tone} word={words.text} dense fact={`read:${row.state}`} />
+                  {words.flag && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{words.flag}</Typography>}
+                </Box>
+              );
+            })}
+          </Box>
+          {moreWords(hidden) && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{moreWords(hidden)} (devices not listed; the counts above cover all {block.total})</Typography>}
+        </>
+      )}
+    </Box>
+  );
+}
+
+/** The sections of one stored configuration run, in words: names and entry counts only, never a value. */
+function SectionLines({ lines }: { readonly lines: ChangeFeedEvent["diff"] }) {
+  return (
+    <Box component="ul" aria-label="Changed sections" sx={{ m: 0, pl: 2.5, display: "grid", gap: 0.25 }}>
+      {lines.map((line, index) => (
+        <Box component="li" key={index} data-section-op={sectionLineWord(line.op)}
+          sx={{ fontSize: TYPE.mono.fontSize, lineHeight: TYPE.mono.lineHeight, color: line.op === "+" ? m3.onSuccessContainer : line.op === "-" ? m3.onErrorContainer : m3.onSurface, overflowWrap: "anywhere" }}>
+          {line.text}
+        </Box>
+      ))}
+    </Box>
+  );
+}
 
 function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
   const tone = kindTone(event);
   const dot = ROLE_COLORS[tone];
   const deviceLink = event.links.device;
   const deviceWord = event.device_name ?? (event.device_id ? event.device_id : null);
+  const policy = policyLink(event.links);
+  const isConfig = event.source === CONFIG_SOURCE;
   return (
     <Box component="li" data-kind={event.kind} data-source={event.source}
       sx={{ display: "grid", gridTemplateColumns: "212px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
@@ -357,12 +418,14 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
           <StatusPill tone={tone} word={kindLabel(event.kind)} dense fact={`kind:${event.kind}`} />
           <StatusPill tone="neutral" word={sourceLabel(event.source)} dense />
           {event.vendor && <StatusPill tone="neutral" word={vendorLabel(event.vendor)} dense />}
-          {event.links.policy_id && <StatusPill tone="brand" word="Policy history" dense href={`?screen=policy&policy_id=${encodeURIComponent(event.links.policy_id)}`} />}
+          {policy && <StatusPill tone="brand" word={policy.word} dense href={policy.href} />}
           {event.links.job_id && <StatusPill tone="brand" word="Job" dense href={`?screen=operations&tab=jobs&job=${encodeURIComponent(event.links.job_id)}`} />}
           {!event.links.job_id && event.links.job_type && <StatusPill tone="brand" word="Jobs of this type" dense href={`?screen=operations&tab=jobs&job_type=${encodeURIComponent(event.links.job_type)}`} />}
         </PillRow>
         {event.detail && !event.actor_state && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{event.detail}</Typography>}
-        {event.diff.length > 0 && <ChangeDiff lines={event.diff} readable={event.source === READABLE_DIFF_SOURCE} />}
+        {isConfig && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{DETECTED_BETWEEN_COLLECTIONS}</Typography>}
+        {isConfig && event.diff.length > 0 && <SectionLines lines={event.diff} />}
+        {!isConfig && event.diff.length > 0 && <ChangeDiff lines={event.diff} readable={event.source === READABLE_DIFF_SOURCE} />}
       </Box>
     </Box>
   );

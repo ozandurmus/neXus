@@ -162,7 +162,6 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("actor_state", "ChangeEvent closed attribution-state vocabulary"),
             Map.entry("actorName", "PolicyPrivacy tokenises it through maskPolicyName"),
             Map.entry("actor_fingerprint", "audit log and notification text only (security_admin)"),
-            Map.entry("approvedBy", "CpFailoverController removes it from every aiview view"),
             Map.entry("asa_show_failover_this_host", "diagnostic catalogue title, not data"),
             Map.entry("changedBy", "security_admin screens only"),
             Map.entry("changed_by", "ScheduledJobSwitches passes the principal function (masked for aiview)"),
@@ -211,5 +210,17 @@ class AiviewMaskingLeakAuditTest {
             if (json(freshAdvice(s.host()).maskObject(Map.of(k, s.user()), null)).contains(s.user())) unreviewed.add(k);
         }
         org.assertj.core.api.Assertions.assertThat(unreviewed).as("identity-named response keys the masking funnel leaves raw").isEmpty();
+    }
+
+    @Test
+    void resumeHistoryPrincipalsAreTokenisedOnceByTheFunnel() throws Exception {
+        var s = Seeds.generate();
+        var advice = freshAdvice(s.host());
+        String once = json(advice.maskObject(Map.of("initiatedBy", s.user(), "approvedBy", s.user()), null));
+        org.assertj.core.api.Assertions.assertThat(once).doesNotContain(s.user()).contains("USR-");
+        // A controller-tokenised value passes through unchanged (never hashed twice).
+        String token = "USR-" + "ab12cd34";
+        org.assertj.core.api.Assertions.assertThat(json(advice.maskObject(Map.of("initiatedBy", token, "approvedBy", token), null)))
+                .contains(token);
     }
 }

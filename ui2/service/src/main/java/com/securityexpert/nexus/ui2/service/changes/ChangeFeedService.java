@@ -24,12 +24,19 @@ import java.util.TreeMap;
 import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
+import com.securityexpert.nexus.ui2.jobs.admission.ConfigurationCapabilityIds;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository.ChunkRow;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository.CrashAlertRow;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository.EvidenceRow;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository.JobRow;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository.PolicyInstallRow;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.ChangeState;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationDeviationEntry;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationDeviationSummary;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationRun;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.ConfigurationRunHead;
+import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceConfigurationRepository;
 import com.securityexpert.nexus.ui2.service.changes.ChangeEvent.Kind;
 import com.securityexpert.nexus.ui2.service.changes.ChangeEvent.Links;
 import com.securityexpert.nexus.ui2.service.changes.ChangeEvent.Tone;
@@ -50,11 +57,21 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyChangesService;
  *   <li>{@code device_policy_install} (USER): the last policy install each gateway reported (V60; no actor is stored).</li>
  *   <li>{@code policy_change_evidence} (USER): the V163 Panorama config-log and Check Point show-changes evidence,
  *       whose readers are off by default; an empty table is said so.</li>
+ *   <li>{@code config_deviation} (USER): the stored section-level deviation of each primary configuration run that
+ *       differs from its predecessor (V22, V176), every vendor: section names, their context (VDOM, virtual system,
+ *       domain) and entry counts, never a value. It is USER because it is a configuration change nobody is named for
+ *       ("UNKNOWN" actor, like {@code device_policy_install}); no kind fits "a device observation" better, and the
+ *       time is when neXus read the configuration (detected between two collections), not when it was changed.</li>
  *   <li>{@code jobs} (NEXUS_JOB): neXus's own runs, in a neutral colour; a window's identical jobs are folded into one
  *       line with their outcome counts.</li>
  *   <li>{@code cp_cpwd_elg} (DEVICE_EVENT): cpwd restart/termination lines ({@link CpwdEvents}).</li>
  *   <li>{@code device_crash_alert} (DEVICE_EVENT): new crash/dump file alerts (V160).</li>
  * </ol>
+ *
+ * <p><b>Last successful read per device.</b> {@code coverage_by_device} answers, for every enrolled device the vendor and
+ * device filters select, how old its newest primary configuration read is and whether a configuration job failed
+ * after it ("never read" and "last read failed" are named, never "no changes"); a read older than
+ * {@link #STALE_AFTER} is flagged because changes since then may be missing. Closed words, ages and counts only.</p>
  *
  * <p><b>Paging.</b> Each source answers {@code [from, upper)} newest first within its own bound; the merge sorts by
  * (time, key) descending. The cursor is the boundary instant plus the keys already shown at exactly that instant;
@@ -77,6 +94,14 @@ public final class ChangeFeedService {
     static final int CHUNK_CAP = 400;
     static final int JOB_CAP = 5000;
     static final int ROW_CAP = 2000;
+    /** A newest configuration read older than this may hide changes (the daily configuration refresh runs at 00:00). */
+    static final Duration STALE_AFTER = Duration.ofDays(2);
+    /** Failed configuration jobs are looked for this far back; older failures are not known to this block. */
+    static final Duration FAILURE_LOOKBACK = Duration.ofDays(7);
+    /** Devices listed in {@code coverage_by_device}; the rest is "+N more". */
+    static final int DEVICE_ROW_CAP = 30;
+    /** Section lines per configuration event; the rest is one "+N more sections" line. */
+    static final int SECTION_LINE_CAP = 40;
     /** Identical jobs submitted in one hour fold into one line from this count on. */
     static final int FOLD_FROM = 3;
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
@@ -122,6 +147,7 @@ public final class ChangeFeedService {
     }
 
     private final ChangeFeedRepository repository;
+    private final DeviceConfigurationRepository configuration;
     private final PolicyChangesService policy;
     private final ChunkTextReader chunks;
     private final Supplier<DefaultProjection> plain;
@@ -130,10 +156,12 @@ public final class ChangeFeedService {
     /**
      * @param plain  builds the plain projection for one request
      * @param masked builds the aiview projection for one request (names snapshot and masking session)
+     * @param configuration the stored configuration runs and their deviation summaries (read only)
      */
     public ChangeFeedService(ChangeFeedRepository repository, PolicyChangesService policy, ChunkTextReader chunks,
-            Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked) {
+            Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked, DeviceConfigurationRepository configuration) {
         this.repository = Objects.requireNonNull(repository, "repository");
+        this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.policy = Objects.requireNonNull(policy, "policy");
         this.chunks = Objects.requireNonNull(chunks, "chunks");
         this.plain = Objects.requireNonNull(plain, "plain");
@@ -230,11 +258,15 @@ public final class ChangeFeedService {
         Window w = window(request, now);
         DefaultProjection projection = maskedView ? masked.get() : plain.get();
         List<SourceResult> results = new ArrayList<>();
+        // One read of the configuration run heads serves the deviation source and the per-device block.
+        Instant headsSince = w.from().isBefore(now.minus(FAILURE_LOOKBACK)) ? w.from() : now.minus(FAILURE_LOOKBACK);
+        Once<List<ConfigurationRunHead>> heads = new Once<>(() -> configuration.findPrimaryRunHeadsSince(headsSince));
         if (w.kinds().contains(Kind.USER)) {
             results.add(guard("policy_rule_history", Kind.USER, () -> policyHistory(w, projection)));
             results.add(guard("pan_config", Kind.USER, () -> panConfig(w, projection, permissions)));
             results.add(guard("device_policy_install", Kind.USER, () -> policyInstalls(w, projection)));
             results.add(guard("policy_change_evidence", Kind.USER, () -> evidence(w, projection)));
+            results.add(guard("config_deviation", Kind.USER, () -> configDeviation(w, projection, heads)));
         }
         if (w.kinds().contains(Kind.NEXUS_JOB)) {
             results.add(guard("jobs", Kind.NEXUS_JOB, () -> jobs(w, projection)));
@@ -243,7 +275,8 @@ public final class ChangeFeedService {
             results.add(guard("cp_cpwd_elg", Kind.DEVICE_EVENT, () -> cpwd(w, projection, permissions)));
             results.add(guard("device_crash_alert", Kind.DEVICE_EVENT, () -> crashAlerts(w, projection)));
         }
-        return assemble(w, projection, results);
+        Map<String, Object> byDevice = w.kinds().contains(Kind.USER) ? coverageByDevice(w, projection, heads, now) : null;
+        return assemble(w, projection, results, byDevice);
     }
 
     private static SourceResult guard(String source, Kind kind, Supplier<SourceResult> read) {
@@ -255,7 +288,7 @@ public final class ChangeFeedService {
         }
     }
 
-    ChangeFeedResponse assemble(Window w, DefaultProjection projection, List<SourceResult> results) {
+    ChangeFeedResponse assemble(Window w, DefaultProjection projection, List<SourceResult> results, Map<String, Object> coverageByDevice) {
         List<ChangeEvent> all = new ArrayList<>();
         Instant horizon = null;
         for (SourceResult r : results) {
@@ -321,6 +354,7 @@ public final class ChangeFeedService {
             coverage.add(c);
         }
         body.put("coverage", coverage);
+        body.put("coverage_by_device", coverageByDevice);
         return new ChangeFeedResponse(projection.masked(), body);
     }
 
@@ -602,6 +636,231 @@ public final class ChangeFeedService {
         return new ChangeEvent("job:" + row.jobId(), Kind.NEXUS_JOB, "jobs", row.submittedAt(), "UTC", null,
                 p.vendor(row.targetDeviceId()), row.targetDeviceId(), deviceName, "Overwatch", what, detail, tone, List.of(),
                 new Links(row.targetDeviceId() == null ? null : PanConfigEvents.deviceLink(row.targetDeviceId()), null, null, row.jobId(), null));
+    }
+
+    // ---------------------------------------------------------------- device configuration
+
+    /** A value read once per request; a failure is kept and rethrown to every reader, so each guard names it. */
+    private static final class Once<T> {
+        private final Supplier<T> source;
+        private T value;
+        private RuntimeException failure;
+        private boolean done;
+
+        Once(Supplier<T> source) {
+            this.source = source;
+        }
+
+        synchronized T get() {
+            if (!done) {
+                try {
+                    value = source.get();
+                } catch (RuntimeException e) {
+                    failure = e;
+                }
+                done = true;
+            }
+            if (failure != null) throw failure;
+            return value;
+        }
+    }
+
+    SourceResult configDeviation(Window w, DefaultProjection p, Once<List<ConfigurationRunHead>> heads) {
+        if (!p.textAvailable()) {
+            return SourceResult.absent("config_deviation", Kind.USER, "UNAVAILABLE", "MASKING_UNAVAILABLE: " + p.textUnavailableReason());
+        }
+        List<ConfigurationRunHead> all = heads.get();
+        List<ConfigurationRunHead> changed = new ArrayList<>();
+        for (ConfigurationRunHead run : all) {
+            if (!ChangeState.CHANGED.equals(run.changeState())) continue;
+            if (run.collectedAt().isBefore(w.from()) || !run.collectedAt().isBefore(w.upper())) continue;
+            if (w.device().isPresent() && !w.device().get().equals(run.deviceId())) continue;
+            if (w.vendor().isPresent() && !w.vendor().get().equals(configVendor(run, p))) continue;
+            changed.add(run);
+        }
+        changed.sort(Comparator.comparing(ConfigurationRunHead::collectedAt).thenComparing(ConfigurationRunHead::runId).reversed());
+        boolean capped = changed.size() > ROW_CAP;
+        List<ChangeEvent> events = new ArrayList<>();
+        int notComputable = 0;
+        for (ConfigurationRunHead run : capped ? changed.subList(0, ROW_CAP) : changed) {
+            if (run.deviationSummary().map(s -> s.status() != ConfigurationDeviationSummary.Status.COMPUTED).orElse(true)) notComputable++;
+            events.add(configEvent(run, p));
+        }
+        String note = "the stored section-level deviation of each configuration run that differs from the previous read (every vendor); "
+                + "section names, their context and entry counts only, never a value; the time is when " + "neXus read it, no actor is stored"
+                + (notComputable > 0 ? "; " + notComputable + " run" + (notComputable == 1 ? "" : "s")
+                        + " changed with the sections not known (the previous read's index was not stored)" : "")
+                + (capped ? "; more than " + ROW_CAP + " runs in range: narrow the range" : "");
+        if (all.isEmpty() && configuration.findDevicesWithPrimaryRun().isEmpty()) {
+            return SourceResult.absent("config_deviation", Kind.USER, "EMPTY", "no configuration run is stored yet; " + note);
+        }
+        return SourceResult.of("config_deviation", Kind.USER, events, capped, note);
+    }
+
+    private static String configVendor(ConfigurationRunHead run, DefaultProjection p) {
+        String v = p.vendor(run.deviceId());
+        if (v != null) return v;
+        String stored = run.vendor().toLowerCase(Locale.ROOT);
+        return VENDORS.contains(stored) ? stored : null;
+    }
+
+    private static ChangeEvent configEvent(ConfigurationRunHead run, DefaultProjection p) {
+        String deviceId = run.deviceId();
+        List<ChangeEvent.DiffLine> diff = new ArrayList<>();
+        String what;
+        String detail;
+        Tone tone = Tone.NEUTRAL;
+        ConfigurationDeviationSummary summary = run.deviationSummary().orElse(null);
+        if (summary == null || summary.status() != ConfigurationDeviationSummary.Status.COMPUTED) {
+            what = "configuration changed · which sections is UNKNOWN";
+            detail = "the previous read's section index was not stored, so the sections cannot be compared";
+            tone = Tone.UNKNOWN;
+        } else if (summary.entries().isEmpty()) {
+            what = "configuration changed · no section difference recorded";
+            detail = "the read differs from the previous one; no section name or entry count differs";
+        } else {
+            List<ConfigurationDeviationEntry> entries = new ArrayList<>(summary.entries());
+            entries.sort(Comparator.comparing((ConfigurationDeviationEntry e) -> e.context() == null ? "" : e.context())
+                    .thenComparing(ConfigurationDeviationEntry::section).thenComparing(e -> e.kind().name()));
+            for (ConfigurationDeviationEntry e : entries.size() > SECTION_LINE_CAP ? entries.subList(0, SECTION_LINE_CAP) : entries) {
+                diff.add(new ChangeEvent.DiffLine(sectionOp(e), sectionWords(e, p)));
+            }
+            if (entries.size() > SECTION_LINE_CAP) {
+                diff.add(new ChangeEvent.DiffLine(" ", "+" + (entries.size() - SECTION_LINE_CAP) + " more sections"));
+            }
+            what = "configuration changed · " + entries.size() + " section" + (entries.size() == 1 ? "" : "s");
+            detail = "sections and entry counts only, never a value";
+        }
+        return new ChangeEvent("config:" + deviceId + ":" + run.runId(), Kind.USER, "config_deviation", run.collectedAt(), "UTC", null,
+                configVendor(run, p), deviceId, p.device(deviceId), "UNKNOWN", what, detail, tone, diff,
+                new Links(PanConfigEvents.deviceLink(deviceId), null, null, null, null));
+    }
+
+    static String sectionOp(ConfigurationDeviationEntry e) {
+        return switch (e.kind()) {
+            case ADDED -> "+";
+            case REMOVED -> "-";
+            case RECOUNTED, MODIFIED -> " ";
+        };
+    }
+
+    /** One section in words: names and counts only; the section and context go through the projection's masking. */
+    static String sectionWords(ConfigurationDeviationEntry e, DefaultProjection p) {
+        String section = p.text(e.section());
+        String context = e.context() == null || e.context().isBlank() ? "" : " · context " + p.text(e.context());
+        return switch (e.kind()) {
+            case ADDED -> "section " + section + " added" + context;
+            case REMOVED -> "section " + section + " removed" + context;
+            case RECOUNTED -> "section " + section + ": entries " + e.oldCount() + " -> " + e.newCount() + context;
+            case MODIFIED -> "section " + section + " modified" + context;
+        };
+    }
+
+    /**
+     * The last successful configuration read of every enrolled device the filters select, and whether a configuration
+     * job failed after it. Never "no changes": a device never read, or whose last read failed, or whose newest read is
+     * older than {@link #STALE_AFTER} is named. A failing read gives {@code state UNAVAILABLE} with no row.
+     */
+    Map<String, Object> coverageByDevice(Window w, DefaultProjection p, Once<List<ConfigurationRunHead>> heads, Instant now) {
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("state", "OK");
+        block.put("stale_after_hours", STALE_AFTER.toHours());
+        block.put("failure_lookback_days", FAILURE_LOOKBACK.toDays());
+        block.put("cap", DEVICE_ROW_CAP);
+        try {
+            List<DefaultProjection.ConfigurationDevice> scope = p.configurationDevices().stream()
+                    .filter(d -> w.vendor().isEmpty() || w.vendor().get().equals(d.vendor()))
+                    .filter(d -> w.device().isEmpty() || w.device().get().equals(d.deviceId())).toList();
+            Set<String> scopeIds = new LinkedHashSet<>();
+            for (DefaultProjection.ConfigurationDevice d : scope) scopeIds.add(d.deviceId());
+            Map<String, Instant> newest = new HashMap<>();
+            for (ConfigurationRunHead head : heads.get()) {
+                if (scopeIds.contains(head.deviceId())) newest.merge(head.deviceId(), head.collectedAt(), (a, b) -> a.isAfter(b) ? a : b);
+            }
+            List<String> unseen = scopeIds.stream().filter(id -> !newest.containsKey(id)).toList();
+            if (!unseen.isEmpty()) {
+                // No read inside the look-back: the newest one may still exist, older (or the device was never read).
+                Set<String> known = configuration.findDevicesWithPrimaryRun().keySet();
+                List<String> older = unseen.stream().filter(known::contains).toList();
+                for (ConfigurationRun run : configuration.findLatestRuns(older)) {
+                    newest.merge(run.deviceId(), run.collectedAt(), (a, b) -> a.isAfter(b) ? a : b);
+                }
+            }
+            String failedReads = "OK";
+            Map<String, Integer> failedAfter = new HashMap<>();
+            try {
+                List<JobRow> jobs = repository.jobs(now.minus(FAILURE_LOOKBACK), now.plusSeconds(1), w.device(), JOB_CAP + 1);
+                if (jobs.size() > JOB_CAP) {
+                    failedReads = "CAPPED";
+                    jobs = jobs.subList(0, JOB_CAP);
+                }
+                for (JobRow job : jobs) {
+                    if (!"FAILED".equals(job.state()) || job.targetDeviceId() == null || !scopeIds.contains(job.targetDeviceId())) continue;
+                    if (!ConfigurationCapabilityIds.isConfigurationCapability(job.jobType())) continue;
+                    Instant read = newest.get(job.targetDeviceId());
+                    if (read == null || job.submittedAt().isAfter(read)) failedAfter.merge(job.targetDeviceId(), 1, Integer::sum);
+                }
+            } catch (RuntimeException e) {
+                failedReads = "UNAVAILABLE"; // whether a read failed is unknown; the rows then say only what the stored reads show
+            }
+            block.put("failed_reads", failedReads);
+            record Row(String id, String name, String vendor, String state, Instant read, boolean stale, int failed) {
+                int rank() {
+                    return "NEVER_READ".equals(state) ? 0 : "LAST_READ_FAILED".equals(state) ? 1 : stale ? 2 : 3;
+                }
+            }
+            List<Row> rows = new ArrayList<>();
+            int read = 0, failed = 0, never = 0, stale = 0;
+            for (DefaultProjection.ConfigurationDevice d : scope) {
+                Instant at = newest.get(d.deviceId());
+                int fails = failedAfter.getOrDefault(d.deviceId(), 0);
+                String state = at == null ? "NEVER_READ" : fails > 0 ? "LAST_READ_FAILED" : "READ";
+                boolean isStale = at != null && Duration.between(at, now).compareTo(STALE_AFTER) > 0;
+                switch (state) {
+                    case "NEVER_READ" -> never++;
+                    case "LAST_READ_FAILED" -> failed++;
+                    default -> read++;
+                }
+                if (isStale) stale++;
+                rows.add(new Row(d.deviceId(), p.device(d.deviceId()), d.vendor(), state, at, isStale, fails));
+            }
+            rows.sort(Comparator.comparingInt(Row::rank).thenComparing(r -> r.read() == null ? Instant.MIN : r.read())
+                    .thenComparing(Row::name).thenComparing(Row::id));
+            List<Map<String, Object>> shown = new ArrayList<>();
+            for (Row r : rows.size() > DEVICE_ROW_CAP ? rows.subList(0, DEVICE_ROW_CAP) : rows) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("device_id", r.id());
+                m.put("device_name", r.name());
+                m.put("vendor", r.vendor());
+                m.put("state", r.state());
+                m.put("newest_read_at", r.read() == null ? null : r.read().toString());
+                m.put("stale", r.stale());
+                m.put("failed_reads_since", r.failed());
+                shown.add(m);
+            }
+            Map<String, Object> counts = new LinkedHashMap<>();
+            counts.put("read", read);
+            counts.put("last_read_failed", failed);
+            counts.put("never_read", never);
+            counts.put("stale", stale);
+            block.put("counts", counts);
+            block.put("total", rows.size());
+            block.put("shown", shown.size());
+            block.put("more", rows.size() - shown.size());
+            block.put("rows", shown);
+            block.put("note", "newest primary configuration read per enrolled gateway (and Check Point management server); a failed "
+                    + "configuration job counts only when submitted after that read and within the last " + FAILURE_LOOKBACK.toDays() + " days");
+        } catch (RuntimeException e) {
+            block.put("state", "UNAVAILABLE");
+            block.put("note", "read failed: " + e.getClass().getSimpleName());
+            block.put("failed_reads", "UNAVAILABLE");
+            block.put("counts", null);
+            block.put("total", 0);
+            block.put("shown", 0);
+            block.put("more", 0);
+            block.put("rows", List.of());
+        }
+        return block;
     }
 
     SourceResult crashAlerts(Window w, DefaultProjection p) {

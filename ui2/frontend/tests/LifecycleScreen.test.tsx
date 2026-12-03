@@ -40,6 +40,13 @@ beforeEach(() => {
 });
 
 describe("fleet lifecycle", () => {
+  it("offers an Expired licenses report shortcut that opens Reports with LIC-01 selected", async () => {
+    themed(<LifecycleScreen />);
+    await screen.findByText("FW-TANGO-04");
+    fireEvent.click(screen.getByRole("button", { name: "Expired licenses report" }));
+    expect(window.location.search).toContain("screen=reports");
+    expect(window.location.search).toContain("template=LIC-01");
+  });
   it("shows separate masked members, summary counts, unknown reasons and collection gaps", async () => {
     themed(<LifecycleScreen />);
     const table = await screen.findByRole("table", { name: "Fleet lifecycle" });

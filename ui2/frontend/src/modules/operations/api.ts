@@ -134,25 +134,43 @@ export interface CpFailoverRun {
   runId: string; approvalId: string; scheduledFor: string; state: CpFailoverState; step: string;
   outcome: string | null; failedCheck: string | null; message: string | null; steps: string[]; kind?: "FAILOVER" | "READINESS";
   mutationPossible?: boolean | null; incidentRef?: string | null; lastConfirmedRoles?: Record<string, string>;
-  /** Check Point FAILOVER runs only: "Resume return step" (CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6). */
-  resume?: CpFailoverResume;
+  /**
+   * Check Point FAILOVER runs: the stored facts of the run's resume, once one exists (the list carries these only; the detail
+   * carries the whole block, see {@link CpFailoverRunDetail}).
+   */
+  resume?: CpFailoverResumeFacts | CpFailoverResume;
 }
 
 /** EXPIRED: a request that never started and outlived its 30 minutes (contract §2.1 row 12); terminal, spent. */
 export type CpFailoverResumeState = "PENDING_APPROVAL" | "QUEUED" | "READING_STATE" | "RETURNING" | "POST_RETURN" | "DONE" | "STOPPED" | "EXPIRED";
 
+/** What the history line is built from (contract §4.3): stored facts of the resume; principals are USR- tokens in the masked view. */
+export interface CpFailoverResumeFacts {
+  state?: CpFailoverResumeState; step?: string; outcome?: string | null; message?: string | null; requestedAt?: string;
+  /** Who asked for the resume; null when not recorded. */
+  initiatedBy?: string | null;
+  /** Who approved it; null when nobody did (single-admin policy, or still pending). */
+  approvedBy?: string | null;
+  /** When the resume ended; null while it has not. */
+  finishedAt?: string | null;
+}
+
 /** The server's resume verdict for a stopped run and, once requested, the resume's own state. Opaque member refs only. */
-export interface CpFailoverResume {
+export interface CpFailoverResume extends CpFailoverResumeFacts {
   eligible: boolean; refusal: string | null; canResume: boolean; businessHoursInside: boolean; businessHours: string;
-  resumeId?: string; state?: CpFailoverResumeState; step?: string; outcome?: string | null; failedCheck?: string | null;
-  message?: string | null; policy?: "ADMIN_SINGLE" | "OPERATION_ADMIN_TWO_PERSON"; requestedAt?: string; expiresAt?: string;
+  resumeId?: string; failedCheck?: string | null;
+  policy?: "ADMIN_SINGLE" | "OPERATION_ADMIN_TWO_PERSON"; expiresAt?: string;
   businessHoursAcknowledged?: boolean; approved?: boolean; formerActiveRef?: string; peerRef?: string; canApprove?: boolean;
 }
 
 /** Workers write "post_return" for the checks after the return step; "final" is the older name, still accepted. */
 export interface CpFailoverCheck extends ReadinessCheck { phase: "pre" | "post" | "post_return" | "final"; device_id: string; hostname: string | null; cluster_member_ref: string; checkNo: 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9 | 10 | 11 | 12 | 13 | 14 | 15 | 16; status: CpFailoverCheckStatus; derived: string; observedAt: string }
 
-export interface CpFailoverRunDetail extends CpFailoverRun { checks: CpFailoverCheck[] }
+export interface CpFailoverRunDetail extends CpFailoverRun {
+  checks: CpFailoverCheck[];
+  /** Check Point FAILOVER runs only: "Resume return step" (CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6). */
+  resume?: CpFailoverResume;
+}
 
 /** Cisco ASA has the read endpoints and the readiness request only (PO_DECISION_REQUEST_2026_11_13_ASA_FAILOVER_READINESS.md). */
 /** FortiGate likewise, plus the Palo Alto write flow while its execution switch is on (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md). */

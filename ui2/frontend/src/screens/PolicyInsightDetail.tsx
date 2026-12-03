@@ -182,7 +182,7 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
         <TableHead><TableRow>{["Name", "Type", "Values", "Used by rules", "Used by groups"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
         <TableBody>{detail.objects.map(o => <TableRow key={o.uid}>
           <TableCell>{o.name}</TableCell><TableCell>{o.type}</TableCell><TableCell sx={{ overflowWrap: "anywhere" }}>{o.values?.length ? o.values.join(", ") : "—"}</TableCell>
-          <TableCell>{o.ruleCount ?? 0}</TableCell><TableCell>{o.groupCount ?? 0}</TableCell></TableRow>)}</TableBody>
+          <TableCell>{o.ruleCount ?? "UNKNOWN"}</TableCell><TableCell>{o.groupCount ?? "UNKNOWN"}</TableCell></TableRow>)}</TableBody>
       </Table></Box>
     </>}
 

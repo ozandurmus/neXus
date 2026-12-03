@@ -1127,6 +1127,15 @@
       "note": ""
     },
     {
+      "id": "change_tracking__feed_config_deviation_source",
+      "category": "policy",
+      "title": "Change feed: device configuration changes for every vendor (stored section deviation) and a per-device last successful read, so a missed change is never shown as no changes",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 4; ChangeFeedService contract",
+      "note": ""
+    },
+    {
       "id": "log_detection_engine_design_open_questions__cli_fleet_findings",
       "category": "java_feature",
       "title": "aiv CLI: log-fleet-findings reads the fleet findings tab",
@@ -1214,6 +1223,24 @@
       "status": "done",
       "priority": "P2",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.3",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__pan_insights_i11_i12",
+      "category": "policy",
+      "title": "PAN Insights I11/I12 (PANINV-14..22) - done when computed and shown",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
+      "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__resume_history_line",
+      "category": "ui2",
+      "title": "Check Point failover history shows who resumed a stopped run and that the return was verified (contract 4.3)",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
       "note": ""
     }
   ]

@@ -123,7 +123,9 @@ describe("ChangeFeedPanel", () => {
     expect(within(items[2]).getByText(/Check Point log collection · 47 jobs/)).toBeInTheDocument();
     expect(within(items[2]).getByRole("link", { name: "Jobs of this type" })).toHaveAttribute("href", "?screen=operations&tab=jobs&job_type=cp_system_log_collect");
     expect(within(items[0]).getByRole("link", { name: "Job" })).toHaveAttribute("href", "?screen=operations&tab=jobs&job=j-log");
-    expect(within(items[3]).getByRole("link", { name: "Policy history" })).toHaveAttribute("href", "?screen=policy&policy_id=p1");
+    // an event that carries a rule id opens the rule in Policy > Changes, not only the policy
+    expect(within(items[3]).getByRole("link", { name: "Rule history" })).toHaveAttribute("href", "?screen=policy&policy_id=p1&rule=r1");
+    expect(within(items[3]).queryByRole("link", { name: "Policy history" })).toBeNull();
     expect(screen.getByText(/2026-10-16 12:00 GMT\+3 — 2026-10-17 12:00 GMT\+3 · page 1 · masked view/)).toBeInTheDocument();
   });
 
@@ -271,6 +273,111 @@ describe("ChangeFeedPanel", () => {
     expect(await screen.findByText("Could not load the change feed")).toBeInTheDocument();
     expect(screen.getByText("History index offline")).toBeInTheDocument();
     expect(screen.getByText("FEED_DOWN")).toBeInTheDocument();
+  });
+});
+
+describe("ChangeFeedPanel device configuration", () => {
+  const NOW = "2026-12-01T09:00:00Z";
+  const configPage: ChangeFeedPage = {
+    ...page,
+    events: [
+      { key: "config:d-fg:r1", kind: "USER", source: "config_deviation", time: "2026-12-01T06:00:00Z", time_basis: "UTC", device_time: null,
+        vendor: "fortinet", device_id: "d-fg", device_name: "FW-JULIET-06", actor: "UNKNOWN", what: "configuration changed · 4 sections",
+        detail: "sections and entry counts only, never a value", tone: "NEUTRAL",
+        diff: [{ op: "+", text: "section firewall policy added · context root" }, { op: "-", text: "section router static removed · context root" },
+          { op: " ", text: "section address: entries 12 -> 14" }, { op: " ", text: "section system admin modified" }],
+        links: { device: "?screen=inventory&device_id=d-fg&tab=logs", policy_id: null, rule_id: null, job_id: null, job_type: null } },
+    ],
+    next_cursor: "",
+    coverage: [{ source: "config_deviation", kind: "USER", state: "OK", note: "stored section-level deviation", events: 1 },
+      { source: "jobs", kind: "NEXUS_JOB", state: "EMPTY", note: "nothing", events: 0 }],
+    coverage_by_device: {
+      state: "OK", note: "n", stale_after_hours: 48, failure_lookback_days: 7, cap: 30, failed_reads: "OK",
+      counts: { read: 2, last_read_failed: 1, never_read: 1, stale: 1 }, total: 4, shown: 4, more: 0,
+      rows: [
+        { device_id: "d-asa", device_name: "FW-TANGO-04", vendor: "cisco_asa", state: "NEVER_READ", newest_read_at: null, stale: false, failed_reads_since: 0 },
+        { device_id: "d-pan", device_name: "FW-BRAVO-02", vendor: "palo_alto", state: "LAST_READ_FAILED", newest_read_at: "2026-11-29T03:00:00Z", stale: true, failed_reads_since: 1 },
+        { device_id: "d-fg", device_name: "FW-JULIET-06", vendor: "fortinet", state: "READ", newest_read_at: "2026-11-28T09:00:00Z", stale: true, failed_reads_since: 0 },
+        { device_id: "d-cp", device_name: "FW-ROMEO-01", vendor: "check_point", state: "READ", newest_read_at: "2026-12-01T05:00:00Z", stale: false, failed_reads_since: 0 },
+      ],
+    },
+  };
+
+  it("lists a configuration run with its sections in words, the context, and the detected-between-collections sentence", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+    try {
+      stub(() => response(configPage));
+      mount();
+      const list = await screen.findByRole("list", { name: "Change timeline" });
+      const item = within(list).getAllByRole("listitem")[0];
+      expect(item).toHaveAttribute("data-source", "config_deviation");
+      expect(within(item).getByText("UNKNOWN")).toBeInTheDocument(); // no actor is stored
+      expect(within(item).getByText(/configuration changed · 4 sections/)).toBeInTheDocument();
+      const sections = within(item).getByRole("list", { name: "Changed sections" });
+      expect(within(sections).getByText("section firewall policy added · context root")).toHaveAttribute("data-section-op", "added");
+      expect(within(sections).getByText("section router static removed · context root")).toHaveAttribute("data-section-op", "removed");
+      expect(within(sections).getByText("section address: entries 12 -> 14")).toBeInTheDocument();
+      expect(within(sections).getByText("section system admin modified")).toBeInTheDocument();
+      expect(within(item).getByText(/Detected between two collections/)).toBeInTheDocument();
+      expect(within(item).getByText(/no configuration value is shown/)).toBeInTheDocument();
+      // the source is in the coverage strip with its word
+      const strip = screen.getByRole("status", { name: "Coverage" });
+      expect(within(strip).getByText(/Device configuration/)).toBeInTheDocument();
+      expect(within(strip).getByText(/Nothing stored/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("names every device's last successful read: fresh, failed with an older good read, never read, and the stale flag", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+    try {
+      stub(() => response(configPage));
+      mount();
+      const block = await screen.findByRole("region", { name: "Last successful read per device" });
+      const rows = within(within(block).getByRole("list", { name: "Devices" })).getAllByRole("listitem");
+      expect(rows.map((r) => r.getAttribute("data-device-state"))).toEqual(["NEVER_READ", "LAST_READ_FAILED", "READ", "READ"]);
+      expect(within(rows[0]).getByText("never read")).toBeInTheDocument();
+      expect(within(rows[1]).getByText("last read failed; newest good read 54 h ago")).toBeInTheDocument();
+      expect(within(rows[1]).getByText(/changes since may be missing: the newest read is older than 2 days/)).toBeInTheDocument();
+      expect(within(rows[2]).getByText("read 3 days ago")).toBeInTheDocument();
+      expect(rows[2]).toHaveAttribute("data-stale", "true");
+      expect(within(rows[3]).getByText("read 4 h ago")).toBeInTheDocument();
+      expect(rows[3]).toHaveAttribute("data-stale", "false");
+      expect(within(block).getByText(/4 devices: 2 with a good last read, 1 whose last read failed, 1 never read; 1 with a newest read older than 2 days/)).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("prints +N more past the cap and says UNKNOWN, never 'no changes', when the block could not be read", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(NOW));
+    try {
+      const many = { ...configPage, coverage_by_device: { ...configPage.coverage_by_device!, total: 40, shown: 4, more: 36 } };
+      stub(() => response(many));
+      const first = mount();
+      expect(await screen.findByText(/\+36 more/)).toBeInTheDocument();
+      first.unmount();
+      const down = { ...configPage, coverage_by_device: { ...configPage.coverage_by_device!, state: "UNAVAILABLE" as const, note: "read failed: IllegalStateException", rows: [], counts: null, total: 0, shown: 0, more: 0, failed_reads: "UNAVAILABLE" as const } };
+      stub(() => response(down));
+      mount();
+      const block = await screen.findByRole("region", { name: "Last successful read per device" });
+      expect(within(block).getByText(/UNKNOWN: the per-device read state could not be read/)).toBeInTheDocument();
+      expect(within(block).queryByText(/no changes/i)).toBeNull();
+      expect(within(block).queryByRole("list", { name: "Devices" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("shows no per-device block when an older service does not send it", async () => {
+    stub(() => response({ ...configPage, coverage_by_device: undefined }));
+    mount();
+    await screen.findByRole("list", { name: "Change timeline" });
+    expect(screen.queryByRole("region", { name: "Last successful read per device" })).toBeNull();
   });
 });
 

@@ -982,15 +982,6 @@
       "note": ""
     },
     {
-      "id": "policy_collection_gaps__pan_insights_i11_i12",
-      "category": "policy",
-      "title": "PAN Insights I11/I12 (PANINV-14..22) - done when computed and shown",
-      "status": "planned",
-      "priority": "P1",
-      "target": "docs/design/PAN_POLICY_OBJECT_INVENTORY_CONTRACT_2026_11_30.md",
-      "note": ""
-    },
-    {
       "id": "aci_segmentation_step1__step2a_watch_storage",
       "category": "ui2",
       "title": "ACI 2a watch storage+routes - done when ACIW-1..8 pass",
