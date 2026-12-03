@@ -301,13 +301,15 @@ class NexusSessionCliTest {
             assertEquals(0, cli.run(new String[] {"log-coverage", "dev-1"}));
             assertEquals(0, cli.run(new String[] {"log-chips"}));
             assertEquals(0, cli.run(new String[] {"log-budget"}));
+            assertEquals(0, cli.run(new String[] {"log-retention"}));
             assertEquals(0, cli.run(new String[] {"log-detection"}));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "enabled=true", "shadow_days=14"}));
             assertEquals(java.util.List.of(
                     "GET /api/v2/log-findings", "GET /api/v2/log-findings?device_id=dev-1&severity=ATTENTION&days=3",
                     "GET /api/v2/log-findings/" + id, "POST /api/v2/log-findings/" + id + "/acknowledge",
                     "GET /api/v2/log-findings/coverage?device_id=dev-1", "GET /api/v2/log-findings/chips",
-                    "GET /api/v2/log-findings/budget", "GET /api/v2/config/log-detection", "PUT /api/v2/config/log-detection"), calls);
+                    "GET /api/v2/log-findings/budget", "GET /api/v2/log-findings/retention", "GET /api/v2/config/log-detection",
+                    "PUT /api/v2/config/log-detection"), calls);
             assertEquals("{\"note\":\"known DIMM\"}", bodies.get(3));
             assertEquals("{\"enabled\":true,\"shadow_days\":14}", bodies.get(bodies.size() - 1));
             calls.clear();

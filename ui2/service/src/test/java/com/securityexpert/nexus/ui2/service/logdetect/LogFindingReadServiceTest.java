@@ -477,4 +477,55 @@ class LogFindingReadServiceTest {
         }
         assertEquals(card.get("device_id"), ((List<Map<String, Object>>) masked.get("findings")).get(0).get("device_id"));
     }
+
+    // ------------------------------------------------------------ evidence state (design 8.5)
+
+    private static final String EXP = "e".repeat(32);
+
+    private static LogFindingReadService withFacts(InMemoryLogDetectionRepository base, Map<String, LogDetectionRepository.EvidenceFacts> facts,
+            RuntimeException failure) {
+        var repo = new InMemoryLogDetectionRepository() {
+            @Override
+            public Map<String, EvidenceFacts> evidenceFacts(List<FindingRow> findings) {
+                if (failure != null) throw failure;
+                return facts;
+            }
+        };
+        repo.findings.putAll(base.findings);
+        return new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    @Test
+    void anExpiredEvidenceKeepsItsNumbersAndSaysSoWhileAnUnreadableStoreSaysUnknown() {
+        repo.findings.put(EXP, finding(EXP, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        // rows rolled up to days and no stored chunk: expired, with the stored counts as they were
+        var expired = withFacts(repo, Map.of(EXP, new LogDetectionRepository.EvidenceFacts(0, 1, 1, 0)), null).finding(EXP).body();
+        @SuppressWarnings("unchecked")
+        var finding = (Map<String, Object>) expired.get("finding");
+        assertEquals("EXPIRED", finding.get("evidence_state"));
+        assertEquals("Evidence expired; the counts above are kept", finding.get("evidence_note"));
+        @SuppressWarnings("unchecked")
+        var counts = (Map<String, Object>) finding.get("counts");
+        assertEquals(45L, counts.get("lines"), "the finding keeps its numbers");
+        assertEquals(1, ((List<?>) finding.get("evidence_pointers")).size(), "and its pointers");
+
+        // an unreadable store is UNKNOWN for every finding, never expired
+        var broken = withFacts(repo, Map.of(), new IllegalStateException("synthetic")).findings(null, null, null, 7, 10).body();
+        @SuppressWarnings("unchecked")
+        var listed = (List<Map<String, Object>>) broken.get("findings");
+        assertEquals("UNKNOWN", listed.get(0).get("evidence_state"));
+        assertFalse(listed.get(0).get("evidence_note").toString().contains("expired;"));
+    }
+
+    @Test
+    void evidenceStateIsExpiredOnlyOnPositiveProof() {
+        var f = LogEvidenceState.class;
+        assertEquals("AVAILABLE", LogEvidenceState.of(new LogDetectionRepository.EvidenceFacts(2, 0, 1, 1)));
+        assertEquals("AVAILABLE", LogEvidenceState.of(new LogDetectionRepository.EvidenceFacts(2, 0, 0, 0)), "no pointer: nothing to lose");
+        assertEquals("EXPIRED", LogEvidenceState.of(new LogDetectionRepository.EvidenceFacts(2, 0, 3, 0)), "every pointed chunk was removed");
+        assertEquals("EXPIRED", LogEvidenceState.of(new LogDetectionRepository.EvidenceFacts(0, 1, 0, 0)), "rolled up and no raw row left");
+        assertEquals("UNKNOWN", LogEvidenceState.of(new LogDetectionRepository.EvidenceFacts(0, 0, 0, 0)), "neither rows nor a roll-up: not proof of expiry");
+        assertEquals("UNKNOWN", LogEvidenceState.of(null), "a finding the store did not answer for");
+        assertTrue(f.getSimpleName().length() > 0);
+    }
 }

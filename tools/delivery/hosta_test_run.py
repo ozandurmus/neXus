@@ -18,7 +18,15 @@ NEXUS_TEST_SHARDS=1 NEXUS_TEST_VITEST_POD=0 is the former one-Job run.
   3 NOT_CONFIGURED / IMAGE_STALE (the host cannot run this tree yet: run the same scope on the Mac instead)
 
   hosta_test_run.py --repo <worktree> [--commit SHA] [--base origin/main] [--java scoped|full|none]
-                    [--tasks :<module>:test,...] [--integration] [--vitest] [--timeout 2700]
+                    [--tasks :<module>:test,...] [--integration] [--vitest] [--tsc] [--pytest] [--governance]
+                    [--timeout 2700]
+
+The phases beyond Java, integration and vitest (PO 2026-12-03: no heavy suite on the Mac): `--tsc` the frontend type check
+(`tsc --noEmit -p .`), `--pytest` the Python tooling regression (checks.yaml live_tooling_regression), `--governance` the
+project-state, size-budget and cold-start budget tests. Each answers as its own phase of the one JSON line (`tsc`, `pytest`,
+`governance`); a failed tsc phase names `file > TSnnnn`, a failed pytest phase `module > function`, never a message. They
+ride in the vitest pod of a sharded run (or the first Java pod when vitest has none): the namespace quota has no room for
+a pod of their own.
 
 Bounded: --timeout (300..3600 s) ends the session; the host side has its own deadline 60 s earlier and the Job its own
 activeDeadlineSeconds. On HUP/INT/TERM, a timeout or a missing answer the session is closed (the host side deletes its
@@ -75,17 +83,20 @@ def git(repo, *args, **kwargs):
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, timeout=120, **kwargs)
 
 
-def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None):
+def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None, tsc=False, pytest_phase=False,
+                governance=False):
     """The host-side scope object. `java scoped` follows pretest_scope.py and falls back to full exactly as it says;
     its frontend verdict turns vitest on (never off). `tasks` (the lane harness's module_tests check) names the Gradle
     test tasks outright: pretest_scope.py is not asked and the scope check below still refuses anything but
-    `:<module>:test` and `:integration-tests:test`."""
+    `:<module>:test` and `:integration-tests:test`. `tsc`, `pytest_phase` and `governance` are never derived: the caller
+    asks for them, and a scope without them keeps exactly its former four keys."""
     task_scope = None
+    extras = {k: True for k, on in (("tsc", tsc), ("pytest", pytest_phase), ("governance", governance)) if on}
     if tasks:
         if java != "scoped":
             raise ValueError("explicit tasks need a scoped java run")
         return remote.validate_scope({"java": "scoped", "tasks": list(tasks), "integration": bool(integration),
-                                      "vitest": bool(vitest)}), "explicit tasks"
+                                      "vitest": bool(vitest), **extras}), "explicit tasks"
     if java == "scoped":
         if scope_of is None:
             paths = pretest_scope.changed_paths(Path(repo), base, "HEAD")
@@ -97,7 +108,7 @@ def build_scope(repo, base, java, integration, vitest, scope_of=None, tasks=None
         else:
             vitest = vitest or bool(task_scope.get("frontend"))
     tasks = list(task_scope["gradle_tasks"]) if java == "scoped" else []
-    scope = {"java": java, "tasks": tasks, "integration": bool(integration), "vitest": bool(vitest)}
+    scope = {"java": java, "tasks": tasks, "integration": bool(integration), "vitest": bool(vitest), **extras}
     return remote.validate_scope(scope), (task_scope or {}).get("why", "")
 
 
@@ -370,6 +381,9 @@ def main(argv=None):
                         "instead of the pretest_scope.py ones")
     parser.add_argument("--integration", action="store_true", help="run :integration-tests:test (PostgreSQL 16)")
     parser.add_argument("--vitest", action="store_true", help="run vitest even when the scope has no frontend change")
+    parser.add_argument("--tsc", action="store_true", help="run the frontend type check (tsc --noEmit -p .)")
+    parser.add_argument("--pytest", action="store_true", help="run the Python tooling regression (live_tooling_regression)")
+    parser.add_argument("--governance", action="store_true", help="run the project-state, budget and cold-start tests")
     parser.add_argument("--timeout", type=int, default=2700, help="whole-run bound in seconds (300..3600)")
     args = parser.parse_args(argv)
 
@@ -384,7 +398,8 @@ def main(argv=None):
         return fail("bad_commit")
     try:
         scope, _ = build_scope(args.repo, args.base, args.java, args.integration, args.vitest,
-                               tasks=[t for t in args.tasks.split(",") if t])
+                               tasks=[t for t in args.tasks.split(",") if t], tsc=args.tsc, pytest_phase=args.pytest,
+                               governance=args.governance)
     except ValueError:
         return fail("empty_scope")
     host = host_name()

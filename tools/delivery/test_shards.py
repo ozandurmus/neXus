@@ -16,7 +16,8 @@ Settings (environment, each with its default):
   NEXUS_TEST_SHARDS=1 with NEXUS_TEST_VITEST_POD=0 is exactly the former one-pod run.
 
   test_shards.py measure <ui2-dir>                       per-module test wall time from the JUnit XML under <ui2-dir>
-  test_shards.py plan [--tasks :a:test,...|--full <ui2-dir>] [--integration] [--vitest] [--shards N]
+  test_shards.py plan [--tasks :a:test,...|--full <ui2-dir>] [--integration] [--vitest] [--tsc] [--pytest]
+                      [--governance] [--shards N]
   test_shards.py quota [--shards N]                      the quota arithmetic for N Java pods (+ vitest pod)
 """
 import argparse
@@ -39,6 +40,9 @@ JOB_TEMPLATE = TEST_NS / "40-test-run-job.yaml"
 DURATIONS_FILE = HERE / "test_shard_durations.json"
 INTEGRATION_TASK = ":integration-tests:test"
 VITEST = "vitest"
+# Phases that are not Java: they ride in the vitest pod when the run has one, else in the first Java pod (the quota has
+# no room for a pod of their own). Keys of a scope; the durations file may name them, the default weight otherwise.
+EXTRA_PHASES = (VITEST, "tsc", "pytest", "governance")
 TASK = re.compile(r":[a-z0-9-]+:test")
 # Per-pod resources the quota counts (ResourceQuota key -> container resources key, requests|limits).
 QUOTA_KEYS = {
@@ -237,15 +241,15 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
     units = {t: float(durations.get(t, default_s)) for t in tasks}
     if scope["integration"]:
         units[INTEGRATION_TASK] = float(durations.get(INTEGRATION_TASK, default_s))
-    java_pods, separate = fit_shards(template, quota, pod_max, shards, scope["integration"], scope["vitest"],
-                                     vitest_pod)
+    extras = [k for k in EXTRA_PHASES if scope.get(k)]
+    java_pods, separate = fit_shards(template, quota, pod_max, shards, scope["integration"], bool(extras), vitest_pod)
     one = {"shards": [dict(scope)], "java_pods": 1, "vitest_pod": False,
            "loads": [sum(units.values())], "why": ""}
     if java_pods == 0:
         return dict(one, why="the quota fits no pod of this run; one Job as before")
     if not units:
         return dict(one, why="vitest only")
-    vitest_alone = bool(scope["vitest"] and separate)
+    vitest_alone = bool(extras and separate)
     if java_pods == 1 and not vitest_alone:
         return dict(one, why="one pod (setting or quota)")
     groups = pack(units, java_pods)
@@ -257,13 +261,15 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
                  "vitest": False}
         shards_out.append(shard)
         loads.append(sum(units[t] for t in group))
-    if scope["vitest"]:
+    if extras:
+        flags = {k: True for k in extras}
+        weight = sum(float(durations.get(k, default_s)) for k in extras)
         if vitest_alone:
-            shards_out.append({"java": "none", "tasks": [], "integration": False, "vitest": True})
-            loads.append(float(durations.get(VITEST, default_s)))
+            shards_out.append({"java": "none", "tasks": [], "integration": False, "vitest": False, **flags})
+            loads.append(weight)
         else:
-            shards_out[0]["vitest"] = True
-            loads[0] += float(durations.get(VITEST, default_s))
+            shards_out[0].update(flags)
+            loads[0] += weight
     if len(shards_out) == 1:
         return dict(one, why="one unit of work")
     return {"shards": shards_out, "java_pods": len(groups), "vitest_pod": vitest_alone, "loads": loads,
@@ -273,7 +279,7 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
 
 # ---------------------------------------------------------------------------------------------------- merging
 
-PHASE_ORDER = ("java", "integration", "vitest")
+PHASE_ORDER = ("java", "integration", "vitest", "tsc", "pytest", "governance")
 RANK = {"PASS": 0, "FAIL": 1, "ERROR": 2}
 MAX_FAILED = 40
 
@@ -359,6 +365,9 @@ def main(argv=None):
     p.add_argument("--full", type=Path, help="a ui2/ directory whose modules a full run tests")
     p.add_argument("--integration", action="store_true")
     p.add_argument("--vitest", action="store_true")
+    p.add_argument("--tsc", action="store_true")
+    p.add_argument("--pytest", action="store_true")
+    p.add_argument("--governance", action="store_true")
     p.add_argument("--shards", type=int)
     q = sub.add_parser("quota")
     q.add_argument("--shards", type=int)
@@ -384,7 +393,8 @@ def main(argv=None):
         modules = [Path(p).parent.name for p in glob.glob(str(args.full / "*" / "build.gradle.kts"))]
     tasks = [t for t in args.tasks.split(",") if t]
     scope = {"java": "full" if args.full else ("scoped" if tasks else "none"), "tasks": [] if args.full else tasks,
-             "integration": args.integration, "vitest": args.vitest}
+             "integration": args.integration, "vitest": args.vitest,
+             **{k: True for k in ("tsc", "pytest", "governance") if getattr(args, k)}}
     result = plan(scope, modules, load_durations(conf["durations"]), conf["default_s"], shards, quota, pod_max,
                   template, conf["vitest_pod"])
     print(json.dumps(result, indent=1))

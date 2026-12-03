@@ -36,7 +36,11 @@ TASK = re.compile(r":[a-z0-9-]+:test")
 IMAGE_RECORD = Path.home() / ".config" / "nexus" / "test-runner-image"
 RUNNER_FILES = ("test_runner_pod.sh", "TestRunSummary.java")
 STATUSES = ("PASS", "FAIL", "ERROR", "IMAGE_STALE")
-PHASES = ("java", "integration", "vitest")
+PHASES = ("java", "integration", "vitest", "tsc", "pytest", "governance")
+# Scope keys beyond the original four (java, tasks, integration, vitest): optional booleans, absent = off. `tsc` is the
+# frontend type check, `pytest` the Python tooling regression, `governance` the project-state and budget tests (PO
+# 2026-12-03: no heavy suite on the Mac). Each has its own env entry in the Job; the template need not list it.
+OPTIONAL_FLAGS = {"tsc": "TEST_TSC", "pytest": "TEST_PYTEST", "governance": "TEST_GOVERNANCE"}
 PHASE_KEYS = {"name", "status", "reason", "exit_code", "duration_s", "tests", "failures", "errors", "skipped", "failed"}
 REASON = re.compile(r"[a-z_]{1,40}")
 FAILED_NAME = re.compile(r"[A-Za-z0-9 _.,:/>()#+$<-]{1,200}")
@@ -55,13 +59,16 @@ class Cancelled(Exception):
 # ---------------------------------------------------------------------------------------------------- pure helpers
 
 def validate_scope(scope):
-    """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool} -> the same, or ValueError."""
-    if not isinstance(scope, dict) or set(scope) != {"java", "tasks", "integration", "vitest"}:
+    """{java: none|scoped|full, tasks: [...], integration: bool, vitest: bool[, tsc|pytest|governance: bool]} -> the same,
+    or ValueError."""
+    required = {"java", "tasks", "integration", "vitest"}
+    if not isinstance(scope, dict) or not required <= set(scope) <= required | set(OPTIONAL_FLAGS):
         raise ValueError("scope keys")
     java, tasks = scope["java"], scope["tasks"]
     if java not in ("none", "scoped", "full") or not isinstance(tasks, list):
         raise ValueError("scope java")
-    if not isinstance(scope["integration"], bool) or not isinstance(scope["vitest"], bool):
+    if not isinstance(scope["integration"], bool) or not isinstance(scope["vitest"], bool) \
+            or not all(isinstance(scope[k], bool) for k in OPTIONAL_FLAGS if k in scope):
         raise ValueError("scope flags")
     if java == "scoped":
         if not tasks or len(tasks) > 40 or len(set(tasks)) != len(tasks):
@@ -71,7 +78,7 @@ def validate_scope(scope):
                 raise ValueError("scope task")
     elif tasks:
         raise ValueError("tasks only for a scoped run")
-    if java == "none" and not scope["integration"] and not scope["vitest"]:
+    if java == "none" and not scope["integration"] and not scope["vitest"] and not any(scope.get(k) for k in OPTIONAL_FLAGS):
         raise ValueError("empty scope")
     return scope
 
@@ -146,6 +153,10 @@ def render_job(template, name, image, scope, deadline_s):
             entry["value"] = values.pop(entry["name"])
     if values:
         raise ValueError("template env")
+    # The optional phases are always set explicitly (the template need not know them): never inherited from a template.
+    optional = {env_name: "1" if scope.get(flag) else "0" for flag, env_name in OPTIONAL_FLAGS.items()}
+    runner["env"] = [e for e in runner["env"] if e["name"] not in optional] + [
+        {"name": name_, "value": value} for name_, value in optional.items()]
     if not scope["integration"]:
         # No database phase: no database containers, no password volume, no database env.
         spec["initContainers"] = []

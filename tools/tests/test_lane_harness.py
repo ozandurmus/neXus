@@ -1372,3 +1372,123 @@ def test_real_manifest_groups_are_contiguous_and_gradle_lives_in_one_group():
     assert by_group["java"][0] == "java_scoped" and "integration" in by_group["java"]
     assert by_group["frontend"][0] == "frontend_build"
     assert all(not (s.get("cmd") and "./gradlew" in s["cmd"]) or s["group"] == "java" for s in steps if s.get("group"))
+
+
+# ---------------------------------------------------------------------------------------------------------------------
+# PO 2026-12-03: frontend_tsc and live_tooling_regression leave the Mac too (HOST-A phases tsc and pytest)
+
+def marker_cmd(path: Path) -> list:
+    """A `cmd` that proves it ran on this machine by writing its marker."""
+    return ["{python}", "-c", "import pathlib; pathlib.Path(%r).write_text('ran')" % str(path)]
+
+
+def pytest_step(path: Path) -> dict:
+    return dict(real_step("live_tooling_regression"), cmd=marker_cmd(path), group=None)
+
+
+def tsc_steps(tmp_path: Path) -> list:
+    return CARRIED_STEPS + [dict(real_step("frontend_tsc"), group=None), pytest_step(tmp_path / "pytest-ran")]
+
+
+def test_the_shipped_manifest_carries_tsc_and_the_tooling_regression_and_keeps_the_cheap_gates_local():
+    assert lh.CARRIED["frontend_tsc"] == "tsc"
+    assert real_step("live_tooling_regression")["hosta_phase"] == "pytest"
+    assert lh.step_command_on_carrier is not None
+    # a carried step here would run the whole HOST-A run before the next cheap gate (the manifest says why)
+    for step_id in ("project_state_consistency", "project_file_budgets"):
+        assert "hosta_phase" not in real_step(step_id)
+
+
+@pytest.mark.parametrize("step", [dict(id="x", builtin="java_scoped", hosta_phase="pytest"),
+                                  dict(id="x", cmd=["true"], hosta_phase="vitest"), dict(id="x", cmd=["true"], hosta_phase="java")])
+def test_a_hosta_phase_only_names_a_phase_a_cmd_step_can_carry(tmp_path, step):
+    path = manifest_with(tmp_path, [step])
+    with pytest.raises(lh.HarnessError):
+        lh.load_manifest(path)
+
+
+def test_carrier_hosta_runs_tsc_and_the_tooling_regression_in_the_one_call(carrier, tmp_path):
+    repo = carrier["repo"]
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    write(repo, "tools/delivery/x.py", "x = 1\n")
+    commit(repo)
+    answer = host_answer("PASS", [phase("java"), phase("integration"), phase("vitest"), phase("tsc", tests=1, duration=25),
+                                  phase("pytest", tests=2400, duration=380)])
+    code, report, calls = carrier["run"](0, answer, steps=tsc_steps(tmp_path))
+    checks = checks_by_id(report)
+    assert code == 0 and len(calls) == 1, "every carried step shares ONE HOST-A run"
+    assert "--tsc" in calls[0] and "--pytest" in calls[0] and "--governance" not in calls[0]
+    assert report["hosta_run"]["asked"] == ["java", "integration", "vitest", "tsc", "pytest"]
+    assert checks["frontend_tsc"]["status"] == "pass" and checks["frontend_tsc"]["detail"] == "HOST-A tsc phase: tsc clean"
+    assert checks["frontend_tsc"]["duration_s"] == 25 and checks["frontend_tsc"]["extra"]["carrier"] == "hosta"
+    assert checks["live_tooling_regression"]["status"] == "pass" and checks["live_tooling_regression"]["duration_s"] == 380
+    assert "2400 tests" in checks["live_tooling_regression"]["detail"]
+    assert not (tmp_path / "pytest-ran").exists(), "the Mac ran no pytest"
+
+
+def test_carrier_hosta_names_the_type_errors_and_the_failed_python_tests_without_a_message(carrier, tmp_path):
+    repo = carrier["repo"]
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    write(repo, "tools/delivery/x.py", "x = 1\n")
+    commit(repo)
+    steps = [dict(real_step("frontend_tsc"), group=None), pytest_step(tmp_path / "pytest-ran")]
+    bad_tsc = phase("tsc", "FAIL", tests=2, failed=["src/a.ts > TS2322", "src/b.ts > TS7006"])
+    bad_tsc["failures"], bad_tsc["exit_code"] = 2, 2
+    answer = host_answer("FAIL", [bad_tsc, phase("pytest", "FAIL", tests=900, failed=["tools.tests.test_x > test_y"])])
+    code, report, calls = carrier["run"](1, answer, "--keep-going", steps=steps)
+    checks = checks_by_id(report)
+    assert code == 10 and len(calls) == 1 and report["carrier"] == "hosta"
+    tsc = checks["frontend_tsc"]
+    assert tsc["status"] == "fail" and tsc["extra"]["failed"] == ["src/a.ts > TS2322", "src/b.ts > TS7006"]
+    assert "2 type error(s)" in tsc["detail"] and "src/a.ts > TS2322" in tsc["detail"]
+    tooling = checks["live_tooling_regression"]
+    assert tooling["status"] == "fail" and "tools.tests.test_x > test_y" in tooling["detail"]
+    assert not (tmp_path / "pytest-ran").exists()
+
+
+def test_carrier_hosta_asks_for_no_tsc_when_the_frontend_is_not_in_scope(carrier, tmp_path):
+    repo = carrier["repo"]
+    carrier["scope"]["frontend"] = False
+    write(repo, "tools/delivery/x.py", "x = 1\n")
+    commit(repo)
+    steps = [dict(real_step("frontend_tsc"), group=None), pytest_step(tmp_path / "pytest-ran")]
+    code, report, calls = carrier["run"](0, host_answer("PASS", [phase("pytest", tests=10)]), steps=steps)
+    checks = checks_by_id(report)
+    assert code == 0 and "--pytest" in calls[0] and "--tsc" not in calls[0]
+    assert checks["frontend_tsc"]["status"] == "skipped" and checks["live_tooling_regression"]["status"] == "pass"
+    assert report["hosta_run"]["asked"] == ["pytest"]
+
+
+def test_carrier_hosta_does_not_ask_for_the_tooling_regression_when_no_tooling_path_changed(carrier, tmp_path):
+    repo = carrier["repo"]
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    commit(repo)
+    steps = [dict(real_step("frontend_tsc"), group=None), pytest_step(tmp_path / "pytest-ran")]
+    code, report, calls = carrier["run"](0, host_answer("PASS", [phase("tsc", tests=1)]), steps=steps)
+    assert code == 0 and "--tsc" in calls[0] and "--pytest" not in calls[0]
+    assert statuses(report)["live_tooling_regression"] == "skipped"
+
+
+def test_carrier_hosta_that_cannot_run_the_tree_runs_tsc_and_the_tooling_regression_on_the_mac(carrier, tmp_path):
+    repo = carrier["repo"]
+    write(repo, "ui2/frontend/src/a.ts", "export const a = 1;\n")
+    write(repo, "tools/delivery/x.py", "x = 1\n")
+    commit(repo)
+    ran = tmp_path / "pytest-ran"
+    steps = [dict(real_step("frontend_tsc"), group=None), pytest_step(ran)]
+    code, report, calls = carrier["run"](3, {"status": "IMAGE_STALE", "reason": "image_stale"}, "--jobs", "1", steps=steps)
+    checks = checks_by_id(report)
+    assert code == 0 and len(calls) == 1 and report["carrier"] == "mac-fallback"
+    assert ran.read_text() == "ran"
+    assert checks["live_tooling_regression"]["detail"].startswith("carrier=mac-fallback")
+    assert checks["live_tooling_regression"]["extra"]["carrier"] == "mac-fallback"
+    assert checks["frontend_tsc"]["status"] == "pass" and checks["frontend_tsc"]["detail"].startswith("carrier=mac-fallback")
+
+
+def test_carrier_mac_runs_the_tooling_regression_cmd_itself(repo, tmp_path):
+    write(repo, "tools/delivery/x.py", "x = 1\n")
+    commit(repo, "tooling change")
+    ran = tmp_path / "pytest-ran"
+    code, report = run_harness(repo, tmp_path, PRE + [pytest_step(ran)], "--jobs", "1")
+    assert code == 0 and statuses(report)["live_tooling_regression"] == "pass" and ran.read_text() == "ran"

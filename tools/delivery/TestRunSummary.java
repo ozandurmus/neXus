@@ -12,13 +12,17 @@ import org.w3c.dom.*;
  *
  * Arguments: one per phase, {@code <name>=<exit code>:<seconds>:<reason>:<report path>[,<report path>...]}; a path is
  * a directory of TEST-*.xml files or one XML file. Failure messages, display names and parameters never leave the pod:
- * a failed test is reported as Class.method (Java) or file > test title (vitest) in a closed character set. A Java
+ * a failed test is reported as Class.method (Java), file > test title (vitest) or module > test function (pytest and
+ * governance, parameters dropped) in a closed character set. The tsc phase has no JUnit report: its one path is the raw
+ * compiler log, read only for diagnostic lines ({@code file(line,col): error TSnnnn: ...}); a failed name is
+ * "file > TSnnnn", never the message. A clean run is one check (tests=1); N diagnostics are N failures. A non-zero exit
+ * without a single diagnostic line (a crash, an out-of-memory kill) is an ERROR, never a pass and never a test failure. A Java
  * failure also carries the simple name of its exception class, "Class.method (AssertionFailedError)": a code identifier,
  * never a message, so a run can tell a timeout, a bind error or a missing file from a failed assertion (2026-11-25).
  * Exit 0 PASS, 1 FAIL, 2 ERROR.
  */
 class TestRunSummary {
-    static final Set<String> NAMES = Set.of("java", "integration", "vitest");
+    static final Set<String> NAMES = Set.of("java", "integration", "vitest", "tsc", "pytest", "governance");
     static final Set<String> REASONS = Set.of("none", "compile", "offline_miss");
     static final int MAX_FAILED = 40;
     static final String IDENT = "[A-Za-z_$][A-Za-z0-9_$]*";
@@ -70,6 +74,7 @@ class TestRunSummary {
         long seconds = Long.parseLong(parts[1]);
         String reason = parts[2];
         if (exitCode < 0 || exitCode > 255 || seconds < 0 || !REASONS.contains(reason)) throw new IllegalArgumentException();
+        if (name.equals("tsc")) return tscPhase(exitCode, seconds, reason, parts[3]);
         var factory = DocumentBuilderFactory.newInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
@@ -102,7 +107,8 @@ class TestRunSummary {
                     for (int i = 0; i < cases.getLength(); i++) {
                         var c = (Element) cases.item(i);
                         if (c.getElementsByTagName("failure").getLength() + c.getElementsByTagName("error").getLength() == 0) continue;
-                        failed.add(name.equals("vitest") ? vitestName(c) : javaName(c));
+                        failed.add(name.equals("vitest") ? vitestName(c)
+                                : name.equals("pytest") || name.equals("governance") ? pytestName(c) : javaName(c));
                     }
                 } catch (Exception unreadable) {
                     invalid = true;
@@ -126,6 +132,39 @@ class TestRunSummary {
         }
         return new Phase(name, status, invalid ? "invalid_report" : reason, exitCode, seconds, tests, failures, errors,
                 skipped, failed.stream().limit(MAX_FAILED).toList());
+    }
+
+    static final java.util.regex.Pattern TSC_DIAGNOSTIC =
+            java.util.regex.Pattern.compile("^(.{1,300}?)\\(\\d+,\\d+\\): error (TS\\d{1,6}):");
+
+    /** The compiler log of one `tsc --noEmit` run: diagnostics become failures named "file > TSnnnn" (no message). */
+    static Phase tscPhase(int exitCode, long seconds, String reason, String log) throws Exception {
+        var path = Path.of(log);
+        var failed = new TreeSet<String>();
+        long errors = 0;
+        boolean readable = !log.isEmpty() && Files.isRegularFile(path) && Files.size(path) <= (64L << 20);
+        if (readable) {
+            for (String line : Files.readAllLines(path, java.nio.charset.StandardCharsets.UTF_8)) {
+                var m = TSC_DIAGNOSTIC.matcher(line);
+                if (!m.find()) continue;
+                errors++;
+                String file = m.group(1).replace('\\', '/');
+                if (!file.matches("[A-Za-z0-9_./-]{1,120}") || file.contains("..")) file = "<file>";
+                failed.add(file + " > " + m.group(2));
+            }
+        }
+        String status = !readable ? "ERROR" : errors > 0 ? "FAIL" : exitCode != 0 ? "ERROR" : "PASS";
+        return new Phase("tsc", status, readable ? reason : "invalid_report", exitCode, seconds,
+                Math.max(1, errors), errors, 0, 0, failed.stream().limit(MAX_FAILED).toList());
+    }
+
+    /** module > test function for a pytest case: the dotted classname as a path-like token, parameters dropped. */
+    static String pytestName(Element c) {
+        String module = c.getAttribute("classname").replaceAll("[^A-Za-z0-9_.]", "_");
+        String test = c.getAttribute("name").replaceFirst("\\[.*$", "").strip();
+        if (!module.matches("[A-Za-z0-9_.]{1,150}")) module = "<module>";
+        if (!test.matches("[A-Za-z0-9_]{1,120}")) test = "<unnamed>";
+        return module + " > " + test;
     }
 
     static String javaName(Element c) {

@@ -1128,7 +1128,7 @@ def _ensure_modules(ctx: Context, front: Path) -> Out | None:
         return None if rc == 0 else Out("error", "npm ci failed (exit %s)" % rc, tail)
 
 
-def step_frontend_tsc(ctx: Context, step: dict) -> Out:
+def step_frontend_tsc_local(ctx: Context, step: dict) -> Out:
     front = _frontend(ctx)
     if front is None or not _frontend_needed(ctx):
         return Out("skipped", "no frontend change in scope")
@@ -1264,9 +1264,14 @@ def step_accept(ctx: Context, step: dict) -> Out:
 
 # -- the HOST-A carrier (--carrier hosta) ------------------------------------------------------------------------------
 
-# builtin -> the hosta_test_run.py phase that carries it
+# builtin -> the hosta_test_run.py phase that carries it. A `cmd` step carries a phase by naming it in `hosta_phase` (PO
+# 2026-12-03: live_tooling_regression -> pytest, the project-state and budget checks -> governance); its `cmd` is what the
+# Mac runs when HOST-A could not.
 CARRIED = {"java_scoped": "java", "integration": "integration", "migration_integration": "integration",
-           "frontend_vitest": "vitest"}
+           "frontend_vitest": "vitest", "frontend_tsc": "tsc"}
+CMD_PHASES = ("pytest", "governance")
+# Phases that need only the flag, no scope logic of their own (tsc also needs the frontend to be in scope).
+FLAG_PHASES = ("tsc", "pytest", "governance")
 HOSTA_CARRIER_CMD = ["{python}", "tools/delivery/hosta_test_run.py", "--repo", "{worktree}"]
 HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 3, "IMAGE_STALE": 3}
 # hosta_test_run.py reasons that mean the work on HOST-A died (a pod lost, never started or ended without a verdict): the
@@ -1318,18 +1323,23 @@ def hosta_plan(ctx: Context) -> dict:
     """The phases the Mac would run itself, as hosta_test_run.py flags: Java scoped or full exactly as pretest_scope.py
     says (the host recomputes the same tasks from the same base), integration when its path rule selects it and
     `--integration` hands it over, vitest only when the frontend changed. A step not selected or reused is not asked."""
-    steps = {s.get("builtin"): s for s in ctx.manifest["steps"] if s.get("builtin") in CARRIED}
+    by_phase: dict = {}
+    for step in ctx.manifest["steps"]:
+        phase_name = CARRIED.get(step.get("builtin")) or (step.get("hosta_phase") if step.get("cmd") else None)
+        if phase_name:
+            by_phase.setdefault(phase_name, []).append(step)
 
-    def wanted(builtin: str) -> bool:
-        step = steps.get(builtin)
-        return step is not None and step_selected(ctx, step, ctx.args.profile) is None and not _reusable(ctx, step)
+    def wanted(phase_name: str) -> bool:
+        return any(step_selected(ctx, s, ctx.args.profile) is None and not _reusable(ctx, s)
+                   for s in by_phase.get(phase_name, []))
 
     java, tasks = "none", []
-    if wanted("java_scoped") and (ctx.worktree / "ui2" / "gradlew").exists():
+    if wanted("java") and (ctx.worktree / "ui2" / "gradlew").exists():
         java = "scoped" if get_scope(ctx)["scope"] == "scoped" else "full"
-    integration = (wanted("integration") or wanted("migration_integration")) and ctx.args.integration == "hosta"
-    vitest = wanted("frontend_vitest") and _frontend(ctx) is not None and _frontend_needed(ctx)
-    return {"java": java, "integration": integration, "vitest": vitest, "tasks": tasks}
+    integration = wanted("integration") and ctx.args.integration == "hosta"
+    front = _frontend(ctx) is not None and _frontend_needed(ctx)
+    return {"java": java, "integration": integration, "vitest": wanted("vitest") and front, "tasks": tasks,
+            "tsc": wanted("tsc") and front, "pytest": wanted("pytest"), "governance": wanted("governance")}
 
 
 def _last_json(text: str) -> dict | None:
@@ -1368,8 +1378,11 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
             plan["java"] = "none"
         plan["integration"] = plan["integration"] and "integration" in only
         plan["vitest"] = plan["vitest"] and "vitest" in only
+        for name in FLAG_PHASES:
+            plan[name] = plan[name] and name in only
     asked = [name for name, on in (("java", plan["java"] != "none"), ("integration", plan["integration"]),
-                                   ("vitest", plan["vitest"])) if on]
+                                   ("vitest", plan["vitest"]), ("tsc", plan["tsc"]), ("pytest", plan["pytest"]),
+                                   ("governance", plan["governance"])) if on]
     run = {"plan": plan, "asked": asked, "used": "none", "reason": "", "phases": {}}
     if not asked:
         return run
@@ -1382,6 +1395,7 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     argv += ["--tasks", ",".join(plan["tasks"])] if plan["tasks"] else []
     argv += ["--integration"] if plan["integration"] else []
     argv += ["--vitest"] if plan["vitest"] else []
+    argv += ["--" + name for name in FLAG_PHASES if plan[name]]
     ctx.say("[carrier] HOST-A run: %s" % ", ".join(asked))
     rc, tail, timed_out = ctx.run(argv, step_id="hosta-tests", timeout=timeout + 120)
     result = _last_json(read_tail(ctx.log_dir / "hosta-tests.log", 1 << 20)) or {}
@@ -1461,6 +1475,8 @@ def hosta_run(ctx: Context) -> dict:
 def _phase_out(name: str, phase: dict, run: dict) -> Out:
     counts = "%d tests, %d failure(s), %d error(s), %d skipped" % (phase["tests"], phase["failures"], phase["errors"],
                                                                    phase["skipped"])
+    if name == "tsc":
+        counts = "%d type error(s)" % phase["failures"]       # one check; a diagnostic is a failure, never a test
     if name == "java":
         counts = ("module tests (%s): %s" % (", ".join(run["plan"]["tasks"]), counts) if run["plan"]["tasks"]
                   else "%s scope: %s" % (run["plan"]["java"], counts))
@@ -1469,14 +1485,16 @@ def _phase_out(name: str, phase: dict, run: dict) -> Out:
         extra["scope_tasks_match"] = run["scope_tasks_match"]
     duration = float(phase.get("duration_s") or 0)
     if phase["status"] == "PASS":
-        return Out("pass", "HOST-A %s phase: %s" % (name, counts), extra=extra, duration_s=duration)
+        return Out("pass", "HOST-A %s phase: %s" % (name, "tsc clean" if name == "tsc" else counts), extra=extra,
+                   duration_s=duration)
     failed = [str(n) for n in phase.get("failed") or []]
     extra["failed"] = failed
     detail = "HOST-A %s phase failed (%s): %s" % (name, phase["reason"], counts)
     if failed:
         detail += "; failed: " + ", ".join(failed[:10]) + (" (+%d more)" % (len(failed) - 10) if len(failed) > 10 else "")
     else:
-        detail += "; no test named (exit %s: a compile or task failure)" % phase.get("exit_code")
+        detail += "; no %s named (exit %s: a compile or task failure)" % ("diagnostic" if name == "tsc" else "test",
+                                                                          phase.get("exit_code"))
     return Out("fail", detail, "\n".join("FAIL " + n for n in failed[:30]), extra, duration)
 
 
@@ -1542,6 +1560,17 @@ def step_java(ctx: Context, step: dict) -> Out:
 
 def step_vitest(ctx: Context, step: dict) -> Out:
     return on_carrier(ctx, step, "vitest", step_frontend_vitest)
+
+
+def step_frontend_tsc(ctx: Context, step: dict) -> Out:
+    """The type check on HOST-A's pod (`tsc --noEmit -p .`, phase tsc); the Mac runs it only when HOST-A could not."""
+    return on_carrier(ctx, step, "tsc", step_frontend_tsc_local)
+
+
+def step_command_on_carrier(ctx: Context, step: dict) -> Out:
+    """A `cmd` step that names a `hosta_phase` (pytest, governance): HOST-A runs that phase of the one shared run; its own
+    `cmd` runs on the Mac only when HOST-A could not (or under --carrier mac)."""
+    return on_carrier(ctx, step, step["hosta_phase"], step_command)
 
 
 # -- ship failure class 23: a migration meets the PostgreSQL 16 schema tests before it ships ------------------------------
@@ -1898,6 +1927,8 @@ def load_manifest(path: Path) -> tuple:
             raise HarnessError("step %s has neither builtin nor cmd" % step["id"])
         if step.get("builtin") and step["builtin"] not in BUILTINS:
             raise HarnessError("step %s names an unknown builtin" % step["id"])
+        if step.get("hosta_phase") and (step.get("builtin") or step["hosta_phase"] not in CMD_PHASES):
+            raise HarnessError("step %s names a hosta_phase a cmd step cannot carry" % step["id"])
     return manifest, sha256_file(path)
 
 
@@ -1949,7 +1980,12 @@ def execute_step(ctx: Context, step: dict) -> dict:
         out = Out("reused", "PASS reused from a report for the same tree (%s)" % ctx.reuse.get("finished_at", "?"))
     else:
         try:
-            out = BUILTINS[step["builtin"]](ctx, step) if step.get("builtin") else step_command(ctx, step)
+            if step.get("builtin"):
+                out = BUILTINS[step["builtin"]](ctx, step)
+            elif step.get("hosta_phase"):
+                out = step_command_on_carrier(ctx, step)
+            else:
+                out = step_command(ctx, step)
         except Cancelled as error:
             out = Out("cancelled", "stopped while running: %s" % (str(error) or ctx.stop_reason))
         except HarnessError as error:

@@ -3449,6 +3449,13 @@ export interface LogFinding {
   readonly incident_group: string;
   readonly coverage_state: string;
   readonly evidence_pointers: readonly { readonly chunk_id: string; readonly offset: number; readonly length: number }[];
+  /**
+   * Whether the evidence behind the finding can still be read (design section 8.5). EXPIRED: rolled up or removed by retention; the
+   * counts above stay as stored. UNKNOWN: the store could not be read or shows neither evidence nor a roll-up; never an expiry.
+   * Absent on an older server: read as AVAILABLE only where the pointers say so, never as expired.
+   */
+  readonly evidence_state?: "AVAILABLE" | "EXPIRED" | "UNKNOWN";
+  readonly evidence_note?: string;
   readonly versions: {
     readonly masking_rule_set: string;
     readonly marker_list: string;

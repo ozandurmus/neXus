@@ -113,6 +113,21 @@ describe("LogFindingsPanel", () => {
     expect(screen.getByTestId("log-finding-cards-incomplete").textContent).toContain("may be missing");
   });
 
+  it("says what is kept in one line and, for an expired finding, that the counts are kept (design 8.5)", async () => {
+    stub(findings([
+      finding({ evidence_state: "EXPIRED", evidence_note: "Evidence expired; the counts above are kept" }),
+      finding({ finding_id: "c".repeat(32), marker_id: "hw.mce", key_token: "", evidence_pointers: [], evidence_state: "UNKNOWN" }),
+    ]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.getByTestId("log-findings-kept").textContent).toBe("Kept: findings 180 days, event counts 30 days then daily");
+    expect(screen.getByTestId("finding-evidence-expired").textContent).toBe("Evidence expired; the counts above are kept");
+    // the stored counts stay on the card, and the finding whose store could not be read says UNKNOWN, never expired
+    expect(screen.getAllByText("45 lines on 2026-11-24, 00:30 to 04:54 (device-local)").length).toBe(2);
+    expect(screen.getAllByTestId("finding-evidence-expired").length).toBe(1);
+    expect(screen.getAllByTestId("finding-evidence-unknown").length).toBe(1);
+  });
+
   it("mounts the device timeline under the coverage block from the two answers already read, and anchors each card by its finding id", async () => {
     stub(findings([finding()]), { ...coverage(1, 1), boot_anchors: [], boot_anchors_counts: "kern.boot anchors seen in stored evidence", boot_anchors_truncated: false });
     view();

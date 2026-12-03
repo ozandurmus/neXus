@@ -957,7 +957,7 @@ def test_hosta_deploy_fingerprint_list_matches_test_runner_pod_sh():
     for_line = re.search(r"for f in (.*?); do", block.group(1), re.S)
     assert for_line
     patterns = for_line.group(1).replace("\\\n", " ").split()
-    assert len(patterns) == 10
+    assert len(patterns) == 11 and "requirements-dev.txt" in patterns
     deploy = (ROOT / "tools" / "delivery" / "hosta_deploy.sh").read_text(encoding="utf-8")
     match = re.search(r"^TEST_RUNNER_DEPENDENCY_RE='([^']+)'$", deploy, re.M)
     assert match
@@ -965,6 +965,8 @@ def test_hosta_deploy_fingerprint_list_matches_test_runner_pod_sh():
     samples = [p.replace("*", "worker") if "/*/" in p else p.replace("*", "build") for p in patterns]
     for sample in samples:
         assert regex.fullmatch(sample), sample
+    # the image's own Containerfile is not fingerprinted, but a change of it rebuilds the image after a deploy
+    assert regex.fullmatch("ui2/Containerfile.test-runner") and regex.fullmatch("requirements-dev.txt")
     for non_dep in ("ui2/worker/src/main/java/A.java", "ui2/frontend/src/App.tsx", "ui2/a/b/build.gradle.kts",
                     "ui2/a/b/gradle.lockfile", "docs/README.md", "tools/delivery/hosta_deploy.sh"):
         assert not regex.fullmatch(non_dep), non_dep
@@ -1047,3 +1049,254 @@ def test_hosta_deploy_wires_post_deploy_hook_after_done():
     assert "declare -f diff_touches_test_runner_deps maybe_rebuild_test_runner_image" in source
     assert source.index("prev_sha=") < source.index("nohup bash ~/run_build.sh")
     assert source.index('if grep -q \'^Done\\.\' /tmp/nexus_build.log') < source.index("maybe_rebuild_test_runner_image /opt/nexus")
+
+
+# --- tsc, pytest and governance on the pod (PO 2026-12-03: no heavy suite on the Mac) ----------------------------------
+
+@pytest.mark.parametrize("extra", [dict(tsc=True), dict(pytest=True), dict(governance=True), dict(tsc=True, pytest=True, governance=True)])
+def test_scope_accepts_the_optional_phases_and_a_scope_of_only_them(extra):
+    remote.validate_scope(scope(**extra))
+    remote.validate_scope(scope(java="none", tasks=[], integration=False, **extra))
+
+
+@pytest.mark.parametrize("bad", [dict(tsc="yes"), dict(pytest=1), dict(governance=None), dict(lint=True)])
+def test_scope_refuses_a_non_boolean_or_unknown_optional_phase(bad):
+    with pytest.raises(ValueError):
+        remote.validate_scope(scope(**bad))
+
+
+def test_the_job_carries_each_optional_phase_as_its_own_env_entry_and_never_inherits_one():
+    on = remote.render_job(template(), RUN_NAME, IMAGE, scope(tsc=True, pytest=True), 1800)
+    off = remote.render_job(template(), RUN_NAME, IMAGE, scope(), 1800)
+    for job, expect in ((on, {"TEST_TSC": "1", "TEST_PYTEST": "1", "TEST_GOVERNANCE": "0"}),
+                        (off, {"TEST_TSC": "0", "TEST_PYTEST": "0", "TEST_GOVERNANCE": "0"})):
+        runner, = job["spec"]["template"]["spec"]["containers"]
+        env = [(e["name"], e.get("value")) for e in runner["env"]]
+        assert {k: v for k, v in env if k in expect} == expect and len({k for k, _ in env}) == len(env)
+    # a template that already names one is overridden, not trusted
+    marked = json.loads(json.dumps(template()))
+    marked["spec"]["template"]["spec"]["containers"][0]["env"].append({"name": "TEST_PYTEST", "value": "1"})
+    job = remote.render_job(marked, RUN_NAME, IMAGE, scope(), 1800)
+    assert ("TEST_PYTEST", "0") in [(e["name"], e.get("value")) for e in job["spec"]["template"]["spec"]["containers"][0]["env"]]
+
+
+def test_summary_validation_accepts_the_new_phases_and_still_refuses_a_pass_without_tests():
+    remote.validate_summary({"status": "FAIL", "reason": "none", "phases": [
+        phase(name="tsc", tests=1), phase(name="pytest", tests=900), phase(name="governance", status="FAIL", exit_code=1,
+                                                                            failures=1, failed=["tools.tests.test_x > test_y"])]})
+    remote.validate_summary({"status": "FAIL", "reason": "none", "phases": [
+        phase(name="tsc", status="FAIL", exit_code=2, failures=1, tests=1, failed=["src/App.tsx > TS2322"])]})
+    with pytest.raises(ValueError):
+        remote.validate_summary({"status": "PASS", "reason": "none", "phases": [phase(name="pytest", tests=0)]})
+
+
+def test_build_scope_adds_the_optional_phases_only_when_asked_and_keeps_the_former_keys_otherwise():
+    scoped = lambda repo, base: {"scope": "scoped", "gradle_tasks": [":worker:test"], "frontend": False, "why": "x"}
+    plain, _ = driver.build_scope(ROOT, "origin/main", "scoped", False, False, scope_of=scoped)
+    assert set(plain) == {"java", "tasks", "integration", "vitest"}
+    asked, _ = driver.build_scope(ROOT, "origin/main", "scoped", False, False, scope_of=scoped, tsc=True, pytest_phase=True)
+    assert asked["tsc"] is True and asked["pytest"] is True and "governance" not in asked
+    only, _ = driver.build_scope(ROOT, "origin/main", "none", False, False, pytest_phase=True)
+    assert only == {"java": "none", "tasks": [], "integration": False, "vitest": False, "pytest": True}
+    explicit, why = driver.build_scope(ROOT, "origin/main", "scoped", False, False, tasks=[":worker:test"], tsc=True)
+    assert explicit["tsc"] is True and why == "explicit tasks"
+
+
+def _plan(scope_, shards=3):
+    import test_shards
+    template_ = test_shards.load_template()
+    return test_shards.plan(scope_, [], {":a:test": 100, ":b:test": 90, ":c:test": 80}, 60, shards,
+                            test_shards.load_quota(), test_shards.load_pod_max(), template_, True)
+
+
+def test_the_extra_phases_ride_in_the_vitest_pod_or_the_first_java_pod_and_never_get_a_pod_of_their_own():
+    base = {"java": "scoped", "tasks": [":a:test", ":b:test", ":c:test"], "integration": False, "vitest": False}
+    planned = _plan(dict(base, tsc=True, pytest=True), shards=2)
+    flagged = [s for s in planned["shards"] if s.get("tsc") or s.get("pytest")]
+    assert len(flagged) == 1 and flagged[0].get("tsc") and flagged[0].get("pytest")
+    assert sum(len(s["tasks"]) for s in planned["shards"]) == 3
+    for shard in planned["shards"]:
+        remote.validate_scope(shard)
+    # with vitest in the run too, all of them share the one non-Java pod when the quota fits it
+    together = _plan(dict(base, vitest=True, tsc=True, pytest=True, governance=True))
+    extra_pods = [s for s in together["shards"] if s["java"] == "none"]
+    if together["vitest_pod"]:
+        assert len(extra_pods) == 1 and all(extra_pods[0].get(k) for k in ("vitest", "tsc", "pytest", "governance"))
+    assert sum(1 for s in together["shards"] if s.get("pytest")) == 1
+
+
+def test_a_run_of_only_the_extra_phases_is_one_job():
+    planned = _plan({"java": "none", "tasks": [], "integration": False, "vitest": False, "pytest": True, "tsc": True})
+    assert len(planned["shards"]) == 1 and planned["shards"][0]["pytest"] and planned["why"] == "vitest only"
+
+
+def test_merged_summaries_keep_the_new_phases_in_their_order():
+    import test_shards
+    a = {"status": "PASS", "reason": "none", "phases": [phase(name="pytest", tests=7)]}
+    b = {"status": "FAIL", "reason": "none", "phases": [phase(name="tsc", status="FAIL", exit_code=2, failures=1, tests=1,
+                                                               failed=["a.ts > TS1"]), phase(name="java")]}
+    merged = test_shards.merge_summaries([a, b])
+    assert [p["name"] for p in merged["phases"]] == ["java", "tsc", "pytest"] and merged["status"] == "FAIL"
+    remote.validate_summary(merged)
+
+
+FAKE_TSC = r'''#!/usr/bin/env bash
+# `tsc --noEmit --pretty false -p .`: FAKE_TSC_MODE=fail prints diagnostics (with message text that must never leave the pod),
+# crash exits non-zero without a diagnostic line.
+echo "tsc $PWD $*" >> "$FAKE_LOG"
+case "${FAKE_TSC_MODE:-pass}" in
+  fail) echo "src/App.tsx(3,5): error TS2322: Type 'secret 10.0.0.1' is not assignable"
+        echo "src/App.tsx(9,1): error TS2322: again"
+        echo "src/Other.tsx(1,1): error TS7006: Parameter implicitly has an any type"; exit 2 ;;
+  crash) echo "FATAL ERROR: heap out of memory"; exit 134 ;;
+esac
+exit 0
+'''
+
+FAKE_PYTHON = r'''#!/usr/bin/env bash
+# `python -m pytest ...`: records its arguments and writes a JUnit report; FAKE_PYTEST_MODE=fail adds one failing case whose
+# parameters and message must never leave the pod, nojunit writes no report.
+echo "python $PWD PYTHONDONTWRITEBYTECODE=${PYTHONDONTWRITEBYTECODE:-unset} $*" >> "$FAKE_LOG"
+for a in "$@"; do case "$a" in --junitxml=*) out=${a#*=} ;; esac; done
+[ "${FAKE_PYTEST_MODE:-pass}" = nojunit ] && exit 3
+failures=0; body='<testcase classname="tools.tests.test_alpha" name="test_works[case-1]"/>'
+if [ "${FAKE_PYTEST_MODE:-pass}" = fail ]; then
+  failures=1
+  body="$body"'<testcase classname="tools.tests.test_beta" name="test_breaks[10.0.0.1-secret]"><failure message="10.0.0.1 secret">trace</failure></testcase>'
+fi
+printf '<testsuites><testsuite name="pytest" tests="%s" failures="%s" errors="0" skipped="0">%s</testsuite></testsuites>\n' \
+  "$((1 + failures))" "$failures" "$body" > "$out"
+[ "$failures" = 0 ]
+'''
+
+
+def _tooling(tmp_path, pod, python=True, tsc=True):
+    modules = tmp_path / "node_modules"
+    (modules / ".bin").mkdir(parents=True, exist_ok=True)
+    (modules / ".bin" / "tsc").write_text(FAKE_TSC)
+    (modules / ".bin" / "tsc").chmod(0o755)
+    interpreter = tmp_path / "python"
+    interpreter.write_text(FAKE_PYTHON)
+    interpreter.chmod(0o755)
+    return dict(TEST_JAVA="none", TEST_GRADLE_TASKS="", TEST_INTEGRATION="0", TEST_VITEST="0",
+                TEST_NODE_MODULES=str(modules), TEST_PYTHON=str(interpreter if python else tmp_path / "missing"))
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_runs_tsc_in_the_frontend_and_reports_one_clean_check(pod, tmp_path):
+    code, summary, stdout = run_pod(pod, **dict(_tooling(tmp_path, pod), TEST_TSC="1"))
+    assert code == 0, stdout
+    only, = summary["phases"]
+    assert (only["name"], only["status"], only["tests"], only["failures"]) == ("tsc", "PASS", 1, 0)
+    seen = [c for c in calls(pod) if c[0] == "tsc"]
+    assert len(seen) == 1 and seen[0][1].endswith("/ui2/frontend") and seen[0][2:] == ["--noEmit", "--pretty", "false", "-p", "."]
+    assert not any(c[0] == "npm" for c in calls(pod)), "a type check needs no bundle"
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_names_each_type_error_as_file_and_code_and_never_its_message(pod, tmp_path):
+    code, summary, stdout = run_pod(pod, **dict(_tooling(tmp_path, pod), TEST_TSC="1", FAKE_TSC_MODE="fail"))
+    assert code == 1 and summary["status"] == "FAIL"
+    only, = summary["phases"]
+    assert only["failed"] == ["src/App.tsx > TS2322", "src/Other.tsx > TS7006"] and only["failures"] == 3
+    assert "secret" not in stdout and "10.0.0.1" not in stdout and "implicitly" not in stdout
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_answers_error_not_fail_when_tsc_dies_without_a_diagnostic(pod, tmp_path):
+    code, summary, _ = run_pod(pod, **dict(_tooling(tmp_path, pod), TEST_TSC="1", FAKE_TSC_MODE="crash"))
+    assert code == 2 and summary["status"] == "ERROR" and summary["phases"][0]["name"] == "tsc"
+    assert summary["phases"][0]["status"] == "ERROR" and not summary["phases"][0]["failed"]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_runs_the_tooling_regression_without_the_governance_files_and_the_browser_test(pod, tmp_path):
+    code, summary, stdout = run_pod(pod, **dict(_tooling(tmp_path, pod), TEST_PYTEST="1", TEST_CPU_LIMIT="8"))
+    assert code == 0, stdout
+    only, = summary["phases"]
+    assert (only["name"], only["status"], only["tests"]) == ("pytest", "PASS", 1)
+    call, = [c for c in calls(pod) if c[0] == "python"]
+    assert call[1].endswith("/workspace") and call[2] == "PYTHONDONTWRITEBYTECODE=1"
+    args = call[3:]
+    assert args[:2] == ["-m", "pytest"] and "-p" in args and "no:cacheprovider" in args
+    assert args[args.index("-n") + 1] == "8" and args[args.index("--dist") + 1] == "worksteal"
+    for ignored in ("tools/tests/test_orchestrator_dashboard_browser.py", "tools/tests/test_live_project_governance.py",
+                    "tools/tests/test_project_files_budget.py", "tools/tests/test_cold_start_budget.py"):
+        assert "--ignore=" + ignored in args
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_runs_the_governance_files_alone_and_names_a_failure_without_parameters_or_message(pod, tmp_path):
+    code, summary, stdout = run_pod(pod, **dict(_tooling(tmp_path, pod), TEST_GOVERNANCE="1", FAKE_PYTEST_MODE="fail"))
+    assert code == 1
+    only, = summary["phases"]
+    assert only["name"] == "governance" and only["failed"] == ["tools.tests.test_beta > test_breaks"]
+    assert "10.0.0.1" not in stdout and "secret" not in stdout and "trace" not in stdout
+    call, = [c for c in calls(pod) if c[0] == "python"]
+    assert "-n" not in call and call[-3:] == ["tools/tests/test_live_project_governance.py",
+                                              "tools/tests/test_project_files_budget.py",
+                                              "tools/tests/test_cold_start_budget.py"]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_phases_run_side_by_side_and_each_reports_its_own_duration(pod, tmp_path):
+    env = dict(_tooling(tmp_path, pod), TEST_TSC="1", TEST_PYTEST="1", TEST_GOVERNANCE="1", TEST_VITEST="0")
+    code, summary, stdout = run_pod(pod, **env)
+    assert code == 0, stdout
+    assert [p["name"] for p in summary["phases"]] == ["tsc", "pytest", "governance"]
+    remote.validate_summary(summary)
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_without_the_images_interpreter_or_a_report_is_an_error_never_a_pass(pod, tmp_path):
+    code, summary, _ = run_pod(pod, **dict(_tooling(tmp_path, pod, python=False), TEST_PYTEST="1"))
+    assert code == 2 and summary == {"status": "ERROR", "reason": "no_python", "phases": []}
+    code, summary, _ = run_pod(pod, **dict(_tooling(tmp_path, pod), TEST_PYTEST="1", FAKE_PYTEST_MODE="nojunit"))
+    assert code == 2 and summary["phases"][0]["name"] == "pytest" and summary["phases"][0]["status"] == "ERROR"
+
+
+def test_pod_refuses_a_bad_flag_for_the_new_phases(pod):
+    for name in ("TEST_TSC", "TEST_PYTEST", "TEST_GOVERNANCE"):
+        code, summary, _ = run_pod(pod, **{name: "yes"})
+        assert code == 2 and summary["reason"] == "bad_scope"
+
+
+def test_a_change_of_the_python_dependency_list_makes_the_image_stale(pod):
+    (pod["workspace"] / "requirements-dev.txt").write_text("pytest>=8\n")
+    stale_seed = pod["seed"].read_text()
+    assert "requirements-dev.txt" not in stale_seed
+    code, summary, _ = run_pod(pod)
+    assert code == 3 and summary["status"] == "IMAGE_STALE"
+    pod["seed"].write_text(subprocess.run(["bash", str(ROOT / "tools" / "delivery" / "test_runner_pod.sh"), "--fingerprint",
+                                           str(pod["workspace"])], capture_output=True, text=True, check=True).stdout)
+    assert "requirements-dev.txt" in pod["seed"].read_text()
+
+
+def test_the_image_installs_the_python_environment_through_a_script_streamed_from_the_checkout():
+    image = _image_tool()
+    assert {"requirements-dev.txt", "tools/delivery/test_runner_tooling.sh"} <= set(image.RUNNER_FILES)
+    text = (ROOT / "ui2" / "Containerfile.test-runner").read_text()
+    assert "test_runner_tooling.sh" in text and "/opt/test-runner/pyvenv" in text
+    # the script and the pod agree on the interpreter path
+    assert "/opt/test-runner/pyvenv/bin/python" in (ROOT / "tools" / "delivery" / "test_runner_pod.sh").read_text()
+    script = (ROOT / "tools" / "delivery" / "test_runner_tooling.sh").read_text()
+    assert "python3.12" in script and "import pytest, xdist, yaml" in script and "-r \"$requirements\"" in script
+    # DIR-10 (Ui2ArchitectureTest): nothing under ui2/ may contain the scripting-language word, the Containerfile included
+    assert ("pyth" + "on") not in text.lower()
+
+
+def test_the_driver_sends_the_new_phases_in_the_scope_and_the_job(host):
+    code, result = run_driver(host, "--tsc", "--pytest", "--governance")
+    assert code == 0 and result["scope"]["tsc"] and result["scope"]["pytest"] and result["scope"]["governance"]
+    job = json.loads((host["state"] / "job.json").read_text())
+    env = {e["name"]: e.get("value") for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert (env["TEST_TSC"], env["TEST_PYTEST"], env["TEST_GOVERNANCE"]) == ("1", "1", "1")
+
+
+def test_the_driver_accepts_a_run_of_only_the_new_phases(host):
+    command = [sys.executable, str(ROOT / "tools" / "delivery" / "hosta_test_run.py"), "--repo", str(host["repo"]),
+               "--java", "none", "--pytest"]
+    result = subprocess.run(command, env=host["env"], capture_output=True, text=True, timeout=120)
+    lines = result.stdout.strip().splitlines()
+    assert result.returncode == 0 and len(lines) == 1
+    assert json.loads(lines[0])["scope"] == {"java": "none", "tasks": [], "integration": False, "vitest": False, "pytest": True}

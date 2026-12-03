@@ -77,6 +77,9 @@ public final class PolicyXml {
                 && Set.of("vsys", "device-group").contains(path.get(2)) && path.get(3).equals("entry")) scope = 3;
         if (scope >= 0) return path.size() <= scope + 1 || Set.of("address", "address-group", "service", "service-group",
                 "application-group", "tag", "schedule", "rulebase", "pre-rulebase", "post-rulebase").contains(path.get(scope + 1));
+        // The device's configured timezone (deviceconfig/system/timezone) is the only device setting kept: a schedule is read in it.
+        if (path.size() >= 3 && path.get(0).equals("devices") && path.get(1).equals("entry") && path.get(2).equals("deviceconfig"))
+            return path.size() <= 5 && (path.size() < 4 || path.get(3).equals("system")) && (path.size() < 5 || path.get(4).equals("timezone"));
         return path.get(0).equals("devices") && (path.size() == 1 || path.get(1).equals("entry"))
                 && (path.size() <= 2 || Set.of("vsys", "device-group").contains(path.get(2)));
     }

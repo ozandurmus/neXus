@@ -528,6 +528,10 @@ public final class SshExecTransport implements DeviceTransport {
         }
     }
 
+    /** Stable {@link ExecResult.ChannelFailed} reasons of the interactive shell (callers may match them). */
+    public static final String CHANNEL_CLOSED_REASON = "channel closed";
+    public static final String PROMPT_NOT_ANSWERED_REASON = "prompt not answered";
+
     private ExecResult execInteractiveRaw(TransportSession session, ExecSpec spec, Duration timeout) {
         if (!(session instanceof SshTransportSession sshSession)) {
             return new ExecResult.ChannelFailed("not an ssh_exec session");
@@ -561,6 +565,18 @@ public final class SshExecTransport implements DeviceTransport {
                 }
                 case NOT_SENT -> {
                     return new ExecResult.ChannelFailed("command not sent");
+                }
+                case CHANNEL_CLOSED -> {
+                    sshSession.closeInteractiveShell();
+                    LOG.log(System.Logger.Level.WARNING, "[SSH_EXEC_INTERACTIVE] cmd=\"{0}\" channel closed after {1}ms",
+                            com.securityexpert.nexus.ui2.worker.transcript.JobTranscript.safeSshCommand(spec.command()), elapsedMs);
+                    return new ExecResult.ChannelFailed(CHANNEL_CLOSED_REASON);
+                }
+                case PROMPT_PENDING -> {
+                    sshSession.closeInteractiveShell();
+                    LOG.log(System.Logger.Level.WARNING, "[SSH_EXEC_INTERACTIVE] cmd=\"{0}\" stopped at an unanswered confirmation prompt after {1}ms",
+                            com.securityexpert.nexus.ui2.worker.transcript.JobTranscript.safeSshCommand(spec.command()), elapsedMs);
+                    return new ExecResult.ChannelFailed(PROMPT_NOT_ANSWERED_REASON);
                 }
                 case OUTPUT -> {
                     // falls through to Completed below
@@ -723,6 +739,8 @@ public final class SshExecTransport implements DeviceTransport {
                 case EMPTY -> new ExecResult.ChannelFailed("empty output");
                 case CLI_ERROR -> new ExecResult.Completed(result.text(), 1);
                 case NOT_SENT -> new ExecResult.ChannelFailed("command not sent");
+                case CHANNEL_CLOSED -> new ExecResult.ChannelFailed(CHANNEL_CLOSED_REASON);
+                case PROMPT_PENDING -> new ExecResult.ChannelFailed(PROMPT_NOT_ANSWERED_REASON);
             };
         } catch (JSchException | IOException e) {
             sshSession.closeInteractiveShell();
