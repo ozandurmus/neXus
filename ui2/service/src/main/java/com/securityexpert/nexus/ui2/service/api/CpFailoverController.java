@@ -253,7 +253,7 @@ public final class CpFailoverController {
                 m.put("masked",masked);
                 // Role facts; a unit the server never fails over says so in failoverRefusal (the VSX chassis), and every
                 // approval or start for it is refused server-side whatever these flags say.
-                boolean asa=readinessOnly(vendor) || "fortinet".equals(vendor) && !CpFailoverService.fortigateSingleUnit(u);
+                boolean asa=readinessOnly(vendor) || "fortinet".equals(vendor) && !CpFailoverService.fortigateExecutableUnit(u);
                 // Cisco ASA (and FortiGate while its execution is off) is readiness only: no approval, start or schedule
                 // control, whatever the role. A FortiGate start is immediate only: never scheduled.
                 m.put("canApprove",!asa && canApprove);
@@ -304,7 +304,7 @@ public final class CpFailoverController {
                         s.readiness().checks(), s.readiness().observedAt())).toMap()));
             eligibility(m,s.unit(),s.readiness(),incidents);
             boolean listedOnly=readinessOnly(s.vendor())
-                || "fortinet".equals(s.vendor()) && !CpFailoverService.fortigateSingleUnit(s.unit());
+                || "fortinet".equals(s.vendor()) && !CpFailoverService.fortigateExecutableUnit(s.unit());
             if (listedOnly) m.put("failoverRefusal", CpFailoverService.VENDOR_NOT_AVAILABLE);
             if ("fortinet".equals(s.vendor())) m.put("executionOffered", !listedOnly);
             if (s.unit().vsxChassis()) {

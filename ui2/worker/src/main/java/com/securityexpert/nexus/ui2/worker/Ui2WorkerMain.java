@@ -545,8 +545,9 @@ public final class Ui2WorkerMain {
                         deviceRepository, leaseRepository, attemptRepository, strictFailoverSsh, gateRegistry,
                         new com.securityexpert.nexus.ui2.persistence.device.JooqDevicePlatformFactsRepository(transactionBoundary),
                         fgtReadinessSwitch, Duration.ofSeconds(Long.parseLong(
-                            OverwatchEnv.getOrDefault("UI2_FAILOVER_COMMAND_PAUSE_SECONDS", "2")))))
-                    // FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md: the execution switch is read from the database on every run.
+                            OverwatchEnv.getOrDefault("UI2_FAILOVER_COMMAND_PAUSE_SECONDS", "2"))), haPairIdentities))
+                    // FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md: the execution switch is read from the database on every run;
+                    // Amendment A1: both FortiGate executors take the pair identities, so a two-member pair is read and executed too.
                     .withFgtFailoverExecution(new com.securityexpert.nexus.ui2.worker.failover.FgtFailoverExecutionJobExecutor(
                         new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository(transactionBoundary),
                         deviceRepository, leaseRepository, attemptRepository, strictFailoverSsh, gateRegistry,
@@ -554,7 +555,8 @@ public final class Ui2WorkerMain {
                         com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch.fromEnvironment(),
                         new com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch(transactionBoundary)::enabled,
                         com.securityexpert.nexus.ui2.worker.failover.FgtFailoverExecutionJobExecutor.Settings.fromEnvironment(),
-                        Duration.ofSeconds(Long.parseLong(OverwatchEnv.getOrDefault("UI2_FAILOVER_COMMAND_PAUSE_SECONDS", "2")))))
+                        Duration.ofSeconds(Long.parseLong(OverwatchEnv.getOrDefault("UI2_FAILOVER_COMMAND_PAUSE_SECONDS", "2"))),
+                        haPairIdentities))
                     .withPanConfigSync(new com.securityexpert.nexus.ui2.worker.failover.PanConfigSyncJobExecutor(
                         new com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository(transactionBoundary),
                         deviceRepository, leaseRepository, attemptRepository, panTransport, panCredentialResolver, gateRegistry))

@@ -27,6 +27,10 @@ import com.securityexpert.nexus.ui2.worker.transport.ssh.PersistedManagementEndp
  * execution executor ({@link FgtFailoverExecutionJobExecutor}): one trusted SSH session on the enrolled address, the
  * approved reads one at a time through their gate rows, each with its pre-contact attempt record, and the context moves.
  * This class sends reads and context moves only; it has no write path.
+ *
+ * <p>Amendment A1 (two-member pair on per-unit addresses): one reader serves both members of a job. {@link #connect(String,
+ * String)} and {@link #collect(String, String, Map, boolean)} name the member whose own endpoint is used; the step index of
+ * the job's attempt records stays one shared sequence, so the two members' reads never collide on an index.
  */
 final class FgtReader {
     private static final System.Logger LOG = System.getLogger(FgtReader.class.getName());
@@ -64,8 +68,13 @@ final class FgtReader {
 
     /** One trusted SSH session on the enrolled address of the unit; TRUSTED_CONNECTION_REQUIRED when it cannot be opened. */
     TransportSession connect(String credentialRef) {
-        var endpoint = devices.findEndpointByDeviceId(deviceId)
-            .filter(e -> deviceId.equals(e.deviceId()) && "ssh_exec".equalsIgnoreCase(e.transportKind()))
+        return connect(deviceId, credentialRef);
+    }
+
+    /** One trusted SSH session on the named member's own enrolled address (its own endpoint and host key). */
+    TransportSession connect(String member, String credentialRef) {
+        var endpoint = devices.findEndpointByDeviceId(member)
+            .filter(e -> member.equals(e.deviceId()) && "ssh_exec".equalsIgnoreCase(e.transportKind()))
             .orElseThrow(() -> new Stop("ENDPOINT_MISSING"));
         String host = com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.host(endpoint.addressRef());
         int port = com.securityexpert.nexus.ui2.persistence.runtime.EndpointAddress.port(endpoint.addressRef(), 22);
@@ -81,7 +90,13 @@ final class FgtReader {
 
     /** The whole read battery of a readiness run (or of an execution's pre- and post-check) on one fresh session. */
     Observation collect(String credentialRef, Map<Read, GateResolution.Known> approved, boolean movesOk) throws InterruptedException {
-        TransportSession session = connect(credentialRef);
+        return collect(deviceId, credentialRef, approved, movesOk);
+    }
+
+    /** The whole read battery on one fresh session to the named member's own address. */
+    Observation collect(String member, String credentialRef, Map<Read, GateResolution.Known> approved, boolean movesOk)
+            throws InterruptedException {
+        TransportSession session = connect(member, credentialRef);
         boolean moved = false;
         try {
             Optional<String> status = Optional.empty();

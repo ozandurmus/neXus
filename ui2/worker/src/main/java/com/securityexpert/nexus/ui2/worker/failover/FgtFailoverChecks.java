@@ -35,6 +35,8 @@ final class FgtFailoverChecks {
     static final String PASS = "PASS", FAIL = "FAIL", UNKNOWN = "UNKNOWN", WARN = "WARN";
     static final String UNSUPPORTED_MODE = "UNSUPPORTED_MODE";
     static final String BASIS = "PRIMARY_REPORT";
+    /** Amendment A1: a pair unit's check combines both members' own reads (each member read on its own address). */
+    static final String BOTH_MEMBERS = "BOTH_MEMBERS";
 
     /** A check's result: status, one reason code, and derived evidence of booleans, counts and enums only. */
     record Result(int check, String status, String reason, Map<String, Object> evidence) {
@@ -329,8 +331,17 @@ final class FgtFailoverChecks {
     // ---- the nine checks --------------------------------------------------------------------------------------------
 
     static List<Result> evaluate(Observation o, Optional<String> recordedSerial) {
+        return evaluate(o, recordedSerial, true);
+    }
+
+    /**
+     * The nine checks on one observation. {@code answeringRoleMustBePrimary} is true for the single-address unit (the
+     * enrolled cluster address must answer from the primary: ANSWERED_BY_SECONDARY otherwise) and false for one member of
+     * a two-member pair (Amendment A1), which is read on its own address whatever its role.
+     */
+    static List<Result> evaluate(Observation o, Optional<String> recordedSerial, boolean answeringRoleMustBePrimary) {
         List<Result> out = new ArrayList<>();
-        out.add(roles(o, recordedSerial));
+        out.add(roles(o, recordedSerial, answeringRoleMustBePrimary));
         out.add(heartbeat(o.ha()));
         out.add(monitored(o.ha()));
         out.add(configurationSync(o));
@@ -360,6 +371,11 @@ final class FgtFailoverChecks {
 
     /** Check 1: mode, members, health, virtual clustering and the enrolled unit's identity. */
     static Result roles(Observation o, Optional<String> recordedSerial) {
+        return roles(o, recordedSerial, true);
+    }
+
+    /** Check 1; with {@code answeringRoleMustBePrimary} false (a pair member) the answering unit may be the secondary. */
+    static Result roles(Observation o, Optional<String> recordedSerial, boolean answeringRoleMustBePrimary) {
         HaStatus ha = o.ha();
         if (!ok(ha)) return result(1, UNKNOWN, "HA_STATUS_NOT_RECOGNISED", "basis", BASIS);
         if (ha.mode().equals("STANDALONE")) return result(1, FAIL, "HA_OFF", "mode", "STANDALONE", "basis", BASIS);
@@ -382,11 +398,14 @@ final class FgtFailoverChecks {
             return result(1, UNKNOWN, "ANSWERING_UNIT_NOT_IN_CLUSTER", "identity", "AMBIGUOUS", "basis", BASIS);
         boolean answeredBySecondary = o.answeringSerial().isPresent() && members.get().stream()
             .anyMatch(m -> m.role().equals("SECONDARY") && m.serial().equals(o.answeringSerial().get()));
-        if (answeredBySecondary)
+        if (answeredBySecondary && answeringRoleMustBePrimary)
             return result(1, UNKNOWN, "ANSWERED_BY_SECONDARY", "identity", "MATCH", "answeredByPrimary", false, "basis", BASIS);
         if (ha.health() == null) return result(1, UNKNOWN, "HA_HEALTH_NOT_REPORTED", "identity", "MATCH", "basis", BASIS);
         if (!ha.health().equalsIgnoreCase("OK"))
             return result(1, FAIL, "HA_HEALTH_NOT_OK", "identity", "MATCH", "healthOk", false, "basis", BASIS);
+        if (!answeringRoleMustBePrimary)
+            return result(1, PASS, "HA_OK", "mode", "A-P", "virtualClustering", false, "memberCount", 2, "identity", "MATCH",
+                "healthOk", true, "basis", BASIS);
         return result(1, PASS, "HA_OK", "mode", "A-P", "virtualClustering", false, "memberCount", 2, "identity", "MATCH",
             "healthOk", true, "answeredByPrimary", o.answeringSerial().isPresent() ? true : "UNKNOWN", "basis", BASIS);
     }
@@ -532,7 +551,23 @@ final class FgtFailoverChecks {
         if (o.flag() == Flag.UNRECOGNISED)
             return result(8, UNKNOWN, "FAILOVER_FLAG_NOT_RECOGNISED", "overrideDisabled", true);
         return result(8, PASS, "SWITCH_PRECONDITIONS_OK", "overrideDisabled", true, "failoverFlagLatched", false,
-            "uptimeAboveMargin", uptimeAboveMargin, "uptimeSemantics", "UNMEASURED_INFORMATION", "basis", BASIS);
+            "uptimeAboveMargin", uptimeAboveMargin, "uptimeSemantics", "UNMEASURED_INFORMATION",
+            "haMgmtEnabled", haMgmtEnabled(cfg), "basis", BASIS);
+    }
+
+    /**
+     * {@code ha-mgmt-status} of {@code show full-configuration system ha} (Amendment A1, PO 2026-12-03 item 3): information
+     * only, never a precondition (its semantics are unmeasured here): true / false, or UNKNOWN when not reported.
+     */
+    static Object haMgmtEnabled(HaConfig cfg) {
+        String value = cfg == null || !cfg.recognised() ? null : cfg.settings().get("ha-mgmt-status");
+        return "enable".equals(value) ? (Object) true : "disable".equals(value) ? (Object) false : UNKNOWN;
+    }
+
+    /** {@code ha-uptime-diff-margin} in seconds as configured, when it is a plain number. */
+    static Optional<Long> uptimeMargin(HaConfig cfg) {
+        String value = cfg == null || !cfg.recognised() ? null : cfg.settings().get("ha-uptime-diff-margin");
+        return value != null && value.matches("\\d{1,9}") ? Optional.of(Long.valueOf(value)) : Optional.empty();
     }
 
     /** Check 9 (information only): the newest role change in the HA status against the device's own clock. */
