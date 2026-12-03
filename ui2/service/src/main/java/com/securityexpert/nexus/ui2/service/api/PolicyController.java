@@ -107,6 +107,31 @@ public final class PolicyController {
             .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"))
             .body(policies.hygieneCsv(s, findingClass, severity, days, masked))).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
+    /**
+     * The rule list as a CSV file: every rule the list route returns for the same q, hitFilter, days, sort and order, unpaged, at most
+     * 20000 rows (above it the file ends with a cap line and the response carries {@code X-Rows-Capped: true}). The same validation, 400
+     * for an invalid query and 404 for an unknown policy as the list; masked for a masked caller exactly as the list is.
+     */
+    @GetMapping("/api/v2/policy/policies/{id}/rules.csv")
+    public ResponseEntity<?> rulesCsv(@PathVariable String id, @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "") String hitFilter, @RequestParam(defaultValue = "90") int days,
+            @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order, HttpServletRequest request) {
+        if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500 || q.length() > 1000
+                || !PolicyQueryService.validRuleSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return heavy.run(() -> {
+            try {
+                return policies.find(id).<ResponseEntity<?>>map(s -> {
+                    var csv = policies.rulesCsv(s, q, masked, hitFilter, days, sort, order);
+                    var response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-rules.csv")
+                        .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"));
+                    if (csv.capped()) response.header("X-Rows-Capped", "true");
+                    return response.body(csv.body());
+                }).orElseGet(() -> error(HttpStatus.NOT_FOUND));
+            } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }
+        });
+    }
     private static boolean validHygiene(String cls, String severity, int days) {
         return (cls.isEmpty() || PolicyHygiene.CLASSES.contains(cls)) && (severity.isEmpty() || PolicyHygiene.SEVERITIES.contains(severity)) && days >= 1 && days <= 36500;
     }

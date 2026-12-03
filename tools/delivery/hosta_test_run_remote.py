@@ -42,6 +42,10 @@ PHASES = ("java", "integration", "vitest", "tsc", "pytest", "governance")
 # 2026-12-03: no heavy suite on the Mac). Each has its own env entry in the Job; the template need not list it.
 OPTIONAL_FLAGS = {"tsc": "TEST_TSC", "pytest": "TEST_PYTEST", "governance": "TEST_GOVERNANCE"}
 PHASE_KEYS = {"name", "status", "reason", "exit_code", "duration_s", "tests", "failures", "errors", "skipped", "failed"}
+# The one optional key: the java phase's test cases that failed once and passed on the pod's single re-run (never more than
+# MAX_FLAKY per pod; a merged run may carry the sum of its shards).
+FLAKY_KEY = "flaky"
+MAX_FLAKY = 40
 REASON = re.compile(r"[a-z_]{1,40}")
 FAILED_NAME = re.compile(r"[A-Za-z0-9 _.,:/>()#+$<-]{1,200}")
 PULL_ERRORS = {"ErrImagePull", "ImagePullBackOff", "InvalidImageName", "ErrImageNeverPull", "CreateContainerConfigError"}
@@ -93,7 +97,8 @@ def validate_summary(summary):
     seen = set()
     worst = 0
     for phase in summary["phases"]:
-        if not isinstance(phase, dict) or set(phase) != PHASE_KEYS or phase["name"] not in PHASES \
+        if not isinstance(phase, dict) or not PHASE_KEYS <= set(phase) <= PHASE_KEYS | {FLAKY_KEY} \
+                or phase.get("name") not in PHASES \
                 or phase["name"] in seen or phase["status"] not in ("PASS", "FAIL", "ERROR") \
                 or not isinstance(phase["reason"], str) or not REASON.fullmatch(phase["reason"]):
             raise ValueError("phase fields")
@@ -109,6 +114,12 @@ def validate_summary(summary):
         if phase["status"] == "PASS" and (phase["failures"] or phase["errors"] or phase["exit_code"] or failed
                                           or not phase["tests"]):
             raise ValueError("phase PASS contradicts its counts")
+        if FLAKY_KEY in phase:
+            flaky = phase[FLAKY_KEY]
+            if phase["name"] != "java" or phase["status"] != "PASS" or not isinstance(flaky, list) \
+                    or not 0 < len(flaky) <= MAX_FLAKY \
+                    or not all(isinstance(n, str) and FAILED_NAME.fullmatch(n) for n in flaky):
+                raise ValueError("phase flaky names")
         worst = max(worst, ("PASS", "FAIL", "ERROR").index(phase["status"]))
     if summary["status"] == "IMAGE_STALE":
         if summary["phases"]:

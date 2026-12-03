@@ -1,7 +1,8 @@
 import { JobButton, jobWindowUsable, useJobWindow } from "../shell/JobWindow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
-import { ScreenRoot, ScreenHeader, EmptyPanel } from "../shell/ScreenLayout";
+import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
+import { ScreenRoot, EmptyPanel } from "../shell/ScreenLayout";
+import { ScopeBar } from "../shell/ScopeBar";
 import { PRODUCT_NAME } from "../brand/product";
 import { Ts, VendorBadge } from "../shell/States";
 import { Icon } from "../shell/Icon";
@@ -10,7 +11,7 @@ import { relativeAge } from "../shell/time";
 import { useServerTableSort } from "../shell/tableSort";
 import { JobTranscriptDrawer } from "./JobTranscriptDrawer";
 import { m3 } from "../theme/m3Theme";
-import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../auth/adminApi";
+import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../auth/adminApi";
 
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
@@ -235,6 +236,8 @@ export function summarizeContainers(policies: readonly PolicyMetadata[]): Contai
   });
 }
 const GATEWAYS_SHOWN = 3;
+/** Up to this many assigned gateways sit inline in the scope bar; more collapse into an `N gateways` pill. */
+const GATEWAYS_INLINE = 3;
 const vendorLabel = (vendor: string) => vendor === "PAN" ? "Panorama" : vendor === "CP" ? "MDS" : vendor === "ASA" ? "Cisco ASA" : vendor === "FGT" ? "FortiGate" : "Management server";
 
 type PolicyTab = "Rules & Containers" | "Objects" | "Hygiene" | "Insights" | "Changes";
@@ -352,6 +355,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [selectedRules, setSelectedRules] = useState<Set<string>>(new Set());
   const [selectingRules, setSelectingRules] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [ruleExport, setRuleExport] = useState<{ busy: boolean; note: string }>({ busy: false, note: "" });
   const [bulkQueue, setBulkQueue] = useState<{ source: string; domain: string }[]>([]);
   const [canCollect, setCanCollect] = useState(false);
   const [canCancel, setCanCancel] = useState(false);
@@ -366,6 +370,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   // The tab is part of the address (a shared link opens on it); replaced, never pushed.
   const setTab = useCallback((next: PolicyTab) => { setTabState(next); writeUrlParams({ tab: next === "Rules & Containers" ? null : POLICY_TAB_SLUG[next] }); }, []);
   const [installationOpen, setInstallationOpen] = useState(false);
+  const [pickerOpen, setPickerOpen] = useState(false), [gatewaysOpen, setGatewaysOpen] = useState(false);
+  const pickerAnchor = useRef<HTMLButtonElement>(null), gatewayAnchor = useRef<HTMLButtonElement>(null);
   const [usageChoice, setUsage] = useState<UsagePreset>("");
   const [hitDays, setHitDays] = useState(90);
   const [hygieneClass, setHygieneClass] = useState("");
@@ -599,6 +605,19 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     } catch { setCollectionStatus("Rule export is temporarily unavailable. No file was created."); }
     finally { setExporting(false); }
   };
+  /** The rules the table's query and filters match, as the server's CSV file (the same matching as the list, every page, at most 20000 rules). */
+  const exportRules = async () => {
+    if (!selected || ruleExport.busy) return;
+    setRuleExport({ busy: true, note: "" });
+    try {
+      const request = usageRequest(usage, hitDays, query);
+      const { blob, capped } = await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder);
+      const url = URL.createObjectURL(blob), anchor = document.createElement("a");
+      anchor.href = url; anchor.download = "policy-rules.csv"; anchor.click(); URL.revokeObjectURL(url);
+      setRuleExport({ busy: false, note: capped ? "The file holds the first 20000 rules; narrow the query" : "" });
+    } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules CSV could not be exported.") }); }
+  };
+  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, hitDays]);
   const activeJobs = jobs.filter(isRunning);
   const activeJobIds = activeJobs.map(job => job.jobId).join(",");
   useEffect(() => {
@@ -663,13 +682,80 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     setBulkQueue([...scopes.values()]);
   };
   const close = () => { drawerRequest.current++; setDrawer(null); };
+  const chooseDevice = (next: string) => {
+    setDevice(next); setPage(0);
+    const target = catalog.find(p => !next || p.targets.some(t => t.deviceId === next));
+    if (target) reveal(target);
+    setSelected(target?.id ?? "");
+  };
+  const pickerPolicy = headerMetadata ?? selectedMetadata;
+  const pickerSource = pickerPolicy ? sources.find(source => source.sourceId === pickerPolicy.sourceId) : undefined;
+  const pickerRules = pickerPolicy ? (pickerPolicy.ruleCount ?? (data?.metadata.id === pickerPolicy.id ? data.total : undefined)) : undefined;
+  const pickerLabel = pickerPolicy
+    ? `${vendorLabel(pickerPolicy.vendor)} ${displayName(pickerSource?.sourceName, "Management server")} › ${displayName(pickerPolicy.containerName, "Policy container")} › ${displayName(pickerPolicy.name, "Policy")} · ${pickerRules ?? "UNKNOWN"} rules ▾`
+    : "Choose policy ▾";
+  const targetChip = (vendor: string, t: PolicyTarget) => {
+    const sync = syncStatusWords(vendor as PolicyMetadata["vendor"], t.syncStatus);
+    return <Tooltip key={t.deviceId} title={`${t.context ? `${t.context} · ` : ""}${sync.word} · ${sync.reason}${t.serial ? ` · Serial ${t.serial}` : ""}`}>
+      <Chip size="small" variant="outlined" data-sync={sync.reported ? sync.tone : "not-reported"} label={<Stack direction="row" gap={0.75} alignItems="center"><span>{displayName(t.name, "Device")}</span>
+        {/* A filled dot is a claim the management server made; a hollow one marks that no claim was made (CP). */}
+        <Box component="span" aria-label={sync.word} sx={{ width: 6, height: 6, borderRadius: "50%", boxSizing: "border-box",
+          bgcolor: !sync.reported ? "transparent" : sync.tone === "good" ? m3.success : sync.tone === "warn" ? m3.warning : m3.outline, border: sync.reported ? undefined : `1px solid ${m3.outline}` }} /></Stack>} /></Tooltip>;
+  };
   return <ScreenRoot screenType="list">
     <Box sx={{ width: "100%", height: "calc(100dvh - 116px)", minHeight: 0, display: "flex", flexDirection: "column" }}>
-    <ScreenHeader title="Policy" subtitle={policyHeadline({ catalog, sources: sources.length, loading: loadingTree, now })} actions={!preview &&
-      <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>} />
-    <Box sx={{ mt: 2, flex: 1, minHeight: 0, display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", md: "270px minmax(0, 1fr)" }, gap: 2, alignItems: "stretch" }}>
-      <Box component="nav" aria-label="Management policies" sx={{ bgcolor: m3.scLow, borderRadius: 3, p: 2, minWidth: 0, overflowWrap: "anywhere", border: `1px solid ${m3.outlineVar}` }}>
+    <ScopeBar label="Policy scope"
+      scope={<>
+        <Typography variant="h2" sx={{ fontSize: 20, lineHeight: "28px", fontWeight: 500, m: 0 }}>Policy</Typography>
+        <Button ref={pickerAnchor} variant="outlined" size="small" aria-haspopup="dialog" aria-expanded={pickerOpen} onClick={() => setPickerOpen(open => !open)}
+          onKeyDown={event => { if (event.key === "Escape" && pickerOpen) setPickerOpen(false); }}
+          sx={{ textTransform: "none", maxWidth: { xs: 280, lg: 560 }, justifyContent: "flex-start", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+          {pickerLabel}
+        </Button>
+      </>}
+      facts={<>
+        {!headerMetadata && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{policyHeadline({ catalog, sources: sources.length, loading: loadingTree, now })}</Typography>}
+        {headerMetadata && <Box component="section" aria-label="Snapshot" sx={{ display: "contents" }}>
+          {data?.policyKind === "LOCAL_FIREWALL" && <Chip size="small" label="local firewall policy" />}
+          <SnapshotFreshnessChip at={headerMetadata.collectedAt} now={now} sentence={false} />
+          {headerFreshness && (headerFreshness.state === "stale" || headerFreshness.state === "old")
+            && <Typography role="status" variant="caption" sx={{ color: freshnessColor(headerFreshness.state), fontWeight: 500 }}>{headerFreshness.reason}</Typography>}
+          {headerMetadata.targets.length === 0 ? <Chip size="small" label="Unassigned" />
+            : headerMetadata.targets.length <= GATEWAYS_INLINE ? headerMetadata.targets.map(t => targetChip(headerMetadata.vendor, t))
+            : <Button ref={gatewayAnchor} size="small" variant="outlined" aria-haspopup="dialog" aria-expanded={gatewaysOpen} onClick={() => setGatewaysOpen(true)}
+                sx={{ textTransform: "none", borderRadius: "16px" }}>{headerMetadata.targets.length} gateways</Button>}
+          <Chip size="small" variant="outlined" label={data?.policyKind === "LOCAL_FIREWALL" ? "Stored local config · not runtime" : "Management intent · not runtime"}
+            title={data?.policyKind === "LOCAL_FIREWALL" ? "Stored local configuration; runtime enforcement is not inferred." : "Management intent; installation and runtime enforcement are not inferred."} />
+        </Box>}
+        {device && <Chip size="small" label={`Device: ${displayName(targets.find(t => t.deviceId === device)?.name, "Requested device")}`}
+          onDelete={() => chooseDevice("")} deleteIcon={<span aria-label="Clear device filter" role="img">×</span>} />}
+        {/* Lookup is Trace > Policy rule lookup (C2/C3); this link opens it scoped to the policy open here. */}
+        {selected && <Button size="small" variant="outlined" component="a" href={lookupInPolicyHref(selected)} sx={{ textTransform: "none", borderRadius: "16px" }}
+          title="Opens Trace, policy rule lookup, scoped to this policy">Search in this policy</Button>}
+      </>}
+      actions={!preview &&
+        <Tooltip title="Refresh snapshots"><IconButton aria-label="Refresh snapshots" onClick={() => setRevision(n => n + 1)}><Box component="span" aria-hidden="true" sx={{ fontSize: 26, lineHeight: 1 }}>↻</Box></IconButton></Tooltip>} />
+    {headerMetadata && headerMetadata.targets.length > GATEWAYS_INLINE && <Popover open={gatewaysOpen} anchorEl={gatewayAnchor.current} onClose={() => setGatewaysOpen(false)} anchorOrigin={{ vertical: "bottom", horizontal: "left" }}>
+      <Stack aria-label="Assigned gateways" role="group" gap={0.75} sx={{ p: 2, maxWidth: 420 }}>
+        <Typography variant="subtitle2">Assigned to · {headerMetadata.targets.length} gateways</Typography>
+        {headerMetadata.targets.map(t => targetChip(headerMetadata.vendor, t))}
+      </Stack>
+    </Popover>}
+    {/* A non-modal disclosure (not a Popover): the screen behind stays readable and reachable while the picker is open. */}
+    <Popper open={pickerOpen} anchorEl={pickerAnchor.current} placement="bottom-start" sx={{ zIndex: theme => theme.zIndex.modal }}>
+     <ClickAwayListener onClickAway={event => { if (!pickerAnchor.current?.contains(event.target as Node)) setPickerOpen(false); }}>
+      <Paper elevation={8} onKeyDown={event => { if (event.key === "Escape") { setPickerOpen(false); pickerAnchor.current?.focus(); } }}
+        sx={{ width: 420, maxWidth: "calc(100vw - 32px)", maxHeight: "calc(100vh - 140px)", overflowY: "auto", borderRadius: 3 }}>
+      <Box component="nav" aria-label="Management policies" sx={{ p: 2, minWidth: 0, overflowWrap: "anywhere" }}>
         <Typography variant="subtitle2">Sources · {sources.length}</Typography>
+        <FormControl size="small" fullWidth sx={{ mb: 1 }}>
+          <InputLabel id="policy-device-label">Jump to device's policy</InputLabel>
+          <Select labelId="policy-device-label" label="Jump to device's policy" value={device} onChange={e => chooseDevice(e.target.value)}>
+            <MenuItem value="">All management policies</MenuItem>
+            {targets.map(t => <MenuItem key={t.deviceId} value={t.deviceId}>{displayName(t.name, "Device")}</MenuItem>)}
+            {device && !targets.some(t => t.deviceId === device) && <MenuItem value={device}>Requested device</MenuItem>}
+          </Select>
+        </FormControl>
         <TextField label="Search containers, policies" size="small" fullWidth value={treeSearch} onChange={e => setTreeSearch(e.target.value)}
           inputProps={{ title: "Search sources, containers and policies" }}
           sx={{ my: 1, "& .MuiInputLabel-root": { maxWidth: "calc(100% - 32px)", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" } }} />
@@ -681,7 +767,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             onCollect={collectSelected} onExport={() => void exportSelected()} />
         </Stack>
         {!!bulkQueue.length && <Typography role="status" variant="caption" display="block" sx={{ mb: 1 }}>{bulkQueue.length} collection scopes waiting</Typography>}
-        <Box sx={{ overflowY: "auto", maxHeight: { md: "calc(100vh - 360px)" } }}>
+        <Box sx={{ overflowY: "auto", maxHeight: "calc(100vh - 360px)" }}>
         {sources.map(source => {
           const policies = visible.filter(p => p.sourceId === source.sourceId);
           const nodes = [...new Map(policies.map(p => [p.containerId, { containerId: p.containerId, containerName: p.containerName }])).values()];
@@ -746,7 +832,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                     {selection([policy], displayName(policy.name, "Policy"))}
                     <Button fullWidth aria-label={`Policy ${displayName(policy.name, "Policy")}`} variant="text"
                       aria-pressed={selected === policy.id} aria-current={selected === policy.id ? "page" : undefined} sx={{ justifyContent: "flex-start", textTransform: "none", bgcolor: selected === policy.id ? m3.scHigh : undefined, boxShadow: "none", minWidth: 0 }}
-                      onClick={() => { setSelected(policy.id); setPage(0); setCollapsed(new Set()); }}>
+                      onClick={() => { setSelected(policy.id); setPage(0); setCollapsed(new Set()); setPickerOpen(false); }}>
                       <Box component="span" aria-label={dot.label} title={dot.title} data-freshness={dot.state} sx={{ width: 6, height: 6, borderRadius: "50%", bgcolor: dot.color, mr: 1, flexShrink: 0 }} />{displayName(policy.name, "Policy")}</Button>
                   </Stack><Typography variant="caption" sx={{ pl: 4 }}>{policy.ruleCount ?? (data?.metadata.id === policy.id ? data.total : "UNKNOWN")} rules</Typography></Box>); })}
               </Box>;
@@ -755,47 +841,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         })}
         </Box>
       </Box>
+      </Paper>
+     </ClickAwayListener>
+    </Popper>
+    <Box sx={{ mt: 1.5, flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
       <Box component="section" aria-label="Policy content" ref={content} onScroll={tab === "Rules & Containers" ? syncRuleWindow : undefined} sx={{ minWidth: 0, minHeight: 0, display: "flex", flexDirection: "column", overflowY: "auto", overflowX: "hidden", bgcolor: m3.scLowest, borderRadius: 3, p: 2, border: `1px solid ${m3.outlineVar}`, '& > :not([role="region"])': { flexShrink: 0 } }}>
-        <Stack direction="row" justifyContent="space-between" flexWrap="wrap" gap={2} sx={{ mb: 2 }}>
-          <Stack direction="row" alignItems="center" gap={1.5} flexWrap="wrap">
-            <Typography variant="h6">{data ? displayName(data.metadata.name, "Policy") : "Stored policies"}</Typography>
-            {/* Lookup is Trace > Policy rule lookup (C2/C3); this link opens it scoped to the policy open here. */}
-            {selected && <Button size="small" variant="outlined" component="a" href={lookupInPolicyHref(selected)} sx={{ textTransform: "none", borderRadius: "16px" }}
-              title="Opens Trace, policy rule lookup, scoped to this policy">Search in this policy</Button>}
-          </Stack>
-          <FormControl size="small" sx={{ minWidth: 240 }}>
-            <InputLabel id="policy-device-label">Jump to device's policy</InputLabel>
-            <Select labelId="policy-device-label" label="Jump to device's policy" value={device} onChange={e => {
-              const next = e.target.value; setDevice(next); setPage(0);
-              const target = catalog.find(p => !next || p.targets.some(t => t.deviceId === next));
-              if (target) reveal(target);
-              setSelected(target?.id ?? "");
-            }}>
-              <MenuItem value="">All management policies</MenuItem>
-              {targets.map(t => <MenuItem key={t.deviceId} value={t.deviceId}>{displayName(t.name, "Device")}</MenuItem>)}
-              {device && !targets.some(t => t.deviceId === device) && <MenuItem value={device}>Requested device</MenuItem>}
-            </Select>
-          </FormControl>
-        </Stack>
-        {/* The snapshot line sits above the tabs so every tab (Hygiene, Lookup, Changes) is read against the same age and
-            the same targets: when it was collected, how stale that is, and which gateways the package is meant for. */}
-        {headerMetadata && <Stack component="section" aria-label="Snapshot" direction="row" flexWrap="wrap" gap={1} alignItems="center" sx={{ mb: 2 }}>
-          {data?.policyKind === "LOCAL_FIREWALL" && <Chip size="small" label="local firewall policy" />}
-          <SnapshotFreshnessChip at={headerMetadata.collectedAt} now={now} sentence={false} />
-          <Typography variant="body2">Assigned to:</Typography>
-          {headerMetadata.targets.length === 0 ? <Chip size="small" label="Unassigned" /> : headerMetadata.targets.map(t => {
-            const sync = syncStatusWords(headerMetadata.vendor, t.syncStatus);
-            return <Tooltip key={t.deviceId} title={`${t.context ? `${t.context} · ` : ""}${sync.word} · ${sync.reason}${t.serial ? ` · Serial ${t.serial}` : ""}`}>
-              <Chip size="small" variant="outlined" data-sync={sync.reported ? sync.tone : "not-reported"} label={<Stack direction="row" gap={0.75} alignItems="center"><span>{displayName(t.name, "Device")}</span>
-                {/* A filled dot is a claim the management server made; a hollow one marks that no claim was made (CP). */}
-                <Box component="span" aria-label={sync.word} sx={{ width: 6, height: 6, borderRadius: "50%", boxSizing: "border-box",
-                  bgcolor: !sync.reported ? "transparent" : sync.tone === "good" ? m3.success : sync.tone === "warn" ? m3.warning : m3.outline, border: sync.reported ? undefined : `1px solid ${m3.outline}` }} /></Stack>} /></Tooltip>;
-          })}
-          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{data?.policyKind === "LOCAL_FIREWALL" ? "Stored local configuration; runtime enforcement is not inferred." : "Management intent; installation and runtime enforcement are not inferred."}</Typography>
-          {/* The warning sentence takes its own full line under the chips so it reads as one statement, not as another chip. */}
-          {headerFreshness && (headerFreshness.state === "stale" || headerFreshness.state === "old")
-            && <Typography role="status" variant="caption" sx={{ width: "100%", color: freshnessColor(headerFreshness.state), fontWeight: 500 }}>{headerFreshness.reason}</Typography>}
-        </Stack>}
         {collectionStatus && <Typography role="status" sx={{ mb: 1 }}>{collectionStatus}</Typography>}
         {/* Grouped tab bar (roadmap 2.5): the group word sits above the first tab of its group behind a hairline; the
             accessible name of every tab stays its own label. */}
@@ -820,7 +870,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
             The stored rule revisions of every policy, with filters and a CSV export. The estate-wide timeline of user changes, {PRODUCT_NAME} jobs and device events is on{" "}
             <Box component="a" href={changesHref("feed")} sx={{ color: m3.primary }}>Changes</Box>.
           </Typography>
-          <PolicyChangesTab key={revision} policies={catalog} devices={targets} openRule={(policy, rule) => void openRuleId(rule, 90, policy)} />
+          <PolicyChangesTab key={revision} policyId={selected} policies={catalog} devices={targets} openRule={(policy, rule) => void openRuleId(rule, 90, policy)} />
         </>}
         {tab === "Hygiene" && (selected || loadingTree || error
           ? <PolicyHygieneTab key={`${selected}:${revision}:${hygieneClass}`} policy={selected} vendor={headerMetadata?.vendor} initialClass={hygieneClass} openRule={(id, days) => void openRuleId(id, days)} openObject={openObject} />
@@ -888,6 +938,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                 {selectedRules.size > 0 && <Typography variant="caption">{selectedRules.size} selected</Typography>}
                 {query && <>{(query.match(/[a-z.]+\s*=\s*(?:'(?:\\.|[^'\\])*'|true|false)/gi) ?? [query]).map((filter, index) => <Chip key={index} size="small" label={filter} title={query} sx={{ maxWidth: 500 }} />)}<Button size="small" onClick={() => setSearch("")}>Clear</Button></>}
                 <Button size="small" onClick={() => { drawerRequest.current++; setDrawer({ history: true }); }}>Policy history</Button>
+                <Button size="small" disabled={!selected || data.total <= 0 || ruleExport.busy} onClick={() => void exportRules()}
+                  title="Downloads every rule that matches the current query and filters (at most 20000) as a CSV file; read from the stored snapshot">Export CSV ({data.total} rules)</Button>
+                {ruleExport.note && <Typography role="status" variant="caption" sx={{ color: m3.onSurfaceVar }}>{ruleExport.note}</Typography>}
                 {/* The one pagination footer (post-release review 2026-10-20, N15): `1–200 of 870 rules`, the same buttons every table has. */}
                 <PaginationFooter offset={page * RULE_PAGE_SIZE} size={RULE_PAGE_SIZE} total={data.total} noun="rules" onPage={offset => setPage(Math.floor(offset / RULE_PAGE_SIZE))} />
               </Stack>

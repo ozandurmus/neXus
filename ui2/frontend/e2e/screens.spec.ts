@@ -17,10 +17,14 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
       // Settle each lazy read before counting children; collection actions are never clicked.
       await settleReads();
       const tree = page.getByRole("navigation", { name: "Management policies" });
-      if (await tree.count() === 0) {
+      // The tree lives in the scope bar's picker, closed on arrival.
+      const trigger = page.locator('button[aria-haspopup="dialog"]');
+      const openPicker = async () => { if (await tree.count() === 0) { await trigger.click(); await settleReads(); } };
+      if (await trigger.count() === 0) {
         await expect(page.getByRole("status", { name: "No policy snapshot" })).toBeVisible();
         break;
       }
+      await openPicker();
       await expect(tree).toBeVisible();
       const sources = tree.getByRole("group", { name: "Policy source", exact: true });
       let selected = false;
@@ -40,9 +44,11 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
           await settleReads();
           const policy = container.getByRole("button", { name: /^Policy / }).first();
           if (await policy.count() > 0) {
-            await policy.click();
+            await policy.click(); // choosing a policy closes the picker
             await settleReads();
-            await expect(policy).toHaveAttribute("aria-pressed", "true");
+            await openPicker();
+            await expect(tree.locator('button[aria-pressed="true"]').first()).toBeVisible();
+            await page.keyboard.press("Escape");
             await expect(page.getByRole("region", { name: "Policy content", exact: true })
               .getByRole("region", { name: "Policy rulebase", exact: true })).toBeVisible();
             selected = true;

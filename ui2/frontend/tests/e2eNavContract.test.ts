@@ -44,6 +44,12 @@ function renderedTitles(): Set<string> {
         if (title && ts.isStringLiteral(title)) titles.add(title.text);
         if (title && ts.isJsxExpression(title) && title.expression && ts.isStringLiteral(title.expression)) titles.add(title.expression.text);
       }
+      // A screen scoped by the one-row ScopeBar (Policy) renders its title as the bar's h2 Typography.
+      if (ts.isJsxElement(node) && node.openingElement.tagName.getText(file) === "Typography"
+        && node.openingElement.attributes.properties.filter(ts.isJsxAttribute).some((a) => a.name.getText(file) === "variant" && a.initializer?.getText(file) === '"h2"')) {
+        const text = node.children.filter(ts.isJsxText).map((c) => c.text.trim()).join("");
+        if (text) titles.add(text);
+      }
       ts.forEachChild(node, walk);
     };
     walk(file);

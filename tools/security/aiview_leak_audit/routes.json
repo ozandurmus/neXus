@@ -130,6 +130,7 @@
   "/api/v2/policy/policies/synthetic-ref/proposal",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-coverage",
   "/api/v2/policy/policies/synthetic-ref/rules",
+  "/api/v2/policy/policies/synthetic-ref/rules.csv",
   "/api/v2/policy/sources",
   "/api/v2/policy/tree",
   "/api/v2/reports/catalogue",

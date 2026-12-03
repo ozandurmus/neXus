@@ -295,6 +295,23 @@ def test_summary_validation_refuses_contradictions_and_raw_text(summary):
         remote.validate_summary(summary)
 
 
+def test_summary_validation_accepts_flaky_names_only_on_a_passing_java_phase():
+    ok = phase(flaky=["FooTest.breaks (AssertionFailedError)"])
+    assert remote.validate_summary({"status": "PASS", "reason": "none", "phases": [ok]})["phases"][0]["flaky"]
+    for bad in (phase(flaky=[]), phase(flaky=["x\"; echo"]), phase(flaky="FooTest.a"), phase(name="vitest", flaky=["a.b"]),
+                phase(status="FAIL", exit_code=1, flaky=["a.b"])):
+        with pytest.raises(ValueError):
+            remote.validate_summary({"status": bad["status"], "reason": "none", "phases": [bad]})
+
+
+def test_merged_shards_keep_the_flaky_names_of_a_passing_java_phase_and_drop_them_when_it_fails():
+    from test_shards import merge_phases
+    a, b = phase(flaky=["AlphaTest.one (Timeout)"]), phase(flaky=["BetaTest.two (Timeout)"], tests=3)
+    assert merge_phases([a, b])["flaky"] == ["AlphaTest.one (Timeout)", "BetaTest.two (Timeout)"]
+    assert "flaky" not in merge_phases([phase(), phase()])
+    assert "flaky" not in merge_phases([a, phase(status="FAIL", exit_code=1, failed=["X.y"], failures=1)])
+
+
 def test_summary_line_must_be_unique():
     line = "TESTRUN_SUMMARY " + json.dumps({"status": "PASS", "reason": "none", "phases": [phase()]})
     assert remote.summary_from_logs("noise\n" + line + "\n")["status"] == "PASS"
@@ -635,18 +652,36 @@ if [ "$mode" = meet ]; then
 fi
 if [ "$mode" = compile ]; then echo "> Execution failed for task ':worker:compileJava'"; exit 1; fi
 if [ "$mode" = offline ]; then echo "No cached version of x:y:1 available for offline mode"; exit 1; fi
+# One report per class, as Gradle writes them. A `--tests <class>` call is the pod's single re-run: it cleans the module's
+# report directory (as Gradle does), logs "rerun <module> <class>" to $FAKE_LOG.rerun and passes only for a class listed in
+# FAKE_RERUN_PASS (default none: a repeat failure). FAKE_FAIL_CLASSES names the classes failing in `fail` mode (default BetaTest).
+rerun_class=""; prev=""
+for a in "$@"; do [ "$prev" = --tests ] && rerun_class=$a; prev=$a; done
+report() {  # module class failures
+  printf '<testsuite name="%s" tests="1" failures="%s" errors="0" skipped="0"><testcase classname="%s" name="%s"%s</testsuite>\n' \
+    "$2" "$3" "$2" "$([ "$3" = 0 ] && echo works\(\) || echo breaks\(\))" \
+    "$([ "$3" = 0 ] && echo '/>' || echo '><failure message="10.0.0.1 secret" type="org.opentest4j.AssertionFailedError">trace</failure></testcase>')" \
+    > "$1/build/test-results/test/TEST-$2.xml"
+}
+if [ -n "$rerun_class" ]; then
+  echo "rerun worker $rerun_class" >> "$FAKE_LOG.rerun"
+  rm -f worker/build/test-results/test/*.xml
+  mkdir -p worker/build/test-results/test
+  case " ${FAKE_RERUN_PASS:-} " in
+    *" ${rerun_class##*.} "*) report worker "$rerun_class" 0; exit 0 ;;
+    *) report worker "$rerun_class" 1; echo "> Task :worker:test FAILED"; echo "Execution failed for task ':worker:test'."; exit 1 ;;
+  esac
+fi
 for module in worker integration-tests; do
   case " $* " in *" :integration-tests:test "*) [ "$module" = integration-tests ] || continue ;;
                  *) [ "$module" = worker ] || continue ;; esac
   mkdir -p "$module/build/test-results/test"
-  failures=0; body='<testcase classname="com.example.AlphaTest" name="works()"/>'
+  report "$module" com.example.AlphaTest 0
   if [ "$mode" = fail ] && [ "$module" = worker ]; then
-    failures=1; body="$body"'<testcase classname="com.example.BetaTest" name="breaks()"><failure message="10.0.0.1 secret" type="org.opentest4j.AssertionFailedError">trace</failure></testcase>'
+    for cls in ${FAKE_FAIL_CLASSES:-BetaTest}; do report worker "com.example.$cls" 1; done
   fi
-  printf '<testsuite name="x" tests="%s" failures="%s" errors="0" skipped="0">%s</testsuite>\n' \
-    "$((1 + failures))" "$failures" "$body" > "$module/build/test-results/test/TEST-com.example.AlphaTest.xml"
 done
-[ "$mode" = fail ] && exit 1
+if [ "$mode" = fail ]; then echo "> Task :worker:test FAILED"; echo "Execution failed for task ':worker:test'."; exit 1; fi
 exit 0
 '''
 
@@ -726,6 +761,80 @@ def test_pod_fail_names_the_test_and_never_its_message(pod):
     # the exception's simple class name rides along (a code identifier), never its message or trace
     assert java_phase["failed"] == ["BetaTest.breaks (AssertionFailedError)"] and java_phase["failures"] == 1
     assert "10.0.0.1" not in stdout and "secret" not in stdout and "trace" not in stdout
+
+
+def rerun_calls(p):
+    log = Path(str(p["calls"]) + ".rerun")
+    return log.read_text().splitlines() if log.exists() else []
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_reruns_one_failed_class_once_and_counts_it_as_flaky_when_it_passes(pod):
+    code, summary, stdout = run_pod(pod, FAKE_GRADLE_MODE="fail", FAKE_RERUN_PASS="BetaTest", TEST_INTEGRATION="0")
+    assert code == 0 and summary["status"] == "PASS", stdout
+    java_phase = summary["phases"][0]
+    assert rerun_calls(pod) == ["rerun worker com.example.BetaTest"]
+    assert (java_phase["status"], java_phase["exit_code"], java_phase["failures"], java_phase["failed"]) == ("PASS", 0, 0, [])
+    assert java_phase["tests"] == 2 and java_phase["flaky"] == ["BetaTest.breaks (AssertionFailedError)"]
+    assert "10.0.0.1" not in stdout and "secret" not in stdout and "trace" not in stdout
+    remote.validate_summary(summary)
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_reruns_two_failed_classes_and_names_both_when_both_pass(pod):
+    code, summary, stdout = run_pod(pod, FAKE_GRADLE_MODE="fail", FAKE_FAIL_CLASSES="BetaTest GammaTest",
+                                    FAKE_RERUN_PASS="BetaTest GammaTest", TEST_INTEGRATION="0")
+    assert code == 0, stdout
+    assert sorted(rerun_calls(pod)) == ["rerun worker com.example.BetaTest", "rerun worker com.example.GammaTest"]
+    assert summary["phases"][0]["flaky"] == ["BetaTest.breaks (AssertionFailedError)", "GammaTest.breaks (AssertionFailedError)"]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_keeps_the_failure_when_the_rerun_fails_again(pod):
+    code, summary, stdout = run_pod(pod, FAKE_GRADLE_MODE="fail", TEST_INTEGRATION="0")
+    assert code == 1 and summary["status"] == "FAIL", stdout
+    assert rerun_calls(pod) == ["rerun worker com.example.BetaTest"]
+    java_phase = summary["phases"][0]
+    assert java_phase["failed"] == ["BetaTest.breaks (AssertionFailedError)"] and "flaky" not in java_phase
+    assert java_phase["exit_code"] == 1 and java_phase["tests"] == 2 and java_phase["failures"] == 1
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_keeps_the_failure_when_only_one_of_two_reruns_passes(pod):
+    code, summary, stdout = run_pod(pod, FAKE_GRADLE_MODE="fail", FAKE_FAIL_CLASSES="BetaTest GammaTest",
+                                    FAKE_RERUN_PASS="BetaTest", TEST_INTEGRATION="0")
+    assert code == 1, stdout
+    java_phase = summary["phases"][0]
+    assert java_phase["failed"] == ["BetaTest.breaks (AssertionFailedError)", "GammaTest.breaks (AssertionFailedError)"]
+    assert "flaky" not in java_phase and java_phase["failures"] == 2     # the first run's reports are back, none is replaced
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_does_not_rerun_more_than_two_failed_tests(pod):
+    code, summary, stdout = run_pod(pod, FAKE_GRADLE_MODE="fail", FAKE_FAIL_CLASSES="BetaTest GammaTest DeltaTest",
+                                    FAKE_RERUN_PASS="BetaTest GammaTest DeltaTest", TEST_INTEGRATION="0")
+    assert code == 1 and rerun_calls(pod) == [], stdout
+    assert len(summary["phases"][0]["failed"]) == 3 and "flaky" not in summary["phases"][0]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+def test_pod_never_reruns_a_security_relevant_class_or_a_failure_that_gradle_blames_on_another_task(pod):
+    code, summary, _ = run_pod(pod, FAKE_GRADLE_MODE="fail", FAKE_FAIL_CLASSES="AuthzPolicyTest",
+                               FAKE_RERUN_PASS="AuthzPolicyTest", TEST_INTEGRATION="0")
+    assert code == 1 and rerun_calls(pod) == []
+    other = pod["workspace"].parent / "gradle-other"
+    other.write_text(Path(pod["env"]["TEST_GRADLE_BIN"]).read_text().replace(":worker:test'.", ":worker:processResources'."))
+    other.chmod(0o755)
+    code, summary, _ = run_pod(pod, FAKE_GRADLE_MODE="fail", FAKE_RERUN_PASS="BetaTest", TEST_INTEGRATION="0",
+                               TEST_GRADLE_BIN=str(other))
+    assert code == 1 and rerun_calls(pod) == [] and "flaky" not in summary["phases"][0]
+
+
+@pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
+@pytest.mark.parametrize("mode", ["compile", "offline"])
+def test_pod_never_reruns_a_compile_or_cache_failure(pod, mode):
+    code, summary, _ = run_pod(pod, FAKE_GRADLE_MODE=mode, TEST_INTEGRATION="0")
+    assert rerun_calls(pod) == [] and "flaky" not in summary["phases"][0]
 
 
 def calls(p):

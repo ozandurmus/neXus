@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyDomainTab } from "../src/screens/PolicyDomainTabs";
 import { PolicyScreen } from "../src/screens/PolicyScreen";
-import { expandByText, findButtonByText, findByAria } from "./fastQueries";
+import { expandByText, openPicker, findButtonByText, findByAria } from "./fastQueries";
 import type { PolicyInventoryObject, PolicyMetadata, PolicyObjectPage, PolicyPage } from "../src/auth/adminApi";
 
 const metadataFor = (vendor: string, containerName: string): PolicyMetadata => ({ id: "policy-1", name: "POL-ALPHA-01", sourceId: "source-1", sourceName: "FW-TANGO-04",
@@ -126,6 +126,7 @@ async function openPolicy(metadata: PolicyMetadata) {
 }
 it.each([["ASA", "ASA", "Cisco ASA"], ["FGT", "FTNT", "FortiGate"]])("shows the %s source with its badge and caption and no management-package Installation", async (vendor, badge, caption) => {
   await openPolicy(mockTree(vendor));
+  await openPicker();
   const group = screen.getByRole("group", { name: "Policy source" });
   expect(within(group).getByText(badge)).toBeInTheDocument();
   expect(within(group).getByText(new RegExp(`^${caption} · 1 containers`))).toBeInTheDocument();
@@ -134,6 +135,7 @@ it.each([["ASA", "ASA", "Cisco ASA"], ["FGT", "FTNT", "FortiGate"]])("shows the 
 });
 it.each([["CP", "CP", "MDS"], ["PAN", "PAN", "Panorama"]])("keeps the %s Installation section and caption", async (vendor, badge, caption) => {
   await openPolicy(mockTree(vendor));
+  await openPicker();
   const group = screen.getByRole("group", { name: "Policy source" });
   expect(within(group).getByText(badge)).toBeInTheDocument();
   expect(within(group).getByText(new RegExp(`^${caption} · 1 containers`))).toBeInTheDocument();

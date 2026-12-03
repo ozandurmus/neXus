@@ -291,11 +291,18 @@ def merge_phases(phases):
     failed = []
     for p in phases:
         failed += [n for n in p["failed"] if n not in failed]
-    return {"name": phases[0]["name"], "status": worst["status"], "reason": worst["reason"],
-            "exit_code": max(p["exit_code"] for p in phases), "duration_s": max(p["duration_s"] for p in phases),
-            "tests": sum(p["tests"] for p in phases), "failures": sum(p["failures"] for p in phases),
-            "errors": sum(p["errors"] for p in phases), "skipped": sum(p["skipped"] for p in phases),
-            "failed": failed[:MAX_FAILED]}
+    merged = {"name": phases[0]["name"], "status": worst["status"], "reason": worst["reason"],
+              "exit_code": max(p["exit_code"] for p in phases), "duration_s": max(p["duration_s"] for p in phases),
+              "tests": sum(p["tests"] for p in phases), "failures": sum(p["failures"] for p in phases),
+              "errors": sum(p["errors"] for p in phases), "skipped": sum(p["skipped"] for p in phases),
+              "failed": failed[:MAX_FAILED]}
+    # Test cases that passed on a pod's single re-run stay named on a merged phase (and only while the phase itself passes).
+    flaky = []
+    for p in phases:
+        flaky += [n for n in p.get("flaky", []) if n not in flaky]
+    if flaky and merged["status"] == "PASS":
+        merged["flaky"] = flaky[:MAX_FAILED]
+    return merged
 
 
 def merge_summaries(summaries):

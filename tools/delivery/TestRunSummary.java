@@ -20,6 +20,13 @@ import org.w3c.dom.*;
  * failure also carries the simple name of its exception class, "Class.method (AssertionFailedError)": a code identifier,
  * never a message, so a run can tell a timeout, a bind error or a missing file from a failed assertion (2026-11-25).
  * Exit 0 PASS, 1 FAIL, 2 ERROR.
+ *
+ * Single re-run of a flaky Java phase (PO 2026-12-03): {@code --failed-classes <results dir>...} lists the failed test
+ * classes of the java phase when it is eligible for ONE re-run -- one or two failed test cases in all, no class
+ * security-relevant -- as {@code class<TAB><results dir><TAB><class>} lines and {@code case<TAB><Class.method (Type)>}
+ * lines, exit 0; it prints nothing and exits 1 otherwise. {@code --flaky=<file>} (first argument, optional) names a
+ * file with one such case name per line: the pod puts it there only when every re-run passed. The names ride on the java
+ * phase as {@code "flaky":[...]} (the key is absent otherwise); the phase itself is judged on its reports and exit code.
  */
 class TestRunSummary {
     static final Set<String> NAMES = Set.of("java", "integration", "vitest", "tsc", "pytest", "governance");
@@ -27,14 +34,27 @@ class TestRunSummary {
     static final int MAX_FAILED = 40;
     static final String IDENT = "[A-Za-z_$][A-Za-z0-9_$]*";
 
+    static final int MAX_RERUN_CASES = 2;
+    static final java.util.regex.Pattern SECURITY_NAME = java.util.regex.Pattern.compile(
+            "security|authz|authori[sz]|authenticat|credential|redact|sanitiz|transport|lease|admission|privacy|secret"
+            + "|encrypt|crypto|password|session|csrf|rbac|tls|leak|masking|permission|token",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+    static final java.util.regex.Pattern CLASS_NAME = java.util.regex.Pattern.compile("[A-Za-z_$][A-Za-z0-9_$]*(\\.[A-Za-z_$][A-Za-z0-9_$]*)*");
+
     public static void main(String[] args) {
+        if (args.length > 0 && args[0].equals("--failed-classes")) System.exit(failedClasses(Arrays.copyOfRange(args, 1, args.length)));
+        List<String> flaky = List.of();
+        if (args.length > 0 && args[0].startsWith("--flaky=")) {
+            flaky = flakyNames(args[0].substring("--flaky=".length()));
+            args = Arrays.copyOfRange(args, 1, args.length);
+        }
         var phases = new ArrayList<String>();
         int worst = 0;
         try {
             if (args.length == 0 || args.length > NAMES.size()) throw new IllegalArgumentException();
             var seen = new HashSet<String>();
             for (String arg : args) {
-                var phase = phase(arg);
+                var phase = phase(arg, flaky);
                 if (!seen.add(phase.name)) throw new IllegalArgumentException();
                 worst = Math.max(worst, rank(phase.status));
                 phases.add(phase.json());
@@ -54,18 +74,20 @@ class TestRunSummary {
     }
 
     record Phase(String name, String status, String reason, int exitCode, long seconds, long tests, long failures,
-                 long errors, long skipped, List<String> failed) {
+                 long errors, long skipped, List<String> failed, List<String> flaky) {
         String json() {
             var names = new StringJoiner(",", "[", "]");
             failed.forEach(f -> names.add("\"" + f + "\""));
+            var passedOnRerun = new StringJoiner(",", ",\"flaky\":[", "]");
+            flaky.forEach(f -> passedOnRerun.add("\"" + f + "\""));
             return "{\"name\":\"" + name + "\",\"status\":\"" + status + "\",\"reason\":\"" + reason
                     + "\",\"exit_code\":" + exitCode + ",\"duration_s\":" + seconds + ",\"tests\":" + tests
                     + ",\"failures\":" + failures + ",\"errors\":" + errors + ",\"skipped\":" + skipped
-                    + ",\"failed\":" + names + "}";
+                    + ",\"failed\":" + names + (flaky.isEmpty() ? "" : passedOnRerun.toString()) + "}";
         }
     }
 
-    static Phase phase(String arg) throws Exception {
+    static Phase phase(String arg, List<String> flaky) throws Exception {
         int eq = arg.indexOf('=');
         String name = arg.substring(0, eq);
         String[] parts = arg.substring(eq + 1).split(":", 4);
@@ -75,6 +97,7 @@ class TestRunSummary {
         String reason = parts[2];
         if (exitCode < 0 || exitCode > 255 || seconds < 0 || !REASONS.contains(reason)) throw new IllegalArgumentException();
         if (name.equals("tsc")) return tscPhase(exitCode, seconds, reason, parts[3]);
+        boolean javaPhase = name.equals("java");
         var factory = DocumentBuilderFactory.newInstance();
         factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
         factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
@@ -131,7 +154,7 @@ class TestRunSummary {
             status = "PASS";
         }
         return new Phase(name, status, invalid ? "invalid_report" : reason, exitCode, seconds, tests, failures, errors,
-                skipped, failed.stream().limit(MAX_FAILED).toList());
+                skipped, failed.stream().limit(MAX_FAILED).toList(), status.equals("PASS") && javaPhase ? flaky : List.of());
     }
 
     static final java.util.regex.Pattern TSC_DIAGNOSTIC =
@@ -155,7 +178,7 @@ class TestRunSummary {
         }
         String status = !readable ? "ERROR" : errors > 0 ? "FAIL" : exitCode != 0 ? "ERROR" : "PASS";
         return new Phase("tsc", status, readable ? reason : "invalid_report", exitCode, seconds,
-                Math.max(1, errors), errors, 0, 0, failed.stream().limit(MAX_FAILED).toList());
+                Math.max(1, errors), errors, 0, 0, failed.stream().limit(MAX_FAILED).toList(), List.of());
     }
 
     /** module > test function for a pytest case: the dotted classname as a path-like token, parameters dropped. */
@@ -165,6 +188,58 @@ class TestRunSummary {
         if (!module.matches("[A-Za-z0-9_.]{1,150}")) module = "<module>";
         if (!test.matches("[A-Za-z0-9_]{1,120}")) test = "<unnamed>";
         return module + " > " + test;
+    }
+
+    /** The case names in a flaky file, kept only when they have the shape of a Java failed name; unreadable means none. */
+    static List<String> flakyNames(String file) {
+        var names = new TreeSet<String>();
+        try {
+            for (String line : Files.readAllLines(Path.of(file), java.nio.charset.StandardCharsets.UTF_8)) {
+                String name = line.strip();
+                if (name.matches(IDENT + "\\." + IDENT + "( \\(" + IDENT + "\\))?")) names.add(name);
+            }
+        } catch (Exception unreadable) {
+            return List.of();
+        }
+        return names.stream().limit(MAX_RERUN_CASES).toList();
+    }
+
+    /** See the class comment: the failed classes of a java phase that may be re-run once, or nothing (exit 1). */
+    static int failedClasses(String[] dirs) {
+        try {
+            var factory = DocumentBuilderFactory.newInstance();
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            var classes = new TreeSet<String>();
+            var cases = new TreeSet<String>();
+            int failedCases = 0;
+            for (String dir : dirs) {
+                if (!Files.isDirectory(Path.of(dir))) continue;
+                var files = new ArrayList<Path>();
+                try (var listing = Files.newDirectoryStream(Path.of(dir), "TEST-*.xml")) { listing.forEach(files::add); }
+                for (var file : files) {
+                    var document = factory.newDocumentBuilder().parse(file.toFile());
+                    var found = document.getElementsByTagName("testcase");
+                    for (int i = 0; i < found.getLength(); i++) {
+                        var c = (Element) found.item(i);
+                        if (c.getElementsByTagName("failure").getLength() + c.getElementsByTagName("error").getLength() == 0) continue;
+                        String cls = c.getAttribute("classname");
+                        if (!CLASS_NAME.matcher(cls).matches() || SECURITY_NAME.matcher(cls).find()) return 1;
+                        failedCases++;
+                        if (failedCases > MAX_RERUN_CASES) return 1;
+                        classes.add(dir + "\t" + cls);
+                        cases.add(javaName(c));
+                    }
+                }
+            }
+            if (failedCases == 0) return 1;
+            classes.forEach(c -> System.out.println("class\t" + c));
+            cases.forEach(c -> System.out.println("case\t" + c));
+            return 0;
+        } catch (Exception unreadable) {
+            return 1;
+        }
     }
 
     static String javaName(Element c) {

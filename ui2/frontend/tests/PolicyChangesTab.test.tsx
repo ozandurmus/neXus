@@ -176,3 +176,14 @@ it("says the candidates are withheld when the masked persona is refused", async 
   fireEvent.click(await screen.findByRole("button", { name: "Show candidates" }));
   expect(await screen.findByText("Withheld in AIView")).toBeInTheDocument();
 });
+it("starts on the selected policy, sends its id, and the All policies toggle drops the policy filter", async () => {
+  const urls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (url: string) => { urls.push(String(url)); return response(page); }));
+  render(<ThemeProvider theme={m3Theme}><PolicyChangesTab policies={[]} devices={[]} openRule={vi.fn()} policyId="policy-alpha-id" /></ThemeProvider>);
+  await screen.findByText("Observed at collection");
+  expect(screen.getByRole("button", { name: "Selected policy" })).toHaveAttribute("aria-pressed", "true");
+  expect(urls[0]).toContain("policy-alpha-id");
+  fireEvent.click(screen.getByRole("button", { name: "All policies" }));
+  await waitFor(() => expect(urls.some(u => !u.includes("policy-alpha-id"))).toBe(true));
+  expect(screen.getByRole("button", { name: "All policies" })).toHaveAttribute("aria-pressed", "true");
+});

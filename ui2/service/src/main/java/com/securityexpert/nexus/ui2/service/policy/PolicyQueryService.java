@@ -1268,6 +1268,72 @@ public final class PolicyQueryService {
     private static String joinList(Object value) {
         return value instanceof List<?> list ? list.stream().map(String::valueOf).collect(java.util.stream.Collectors.joining("; ")) : "";
     }
+    /** Rows the rules export holds at most; a test hook ({@link #rulesCsvCap}) lowers it. */
+    private volatile int rulesCsvCap = PolicyRulesCsv.MAX_ROWS;
+    /** Test hook: the largest number of rule rows {@link #rulesCsv} writes (the cap line and flag follow it). */
+    public PolicyQueryService rulesCsvCap(int cap) { this.rulesCsvCap = cap; return this; }
+    /** The rules export: the file bytes and whether more rules matched than the file holds ({@code X-Rows-Capped}). */
+    public record RulesCsv(byte[] body, boolean capped) {}
+    /**
+     * The rules the list route would return for the same query, usage filter, hit days and sort, as one CSV file (one row per
+     * rule, no paging, at most {@link PolicyRulesCsv#MAX_ROWS}). The matching is the one {@link #page} runs (the query is compiled
+     * against the masked snapshot for a masked caller), the cells come from the list's own projection, and a masked caller's
+     * whole body goes through {@link PolicyPrivacy#mask} before a cell is written. An invalid query or sort is an
+     * {@link IllegalArgumentException}, as for the list.
+     */
+    public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order) {
+        if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
+        int cap = rulesCsvCap;
+        var hygiene = analysis(snapshot, days);
+        PolicySnapshot searchable = snapshot;
+        if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), java.time.Instant.now(), snapshot.metadata().vendor());
+        Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
+                .map(Rule::id).collect(java.util.stream.Collectors.toSet());
+        List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
+            .filter(r -> hitMatches(r, hitFilter, days)).toList();
+        String sortKey = sort == null ? "" : sort.strip();
+        Map<String, Section> ruleSections = new HashMap<>();
+        for (Section s : snapshot.sections()) for (Rule r : s.rules()) ruleSections.put(r.id(), s);
+        if (!sortKey.isEmpty()) {
+            Map<String, Rule> searchableRules = new HashMap<>();
+            for (Section s : searchable.sections()) for (Rule r : s.rules()) searchableRules.put(r.id(), r);
+            matching = matching.stream().sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order)).toList();
+        }
+        List<Rule> written = matching.size() > cap ? matching.subList(0, cap) : matching;
+        // Consecutive rules of one section share a section entry, as the sorted list does.
+        List<Map<String, Object>> sections = new ArrayList<>();
+        Section current = null; List<Map<String, Object>> currentRules = null;
+        var now = java.time.Instant.now();
+        for (Rule rule : written) {
+            Section section = ruleSections.get(rule.id());
+            if (current == null || current != section) {
+                currentRules = new ArrayList<>();
+                Map<String, Object> view = new LinkedHashMap<>();
+                view.put("id", section.id()); view.put("name", section.name()); view.put("source", section.source());
+                view.put("parentRuleId", section.parentRuleId()); view.put("rules", currentRules);
+                sections.add(view); current = section;
+            }
+            var assessment = hygiene.rules().get(rule.id());
+            var view = map(rule);
+            view.put("timeStatus", assessment.timeStatus()); view.put("expiring", assessment.expiring());
+            view.put("schedules", PolicyRuleMetrics.time(rule, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), now, snapshot.metadata().vendor()).schedules().stream().map(this::map).toList());
+            var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
+            if (!selectors.isEmpty()) view.put("targetDevices", selectors);
+            currentRules.add(view);
+        }
+        Set<String> objectIds = new LinkedHashSet<>();
+        collectRuleObjectIds(written, objectIds);
+        List<Map<String, Object>> objects = objectIds.stream().filter(snapshot.objects()::containsKey).map(id -> { var object = snapshot.objects().get(id);
+            return map(new PolicyObject(object.id(), object.name(), object.type(), List.of(), List.of(), object.status(), object.schedule())); }).toList();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("metadata", metadata(snapshot.metadata()));
+        body.put("sections", sections); body.put("objects", objects);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> projected = masked ? (Map<String, Object>) PolicyPrivacy.mask(body, "", names, ips) : body;
+        var csv = PolicyRulesCsv.render(projected, matching.size(), cap);
+        return new RulesCsv(csv.body(), csv.capped());
+    }
     static String csvCell(Object value) {
         String text = value == null ? "" : String.valueOf(value);
         if (text.matches("(?s)^[\\s\\p{Cc}]*[=+@-].*") || text.startsWith("\t") || text.startsWith("\r") || text.startsWith("\n")) text = "'" + text;

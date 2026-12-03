@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { openPicker } from "./fastQueries";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyScreen } from "../src/screens/PolicyScreen";
@@ -30,6 +31,7 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
     return new Response(JSON.stringify(body), { status: 200, headers: { "X-Nexus-Masked": "true" } });
   });
   vi.stubGlobal("fetch", request); mount(<PolicyScreen />);
+  await openPicker();
   await screen.findByRole("button", { name: metadata.sourceName, expanded: true });
   fireEvent.click(screen.getByRole("button", { name: metadata.containerName }));
   fireEvent.click(screen.getByRole("button", { name: `Policy ${metadata.name}` }));

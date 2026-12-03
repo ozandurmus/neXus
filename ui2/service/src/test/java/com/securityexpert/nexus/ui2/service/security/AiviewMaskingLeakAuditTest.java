@@ -78,7 +78,8 @@ class AiviewMaskingLeakAuditTest {
     static final java.util.Set<String> SELF_MASKED_BODIES = java.util.Set.of(
             "GET /api/v2/jobs/export.csv", "GET /api/v2/packet-analysis/cases/*/export/expert-report",
             "GET /api/v2/policy/changes.csv", "GET /api/v2/reports/runs/*/download",
-            "GET /api/v2/policy/policies/*/hygiene.csv", "GET /api/v2/policy/policies/*/insights.csv");
+            "GET /api/v2/policy/policies/*/hygiene.csv", "GET /api/v2/policy/policies/*/insights.csv",
+            "GET /api/v2/policy/policies/*/rules.csv");
 
     static String simpleType(java.lang.reflect.Type t) {
         if (t instanceof ParameterizedType p) {

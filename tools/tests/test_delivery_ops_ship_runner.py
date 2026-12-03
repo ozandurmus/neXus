@@ -100,7 +100,7 @@ def test_github_5xx_and_registry_429_are_infrastructure_not_the_lanes_fault(ops,
 
 
 def test_security_pregate_blocking_with_zero_scan_errors_is_not_infra_and_queues_fix_brief(ops):
-    summary = 'SECURITY PREGATE SUMMARY: {"passed": false, "scan_errors": 0, "blocking": 2, "counts": {"gitleaks": {"CRITICAL": {"new": 2}}}}'
+    summary = 'SECURITY PREGATE SUMMARY: {"passed": false, "scan_errors": 0, "blocking": 2, "new": {"gitleaks": {"CRITICAL": 2}}}'
     for batch, suffix in (("B7", "a"), ("B8", "b")):
         (ops.logs / f"ship-{batch}.log").write_text(summary + "\n")
         inflight(ops, batch, [f"{LANE}-{suffix}"], [f"FAILED batch/{batch}: security gate FAIL"])
@@ -112,7 +112,10 @@ def test_security_pregate_blocking_with_zero_scan_errors_is_not_infra_and_queues
     briefs = sorted(ops.lq.glob("*-fix-*.brief"))
     assert len(briefs) == 2
     for brief in briefs:
-        assert summary in brief.read_text()
+        text = brief.read_text()
+        assert summary in text
+        # the footer rule that tells a lane which test values count as secret-shaped (2026-12-01 gitleaks failures)
+        assert "quoted value of 10+ characters counts as secret-shaped, including emitter or relay key names" in text
 
 
 @pytest.mark.parametrize("out_line,log_text", [
@@ -295,6 +298,29 @@ def test_a_named_preview_e2e_failure_is_the_lanes_fault_not_infrastructure():
     i = src.index("infra=$((infra + 1))")
     guard = src[src.rindex("if ", 0, i):i]
     assert "PREVIEW E2E FAILED TEST:" in guard and "! grep -q" in guard
+
+
+# ---- Tier C GUARD: Java test sources are not guarded, main sources and Allowlist.java are --------------------------------
+
+def ship_runner_guard() -> re.Pattern:
+    text = (OPS / "ship-runner.sh").read_text(encoding="utf-8")
+    return re.compile(re.search(r"^GUARD='([^']+)'", text, re.M).group(1))
+
+
+def test_guard_ignores_java_test_sources_but_keeps_main_and_allowlist_guarded():
+    guard = ship_runner_guard()
+    for sub in ("transport", "credential", "failover", "authz", "redaction", "security", "lease", "admission"):
+        assert not guard.search(f"ui2/service/src/test/java/com/example/{sub}/SampleTest.java"), sub
+        assert guard.search(f"ui2/service/src/main/java/com/example/{sub}/Sample.java"), sub
+    assert guard.search("ui2/service/src/test/java/com/example/SomeAllowlist.java")
+    assert guard.search("ui2/capability-registry/src/main/java/com/example/GateRegistry.java")
+    assert guard.search("deploy/x.yaml") and guard.search("tools/delivery/x.py")
+
+
+def test_ship_runner_guard_matches_the_harness_manifest():
+    import yaml
+    manifest = yaml.safe_load((OPS.parent / "checks.yaml").read_text(encoding="utf-8"))
+    assert ship_runner_guard().pattern == manifest["guarded_paths"]
 
 
 # ---- AGY_ONLY mode (PO decision record 2026-11-26) ---------------------------------------------------------------------

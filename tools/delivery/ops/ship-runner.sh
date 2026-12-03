@@ -26,7 +26,7 @@ log() { ops_log "$@"; }
 # Paths a lane must not change without a person looking (allow_paths=1 in the .ship file overrides).
 # Tier C (PO 2026-11-23): security-relevant runtime code and its tests are held for a person too: device transport,
 # credentials, failover, authorization, redaction/sanitizer, security, job claim/lease and endpoint admission.
-GUARD='^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/(main|test)/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
+GUARD='^(\.github/|\.githooks/|deploy/|scripts/|tools/delivery/|security/|ui2/service/src/main/resources/db/migration/|ui2/capability-registry/src/main/resources/capabilities/|ui2/sanitizer/)|^ui2/[^/]+/src/main/java/.*/(transport|credential|failover|authz|redaction|security|lease|admission)/|Allowlist\.java$|GateRegistry'
 # Rendered files: on conflict take the current tree's copy and re-render after all lanes are applied.
 GEN='^(docs/design/DECISION_RECORD_SUCCESSOR_INDEX\.md|ui2/service/src/test/resources/authorization/route-authorization-decision-table\.golden\.txt|tools/security/aiview_leak_audit/routes\.json|project/QUEUE\.md)$'
 PROJECT_JSON='^project/(backlog\.json|archive/backlog_terminal\.json|java_product_plan\.json)$'

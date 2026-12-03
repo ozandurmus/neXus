@@ -232,6 +232,27 @@ def test_guarded_path_with_allow_paths_passes_as_tier_c(repo, tmp_path):
     assert code == 0
 
 
+def test_java_test_sources_in_security_packages_are_not_guarded_but_main_sources_are(repo, tmp_path):
+    for sub in ("transport", "credential", "failover", "authz", "redaction", "security", "lease", "admission"):
+        write(repo, f"ui2/service/src/test/java/com/example/{sub}/SampleTest.java", "class SampleTest {}\n")
+    commit(repo)
+    code, report = run_harness(repo, tmp_path, GUARDS)
+    assert code == 0 and report["tier"] != "C"
+    write(repo, "ui2/service/src/main/java/com/example/authz/Sample.java", "class Sample {}\n")
+    commit(repo, "Main source in a guarded package")
+    code, report = run_harness(repo, tmp_path, GUARDS)
+    assert code == 20 and report["tier"] == "C"
+    assert "ui2/service/src/main/java/com/example/authz/Sample.java" in report["checks"][1]["detail"]
+    assert "SampleTest.java" not in report["checks"][1]["detail"]
+
+
+def test_allowlist_stays_guarded_even_under_a_test_directory(repo, tmp_path):
+    write(repo, "ui2/service/src/test/java/com/example/SomeAllowlist.java", "class SomeAllowlist {}\n")
+    commit(repo)
+    code, report = run_harness(repo, tmp_path, GUARDS)
+    assert code == 20 and "SomeAllowlist.java" in report["checks"][1]["detail"]
+
+
 def test_tier_b_and_a_classification(repo, tmp_path):
     write(repo, "ui2/worker/src/main/java/A.java", "class A {}\n")
     commit(repo)
@@ -403,6 +424,51 @@ def test_secret_shaped_content_fails_without_echoing_the_value(repo, tmp_path):
     assert code == 10
     detail = report["checks"][1]["detail"]
     assert "app/leak.txt:1" in detail and secret not in json.dumps(report)
+
+
+def secret_scan_detail(repo, tmp_path):
+    code, report = run_harness(repo, tmp_path, PRE + [{"id": "secret_scan", "builtin": "secret_scan"}])
+    return code, report["checks"][1]["detail"], json.dumps(report)
+
+
+def test_generic_api_key_shaped_key_material_fails_with_file_and_line_but_no_value(repo, tmp_path):
+    material = "syn" + "thetic-webhook-current-key-material-01"       # runtime-built: this file holds no literal
+    emitter = "relay-" + "secondary.02"
+    write(repo, "app/KeyTest.java", 'class T {\n    static final String KEY = "%s";\n}\n' % material)
+    write(repo, "app/emit.txt", 'x = 1\nopaque_emitter_key=%s\n' % emitter)
+    commit(repo)
+    code, detail, dump = secret_scan_detail(repo, tmp_path)
+    assert code == 10
+    assert "app/KeyTest.java:2 (generic-api-key)" in detail and "app/emit.txt:2 (generic-api-key)" in detail
+    assert material not in dump and emitter not in dump
+
+
+def test_reason_codes_and_plain_identifier_assignments_pass_the_generic_key_check(repo, tmp_path):
+    write(repo, "app/ok.py", 'KEY = "REASON_CODE_NOT_AVAILABLE"\nkey = some_identifier_value\n'
+                             'token_kind = "WEBHOOK_SIGNATURE_MISMATCH"\nsecret_name = "relay-secondary"\n')
+    commit(repo)
+    code, detail, _ = secret_scan_detail(repo, tmp_path)
+    assert code == 0 and "generic-api-key check clean" in detail
+
+
+def test_generic_api_key_check_reads_added_lines_only_and_honours_repository_allowlists(repo, tmp_path):
+    material = "syn" + "thetic-webhook-next-key-material-02"
+    write(repo, "app/old.txt", 'KEY = "%s"\n' % material)               # already on the base branch: not this lane's line
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Base two")
+    git(repo, "branch", "-f", "main")
+    write(repo, "app/old.txt", 'KEY = "%s"\n# comment\n' % material)
+    write(repo, "fixtures/exempt.txt", 'KEY = "%s"\n' % material)
+    write(repo, ".gitleaks.toml", '[[allowlists]]\ntargetRules = ["generic-api-key"]\npaths = [\'\'\'^fixtures/exempt\\.txt$\'\'\']\n')
+    commit(repo)
+    code, detail, _ = secret_scan_detail(repo, tmp_path)
+    assert code == 0, detail
+
+
+def test_generic_key_rule_data_compiles_and_keeps_the_upstream_entropy():
+    rule = lh.GenericKeyRule.load()
+    assert rule.entropy == 3.5 and "password" in rule.keywords and len(rule.allowlists) == 5
+    assert lh._shannon_entropy("aaaa") == 0.0 and abs(lh._shannon_entropy("abcd") - 2.0) < 1e-9
 
 
 def test_private_key_header_is_found(repo, tmp_path):
@@ -741,6 +807,35 @@ def test_carrier_hosta_runs_java_integration_and_vitest_in_one_call_with_phase_d
     assert argv[argv.index("--base") + 1] == git(repo, "rev-parse", "main")
     assert argv[argv.index("--java") + 1] == "full" and "--integration" in argv and "--vitest" in argv
     assert report["hosta_run"]["used"] == "hosta" and report["hosta_run"]["asked"] == ["java", "integration", "vitest"]
+
+
+def test_carrier_hosta_java_test_that_passed_on_the_pods_single_rerun_passes_with_a_flaky_note_and_log(carrier, tmp_path, monkeypatch):
+    repo = carrier["repo"]
+    flaky_log = tmp_path / "flaky-tests.log"
+    monkeypatch.setenv("NEXUS_FLAKY_LOG", str(flaky_log))
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    commit(repo)
+    java = phase("java", tests=60)
+    java["flaky"] = ["FooTest.rejectsStale (AssertionFailedError)"]
+    code, report, calls = carrier["run"](0, host_answer("PASS", [java, phase("integration"), phase("vitest")]))
+    step = checks_by_id(report)["java_scoped"]
+    assert code == 0 and step["status"] == "pass" and step["extra"]["flaky"] == ["FooTest.rejectsStale (AssertionFailedError)"]
+    assert "flaky, passed on the single re-run: FooTest.rejectsStale" in step["detail"]
+    assert any(n.startswith("warn: flaky on HOST-A") and "FooTest.rejectsStale" in n for n in report["notes"])
+    assert "FooTest.rejectsStale (AssertionFailedError)" in flaky_log.read_text() and " hosta-java " in flaky_log.read_text()
+
+
+def test_carrier_hosta_java_phase_that_failed_after_the_rerun_stays_a_failure_and_is_not_logged_flaky(carrier, tmp_path, monkeypatch):
+    repo = carrier["repo"]
+    flaky_log = tmp_path / "flaky-tests.log"
+    monkeypatch.setenv("NEXUS_FLAKY_LOG", str(flaky_log))
+    write(repo, "ui2/service/src/main/java/A.java", "class A {}\n")
+    commit(repo)
+    code, report, _ = carrier["run"](1, host_answer("FAIL", [phase("java", "FAIL", failed=["FooTest.rejectsStale (AssertionFailedError)"]),
+                                                             phase("integration"), phase("vitest")]))
+    step = checks_by_id(report)["java_scoped"]
+    assert code == 10 and step["status"] == "fail" and "flaky" not in (step.get("extra") or {})
+    assert not flaky_log.exists() and not any("flaky" in n for n in report["notes"])
 
 
 def test_carrier_hosta_test_failure_names_the_failed_tests_in_the_step(carrier):

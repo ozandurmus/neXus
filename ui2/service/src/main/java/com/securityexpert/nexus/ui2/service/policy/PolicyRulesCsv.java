@@ -1,0 +1,175 @@
+package com.securityexpert.nexus.ui2.service.policy;
+
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import java.util.stream.Collectors;
+
+/**
+ * The rule list as a CSV file (backlog policy_insights_p2__rules_csv_export): one row per rule that matches the query, in
+ * the order the list shows them, unpaged, up to {@link #MAX_ROWS}. It renders the same projection the JSON list returns
+ * (the body {@link PolicyQueryService#rulesCsv} builds and, for a masked caller, masks as a whole with
+ * {@link PolicyPrivacy#mask}), so a cell never says something different from the screen: address and service cells print the
+ * object names, a missing hit count is UNKNOWN (never 0), a masked caller gets pseudonyms. Cells are written by
+ * {@link PolicyQueryService#csvCell} (the hygiene and insight exports' writer, with the formula guard); there is no second escaper.
+ */
+final class PolicyRulesCsv {
+    private PolicyRulesCsv() {}
+    /** A technical bound on the file, not a policy refusal: above it the file ends with {@link #cappedLine} and the response says so. */
+    static final int MAX_ROWS = 20_000;
+    static final String HEADER = "Policy,Rule number,Section,Rule name,Enabled,Action,Sources,Destinations,Services,Applications,Users,"
+        + "Zones from,Zones to,Log / track,Schedule,Schedule status,Install on / targets,Comment,Hit count,Last hit,Hit counts collected at,Evidence collected at\r\n";
+    private static final String SEP = " | ";
+    private static final String UNRESOLVED = "Unresolved object";
+    private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    private static final String[] DAYS = {"", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"};
+    private static final Pattern DATE = Pattern.compile("^(\\d{4})-(\\d{2})-(\\d{2})T(\\d{2}:\\d{2}).*$", Pattern.DOTALL);
+
+    /** The file and whether more rules matched than it holds. */
+    record Result(byte[] body, boolean capped) {}
+
+    static String cappedLine(int cap) { return "capped at " + cap + " rules; narrow the query"; }
+
+    /**
+     * @param body   the list body: {@code metadata}, {@code sections} (each {@code name} and {@code rules}, in file order) and
+     *               {@code objects}; already masked for a masked caller
+     * @param matched how many rules matched the query (the rows written never exceed {@code cap})
+     */
+    static Result render(Map<String, Object> body, int matched, int cap) {
+        Map<?, ?> metadata = body.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
+        String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
+        Map<String, Map<?, ?>> objects = new HashMap<>();
+        if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
+        StringBuilder csv = new StringBuilder(HEADER);
+        if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
+            if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
+            String sectionName = text(section.get("name"));
+            for (Object r : rules) {
+                if (!(r instanceof Map<?, ?> rule)) continue;
+                row(csv, policy, sectionName, rule, objects, collectedAt);
+            }
+        }
+        boolean capped = matched > cap;
+        if (capped) csv.append(PolicyQueryService.csvCell(cappedLine(cap))).append("\r\n");
+        return new Result(csv.toString().getBytes(StandardCharsets.UTF_8), capped);
+    }
+
+    private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt) {
+        Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
+        var hits = hits(rule.get("hitCounts"));
+        var fields = Arrays.asList(policy, rule.get("number"), section, ruleName(rule), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
+            cell(rule.get("source"), objects), cell(rule.get("destination"), objects), cell(rule.get("service"), objects), cell(rule.get("application"), objects),
+            join(extra(extras, "source-user", objects), extra(extras, "user", objects)),
+            join(extra(extras, "from", objects)), join(extra(extras, "to", objects)),
+            text(rule.get("log")), schedules(rule.get("schedules")), scheduleStatus(rule),
+            join(extra(extras, "install-on", objects), targets(extras, rule.get("targetDevices"))),
+            text(rule.get("comment")), hits[0], hits[1], hits[2], collectedAt);
+        csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
+    }
+
+    /** The name the table prints: the rule's name, else the first eight characters of its UID, else "Unnamed rule". */
+    private static String ruleName(Map<?, ?> rule) {
+        String name = text(rule.get("name")), uuid = text(rule.get("uuid"));
+        return !name.isEmpty() ? name : !uuid.isEmpty() ? uuid.substring(0, Math.min(8, uuid.length())) : "Unnamed rule";
+    }
+    /** true / false, and UNKNOWN when the source did not say. */
+    private static String enabled(Object value) { return value instanceof Boolean b ? String.valueOf(b) : "UNKNOWN"; }
+    /** The viewer's {@code actionWord}: the vendor's action word, readable; UNKNOWN when empty. */
+    static String actionWord(String action) {
+        if (action.isEmpty()) return "UNKNOWN";
+        String spaced = Pattern.compile("\\bnat\\b", Pattern.CASE_INSENSITIVE).matcher(action.replace('-', ' ')).replaceFirst("NAT");
+        return Character.toUpperCase(spaced.charAt(0)) + spaced.substring(1);
+    }
+    /** An address / service / application cell as object names joined by " | "; a negated cell is {@code NOT (...)}. */
+    private static String cell(Object cell, Map<String, Map<?, ?>> objects) {
+        if (!(cell instanceof Map<?, ?> map) || !(map.get("refs") instanceof List<?> refs) || refs.isEmpty()) return "";
+        String names = refs.stream().map(ref -> name(String.valueOf(ref), objects)).collect(Collectors.joining(SEP));
+        return Boolean.TRUE.equals(map.get("negated")) ? "NOT (" + names + ")" : names;
+    }
+    /** The viewer's chip: the object's name, "Unresolved object" when the id is not in the objects the list carries. */
+    private static String name(String ref, Map<String, Map<?, ?>> objects) {
+        var object = objects.get(ref);
+        return object != null && object.get("name") != null ? String.valueOf(object.get("name")) : UNRESOLVED;
+    }
+    /** An extras field: a value naming a listed object prints that object's name, any other value prints as it is (as the viewer does). */
+    private static List<String> extra(Map<?, ?> extras, String key, Map<String, Map<?, ?>> objects) {
+        if (!(extras.get(key) instanceof List<?> values)) return List.of();
+        return values.stream().map(v -> {
+            String value = String.valueOf(v);
+            return objects.containsKey(value) ? name(value, objects) : value;
+        }).toList();
+    }
+    /** Palo Alto target selectors: the enrolled firewall's name, else "not enrolled (serial)"; a value that is no known serial passes through. */
+    private static List<String> targets(Map<?, ?> extras, Object devices) {
+        if (!(extras.get("target-selectors") instanceof List<?> serials)) return List.of();
+        Map<String, Map<?, ?>> bySerial = new HashMap<>();
+        if (devices instanceof List<?> list) for (Object d : list) if (d instanceof Map<?, ?> m && m.get("serial") != null) bySerial.put(String.valueOf(m.get("serial")), m);
+        return serials.stream().map(s -> {
+            String serial = String.valueOf(s);
+            var device = bySerial.get(serial);
+            if (device == null) return serial;
+            return Boolean.TRUE.equals(device.get("enrolled")) ? (text(device.get("name")).isEmpty() ? serial : text(device.get("name"))) : "not enrolled (" + serial + ")";
+        }).toList();
+    }
+    @SafeVarargs
+    private static String join(List<String>... parts) {
+        return Arrays.stream(parts).flatMap(List::stream).collect(Collectors.joining(SEP));
+    }
+    private static String schedules(Object value) {
+        if (!(value instanceof List<?> list)) return "";
+        return list.stream().filter(s -> s instanceof Map<?, ?>).map(s -> scheduleLabel((Map<?, ?>) s)).collect(Collectors.joining(SEP));
+    }
+    /** The analysis's schedule status as the detail panel prints it: always / active / upcoming / expired, UNKNOWN when it cannot be told; plus "expiring". */
+    private static String scheduleStatus(Map<?, ?> rule) {
+        String status = text(rule.get("timeStatus"));
+        String word = status.isEmpty() || status.equals("unknown") ? "UNKNOWN" : status;
+        return Boolean.TRUE.equals(rule.get("expiring")) && !status.equals("expired") ? word + " · expiring" : word;
+    }
+    /**
+     * Hit count, last hit and the counters' collection time as the usage column prints them, except that a count that was
+     * not collected (no counters, or no count in them) is UNKNOWN, never 0. A zero count with no recorded last hit is "0" and
+     * "None recorded", exactly as the table says it.
+     */
+    private static String[] hits(Object counters) {
+        if (!(counters instanceof Map<?, ?> counts)) return new String[] {"UNKNOWN", "UNKNOWN", "UNKNOWN"};
+        Object count = counts.get("hits");
+        String last = text(counts.get("lastHit")), collected = text(counts.get("collectedAt"));
+        String hits = count instanceof Number n ? String.valueOf(n.longValue()) : "UNKNOWN";
+        boolean none = count instanceof Number n && n.longValue() == 0 && last.isEmpty();
+        return new String[] {hits, none ? "None recorded" : last.isEmpty() ? "UNKNOWN" : last, collected.isEmpty() ? "UNKNOWN" : collected};
+    }
+
+    /** The viewer's {@code scheduleLabel} (PolicyRuleViewer.tsx), word for word. */
+    static String scheduleLabel(Map<?, ?> s) {
+        String kind = text(s.get("kind")), start = text(s.get("start")), end = text(s.get("end"));
+        List<?> windows = s.get("windows") instanceof List<?> l ? l : List.of();
+        String zone = text(s.get("timezone")) + (Boolean.TRUE.equals(s.get("timezoneKnown")) ? "" : " (device timezone unknown)");
+        if (kind.equals("unknown")) return "Unknown schedule · " + zone;
+        if (kind.equals("one-time")) {
+            if (windows.size() > 1) return windows.stream().map(w -> w instanceof Map<?, ?> m ? date(text(m.get("start"))) + " – " + date(text(m.get("end"))) : "")
+                .collect(Collectors.joining("; ")) + " · " + zone;
+            return (start.isEmpty() ? "" : "From " + date(start) + " · ") + (end.isEmpty() ? "No end date" : "Until " + date(end)) + " · " + zone;
+        }
+        String windowText = windows.stream().map(w -> w instanceof Map<?, ?> m ? window(m) : "").collect(Collectors.joining("; "));
+        return (start.isEmpty() ? "" : "From " + date(start) + " · ") + windowText + (end.isEmpty() ? "" : " · Until " + date(end)) + " · " + zone;
+    }
+    private static String window(Map<?, ?> w) {
+        List<?> months = w.get("months") instanceof List<?> l ? l : List.of(), days = w.get("days") instanceof List<?> l ? l : List.of(),
+            monthDays = w.get("monthDays") instanceof List<?> l ? l : List.of();
+        String prefix = months.isEmpty() ? "" : "Months " + months.stream().map(String::valueOf).collect(Collectors.joining(", ")) + " · ";
+        String which;
+        if (days.stream().map(String::valueOf).collect(Collectors.joining(",")).equals("1,2,3,4,5")) which = "Weekdays";
+        else if (!days.isEmpty()) which = days.stream().map(d -> d instanceof Number n && n.intValue() >= 1 && n.intValue() <= 7 ? DAYS[n.intValue()] : "").collect(Collectors.joining(", "));
+        else if (!monthDays.isEmpty()) which = "Days " + monthDays.stream().map(String::valueOf).collect(Collectors.joining(", ")) + " of month";
+        else which = "Daily";
+        return prefix + which + " " + text(w.get("start")) + "–" + text(w.get("end"));
+    }
+    private static String date(String value) {
+        Matcher m = DATE.matcher(value);
+        if (!m.matches()) return value;
+        int month = Integer.parseInt(m.group(2));
+        return Integer.parseInt(m.group(3)) + " " + (month >= 1 && month <= 12 ? MONTHS[month - 1] : "undefined") + " " + m.group(1) + " " + m.group(4);
+    }
+    private static String text(Object value) { return value == null ? "" : String.valueOf(value); }
+}

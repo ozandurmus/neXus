@@ -35,10 +35,13 @@ sys.exit(step["exit"])
 """
 
 
-def phase(name, status="PASS", tests=10, failed=(), reason=None, exit_code=None):
-    return {"name": name, "status": status, "reason": reason or ("ok" if status == "PASS" else "tests_failed"),
-            "exit_code": exit_code if exit_code is not None else (0 if status == "PASS" else 1), "duration_s": 5,
-            "tests": tests, "failures": len(failed) if status == "FAIL" else 0, "errors": 0, "skipped": 0, "failed": list(failed)}
+def phase(name, status="PASS", tests=10, failed=(), reason=None, exit_code=None, flaky=()):
+    out = {"name": name, "status": status, "reason": reason or ("ok" if status == "PASS" else "tests_failed"),
+           "exit_code": exit_code if exit_code is not None else (0 if status == "PASS" else 1), "duration_s": 5,
+           "tests": tests, "failures": len(failed) if status == "FAIL" else 0, "errors": 0, "skipped": 0, "failed": list(failed)}
+    if flaky:
+        out["flaky"] = list(flaky)
+    return out
 
 
 def answer(status, phases):
@@ -134,6 +137,54 @@ def test_a_test_failure_on_hosta_is_a_failure_with_the_names_and_no_mac_run(ops)
     assert "java tests 50 failures 1" in lines and any("FooTest > rejectsStale()" in l and l.startswith("FAIL ") for l in lines)
     assert any(l.startswith("vitest-FAIL") and "tests/A.test.tsx" in l for l in lines)
     assert carrier_line(lines).startswith("PRETEST-CARRIER carrier=hosta") and not calls.exists()
+
+
+# ---- the pod's single re-run of at most two failed Java tests (PO 2026-12-03) ----------------------------------------------
+
+def test_a_test_that_passed_on_the_pods_single_rerun_is_a_pass_with_a_flaky_line_and_a_log_entry(ops):
+    calls = ops.tmp / "gradle.calls"
+    wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')
+    ops.fake("npx", "exit 0")
+    flaky_log = ops.tmp / "flaky-tests.log"
+    names = ["FooTest.rejectsStale (AssertionFailedError)", "BarTest.times (TimeoutException)"]
+    runner(ops, {"exit": 0, "json": answer("PASS", [phase("java", tests=50, flaky=names), phase("vitest", tests=54)])})
+    lines, text = jt(ops, wt, extra_env={"NEXUS_FLAKY_LOG": str(flaky_log)})
+    assert "java tests 50 failures 0" in lines, text
+    assert [l for l in lines if l.startswith("FLAKY ")] == [
+        "FLAKY FooTest.rejectsStale (AssertionFailedError) passed on re-run (HOST-A)",
+        "FLAKY BarTest.times (TimeoutException) passed on re-run (HOST-A)"]
+    assert carrier_line(lines).startswith("PRETEST-CARRIER carrier=hosta ") and not calls.exists()
+    logged = flaky_log.read_text().splitlines()
+    assert len(logged) == 2 and all(" hosta-java " in l and "single re-run" in l for l in logged)
+    assert "FooTest.rejectsStale (AssertionFailedError)" in logged[0] and "BarTest.times (TimeoutException)" in logged[1]
+
+
+def test_a_test_that_failed_again_on_the_rerun_stays_a_failure_and_logs_nothing_flaky(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    flaky_log = ops.tmp / "flaky-tests.log"
+    failed = ["FooTest.rejectsStale (AssertionFailedError)"]
+    runner(ops, {"exit": 1, "json": answer("FAIL", [phase("java", "FAIL", tests=50, failed=failed)])})
+    lines, text = jt(ops, wt, extra_env={"NEXUS_FLAKY_LOG": str(flaky_log)})
+    assert "java tests 50 failures 1" in lines and not [l for l in lines if l.startswith("FLAKY ")]
+    assert any(l.startswith("FAIL ") and "FooTest.rejectsStale" in l for l in lines)
+    assert not flaky_log.exists()
+
+
+def test_more_than_two_failed_tests_are_a_plain_failure_without_any_flaky_line(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    flaky_log = ops.tmp / "flaky-tests.log"
+    failed = ["ATest.a (AssertionFailedError)", "BTest.b (AssertionFailedError)", "CTest.c (AssertionFailedError)"]
+    runner(ops, {"exit": 1, "json": answer("FAIL", [phase("java", "FAIL", tests=50, failed=failed)])})
+    lines, text = jt(ops, wt, extra_env={"NEXUS_FLAKY_LOG": str(flaky_log)})
+    assert "java tests 50 failures 3" in lines and not [l for l in lines if l.startswith("FLAKY ")]
+    assert not flaky_log.exists()
+
+
+def test_a_flaky_list_on_a_failed_java_phase_is_never_logged_as_a_pass():
+    result = answer("FAIL", [phase("java", "FAIL", failed=["X.y"], flaky=["A.b"])])
+    assert not [l for l in jt_hosta.verdict_lines(result) if l.startswith("FLAKY ")]
 
 
 def test_a_compile_failure_on_hosta_counts_as_a_failure_without_a_test_name(ops):
