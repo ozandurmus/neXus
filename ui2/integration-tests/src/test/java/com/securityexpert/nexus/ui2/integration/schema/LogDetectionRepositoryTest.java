@@ -287,6 +287,34 @@ class LogDetectionRepositoryTest {
     }
 
     @Test
+    void theNewestAcknowledgeRowOfEachFindingIsReadInOneQueryAndAReopenRowIsNotOne() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_detection_latest_ack")) {
+            fixture.runFlyway();
+            var repository = new JooqLogDetectionRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+            String twice = "0123456789abcdef0123456789abcdef";
+            String once = "1123456789abcdef0123456789abcdef";
+            String never = "2123456789abcdef0123456789abcdef";
+            repository.upsertFinding(finding(twice, "hw.edac.ce", "ATTENTION"));
+            repository.upsertFinding(finding(once, "hw.mce", "CRITICAL"));
+            repository.upsertFinding(finding(never, "kern.oops", "ATTENTION"));
+            repository.acknowledge("actor-synthetic-1", twice, "first note");
+            repository.reopenFinding("system:log-detection", finding(twice, "hw.edac.ce", "CRITICAL"), "score doubled");
+            repository.acknowledge("actor-synthetic-2", twice, "second note");
+            repository.acknowledge("actor-synthetic-1", once, null);
+
+            var rows = repository.latestAcknowledgements(List.of(twice, once, never));
+            assertEquals(Set.of(twice, once), rows.keySet(), "a finding never acknowledged is absent");
+            assertEquals("actor-synthetic-2", rows.get(twice).actor());
+            assertEquals("second note", rows.get(twice).note(), "the newest ACKNOWLEDGE row wins; the REOPEN row is never read");
+            assertTrue(rows.get(twice).at() != null);
+            assertEquals("actor-synthetic-1", rows.get(once).actor());
+            assertNull(rows.get(once).note(), "no note written reads as null");
+            assertEquals(Map.of(), repository.latestAcknowledgements(List.of()));
+            assertThrows(IllegalArgumentException.class, () -> repository.latestAcknowledgements(List.of("x'; drop table log_finding;--")));
+        }
+    }
+
+    @Test
     void aReopenIsAnAuditedSystemActionAndTheFindingListPagesWithATotalOrder() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_detection_reopen")) {
             fixture.runFlyway();

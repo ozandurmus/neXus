@@ -85,6 +85,16 @@ public interface RouLedgerRepository {
     /** A confirmed gateway alias (D7). */
     record GatewayAlias(String aliasId, String scope, String logValue, String deviceId, String confirmedBy, Instant confirmedAt) {}
 
+    /** One registry row for the summary read: the counts of an upload and the number of gateways it covered; no digest, no gateway id. */
+    record UploadSummary(LocalDate day, String variant, String status, Instant createdAt, int gatewayCount, long rowCount,
+            long attributedCount, long unattributableCount, long notInSnapshotCount, Map<String, Long> invalidByReason) {}
+
+    /** One rule of the ledger as recorded by {@link #recordRule}: the key, whether it is a name-fallback key, and its dates. */
+    record RuleRecord(String ruleKey, boolean identityFallback, LocalDate addedOn, LocalDate removedOn) {}
+
+    /** One member of a rule: a (rule, dimension, object) triple. */
+    record MemberFact(String ruleKey, Dimension dimension, String objectId) {}
+
     /** What one fold pass did. */
     record FoldResult(int scopes, int uploadsSealed, long usageRowsFolded, long dailyRowsDeleted) {}
 
@@ -116,7 +126,36 @@ public interface RouLedgerRepository {
     /** The registry rows of one scope and day (several when disjoint gateway sets were uploaded). */
     List<StoredUpload> uploadsOfDay(String scope, LocalDate day);
 
+    /** Every registry row of one scope, newest day first, as counts only (the summary read). */
+    List<UploadSummary> uploadSummaries(String scope);
+
+    /** The registry rows of one scope whose day is {@code from} or later, newest day first (the gateway day calendar read; the gateway set is what it needs). */
+    List<StoredUpload> uploadsSince(String scope, LocalDate from);
+
     // ---- rule and member identity (7.4)
+
+    /** Every rule recorded for the scope, removed ones included. */
+    List<RuleRecord> rules(String scope);
+
+    /** {@link #recordRule} for many rules in one call; each rule's {@code addedOn} is used and {@code removedOn} ignored. An implementation may run them in one transaction. */
+    default void recordRules(String actor, String scope, List<RuleRecord> rules) {
+        for (RuleRecord rule : rules) recordRule(actor, scope, rule.ruleKey(), rule.identityFallback(), rule.addedOn());
+    }
+
+    /** {@link #markRuleRemoved} for many rules in one call; an implementation may run them in one transaction. */
+    default void markRulesRemoved(String actor, String scope, List<String> ruleKeys, LocalDate removedOn) {
+        for (String key : ruleKeys) markRuleRemoved(actor, scope, key, removedOn);
+    }
+
+    /** {@link #recordMember} for many members in one call; an implementation may run them in one transaction. */
+    default void recordMembers(String actor, String scope, List<MemberFact> members, LocalDate since) {
+        for (MemberFact member : members) recordMember(actor, scope, member.ruleKey(), member.dimension(), member.objectId(), since);
+    }
+
+    /** {@link #markMemberRemoved} for many members in one call; an implementation may run them in one transaction. */
+    default void markMembersRemoved(String actor, String scope, List<MemberFact> members, LocalDate removedOn) {
+        for (MemberFact member : members) markMemberRemoved(actor, scope, member.ruleKey(), member.dimension(), member.objectId(), removedOn);
+    }
 
     /** Records a rule key as part of the ledger (idempotent; a removed rule that reappears under the same key is reopened). */
     void recordRule(String actor, String scope, String ruleKey, boolean identityFallback, LocalDate addedOn);

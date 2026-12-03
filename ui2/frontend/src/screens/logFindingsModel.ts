@@ -1,5 +1,7 @@
 import type { LogCoverageAnswer, LogCoverageSummary, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingSeverity, LogP2Status } from "../auth/adminApi";
 import type { LogCohortPreview, LogSuppressionRequest } from "../auth/adminApi";
+import { actorLabel } from "../shell/presenters";
+import { formatStamp } from "../shell/time";
 import type { Tone } from "../shell/tone";
 
 /**
@@ -305,6 +307,23 @@ export function suppressionLine(f: LogFinding): string | null {
   if (f.review_state !== "SUPPRESSED") return null;
   if (!s) return "Suppressed (the suppression record could not be read)";
   return `Suppressed until ${s.expires_at.slice(0, 10)}: ${s.reason}${s.acknowledged ? " (also acknowledged)" : ""}`;
+}
+
+/** The most characters an acknowledgement note holds; the server refuses a longer one (`NOTE_TOO_LONG`). */
+export const ACKNOWLEDGE_MAX_NOTE = 500;
+
+/** "Acknowledged 2026-11-24 10:15 UTC+3 by <principal>"; null unless the finding is ACKNOWLEDGED and its acknowledgement was read. */
+export function acknowledgementLine(f: LogFinding): string | null {
+  const a = f.acknowledgement;
+  if (f.review_state !== "ACKNOWLEDGED" || !a) return null;
+  const by = actorLabel(a.by);
+  return `Acknowledged ${formatStamp(a.at)} by ${by.label}${by.raw ? ` (${by.raw})` : ""}`;
+}
+
+/** The note written with the acknowledgement; null when none was written (or none was read), never an empty text. */
+export function acknowledgementNote(f: LogFinding): string | null {
+  const note = f.acknowledgement?.note;
+  return f.review_state === "ACKNOWLEDGED" && note && note.trim() !== "" ? note : null;
 }
 
 /** The findings a suppression holds, and the others. */

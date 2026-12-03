@@ -4,7 +4,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
-  acknowledgeLogFinding, getLogCoverage, getLogFindings, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
+  getLogCoverage, getLogFindings, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
   type LogFindingsAnswer,
 } from "../auth/adminApi";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
@@ -13,6 +13,7 @@ import { describeApiError } from "../shell/apiErrorText";
 import { StatePanel } from "../shell/States";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
+import { LogFindingAcknowledgeDialog } from "./LogFindingAcknowledgeDialog";
 import { LogFindingCards } from "./LogFindingCards";
 import { LogFindingChip } from "./LogFindingChip";
 import { LogFindingEvidenceLines } from "./LogFindingEvidenceLines";
@@ -20,7 +21,7 @@ import { LogFindingPeerLine } from "./LogFindingPeerLine";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
+  acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
   LOG_RETENTION_NOTE, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
 } from "./logFindingsModel";
 import { cardsOf } from "./logFindingCardsModel";
@@ -62,15 +63,9 @@ export function chipFromAnswers(deviceId: string, findings: LogFindingsAnswer, c
 function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false }: {
   readonly finding: LogFinding; readonly onAcknowledged: () => void; readonly clusterMember: boolean; readonly mayWrite?: boolean;
 }) {
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [acknowledging, setAcknowledging] = useState(false);
   const kinds = layerBKinds(finding);
   const stats = layerBStatsLine(finding);
-  const acknowledge = () => {
-    setBusy(true);
-    setError(null);
-    acknowledgeLogFinding(finding.finding_id).then(onAcknowledged, (err) => setError(describeApiError(err))).finally(() => setBusy(false));
-  };
   return (
     <Box id={`log-finding-${finding.finding_id}`} data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
@@ -123,14 +118,26 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
       {suppressionLine(finding) && (
         <Typography data-testid="finding-suppression" variant="body2" sx={{ mt: 0.75 }}>{suppressionLine(finding)}</Typography>
       )}
+      {acknowledgementLine(finding) && (
+        <Box data-testid="finding-acknowledgement" sx={{ mt: 0.75 }}>
+          <Typography variant="body2">{acknowledgementLine(finding)}</Typography>
+          {acknowledgementNote(finding) && (
+            <Typography data-testid="finding-acknowledgement-note" variant="body2" sx={{ color: m3.onSurfaceVar, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+              {`Note: ${acknowledgementNote(finding)}`}
+            </Typography>
+          )}
+        </Box>
+      )}
       {mayWrite && finding.suppression && <RevokeControl suppressionId={finding.suppression.suppression_id} onDone={onAcknowledged} />}
       {mayWrite && finding.review_state !== "SUPPRESSED" && finding.review_state !== "CLOSED" && (
         <SuppressControl finding={finding} onDone={onAcknowledged} />
       )}
       {finding.review_state === "OPEN" && finding.severity !== "INFO" && (
         <Box sx={{ mt: 1 }}>
-          <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} onClick={acknowledge} disabled={busy}>Acknowledge</M3Button>
-          {error && <Typography role="alert" variant="caption" sx={{ ml: 1, color: m3.error }}>{error}</Typography>}
+          <M3Button emphasis="outlined" plane={PLANE_OPERATIONS} onClick={() => setAcknowledging(true)}>Acknowledge</M3Button>
+          {acknowledging && (
+            <LogFindingAcknowledgeDialog finding={finding} onClose={() => setAcknowledging(false)} onAcknowledged={onAcknowledged} />
+          )}
         </Box>
       )}
     </Box>

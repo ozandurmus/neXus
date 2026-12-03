@@ -1,0 +1,39 @@
+package com.securityexpert.nexus.ui2.service.boot;
+
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusService;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource;
+import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
+import java.time.Clock;
+import java.util.function.Supplier;
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+/**
+ * Wiring of the read-only event-trigger operator status (Operations &gt; Event trigger).
+ *
+ * <p>Two parts have no implementation yet and fall back fail-closed: the kill-switch settings store (a
+ * {@code Supplier<SettingsSnapshot>} bean; until one exists the snapshot is unreadable, so the screen says the
+ * settings are unavailable and the trigger is fail-closed, never "enabled") and the event source status provider
+ * ({@link EventTriggerStatusSource}; until one exists no event source is configured).</p>
+ */
+@Configuration
+public class EventTriggerStatusConfiguration {
+
+    /** The unreadable snapshot: no store is wired, so the kill-switch state is not known. */
+    static final Supplier<SettingsSnapshot> UNREADABLE_SETTINGS = () -> null;
+
+    @Bean
+    public EventTriggerStatusService eventTriggerStatusService(
+            ObjectProvider<Supplier<SettingsSnapshot>> settings,
+            ObjectProvider<EventTriggerStatusSource> source,
+            TopologyNamePseudonymizer names,
+            ObjectProvider<Clock> clock) {
+        return new EventTriggerStatusService(
+                settings.getIfAvailable(() -> UNREADABLE_SETTINGS),
+                source.getIfAvailable(EventTriggerStatusSource::none),
+                names,
+                clock.getIfAvailable(Clock::systemUTC));
+    }
+}

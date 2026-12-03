@@ -71,6 +71,9 @@ class AiviewMaskingLeakAuditTest {
             // Estate Rewind as-of (reviewed 2026-11-21): hostnames and cluster refs projected to FW-/CLS- pseudonyms in
             // EstateAsOfService, cluster_id opaque, reasons are closed stop codes; the advice refuses an unmasked body
             "EstateAsOfResponse",
+            // Event trigger operator status (reviewed 2026-12-03): unit names and source ids projected to FW-/DOM-/EVSRC-
+            // pseudonyms/tokens in EventTriggerStatusService, no address/key fields; the advice refuses an unmasked body
+            "EventTriggerStatusResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 

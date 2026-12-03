@@ -17,7 +17,9 @@ public final class OfflineCsv {
     public static final Set<String> FIELDS = Set.of("source", "destination", "port", "protocol", "time", "action",
         "sourceZone", "destinationZone", "rule", "count",
         // Binding columns (ROU ledger amendment D17): read only by OfflineRuleBinder, never by the analysis itself.
-        "layer", "device");
+        "layer", "device",
+        // Day-intake column (ROU ledger L5): the last time of an S1 row; the "time" column is its first time. Read only by RouLedgerDayIntake.
+        "lastTime");
     public static final String GZIP_INVALID = "CSV_GZIP_INVALID: the file is not a valid gzip stream";
     /**
      * Streaming gzip reader for a ".csv.gz" upload. Hand its result to the constructor so the limit counts DECOMPRESSED bytes.

@@ -42,6 +42,12 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     RuntimeException eventReadFailure;
     /** When set, a finding that an active suppression holds reads as SUPPRESSED, like the SQL of the Jooq repository. */
     InMemoryLogSuppressionRepository suppressions;
+    /** The ACKNOWLEDGE rows of log_finding_action by finding id, oldest first (the newest is the one a reader sees). */
+    final Map<String, List<AcknowledgementRow>> acknowledgements = new HashMap<>();
+    /** The time the next acknowledgement is stamped with; null: now. */
+    Instant acknowledgeAt;
+    /** How many times {@link #latestAcknowledgements} was called: a list read must make one call, not one per finding. */
+    int acknowledgementReads;
 
     /** The finding as a reader sees it: SUPPRESSED while an active suppression holds it, else its stored state. */
     private FindingRow view(FindingRow f) {
@@ -409,9 +415,22 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
     public Optional<FindingRow> acknowledge(String actor, String findingId, String note) {
         FindingRow f = findings.get(findingId);
         if (f == null) return Optional.empty();
-        FindingRow acked = withReview(f, "ACKNOWLEDGED", actor, Instant.now());
+        Instant at = acknowledgeAt == null ? Instant.now() : acknowledgeAt;
+        FindingRow acked = withReview(f, "ACKNOWLEDGED", actor, at);
         findings.put(findingId, acked);
+        acknowledgements.computeIfAbsent(findingId, k -> new ArrayList<>()).add(new AcknowledgementRow(findingId, actor, at, note));
         return Optional.of(acked);
+    }
+
+    @Override
+    public Map<String, AcknowledgementRow> latestAcknowledgements(Collection<String> findingIds) {
+        acknowledgementReads++;
+        Map<String, AcknowledgementRow> out = new LinkedHashMap<>();
+        for (String id : findingIds) {
+            List<AcknowledgementRow> rows = acknowledgements.get(id);
+            if (rows != null && !rows.isEmpty()) out.put(id, rows.get(rows.size() - 1));
+        }
+        return out;
     }
 
     @Override

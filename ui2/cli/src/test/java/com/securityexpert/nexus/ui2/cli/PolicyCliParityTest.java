@@ -152,6 +152,25 @@ class PolicyCliParityTest {
         });
     }
 
+    private static final Path CALENDAR_CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+            "RuleUsageLedgerCalendarController.java");
+
+    @Test
+    @DisplayName("the usage ledger calendar command sends the route of RuleUsageLedgerCalendarController and its days parameter")
+    void ruleUsageLedgerCalendar(@TempDir Path home) throws Exception {
+        String source = Files.readString(CALENDAR_CONTROLLER, StandardCharsets.UTF_8);
+        assertTrue(source.contains("@GetMapping(\"/api/v2/policy/policies/{id}/rule-usage-ledger/calendar\")"), "the controller route moved; extend PolicyCli");
+        assertTrue(source.contains("@RequestParam(name = \"days\""), "the controller's parameter name changed; extend PolicyCli");
+        assertTrue(PolicyCli.names().contains("rule-usage-ledger-calendar"));
+        withServer(home, "{\"ok\":true}", (cli, seen) -> {
+            var plain = one(cli, seen, "rule-usage-ledger-calendar", POLICY);
+            assertEquals("GET /policies/{id}/rule-usage-ledger/calendar", plain.route());
+            assertNull(plain.query());
+            assertEquals("days=60", one(cli, seen, "rule-usage-ledger-calendar", POLICY, "60").query());
+            assertNull(one(cli, seen, "rule-usage-ledger-calendar", POLICY, "-").query());
+        });
+    }
+
     @Test
     @DisplayName("query strings are exactly the controller's parameter names; '-' means not given; values are URL-encoded")
     void queries(@TempDir Path home) throws Exception {
@@ -282,10 +301,11 @@ class PolicyCliParityTest {
         }
         String usage = stdout.toString(StandardCharsets.UTF_8);
         List<String> names = PolicyCli.names();
-        assertEquals(commands().size() + extraCommands().size(), names.size());
+        // The table's commands, the extra commands, and the usage ledger calendar (own controller, own test above).
+        assertEquals(commands().size() + extraCommands().size() + 1, names.size());
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name");
         for (String name : names) {
-            assertTrue(name.startsWith("policy-"), name);
+            assertTrue(name.startsWith("policy-") || name.equals("rule-usage-ledger-calendar"), name);
             assertFalse(List.of("policy", "policy-set", "policy-collect").contains(name), name + " collides with an existing command");
             assertTrue(usage.contains("  " + name + " ") || usage.contains("  " + name + "\n"), "the usage text does not list " + name);
         }

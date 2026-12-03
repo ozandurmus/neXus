@@ -1,0 +1,204 @@
+import { render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ThemeProvider } from "@mui/material/styles";
+
+import type { EventTriggerStatus, EventTriggerStatusUnitRow } from "../src/auth/adminApi";
+import { tabFromUrl } from "../src/screens/OperationsScreen";
+import { EventTriggerStatusBody, EventTriggerStatusView, moreLine } from "../src/screens/eventtrigger/EventTriggerStatusView";
+import { describeKillSwitchBanner } from "../src/screens/eventtrigger/eventTriggerModel";
+import { m3Theme } from "../src/theme/m3Theme";
+
+const NOW = new Date("2026-12-01T12:00:00Z");
+const NO_SOURCE_SENTENCE = "No event source is configured; policy is collected on the 6-hourly schedule only";
+const FALLBACK = "The scheduled collection at 00:00, 06:00, 12:00 and 18:00 (Europe/Istanbul) remains the fallback: an event only starts an earlier collection and never replaces a scheduled one.";
+
+function withTheme(node: React.ReactElement) {
+  return <ThemeProvider theme={m3Theme}>{node}</ThemeProvider>;
+}
+
+function unit(over: Partial<EventTriggerStatusUnitRow> = {}): EventTriggerStatusUnitRow {
+  return {
+    unitKind: "DOMAIN", displayName: "DOM-TANGO-04", vendor: "checkpoint", livenessState: "CONNECTED", livenessHealthy: true,
+    lastDeviceEventAt: "2026-12-01T11:45:00Z", lastReceivedAt: "2026-12-01T11:46:00Z", lastPolicyCollectedAt: "2026-12-01T11:50:00Z",
+    pendingDeferState: "NONE", pendingStatusText: null, triggerDueAt: null,
+    noChangeEventsFlag: false, noChangeEventsCode: null, noChangeEventsMessage: null, noChangeEventsAlarm: false, ...over,
+  };
+}
+
+function status(over: Partial<EventTriggerStatus> = {}): EventTriggerStatus {
+  return {
+    masked: true,
+    generatedAt: NOW.toISOString(),
+    killSwitch: { globalEnabled: true, haltedVendors: [], haltedVendorsMore: 0, haltedSources: [], haltedSourcesMore: 0, failClosedUnknown: false },
+    sourceStatusAvailable: true,
+    eventSourceConfigured: true,
+    emptyStateMessage: null,
+    fallbackMessage: FALLBACK,
+    sources: [
+      { sourceRef: "EVSRC-0A1B2C3D4E", vendor: "checkpoint", transport: "TLS_MUTUAL", livenessState: "CONNECTED", livenessHealthy: true, lastEventAt: "2026-12-01T11:55:00Z", lastHeartbeatAt: null },
+    ],
+    sourcesMore: 0,
+    projection: {
+      masked: true,
+      projectedAt: NOW.toISOString(),
+      units: [unit()],
+      fleetCoverageByVendor: { checkpoint: { vendor: "checkpoint", healthyLiveUnits: 1, totalUnits: 1 } },
+    },
+    unitsMore: 0,
+    traffic: { countedSince: "2026-12-01T06:00:00Z", unenrolledRfc1918: 12, unenrolledOtherIpv4: 3, unenrolledIpv6: 0, refusedRateLimited: 7, refusedQueueFull: 1, refusedFloodFuse: 0 },
+    ...over,
+  };
+}
+
+function stubStatus(body: unknown, code = 200) {
+  vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify(body), { status: code }))));
+}
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+describe("Operations > Event trigger", () => {
+  it("is the seventh Operations tab and opens at tab=event-trigger", () => {
+    expect(tabFromUrl("event-trigger")).toEqual({ tab: 6, pill: null });
+  });
+
+  it("fresh install: reads the fail-closed, no-source state in words and shows nothing green", async () => {
+    stubStatus(status({
+      killSwitch: { globalEnabled: false, haltedVendors: [], haltedVendorsMore: 0, haltedSources: [], haltedSourcesMore: 0, failClosedUnknown: true },
+      eventSourceConfigured: false,
+      emptyStateMessage: NO_SOURCE_SENTENCE,
+      sources: [],
+      projection: { masked: false, projectedAt: NOW.toISOString(), units: [], fleetCoverageByVendor: {} },
+      traffic: null,
+    }));
+    const { container } = render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByText(NO_SOURCE_SENTENCE)).toBeInTheDocument();
+    const banner = screen.getByTestId("event-trigger-kill-switch-banner");
+    expect(banner).toHaveAttribute("data-kill-switch-state", "UNKNOWN");
+    expect(banner).toHaveTextContent("Kill-switch settings unavailable: the trigger is fail-closed");
+    expect(banner).not.toHaveTextContent(/\benabled\b/i);
+    expect(container.querySelector("[data-pill='ok']")).toBeNull();
+    expect(screen.getByText("Refused and unenrolled traffic not measured")).toBeInTheDocument();
+    expect(screen.getByTestId("event-trigger-fallback")).toHaveTextContent(FALLBACK);
+  });
+
+  it("a permitting kill switch with no event source is neutral, never the green ACTIVE", async () => {
+    stubStatus(status({ eventSourceConfigured: false, emptyStateMessage: NO_SOURCE_SENTENCE, sources: [],
+      projection: { masked: false, projectedAt: NOW.toISOString(), units: [], fleetCoverageByVendor: {} } }));
+    const { container } = render(withTheme(<EventTriggerStatusView now={NOW} />));
+    await screen.findByText(NO_SOURCE_SENTENCE);
+    const banner = screen.getByTestId("event-trigger-kill-switch-banner");
+    expect(banner).toHaveTextContent("NO EVENT SOURCE");
+    expect(banner.querySelector("[data-pill='ok']")).toBeNull();
+    expect(container.querySelector("[data-pill='ok']")).toBeNull();
+  });
+
+  it("an unreadable event source status is UNKNOWN: no 'not configured' claim and no green", async () => {
+    stubStatus(status({ sourceStatusAvailable: false, eventSourceConfigured: false, sources: [],
+      projection: { masked: false, projectedAt: NOW.toISOString(), units: [], fleetCoverageByVendor: {} } }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByText("Event source status unavailable")).toBeInTheDocument();
+    expect(screen.queryByText(NO_SOURCE_SENTENCE)).toBeNull();
+    expect(screen.getByTestId("event-trigger-kill-switch-banner")).toHaveTextContent("SOURCE STATUS UNKNOWN");
+  });
+
+  it("renders every liveness state of the event sources with its words and the age of the evidence", () => {
+    const states = ["CONNECTED", "HEARTBEAT_OK", "DISCONNECTED", "HEARTBEAT_STALE", "PASSIVE_NO_HEARTBEAT", "DEGRADED", "UNKNOWN"];
+    const sources = states.map((state, i) => ({
+      sourceRef: `EVSRC-00000000${i}`, vendor: "checkpoint", transport: "RELAY_HTTPS", livenessState: state,
+      livenessHealthy: state === "CONNECTED" || state === "HEARTBEAT_OK",
+      lastEventAt: "2026-12-01T11:00:00Z", lastHeartbeatAt: state === "HEARTBEAT_STALE" ? "2026-12-01T10:00:00Z" : null,
+    }));
+    render(withTheme(<EventTriggerStatusBody data={status({ sources })} now={NOW} />));
+    states.forEach((state, i) => {
+      const row = screen.getByTestId(`event-trigger-source-${i}`);
+      const cell = row.querySelector("td[data-liveness-state]");
+      expect(cell).toHaveAttribute("data-liveness-state", state);
+      expect(cell).toHaveTextContent(state);
+    });
+    const stale = screen.getByTestId("event-trigger-source-3");
+    expect(stale).toHaveTextContent("Event pipeline stalled");
+    expect(stale).toHaveTextContent("2 h ago");
+    expect(stale.querySelector("[data-pill='ok']")).toBeNull();
+    // UNKNOWN is never rendered like healthy.
+    const unknown = screen.getByTestId("event-trigger-source-6");
+    expect(unknown.querySelector("[data-pill='ok']")).toBeNull();
+    expect(unknown).toHaveTextContent("Event pipeline liveness unknown");
+    expect(screen.getByTestId("event-trigger-source-4")).toHaveTextContent("No heartbeat configured");
+  });
+
+  it("shows the per-unit state words: debouncing, dispatched, deferred reasons and cooling down", () => {
+    const rows = [
+      unit({ displayName: "DOM-A-01", pendingDeferState: "DEBOUNCING", pendingStatusText: "Change detected — collection debouncing" }),
+      unit({ displayName: "DOM-A-02", pendingDeferState: "DISPATCHED" }),
+      unit({ displayName: "DOM-A-03", pendingDeferState: "DEFERRED_BACKUP_WINDOW" }),
+      unit({ displayName: "DOM-A-04", pendingDeferState: "DEFERRED_SOURCE_BUSY" }),
+      unit({ displayName: "DOM-A-05", pendingDeferState: "COOLING_DOWN" }),
+      unit({ displayName: "DOM-A-06" }),
+      unit({ displayName: "DOM-A-07", pendingDeferState: "SOMETHING_NEW" as never }),
+    ];
+    render(withTheme(<EventTriggerStatusBody data={status({ projection: {
+      masked: true, projectedAt: NOW.toISOString(), units: rows, fleetCoverageByVendor: { checkpoint: { vendor: "checkpoint", healthyLiveUnits: 7, totalUnits: 7 } } } })} now={NOW} />));
+    const expected = ["DEBOUNCING", "DISPATCHED", "DEFERRED_BACKUP_WINDOW", "DEFERRED_SOURCE_BUSY", "COOLING_DOWN", "NONE", "UNKNOWN"];
+    expected.forEach((state, i) => {
+      const cell = screen.getByTestId(`event-trigger-row-${i}`).querySelector("td[data-pending-state]");
+      expect(cell).toHaveAttribute("data-pending-state", state);
+    });
+    expect(screen.getByTestId("event-trigger-row-2")).toHaveTextContent("Held for 01:45–03:00 backup window");
+    expect(screen.getByTestId("event-trigger-row-4")).toHaveTextContent("Cooling down");
+    expect(screen.getByTestId("event-trigger-row-5")).toHaveTextContent("Idle");
+  });
+
+  it("says what every traffic count counts and writes an unreadable count UNKNOWN", () => {
+    render(withTheme(<EventTriggerStatusBody data={status({ traffic: { countedSince: "2026-12-01T06:00:00Z", unenrolledRfc1918: 12, unenrolledOtherIpv4: 3,
+      unenrolledIpv6: -1, refusedRateLimited: 7, refusedQueueFull: 1, refusedFloodFuse: 0 } })} now={NOW} />));
+    const card = screen.getByTestId("event-trigger-traffic");
+    expect(card).toHaveTextContent("Counted since");
+    expect(screen.getByTestId("traffic-unenrolled-rfc1918")).toHaveTextContent("12Dropped from unenrolled senders with a private (RFC 1918) address");
+    expect(screen.getByTestId("traffic-refused-rate")).toHaveTextContent("7Frames refused by the rate limit");
+    expect(screen.getByTestId("traffic-refused-flood")).toHaveTextContent("0Frames refused while the flood fuse was tripped");
+    expect(screen.getByTestId("traffic-unenrolled-ipv6")).toHaveTextContent("UNKNOWN");
+  });
+
+  it("prints +N more for capped lists and in the halted kill-switch lists", () => {
+    expect(moreLine(0, "units")).toBeNull();
+    expect(moreLine(null, "units")).toBeNull();
+    expect(moreLine(13, "units")).toBe("+13 more units not shown");
+    render(withTheme(<EventTriggerStatusBody data={status({
+      sourcesMore: 4, unitsMore: 13,
+      killSwitch: { globalEnabled: true, haltedVendors: ["paloalto"], haltedVendorsMore: 2, haltedSources: ["EVSRC-1"], haltedSourcesMore: 5, failClosedUnknown: false },
+    })} now={NOW} />));
+    expect(screen.getByTestId("event-trigger-sources-more")).toHaveTextContent("+4 more event sources not shown");
+    expect(screen.getByTestId("event-trigger-units-more")).toHaveTextContent("+13 more units not shown");
+    const banner = screen.getByTestId("event-trigger-kill-switch-banner");
+    expect(banner).toHaveTextContent("+2 more");
+    expect(banner).toHaveTextContent("+5 more");
+    expect(banner).toHaveAttribute("data-kill-switch-state", "PARTIAL_HALTED");
+  });
+
+  it("a global halt is worded as halted", () => {
+    const banner = describeKillSwitchBanner({ globalEnabled: false, haltedVendors: [], haltedSources: [], failClosedUnknown: false });
+    expect(banner.status).toBe("GLOBAL_HALTED");
+  });
+
+  it("states: loading, error with Retry, restricted, malformed", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => new Promise(() => {})));
+    const first = render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(screen.getByText("Reading event trigger status…")).toBeInTheDocument();
+    first.unmount();
+
+    stubStatus({ code: "BOOM", message: "The store is down." }, 503);
+    const second = render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByText("Event trigger status is unavailable")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    second.unmount();
+
+    stubStatus({ error: "ACTION_REFUSED" }, 403);
+    const third = render(withTheme(<EventTriggerStatusView now={NOW} />));
+    expect(await screen.findByText("Event trigger status is not available for this role")).toBeInTheDocument();
+    third.unmount();
+
+    stubStatus({ unexpected: true });
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    await waitFor(() => expect(screen.getByText("Event trigger status is unavailable")).toBeInTheDocument());
+  });
+});

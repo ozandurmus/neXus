@@ -107,6 +107,11 @@ public final class PolicyPrivacy {
         if (!(value instanceof String text)) return "Withheld in AIView";
         if (text.isEmpty()) return text;
         if (Set.of("usageReasons", "unusedReasons", "usageGaps").contains(key)) return PolicyDomainIndex.REASONS.contains(text) ? text : "UNKNOWN";
+        // Gateway day calendar (RouLedgerCalendar): dates and closed words only.
+        if (key.equals("ledgerDay")) return text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}") ? text : "";
+        if (key.equals("gatewayWords")) return RouLedgerCalendar.GATEWAY_WORDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("dayState")) return RouLedgerCalendar.DAY_STATE_WORDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("dayQuality")) return RouLedgerCalendar.DAY_QUALITY_WORDS.contains(text) ? text : RouLedgerCalendar.NOT_MEASURED;
         if (key.equals("resolution")) return text.equals("DOMAIN_INVENTORY") ? text : "UNKNOWN";
         if (key.equals("memberStatus")) return Set.of("RESOLVED", "UNKNOWN").contains(text) ? text : "UNKNOWN";
         if (key.equals("memberId")) return names.maskPolicyName("member", text);

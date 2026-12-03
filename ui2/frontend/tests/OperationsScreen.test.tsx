@@ -40,6 +40,11 @@ function stubFetch(devices: unknown[], summary: unknown | null) {
         last_run_at: null, changed_by: "USR-0a1b2c3d4e", changed_at: "2026-11-10T18:05:00Z", reason: null }] });
     if (url === "/api/v2/system-logs/health") return json(503, { code: "SYSTEM_HEALTH_READ_FAILED", message: "The device health read failed." });
     if (url === "/api/v2/scripts") return json(200, { scripts: [] });
+    if (url === "/api/v2/event-trigger/status") return json(200, { masked: false, generatedAt: "2026-12-01T12:00:00Z",
+      killSwitch: { globalEnabled: false, haltedVendors: [], haltedVendorsMore: 0, haltedSources: [], haltedSourcesMore: 0, failClosedUnknown: true },
+      sourceStatusAvailable: true, eventSourceConfigured: false, emptyStateMessage: "No event source is configured; policy is collected on the 6-hourly schedule only",
+      fallbackMessage: "The scheduled collection at 00:00, 06:00, 12:00 and 18:00 (Europe/Istanbul) remains the fallback.", sources: [], sourcesMore: 0,
+      projection: { masked: false, projectedAt: "2026-12-01T12:00:00Z", units: [], fleetCoverageByVendor: {} }, unitsMore: 0, traffic: null });
     return json(200, {});
   }));
 }
@@ -51,6 +56,7 @@ const TABS = [
   { label: "Jobs", marker: "All jobs" },
   { label: "Device health", marker: "Device health could not be read" },
   { label: "Script execution", marker: "No scripts registered yet" },
+  { label: "Event trigger", marker: "No event source is configured; policy is collected on the 6-hourly schedule only" },
 ];
 
 describe("OperationsScreen tabs", () => {
@@ -70,12 +76,12 @@ describe("OperationsScreen tabs", () => {
     }
   });
 
-  it("has six tabs, the fleet's live activity only: Scheduled jobs and Platform status are Administration pages (PO 2026-11-13 amendment)", async () => {
+  it("has seven tabs, the fleet's live activity only: Scheduled jobs and Platform status are Administration pages (PO 2026-11-13 amendment)", async () => {
     stubFetch([], null);
     render(withTheme(<OperationsScreen />));
     await screen.findByText("No HA pair or cluster enrolled");
     const tablist = screen.getByRole("tablist", { name: "Operations sections" });
-    expect(within(tablist).getAllByRole("tab").map(t => t.textContent)).toEqual(["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution"]);
+    expect(within(tablist).getAllByRole("tab").map(t => t.textContent)).toEqual(["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution", "Event trigger"]);
     expect(screen.queryByRole("tab", { name: "Scheduled jobs" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Platform status" })).toBeNull();
   });

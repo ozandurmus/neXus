@@ -14,6 +14,9 @@ import java.util.List;
  * adds, renames or corrects a parameter. The output is the server's answer, so the server's aiview projection is the CLI's
  * output; {@code policy-hygiene-csv}, {@code policy-insights-csv} and {@code policy-rules-csv} print the CSV body as it came.
  *
+ * <p>{@code rule-usage-ledger-calendar} is the one command of the usage ledger screen's own controller
+ * ({@code RuleUsageLedgerCalendarController}); it lives in this table because it is a policy read on the same base route.</p>
+ *
  * <p>Out of scope here (they have their own controllers): policy changes, policy collection, install monitoring and policy
  * lookup. The existing {@code policy}, {@code policy-set} and {@code policy-collect} (backups, collection) keep their names.</p>
  */
@@ -68,7 +71,9 @@ final class PolicyCli {
             new Command("policy-domain-installation", "/domains/{id}/installation", "domainId", 1, new String[] {"source", "page", "q", "policy", "sort", "order"}, "installation targets of a domain"),
             new Command("policy-domain-unused", "/domains/{id}/unused", "domainId", 1, new String[] {"source", "page"}, "unused objects of a domain"),
             new Command("policy-domain-gateways", "/domains/{id}/gateways", "domainId", 1, new String[] {"source", "page"}, "gateways of a domain"),
-            new Command("policy-domain-hits", "/domains/{id}/hits", "domainId", 1, new String[] {"source", "page"}, "rule hits of a domain"));
+            new Command("policy-domain-hits", "/domains/{id}/hits", "domainId", 1, new String[] {"source", "page"}, "rule hits of a domain"),
+            new Command("rule-usage-ledger-calendar", "/policies/{id}/rule-usage-ledger/calendar", "policyId", 0, new String[] {"days"},
+                    "rule object usage ledger: COVERED, UNKNOWN or NO_UPLOAD per enrolled gateway and day, and the unattributable-row ratio per day (days 1 to 90, default 35)"));
 
     private final NexusSessionCli cli;
 

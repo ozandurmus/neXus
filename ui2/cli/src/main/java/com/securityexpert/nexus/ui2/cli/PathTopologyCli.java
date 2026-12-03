@@ -186,7 +186,7 @@ final class PathTopologyCli {
                 HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n", StandardCharsets.UTF_8));
     }
 
-    private static String jsonBody(String argument, String usage) throws IOException {
+    static String jsonBody(String argument, String usage) throws IOException {
         if (argument == null || argument.isBlank() || argument.equals("@")) {
             throw new IllegalArgumentException("usage: " + usage);
         }
@@ -200,7 +200,7 @@ final class PathTopologyCli {
         return argument;
     }
 
-    private static String opaqueId(String value, String usage) {
+    static String opaqueId(String value, String usage) {
         if (value == null || value.equals("-") || value.equals(".") || value.equals("..") || !OPAQUE_ID.matcher(value).matches()) {
             throw new IllegalArgumentException("usage: " + usage);
         }

@@ -150,6 +150,7 @@ modules:
       - "/api/v2/devices/*/support-bundles"
       - "/api/v2/system-logs"
       - "/api/v2/log-findings"
+      - "/api/v2/event-trigger"
       - "/api/v2/log-templates"
       - "/api/v2/log-suppressions"
       - "/api/v2/config/log-detection"

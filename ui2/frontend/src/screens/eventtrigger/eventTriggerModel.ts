@@ -18,7 +18,9 @@ export type PendingDeferState =
   | "DEBOUNCING"
   | "DEFERRED_SOURCE_BUSY"
   | "DEFERRED_BACKUP_WINDOW"
-  | "DEFERRED_WINDOW_GUARD";
+  | "DEFERRED_WINDOW_GUARD"
+  | "DISPATCHED"
+  | "COOLING_DOWN";
 
 export type KnownLivenessState =
   | "CONNECTED"
@@ -77,6 +79,9 @@ export interface EventTriggerKillSwitchSummary {
   readonly haltedVendors: readonly string[];
   readonly haltedSources: readonly string[];
   readonly failClosedUnknown: boolean;
+  /** Halted vendors / sources the server left out of the capped lists ("+N more"). */
+  readonly haltedVendorsMore?: number;
+  readonly haltedSourcesMore?: number;
 }
 
 export interface LivenessMeta {
@@ -216,6 +221,20 @@ const PENDING_DEFER_META: Readonly<Record<PendingDeferState, Omit<PendingDeferMe
     tone: "warn",
     isPending: true,
     defaultDetail: "Held for scheduled collection window guard (DEFERRED_WINDOW_GUARD)",
+  },
+  DISPATCHED: {
+    state: "DISPATCHED",
+    badgeLabel: "DISPATCHED",
+    tone: "brand",
+    isPending: true,
+    defaultDetail: "Collection dispatched for the detected change",
+  },
+  COOLING_DOWN: {
+    state: "COOLING_DOWN",
+    badgeLabel: "COOLING_DOWN",
+    tone: "neutral",
+    isPending: true,
+    defaultDetail: "Cooling down after a triggered collection (COOLING_DOWN)",
   },
 };
 
@@ -397,6 +416,11 @@ export function summarizeKillSwitchSettings(
   };
 }
 
+/** `, +N more` for a capped list; nothing when no entry was left out. */
+export function moreSuffix(more: number | null | undefined): string {
+  return typeof more === "number" && Number.isInteger(more) && more > 0 ? `, +${more} more` : "";
+}
+
 export type KillSwitchBannerStatus = "ACTIVE" | "GLOBAL_HALTED" | "PARTIAL_HALTED" | "UNKNOWN";
 
 export interface KillSwitchBannerMeta {
@@ -419,8 +443,8 @@ export function describeKillSwitchBanner(
       status: "UNKNOWN",
       pillLabel: "UNKNOWN",
       tone: "unknown",
-      title: "Event-trigger kill-switch state unknown (failing closed)",
-      detail: "Kill-switch settings snapshot is unavailable. New event-triggered submissions and unclaimed exemption claims are halted fail-closed; scheduled 6h policy and 00:00 daily configuration runs remain unaffected.",
+      title: "Kill-switch settings unavailable: the trigger is fail-closed",
+      detail: "The kill-switch settings cannot be read, so the event trigger is failing closed: no event starts a collection and unclaimed exemption claims are halted. Scheduled 6h policy and 00:00 daily configuration runs remain unaffected.",
     };
   }
   if (!summary.globalEnabled) {
@@ -436,11 +460,13 @@ export function describeKillSwitchBanner(
   const haltedSources = summary.haltedSources ?? [];
   if (haltedVendors.length > 0 || haltedSources.length > 0) {
     const parts: string[] = [];
+    const vendorsMore = moreSuffix(summary.haltedVendorsMore);
+    const sourcesMore = moreSuffix(summary.haltedSourcesMore);
     if (haltedVendors.length > 0) {
-      parts.push(`Halted vendors: ${haltedVendors.map(eventTriggerVendorLabel).join(", ")}`);
+      parts.push(`Halted vendors: ${haltedVendors.map(eventTriggerVendorLabel).join(", ")}${vendorsMore}`);
     }
     if (haltedSources.length > 0) {
-      parts.push(`Halted sources: ${haltedSources.join(", ")}`);
+      parts.push(`Halted sources: ${haltedSources.join(", ")}${sourcesMore}`);
     }
     return {
       status: "PARTIAL_HALTED",

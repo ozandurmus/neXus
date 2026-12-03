@@ -19,6 +19,7 @@ import { PolicyInstallMonitoringPanel } from "./PolicyInstallMonitoringPanel";
 import { StaticRoutePreviewPanel } from "./StaticRoutePreviewPanel";
 import { ScriptExecutionPanel } from "./ScriptExecutionPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
+import { EventTriggerStatusView } from "./eventtrigger/EventTriggerStatusView";
 import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { useJobWindow } from "../shell/JobWindow";
 import { getJobStats, getCpFailoverRun, listDevices, listCpFailoverSummary, listFailoverIncidents, newBusinessHoursAckScope, runCpFailoverReadiness, type BusinessHoursAckScope, type CpFailoverSummary, type DeviceSummary, type FailoverIncidents } from "../auth/adminApi";
@@ -35,7 +36,7 @@ import Button from "@mui/material/Button";
  * of 2026-11-13; the PO's amendment of that day made them Administration pages, so Operations is the fleet's live activity
  * only, and their `tab=` addresses are rewritten to those pages the same way.
  */
-const TAB_SLUGS = ["ha", "jobs", "health", "policy-install", "routes", "script-execution"] as const;
+const TAB_SLUGS = ["ha", "jobs", "health", "policy-install", "routes", "script-execution", "event-trigger"] as const;
 /**
  * `?tab=<slug>` to a tab index and, for the retired Queue / History routes, the pill that stands for them. A job link
  * that names only `?job=<id>` (roadmap 3.6) lands on Jobs, where the id is opened; the tab slug wins when both are given.
@@ -49,6 +50,7 @@ export function tabFromUrl(slug: string | null, jobId: string | null = null): { 
     case "policy-install": return { tab: 3, pill: null };
     case "routes": return { tab: 4, pill: null };
     case "script-execution": return { tab: 5, pill: null };
+    case "event-trigger": return { tab: 6, pill: null };
     case "ha": return { tab: 0, pill: null };
     default: return jobId ? { tab: 1, pill: null } : { tab: 0, pill: null };
   }
@@ -358,6 +360,8 @@ export function OperationsScreen() {
           { label: "Policy installation", panel: <PolicyInstallMonitoringPanel /> },
           { label: "Static routes", panel: <StaticRoutePreviewPanel /> },
           { label: "Script execution", panel: <ScriptExecutionPanel /> },
+          // Read-only status of the policy-change event trigger: kill switch, event source liveness, per-unit state.
+          { label: "Event trigger", panel: <EventTriggerStatusView /> },
         ]}
       />
     </ScreenRoot>
