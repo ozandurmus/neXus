@@ -38,6 +38,12 @@ def outcome(ops, text):
     ("error: interrupted\n\n[argon] exit=1 head=abc x\n", "INFRA_ERROR"),
     ("the run was interrupted by a test\n[argon] exit=1 head=abc x\n", "FAILED"),
     ("RESOURCE_EXHAUSTED: quota\n[argon] exit=1 head=abc x\n", "QUOTA"),
+    ("[argon] exit=143 head=abc x\n", "SIGNAL_KILLED"),
+    ("[argon] exit=137 head=abc x\n", "SIGNAL_KILLED"),
+    ("[argon] exit=128+15 head=abc x\n", "SIGNAL_KILLED"),
+    ("[argon] exit=128+9 head=abc x\n", "SIGNAL_KILLED"),
+    ("Claude AI usage limit reached|1796169600\n[argon] exit=143 head=abc x\n", "USAGE_LIMIT"),
+    ("You've hit your 5-hour limit · resets 3am (Europe/Istanbul)\n[argon] exit=137 head=abc x\n", "USAGE_LIMIT"),
     ("some failure\n[argon] exit=1 head=abc x\n", "FAILED"),
     ("some failure\n[argon] exit=2 head=abc x\n", "FAILED"),
 ])
@@ -589,3 +595,141 @@ def test_p1_port_and_fix_lanes_stay_on_claude_when_claude_has_quota(ops):
     for name in ("20261126-1300-G5-D5-p1-product", "20261126-1300-G5-D5-port-x", "20261126-1300-G5-D5-fix-y"):
         out = start(ops, name, "base=main\n", agy_only=False)
         assert "gemini-4-" not in out, (name, out)
+
+
+# ---- failure class 27: signal-killed lane (SIGTERM 143 / SIGKILL 137) saves WIP and continues once -------------------
+
+def _make_lane_wt(ops, name=LANE, base="main"):
+    wt = ops.codo / f"nexus-q-{name}"
+    ops.git(ops.repo, "worktree", "add", "-q", "-b", f"lane/q-{name}", str(wt), base)
+    return wt
+
+
+@pytest.mark.parametrize("code", ["143", "137"])
+def test_signal_killed_with_changes_commits_wip_and_queues_continuation(ops, code):
+    wt = _make_lane_wt(ops)
+    (wt / "README.md").write_text("edited by killed lane\n")
+    (wt / "new_file.txt").write_text("untracked work\n")
+    meta = ("base=main\nengine=claude\nclaude_model=opus\neffort=high\nprio=1\n"
+            "allow_paths=1\napproved=po 2026-12-01\nlabel=L1-1\nall_time=1\nqueued_as=p1-sample\n")
+    brief_path = ops.write_lane(LANE, f"[argon] exit={code} head=abc x", meta=meta, age_s=60)
+    brief_path.write_text("original task brief\n")
+
+    out = finish(ops)
+    queued = list(ops.lq.glob("*.brief"))
+    assert len(queued) == 1
+    new_lane = queued[0].stem
+    assert f"SIGNAL-KILLED {LANE} exit={code} -> WIP saved, continued as {new_lane}" in out
+    assert "ALERT FAILED" not in out and not (ops.lq / "PAUSED").exists() and gate_calls(ops) == []
+    assert (ops.lq / "done" / f"{LANE}.outcome").read_text().strip() == "SIGNAL_KILLED_REQUEUED"
+
+    # WIP commit landed on the lane branch with both tracked and untracked changes, and old worktree was cleaned up.
+    assert ops.git(ops.repo, "log", "-1", "--pretty=%s", f"lane/q-{LANE}") == f"WIP {LANE}: saved after signal exit {code}"
+    assert ops.git(ops.repo, "show", f"lane/q-{LANE}:new_file.txt") == "untracked work"
+    assert not wt.exists()
+
+    # Continuation brief starts with the WIP notice followed by the original brief; meta keeps engine/model/prio, drops class 6 keys.
+    cont_brief = queued[0].read_text()
+    assert cont_brief.startswith("CONTINUATION: the previous run was killed by a signal; its work is in HEAD (WIP commit); do not start over")
+    assert cont_brief.endswith("original task brief\n")
+    cont_meta = queued[0].with_suffix(".meta").read_text()
+    assert f"base=lane/q-{LANE}\n" in cont_meta and f"continuation_of={LANE}\n" in cont_meta
+    for kept in ("engine=claude\n", "claude_model=opus\n", "effort=high\n", "prio=1\n"):
+        assert kept in cont_meta
+    for dropped in ("allow_paths", "approved", "label=", "all_time=", "queued_as="):
+        assert dropped not in cont_meta
+
+    # Starting the continuation lane checks out the WIP commit in its new worktree.
+    agy_env(ops, 0)
+    r = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert r.returncode == 0, r.stderr
+    assert (ops.codo / f"nexus-q-{new_lane}" / "new_file.txt").read_text() == "untracked work\n"
+    assert (ops.codo / f"nexus-q-{new_lane}" / "README.md").read_text() == "edited by killed lane\n"
+
+
+def test_signal_killed_clean_tree_queues_continuation_from_base_unchanged(ops):
+    wt = _make_lane_wt(ops)
+    base_sha = ops.git(ops.repo, "rev-parse", "main")
+    meta = "base=main\nengine=agy\nmodel=gemini-4-neon-medium\nprio=1\nallow_paths=1\napproved=po\n"
+    brief_path = ops.write_lane(LANE, "[argon] exit=143 head=abc x", meta=meta, age_s=900)
+    brief_path.write_text("clean tree brief\n")
+
+    out = finish(ops)
+    queued = list(ops.lq.glob("*.brief"))
+    assert len(queued) == 1
+    new_lane = queued[0].stem
+    assert f"SIGNAL-KILLED {LANE} exit=143 -> clean tree, continued as {new_lane}" in out
+    assert "ALERT FAILED" not in out and not wt.exists()
+    assert ops.git(ops.repo, "rev-parse", "main") == base_sha
+    cont_meta = queued[0].with_suffix(".meta").read_text()
+    assert "base=main\n" in cont_meta and f"continuation_of={LANE}\n" in cont_meta
+    assert "engine=agy\n" in cont_meta and "model=gemini-4-neon-medium\n" in cont_meta and "prio=1\n" in cont_meta
+    assert "allow_paths" not in cont_meta and "approved" not in cont_meta
+    cont_brief = queued[0].read_text()
+    assert cont_brief.startswith("CONTINUATION: the previous run was killed by a signal")
+    assert cont_brief.endswith("clean tree brief\n")
+
+
+def test_signal_killed_clean_tree_with_prior_commit_keeps_lane_branch_as_base(ops):
+    wt = _make_lane_wt(ops)
+    (wt / "committed.txt").write_text("already committed\n")
+    ops.git(wt, "add", "committed.txt")
+    ops.git(wt, "commit", "-q", "-m", "partial work")
+    brief_path = ops.write_lane(LANE, "[argon] exit=137 head=abc x", meta="base=main\nengine=claude\n", age_s=900)
+    brief_path.write_text("prior commit brief\n")
+
+    finish(ops)
+    queued = list(ops.lq.glob("*.brief"))
+    assert len(queued) == 1
+    assert f"base=lane/q-{LANE}\n" in queued[0].with_suffix(".meta").read_text()
+    assert queued[0].read_text().startswith("CONTINUATION: the previous run was killed by a signal; its work is in HEAD (WIP commit); do not start over")
+
+
+def test_signal_killed_second_death_is_held_with_alert(ops):
+    wt1 = _make_lane_wt(ops)
+    (wt1 / "step1.txt").write_text("first run\n")
+    ops.write_lane(LANE, "[argon] exit=143 head=abc x", meta="base=main\nengine=claude\nclaude_model=opus\n", age_s=900)
+    finish(ops)
+
+    cont_brief = next(ops.lq.glob("*.brief"))
+    new_lane = cont_brief.stem
+    agy_env(ops, 0)
+    r = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert r.returncode == 0, r.stderr
+
+    wt2 = ops.codo / f"nexus-q-{new_lane}"
+    (wt2 / "step2.txt").write_text("second run before kill\n")
+    # The stub engine runs in a background nohup process that truncates and writes this log; wait for it to finish
+    # so it cannot overwrite the simulated death line below (a race that left the lane looking RUNNING).
+    nohup_log = ops.logs / f"q-{new_lane}.nohup"
+    for _ in range(100):
+        if nohup_log.exists() and nohup_log.read_text().strip():
+            break
+        time.sleep(0.1)
+    time.sleep(0.2)
+    nohup_log.write_text("\n[argon] exit=143 head=def x\n")
+
+    out = finish(ops, name=new_lane)
+    assert "ALERT HELD" in out and "second signal death" in out and "continued as" not in out
+    assert (ops.lq / "hold" / f"{new_lane}.brief").exists() and (ops.lq / "hold" / f"{new_lane}.meta").exists()
+    assert list(ops.lq.glob("*.brief")) == []
+    # Even on second death, uncommitted work was saved to the continuation branch before holding.
+    assert ops.git(ops.repo, "log", "-1", "--pretty=%s", f"lane/q-{new_lane}") == f"WIP {new_lane}: saved after signal exit 143"
+
+
+def test_signal_killed_with_usage_limit_text_takes_class_15_path(ops):
+    wt = _make_lane_wt(ops)
+    (wt / "dirty.txt").write_text("uncommitted\n")
+    reset = int(time.time()) + 5400
+    brief_path = ops.write_lane(LANE, "[argon] exit=143 head=abc x", age_s=3600,
+                                meta="base=main\nclaude_model=opus\nlabel=L1-1\nall_time=1\nqueued_as=x\n",
+                                report=f"Claude AI usage limit reached|{reset}")
+    brief_path.write_text("original usage limit brief\n")
+
+    out = finish(ops)
+    assert "USAGE LIMIT in" in out and "SIGNAL-KILLED" not in out
+    assert (ops.lq / f"{LANE}.brief").read_text() == "original usage limit brief\n"
+    assert (ops.lq / "done" / f"{LANE}.outcome").read_text().strip() == "USAGE_LIMIT_REQUEUED"
+    assert (ops.lq / "PAUSED_UNTIL").read_text().split()[0] == str(reset)
+    assert len(list(ops.lq.glob("*.brief"))) == 1
+    assert "WIP" not in ops.git(ops.repo, "log", "-1", "--pretty=%s")

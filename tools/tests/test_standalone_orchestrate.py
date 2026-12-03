@@ -565,3 +565,106 @@ def test_push_does_not_retry_a_real_refusal_and_gives_up_after_three_retries(mon
     with pytest.raises(SystemExit):
         sa._push_with_retry("origin", "x")
     assert sleeps == [10, 30, 60]
+
+
+# ------------------------------------------------------------------ class 35 / 36 (2026-12-02, PR 1566)
+
+class _Clock:
+    def __init__(self):
+        self.now = 0.0
+
+    def __call__(self):
+        return self.now
+
+    def sleep(self, seconds):
+        self.now += seconds
+
+
+def _roll(*items):
+    return json.dumps(list(items))
+
+
+def _item(name, status="COMPLETED", conclusion="SUCCESS"):
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion}
+
+
+def _gh_views(monkeypatch, *outputs):
+    queue = list(outputs)
+
+    def run(argv, **kwargs):
+        value = queue.pop(0) if len(queue) > 1 else queue[0]
+        return subprocess.CompletedProcess(argv, 0, value, "")
+
+    monkeypatch.setattr(sa.subprocess, "run", run)
+
+
+def test_missing_checks_after_reopen_push_one_empty_commit_then_pass(monkeypatch, capsys):
+    clock, pushed = _Clock(), []
+    monkeypatch.setattr(sa, "_rerun_missing_checks", lambda url, sleep=None: True)
+    _gh_views(monkeypatch, *([_roll()] * 20), _roll(_item("validate")))
+    sa._wait_for_checks("u", poll=15, empty_grace=120, sleep=clock.sleep, clock=clock,
+                        on_missing_push=lambda: pushed.append(1))
+    assert pushed == [1]
+    out = capsys.readouterr().out
+    assert out.count('"checks": "empty_commit"') == 1 and '"checks": "pass"' in out
+
+
+def test_missing_checks_still_empty_after_the_empty_commit_fail(monkeypatch):
+    clock, pushed = _Clock(), []
+    monkeypatch.setattr(sa, "_rerun_missing_checks", lambda url, sleep=None: True)
+    _gh_views(monkeypatch, _roll())
+    with pytest.raises(SystemExit, match="no pull request check appeared within 120 s"):
+        sa._wait_for_checks("u", poll=15, empty_grace=120, sleep=clock.sleep, clock=clock,
+                            on_missing_push=lambda: pushed.append(1))
+    assert pushed == [1] and clock.now >= 360
+
+
+def test_a_failed_reopen_pushes_the_empty_commit_without_waiting_a_second_grace(monkeypatch):
+    clock, pushed = _Clock(), []
+    monkeypatch.setattr(sa, "_rerun_missing_checks", lambda url, sleep=None: False)
+    _gh_views(monkeypatch, *([_roll()] * 12), _roll(_item("validate")))
+    sa._wait_for_checks("u", poll=15, empty_grace=120, sleep=clock.sleep, clock=clock,
+                        on_missing_push=lambda: pushed.append(1))
+    assert pushed == [1]
+
+
+def test_rerun_missing_checks_does_not_reopen_when_the_close_failed(monkeypatch):
+    calls = []
+    monkeypatch.setattr(sa.subprocess, "run",
+                        lambda cmd, **kw: calls.append(cmd) or subprocess.CompletedProcess(cmd, 1, "", "no"))
+    assert sa._rerun_missing_checks("u", sleep=lambda s: None) is False
+    assert [c[:3] for c in calls] == [["gh", "pr", "close"]]
+
+
+_JAVA, _JS = "Analyze (java-kotlin)", "Analyze (javascript-typescript)"
+
+
+def test_codeql_summary_pending_while_both_analyze_jobs_passed_is_satisfied(monkeypatch, capsys):
+    clock = _Clock()
+    _gh_views(monkeypatch, _roll(_item("validate"), _item("CodeQL", "QUEUED", ""), _item(_JAVA), _item(_JS)))
+    sa._wait_for_checks("u", poll=15, sleep=clock.sleep, clock=clock)
+    out = capsys.readouterr().out
+    assert clock.now == 0 and out.count('"checks": "codeql_summary_satisfied"') == 1 and '"checks": "pass"' in out
+
+
+@pytest.mark.parametrize("analyze", [
+    [_item(_JAVA), _item(_JS, "IN_PROGRESS", "")],
+    [_item(_JAVA), _item(_JS, conclusion="FAILURE")],
+    [_item(_JAVA)],
+    [],
+])
+def test_codeql_summary_is_kept_unless_every_analyze_job_passed(analyze):
+    rollup = [_item("validate"), _item("CodeQL", "QUEUED", ""), *analyze]
+    if len(analyze) == 1:                       # one Analyze job present and passed is satisfied; none is not
+        assert sa._codeql_summary_satisfied(rollup) is True
+    else:
+        assert sa._codeql_summary_satisfied(rollup) is False
+
+
+def test_codeql_summary_stays_blocking_in_the_gate_when_an_analyze_job_is_pending(monkeypatch):
+    clock = _Clock()
+    _gh_views(monkeypatch, _roll(_item("validate"), _item("CodeQL", "QUEUED", ""), _item(_JAVA),
+                                 _item(_JS, "IN_PROGRESS", "")))
+    monkeypatch.setattr(sa, "_rerun_pending_checks", lambda *a, **k: 0)
+    with pytest.raises(SystemExit, match="still pending"):
+        sa._wait_for_checks("u", timeout=60, poll=15, sleep=clock.sleep, clock=clock)

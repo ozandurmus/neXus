@@ -77,6 +77,9 @@ class ScriptCliParityTest {
                 new CommandSpec("/api/v2/scripts/runs/" + RUN_ID, new String[] {"script-run-show", RUN_ID}));
         table.put("GET /api/v2/scripts/runs/{id}/output",
                 new CommandSpec("/api/v2/scripts/runs/" + RUN_ID + "/output", new String[] {"script-output", RUN_ID}));
+        table.put("GET /api/v2/scripts/schedule-preview",
+                new CommandSpec("/api/v2/scripts/schedule-preview?schedule=0+3+*+*+*",
+                        new String[] {"script-schedule-preview", "0 3 * * *"}));
         return table;
     }
 
@@ -148,7 +151,7 @@ class ScriptCliParityTest {
         Map<String, CommandSpec> table = commands(scriptFile);
 
         List<String> routes = controllerRoutes();
-        assertEquals(11, routes.size(),
+        assertEquals(12, routes.size(),
                 "ScriptExecutionController mapping count changed; extend ScriptCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
@@ -295,6 +298,8 @@ class ScriptCliParityTest {
                 new String[] {"script-get", "bad/id"},
                 new String[] {"script-runs", "bad/id"},
                 new String[] {"script-output", "bad/id"},
+                new String[] {"script-schedule-preview"},
+                new String[] {"script-schedule-preview", "0 3 * * *", "extra"},
                 new String[] {"script-enable", "bad/id"},
                 new String[] {"script-disable", "bad/id"},
                 new String[] {"script-run", "bad/id"},
@@ -346,7 +351,7 @@ class ScriptCliParityTest {
         String usage = stdout.toString(StandardCharsets.UTF_8);
 
         List<String> names = ScriptCli.names();
-        assertEquals(11, names.size(), "expected 11 ScriptCli command words");
+        assertEquals(12, names.size(), "expected 12 ScriptCli command words");
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name in ScriptCli.names()");
         assertTrue(usage.contains("--mail-on-failure-only <true|false|on|off>"),
                 "usage output must document --mail-on-failure-only <true|false|on|off>");

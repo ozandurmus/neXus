@@ -25,6 +25,12 @@ import {
   type ScriptSummary,
 } from "../auth/adminApi";
 import { formatBytes } from "../shell/bytes";
+import {
+  ScriptSchedulePreview,
+  scheduleHelperText,
+  scheduleRefusedByPreview,
+  useScriptSchedulePreview,
+} from "./ScriptSchedulePreview";
 import { M3Button } from "../shell/M3Widgets";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
@@ -269,6 +275,7 @@ export function CreateScriptDialog({
   const parsedTimeout = Number(timeoutSeconds);
   const timeoutValid = Number.isInteger(parsedTimeout) && parsedTimeout >= 1 && parsedTimeout <= 3600;
   const scheduleError = validateFiveFieldCronShape(schedule);
+  const schedulePreview = useScriptSchedulePreview(schedule, scheduleError !== null, open);
   const canSubmit =
     !busy &&
     !extensionRefused &&
@@ -437,10 +444,13 @@ export function CreateScriptDialog({
               placeholder="0 2 * * *"
               value={schedule}
               onChange={(e) => setSchedule(e.target.value)}
-              error={scheduleError !== null}
+              error={scheduleError !== null || scheduleRefusedByPreview(schedulePreview)}
               helperText={
                 scheduleError ??
-                `minute hour day-of-month month day-of-week in ${scheduleZone} (leave blank for unscheduled)`
+                scheduleHelperText(
+                  schedulePreview,
+                  `minute hour day-of-month month day-of-week in ${scheduleZone} (leave blank for unscheduled)`,
+                )
               }
               InputProps={{ sx: { fontFamily: MONO } }}
             />
@@ -455,6 +465,7 @@ export function CreateScriptDialog({
               sx={{ minWidth: 180 }}
             />
           </Stack>
+          <ScriptSchedulePreview state={schedulePreview} scheduleZone={scheduleZone} />
 
           <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
             <TextField

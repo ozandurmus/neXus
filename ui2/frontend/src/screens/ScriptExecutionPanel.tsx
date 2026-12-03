@@ -46,6 +46,12 @@ import { actorLabel } from "../shell/presenters";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
 import { PillRow, StatusPill } from "../shell/StatusPill";
 import { Timestamp } from "../shell/Timestamp";
+import {
+  ScriptSchedulePreview,
+  scheduleHelperText,
+  scheduleRefusedByPreview,
+  useScriptSchedulePreview,
+} from "./ScriptSchedulePreview";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { CreateScriptDialog, CredentialRefsPicker, KindRefusalAlert } from "./ScriptCreateDialog";
@@ -487,6 +493,7 @@ function ScriptSettingsAndDetailCard({
   const timeoutValid = Number.isInteger(parsedTimeout) && parsedTimeout >= 1 && parsedTimeout <= 3600;
   const scheduleError = validateFiveFieldCronShape(schedule);
   const scheduleChanged = (schedule.trim() || null) !== (script.schedule ?? null);
+  const schedulePreview = useScriptSchedulePreview(schedule, scheduleError !== null, canEdit && scheduleChanged);
   const credentialRefsChanged =
     credentialRefs.length !== script.credential_refs.length ||
     credentialRefs.some((refId, idx) => refId !== script.credential_refs[idx]);
@@ -679,11 +686,14 @@ function ScriptSettingsAndDetailCard({
                 placeholder="0 2 * * *"
                 value={schedule}
                 onChange={(e) => setSchedule(e.target.value)}
-                error={scheduleError !== null}
+                error={scheduleError !== null || scheduleRefusedByPreview(schedulePreview)}
                 InputProps={{ sx: { fontFamily: MONO } }}
                 helperText={
                   scheduleError ??
-                  `minute hour day-of-month month day-of-week in ${scheduleZone} (leave blank to clear)`
+                  scheduleHelperText(
+                    schedulePreview,
+                    `minute hour day-of-month month day-of-week in ${scheduleZone} (leave blank to clear)`,
+                  )
                 }
               />
               {schedule ? (
@@ -702,6 +712,7 @@ function ScriptSettingsAndDetailCard({
                 sx={{ minWidth: 180 }}
               />
             </Stack>
+            <ScriptSchedulePreview state={schedulePreview} scheduleZone={scheduleZone} />
 
             <Stack direction={{ xs: "column", sm: "row" }} spacing={1.5}>
               <TextField
