@@ -192,4 +192,15 @@ class TopologyNamePseudonymizerTest {
         // The gap is never registered for free-text replacement.
         assertThat(pseudonymizer.maskText("host UNKNOWN is down")).isEqualTo("host UNKNOWN is down");
     }
+
+    @Test
+    void genericSystemWordsInPlatformTextStayLiteralWhileRealNamesMask() {
+        String vsys = pseudonymizer.maskVirtualSystem("root", "FW-TANGO-04");
+        String fw = pseudonymizer.maskDeviceName("EXAMPLE-EDGE-FW", null);
+        assertThat(vsys).isNotEqualTo("root");
+        assertThat(pseudonymizer.maskText("Disk warning: root 82% used")).isEqualTo("Disk warning: root 82% used");
+        String rule = "rules.yaml.kubernetes.security.run-as-non-root-unsafe-value";
+        assertThat(pseudonymizer.maskText(rule)).isEqualTo(rule);
+        assertThat(pseudonymizer.maskText("link down on EXAMPLE-EDGE-FW")).isEqualTo("link down on " + fw);
+    }
 }

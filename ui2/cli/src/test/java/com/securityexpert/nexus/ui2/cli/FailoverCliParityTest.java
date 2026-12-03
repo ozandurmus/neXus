@@ -384,6 +384,22 @@ class FailoverCliParityTest {
     }
 
     @Test
+    @DisplayName("failover-run prints the resume block the run view shows: state, step, outcome, who asked, who approved, when it finished")
+    void runShowCarriesTheResumeHistoryFields(@TempDir Path home) throws Exception {
+        String block = "{\"runId\":\"" + RUN + "\",\"state\":\"STOPPED\",\"resume\":{\"state\":\"DONE\",\"step\":\"DONE\","
+                + "\"outcome\":\"RETURN_VERIFIED\",\"message\":\"RETURN_VERIFIED\",\"initiatedBy\":\"admin-alpha\","
+                + "\"approvedBy\":\"admin-bravo\",\"finishedAt\":\"2026-12-01T10:12:00Z\"}}";
+        withServer(home, request -> new Reply(200, block), (cli, seen) -> {
+            Result result = run(cli, "failover-run", RUN);
+            assertEquals(0, result.code(), result.err());
+            for (String field : List.of("\"state\":\"DONE\"", "\"step\":\"DONE\"", "\"outcome\":\"RETURN_VERIFIED\"",
+                    "\"initiatedBy\":\"admin-alpha\"", "\"approvedBy\":\"admin-bravo\"", "\"finishedAt\":\"2026-12-01T10:12:00Z\"")) {
+                assertTrue(result.out().contains(field), field + " missing from: " + result.out());
+            }
+        });
+    }
+
+    @Test
     @DisplayName("failover-start refuses, sending no run, when the request is not in the approval list")
     void startWithoutApprovalEntry(@TempDir Path home) throws Exception {
         withServer(home, (cli, seen) -> {

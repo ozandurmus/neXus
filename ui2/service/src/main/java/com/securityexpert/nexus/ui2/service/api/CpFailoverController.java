@@ -490,7 +490,7 @@ public final class CpFailoverController {
     }
     @GetMapping("/runs")
     public ResponseEntity<?> runs(@RequestParam String clusterId,@RequestParam String unitId,HttpServletRequest request) {
-        return result(() -> service.runs(clusterId,unitId,actor(request),vendor(request)).stream().map(CpFailoverController::listedRun).toList());
+        return result(() -> service.runs(clusterId,unitId,actor(request),vendor(request)).stream().map(r -> listedRunWithResume(r,request)).toList());
     }
     @GetMapping("/runs/{runId}")
     public ResponseEntity<?> detail(@PathVariable String runId,HttpServletRequest request) {
@@ -559,12 +559,41 @@ public final class CpFailoverController {
             view.put("policy",s.policy()); view.put("requestedAt",s.requestedAt()); view.put("expiresAt",s.expiresAt());
             view.put("businessHoursAcknowledged",s.businessHoursAcknowledged());
             view.put("approved",s.approvedBy()!=null);
+            view.putAll(historyFacts(s,PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)));
             view.put("formerActiveRef",s.formerActiveRef()); view.put("peerRef",s.peerRef());
             view.put("canApprove",may && JooqCpFailoverRepository.TWO_PERSON.equals(s.policy())
                 && JooqCpFailoverRepository.RESUME_PENDING.equals(s.state()) && !s.initiatedBy().equals(actor)
                 && s.expiresAt().isAfter(Instant.now()));
         });
         return view;
+    }
+    /**
+     * Contract §4.3 history line, stored facts only: who asked, who approved (null = nobody) and when the resume finished.
+     * A principal is a USR- token for the replay viewer, never the raw value.
+     */
+    private Map<String,Object> historyFacts(JooqCpFailoverRepository.Resume s,boolean masked) {
+        Map<String,Object> facts=new LinkedHashMap<>();
+        facts.put("initiatedBy",principal(s.initiatedBy(),masked));
+        facts.put("approvedBy",principal(s.approvedBy(),masked));
+        facts.put("finishedAt",s.finishedAt());
+        return facts;
+    }
+    /** A run of the list with the short resume facts of a stopped Check Point failover run, so its History row can say it. */
+    private Map<String,Object> listedRunWithResume(JooqCpFailoverRepository.Run r,HttpServletRequest request) {
+        Map<String,Object> m=listedRun(r);
+        if ("check_point".equals(r.vendor()) && "FAILOVER".equals(r.kind()) && "STOPPED".equals(r.state()))
+            service.resumeOf(r.id(),actor(request)).ifPresent(s -> {
+                Map<String,Object> resume=new LinkedHashMap<>();
+                resume.put("state",s.state()); resume.put("step",s.step()); resume.put("outcome",s.outcome());
+                resume.put("message",s.message()); resume.put("requestedAt",s.requestedAt()); resume.putAll(historyFacts(s,PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)));
+                m.put("resume",resume);
+            });
+        return m;
+    }
+    private String principal(String value,boolean masked) {
+        if (value==null || value.isBlank() || !masked) return value;
+        if (value.startsWith("system:") || value.startsWith("migration:")) return value;
+        return names!=null ? names.identityTokens().user(value.strip()) : "USR-MASKED";
     }
     private static final java.util.Set<String> RESUME_FIELDS = java.util.Set.of("expectedIncidentId","reason","businessHoursAck");
     private static final java.util.Set<String> RESUME_APPROVE_FIELDS = java.util.Set.of("resumeId","businessHoursAck");

@@ -380,7 +380,7 @@ describe("ScriptExecutionPanel list, empty, error, restricted, and runner availa
       vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 })),
     );
     renderWithSession(OPERATOR_SESSION);
-    expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
   });
 
   it("renders list columns, warning badges (including alias collisions), and filters without exposing any stored-body view action", async () => {

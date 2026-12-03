@@ -41,6 +41,7 @@ const VENDOR_LABELS: Readonly<Record<string, string>> = {
   infoblox: "Infoblox",
   radware: "Radware",
   pulse_secure: "Pulse Secure",
+  nexus: "Nexus",
 };
 
 /** The vendor's display name. An unknown id is returned as it came; an absent value is `UNKNOWN`. */
@@ -163,7 +164,7 @@ export function jobTypeLabel(capabilityId: string, vendorHint?: string): string 
 // -------------------------------------------------------------------------------------------------------------------
 
 const ARTEFACT_CLASS_LABELS: Readonly<Record<string, string>> = {
-  backup: "Backup", configuration: "Configuration", system_log: "System log", snapshot: "Snapshot",
+  backup: "Backup", configuration: "Configuration", system_log: "System log", snapshot: "Snapshot", report: "Report",
 };
 
 /** A stored artefact class in words (`system_log` becomes "System log"); an unknown class is returned as it came. */

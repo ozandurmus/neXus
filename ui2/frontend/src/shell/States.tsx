@@ -86,7 +86,7 @@ export function isRestricted(error: unknown): boolean {
 export function RestrictedPanel({ area, role, nextStep }: { readonly area: string; readonly role?: string; readonly nextStep?: ReactNode }) {
   return (
     <StatePanel variant="restricted" title={area}
-      body={`${role ? `This needs the ${role} role. ` : ""}This account can not view or change it.`}
+      body={`${role ? `This needs the ${role} role. ` : ""}This account cannot view or change it.`}
       nextStep={nextStep} />
   );
 }

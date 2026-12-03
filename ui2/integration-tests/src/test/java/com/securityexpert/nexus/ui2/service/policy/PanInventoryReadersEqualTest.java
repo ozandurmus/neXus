@@ -139,7 +139,7 @@ class PanInventoryReadersEqualTest {
         out.put("page", attempt(() -> query.page(snapshot, 0, "", false).body()));
         out.put("pageMasked", attempt(() -> query.page(snapshot, 0, "", true).body()));
         out.put("hygiene", attempt(() -> query.hygiene(snapshot, 0, "", "", 30).body()));
-        out.put("insights", attempt(() -> query.insights(snapshot, 0, "", "", 30).body()));
+        out.put("insights", attempt(() -> withoutPanObjectsView(query.insights(snapshot, 0, "", "", 30).body())));
         out.put("proposal", attempt(() -> query.proposal(snapshot, 30).body()));
         snapshot.sections().stream().flatMap(s -> s.rules().stream()).limit(6).forEach(rule -> {
             out.put("rule " + rule.id(), attempt(() -> query.rule(snapshot, rule.id(), 30).map(PolicyResponse::body).orElse(null)));
@@ -190,6 +190,87 @@ class PanInventoryReadersEqualTest {
     private static Object withoutInventoryView(Map<String, Object> body) {
         var copy = new LinkedHashMap<>(body); copy.remove("inventory"); return copy;
     }
+    /**
+     * Child B (G1698, PANINV-14..22) reads Palo Alto I11/I12 and {@code panObjects} from {@code pan_policy_object_inventory}
+     * rather than {@code PolicySnapshot.objects()}; project those fields out so PANINV-9 still compares every
+     * {@code PolicySnapshot.objects()}-backed insight ({@code I1..I10}, {@code I13}, counts, coverage, and metadata) strictly.
+     */
+    @SuppressWarnings("unchecked")
+    private static Object withoutPanObjectsView(Map<String, Object> body) {
+        var copy = new LinkedHashMap<>(body);
+        copy.remove("panObjects");
+        var rawNotEvaluable = (List<Map<String, Object>>) copy.get("notEvaluable");
+        if (rawNotEvaluable != null) {
+            copy.put("notEvaluable", rawNotEvaluable.stream()
+                .filter(row -> !Set.of("I11", "I12").contains(String.valueOf(row.get("insightType"))))
+                .toList());
+        }
+        var rawInsights = (List<Map<String, Object>>) copy.get("insights");
+        if (rawInsights != null) {
+            int total = ((Number) copy.get("total")).intValue();
+            int pageSize = ((Number) copy.get("pageSize")).intValue();
+            assertTrue(total <= pageSize, "all insights fit on page 0 so I11/I12 adjustment is exact");
+            int removed = 0;
+            var removedByGrade = new LinkedHashMap<String, Integer>();
+            var kept = new ArrayList<Map<String, Object>>(rawInsights.size());
+            for (var row : rawInsights) {
+                String type = String.valueOf(row.get("insightType"));
+                if ("I11".equals(type) || "I12".equals(type)) {
+                    removed++;
+                    removedByGrade.merge(String.valueOf(row.get("evidenceGrade")), 1, Integer::sum);
+                } else {
+                    kept.add(row);
+                }
+            }
+            copy.put("insights", kept);
+            copy.put("total", total - removed);
+            var byType = (Map<String, Object>) copy.get("byType");
+            if (byType != null) {
+                var typeCopy = new LinkedHashMap<>(byType);
+                typeCopy.put("I11", 0);
+                typeCopy.put("I12", 0);
+                copy.put("byType", typeCopy);
+            }
+            var byGrade = (Map<String, Object>) copy.get("byGrade");
+            if (byGrade != null) {
+                var gradeCopy = new LinkedHashMap<>(byGrade);
+                removedByGrade.forEach((grade, count) ->
+                    gradeCopy.put(grade, ((Number) gradeCopy.getOrDefault(grade, 0)).intValue() - count));
+                copy.put("byGrade", gradeCopy);
+            }
+        }
+        return copy;
+    }
+    @SuppressWarnings("unchecked")
+    private static void assertLinkedInsightsEvaluatedFromInventory(PolicySnapshot snapshot, List<PanScopeLink> links) {
+        var body = query.insights(snapshot, 0, "", "", 30).body();
+        var panObjects = (Map<String, Object>) body.get("panObjects");
+        assertNotNull(panObjects, "linked snapshot insights must include panObjects");
+        assertEquals(PolicyInsights.PAN_OBJECTS_NOTE, panObjects.get("countsNote"));
+        var scopes = (List<Map<String, Object>>) panObjects.get("scopes");
+        assertNotNull(scopes);
+        assertEquals(links.stream().map(PanScopeLink::scopeRef).toList(),
+            scopes.stream().map(s -> String.valueOf(s.get("scopeRef"))).toList());
+        assertTrue(scopes.stream().mapToInt(s -> ((Number) s.get("objects")).intValue()).sum() > 0);
+        var notEvaluable = (List<Map<String, Object>>) body.get("notEvaluable");
+        assertNotNull(notEvaluable);
+        for (var row : notEvaluable) {
+            String type = String.valueOf(row.get("insightType"));
+            var evidence = (List<String>) row.get("evidence");
+            assertNotEquals("I12", type, "linked snapshot evaluates I12 from inventory instead of I12_NOT_COMPARABLE");
+            assertFalse(evidence.contains(PolicyInsights.I11_NOT_COLLECTED), "linked snapshot must not report missing-inventory I11");
+            assertFalse(evidence.contains(PolicyInsights.I12_NOT_COMPARABLE), "linked snapshot must not report missing-inventory I12");
+            if ("I11".equals(type)) {
+                assertNotNull(row.get("objects"), "per-object I11 notEvaluable row reports object count");
+                assertTrue(PanObjectInsights.NOT_EVALUABLE_REASONS.containsAll(evidence));
+            }
+        }
+        boolean hasI11OrI12Insight = ((List<Map<String, Object>>) body.get("insights")).stream()
+            .anyMatch(row -> Set.of("I11", "I12").contains(String.valueOf(row.get("insightType"))));
+        boolean hasInventoryI11Gap = notEvaluable.stream()
+            .anyMatch(row -> "I11".equals(row.get("insightType")));
+        assertTrue(hasI11OrI12Insight || hasInventoryI11Gap, "linked snapshot evaluates I11/I12 from stored inventory");
+    }
 
     @ParameterizedTest @ValueSource(longs = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12})
     void everyReaderReturnsTheSameForTheFullSnapshotAndTheClosureWithItsInventory(long seed) throws Exception {
@@ -228,6 +309,7 @@ class PanInventoryReadersEqualTest {
             var actual = answers(policyId, name);
             assertEquals(expected.keySet(), actual.keySet());
             for (var entry : expected.entrySet()) assertEquals(entry.getValue(), actual.get(entry.getKey()), seed + " " + name + " " + entry.getKey());
+            assertLinkedInsightsEvaluatedFromInventory(query.find(policyId).orElseThrow(), links);
         }
     }
 

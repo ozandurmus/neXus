@@ -116,7 +116,7 @@ describe("the summary itself", () => {
     vi.stubGlobal("fetch", vi.fn(() => json({ error: "ACTION_REFUSED" }, 403)));
     mount(<FleetSummary countLabel="2 enrolled devices" />);
     expect(await screen.findByText("Estate summary")).toBeInTheDocument();
-    expect(screen.getByText(/can not view or change it/)).toBeInTheDocument();
+    expect(screen.getByText(/cannot view or change it/)).toBeInTheDocument();
   });
 
   it("does not crash on a summary that lacks its platform figures", async () => {

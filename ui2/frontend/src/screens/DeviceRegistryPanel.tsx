@@ -414,7 +414,7 @@ function DeviceRegistryCard({
   return (
     <EmptyPanel
       title={`Device registry · ${total} ${total === 1 ? "entry" : "entries"}`}
-      body={total === 0 ? "No device has been enrolled yet." : `${total} device${total === 1 ? "" : "s"} in the registry.`}
+      body={total === 0 ? "No device has been enrolled yet." : ""}
     >
       {credentialsFor && (
         <ChangeCredentialsDialog device={credentialsFor} onClose={() => setCredentialsFor(null)} onChanged={onChanged} />
@@ -427,6 +427,7 @@ function DeviceRegistryCard({
           onConfirm={() => void handleConfirmedDelete()}
         />
       )}
+      {total === 0 && (
       <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
         <CapabilityMenu
           ariaLabel="Device registry capabilities"
@@ -439,6 +440,7 @@ function DeviceRegistryCard({
           ]}
         />
       </Box>
+      )}
       {deleteError && (
         <Box role="alert" sx={{ mt: 1, px: 1.5, py: 1, border: "1px solid", borderColor: "error.main", borderRadius: 1.5 }}>
           <Typography color="error">Delete failed: {deleteError}</Typography>
@@ -491,6 +493,16 @@ function DeviceRegistryCard({
             <Typography variant="body2" color="text.secondary" role="status" sx={{ whiteSpace: "nowrap", flexShrink: 0 }}>
               {matching.length === total ? `${total} of ${total}` : `${matching.length} of ${total} match`}
             </Typography>
+        <CapabilityMenu
+          ariaLabel="Device registry capabilities"
+          items={[
+            { label: "Export evidence bundle" },
+            { label: "Compare with a revision" },
+            { label: "Assign compliance framework" },
+            { label: "Exclude from inventory" },
+            { label: "Collect now", disabledReason: "console only", dividerBefore: true },
+          ]}
+        />
           </Box>
         </Box>
       )}

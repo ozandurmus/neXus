@@ -535,7 +535,7 @@ describe("AdministrationScreen Local identities tab", () => {
     vi.stubGlobal("fetch", routedFetch({ ...NO_DEVICES, "/local-identities": { status: 403, body: { error: "ACTION_REFUSED" } } }));
     renderAt("tab=access");
 
-    await waitFor(() => expect(screen.getByText(/This account can not view or change it/)).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText(/This account cannot view or change it/)).toBeInTheDocument());
     expect(screen.getByText(/This needs the Security Admin role/)).toBeInTheDocument();
     expect(screen.queryByText("ACTION_REFUSED")).toBeNull();
     expect(screen.queryByText("Loading…")).toBeNull();
@@ -625,7 +625,7 @@ describe("restricted Administration reads", () => {
         <AdministrationScreen />
       </SessionContext.Provider>));
       // Locked, not hidden (C4): the section keeps its place and opens to the shared Restricted state.
-      expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+      expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
       expect(document.querySelector("section[data-locked='true']")).not.toBeNull();
       // On a page with tabs the locked tab keeps its place and carries the lock; Audit log has no tab strip.
       if (slug !== "audit-logs") expect(document.querySelector("[role='tab'][aria-selected='true'] [data-lock-badge]")).not.toBeNull();
@@ -639,7 +639,7 @@ describe("restricted Administration reads", () => {
       permissions: [], canReadAdministration: false, onSignOut: () => {} }}>
       <AdministrationScreen />
     </SessionContext.Provider>));
-    expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
     expect(document.querySelector("section#admin-section-snmp-polling[data-locked='true']")).not.toBeNull();
     expect(document.querySelector("[role='tab'][aria-selected='true'] [data-lock-badge]")).not.toBeNull();
     await waitFor(() => expect(fetch).not.toHaveBeenCalledWith(expect.stringContaining("snmp-polling"), expect.anything()));

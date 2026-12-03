@@ -118,7 +118,7 @@ describe("SnmpPollingPanel", () => {
   it("a restricted read shows the shared Restricted state", async () => {
     api.get.mockRejectedValue({ status: 403, body: { error: "ACTION_REFUSED" } });
     render(<SnmpPollingPanel />);
-    expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
   });
 
   it("the patch carries only what changed", () => {

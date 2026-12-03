@@ -360,7 +360,7 @@ describe("LogDetectionCatalogPanel", () => {
   it("enforces RBAC gating: renders RestrictedPanel on 403 and read-only view without write grant", async () => {
     api.getSettings.mockRejectedValueOnce({ status: 403, body: { error: "ACTION_REFUSED" } });
     const { unmount } = mountPanel();
-    expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
     unmount();
 
     api.getSettings.mockResolvedValue(storedSettings);
@@ -390,7 +390,7 @@ describe("LogDetectionCatalogPanel", () => {
     );
     expect(screen.getByRole("heading", { level: 2, name: "Notifications and logging" })).toBeInTheDocument();
     expect(screen.getByRole("tab", { name: "Template catalog" })).toHaveAttribute("aria-selected", "true");
-    expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
     expect(document.querySelector("section#admin-section-log-detection[data-locked='true']")).not.toBeNull();
     expect(api.getSettings).not.toHaveBeenCalled();
     expect(api.listCatalogs).not.toHaveBeenCalled();

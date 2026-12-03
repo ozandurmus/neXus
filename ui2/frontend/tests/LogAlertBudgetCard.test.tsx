@@ -136,7 +136,7 @@ describe("LogAlertBudgetCard", () => {
     api.read.mockRejectedValue({ status: 403, body: { code: "ACTION_REFUSED" } });
     renderCard();
     expect(await screen.findByText("Alert budget (provisional)")).toBeTruthy();
-    expect(await screen.findByText(/This account can not view or change it/)).toBeTruthy();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeTruthy();
     expect(screen.queryByText("Alert budget counters could not be read")).toBeNull();
   });
 

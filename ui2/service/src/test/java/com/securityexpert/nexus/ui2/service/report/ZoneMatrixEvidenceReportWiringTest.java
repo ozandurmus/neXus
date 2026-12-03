@@ -293,7 +293,7 @@ class ZoneMatrixEvidenceReportWiringTest {
         }
         for (ReportTemplate t : ReportTemplate.values()) {
             // ACI-01 joined the CHECK in V285 (CutoverImpactReportTest).
-            if (t == ReportTemplate.ACI_01 || t == ReportTemplate.ADM_01) continue;
+            if (t == ReportTemplate.ACI_01 || t == ReportTemplate.ADM_01 || t == ReportTemplate.LIC_01) continue;
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

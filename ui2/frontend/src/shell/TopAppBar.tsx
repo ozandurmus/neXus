@@ -232,7 +232,7 @@ export function TopAppBar() {
     : "OP";
 
   return (
-    <Box sx={{ height: 64, flex: "none", display: "flex", alignItems: "center", gap: 2, px: 3 }}>
+    <Box sx={{ height: 64, flex: "none", display: "flex", alignItems: "center", gap: { xs: 1, lg: 2 }, pl: 3, pr: { xs: 1.5, lg: 2 } }}>
       {/* No logo here: the sidebar header beside this bar carries it, once (brand area 2026-11-13). */}
       <Box sx={{ minWidth: 0, flex: "0 1 auto" }}><GlobalSearch /></Box>
       {/* At 1000 px the bar used to run past the viewport (post-release review 2026-10-18, R1 check): the right block
@@ -260,9 +260,9 @@ export function TopAppBar() {
                 </Typography>
               </Tooltip>
             </Box>
-            <M3Button emphasis="text" onClick={session.onSignOut}>
-              Sign out
-            </M3Button>
+            <Box sx={{ flex: "none", whiteSpace: "nowrap" }}>
+              <M3Button emphasis="text" onClick={session.onSignOut}>Sign out</M3Button>
+            </Box>
           </>
         ) : null}
       </Box>

@@ -243,6 +243,8 @@ export interface ReportTemplateCard {
   readonly zone_matrix_parameters: boolean;
   /** ACI-01 only: the template takes one stored cutover assessment id (`assessment_id`) and no date range. */
   readonly assessment_parameter?: boolean;
+  /** LIC-01 only: the template takes the closed `license_scope` (EXPIRED by default) and the usual date-free run. */
+  readonly license_scope_parameter?: boolean;
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
   readonly missing_reads: readonly string[];
 }
@@ -255,6 +257,7 @@ export interface ReportPermissions {
 export interface ReportCatalogue {
   readonly templates: readonly ReportTemplateCard[];
   readonly frameworks: readonly string[];
+  readonly license_scopes?: readonly string[];
   readonly permissions: ReportPermissions;
   readonly retention_days: number;
 }
@@ -333,6 +336,8 @@ export interface ReportRequest {
   readonly include_blocks_appendix?: boolean;
   /** ACI-01 only: the opaque id of one stored cutover assessment (the server refuses it on every other template). */
   readonly assessment_id?: string;
+  /** LIC-01 only: EXPIRED, EXPIRING_30, EXPIRING_90 or ALL; refused on every other template. */
+  readonly license_scope?: string;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;
 }

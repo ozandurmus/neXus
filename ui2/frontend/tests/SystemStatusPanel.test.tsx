@@ -81,7 +81,8 @@ it("shows the disk headroom alert with the volume name and percentage, and the a
   expect(alert).toBeInTheDocument();
   expect(alert).not.toHaveTextContent("root 72%");
   expect(alert).toHaveTextContent("Thresholds: warning 80%, critical 90%.");
-  expect(screen.getByText(/93% used · synthetic volume/)).toBeInTheDocument();
+  expect(screen.getByText(/· 93% used/)).toBeInTheDocument();
+  expect(screen.getByLabelText("About Artefact volume free")).toBeInTheDocument();
 });
 
 it("shows no disk alert while every volume is under its threshold", async () => {

@@ -449,4 +449,257 @@ class PolicyInsightsPanTest {
             assertEquals(r.path("complete"), m.path("complete"));
         }
     }
+
+    // ---- Palo Alto I11 / I12 from the stored object inventory (PAN_POLICY_OBJECT_INVENTORY_CONTRACT 4; PANINV-14..21) ----
+
+    static final java.time.Instant RUN = java.time.Instant.parse("2026-11-30T10:00:00Z"), OLDER_RUN = java.time.Instant.parse("2026-11-29T10:00:00Z");
+    static final String SH = "scope-shared", DGA = "scope-dg-alpha", DGAC = "scope-dg-alpha-child", DGB = "scope-dg-bravo";
+    static PanObjectInsights.Scope scope(String ref, String kind, String parent, int depth, String name, java.time.Instant at, String status) {
+        return new PanObjectInsights.Scope(ref, kind, parent, depth, name, at, status);
+    }
+    static List<PanObjectInsights.Scope> tree() {
+        return List.of(scope(SH, "SHARED", null, 0, "Shared", RUN, "RESOLVED"), scope(DGA, "DEVICE_GROUP", SH, 1, "DG-ALPHA", RUN, "RESOLVED"),
+            scope(DGAC, "DEVICE_GROUP", DGA, 2, "DG-ALPHA-CHILD", RUN, "RESOLVED"), scope(DGB, "DEVICE_GROUP", SH, 1, "DG-BRAVO", RUN, "RESOLVED"));
+    }
+    static com.securityexpert.nexus.ui2.policy.PanScopeItem item(String scope, String type, String name, String status, List<String> members, String... values) {
+        String family = switch (type) { case "address-group" -> "address"; case "service-group" -> "service"; default -> type; };
+        return new com.securityexpert.nexus.ui2.policy.PanScopeItem(ref("mgr-pan", scope, type, name), name, type, family, members, List.of(values), status, null);
+    }
+    static com.securityexpert.nexus.ui2.policy.PanScopeItem addr(String scope, String name, String netmask) { return item(scope, "address", name, "RESOLVED", List.of(), "ip-netmask: " + netmask); }
+    static PanObjectInsights.Refs refs(String... keys) { return new PanObjectInsights.Refs(RUN, true, Set.of(keys)); }
+    static Map<String, PanObjectInsights.Refs> everyGroup(PanObjectInsights.Refs a, PanObjectInsights.Refs ac, PanObjectInsights.Refs b) {
+        return Map.of(DGA, a, DGAC, ac, DGB, b);
+    }
+    static Map<String, List<com.securityexpert.nexus.ui2.policy.PanScopeItem>> items(Map<String, List<com.securityexpert.nexus.ui2.policy.PanScopeItem>> some) {
+        Map<String, List<com.securityexpert.nexus.ui2.policy.PanScopeItem>> all = new LinkedHashMap<>();
+        for (String ref : List.of(SH, DGA, DGAC, DGB)) all.put(ref, some.getOrDefault(ref, List.of()));
+        return all;
+    }
+    static PanObjectInsights.Result evaluate(PanObjectInsights.Source source, String... chain) { return PanObjectInsights.evaluate(source, List.of(chain)); }
+    static PolicyInsights.Report reportWith(PolicySnapshot snapshot, PanObjectInsights.Result result) {
+        var hygiene = PolicyHygiene.analyze(snapshot, 90, NOW, 250000);
+        var union = PolicyUnionCover.analyze(snapshot, hygiene);
+        var partial = PolicyPartialShadow.analyze(snapshot, hygiene, union);
+        return PolicyInsights.analyze(snapshot, hygiene, null, Map.of(), 90, union, partial, PolicyMerge.analyze(snapshot), PolicyReorder.analyze(snapshot, partial), PolicyInsightsUnusedMemberFacts.Result.NONE, result);
+    }
+    static Set<String> names(PanObjectInsights.Result result) { var out = new TreeSet<String>(); result.unused().forEach(u -> out.add(u.item().name())); return out; }
+
+    /** PANINV-14: an unreferenced RESOLVED object of DG-ALPHA is an INDICATED lower bound when every scope of V(S) is from one run. */
+    @Test void anUnreferencedObjectIsIndicatedWhenEveryScopeThatCouldReferenceItIsFromOneRun() {
+        var source = new PanObjectInsights.Source(tree(), items(Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32"), addr(DGA, "FW-TANGO-05", "198.51.100.0/24")))),
+            everyGroup(refs("address:FW-TANGO-05"), refs(), refs()));
+        var result = evaluate(source, SH, DGA);
+        assertEquals(Set.of("FW-TANGO-04"), names(result));
+        var report = reportWith(shadowPackage(), result);
+        var i11 = of(report, "I11");
+        assertEquals(1, i11.size());
+        assertEquals(PolicyInsights.INDICATED, i11.get(0).grade());
+        assertEquals(PolicyInsights.VENDOR_REPORT, i11.get(0).needs(), "the vendor's own unused report would raise it; it is not collected");
+        assertEquals(List.of(PolicyDomainIndex.PAN_RULEBASES, PolicyDomainIndex.PAN_OBJECT_TAGS, PolicyDomainIndex.PAN_OUTSIDE_READS), i11.get(0).counter().get("usageReasons"),
+            "K7 rulebases, K6 object tags and K8 outside reads are named on every INDICATED object");
+        assertEquals("DG-ALPHA", i11.get(0).counter().get("scopeName"));
+        assertTrue(report.notEvaluable().stream().noneMatch(n -> n.insightType().equals("I11") || n.insightType().equals("I12")),
+            "the package-level NOT_EVALUABLE rows are gone once the chain inventory is RESOLVED");
+        assertEquals(1, report.byType().get("I11"));
+    }
+
+    /** A stored snapshot of a device group with no inventory row has no known place in the tree: its objects are NOT_EVALUABLE, never unused. */
+    @Test void aSnapshotOfAnUninventoriedGroupMakesEveryObjectNotEvaluable() {
+        var onlyOne = Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32")));
+        var groups = new HashMap<>(everyGroup(refs(), refs(), refs()));
+        groups.put("dg-uninventoried", refs("address:FW-TANGO-04"));
+        var result = evaluate(new PanObjectInsights.Source(tree(), items(onlyOne), groups), SH, DGA);
+        assertEquals(Map.of(PanObjectInsights.SCOPE_FAILED, 1), result.notEvaluable());
+        assertTrue(result.unused().isEmpty());
+    }
+
+    /** PANINV-15: an unreferenced object is NOT_EVALUABLE, counted by its reason, when a scope that could reference it is not current evidence. */
+    @Test void anObjectThatCannotBeJudgedIsCountedByItsNamedReason() {
+        var onlyOne = Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32")));
+        var quiet = everyGroup(refs(), refs(), refs());
+        // A failed descendant.
+        var failed = new ArrayList<>(tree()); failed.set(2, scope(DGAC, "DEVICE_GROUP", DGA, 2, "DG-ALPHA-CHILD", RUN, "COLLECTION_FAILED"));
+        assertEquals(Map.of(PanObjectInsights.SCOPE_FAILED, 1), evaluate(new PanObjectInsights.Source(failed, items(onlyOne), quiet), SH, DGA).notEvaluable());
+        // A descendant collected in an older run.
+        var older = new ArrayList<>(tree()); older.set(2, scope(DGAC, "DEVICE_GROUP", DGA, 2, "DG-ALPHA-CHILD", OLDER_RUN, "RESOLVED"));
+        assertEquals(Map.of(PanObjectInsights.SCOPE_OLDER_RUN, 1), evaluate(new PanObjectInsights.Source(older, items(onlyOne), quiet), SH, DGA).notEvaluable());
+        // A descendant device group without a stored snapshot, and one whose snapshot has collection failures.
+        assertEquals(Map.of(PanObjectInsights.NO_SNAPSHOT, 1), evaluate(new PanObjectInsights.Source(tree(), items(onlyOne), Map.of(DGA, refs(), DGB, refs())), SH, DGA).notEvaluable());
+        assertEquals(Map.of(PanObjectInsights.SNAPSHOT_INCOMPLETE, 1), evaluate(new PanObjectInsights.Source(tree(), items(onlyOne),
+            everyGroup(refs(), new PanObjectInsights.Refs(RUN, false, Set.of()), refs())), SH, DGA).notEvaluable());
+        // A snapshot of an older run than the scope it references.
+        assertEquals(Map.of(PanObjectInsights.SCOPE_OLDER_RUN, 1), evaluate(new PanObjectInsights.Source(tree(), items(onlyOne),
+            everyGroup(refs(), new PanObjectInsights.Refs(OLDER_RUN, true, Set.of()), refs())), SH, DGA).notEvaluable());
+        // Two definitions of one name and type in one scope (S12): both UNKNOWN.
+        var ambiguous = Map.of(DGA, List.of(item(DGA, "address", "FW-TANGO-04", "UNKNOWN", List.of()), item(DGA, "address", "FW-TANGO-04", "UNKNOWN", List.of())));
+        assertEquals(Map.of(PanObjectInsights.AMBIGUOUS, 2), evaluate(new PanObjectInsights.Source(tree(), items(ambiguous), quiet), SH, DGA).notEvaluable());
+        // The same name and type in Shared and in DG-ALPHA: which one applies is UNKNOWN (precedence).
+        var shadowed = Map.of(SH, List.of(addr(SH, "FW-TANGO-04", "192.0.2.10/32")), DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.11/32")));
+        assertEquals(Map.of(PanObjectInsights.PRECEDENCE, 2), evaluate(new PanObjectInsights.Source(tree(), items(shadowed), quiet), SH, DGA).notEvaluable());
+        // A dynamic address group in an ancestor, in the scope or below makes every address object NOT_EVALUABLE; a service is unaffected.
+        var dag = item(SH, "address-group", "GRP-DYNAMIC-01", "DYNAMIC", List.of(), "dynamic/filter: 'tag-alpha'");
+        var withDag = Map.of(SH, List.of(dag), DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32"), item(DGA, "service", "SVC-TANGO-01", "RESOLVED", List.of(), "protocol/tcp/port: 8443")));
+        var dagResult = evaluate(new PanObjectInsights.Source(tree(), items(withDag), quiet), SH, DGA);
+        assertEquals(Map.of(PanObjectInsights.DYNAMIC_GROUP, 1, PanObjectInsights.DYNAMIC_OBJECT, 1), dagResult.notEvaluable(), "the group itself is dynamic; the address object may be matched by it");
+        assertEquals(Set.of("SVC-TANGO-01"), names(dagResult));
+        var dagBelow = Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32")), DGAC, List.of(item(DGAC, "address-group", "GRP-DYNAMIC-02", "DYNAMIC", List.of())));
+        assertEquals(Map.of(PanObjectInsights.DYNAMIC_GROUP, 1), evaluate(new PanObjectInsights.Source(tree(), items(dagBelow), quiet), SH, DGA).notEvaluable());
+        // A dynamic object (external list) is never judged.
+        var edl = Map.of(DGA, List.of(item(DGA, "external-list", "EDL-ALPHA-01", "DYNAMIC", List.of(), "type: ip")));
+        assertEquals(Map.of(PanObjectInsights.DYNAMIC_OBJECT, 1), evaluate(new PanObjectInsights.Source(tree(), items(edl), quiet), SH, DGA).notEvaluable());
+        // Reported by reason with the object count, never as a zero and never as an object-level INDICATED.
+        var report = reportWith(shadowPackage(), evaluate(new PanObjectInsights.Source(failed, items(onlyOne), quiet), SH, DGA));
+        assertTrue(of(report, "I11").isEmpty());
+        var row = report.notEvaluable().stream().filter(n -> n.insightType().equals("I11")).findFirst().orElseThrow();
+        assertEquals(PanObjectInsights.SCOPE_FAILED, row.evidence()); assertEquals(1, row.objects()); assertNull(row.rules());
+        assertEquals(PolicyInsights.NEW_COLLECTION, row.needs());
+        // A chain scope that is not RESOLVED keeps today's two package-level rows.
+        var chainFailed = new ArrayList<>(tree()); chainFailed.set(1, scope(DGA, "DEVICE_GROUP", SH, 1, "DG-ALPHA", RUN, "COLLECTION_FAILED"));
+        assertNull(evaluate(new PanObjectInsights.Source(chainFailed, items(onlyOne), quiet), SH, DGA));
+        var kept = reportWith(shadowPackage(), null).notEvaluable();
+        assertEquals(PolicyInsights.I11_NOT_COLLECTED, kept.stream().filter(n -> n.insightType().equals("I11")).findFirst().orElseThrow().evidence());
+        assertEquals(PolicyInsights.I12_NOT_COMPARABLE, kept.stream().filter(n -> n.insightType().equals("I12")).findFirst().orElseThrow().evidence());
+        // A scope whose stored items cannot be read is the same answer, never "no objects".
+        var unreadable = items(Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32")))); unreadable.remove(DGAC);
+        assertEquals(Map.of(PanObjectInsights.SCOPE_FAILED, 1), evaluate(new PanObjectInsights.Source(tree(), unreadable, quiet), SH, DGA).notEvaluable());
+    }
+
+    /** PANINV-16: a reference counts for every definition of the name in the referencing group's chain; a member counts down the tree. */
+    @Test void aReferenceCountsForEveryDefinitionOfTheNameInTheChain() {
+        var defs = Map.of(SH, List.of(addr(SH, "FW-TANGO-04", "192.0.2.10/32")), DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.11/32"), addr(DGA, "FW-TANGO-06", "192.0.2.12/32")),
+            DGAC, List.of(addr(DGAC, "FW-TANGO-07", "192.0.2.13/32")));
+        // DG-ALPHA-CHILD uses the name: its chain holds the definition in Shared and the one in DG-ALPHA; both are used.
+        var used = evaluate(new PanObjectInsights.Source(tree(), items(defs), everyGroup(refs(), refs("address:FW-TANGO-04"), refs())), SH, DGA);
+        assertEquals(Set.of("FW-TANGO-06"), names(used), "both same-name definitions are used, the other object is not");
+        assertTrue(used.notEvaluable().isEmpty());
+        // A member of a group in Shared marks the same-name definitions in descendants used (R3).
+        var groups = new LinkedHashMap<>(defs);
+        groups.put(SH, List.of(addr(SH, "FW-TANGO-04", "192.0.2.10/32"), item(SH, "address-group", "GRP-TANGO-01", "RESOLVED", List.of("FW-TANGO-06"))));
+        var viaMember = evaluate(new PanObjectInsights.Source(tree(), items(groups), everyGroup(refs(), refs(), refs())), SH, DGA);
+        assertFalse(names(viaMember).contains("FW-TANGO-06"), "a member name of a Shared group counts for the descendant's definition");
+        assertTrue(names(viaMember).contains("GRP-TANGO-01"), "the group itself is still unreferenced");
+    }
+
+    /** PANINV-17: NAT fallback translation, group membership and a profile group name are references; a sibling group's reference is not. */
+    @Test void everyCountedReferenceKindAndNoSiblingReference() {
+        String fallback = ref("pkg", "address", "NAT-TANGO-01"), plain = ref("pkg", "address", "PLAIN-TANGO-01"), svc = ref("pkg", "service", "SVC-TANGO-01");
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        objects.put(fallback, new PolicyObject(fallback, "NAT-TANGO-01", "address", List.of(), List.of("ip-netmask: 192.0.2.20"), "RESOLVED"));
+        objects.put(svc, new PolicyObject(svc, "SVC-TANGO-01", "service", List.of(), List.of("protocol/tcp/port: 8443"), "RESOLVED"));
+        objects.put(plain, new PolicyObject(plain, "any-looking-literal", "unresolved", List.of(), List.of(), "UNRESOLVED"));
+        var rule = new Rule("r1", "u1", 1, "RULE-ALPHA-01", false, new Cell(List.of(plain), false), new Cell(List.of(), false), new Cell(List.of(svc), true), new Cell(List.of(), false),
+            "allow", "", "", Map.of("translated-source-fallback", List.of(fallback), "profile-setting/group", List.of("PROF-ALPHA-01"), "tag", List.of("TAG-ALPHA-01"), "target-tags", List.of("TAG-ALPHA-02")));
+        var meta = new Metadata("pkg", "mgr-pan", "MGR-BRAVO-01", "PAN", DGAC, "DG-ALPHA-CHILD", "POL-ALPHA-01", RUN.toString(), "a1", List.of());
+        var keys = PanObjectInsights.references(new PolicySnapshot(meta, List.of(new Section("s1", "Pre NAT rules", "DG-ALPHA-CHILD", null, List.of(rule))), objects));
+        assertEquals(Set.of("address:NAT-TANGO-01", "service:SVC-TANGO-01", "profile-group:PROF-ALPHA-01", "tag:TAG-ALPHA-01", "tag:TAG-ALPHA-02"), keys,
+            "a disabled rule, a negated cell, a NAT fallback and the plain-name lists count; an unresolved name names nothing");
+        var defs = Map.of(DGA, List.of(addr(DGA, "NAT-TANGO-01", "192.0.2.20/32"), item(DGA, "profile-group", "PROF-ALPHA-01", "RESOLVED", List.of(), "virus: AV-ALPHA"),
+            addr(DGA, "FW-TANGO-08", "192.0.2.21/32"), addr(DGA, "FW-TANGO-09", "192.0.2.22/32"), item(DGA, "address-group", "GRP-TANGO-02", "RESOLVED", List.of("FW-TANGO-08"))));
+        var source = new PanObjectInsights.Source(tree(), items(defs), everyGroup(refs(), new PanObjectInsights.Refs(RUN, true, keys), refs("address:FW-TANGO-09")));
+        // DG-BRAVO references FW-TANGO-09, a name that DG-ALPHA defines: DG-BRAVO's chain does not hold DG-ALPHA, so it is not a use.
+        assertEquals(Set.of("FW-TANGO-09", "GRP-TANGO-02"), names(evaluate(source, SH, DGA)), "NAT fallback, profile group name and group member are uses");
+    }
+
+    /** PANINV-18: duplicates are PROVEN inside one scope only; equal values across scopes, an address next to a group, unfamiliar shapes give none. */
+    @Test void duplicatesAreFoundInsideOneScopeOnly() {
+        var defs = Map.of(
+            SH, List.of(addr(SH, "FW-TANGO-10", "192.0.2.30/32"), item(SH, "address", "FW-TANGO-11", "RESOLVED", List.of(), "fqdn: host-alpha.example.test")),
+            DGA, List.of(addr(DGA, "FW-TANGO-12", "192.0.2.30/32"), addr(DGA, "FW-TANGO-13", "192.0.2.30/32"), addr(DGA, "FW-TANGO-14", "198.51.100.0/24"),
+                item(DGA, "address", "FW-TANGO-15", "RESOLVED", List.of(), "fqdn: host-alpha.example.test"), item(DGA, "address", "FW-TANGO-16", "RESOLVED", List.of(), "fqdn: host-alpha.example.test"),
+                item(DGA, "address-group", "GRP-TANGO-03", "RESOLVED", List.of("FW-TANGO-14")), item(DGA, "address-group", "GRP-TANGO-04", "RESOLVED", List.of("FW-TANGO-14")),
+                item(DGA, "address-group", "GRP-TANGO-05", "RESOLVED", List.of("FW-TANGO-10")), item(DGA, "address-group", "GRP-TANGO-06", "RESOLVED", List.of("FW-TANGO-10")),
+                item(DGA, "address", "FW-TANGO-17", "DYNAMIC", List.of(), "ip-netmask: 198.51.100.7/32"), addr(DGA, "FW-TANGO-18", "198.51.100.7/32")));
+        var result = evaluate(new PanObjectInsights.Source(tree(), items(defs), everyGroup(refs(), refs(), refs())), SH, DGA);
+        Set<List<String>> sets = new HashSet<>();
+        result.duplicates().forEach(d -> sets.add(d.items().stream().map(com.securityexpert.nexus.ui2.policy.PanScopeItem::name).sorted().toList()));
+        assertEquals(Set.of(List.of("FW-TANGO-12", "FW-TANGO-13"), List.of("GRP-TANGO-03", "GRP-TANGO-04"), List.of("GRP-TANGO-05", "GRP-TANGO-06")), sets,
+            "FW-TANGO-10 in Shared equals FW-TANGO-12 in DG-ALPHA but never forms a set; FQDN values are an unfamiliar shape; "
+                + "a member defined once in Shared still resolves for the groups of DG-ALPHA; a dynamic object and an address never pair with a group");
+        // Only members that resolve to exactly one definition count: a member defined in Shared and in DG-ALPHA is UNKNOWN.
+        var clash = new LinkedHashMap<>(defs);
+        clash.put(SH, List.of(addr(SH, "FW-TANGO-14", "192.0.2.99/32")));
+        var unknown = evaluate(new PanObjectInsights.Source(tree(), items(clash), everyGroup(refs(), refs(), refs())), SH, DGA);
+        assertTrue(unknown.duplicates().stream().noneMatch(d -> d.items().stream().anyMatch(i -> i.name().equals("GRP-TANGO-03"))), "a member defined in two scopes is UNKNOWN");
+        // Reported PROVEN, once per set, with the scope in the counter.
+        var i12 = of(reportWith(shadowPackage(), result), "I12");
+        assertEquals(3, i12.size());
+        assertTrue(i12.stream().allMatch(i -> i.grade().equals(PolicyInsights.PROVEN) && i.counter().get("scopeName").equals("DG-ALPHA")));
+        assertEquals(List.of(2, 2, 2), i12.stream().map(i -> ((Number) i.counter().get("objects")).intValue()).toList());
+    }
+
+    /** PANINV-19: no Palo Alto I11 is PROVEN; the grade and need vocabularies are unchanged. */
+    @Test void noPaloAltoUnusedObjectIsEverProven() {
+        var defs = Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32"), addr(DGA, "FW-TANGO-05", "192.0.2.11/32")), DGB, List.of(addr(DGB, "FW-TANGO-06", "192.0.2.12/32")));
+        var report = reportWith(shadowPackage(), evaluate(new PanObjectInsights.Source(tree(), items(defs), everyGroup(refs(), refs(), refs())), SH, DGA));
+        assertFalse(of(report, "I11").isEmpty());
+        assertTrue(of(report, "I11").stream().allMatch(i -> i.grade().equals(PolicyInsights.INDICATED) && i.raiseGrade().equals(PolicyInsights.PROVEN) && i.needs().equals(PolicyInsights.VENDOR_REPORT)));
+        assertTrue(report.insights().stream().noneMatch(i -> i.type().equals("I11") && i.grade().equals(PolicyInsights.PROVEN)));
+        assertEquals(List.of("PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE"), PolicyInsights.GRADES);
+        assertEquals(Set.of("NONE", "TRAFFIC_LOGS", "COUNTER_SAMPLES", "NEW_COLLECTION", "VENDOR_REPORT", "NOT_RESOLVABLE"), PolicyInsights.NEEDS);
+        assertTrue(of(report, "I11").stream().noneMatch(i -> i.objectIds().contains(ref("mgr-pan", DGB, "address", "FW-TANGO-06"))), "an object of a sibling device group is not in this package's chain");
+    }
+
+    /** PANINV-20: an insight id derives from the inventory rows, so one object has one id in every package that lists it. */
+    @Test void insightIdsAreScopeDerivedAndEqualAcrossPackages() {
+        var defs = Map.of(SH, List.of(addr(SH, "FW-TANGO-04", "192.0.2.10/32")), DGA, List.of(addr(DGA, "FW-TANGO-12", "192.0.2.30/32"), addr(DGA, "FW-TANGO-13", "192.0.2.30/32")));
+        var source = new PanObjectInsights.Source(tree(), items(defs), everyGroup(refs(), refs(), refs()));
+        var parent = reportWith(shadowPackage(), evaluate(source, SH, DGA));
+        var base = shadowPackage();
+        var m = base.metadata();
+        var childPackage = new PolicySnapshot(new Metadata("pan-snap-02", m.sourceId(), m.sourceName(), m.vendor(), DGAC, "DG-ALPHA-CHILD", m.name(), m.collectedAt(), m.artefactRef(), List.of()),
+            base.sections(), base.objects(), base.failures());
+        var child = reportWith(childPackage, evaluate(source, SH, DGA, DGAC));
+        for (String type : List.of("I11", "I12")) {
+            assertEquals(of(parent, type).stream().map(PolicyInsights.Insight::id).collect(java.util.stream.Collectors.toSet()),
+                of(child, type).stream().map(PolicyInsights.Insight::id).collect(java.util.stream.Collectors.toSet()), type + " ids match across packages");
+            assertFalse(of(parent, type).isEmpty());
+        }
+        assertEquals(1, of(parent, "I12").size());
+        // The Shared object is listed in both packages (Q2: the whole chain), once each.
+        assertEquals(1, of(parent, "I11").stream().filter(i -> i.objectIds().contains(ref("mgr-pan", SH, "address", "FW-TANGO-04"))).count());
+    }
+
+    /** The list route: the not-evaluated reasons carry their object count, the counts say what they count, and AIView hides the scope names. */
+    @Test void theInsightsRouteNamesWhatItCountsAndAIViewMasksTheScopes() {
+        var defs = Map.of(DGA, List.of(addr(DGA, "FW-TANGO-04", "192.0.2.10/32"), addr(DGA, "FW-TANGO-12", "192.0.2.30/32"), addr(DGA, "FW-TANGO-13", "192.0.2.30/32")),
+            SH, List.of(addr(SH, "FW-TANGO-20", "198.51.100.5/32")));
+        var older = new ArrayList<>(tree()); older.set(3, scope(DGB, "DEVICE_GROUP", SH, 1, "DG-BRAVO", OLDER_RUN, "RESOLVED"));
+        var result = evaluate(new PanObjectInsights.Source(tree(), items(Map.of(DGA, defs.get(DGA))), everyGroup(refs(), refs(), refs())), SH, DGA);
+        var withGap = evaluate(new PanObjectInsights.Source(older, items(defs), everyGroup(refs(), refs(), refs())), SH, DGA);
+        query.panObjectsReader = snapshot -> result;
+        var body = json(query.insights(shadowPackage(), 0, "", "", 90).body());
+        assertEquals(PolicyInsights.PAN_OBJECTS_NOTE, body.path("panObjects").path("countsNote").asText());
+        assertEquals("Shared", body.path("panObjects").path("scopes").get(0).path("scopeName").asText());
+        assertEquals("DG-ALPHA", body.path("panObjects").path("scopes").get(1).path("scopeName").asText());
+        assertEquals(RUN.toString(), body.path("panObjects").path("oldestCollectedAt").asText());
+        assertEquals(3, body.path("panObjects").path("scopes").get(1).path("objects").asInt());
+        for (JsonNode row : body.path("notEvaluable")) assertFalse(row.path("insightType").asText().matches("I1[12]"));
+        query.panObjectsReader = snapshot -> withGap;
+        var gap = json(query.insights(shadowPackage(), 0, "", "", 90).body());
+        JsonNode i11 = null;
+        for (JsonNode row : gap.path("notEvaluable")) if (row.path("insightType").asText().equals("I11")) i11 = row;
+        assertNotNull(i11);
+        assertEquals(PanObjectInsights.SCOPE_OLDER_RUN, i11.path("evidence").get(0).asText());
+        assertEquals(1, i11.path("objects").asInt(), "only the Shared object is judged against DG-BRAVO's older run"); assertTrue(i11.path("rules").isNull());
+        // The masked answer: closed sentences and counts stay, scope names do not.
+        var masked = masked(query.insights(shadowPackage(), 0, "", "", 90).body());
+        String text = masked.toString();
+        assertEquals(PolicyInsights.PAN_OBJECTS_NOTE, masked.path("panObjects").path("countsNote").asText());
+        assertFalse(text.contains("DG-ALPHA") || text.contains("FW-TANGO"), text);
+        assertTrue(text.contains(PanObjectInsights.SCOPE_OLDER_RUN) && text.contains("\"Shared\""));
+        query.panObjectsReader = snapshot -> withGap;
+        JsonNode maskedI11 = null;
+        for (JsonNode row : masked(query.insights(shadowPackage(), 0, "", "", 90).body()).path("notEvaluable")) if (row.path("insightType").asText().equals("I11")) maskedI11 = row;
+        assertNotNull(maskedI11); assertEquals(1, maskedI11.path("objects").asInt());
+        // The detail route names the objects of an insight.
+        query.panObjectsReader = snapshot -> result;
+        var listed = json(query.insights(shadowPackage(), 0, "I12", "", 90).body());
+        String id = listed.path("insights").get(0).path("insightId").asText();
+        var detail = json(query.insightDetail(shadowPackage(), id, 90).orElseThrow().body());
+        assertEquals(2, detail.path("objects").size());
+        assertEquals(Set.of("FW-TANGO-12", "FW-TANGO-13"), Set.of(detail.path("objects").get(0).path("name").asText(), detail.path("objects").get(1).path("name").asText()));
+        for (JsonNode o : detail.path("objects")) { assertTrue(o.path("members").isMissingNode(), "raw member names never travel"); assertTrue(o.has("memberCount")); }
+        var maskedDetail = masked(query.insightDetail(shadowPackage(), id, 90).orElseThrow().body()).toString();
+        assertFalse(maskedDetail.contains("FW-TANGO") || maskedDetail.contains("DG-ALPHA"), maskedDetail);
+    }
 }

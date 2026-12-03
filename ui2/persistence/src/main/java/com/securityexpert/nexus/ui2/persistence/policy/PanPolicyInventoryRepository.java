@@ -25,6 +25,12 @@ public class PanPolicyInventoryRepository {
     /** A manifest row as readers see it. {@code attemptStatus} is a storage word, never a capability state. */
     public record ScopeState(String scopeRef, String scopeKind, int depth, String scopeName, OffsetDateTime collectedAt,
             OffsetDateTime attemptedAt, String attemptStatus, String attemptReason, int objectCount, String generation) {}
+    /**
+     * One manifest row of a whole source with its parent link, for readers that need the scope tree (Insights I11): the
+     * generation and hash name the stored items. Read-only; the writer never reads it.
+     */
+    public record ScopeNode(String scopeRef, String scopeKind, String parentRef, int depth, String scopeName, OffsetDateTime collectedAt,
+            OffsetDateTime attemptedAt, String attemptStatus, String attemptReason, int objectCount, String generation, String contentHash) {}
     public static final String ACTOR = "system:worker";
     private static final String ACTION = "policy_collect_pan_inventory";
     private static final ObjectMapper JSON = new ObjectMapper().configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
@@ -141,6 +147,18 @@ public class PanPolicyInventoryRepository {
                 row.get("attempt_status", String.class), row.get("attempt_reason", String.class),
                 row.get("object_count", Integer.class), row.get("chunk_generation", String.class))));
         return scopeRefs.stream().map(byRef::get).filter(java.util.Objects::nonNull).toList();
+    }
+
+    /** Every stored scope of one source with its parent, Shared first then by depth and name; empty when none is stored. */
+    public List<ScopeNode> sourceScopes(String sourceId) {
+        return tx.inTransaction(db -> db.fetch("select scope_ref, scope_kind, parent_scope_ref, depth, scope_name, collected_at, attempted_at, "
+            + "attempt_status, attempt_reason, object_count, chunk_generation, content_hash from pan_policy_object_inventory "
+            + "where source_id = {0} order by depth, scope_ref", sourceId)
+            .map(row -> new ScopeNode(row.get("scope_ref", String.class), row.get("scope_kind", String.class),
+                row.get("parent_scope_ref", String.class), row.get("depth", Integer.class), row.get("scope_name", String.class),
+                row.get("collected_at", OffsetDateTime.class), row.get("attempted_at", OffsetDateTime.class),
+                row.get("attempt_status", String.class), row.get("attempt_reason", String.class), row.get("object_count", Integer.class),
+                row.get("chunk_generation", String.class), row.get("content_hash", String.class))));
     }
 
     /**

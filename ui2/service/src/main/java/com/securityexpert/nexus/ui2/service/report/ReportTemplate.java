@@ -11,7 +11,8 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * The closed catalogue (Reports R1 contract "Scope"): RPT-01, RPT-02, RPT-03 and RPT-05, RPT-17 (V270) and the zone
  * matrix evidence report ZM-01 (V277; ZONE_MATRIX_CONTRACT.md 7.3) and the pre-cutover impact assessment export ACI-01 (ACI segmentation
  * design 4.7; PO decision record 2026-11-14) and the administrator accounts report ADM-01 (V287; PO 2026-11-30,
- * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md). Nothing else is generatable
+ * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md) and the standalone firewall licenses and expirations report LIC-01
+ * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only). Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads).
  */
@@ -50,6 +51,10 @@ public enum ReportTemplate {
             "Which administrator accounts do the stored configurations of the firewalls and management servers list, "
                     + "with which role and authentication source, which devices have no account data and why, and which "
                     + "accounts are known to have no second factor?",
+            List.of(ActionRegistry.DEVICE_READ), false),
+    LIC_01("LIC-01", "Firewall licenses and expirations", "Operations / Auditor",
+            "Which licenses, subscriptions and support contracts of the firewalls are expired, and which expire within 30 "
+                    + "or 90 days, per device and vendor, and which devices have no stored license evidence?",
             List.of(ActionRegistry.DEVICE_READ), false);
 
     private final String id;
@@ -117,6 +122,11 @@ public enum ReportTemplate {
     /** True for the template that takes the zone matrix parameters (policy, outcome, blocks appendix opt-in). */
     public boolean zoneMatrixParameters() {
         return this == ZM_01;
+    }
+
+    /** True for the template that takes the closed {@code licenseScope} parameter (LIC-01). */
+    public boolean licenseScopeParameter() {
+        return this == LIC_01;
     }
 
     /** True for the template that takes one stored cutover assessment id and no date range or framework. */

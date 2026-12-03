@@ -34,7 +34,10 @@ class CpFailoverResumeRouteTest {
 
     private record Fixture(MockMvc mvc, CpFailoverService service) {}
 
-    private static Fixture fixture(Set<String> roles) {
+    private static Fixture fixture(Set<String> roles) { return fixture(roles, false); }
+
+    /** {@code masking}: the real controller gets a pseudonymizer and the real response advice, as in production. */
+    private static Fixture fixture(Set<String> roles, boolean masking) {
         var sessions = mock(SessionRepository.class);
         var rbac = mock(RbacEvaluator.class);
         var service = mock(CpFailoverService.class);
@@ -53,8 +56,14 @@ class CpFailoverResumeRouteTest {
                 ? AuthzOutcome.PERMITTED : AuthzOutcome.DENIED, Optional.of("test"), Optional.empty(), Optional.empty());
         });
         var gate = new GateChain(sessions, new ActionRegistry(), rbac, mock(AuthzDecisionRepository.class));
-        var mvc = MockMvcBuilders.standaloneSetup(new CpFailoverController(service))
-            .addInterceptors(new GateChainInterceptor(gate, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE)).build();
+        var builder = MockMvcBuilders.standaloneSetup(masking
+                ? new CpFailoverController(service, null, new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(new byte[32]))
+                : new CpFailoverController(service))
+            .addInterceptors(new GateChainInterceptor(gate, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE));
+        if (masking) builder.setControllerAdvice(new com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice(
+            new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32]),
+            new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(new byte[32])));
+        var mvc = builder.build();
         return new Fixture(mvc, service);
     }
     private static org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder write(String path, String body) {
@@ -159,5 +168,77 @@ class CpFailoverResumeRouteTest {
             .andExpect(jsonPath("$.resume.state").value("PENDING_APPROVAL"))
             .andExpect(jsonPath("$.resume.canApprove").value(true))
             .andExpect(jsonPath("$.resume.formerActiveRef").value("member-a"));
+    }
+
+    private static JooqCpFailoverRepository.Resume finishedResume(String initiator, String approver, Instant finished) {
+        return new JooqCpFailoverRepository.Resume("resume-a", "run-a", "CLS-ROMEO-01", "member-a", "member-b",
+            List.of("member-a", "member-b"), "revision-a", "run-a", JooqCpFailoverRepository.TWO_PERSON, initiator,
+            Instant.parse("2026-12-01T10:00:00Z"), Instant.parse("2026-12-01T10:30:00Z"), false, false, approver, "job-b",
+            "DONE", "DONE", "RETURN_VERIFIED", null, "RETURN_VERIFIED", false, finished);
+    }
+
+    private static void stub(Fixture f, JooqCpFailoverRepository.Resume resume) {
+        var run = new JooqCpFailoverRepository.Run("run-a", "CLS-ROMEO-01", null, "approval-a", "admin-alpha",
+            Instant.EPOCH, "job-a", "STOPPED", "STOPPED", "OUTCOME_UNKNOWN", null, "TRAFFIC_BELOW_TOLERANCE");
+        when(f.service().detail("run-a", ACTOR)).thenReturn(Optional.of(new JooqCpFailoverRepository.Detail(run, List.of())));
+        when(f.service().mayResume(ACTOR)).thenReturn(false);
+        when(f.service().resumeEligibility("run-a", ACTOR)).thenReturn("RESUME_ALREADY_USED");
+        when(f.service().businessHoursLabel()).thenReturn("08:00–20:00");
+        when(f.service().resumeOf("run-a", ACTOR)).thenReturn(Optional.ofNullable(resume));
+    }
+
+    @Test void theResumeBlockNamesWhoRequestedWhoApprovedAndWhenItFinished() throws Exception {
+        var f = fixture(Set.of(RoleToken.SECURITY_ADMIN));
+        stub(f, finishedResume("admin-alpha", "admin-bravo", Instant.parse("2026-12-01T10:12:00Z")));
+        String path = "/api/v2/cp-failover/runs/run-a";
+        f.mvc().perform(get(path).servletPath(path).cookie(new Cookie("ui2_session", COOKIE)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.resume.initiatedBy").value("admin-alpha"))
+            .andExpect(jsonPath("$.resume.approvedBy").value("admin-bravo"))
+            .andExpect(jsonPath("$.resume.finishedAt").exists())
+            .andExpect(jsonPath("$.resume.state").value("DONE"))
+            .andExpect(jsonPath("$.resume.message").value("RETURN_VERIFIED"));
+        stub(f, finishedResume("admin-alpha", null, null));
+        f.mvc().perform(get(path).servletPath(path).cookie(new Cookie("ui2_session", COOKIE)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.resume.initiatedBy").value("admin-alpha"))
+            .andExpect(jsonPath("$.resume.approvedBy").value(org.hamcrest.Matchers.nullValue()))
+            .andExpect(jsonPath("$.resume.finishedAt").value(org.hamcrest.Matchers.nullValue()));
+    }
+
+    @Test void theReplayViewerSeesMaskedPrincipalsAndNeverARawOne() throws Exception {
+        var f = fixture(Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER), true);
+        stub(f, finishedResume("admin-alpha", "admin-bravo", Instant.parse("2026-12-01T10:12:00Z")));
+        String path = "/api/v2/cp-failover/runs/run-a";
+        String body = f.mvc().perform(get(path).servletPath(path).cookie(new Cookie("ui2_session", COOKIE)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$.resume.initiatedBy").value(org.hamcrest.Matchers.startsWith("USR-")))
+            .andExpect(jsonPath("$.resume.approvedBy").value(org.hamcrest.Matchers.startsWith("USR-")))
+            .andExpect(jsonPath("$.resume.finishedAt").exists())
+            .andReturn().getResponse().getContentAsString();
+        assertFalse(body.contains("admin-alpha") || body.contains("admin-bravo"), body);
+    }
+
+    @Test void theRunListCarriesTheShortResumeFactsOfAStoppedRunOnly() throws Exception {
+        var f = fixture(Set.of(RoleToken.VIEWER, RoleToken.REPLAY_VIEWER), true);
+        var stopped = new JooqCpFailoverRepository.Run("run-a", "CLS-ROMEO-01", null, "approval-a", "admin-alpha",
+            Instant.EPOCH, "job-a", "STOPPED", "STOPPED", "OUTCOME_UNKNOWN", null, "TRAFFIC_BELOW_TOLERANCE");
+        var done = new JooqCpFailoverRepository.Run("run-b", "CLS-ROMEO-01", null, "approval-a", "admin-alpha",
+            Instant.EPOCH, "job-b", "DONE", "DONE", "SUCCESS", null, null);
+        when(f.service().runs("cl-1", "unit-1", ACTOR, "check_point")).thenReturn(List.of(stopped, done));
+        when(f.service().resumeOf("run-a", ACTOR)).thenReturn(Optional.of(finishedResume("admin-alpha", "admin-bravo", Instant.parse("2026-12-01T10:12:00Z"))));
+        String path = "/api/v2/cp-failover/runs";
+        String body = f.mvc().perform(get(path).servletPath(path).param("clusterId", "cl-1").param("unitId", "unit-1")
+                .cookie(new Cookie("ui2_session", COOKIE)))
+            .andExpect(status().isOk())
+            .andExpect(jsonPath("$[0].resume.state").value("DONE"))
+            .andExpect(jsonPath("$[0].resume.message").value("RETURN_VERIFIED"))
+            .andExpect(jsonPath("$[0].resume.initiatedBy").value(org.hamcrest.Matchers.startsWith("USR-")))
+            .andExpect(jsonPath("$[0].resume.approvedBy").value(org.hamcrest.Matchers.startsWith("USR-")))
+            .andExpect(jsonPath("$[0].resume.requestedAt").exists())
+            .andExpect(jsonPath("$[1].resume").doesNotExist())
+            .andReturn().getResponse().getContentAsString();
+        assertFalse(body.contains("admin-alpha") || body.contains("admin-bravo"), body);
+        verify(f.service(), never()).resumeOf(eq("run-b"), any());
     }
 }

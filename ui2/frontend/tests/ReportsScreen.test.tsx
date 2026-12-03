@@ -11,6 +11,7 @@ const templates = [
   { template_id: "RPT-05", title: "HA and failover readiness", audience: "Operations", question: "Which clusters are ready?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, missing_reads: ["cp_failover_read"] },
   { template_id: "RPT-17", title: "Lifecycle and licensing", audience: "Auditor", question: "Which licences, subscriptions and support contracts are expired or expiring within 30 or 90 days?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, missing_reads: [] },
   { template_id: "ZM-01", title: "Zone matrix segmentation evidence", audience: "Compliance / Auditor", question: "Which firewall rules conflict with the published zone matrix in the period?", formats: ["PDF", "CSV"], framework_parameter: false, zone_matrix_parameters: true, missing_reads: [] },
+  { template_id: "LIC-01", title: "Firewall licenses and expirations", audience: "Operations / Auditor", question: "Which licenses are expired or expiring?", formats: ["PDF", "XLSX", "CSV"], framework_parameter: false, zone_matrix_parameters: false, license_scope_parameter: true, missing_reads: [] },
 ] as const;
 
 function catalogue(rawView: boolean, masked: boolean): ReportCatalogue {
@@ -155,6 +156,47 @@ describe("Reports screen (Reports R1)", () => {
     const preview = calls.find(c => c.url === "/api/v2/reports/preview")!;
     expect(preview.method).toBe("POST");
     expect(preview.body).toMatchObject({ template_id: "RPT-01", projection: "MASKED" });
+  });
+
+  it("LIC-01 shows the License scope select (Expired only by default) and sends license_scope; other reports never do", async () => {
+    const calls = server();
+    render(<ReportsScreen />);
+    await screen.findByText("Firewall licenses and expirations");
+    const card = document.querySelector("[data-report-card='LIC-01']") as HTMLElement;
+    fireEvent.click(within(card).getByRole("button", { name: "Open report" }));
+    const select = screen.getByLabelText("License scope");
+    expect(select).toHaveTextContent("Expired only");
+    fireEvent.mouseDown(select);
+    const options = within(screen.getByRole("listbox")).getAllByRole("option").map(o => o.textContent);
+    expect(options).toEqual(["Expired only", "Expired & expiring <= 30d", "Expired & expiring <= 90d", "All stored licenses"]);
+    fireEvent.click(screen.getByRole("option", { name: "Expired & expiring <= 90d" }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate CSV" }));
+    await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/runs" && c.method === "POST")).toBe(true));
+    expect(calls.find(c => c.url === "/api/v2/reports/runs" && c.method === "POST")!.body)
+      .toMatchObject({ template_id: "LIC-01", license_scope: "EXPIRING_90", format: "CSV" });
+  });
+
+  it("does not send license_scope for a report that does not take it", async () => {
+    const calls = server();
+    render(<ReportsScreen />);
+    await screen.findByText("Executive weekly summary");
+    fireEvent.click(screen.getByRole("tab", { name: "Run & preview" }));
+    expect(screen.queryByLabelText("License scope")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await screen.findByText("FW-TANGO-04");
+    expect((calls.find(c => c.url === "/api/v2/reports/preview")!.body as Record<string, unknown>).license_scope).toBeUndefined();
+  });
+
+  it("opens LIC-01 on Run & preview when the address names ?template=LIC-01 (the Lifecycle shortcut)", async () => {
+    window.history.replaceState(null, "", "/?screen=reports&template=LIC-01");
+    try {
+      server();
+      render(<ReportsScreen />);
+      expect(await screen.findByLabelText("License scope")).toBeInTheDocument();
+      expect(screen.getByRole("tab", { name: "Run & preview" })).toHaveAttribute("aria-selected", "true");
+    } finally {
+      window.history.replaceState(null, "", "/");
+    }
   });
 
   it("offers only the file formats the catalogue lists for a report (ZM-01: PDF and CSV)", async () => {
