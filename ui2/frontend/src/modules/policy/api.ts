@@ -801,8 +801,14 @@ export function getPolicyInstallStatus(params: {
  * The rule object usage ledger's day intake (amendment section 6, step L5). Counts, dates and closed words only: the service never returns a
  * row, a gateway value, a rule value or a digest. `coverage` is UNKNOWN until rule-day coverage words exist for the policy.
  */
+export interface RuleUsageLedgerUpload {
+  /** An opaque id; the one thing a delete names. */
+  uploadId: string; variant: string; status: "LIVE" | "SEALED"; gatewayCount: number; rows: number; uploadedAt: string;
+  /** False for a sealed upload, and for a live one already past the correction window. */
+  deletable: boolean;
+}
 export interface RuleUsageLedgerDay {
-  day: string; status: "LIVE" | "SEALED"; uploads: number; rows: number; attributedRows: number; unattributableRows: number;
+  day: string; status: "LIVE" | "SEALED"; uploads: number; uploadList?: RuleUsageLedgerUpload[]; rows: number; attributedRows: number; unattributableRows: number;
   notInSnapshotRows: number; gatewayCount: number; invalidByReason: Record<string, number>; uploadedAt: string; coverage: string;
 }
 export interface RuleUsageLedgerSummary {
@@ -840,6 +846,10 @@ export function listRuleUsageLedgerAliases(policy: string): Promise<{ aliasCount
 }
 export function confirmRuleUsageLedgerAlias(policy: string, logValue: string, deviceId: string): Promise<{ aliasId: string }> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/gateway-aliases`, "POST", { logValue, deviceId });
+}
+/** Deletes one uploaded day (resolves a DAY_OVERLAP). 409 DAY_SEALED and 404 UPLOAD_NOT_FOUND / POLICY_NOT_FOUND throw with the status. */
+export function deleteRuleUsageLedgerUpload(policy: string, uploadId: string): Promise<{ deleted: boolean; coverageRecomputed?: boolean }> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/uploads/remove`, "POST", { uploadId });
 }
 export function removeRuleUsageLedgerAlias(policy: string, aliasId: string): Promise<{ deleted: boolean }> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/gateway-aliases/remove`, "POST", { aliasId });

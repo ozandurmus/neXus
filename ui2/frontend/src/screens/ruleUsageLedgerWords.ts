@@ -8,7 +8,7 @@ export const LEDGER_OUTCOME_WORDS: Readonly<Record<RuleUsageLedgerOutcomeWord, {
   ACCEPTED: { accepted: true, sentence: "The day was added to the ledger." },
   SUPERSEDED: { accepted: true, sentence: "The day was already held for these gateways; the new upload replaced it." },
   ALREADY_INGESTED: { accepted: true, sentence: "This exact file was already uploaded for this day; nothing changed." },
-  DAY_OVERLAP: { accepted: false, sentence: "Another upload of this day covers some of the same gateways but not all of them. Upload the union of the gateways, or remove the earlier upload first." },
+  DAY_OVERLAP: { accepted: false, sentence: "Another upload of this day covers some of the same gateways but not all of them. Delete the old upload first (under the day's uploads below), or upload the union of the gateways." },
   DAY_SEALED: { accepted: false, sentence: "This day is older than the 35-day correction window; it is sealed and cannot be uploaded again." },
   DAY_MISMATCH: { accepted: false, sentence: "Every row must start and end on one day of the ledger time zone. At least one row falls on another day, so nothing was stored." },
   LIMIT_EXCEEDED: { accepted: false, sentence: "The file is larger than one daily upload may be (rows, bytes or distinct values). Nothing was stored. Split this day's export by gateway (origin) and upload the parts together." },
@@ -110,3 +110,10 @@ export function sharedGatewayNotes(files: readonly { name: string; gateways: rea
   });
   return notes.length > SHOWN_NOTES ? [...notes.slice(0, SHOWN_NOTES), `+${notes.length - SHOWN_NOTES} more`] : notes;
 }
+
+/** What a delete of one uploaded day answered, as a sentence; a status this table does not know is shown as received by the caller. */
+export const LEDGER_DELETE_WORDS: Readonly<Record<number, string>> = {
+  403: "Administrator permission is required to delete an upload.",
+  404: "This upload is no longer held for this policy (it may already have been deleted or replaced). Nothing was changed; the list is refreshed.",
+  409: "This day is sealed: it is older than the 35-day correction window and its counts are folded into the ledger, so the upload cannot be deleted.",
+};

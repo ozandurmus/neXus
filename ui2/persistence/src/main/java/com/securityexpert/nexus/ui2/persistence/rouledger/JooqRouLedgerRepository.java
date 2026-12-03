@@ -119,6 +119,24 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
     }
 
     @Override
+    public DeleteOutcome deleteUpload(String actor, String scope, String uploadId, LocalDate today) {
+        Objects.requireNonNull(scope, "scope");
+        Objects.requireNonNull(uploadId, "uploadId");
+        return audited.inTransaction(actor, ACTION, dsl -> {
+            lockScope(dsl, scope);
+            Record held = dsl.fetchOne("select day, status from rou_ledger_upload where scope = {0} and upload_id = {1}", scope, uploadId);
+            if (held == null) return DeleteOutcome.NOT_FOUND;
+            LocalDate day = held.get("day", LocalDate.class);
+            if ("SEALED".equals(held.get("status", String.class)) || RouLedgerRepository.isSealed(day, today)) return DeleteOutcome.DAY_SEALED;
+            // The daily rows and the value sets of the upload go with its registry row (ON DELETE CASCADE); the day's coverage words
+            // were derived from the day's uploads and are removed so that no word outlives the evidence it rested on.
+            dsl.execute("delete from rou_ledger_upload where scope = {0} and upload_id = {1}", scope, uploadId);
+            dsl.execute("delete from rou_ledger_coverage where scope = {0} and day = {1}", scope, day);
+            return DeleteOutcome.DELETED;
+        });
+    }
+
+    @Override
     public List<StoredUpload> uploadsOfDay(String scope, LocalDate day) {
         return transactions.inTransaction(dsl -> dsl.fetch("select upload_id, scope, day, array_to_string(gateway_set, E'\\u001f') as gateways, "
                 + "variant, digest_sha256, status, row_count, attributed_count, unattributable_count, not_in_snapshot_count, "
@@ -154,10 +172,10 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
 
     @Override
     public List<UploadSummary> uploadSummaries(String scope) {
-        return transactions.inTransaction(dsl -> dsl.fetch("select day, variant, status, created_at, cardinality(gateway_set) as gateways, row_count, "
+        return transactions.inTransaction(dsl -> dsl.fetch("select upload_id, day, variant, status, created_at, cardinality(gateway_set) as gateways, row_count, "
                 + "attributed_count, unattributable_count, not_in_snapshot_count, cast(invalid_by_reason as text) as invalid "
                 + "from rou_ledger_upload where scope = {0} order by day desc, created_at desc, upload_id", scope).map(r -> new UploadSummary(
-                r.get("day", LocalDate.class), r.get("variant", String.class), r.get("status", String.class), instant(r, "created_at"),
+                r.get("upload_id", String.class), r.get("day", LocalDate.class), r.get("variant", String.class), r.get("status", String.class), instant(r, "created_at"),
                 r.get("gateways", Integer.class), r.get("row_count", Long.class), r.get("attributed_count", Long.class),
                 r.get("unattributable_count", Long.class), r.get("not_in_snapshot_count", Long.class), parseInvalid(r.get("invalid", String.class)))));
     }

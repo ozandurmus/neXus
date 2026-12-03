@@ -1,6 +1,8 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -11,11 +13,13 @@ import java.util.TreeMap;
 import java.util.UUID;
 
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository;
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.DeleteOutcome;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.GatewayAlias;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.UploadSummary;
 
@@ -31,15 +35,40 @@ public class RouLedgerAdmin {
     /** A log value is stored exactly as the log writes it; this bounds it like the table's CHECK (1 to 512 characters). */
     static final int MAX_VALUE = 512;
 
-    private final RouLedgerRepository repository;
+    private static final System.Logger LOG = System.getLogger(RouLedgerAdmin.class.getName());
 
-    @Autowired
+    private final RouLedgerRepository repository;
+    private final Clock clock;
+    private final ZoneId zone;
+    private volatile RouLedgerDayIntake.CoverageRecompute coverage;
+
     public RouLedgerAdmin(TransactionBoundary transactions) {
         this(new JooqRouLedgerRepository(transactions));
     }
 
+    @Autowired
+    public RouLedgerAdmin(TransactionBoundary transactions, @Value("${ui2.rou-ledger.time-zone:UTC}") String ledgerZone) {
+        this(new JooqRouLedgerRepository(transactions), Clock.systemUTC(), ZoneId.of(ledgerZone));
+    }
+
     RouLedgerAdmin(RouLedgerRepository repository) {
+        this(repository, Clock.systemUTC(), ZoneId.of("UTC"));
+    }
+
+    RouLedgerAdmin(RouLedgerRepository repository, Clock clock, ZoneId zone) {
         this.repository = Objects.requireNonNull(repository, "repository");
+        this.clock = Objects.requireNonNull(clock, "clock");
+        this.zone = Objects.requireNonNull(zone, "zone");
+    }
+
+    @Autowired(required = false)
+    public void setCoverageRecompute(RouLedgerDayIntake.CoverageRecompute coverage) {
+        this.coverage = coverage;
+    }
+
+    /** The ledger day of the installation clock (D8): the day the correction window is counted from. */
+    private LocalDate today() {
+        return clock.instant().atZone(zone).toLocalDate();
     }
 
     /**
@@ -49,6 +78,7 @@ public class RouLedgerAdmin {
      */
     public Map<String, Object> summary(String scope) {
         List<UploadSummary> uploads = repository.uploadSummaries(scope);
+        LocalDate today = today();
         Map<LocalDate, List<UploadSummary>> byDay = new java.util.LinkedHashMap<>();
         for (UploadSummary upload : uploads) byDay.computeIfAbsent(upload.day(), d -> new ArrayList<>()).add(upload);
         List<Map<String, Object>> days = new ArrayList<>();
@@ -57,7 +87,18 @@ public class RouLedgerAdmin {
             long rows = 0, attributed = 0, unattributable = 0, notInSnapshot = 0; int gateways = 0; boolean sealed = true;
             Map<String, Long> invalid = new TreeMap<>();
             String uploadedAt = "";
+            List<Map<String, Object>> uploadList = new ArrayList<>();
             for (UploadSummary u : entry.getValue()) {
+                Map<String, Object> one = new LinkedHashMap<>();
+                one.put("uploadId", u.uploadId());
+                one.put("variant", u.variant());
+                one.put("status", u.status());
+                one.put("gatewayCount", u.gatewayCount());
+                one.put("rows", u.rowCount());
+                one.put("uploadedAt", u.createdAt() == null ? "" : u.createdAt().toString());
+                // A sealed upload, or a live one past the correction window that no fold has sealed yet, cannot be deleted (6.3).
+                one.put("deletable", !"SEALED".equals(u.status()) && !RouLedgerRepository.isSealed(u.day(), today));
+                uploadList.add(one);
                 rows += u.rowCount(); attributed += u.attributedCount(); unattributable += u.unattributableCount();
                 notInSnapshot += u.notInSnapshotCount(); gateways += u.gatewayCount();
                 if (!"SEALED".equals(u.status())) sealed = false;
@@ -68,6 +109,7 @@ public class RouLedgerAdmin {
             day.put("day", entry.getKey().toString());
             day.put("status", sealed ? "SEALED" : "LIVE");
             day.put("uploads", entry.getValue().size());
+            day.put("uploadList", uploadList);
             day.put("rows", rows);
             day.put("attributedRows", attributed);
             day.put("unattributableRows", unattributable);
@@ -84,6 +126,27 @@ public class RouLedgerAdmin {
         out.put("moreDays", Math.max(0, byDay.size() - days.size()));
         out.put("coverage", "UNKNOWN");
         return out;
+    }
+
+    /** What {@link #deleteUpload} did: the repository's closed word, and whether the day's coverage words were recomputed from the uploads that remain. */
+    public record Deletion(DeleteOutcome outcome, boolean coverageRecomputed) {}
+
+    /**
+     * Deletes one upload of the scope (amendment 6.3: this resolves a DAY_OVERLAP; a sealed day is refused, its daily rows are folded).
+     * The upload's counts leave the ledger with it; the other uploads of the day and every older day stay. The day's coverage words rested
+     * on the day's uploads, so the repository removes them; when other uploads of the day remain they are recomputed from those (when the
+     * coverage engine is wired), otherwise the day has no word at all, never a stale one.
+     */
+    public Deletion deleteUpload(String actor, String scope, String uploadId) {
+        LocalDate day = repository.uploadSummaries(scope).stream().filter(u -> u.uploadId().equals(uploadId)).map(UploadSummary::day).findFirst().orElse(null);
+        DeleteOutcome outcome = repository.deleteUpload(actor, scope, uploadId, today());
+        boolean recomputed = false;
+        RouLedgerDayIntake.CoverageRecompute recompute = coverage;
+        if (outcome == DeleteOutcome.DELETED && day != null && recompute != null && !repository.uploadsOfDay(scope, day).isEmpty()) {
+            try { recompute.recomputeDay(actor, scope, day); recomputed = true; }
+            catch (RuntimeException failure) { LOG.log(System.Logger.Level.WARNING, "[ROU_LEDGER_DELETE] coverage recompute failed (" + failure.getClass().getSimpleName() + ")"); }
+        }
+        return new Deletion(outcome, recomputed);
     }
 
     /** The confirmed aliases of a scope. Only the controller decides who may read the values: a masked viewer gets {@link #aliasCount}. */

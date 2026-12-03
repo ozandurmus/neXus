@@ -28,6 +28,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
+import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.DeleteOutcome;
 import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.GatewayAlias;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
@@ -208,5 +209,45 @@ class RuleUsageLedgerControllerTest {
         assertEquals(400, bad.getStatusCode().value());
         when(admin.removeAlias(anyString(), anyString(), anyString())).thenReturn(false);
         assertEquals(404, controller.removeAlias(POLICY, Map.of("aliasId", "alias-none"), request("POST", "/x", false)).getStatusCode().value());
+    }
+
+    // ---- delete one uploaded day
+
+    static final String UPLOAD_ID = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
+
+    @Test void anAdminDeletesOneUploadedDayInTheirOwnNameAndTheAnswerIsTheClosedWord() {
+        when(admin.deleteUpload(anyString(), anyString(), anyString())).thenReturn(new RouLedgerAdmin.Deletion(DeleteOutcome.DELETED, true));
+        var response = controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x/uploads/remove", false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(true, body(response).get("deleted")); assertEquals(true, body(response).get("coverageRecomputed"));
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        // The audited ledger write is made in the name of the signed-in actor.
+        verify(admin).deleteUpload("synthetic-actor", POLICY, UPLOAD_ID);
+    }
+
+    @Test void theDeleteRoleSetIsTheUploadRoleSetSecurityAdminAndOnboardingAdmin() {
+        when(admin.deleteUpload(anyString(), anyString(), anyString())).thenReturn(new RouLedgerAdmin.Deletion(DeleteOutcome.DELETED, false));
+        controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x", false));
+        verify(rbac).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN)), any());
+    }
+
+    @Test void aMaskedViewerAndARoleWithoutTheManageRightCannotDelete() {
+        assertEquals(403, controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x", true)).getStatusCode().value());
+        when(rbac.evaluateAny(anyString(), any(), any())).thenReturn(decision(AuthzOutcome.DENIED));
+        assertEquals(403, controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x", false)).getStatusCode().value());
+        verify(admin, never()).deleteUpload(anyString(), anyString(), anyString());
+    }
+
+    @Test void theClosedRefusalsOfADelete() {
+        when(admin.deleteUpload(anyString(), anyString(), eq(UPLOAD_ID))).thenReturn(new RouLedgerAdmin.Deletion(DeleteOutcome.DAY_SEALED, false));
+        var sealed = controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x", false));
+        assertEquals(409, sealed.getStatusCode().value()); assertEquals("DAY_SEALED", body(sealed).get("error"));
+        when(admin.deleteUpload(anyString(), anyString(), eq("cccccccc-cccc-4ddd-8eee-ffffffffffff"))).thenReturn(new RouLedgerAdmin.Deletion(DeleteOutcome.NOT_FOUND, false));
+        var missing = controller.deleteUpload(POLICY, Map.of("uploadId", "cccccccc-cccc-4ddd-8eee-ffffffffffff"), request("POST", "/x", false));
+        assertEquals(404, missing.getStatusCode().value()); assertEquals("UPLOAD_NOT_FOUND", body(missing).get("error"));
+        var noPolicy = controller.deleteUpload("no-such-policy", Map.of("uploadId", UPLOAD_ID), request("POST", "/x", false));
+        assertEquals(404, noPolicy.getStatusCode().value()); assertEquals("POLICY_NOT_FOUND", body(noPolicy).get("error"));
+        assertEquals(400, controller.deleteUpload(POLICY, Map.of(), request("POST", "/x", false)).getStatusCode().value());
+        assertEquals(400, controller.deleteUpload(POLICY, Map.of("uploadId", ""), request("POST", "/x", false)).getStatusCode().value());
     }
 }

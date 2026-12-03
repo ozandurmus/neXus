@@ -44,7 +44,7 @@ import jakarta.servlet.http.HttpServletRequest;
  * One day of an S1 export goes in through {@code POST .../rule-usage-ledger/uploads}; the answer is the outcome word and counts, never a row,
  * a gateway value or a digest. The file is streamed and parsed in memory and never stored (ROU-L1). Writes need the role that may upload an
  * offline analysis (security_admin or onboarding_admin) and are refused to a masked (aiview) viewer; confirming a gateway alias needs
- * security_admin. The summary read is counts, dates and closed words, and a masked viewer never sees an alias value.
+ * security_admin. One uploaded day can be deleted again ({@code POST .../uploads/remove}, the same role as the upload). The summary read is counts, dates and closed words, and a masked viewer never sees an alias value.
  */
 @RestController
 public final class RuleUsageLedgerController {
@@ -110,6 +110,25 @@ public final class RuleUsageLedgerController {
         String aliasId = body.get("aliasId");
         if (aliasId == null || aliasId.isEmpty()) return error(400, "ALIAS_ID_REQUIRED");
         return admin.removeAlias(actor(request), id, aliasId) ? ok(Map.of("deleted", true)) : error(404, "ALIAS_NOT_FOUND");
+    }
+
+    /**
+     * Deletes one uploaded day (amendment 6.3: resolves a DAY_OVERLAP; a sealed day is refused). A POST rather than a DELETE: the route gate
+     * resolves one wildcarded segment per route (the policy), so the upload id travels in the body like the alias id above. The answer is
+     * {@code {deleted:true}}, 404 POLICY_NOT_FOUND or UPLOAD_NOT_FOUND, 409 DAY_SEALED; a masked (aiview) viewer is refused.
+     */
+    @PostMapping(path = BASE + "/uploads/remove", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public ResponseEntity<?> deleteUpload(@PathVariable String id, @RequestBody Map<String, String> body, HttpServletRequest request) {
+        if (!canManage(request)) return error(403, "ADMIN_REQUIRED");
+        if (policies.find(id).isEmpty()) return error(404, "POLICY_NOT_FOUND");
+        String uploadId = body.get("uploadId");
+        if (uploadId == null || uploadId.isEmpty() || uploadId.length() > 64) return error(400, "UPLOAD_ID_REQUIRED");
+        var deletion = admin.deleteUpload(actor(request), id, uploadId);
+        return switch (deletion.outcome()) {
+            case DELETED -> ok(Map.of("deleted", true, "coverageRecomputed", deletion.coverageRecomputed()));
+            case DAY_SEALED -> error(409, "DAY_SEALED");
+            case NOT_FOUND -> error(404, "UPLOAD_NOT_FOUND");
+        };
     }
 
     @PostMapping(path = BASE + "/uploads", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)

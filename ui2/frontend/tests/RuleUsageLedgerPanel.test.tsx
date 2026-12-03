@@ -3,17 +3,19 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RuleUsageLedgerPanel } from "../src/screens/RuleUsageLedgerPanel";
 import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/screens/ruleUsageLedgerWords";
-import { confirmRuleUsageLedgerAlias, getRuleUsageLedger, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
+import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
   ...(await original<typeof import("../src/auth/adminApi")>()),
-  getRuleUsageLedger: vi.fn(), uploadRuleUsageLedgerDay: vi.fn(), listRuleUsageLedgerAliases: vi.fn(), confirmRuleUsageLedgerAlias: vi.fn(), removeRuleUsageLedgerAlias: vi.fn(),
+  getRuleUsageLedger: vi.fn(), uploadRuleUsageLedgerDay: vi.fn(), listRuleUsageLedgerAliases: vi.fn(), confirmRuleUsageLedgerAlias: vi.fn(), removeRuleUsageLedgerAlias: vi.fn(), deleteRuleUsageLedgerUpload: vi.fn(),
 }));
 
 /** The "Daily uploads" panel of the rule object usage screen (ledger amendment step L5). Synthetic values only. */
 const day = (d: string, over: Record<string, unknown> = {}) => ({ day: d, status: "LIVE" as const, uploads: 1, rows: 120, attributedRows: 100, unattributableRows: 5,
   notInSnapshotRows: 7, gatewayCount: 2, invalidByReason: { GATEWAY_NOT_CONFIRMED: 8 }, uploadedAt: "2026-11-25T10:00:00Z", coverage: "UNKNOWN", ...over });
-const summary = (over: Partial<RuleUsageLedgerSummary> = {}): RuleUsageLedgerSummary => ({ days: [day("2026-11-20"), day("2026-11-19", { status: "SEALED", invalidByReason: {} })], daysHeld: 2, moreDays: 0,
+const upload = (id: string, over: Record<string, unknown> = {}) => ({ uploadId: id, variant: "S1", status: "LIVE" as const, gatewayCount: 2, rows: 120, uploadedAt: "2026-11-25T10:00:00Z", deletable: true, ...over });
+const summary = (over: Partial<RuleUsageLedgerSummary> = {}): RuleUsageLedgerSummary => ({ days: [day("2026-11-20", { uploadList: [upload("aaaaaaaa-1111-4111-8111-111111111111")] }),
+  day("2026-11-19", { status: "SEALED", invalidByReason: {}, uploadList: [upload("bbbbbbbb-2222-4222-8222-222222222222", { status: "SEALED", deletable: false })] })], daysHeld: 2, moreDays: 0,
   coverage: "UNKNOWN", canManage: true, canConfirmAliases: true, aliasCount: 1, limits: { maxRows: 10_000_000, maxBytes: 1_000_000_000, maxCompressedBytes: 250_000_000 }, ...over });
 const outcome = (word: RuleUsageLedgerOutcome["outcome"], over: Partial<RuleUsageLedgerOutcome> = {}): RuleUsageLedgerOutcome => ({ outcome: word, uploadId: "u1", day: "2026-11-20", rows: 6, attributedRows: 2,
   unattributableRows: 1, notInSnapshotRows: 1, dayMismatchRows: 0, invalidByReason: {}, coveredGateways: 1, unresolvedGatewayValues: 0, notEnrolledGatewayValues: 0, identityFactsRecorded: true, coverageRecomputed: false, ...over });
@@ -28,6 +30,7 @@ beforeEach(() => {
   vi.mocked(listRuleUsageLedgerAliases).mockResolvedValue({ aliasCount: 1, aliases: [{ aliasId: "alias-0001", logValue: "GW-LOG-1", deviceId: "device-1", confirmedAt: "2026-11-25T10:00:00Z" }], canConfirmAliases: true });
   vi.mocked(uploadRuleUsageLedgerDay).mockResolvedValue(outcome("ACCEPTED"));
   vi.mocked(confirmRuleUsageLedgerAlias).mockResolvedValue({ aliasId: "alias-0002" });
+  vi.mocked(deleteRuleUsageLedgerUpload).mockResolvedValue({ deleted: true });
 });
 afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
 
@@ -255,5 +258,77 @@ describe("Daily uploads queue (several files of one day)", () => {
     await waitFor(() => expect(screen.getByRole("list", { name: "Upload queue" }).querySelectorAll("li").length).toBe(1));
     expect(screen.getByRole("alert").textContent).toContain("1 file left out");
     expect(screen.getByRole("button", { name: "Upload this day" })).toBeTruthy();
+  });
+});
+
+describe("Deleting one uploaded day", () => {
+  const LIVE_ID = "aaaaaaaa-1111-4111-8111-111111111111";
+  const open = async (name: RegExp | string = /Show the uploads of 2026-11-20/) => { fireEvent.click(await screen.findByRole("button", { name })); };
+
+  it("offers the delete button only to a manager and only for a correctable upload", async () => {
+    const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await open();
+    const row = document.querySelector(`[data-ledger-upload="${LIVE_ID}"]`)!;
+    expect(within(row as HTMLElement).getByRole("button", { name: /Delete this upload/ })).toBeTruthy();
+    expect(row.textContent).toContain("variant S1"); expect(row.textContent).toContain("2 gateways covered"); expect(row.textContent).toContain("120 rows read");
+    // A sealed day lists its upload as sealed and offers no delete.
+    fireEvent.click(screen.getByRole("button", { name: /Show the uploads of 2026-11-19/ }));
+    const sealed = document.querySelector('[data-ledger-upload="bbbbbbbb-2222-4222-8222-222222222222"]')!;
+    expect(sealed.textContent).toContain("sealed, cannot be deleted"); expect(within(sealed as HTMLElement).queryByRole("button")).toBeNull();
+    unmount();
+    // A role without the manage right sees the uploads but no button.
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ canManage: false, canConfirmAliases: false }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await open();
+    expect(screen.queryByRole("button", { name: /Delete this upload/ })).toBeNull();
+  });
+
+  it("confirms what is removed, then deletes exactly that upload and refreshes the list", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: /Delete this upload of 2026-11-20/ }));
+    const dialog = await screen.findByRole("dialog", { name: "Delete this upload?" });
+    expect(dialog.querySelector("[data-ledger-delete-text]")!.textContent).toContain("This removes the counts this upload added for 2026-11-20");
+    expect(dialog.textContent).toContain("The other uploads of the day and the older days stay.");
+    expect(deleteRuleUsageLedgerUpload).not.toHaveBeenCalled();
+    const reads = vi.mocked(getRuleUsageLedger).mock.calls.length;
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete upload" }));
+    await waitFor(() => expect(deleteRuleUsageLedgerUpload).toHaveBeenCalledWith("p1", LIVE_ID));
+    expect(await screen.findByText(/The upload of 2026-11-20 was deleted/)).toBeTruthy();
+    await waitFor(() => expect(vi.mocked(getRuleUsageLedger).mock.calls.length).toBe(reads + 1));
+  });
+
+  it("cancelling the confirmation deletes nothing", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await open();
+    fireEvent.click(screen.getByRole("button", { name: /Delete this upload of 2026-11-20/ }));
+    fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(deleteRuleUsageLedgerUpload).not.toHaveBeenCalled();
+  });
+
+  it("says a sealed day and an upload that is gone in words, and never as a success", async () => {
+    for (const [status, text] of [[409, /This day is sealed/], [404, /no longer held for this policy/]] as const) {
+      vi.mocked(deleteRuleUsageLedgerUpload).mockRejectedValue({ status, body: {} });
+      const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+      await open();
+      fireEvent.click(screen.getByRole("button", { name: /Delete this upload of 2026-11-20/ }));
+      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete upload" }));
+      expect((await screen.findByRole("alert")).textContent).toMatch(text);
+      expect(document.querySelector("[data-ledger-deleted]")).toBeNull();
+      unmount();
+    }
+  });
+
+  it("names the delete in the day overlap refusal", async () => {
+    vi.mocked(uploadRuleUsageLedgerDay).mockResolvedValue(outcome("DAY_OVERLAP", { uploadId: undefined }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    fireEvent.change(await screen.findByLabelText("Daily CSV files"), { target: { files: [csvFile(CSV)] } });
+    const button = screen.getByRole("button", { name: "Upload this day" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const alert = (await screen.findByText("DAY_OVERLAP")).closest("[data-ledger-outcome]")!;
+    expect(alert.textContent).toContain("Delete the old upload first");
+    expect(alert.textContent).toContain("or upload the union of the gateways");
   });
 });

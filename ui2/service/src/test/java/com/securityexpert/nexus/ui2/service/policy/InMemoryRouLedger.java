@@ -26,6 +26,7 @@ final class InMemoryRouLedger implements RouLedgerRepository {
     final Map<MemberFact, Object[]> members = new LinkedHashMap<>(); // {since, removedOn}
     final List<GatewayAlias> aliases = new ArrayList<>();
     final List<String> actors = new ArrayList<>();
+    final List<LocalDate> coverageClearedDays = new ArrayList<>();
     int putCalls;
 
     @Override public UploadResult putUpload(String actor, Upload upload, List<String> coveredGateways, List<DailyRow> daily, List<ValueSetRow> valueSets, LocalDate today) {
@@ -47,6 +48,16 @@ final class InMemoryRouLedger implements RouLedgerRepository {
         actors.add(actor);
         uploads.put(upload.uploadId(), new Held(upload, "LIVE", List.copyOf(daily), List.copyOf(coveredGateways)));
         return new UploadResult(superseded ? UploadOutcome.SUPERSEDED : UploadOutcome.ACCEPTED, upload.uploadId());
+    }
+
+    @Override public DeleteOutcome deleteUpload(String actor, String scope, String uploadId, LocalDate today) {
+        Held held = uploads.get(uploadId);
+        if (held == null || !held.upload().scope().equals(scope)) return DeleteOutcome.NOT_FOUND;
+        if ("SEALED".equals(held.status()) || RouLedgerRepository.isSealed(held.upload().day(), today)) return DeleteOutcome.DAY_SEALED;
+        uploads.remove(uploadId);
+        coverageClearedDays.add(held.upload().day());
+        actors.add(actor);
+        return DeleteOutcome.DELETED;
     }
 
     @Override public List<StoredUpload> uploadsOfDay(String scope, LocalDate day) {
@@ -74,7 +85,7 @@ final class InMemoryRouLedger implements RouLedgerRepository {
         List<UploadSummary> out = new ArrayList<>();
         for (Held h : uploads.values()) {
             Upload u = h.upload();
-            if (u.scope().equals(scope)) out.add(new UploadSummary(u.day(), u.variant(), h.status(), Instant.parse("2026-11-25T10:00:00Z"), u.gatewaySet().size(),
+            if (u.scope().equals(scope)) out.add(new UploadSummary(u.uploadId(), u.day(), u.variant(), h.status(), Instant.parse("2026-11-25T10:00:00Z"), u.gatewaySet().size(),
                 u.rowCount(), u.attributedCount(), u.unattributableCount(), u.notInSnapshotCount(), new TreeMap<>(u.invalidByReason())));
         }
         out.sort(Comparator.comparing(UploadSummary::day).reversed());
