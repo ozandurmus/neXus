@@ -717,3 +717,24 @@ def test_gate_tier_b_skips_b_review_unless_enabled(ops):
     r = ops.source("harness-gate.sh", f'gate_tier_b "{LANE}" && echo RAN || echo SKIPPED')
     assert r.stdout.strip() == "SKIPPED"
     assert "review=pending" not in (ops.sq / f"{LANE}.ship").read_text()
+
+
+def test_shipq3_auto_renumbers_stale_migrations_above_main(ops, tmp_path):
+    wt = ops.git_repo(tmp_path / "mig-wt", {
+        "ui2/service/src/main/resources/db/migration/V299__existing.sql": "SELECT 1;\n",
+    })
+    ops.git(wt, "branch", "-M", "main")
+    ops.git(wt, "checkout", "-q", "-b", "feature")
+    (wt / "ui2/service/src/main/resources/db/migration/V294__sample.sql").write_text("CREATE TABLE sample();\n")
+    test_file = wt / "ui2/service/src/test/java/SampleMigrationTest.java"
+    test_file.parent.mkdir(parents=True, exist_ok=True)
+    test_file.write_text('class SampleMigrationTest { String v = "V294"; String f = "V294__sample.sql"; }\n')
+    ops.git(wt, "add", ".")
+    ops.git(wt, "commit", "-q", "-m", "add stale V294 migration")
+    r = ops.source("shipq3.sh", f'renumber_stale_migrations "{wt}" "main"')
+    assert r.returncode == 0 and "V294->V300" in r.stdout
+    assert (wt / "ui2/service/src/main/resources/db/migration/V300__sample.sql").is_file()
+    assert not (wt / "ui2/service/src/main/resources/db/migration/V294__sample.sql").exists()
+    text = test_file.read_text()
+    assert '"V300"' in text and '"V300__sample.sql"' in text
+    assert ops.git(wt, "status", "--porcelain") == ""
