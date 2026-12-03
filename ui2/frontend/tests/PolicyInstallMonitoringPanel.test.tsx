@@ -3,6 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   PolicyInstallMonitoringPanel,
   POLICY_INSTALL_CONTRACT_PATH,
+  POLICY_INSTALL_BANNER,
+  groupByContainer,
   parityLabel,
   stateTone,
 } from "../src/screens/PolicyInstallMonitoringPanel";
@@ -149,7 +151,7 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     expect(parityLabel("UNKNOWN")).toBe("checksums unknown");
   });
 
-  it("renders unified vendor table, state counts, HA parity chip, reason hover, Not built yet contract link, and zero action buttons", async () => {
+  it("renders unified vendor table, state counts, HA parity chip, reason hover, plain banner, and zero action buttons", async () => {
     const calls = stubPolicyInstallFetch();
     render(<PolicyInstallMonitoringPanel />);
 
@@ -162,11 +164,11 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     expect(within(countsBar).getByText("SAVED")).toBeInTheDocument();
     expect(within(countsBar).getByText("NOT_APPLICABLE")).toBeInTheDocument();
 
-    // "Not built yet" note and contract link
+    // Operator banner: plain copy, no repository path, no link
     const note = screen.getByTestId("policy-install-not-built-note");
-    expect(note).toHaveTextContent(/Not built yet:/);
-    const link = within(note).getByRole("link", { name: POLICY_INSTALL_CONTRACT_PATH });
-    expect(link).toHaveAttribute("href", `/${POLICY_INSTALL_CONTRACT_PATH}`);
+    expect(note).toHaveTextContent(POLICY_INSTALL_BANNER);
+    expect(note.textContent ?? "").not.toMatch(/docs\/design|\.md/);
+    expect(within(note).queryByRole("link")).toBeNull();
 
     // Unified table rows across all vendors
     expect(within(table).getByText("FW-TANGO-04")).toBeInTheDocument();
@@ -183,7 +185,11 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     expect(gi1Reason).toHaveAttribute("title", "needs a read not approved yet (GI-1: per-VS cpstat policy read)");
 
     // No buttons that would start verify, install, commit, or schedule
-    expect(screen.queryByRole("button", { name: /verify|install|commit|approve|schedule/i })).toBeNull();
+    // (only the known state filter chips, marked data-state-count, are excluded)
+    const actionButtons = screen
+      .queryAllByRole("button", { name: /verify|install|push|commit|approve|schedule/i })
+      .filter((b) => !b.hasAttribute("data-state-count"));
+    expect(actionButtons).toEqual([]);
   });
 
   it("queries the GET endpoint when search text is entered", async () => {
@@ -197,5 +203,91 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     await waitFor(() =>
       expect(calls.some((u) => u.includes("/api/v2/operations/policy-install/status?q=FW-TANGO-04"))).toBe(true)
     );
+  });
+
+  it("opens a row detail drawer with the full reason, timestamps and deep links", async () => {
+    stubPolicyInstallFetch();
+    render(<PolicyInstallMonitoringPanel />);
+    const table = await screen.findByRole("table", { name: "Policy installation status table" });
+    expect(screen.queryByTestId("policy-install-row-drawer")).toBeNull();
+
+    fireEvent.click(within(table).getByText("FW-TANGO-04"));
+    const drawer = await screen.findByTestId("policy-install-row-drawer");
+    expect(within(drawer).getByTestId("policy-install-drawer-reason")).toHaveTextContent(
+      "Direct gateway cpstat corroborates package name and install timestamp"
+    );
+    expect(within(drawer).getByText("Installed at")).toBeInTheDocument();
+    expect(within(drawer).getByText("Last change at")).toBeInTheDocument();
+    expect(within(drawer).getByRole("link", { name: "Policy" }).getAttribute("href")).toContain("screen=policy&device_id=dev-cp-1");
+    expect(within(drawer).getByRole("link", { name: "Changes" }).getAttribute("href")).toContain("screen=changes&device_id=dev-cp-1");
+    expect(within(drawer).getByRole("link", { name: "Devices" }).getAttribute("href")).toContain("screen=inventory&device_id=dev-cp-1");
+  });
+
+  it("keeps UNKNOWN visible in the drawer and carries the aiview parameter into links", async () => {
+    window.history.replaceState(null, "", "/?aiview=1");
+    stubPolicyInstallFetch();
+    render(<PolicyInstallMonitoringPanel />);
+    const table = await screen.findByRole("table", { name: "Policy installation status table" });
+    fireEvent.click(within(table).getByText("FW-SIERRA-03 (VS 3)"));
+    const drawer = await screen.findByTestId("policy-install-row-drawer");
+    expect(within(drawer).getAllByText("UNKNOWN").length).toBeGreaterThan(0);
+    expect(within(drawer).getByRole("link", { name: "Policy" }).getAttribute("href")).toContain("aiview=1");
+  });
+
+  it("state count chips toggle the State filter and stay in sync with the dropdown", async () => {
+    const calls = stubPolicyInstallFetch();
+    render(<PolicyInstallMonitoringPanel />);
+    await screen.findByRole("table", { name: "Policy installation status table" });
+
+    const chip = screen.getByRole("button", { name: "Filter by UNKNOWN: 1" });
+    expect(chip).toHaveAttribute("aria-pressed", "false");
+    fireEvent.click(chip);
+    await waitFor(() => expect(calls.some((u) => u.includes("state=UNKNOWN"))).toBe(true));
+    expect(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.getByRole("combobox", { name: /State/ })).toHaveTextContent("UNKNOWN");
+
+    fireEvent.click(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" })).toHaveAttribute("aria-pressed", "false"));
+    expect(screen.getByRole("combobox", { name: /State/ })).not.toHaveTextContent("UNKNOWN");
+  });
+
+  it("keeps the other state counts while a state filter is active", async () => {
+    stubPolicyInstallFetch();
+    render(<PolicyInstallMonitoringPanel />);
+    await screen.findByRole("table", { name: "Policy installation status table" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" })).toHaveAttribute("aria-pressed", "true"));
+    expect(screen.getByRole("button", { name: `Filter by INSTALLED: ${SAMPLE_RESPONSE.counts.INSTALLED}` })).toBeInTheDocument();
+  });
+
+  it("shows the restricted panel without a hook-order crash when a later fetch is refused", async () => {
+    let n = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() => {
+        n += 1;
+        const body = n === 1 ? JSON.stringify(SAMPLE_RESPONSE) : JSON.stringify({ message: "forbidden" });
+        return Promise.resolve(new Response(body, { status: n === 1 ? 200 : 403 }));
+      })
+    );
+    render(<PolicyInstallMonitoringPanel />);
+    await screen.findByRole("table", { name: "Policy installation status table" });
+    fireEvent.click(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" }));
+    expect(await screen.findByText("This account can not view or change it.")).toBeInTheDocument();
+  });
+
+  it("groups rows by shared container and keeps every stored state", async () => {
+    const groups = groupByContainer([
+      { ...SAMPLE_RESPONSE.rows[0], hostname: "CLS-ROMEO-01", state: "UNKNOWN", row_id: "cp:pkg-1:cls" },
+      SAMPLE_RESPONSE.rows[0],
+      SAMPLE_RESPONSE.rows[4],
+    ]);
+    expect(groups).toHaveLength(1);
+    expect(groups[0].rows.map((r) => r.state)).toEqual(["UNKNOWN", "INSTALLED", "UNKNOWN"]);
+
+    stubPolicyInstallFetch();
+    render(<PolicyInstallMonitoringPanel />);
+    const table = await screen.findByRole("table", { name: "Policy installation status table" });
+    expect(table.querySelector('[data-group-key="check_point|dom-1"]')).toHaveTextContent("1 INSTALLED · 1 UNKNOWN");
   });
 });
