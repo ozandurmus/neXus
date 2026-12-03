@@ -1,13 +1,9 @@
 # CodeQL SAST analysis for Java/Kotlin and JavaScript/TypeScript.
-# Runs on pull_request and push to main; all actions are SHA-pinned and no
-# external secrets are required.
+# Manual dispatch only (PO 2026-12-03: removed PR/push triggers so CodeQL never blocks merges).
 name: codeql
 
 on:
-  pull_request:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   actions: read

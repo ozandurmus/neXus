@@ -133,7 +133,15 @@ cd "$REPO" && git checkout -q main && fetchm && git merge -q --ff-only $M
 # A branch pushed by an earlier attempt makes the ship's own push non-fast-forward (pre-push hook); start clean.
 gh pr list --head "$BR" --state open --json number -q '.[].number' 2>/dev/null | xargs -I{} gh pr close {} --comment "Superseded by a re-ship of the same branch." >/dev/null 2>&1
 git push -q origin --delete "$BR" >/dev/null 2>&1
-NEXUS_MODULE_E2E=${NEXUS_MODULE_E2E:-edges} python3 scripts/standalone_orchestrate.py ship --branch "$BR" --title "$TITLE" --notes "$NOTES" --await-pretest $VERDICT "$@" > $S/$LOG.log 2>&1
+SKIP_ARGS=()
+if [ "$(ops_setting skip_deploy_security_blocker 1)" = "1" ] && ! printf '%s\n' "$@" | grep -qx -- '--skip-security'; then
+  SKIP_ARGS+=(--skip-security "PO 2026-12-03: air-gapped local server; Trivy report-only")
+fi
+if [ "$(ops_setting skip_preview_e2e 1)" = "1" ] && ! printf '%s\n' "$@" | grep -qx -- '--no-preview-e2e'; then
+  SKIP_ARGS+=(--no-preview-e2e "PO 2026-12-03: skip live-DB-copy preview until golden snapshot")
+fi
+MODULE_E2E_SETTING="$(ops_setting module_e2e edges)"
+NEXUS_MODULE_E2E=${NEXUS_MODULE_E2E:-$MODULE_E2E_SETTING} python3 scripts/standalone_orchestrate.py ship --branch "$BR" --title "$TITLE" --notes "$NOTES" --await-pretest $VERDICT "${SKIP_ARGS[@]}" "$@" > $S/$LOG.log 2>&1
 wait $PRETEST_PID; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 # Automatic rollback (PO 2026-11-22: "sorun varsa 5 dk da geri alabilmek"): the change reached production (merged and
 # modules replaced) but the deploy failed or the production e2e did not pass -> restore the previous release, queue a

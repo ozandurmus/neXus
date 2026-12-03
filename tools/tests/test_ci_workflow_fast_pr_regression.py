@@ -240,8 +240,8 @@ def test_codeql_workflow_shape():
     data = yaml.safe_load(raw)
     assert isinstance(data, dict)
     triggers = _workflow_triggers(data)
-    assert "pull_request" in triggers
-    assert triggers.get("push", {}).get("branches") == ["main"]
+    assert "workflow_dispatch" in triggers
+    assert "pull_request" not in triggers and "push" not in triggers
     assert data.get("permissions") == {
         "actions": "read",
         "contents": "read",

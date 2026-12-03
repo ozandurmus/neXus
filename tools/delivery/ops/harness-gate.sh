@@ -146,7 +146,9 @@ except Exception:
 }
 
 # gate_tier_b <name>: production code outside the Estate UI gets a review before batching (PO 2026-11-23).
+# Disabled by default per PO 2026-12-03 directive (tier_b_review=0); set tier_b_review=1 to re-enable.
 gate_tier_b() {
+  [ "$(ops_setting tier_b_review 0)" = "1" ] || return 1
   local n=$1 bfiles
   bfiles=$(git -C "$REPO" diff --name-only "$(git -C "$REPO" merge-base "lane/q-$n" origin/main 2>/dev/null)" "lane/q-$n" 2>/dev/null \
     | grep -E '^ui2/[^/]+/src/main/|^ui2/frontend/src/' | grep -vE '^ui2/frontend/src/estate/')

@@ -48,6 +48,30 @@ def entry_fields(path: Path) -> dict:
     return fields
 
 
+def _load_approved_held_report(path: str, ctx: SimpleNamespace, harness) -> dict | None:
+    """Allow reusing a guarded-path-held report when PO set allow_paths=1 and every test/other check passed."""
+    import json
+    try:
+        report = json.loads(Path(path).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if report.get("schema") != harness.REPORT_SCHEMA or report.get("exit_code") != harness.EXIT_HELD:
+        return None
+    if report.get("tree_id") != ctx.tree or report.get("manifest_sha256") != ctx.manifest_sha:
+        return None
+    checks = report.get("checks") or []
+    if any((c.get("extra") or {}).get("skipped_by_flag") for c in checks):
+        return None
+    for c in checks:
+        cid, status = c.get("id"), c.get("status")
+        if cid == "guarded_paths":
+            if status not in ("pass", "held"):
+                return None
+        elif status not in ("pass", "warn", "skipped", "reused"):
+            return None
+    return report
+
+
 def decide(worktree: Path, items_dir: Path, harness=None) -> tuple:
     """(True, reason) when the pretest may be skipped, else (False, reason)."""
     harness = harness or load_harness()
@@ -64,17 +88,25 @@ def decide(worktree: Path, items_dir: Path, harness=None) -> tuple:
     for entry in entries:
         fields = entry_fields(entry)
         name = fields.get("name") or entry.stem
-        if fields.get("harness") != "PASS":
-            return False, "%s has harness=%s" % (name, fields.get("harness") or "(none)")
+        hstate = fields.get("harness")
+        if hstate not in ("PASS", "HELD"):
+            return False, "%s has harness=%s" % (name, hstate or "(none)")
+        if hstate == "HELD" and fields.get("allow_paths") != "1":
+            return False, "%s has harness=HELD without allow_paths=1" % name
         report_path = fields.get("harness_report", "")
         if not report_path or not Path(report_path).is_file():
             return False, "%s has no readable harness report" % name
-        report = harness.load_reuse(report_path, context)
-        if report is None:
-            return False, "%s: report is not a PASS for the shipped tree %s (tree, manifest or verdict differ)" % (
-                name, tree[:12])
-        if report.get("complete") is not True:
-            return False, "%s: report is not complete (a check was skipped by a flag)" % name
+        if hstate == "PASS":
+            report = harness.load_reuse(report_path, context)
+            if report is None:
+                return False, "%s: report is not a PASS for the shipped tree %s (tree, manifest or verdict differ)" % (
+                    name, tree[:12])
+            if report.get("complete") is not True:
+                return False, "%s: report is not complete (a check was skipped by a flag)" % name
+        else:
+            report = _load_approved_held_report(report_path, context, harness)
+            if report is None:
+                return False, "%s: HELD report is not clean/complete for tree %s" % (name, tree[:12])
         if report.get("profile") not in COVERING_PROFILES:
             return False, "%s: report profile %s does not cover the pretest" % (name, report.get("profile"))
         names.append(name)
