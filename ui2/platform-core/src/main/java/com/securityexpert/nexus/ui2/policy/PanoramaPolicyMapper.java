@@ -138,11 +138,6 @@ public final class PanoramaPolicyMapper {
         }
         if (!root.getTagName().equals("config")) throw new IllegalArgumentException("Missing stored configuration");
         List<PolicySnapshot> snapshots = new ArrayList<>();
-        // Schedules are read in the firewall's stored configured timezone when the stored document states exactly one;
-        // otherwise they stay UNKNOWN (never UTC).
-        var zones = PolicyXml.selectRelative(root, "devices/entry/deviceconfig/system/timezone");
-        java.time.ZoneId zone = zones.size() == 1 && PolicyXml.selectRelative(root, "devices/entry").size() == 1
-                ? PolicySnapshot.configuredZone(zones.get(0).getTextContent()).orElse(null) : null;
         for (Element vsys : PolicyXml.selectRelative(root, "devices/entry/vsys/entry")) {
             String context = vsys.getAttribute("name");
             if (context.isEmpty()) throw new IllegalArgumentException("Missing virtual system");
@@ -173,7 +168,7 @@ public final class PanoramaPolicyMapper {
             // firewall level is the only level of an unmanaged firewall, so these overrides are complete for it.
             natSection(metadata, localScope, "rulebase", definitions, objects, sections);
             defaultSection(metadata, localScope, "rulebase", sections);
-            snapshots.add(new PolicySnapshot(metadata, sections, objects).withScheduleZone(zone));
+            snapshots.add(new PolicySnapshot(metadata, sections, objects));
         }
         return snapshots;
     }

@@ -123,7 +123,7 @@ it("renders empty/single-member flags and readable schedule values in Objects", 
   mock({ ...objectPage, total: 2, objects: [
     { ...objects[0], id: "empty-group", name: "GRP-TANGO-01", type: "group", values: [], emptyGroup: true, unused: null, duplicateId: null },
     { ...objects[0], id: "time-group", name: "TIME-TANGO-01", type: "time", singleMember: true, schedule: {
-      kind: "recurring", start: "2026-10-01T00:00", end: "2026-10-31T23:59", windows: [{ days: [1, 2, 3, 4, 5], monthDays: [], start: "08:00", end: "17:00" }], timezone: "UNKNOWN", timezoneKnown: false,
+      kind: "recurring", start: "2026-10-01T00:00", end: "2026-10-31T23:59", windows: [{ days: [1, 2, 3, 4, 5], monthDays: [], start: "08:00", end: "17:00" }], timezone: "UTC", timezoneKnown: false,
     } },
   ] });
   mount(<PolicyDomainTab tab="Objects" metadata={metadata} policies={[metadata]} />);

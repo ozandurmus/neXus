@@ -24,8 +24,6 @@ public final class PolicyQueryService {
     private volatile com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository ledger;
     private volatile PolicyInsightsUnusedMemberFacts.RuleKeys ledgerRuleKeys = PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS;
     private volatile java.time.Clock ledgerClock = java.time.Clock.systemUTC();
-    /** Stored gateway timezones that Check Point schedules are read in (PO 2026-11-30 B10); absent without a database. */
-    private final DeviceTimezones deviceTimezones;
     private final com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips;
     public PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names) {
         this(transactions, mapper, names, null, new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32]));
@@ -44,7 +42,6 @@ public final class PolicyQueryService {
         this.panInventory = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(transactions);
         this.hydrator = new PanSnapshotHydrator(panInventory);
         this.ledger = transactions == null ? null : new com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository(transactions);
-        this.deviceTimezones = transactions == null ? null : new DeviceTimezones(transactions);
         this.mapper = mapper;
         this.names = names;
     }
@@ -789,12 +786,10 @@ public final class PolicyQueryService {
         try {
             var row = repository.findVersioned(id);
             if (row.isEmpty()) { cache.invalidate(id); mine.complete(null); return Optional.empty(); }
-            var read = readSettled(row.get().snapshotJson());
-            var parsed = read.snapshot();
+            var parsed = readSnapshot(row.get().snapshotJson());
             long weight = parsed.objects().size();
             for (var section : parsed.sections()) weight += section.rules().size();
-            // A snapshot whose timezone lookup ran out of time is returned but not kept: the next request asks again.
-            if (read.settled() && !PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.get().version(), parsed, weight);
+            if (!PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.get().version(), parsed, weight);
             mine.complete(parsed);
             return Optional.of(parsed);
         } catch (RuntimeException | Error failed) {
@@ -802,39 +797,10 @@ public final class PolicyQueryService {
             throw failed;
         } finally { snapshotLoads.remove(id, mine); }
     }
-    private PolicySnapshot readSnapshot(String json) { return readSettled(json).snapshot(); }
-    /** A parsed snapshot and whether its schedule zone is final (false: the zone lookup ran out of time, so the schedules are UNKNOWN for now). */
-    private record Loaded(PolicySnapshot snapshot, boolean settled) {}
-    private Loaded readSettled(String json) {
+    private PolicySnapshot readSnapshot(String json) {
         snapshotParses.incrementAndGet();
         // The one load boundary of a stored snapshot: a Palo Alto device group gets its full object map back here.
-        var parsed = hydrator.hydrate(read(json, PolicySnapshot.class)).withPageSplitsMerged().withHitLevels();
-        // The timezone only decides how a schedule is worded: whatever goes wrong there leaves the schedules UNKNOWN and
-        // never fails the snapshot (PO 2026-11-30 B10, 2026-12-01).
-        try {
-            var zone = zoneRead(parsed);
-            return new Loaded(parsed.withScheduleZone(zone.zone()), zone.settled());
-        } catch (RuntimeException unavailable) { return new Loaded(parsed, true); }
-    }
-    /**
-     * The zone a Check Point policy's schedules are read in: the one timezone every installation target's stored
-     * configuration states, else null (the schedules stay UNKNOWN, expiry needs the 26 h margin). A parsed snapshot keeps
-     * the zone it was read with until the stored snapshot changes or leaves the cache; the zone answers are reused for
-     * {@link DeviceTimezones#TTL}. A lookup that fails or runs out of time is UNKNOWN, never an error.
-     */
-    public java.time.ZoneId scheduleZone(PolicySnapshot snapshot) { return zoneRead(snapshot).zone(); }
-    /** A schedule, a time object, a time-group stub or an unresolved reference (its schedule is joined from the domain inventory later). */
-    private static boolean mayCarrySchedule(PolicyObject o) {
-        return o.schedule() != null || "time".equals(o.type()) || "time-group".equals(o.type()) || "unresolved".equals(o.type()) || "UNRESOLVED".equals(o.status());
-    }
-    private DeviceTimezones.Read zoneRead(PolicySnapshot snapshot) {
-        var zones = deviceTimezones;
-        var none = new DeviceTimezones.Read(null, true);
-        if (zones == null || snapshot == null) return none;
-        // No schedule, no read: a policy without time objects never touches the configuration table.
-        if (snapshot.objects().values().stream().noneMatch(PolicyQueryService::mayCarrySchedule)) return none;
-        try { return zones.read(snapshot); }
-        catch (RuntimeException unavailable) { return none; }
+        return hydrator.hydrate(read(json, PolicySnapshot.class)).withPageSplitsMerged().withHitLevels();
     }
     private <T> T read(String json, Class<T> type) {
         try { return mapper.readValue(json, type); }
@@ -901,7 +867,7 @@ public final class PolicyQueryService {
         }
     }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now) {
-        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), zoneUniverse(snapshot, now));
+        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot)), zoneUniverse(snapshot, now));
     }
     /**
      * The per-class rule counts of one snapshot for the fleet summary: the same analysis the hygiene page runs, but computed
@@ -1455,7 +1421,7 @@ public final class PolicyQueryService {
         return object(snapshot, id, inventoryIndex(snapshot));
     }
     PolicyResponse object(PolicySnapshot snapshot, String id, PolicyDomainIndex index) {
-        return new PolicyResponse(Map.of("object", expand(snapshot, index, id, new HashSet<>(), new int[]{500}, 0, scheduleZone(snapshot))));
+        return new PolicyResponse(Map.of("object", expand(snapshot, index, id, new HashSet<>(), new int[]{500}, 0)));
     }
     /**
      * The objects the permissiveness verdict reads. For Check Point, objects the rulebase dictionary left UNRESOLVED (group
@@ -1470,10 +1436,6 @@ public final class PolicyQueryService {
      * protocol class ("protocol: other"), as the package mapper records it.
      */
     static Map<String, PolicyObject> breadthObjects(PolicySnapshot snapshot, PolicyDomainIndex index) {
-        return breadthObjects(snapshot, index, null);
-    }
-    /** As above; a schedule joined from the inventory is read in {@code zone} (the policy's stored gateway timezone), UNKNOWN when null. */
-    static Map<String, PolicyObject> breadthObjects(PolicySnapshot snapshot, PolicyDomainIndex index, java.time.ZoneId zone) {
         if (index == null) return snapshot.objects();
         Map<String, PolicyObject> out = new HashMap<>(snapshot.objects());
         var pending = new ArrayDeque<String>();
@@ -1495,7 +1457,7 @@ public final class PolicyQueryService {
             if (values.isEmpty() && nativeType.startsWith("service-") && !nativeType.equals("service-group"))
                 values = List.of("protocol: " + nativeType.substring("service-".length()));
             var rowSchedule = row.get("schedule") instanceof com.securityexpert.nexus.ui2.policy.PolicySchedule stored
-                && !stored.kind().equals("unknown") ? stored.withConfiguredZone(zone) : null;
+                && !stored.kind().equals("unknown") ? stored : null;
             if (fill && (!com.securityexpert.nexus.ui2.policy.CpObjectTypes.type(nativeType).equals(current.type())
                     || !"RESOLVED".equals(com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType))
                     || (current.type().equals("time") ? rowSchedule == null : uids.isEmpty() && values.isEmpty()))) continue;
@@ -1546,12 +1508,12 @@ public final class PolicyQueryService {
             return null;
         }
     }
-    private Map<String, Object> expand(PolicySnapshot snapshot, PolicyDomainIndex index, String id, Set<String> path, int[] budget, int depth, java.time.ZoneId zone) {
+    private Map<String, Object> expand(PolicySnapshot snapshot, PolicyDomainIndex index, String id, Set<String> path, int[] budget, int depth) {
         PolicyObject object = snapshot.objects().get(id);
         if ((object == null || "UNRESOLVED".equals(object.status())) && index != null) {
             var row = index.inventoryObject(object == null ? id : object.name());
             if (row == null && object != null) row = index.inventoryObject(id);
-            if (row != null) return expandInventory(index, row, path, budget, depth, zone);
+            if (row != null) return expandInventory(index, row, path, budget, depth);
         }
         if (object == null) return Map.of("id", id, "status", "UNRESOLVED");
         Map<String, Object> out = map(object);
@@ -1565,18 +1527,17 @@ public final class PolicyQueryService {
         List<Map<String, Object>> children = new ArrayList<>();
         for (String member : object.members()) {
             if (budget[0] <= 0) { out.put("status", "LIMIT"); break; }
-            children.add(expand(snapshot, index, member, path, budget, depth + 1, zone));
+            children.add(expand(snapshot, index, member, path, budget, depth + 1));
         }
         path.remove(id);
         out.put("children", children);
         return out;
     }
     /** Expansion of a domain-inventory row; members are vendor uids resolved within the same inventory. */
-    private Map<String, Object> expandInventory(PolicyDomainIndex index, Map<String, Object> row, Set<String> path, int[] budget, int depth, java.time.ZoneId zone) {
+    private Map<String, Object> expandInventory(PolicyDomainIndex index, Map<String, Object> row, Set<String> path, int[] budget, int depth) {
         String id = (String) row.get("id");
         Map<String, Object> out = new LinkedHashMap<>();
         for (String field : List.of("id", "name", "type", "values", "status", "schedule")) if (row.get(field) != null) out.put(field, row.get(field));
-        if (row.get("schedule") instanceof com.securityexpert.nexus.ui2.policy.PolicySchedule stored) out.put("schedule", stored.withConfiguredZone(zone));
         out.put("resolution", "DOMAIN_INVENTORY");
         @SuppressWarnings("unchecked") List<String> members = (List<String>) row.getOrDefault("members", List.of());
         out.put("members", members.size() > 500 ? members.subList(0, 500) : members);
@@ -1588,7 +1549,7 @@ public final class PolicyQueryService {
         for (String member : members) {
             if (budget[0] <= 0) { out.put("status", "LIMIT"); break; }
             var child = index.inventoryObject(member);
-            children.add(child == null ? Map.of("id", member, "status", "UNRESOLVED") : expandInventory(index, child, path, budget, depth + 1, zone));
+            children.add(child == null ? Map.of("id", member, "status", "UNRESOLVED") : expandInventory(index, child, path, budget, depth + 1));
         }
         path.remove(id);
         out.put("children", children);
