@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
@@ -8,7 +8,7 @@ import { TONE_COLORS } from "../shell/tone";
 import { MONO, m3 } from "../theme/m3Theme";
 import { sourceLabel } from "./DeviceLogsPanel";
 import { findingTitle } from "./logFindingsModel";
-import { TIMELINE_DAYS, buildTimeline, serverToday, type TimelineLane } from "./logFindingsTimelineModel";
+import { TIMELINE_DAYS, buildTimeline, serverToday, type TimelineCell, type TimelineLane, type TimelineSource } from "./logFindingsTimelineModel";
 
 /**
  * Device > Logs > Findings > timeline (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 "Device detail", 7.4, 3.4 rule 1).
@@ -29,6 +29,60 @@ const HATCH = `repeating-linear-gradient(135deg, ${m3.outline} 0, ${m3.outline} 
 /** Scrolls to the finding's card (anchored by its id); a no-op when the card is not on the page. */
 export function scrollToFinding(findingId: string): void {
   document.getElementById(`log-finding-${findingId}`)?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+}
+
+function WindowCell({ cell }: { readonly cell: TimelineCell }) {
+  return (
+    <Box
+      data-testid="timeline-window"
+      data-state={cell.state}
+      data-evaluated={cell.evaluated ? "true" : "false"}
+      data-hatched={cell.evaluated ? "false" : "true"}
+      title={cell.title}
+      style={cell.evaluated ? undefined : { backgroundImage: HATCH }}
+      sx={{
+        px: 0.75, py: 0.125, fontSize: 11, fontFamily: MONO, borderRadius: 0.75, color: m3.onSurface,
+        bgcolor: cell.evaluated ? m3.scHigh : m3.scLow,
+        border: `1px ${cell.evaluated ? "solid" : "dashed"} ${m3.outline}`, fontWeight: cell.evaluated ? 400 : 650,
+      }}
+    >
+      {cell.text}
+    </Box>
+  );
+}
+
+function SourceRow({ source }: { readonly source: TimelineSource }) {
+  return (
+    <Stack direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }} data-testid="timeline-source-row">
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar, minWidth: 96 }}>{sourceLabel(source.sourceKey)}</Typography>
+      {source.cells.map((cell) => <WindowCell key={cell.key} cell={cell} />)}
+    </Stack>
+  );
+}
+
+function UnsupportedSummary({ sources }: { readonly sources: readonly TimelineSource[] }) {
+  const [open, setOpen] = useState(false);
+  const names = sources.map((s) => sourceLabel(s.sourceKey)).join(", ");
+  return (
+    <Box sx={{ mt: 0.5 }}>
+      <Box
+        component="button"
+        type="button"
+        data-testid="timeline-unsupported-toggle"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        style={{ backgroundImage: HATCH }}
+        sx={{
+          m: 0, px: 0.75, py: 0.25, textAlign: "left", fontSize: 11, fontFamily: MONO, color: m3.onSurface, bgcolor: m3.scLow,
+          border: `1px dashed ${m3.outline}`, borderRadius: 0.75, cursor: "pointer", fontWeight: 650,
+          "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 1 },
+        }}
+      >
+        {`${open ? "▾" : "▸"} ${sources.length} ${sources.length === 1 ? "source" : "sources"} not analysed in P1 (UNSUPPORTED · UNKNOWN): ${names}`}
+      </Box>
+      {open && sources.map((s) => <SourceRow key={s.sourceKey} source={s} />)}
+    </Box>
+  );
 }
 
 function Lane({ lane }: { readonly lane: TimelineLane }) {
@@ -109,29 +163,13 @@ function Lane({ lane }: { readonly lane: TimelineLane }) {
             );
           })}
         </Box>
-        {lane.sources.map((s) => (
-          <Stack key={s.sourceKey} direction="row" spacing={0.5} alignItems="center" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
-            <Typography variant="caption" sx={{ color: m3.onSurfaceVar, minWidth: 96 }}>{sourceLabel(s.sourceKey)}</Typography>
-            {s.cells.map((cell) => (
-              <Box
-                key={cell.key}
-                data-testid="timeline-window"
-                data-state={cell.state}
-                data-evaluated={cell.evaluated ? "true" : "false"}
-                data-hatched={cell.evaluated ? "false" : "true"}
-                title={cell.title}
-                style={cell.evaluated ? undefined : { backgroundImage: HATCH }}
-                sx={{
-                  px: 0.75, py: 0.125, fontSize: 11, fontFamily: MONO, borderRadius: 0.75, color: m3.onSurface,
-                  bgcolor: cell.evaluated ? m3.scHigh : m3.scLow,
-                  border: `1px ${cell.evaluated ? "solid" : "dashed"} ${m3.outline}`, fontWeight: cell.evaluated ? 400 : 650,
-                }}
-              >
-                {cell.text}
-              </Box>
-            ))}
-          </Stack>
-        ))}
+        {lane.sources.length > 0 && (
+          <Typography data-testid="timeline-coverage-divider" variant="caption" sx={{ display: "block", mt: 0.75, pt: 0.5, borderTop: `1px dashed ${m3.outline}`, color: m3.onSurfaceVar, fontWeight: 600 }}>
+            Coverage windows (no clock position)
+          </Typography>
+        )}
+        {lane.analysedSources.map((s) => <SourceRow key={s.sourceKey} source={s} />)}
+        {lane.unsupportedSources.length > 0 && <UnsupportedSummary sources={lane.unsupportedSources} />}
       </Box>
     </Box>
   );

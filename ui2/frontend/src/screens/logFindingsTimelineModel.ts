@@ -102,6 +102,10 @@ export interface TimelineLane {
   readonly rows: number;
   readonly boots: readonly TimelineBoot[];
   readonly sources: readonly TimelineSource[];
+  /** Sources with at least one window that is not UNSUPPORTED that day (rendered directly). */
+  readonly analysedSources: readonly TimelineSource[];
+  /** Sources whose every window that day is UNSUPPORTED (rendered as one compact, expandable, hatched summary). */
+  readonly unsupportedSources: readonly TimelineSource[];
   /** Counts only; never a word of health. */
   readonly summary: string;
 }
@@ -238,7 +242,7 @@ export function buildTimeline(
         key: `${w.source_key}-${i}`,
         state: w.state,
         evaluated: ok,
-        text: `${w.state} · ${ok ? "evaluated" : "UNKNOWN"}`,
+        text: !ok ? `${w.state} · UNKNOWN` : w.state === "EVALUATED" ? w.state : `${w.state} · evaluated`,
         title: coverageWord(w.state),
       });
     });
@@ -251,6 +255,8 @@ export function buildTimeline(
     }
     parts.push(`${plural(stacked.bars.length, "finding")} drawn`);
     parts.push(plural(boots.length, "boot anchor"));
+    const allSources = sourceOrder.map((sourceKey) => ({ sourceKey, cells: bySource.get(sourceKey) ?? [] }));
+    const pureUnsupported = (src: TimelineSource) => src.cells.length > 0 && src.cells.every((c) => c.state === "UNSUPPORTED");
     return {
       day,
       hasCoverage: windows.length > 0,
@@ -259,7 +265,9 @@ export function buildTimeline(
       bars: stacked.bars,
       rows: stacked.rows,
       boots,
-      sources: sourceOrder.map((sourceKey) => ({ sourceKey, cells: bySource.get(sourceKey) ?? [] })),
+      sources: allSources,
+      analysedSources: allSources.filter((src) => !pureUnsupported(src)),
+      unsupportedSources: allSources.filter(pureUnsupported),
       summary: parts.join(" · "),
     };
   });
