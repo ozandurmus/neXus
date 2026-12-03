@@ -6,6 +6,7 @@ import { InventoryScreen, registeredLabel } from "../src/screens/InventoryScreen
 import { deriveClusterTitle } from "../src/screens/InventoryPanels";
 import { GlobalSearch } from "../src/shell/GlobalSearch";
 import { setListSearchTerm } from "../src/shell/listSearch";
+import { navigateTo } from "../src/shell/urlParams";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });
@@ -775,5 +776,78 @@ describe("One search box (PO, 2026-09-24)", () => {
     expect(screen.getByText("filtering list")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Clear search" }));
     expect(screen.getByText("FW-BRAVO-02")).toBeInTheDocument();
+  });
+});
+
+describe("InventoryScreen follows Fleet summary filter links while mounted", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.history.replaceState(null, "", "/");
+  });
+
+  const row = (device_id: string, hostname: string, vendor_hint: string, cluster_member_ref: string | null) =>
+    ({ device_id, vendor_hint, enrollment_state: "ENROLLED", hostname, model: null, software_version: null, ha_role: null, cluster_member_ref });
+
+  it("applies vendor, form, age and changed filters from URL changes without a remount, replacing stale ones", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/configuration")) {
+        return Promise.resolve(jsonResponse(200, { devices: [{ device_id: "a-cp", change_state: "changed" }] }));
+      }
+      return Promise.resolve(jsonResponse(200, { devices: [
+        row("a-cp", "FW-ALPHA-01", "check_point", null),
+        row("m-pan", "FW-MIKE-02", "palo_alto", "CLS-ROMEO-01"),
+      ] }));
+    }));
+    window.history.replaceState(null, "", "/?screen=inventory");
+    render(withTheme(<InventoryScreen />));
+    await waitFor(() => expect(screen.getByText("FW-ALPHA-01")).toBeInTheDocument());
+
+    act(() => navigateTo("?screen=inventory&vendor=check_point"));
+    await waitFor(() => expect(screen.queryByText("CLS-ROMEO-01")).toBeNull());
+    expect(screen.getByText("FW-ALPHA-01")).toBeInTheDocument();
+    expect(window.location.search).toContain("vendor=check_point");
+
+    // Form replaces the vendor filter: the stale hidden vendor filter must not linger.
+    act(() => navigateTo("?screen=inventory&form=cluster"));
+    await waitFor(() => expect(screen.queryByText("FW-ALPHA-01")).toBeNull());
+    expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument();
+
+    act(() => navigateTo("?screen=inventory"));
+    await waitFor(() => expect(screen.getByText("FW-ALPHA-01")).toBeInTheDocument());
+    expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument();
+
+    act(() => navigateTo("?screen=inventory&change_state=changed"));
+    await waitFor(() => expect(screen.queryByText("CLS-ROMEO-01")).toBeNull());
+    expect(screen.getByText("FW-ALPHA-01")).toBeInTheDocument();
+  });
+  it("re-applies the same link after clear, and ignores links to other screens", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/configuration")) {
+        return Promise.resolve(jsonResponse(200, { devices: [{ device_id: "a-cp", change_state: "changed" }] }));
+      }
+      return Promise.resolve(jsonResponse(200, { devices: [
+        row("a-cp", "FW-ALPHA-01", "check_point", null),
+        row("m-pan", "FW-MIKE-02", "palo_alto", "CLS-ROMEO-01"),
+      ] }));
+    }));
+    window.history.replaceState(null, "", "/?screen=inventory");
+    render(withTheme(<InventoryScreen />));
+    await waitFor(() => expect(screen.getByText("FW-ALPHA-01")).toBeInTheDocument());
+
+    act(() => navigateTo("?screen=inventory&change_state=changed"));
+    await waitFor(() => expect(screen.queryByText("CLS-ROMEO-01")).toBeNull());
+    fireEvent.click(screen.getByText("clear"));
+    await waitFor(() => expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument());
+    expect(window.location.search).not.toContain("change_state");
+
+    act(() => navigateTo("?screen=inventory&change_state=changed"));
+    await waitFor(() => expect(screen.queryByText("CLS-ROMEO-01")).toBeNull());
+
+    window.localStorage.setItem("nx.devices.list.collapsed", "1");
+    act(() => navigateTo("?screen=compliance&vendor=palo_alto"));
+    expect(window.localStorage.getItem("nx.devices.list.collapsed")).toBe("1");
+    window.localStorage.removeItem("nx.devices.list.collapsed");
   });
 });
