@@ -1,11 +1,14 @@
-import { cleanup, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import type { CpFailoverRunDetail, CpFailoverUnit } from "../src/auth/adminApi";
 
-vi.mock("../src/auth/adminApi", () => ({ resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn() }));
+const api = vi.hoisted(() => ({ incidents: vi.fn(), release: vi.fn() }));
+vi.mock("../src/auth/adminApi", () => ({ resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn(),
+  listFailoverIncidents: api.incidents, releaseFailoverIncident: api.release }));
 const { FailoverRunView } = await import("../src/screens/failover/FailoverRunView");
 
-afterEach(cleanup);
+afterEach(() => { cleanup(); vi.useRealTimers(); });
+beforeEach(() => { vi.resetAllMocks(); api.release.mockResolvedValue({ incidentRef: "run-opaque", status: "RELEASED" }); });
 const unit = { clusterId: "c", unitId: "c", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point" as const, canApprove: true, canStart: true, canSchedule: false, masked: false,
   members: [{ device_id: "m1", hostname: "FW-ROMEO-01", ha_role: "ACTIVE" }, { device_id: "m2", hostname: "FW-ROMEO-02", ha_role: "STANDBY" }] } as CpFailoverUnit;
 const run = (over: Partial<CpFailoverRunDetail> = {}): CpFailoverRunDetail => ({ runId: "run-opaque", approvalId: "a", scheduledFor: "2026-11-23T09:00:00Z", state: "STOPPED", step: "PRECHECK",
@@ -112,4 +115,139 @@ it.each([
 it("an unknown stop code is shown as sent, once", () => {
   render(<FailoverRunView unit={unit} run={run({ mutationPossible: true, message: "SOME_FUTURE_CODE" })} />);
   expect(screen.getByText(/^Reason:/).textContent).toBe("Reason: SOME_FUTURE_CODE");
+});
+
+const resumeOf = (over: object) => ({ eligible: true, refusal: null, canResume: false, businessHoursInside: false, businessHours: "08:00-20:00", ...over }) as CpFailoverRunDetail["resume"];
+const verified = () => run({ mutationPossible: true, incidentRef: "run-opaque", resume: resumeOf({ state: "DONE", step: "DONE", outcome: "RETURN_VERIFIED" }) });
+const memberUp = () => run({ mutationPossible: true, incidentRef: "run-opaque",
+  resume: resumeOf({ state: "STOPPED", step: "READING_STATE", outcome: "RESUME_MEMBER_NOT_DOWN", message: "RESUME_MEMBER_NOT_DOWN" }) });
+const open = { incidentRef: "run-opaque", clusterId: "c", unitId: "c", cluster_member_ref: "CLS-ROMEO-01", maskedName: "CLS-ROMEO-01", reason: "MUTATION_STOPPED",
+  openedAt: "2026-11-23T09:00:00Z", incidentActive: true, blocksEstate: false, unresolvedSends: 0, members: [{ device_id: "m1" }, { device_id: "m2" }] };
+const incidentsFor = (canRelease: boolean, incidents: unknown[] = [open]) => api.incidents.mockResolvedValue({ canRelease, roleNote: null, incidents });
+const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 20)); });
+const releaseButton = () => screen.queryByRole("button", { name: "Release incident" });
+
+it("a run that has not started reads Scheduled for, a started one reads Started", () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-11-23T08:00:00Z"));
+  const first = render(<FailoverRunView unit={unit} run={run({ state: "PLANNED", step: "PLANNED", message: null, scheduledFor: "2026-11-23T20:00:00Z" })} />);
+  expect(first.container.querySelector("[data-run-facts]")).toHaveTextContent(/^Scheduled for 2026-11-23 23:00 GMT\+3/);
+  first.unmount();
+  for (const state of ["PRECHECK", "POSTCHECK", "DONE", "STOPPED"] as const) {
+    const view = render(<FailoverRunView unit={unit} run={run({ state, step: state, scheduledFor: "2026-11-23T09:00:00Z" })} />);
+    expect(view.container.querySelector("[data-run-facts]")).toHaveTextContent(/^Started 2026-11-23 12:00 GMT\+3/);
+    view.unmount();
+  }
+});
+
+it.each([["RETURN_VERIFIED", verified], ["RESUME_MEMBER_NOT_DOWN", memberUp]])("%s with an open incident and canRelease offers Release incident", async (_name, make) => {
+  incidentsFor(true);
+  render(<FailoverRunView unit={unit} run={make()} />);
+  expect(await screen.findByRole("button", { name: "Release incident" })).toBeInTheDocument();
+  expect(api.incidents).toHaveBeenCalledTimes(1);
+});
+
+it.each([
+  ["no canRelease", () => verified(), () => unit, () => incidentsFor(false)],
+  ["a masked session", () => verified(), () => ({ ...unit, masked: true }) as CpFailoverUnit, () => incidentsFor(true)],
+  ["the incident already released", () => verified(), () => unit, () => incidentsFor(true, [])],
+  ["another run's incident", () => verified(), () => unit, () => incidentsFor(true, [{ ...open, incidentRef: "run-other" }])],
+  ["an unreadable incidents read", () => verified(), () => unit, () => api.incidents.mockRejectedValue({ status: 500 })],
+  ["a stopped run without a verified return", () => run({ mutationPossible: true, incidentRef: "run-opaque",
+    resume: resumeOf({ state: "STOPPED", outcome: "RETURN_TIMEOUT", message: "RETURN_TIMEOUT" }) }), () => unit, () => incidentsFor(true)],
+  ["a resume still running", () => run({ mutationPossible: true, incidentRef: "run-opaque", resume: resumeOf({ state: "RETURNING" }) }), () => unit, () => incidentsFor(true)],
+  ["a stopped run that was never resumed", () => run({ mutationPossible: true, incidentRef: "run-opaque", resume: resumeOf({ canResume: true }) }), () => unit, () => incidentsFor(true)],
+  ["a Palo Alto unit", () => verified(), () => ({ ...unit, vendor: "palo_alto" }) as CpFailoverUnit, () => incidentsFor(true)],
+])("no Release incident for %s", async (_name, make, unitOf, setup) => {
+  setup();
+  render(<FailoverRunView unit={unitOf()} run={make()} />);
+  await settle();
+  expect(releaseButton()).toBeNull();
+});
+
+it("a read-only run view (the history) never offers it and does not read the incidents", async () => {
+  incidentsFor(true);
+  render(<FailoverRunView unit={unit} run={verified()} resumeActions={false} />);
+  await settle();
+  expect(releaseButton()).toBeNull();
+  expect(api.incidents).not.toHaveBeenCalled();
+});
+
+it("the dialog needs a reason, posts it to the release route and reloads the run and the incidents", async () => {
+  const onChanged = vi.fn();
+  api.incidents.mockResolvedValueOnce({ canRelease: true, roleNote: null, incidents: [open] }).mockResolvedValue({ canRelease: true, roleNote: null, incidents: [] });
+  render(<FailoverRunView unit={unit} run={verified()} onChanged={onChanged} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
+  const dialog = within(screen.getByRole("dialog"));
+  const confirm = dialog.getByRole("button", { name: "Release" });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText(/Reason/), { target: { value: "   " } });
+  expect(confirm).toBeDisabled();
+  fireEvent.change(dialog.getByLabelText(/Reason/), { target: { value: "  Former active verified out of band  " } });
+  fireEvent.click(confirm); fireEvent.click(confirm);
+  await waitFor(() => expect(api.release).toHaveBeenCalledTimes(1));
+  expect(api.release).toHaveBeenCalledWith("run-opaque", "Former active verified out of band");
+  await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(api.incidents).toHaveBeenCalledTimes(2));
+  await waitFor(() => expect(releaseButton()).toBeNull());
+});
+
+it("a refused release shows the server code, keeps the dialog open and does not reload", async () => {
+  const onChanged = vi.fn();
+  incidentsFor(true);
+  api.release.mockRejectedValue({ body: { code: "RUN_STILL_OWNED" } });
+  render(<FailoverRunView unit={unit} run={memberUp()} onChanged={onChanged} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
+  fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Reviewed" } });
+  fireEvent.click(screen.getByRole("button", { name: "Release" }));
+  expect(await screen.findByRole("alert")).toHaveTextContent("RUN_STILL_OWNED");
+  expect(screen.getByRole("dialog")).toBeInTheDocument();
+  expect(onChanged).not.toHaveBeenCalled();
+});
+
+it("uses the screen's shared incidents read when one is handed down", async () => {
+  const reload = vi.fn();
+  render(<FailoverRunView unit={unit} run={verified()} incidents={{ data: { canRelease: true, roleNote: null, incidents: [open] }, reload }} />);
+  fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
+  fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Verified" } });
+  fireEvent.click(screen.getByRole("button", { name: "Release" }));
+  await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
+  expect(api.incidents).not.toHaveBeenCalled();
+});
+
+const sharedOf = (data: { canRelease: boolean; roleNote: null; incidents: unknown[] } | null, reload = vi.fn()) => ({ data: data as never, reload });
+const view = (shared: ReturnType<typeof sharedOf>) => <FailoverRunView unit={unit} run={verified()} incidents={shared} />;
+
+it("a shared read that misses the run's open incident is reloaded once, and not again when the shared object is recreated", async () => {
+  const reload = vi.fn();
+  const first = render(view(sharedOf({ canRelease: true, roleNote: null, incidents: [] }, reload)));
+  await settle();
+  expect(reload).toHaveBeenCalledTimes(1);
+  for (let i = 0; i < 3; i++) first.rerender(view(sharedOf({ canRelease: true, roleNote: null, incidents: [] }, reload)));
+  await settle();
+  expect(reload).toHaveBeenCalledTimes(1);
+  expect(releaseButton()).toBeNull();
+  // the reload answers: the incident is now open, the button appears and nothing reloads again
+  first.rerender(view(sharedOf({ canRelease: true, roleNote: null, incidents: [open] }, reload)));
+  expect(await screen.findByRole("button", { name: "Release incident" })).toBeInTheDocument();
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it("a shared read that still lists an incident the run no longer has is reloaded once", async () => {
+  const reload = vi.fn();
+  const cleared = () => <FailoverRunView unit={unit} run={{ ...verified(), incidentRef: null }} incidents={sharedOf({ canRelease: true, roleNote: null, incidents: [open] }, reload)} />;
+  const first = render(cleared());
+  await settle();
+  expect(reload).toHaveBeenCalledTimes(1);
+  first.rerender(cleared()); first.rerender(cleared());
+  await settle();
+  expect(reload).toHaveBeenCalledTimes(1);
+});
+
+it("an agreeing or not yet answered shared read does not reload", async () => {
+  const reload = vi.fn();
+  const agree = render(view(sharedOf({ canRelease: true, roleNote: null, incidents: [open] }, reload)));
+  await settle(); agree.unmount();
+  render(view(sharedOf(null, reload)));
+  await settle();
+  expect(reload).not.toHaveBeenCalled();
 });

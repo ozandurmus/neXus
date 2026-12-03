@@ -1,21 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Card from "@mui/material/Card";
-import Dialog from "@mui/material/Dialog";
-import DialogActions from "@mui/material/DialogActions";
-import DialogContent from "@mui/material/DialogContent";
-import DialogTitle from "@mui/material/DialogTitle";
 import Stack from "@mui/material/Stack";
-import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { M3Button } from "../shell/M3Widgets";
-import { PRODUCT_NAME } from "../brand/product";
 import { m3 } from "../theme/m3Theme";
-import { requestFailure } from "../shell/presenters";
 import { formatStamp } from "../shell/time";
-import { listFailoverIncidents, releaseFailoverIncident, type FailoverIncident, type FailoverIncidents } from "../auth/adminApi";
-
-export const RELEASE_REASON_MAX = 500;
-const errorCode = (error: unknown) => requestFailure(error as Parameters<typeof requestFailure>[0]);
+import { ReleaseIncidentDialog } from "./failover/ReleaseIncidentDialog";
+import { listFailoverIncidents, type FailoverIncident, type FailoverIncidents } from "../auth/adminApi";
 
 /**
  * Open failover incidents and estate-wide unresolved sends (PO decision 2026-10-20 item 1). Every reader sees
@@ -32,9 +23,6 @@ export function FailoverIncidentsPanel({ clusterId, onReleased, shared }: { clus
   const [own, setData] = useState<FailoverIncidents | null>(null);
   const data = shared ? shared.data : own;
   const [target, setTarget] = useState<FailoverIncident | null>(null);
-  const [reason, setReason] = useState(""), [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  const lock = useRef(false);
   const refresh = useCallback(async () => {
     try {
       const value = await listFailoverIncidents();
@@ -49,15 +37,6 @@ export function FailoverIncidentsPanel({ clusterId, onReleased, shared }: { clus
   if (unreadable) return <Typography role="status" data-incidents-failed variant="body2" sx={{ px: 1.5, py: 1, borderRadius: 1, bgcolor: m3.warningContainer, color: m3.onWarningContainer }}>
     Open incidents could not be read, so no cluster is shown as ready to fail over. <M3Button emphasis="text" onClick={() => shared?.reload()}>Retry</M3Button></Typography>;
   if (shown.length === 0) return null;
-  const release = async () => {
-    if (!target || lock.current) return;
-    lock.current = true; setBusy(true); setError(null);
-    try {
-      await releaseFailoverIncident(target.incidentRef, reason.trim());
-      setTarget(null); setReason(""); if (shared) shared.reload(); else await refresh(); onReleased?.();
-    } catch (e) { setError(errorCode(e)); }
-    finally { lock.current = false; setBusy(false); }
-  };
   return <Stack spacing={1} aria-label="Failover incidents">
     {shown.map(incident => <Card key={incident.incidentRef} sx={{ p: 2, bgcolor: m3.scLow }} role="group"
       aria-label={`Failover incident ${incident.incidentRef}`}>
@@ -71,24 +50,11 @@ export function FailoverIncidentsPanel({ clusterId, onReleased, shared }: { clus
       </Typography>
       <Typography variant="caption">Reason: {incident.reason} · Opened: {formatStamp(incident.openedAt)} · Incident: {incident.incidentRef}</Typography>
       {data?.canRelease
-        ? <Stack direction="row" sx={{ mt: 1 }}><M3Button emphasis="outlined" disabled={busy}
-            onClick={() => { setTarget(incident); setReason(""); setError(null); }}>Release incident</M3Button></Stack>
+        ? <Stack direction="row" sx={{ mt: 1 }}><M3Button emphasis="outlined"
+            onClick={() => setTarget(incident)}>Release incident</M3Button></Stack>
         : <Typography variant="body2" sx={{ mt: 1 }}>{data?.roleNote ?? "Only a security_admin can release a failover incident."}</Typography>}
     </Card>)}
-    <Dialog open={target !== null} onClose={() => { if (!busy) setTarget(null); }}>
-      <DialogTitle>Release failover incident</DialogTitle>
-      <DialogContent><Stack spacing={2} sx={{ pt: 1 }}>
-        <Typography>Unit: {target?.maskedName ?? target?.cluster_member_ref} · Incident: {target?.incidentRef}</Typography>
-        <Typography>Release only after the cluster state was verified out of band. {PRODUCT_NAME} sends nothing to a device;
-          an unobserved write is recorded as outcome unknown, never as confirmed. Your account and the reason are recorded on the incident.</Typography>
-        <TextField label="Reason" required multiline minRows={2} value={reason}
-          inputProps={{ maxLength: RELEASE_REASON_MAX }} onChange={e => setReason(e.target.value)} />
-        {error && <Typography role="alert" color="error">{error}</Typography>}
-      </Stack></DialogContent>
-      <DialogActions>
-        <M3Button emphasis="text" disabled={busy} onClick={() => setTarget(null)}>Cancel</M3Button>
-        <M3Button emphasis="filled" disabled={busy || !reason.trim()} onClick={() => void release()}>Release</M3Button>
-      </DialogActions>
-    </Dialog>
+    <ReleaseIncidentDialog target={target ? { incidentRef: target.incidentRef, unitLabel: target.maskedName ?? target.cluster_member_ref } : null}
+      onClose={() => setTarget(null)} onReleased={async () => { if (shared) shared.reload(); else await refresh(); onReleased?.(); }} />
   </Stack>;
 }

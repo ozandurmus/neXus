@@ -4,7 +4,7 @@ import Step from "@mui/material/Step";
 import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
 import Typography from "@mui/material/Typography";
-import type { CpFailoverCheck, CpFailoverRunDetail, CpFailoverUnit } from "../../auth/adminApi";
+import type { CpFailoverCheck, CpFailoverRunDetail, CpFailoverState, CpFailoverUnit } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
 import { runStopLabel, statusWord } from "../../shell/presenters";
 import { formatStamp, relativeAge } from "../../shell/time";
@@ -12,6 +12,8 @@ import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FINAL_PHASES, runStep } from "./failoverShared";
 import { fortigatePairUnit, groupChecks } from "./failoverRowModel";
 import { ResumeReturn } from "./ResumeReturn";
+import { RunReleaseIncident } from "./RunReleaseIncident";
+import type { SharedIncidents } from "../FailoverIncidentsPanel";
 
 /** The six steps of a failover run, in plain words (the worker's last two steps are one for the reader: the final checks). */
 export const RUN_STEPS = ["Pre-checks", "Switch", "Roles confirmed", "Post-checks", "Return", "Final checks"] as const;
@@ -55,6 +57,9 @@ export function runOutcomeSentence(run: CpFailoverRunDetail, vendor?: string, fg
   return ACTIVE_SENTENCE[Math.min(runStep(run.state, run.step), ACTIVE_SENTENCE.length - 1)];
 }
 
+/** A run asked for a later time that has not begun: its time is a plan, not a start. */
+const NOT_STARTED: ReadonlyArray<CpFailoverState> = ["PLANNED"];
+
 const memberName = (unit: CpFailoverUnit, id: string) => unit.members?.find(m => m.device_id === id)?.hostname ?? "Member";
 
 /** The member a check row belongs to: a hostname the row carries, else the unit's masked label, else its observed name; never the raw reference. */
@@ -77,9 +82,11 @@ function newestObservedAt(checks: CpFailoverCheck[]): string | null {
  * One failover run (REDESIGN section 6): the outcome sentence first, six steps, the facts, then - when stopped - the server's
  * reason, the failed check, the incident and the next action the server offers. Groups of checks only when they have rows.
  */
-export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: { run: CpFailoverRunDetail; unit: CpFailoverUnit; onChanged?: () => void;
+export function FailoverRunView({ run, unit, onChanged, resumeActions = true, incidents }: { run: CpFailoverRunDetail; unit: CpFailoverUnit; onChanged?: () => void;
   /** False where the run is only read (the history), so a run is never acted on from two places at once. */
-  resumeActions?: boolean }) {
+  resumeActions?: boolean;
+  /** The screen's one read of the incidents, when it hands one down; without it the release button reads once for itself. */
+  incidents?: SharedIncidents }) {
   const stopped = run.state === "STOPPED", done = run.state === "DONE";
   const fortigate = unit.vendor === "fortinet";
   // A FortiGate run has one write and no return step: its uncertain outcome is the switch's.
@@ -106,7 +113,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
     <Stepper activeStep={done ? steps.length : Math.min(step, steps.length - 1)} alternativeLabel data-run-steps={fortigate ? "fortigate" : "standard"}>{steps.map((label, index) =>
       <Step key={label} completed={done || index < step}><StepLabel error={stopped && index === Math.min(step, steps.length - 1)}>{label}</StepLabel></Step>)}</Stepper>
     <Typography variant="body2" data-run-facts>
-      Started {formatStamp(run.scheduledFor)}
+      {NOT_STARTED.includes(run.state) ? "Scheduled for" : "Started"} {formatStamp(run.scheduledFor)}
       {roles.length > 0 && ` · roles last confirmed: ${rolesText}`}
     </Typography>
     {done && <Box data-run-outcome="verified" sx={{ p: 1.5, borderRadius: 1.5, bgcolor: m3.successContainer, color: m3.onSuccessContainer }}>
@@ -136,6 +143,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
       </Box>;
     })}
     {showResume && <ResumeReturn run={run} unit={unit} onChanged={onChanged ?? (() => {})} />}
+    {resumeActions && <RunReleaseIncident run={run} unit={unit} onChanged={onChanged} shared={incidents} />}
     <Box component="details" sx={{ color: m3.onSurfaceVar }}>
       <Box component="summary" sx={{ cursor: "pointer", fontSize: 12 }}>Technical details</Box>
       <Typography variant="caption" component="div">Run: {run.runId} · Phase: {run.step}</Typography>

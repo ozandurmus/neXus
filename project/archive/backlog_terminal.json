@@ -1098,6 +1098,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__release_incident_on_run",
+      "category": "java_feature",
+      "title": "Check Point run view offers Release incident after a verified return",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }
