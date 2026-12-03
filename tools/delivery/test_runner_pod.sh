@@ -153,11 +153,13 @@ fi
 governance_files=(tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py tools/tests/test_cold_start_budget.py)
 if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   [ -x "$python_bin" ] || { error_line ERROR no_python; exit 2; }
+  py_path="$(dirname "$python_bin"):$PATH"
+  mkdir -p "$scratch/home"
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@
-    ( cd "$workspace" && git init -q && git add -A && \
-      git -c user.name=runner -c "user.email=runner${at}pod.invalid" commit -q -m snapshot ) >"$scratch/snapshot.log" 2>&1 || true
+    ( cd "$workspace" && HOME="$scratch/home" git init -q && HOME="$scratch/home" git add -A && \
+      HOME="$scratch/home" git -c user.name=runner -c "user.email=runner${at}pod.invalid" commit -q -m snapshot ) >"$scratch/snapshot.log" 2>&1 || true
   fi
 fi
 
@@ -213,14 +215,14 @@ if [ "${TEST_TSC:-0}" = 1 ]; then
 fi
 if [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   run_phase governance "$scratch/governance.log" "$results/governance-junit.xml" -- \
-    in_dir "$workspace" env PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" --junitxml="$results/governance-junit.xml" \
+    in_dir "$workspace" env PATH="$py_path" HOME="$scratch/home" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" --junitxml="$results/governance-junit.xml" \
     "${governance_files[@]}" &
 fi
 if [ "${TEST_PYTEST:-0}" = 1 ]; then
   ignores=()
   for file in tools/tests/test_orchestrator_dashboard_browser.py "${governance_files[@]}"; do ignores+=("--ignore=$file"); done
   run_phase pytest "$scratch/pytest.log" "$results/pytest-junit.xml" -- \
-    in_dir "$workspace" env PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" -n "${cpu_share:-2}" --dist worksteal \
+    in_dir "$workspace" env PATH="$py_path" HOME="$scratch/home" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" -n "${cpu_share:-2}" --dist worksteal \
     --junitxml="$results/pytest-junit.xml" "${ignores[@]}" &
 fi
 wait
