@@ -467,8 +467,14 @@ def pod_spec(template):
     return spec
 
 
+# kube-router programs the preview pod's egress/ingress ipsets asynchronously (~1-2 s after pod IP assignment);
+# before those rules land, TCP 5432 is rejected with Connection refused. Wait up to 30 s for the path to open.
 GOLDEN_COPY_SCRIPT = ("set -eu\n"
                       "test ! -e " + GOLDEN_PGDATA + "/PG_VERSION\n"
+                      "for _ in $(seq 1 30); do\n"
+                      "    pg_isready -q -t 2 -h \"$GOLDEN_HOST\" -p 5432 && break\n"
+                      "    sleep 1\n"
+                      "done\n"
                       "exec timeout " + str(GOLDEN_COPY_SECONDS) + " pg_basebackup --host=\"$GOLDEN_HOST\" --port=5432"
                       " --username=" + GOLDEN_REPL_USER + " --no-password --pgdata=" + GOLDEN_PGDATA
                       + " --wal-method=stream --checkpoint=fast --no-sync --no-manifest\n")
@@ -1190,6 +1196,21 @@ DROP ROLE IF EXISTS """ + GOLDEN_REPL_USER + ";\n"
 SUPERUSER_ENV = "unset PGPASSWORD; export PGUSER=postgres; "
 
 
+def wait_pod_ready(namespace, name, timeout=GOLDEN_READY_SECONDS):
+    """Wait for a restartPolicy=Never pod to become Ready, failing fast if it terminates."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        pod = json.loads(k(namespace, "get", "pod", name, "-o", "json"))
+        status = pod.get("status", {})
+        if any(c.get("type") == "Ready" and c.get("status") == "True"
+               for c in status.get("conditions", [])):
+            return pod
+        if status.get("phase") in ("Failed", "Succeeded"):
+            raise PreviewFailure("GOLDEN_POD_FAILED")
+        time.sleep(2)
+    raise PreviewFailure("TIMEOUT")
+
+
 def golden_database(template, golden):
     """The preview database from the golden copy: pg_basebackup in an init container, then this run's passwords."""
     secret = json.loads(k(GOLDEN_NS, "get", "secret", "golden-" + golden["slot"], "-o", "json", timeout=30))
@@ -1198,8 +1219,7 @@ def golden_database(template, golden):
     try:
         create(NS, golden_copy_policy(golden["slot"]))
         create(NS, database_manifest(template, golden))
-        k(NS, "wait", "--for=condition=Ready", "pod/" + preview_name("ui2-preview-db"),
-          "--timeout=" + str(GOLDEN_READY_SECONDS) + "s", timeout=GOLDEN_READY_SECONDS + 10)
+        wait_pod_ready(NS, preview_name("ui2-preview-db"), GOLDEN_READY_SECONDS)
         k(NS, "exec", "-i", preview_name("ui2-preview-db"), "--", "sh", "-c",
           SUPERUSER_ENV + "exec psql -Xq --set=ON_ERROR_STOP=1 -d postgres", input=GOLDEN_ROLE_RESET_SQL)
     finally:
