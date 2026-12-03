@@ -1161,6 +1161,42 @@
       "priority": "P1",
       "target": "ZONE_MATRIX_CONTRACT.md Amendment 2026-11-30 A.5 step 6",
       "note": ""
+    },
+    {
+      "id": "script_execution_module__runs_in_jobs_filter",
+      "category": "policy",
+      "title": "Script runs in the Jobs screen filtered on one script",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "SCRIPT_EXECUTION_CONTRACT.md",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__i4_overlap_dimensions",
+      "category": "java_feature",
+      "title": "Policy Insights I4 detail shows, per overlapping rule, which dimensions it covers",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__lookup_skips_proven_expired",
+      "category": "policy",
+      "title": "Policy lookup: skip a rule whose schedule is proven expired, print schedules as of",
+      "status": "done",
+      "priority": "P1",
+      "target": "orchestrator decision 2026-12-01 08:25 item 8",
+      "note": ""
+    },
+    {
+      "id": "schedule_objects__trace_skip_proven_expired",
+      "category": "policy",
+      "title": "Trace hop evaluation skips a proven-expired rule and says as of",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO_DECISION_2026_12_01_0825_ITEM_8",
+      "note": ""
     }
   ]
 }

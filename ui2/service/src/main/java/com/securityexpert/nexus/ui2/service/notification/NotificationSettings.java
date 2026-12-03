@@ -26,7 +26,12 @@ public record NotificationSettings(
         @JsonProperty("updated_at") Instant updatedAt,
         List<NotificationRoute> routes,
         @JsonProperty("notification_identity") String notificationIdentity,
-        @JsonProperty("smtp_credential_ref") String smtpCredentialRef) {
+        @JsonProperty("smtp_credential_ref") String smtpCredentialRef,
+        @JsonProperty("mail_mode") String mailMode) {
+
+    /** V302 values of {@code notification.mail.mode}: one mail per cycle and recipient set, or one per type. */
+    public static final String MAIL_MODE_COMBINED = "combined";
+    public static final String MAIL_MODE_PER_TYPE = "per_type";
 
     /** V193 values: device identities in outbound mail and syslog are pseudonyms, or today's raw values. */
     public static final String IDENTITY_MASKED = "masked";
@@ -38,6 +43,28 @@ public record NotificationSettings(
             notificationIdentity = IDENTITY_MASKED;
         }
         smtpCredentialRef = smtpCredentialRef == null || smtpCredentialRef.isBlank() ? null : smtpCredentialRef.strip();
+        // A missing value (an older client) keeps the default; an unknown value is kept so problems() can refuse it.
+        mailMode = mailMode == null || mailMode.isBlank() ? MAIL_MODE_COMBINED : mailMode.strip();
+    }
+
+    /** The shape before the mail mode: the default (combined). */
+    public NotificationSettings(boolean syslogEnabled, String syslogHost, int syslogPort, String syslogProtocol,
+            int syslogFacility, boolean smtpEnabled, String smtpHost, int smtpPort, boolean smtpStarttls,
+            String smtpFrom, String smtpTo, boolean forwardAuditToSyslog, boolean notifyJobFailure, Instant updatedAt,
+            List<NotificationRoute> routes, String notificationIdentity, String smtpCredentialRef) {
+        this(syslogEnabled, syslogHost, syslogPort, syslogProtocol, syslogFacility, smtpEnabled, smtpHost,
+                smtpPort, smtpStarttls, smtpFrom, smtpTo, forwardAuditToSyslog, notifyJobFailure, updatedAt, routes,
+                notificationIdentity, smtpCredentialRef, MAIL_MODE_COMBINED);
+    }
+
+    public boolean perTypeMail() {
+        return MAIL_MODE_PER_TYPE.equals(mailMode);
+    }
+
+    public NotificationSettings withMailMode(String value) {
+        return new NotificationSettings(syslogEnabled, syslogHost, syslogPort, syslogProtocol, syslogFacility,
+                smtpEnabled, smtpHost, smtpPort, smtpStarttls, smtpFrom, smtpTo, forwardAuditToSyslog,
+                notifyJobFailure, updatedAt, routes, notificationIdentity, smtpCredentialRef, value);
     }
 
     /** The shape before the relay credential: none (an older client, a caller that sends no login). */
@@ -73,7 +100,7 @@ public record NotificationSettings(
     public NotificationSettings withNotificationIdentity(String value) {
         return new NotificationSettings(syslogEnabled, syslogHost, syslogPort, syslogProtocol, syslogFacility,
                 smtpEnabled, smtpHost, smtpPort, smtpStarttls, smtpFrom, smtpTo, forwardAuditToSyslog,
-                notifyJobFailure, updatedAt, routes, value, smtpCredentialRef);
+                notifyJobFailure, updatedAt, routes, value, smtpCredentialRef, mailMode);
     }
 
     /** True when a relay login is configured: the sender must then use STARTTLS and AUTH. */
@@ -102,6 +129,9 @@ public record NotificationSettings(
         }
         if (!IDENTITY_MASKED.equals(notificationIdentity) && !IDENTITY_RAW.equals(notificationIdentity)) {
             problems.add("notification identity must be masked or raw");
+        }
+        if (!MAIL_MODE_COMBINED.equals(mailMode) && !MAIL_MODE_PER_TYPE.equals(mailMode)) {
+            problems.add("notification mail mode must be combined or per_type");
         }
         if (syslogFacility < 0 || syslogFacility > 23) {
             problems.add("syslog facility must be between 0 and 23");

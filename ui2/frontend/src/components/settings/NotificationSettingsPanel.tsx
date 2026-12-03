@@ -190,6 +190,22 @@ export function NotificationSettingsPanel({ canChangeIdentity = true }: { readon
         {s.notification_identity === "raw" && <Alert severity="warning">Raw: real hostnames leave this appliance in mail and syslog. Saving this choice is recorded in the audit log.</Alert>}
       </Stack></CardContent></Card>
 
+      <Card variant="outlined" data-testid="notification-mail-mode"><CardContent><Stack spacing={1}>
+        <Typography variant="h6">Alert mail grouping</Typography>
+        <Typography variant="body2" color="text.secondary">
+          Combined sends one alert mail per cycle to each recipient set, with one section per notification type. Per type
+          sends a separate mail for every notification type, as before.
+        </Typography>
+        <RadioGroup
+          aria-label="Alert mail grouping"
+          value={s.mail_mode ?? "combined"}
+          onChange={(e) => change("mail_mode", e.target.value === "per_type" ? "per_type" : "combined")}
+        >
+          <FormControlLabel value="combined" control={<Radio />} label="One combined mail per cycle (recommended)" />
+          <FormControlLabel value="per_type" control={<Radio />} label="One mail per notification type" />
+        </RadioGroup>
+      </Stack></CardContent></Card>
+
       <Card variant="outlined"><CardContent><Stack spacing={2}>
         <Typography variant="h6">Remote logging (syslog)</Typography>
         <FormControlLabel control={<Switch checked={s.syslog_enabled} onChange={(e) => change("syslog_enabled", e.target.checked)} />} label="Send to a syslog server" />

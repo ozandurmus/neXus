@@ -5,6 +5,8 @@ import java.util.Optional;
 
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
+import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
+import java.util.Map;
 
 /**
  * Stage A5a: the stored policy evidence a path query binds hops to, read only. The production implementation is
@@ -20,6 +22,15 @@ public interface PathPolicyCatalog {
 
     /** The {@code policy_target_binding} rows of one Check Point package. */
     List<PolicyCollectionRepository.TargetBinding> bindings(String policyId);
+
+    /**
+     * The objects a rule's time or schedule references are read from, as the Policy lookup reads them (Check Point time stubs
+     * joined with the domain inventory); {@code null} = the snapshot's own objects. It decides only whether a rule is left
+     * out as proven expired.
+     */
+    default Map<String, PolicyObject> scheduleObjects(PolicySnapshot snapshot) {
+        return null;
+    }
 
     /** The recorded serial of an enrolled Palo Alto firewall, only when it is unique both ways; empty = UNKNOWN. */
     Optional<String> panSerial(String deviceId);

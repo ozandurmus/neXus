@@ -540,6 +540,8 @@ export interface JobQueryParams {
   readonly sort?: string;
   readonly order?: "asc" | "desc";
   readonly latest_per_device?: boolean;
+  /** Only the script_run jobs of this script (Script Execution contract 3.6). A malformed id answers 400, an unknown one an empty page. */
+  readonly script_id?: string;
 }
 
 export const cancelJob = (id: string) => call<{ jobId: string; state: string; cancelRequested: boolean }>(`/api/v2/jobs/${encodeURIComponent(id)}/cancel`, "POST");
@@ -649,6 +651,8 @@ export interface NotificationSettingsView {
   notification_identity: "masked" | "raw";
   /** Contract 3.5: the credential-store reference id of the relay login, or null for no login. Never a secret. */
   smtp_credential_ref?: string | null;
+  /** notification.mail.mode: "combined" (default) = one alert mail per cycle and recipient set; "per_type" = one mail per type. */
+  mail_mode?: "combined" | "per_type";
   updated_at?: string | null;
   routes: NotificationRouteView[];
 }

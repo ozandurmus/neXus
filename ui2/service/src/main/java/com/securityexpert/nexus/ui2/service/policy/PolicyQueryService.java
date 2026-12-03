@@ -1591,6 +1591,8 @@ public final class PolicyQueryService {
         return "PAN".equals(snapshot.metadata().vendor()) ? null : inventoryIndex(snapshot);
     }
     /** CP group members missing from the rulebase dictionary are resolved against the same domain's stored inventory. */
+    /** The objects a rule's schedules are read from: as the rule viewer reads them (Check Point time stubs joined with the domain inventory). */
+    public Map<String, PolicyObject> scheduleObjects(PolicySnapshot snapshot) { return breadthObjects(snapshot, inventoryIndex(snapshot)); }
     private PolicyDomainIndex inventoryIndex(PolicySnapshot snapshot) {
         // Contract 3.8: a Palo Alto device group's domain index is built from the inventory of its chain scopes (through the
         // snapshot's hydrated object map) plus its snapshot, so object detail and expansion resolve every visible name.

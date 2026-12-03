@@ -2,8 +2,8 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 import { getPolicyInsight, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
-import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, coverReasons,
-  insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, profileNote, raiseText, suggestedActions,
+import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, coverReasons,
+  insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions,
   type ChangeItem, type SuggestedAction } from "./policyInsightActions";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
@@ -215,12 +215,30 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       {typeof counter.overlappingRules === "number" && <Typography variant="body2">Part of this rule's match is decided by earlier rules with the same action; its zero or low counter can be explained by them.
         {" "}Overlapping earlier rules: {counter.overlappingRules}{Number(counter.moreOverlapping) > 0 ? ` (+${counter.moreOverlapping} more not listed)` : ""}.</Typography>}
       {counter.partialReason !== undefined && <Typography variant="body2">Not proven: {String(counter.partialReason)}. The rule may or may not overlap earlier rules; nothing is claimed.</Typography>}
+      {typeof counter.overlappingRules === "number" && <OverlapRegion insight={insight} detail={detail} />}
     </Box>}
     {insight.insightType === "I6" && typeof counter.permissivenessScore === "number" && <Typography variant="body2" aria-label="Permissiveness evidence" sx={{ mt: 1 }}>
       Stored permissiveness: {String(counter.permissivenessLevel ?? "UNKNOWN")}, score {counter.permissivenessScore}. The reasons above are the ones the Hygiene view shows.</Typography>}
     {insight.insightType === "I5" && <MergeEvidence insight={insight} vendor={vendor} />}
     {insight.insightType === "I7" && <ReorderEvidence insight={insight} detail={detail} />}
   </>;
+}
+
+/** I4: per listed overlapping rule, in which cells it covers all of the rule's match, part of it, or could not be judged. Words only. */
+function OverlapRegion({ insight, detail }: { insight: PolicyInsight; detail: PolicyInsightDetail }) {
+  const rows = overlapRows(insight.counter);
+  if (rows.length === 0) return <Typography variant="body2" data-overlap-region="absent" sx={{ mt: 0.5 }}>{OVERLAP_NOT_COMPUTED}</Typography>;
+  const label = (id: string) => {
+    const rule = detail.rules.find(r => r.id === id), ref = insight.rules.find(r => r.ruleId === id);
+    const number = rule?.number ?? ref?.number ?? 0;
+    return `${number > 0 ? `#${number}` : "#?"} · ${(rule?.name ?? ref?.name) || "Unnamed rule"}`;
+  };
+  return <Box data-overlap-region="present" sx={{ mt: 0.5 }}>
+    <Box component="ul" aria-label="Overlap region" sx={{ m: 0, pl: 2.5 }}>
+      {rows.map(row => <li key={row.ruleId} data-overlap-rule={row.ruleId}><Typography variant="body2">{label(row.ruleId)}: {overlapRegionText(row)}.</Typography></li>)}
+    </Box>
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{OVERLAP_SCOPE_NOTE}</Typography>
+  </Box>;
 }
 
 /** I5: the differing cell name, the profile caveat and the fixed merge notice. */

@@ -43,7 +43,18 @@ final class PolicyPartialShadow {
      * PARTIAL (with the earlier rules that really intersect the subject, in rule order, and whether every one has the
      * subject's action), or NOT_PROVEN with {@link #BUDGET}.
      */
-    record Partial(String status, String reason, List<Rule> overlapping, boolean sameAction) {}
+    record Partial(String status, String reason, List<Rule> overlapping, boolean sameAction, List<Dims> dimensions) {
+        Partial(String status, String reason, List<Rule> overlapping, boolean sameAction) { this(status, reason, overlapping, sameAction, List.of()); }
+    }
+    /** The four dimensions of a box, in the order of {@link Box#of}: the words the insight and the rule viewer use. */
+    static final List<String> DIMENSION_WORDS = List.of("source", "destination", "service", "application");
+    /**
+     * How one LISTED overlapping earlier rule lies against the subject, per dimension (closed words, no value): {@code whole}
+     * every value of the subject in that dimension is inside the earlier rule's, {@code part} the two intersect and the
+     * subject has values outside, {@code unknown} the box model could not judge it within its own work window. The three
+     * lists together hold each of {@link #DIMENSION_WORDS} once, in that order. Zones are not a dimension here.
+     */
+    record Dims(String ruleId, List<String> whole, List<String> part, List<String> unknown) {}
     /**
      * Per rule a PARTIAL or NOT_PROVEN verdict (a rule with no overlap, or wholly covered, has none). The counts: subject
      * rules evaluated (the overlap was computed), {@code partial} (PARTIAL, every overlapping rule has the same action: the
@@ -132,7 +143,7 @@ final class PolicyPartialShadow {
             if (gap) return new Partial(NOT_PROVEN, BUDGET, List.of(), false);
             boolean same = true;
             for (Rule c : overlapping) if (!sameAction(c, rule)) { same = false; break; }
-            return new Partial(PARTIAL, null, List.copyOf(overlapping), same);
+            return new Partial(PARTIAL, null, List.copyOf(overlapping), same, same ? dimensions(box, overlapping, boxes) : List.of());
         } catch (Unknown limit) {
             return new Partial(NOT_PROVEN, BUDGET, List.of(), false);
         }
@@ -176,10 +187,34 @@ final class PolicyPartialShadow {
             if (gap) return new Partial(NOT_PROVEN, BUDGET, List.of(), false);
             boolean same = true;
             for (Rule c : overlapping) if (!sameAction(c, rule)) { same = false; break; }
-            return new Partial(PARTIAL, null, List.copyOf(overlapping), same);
+            return new Partial(PARTIAL, null, List.copyOf(overlapping), same, same ? dimensions(box, overlapping, hitBoxes) : List.of());
         } catch (Unknown limit) {
             return new Partial(NOT_PROVEN, BUDGET, List.of(), false);
         }
+    }
+
+    /**
+     * Per listed overlapping rule (at most {@link PolicyInsights#MAX_OVERLAPPING}), per dimension: WHOLE when the subject
+     * minus the earlier rule's dimension is empty ({@link PolicyRegion#minus(PolicyRegion.Dim, PolicyRegion.Dim, Budget)}),
+     * otherwise PART (the boxes are already proven to intersect in every dimension). It reports what the proof computed; it
+     * is a reading of two boxes, not a second proof. Its own work window, never the shared budget: running out of it makes
+     * the rest of that rule's dimensions unknown and takes nothing another rule's verdict needed.
+     */
+    private static List<Dims> dimensions(Box subject, List<Rule> overlapping, List<Box> boxes) { return dimensions(subject, overlapping, boxes, RULE_WORK); }
+    /** {@code work}: the work window of each listed rule's reading (the engine passes {@link #RULE_WORK}). */
+    static List<Dims> dimensions(Box subject, List<Rule> overlapping, List<Box> boxes, int work) {
+        List<Dims> out = new ArrayList<>();
+        for (int i = 0; i < Math.min(PolicyInsights.MAX_OVERLAPPING, overlapping.size()); i++) {
+            Budget own = new Budget(work);
+            List<String> whole = new ArrayList<>(), part = new ArrayList<>(), unknown = new ArrayList<>();
+            for (int d = 0; d < PolicyRegion.DIMENSIONS; d++) {
+                String word = DIMENSION_WORDS.get(d);
+                try { (PolicyRegion.minus(subject.dims().get(d), boxes.get(i).dims().get(d), own).empty() ? whole : part).add(word); }
+                catch (Unknown limit) { unknown.add(word); }
+            }
+            out.add(new Dims(overlapping.get(i).id(), List.copyOf(whole), List.copyOf(part), List.copyOf(unknown)));
+        }
+        return List.copyOf(out);
     }
 
     private static List<Set<String>> panTestZones(Set<String> subjectZones, List<Match> priors, String axis, Budget budget) {

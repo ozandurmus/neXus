@@ -50,12 +50,19 @@ public final class JobLogController {
 
     public ResponseEntity<JobPage> listJobs(String state, String jobType, String deviceId, String since, String until,
             String q, int page, int pageSize, HttpServletRequest request) {
-        return listJobs(state, jobType, deviceId, since, until, q, page, pageSize, null, null, false, request);
+        return listJobs(state, jobType, deviceId, since, until, q, page, pageSize, null, null, false, null, request);
     }
 
     public ResponseEntity<JobPage> listJobs(String state, String jobType, String deviceId, String since, String until,
             String q, int page, int pageSize, String sort, String order, HttpServletRequest request) {
-        return listJobs(state, jobType, deviceId, since, until, q, page, pageSize, sort, order, false, request);
+        return listJobs(state, jobType, deviceId, since, until, q, page, pageSize, sort, order, false, null, request);
+    }
+
+    public ResponseEntity<JobPage> listJobs(String state, String jobType, String deviceId, String since, String until,
+            String q, int page, int pageSize, String sort, String order, boolean latestPerDevice,
+            HttpServletRequest request) {
+        return listJobs(state, jobType, deviceId, since, until, q, page, pageSize, sort, order, latestPerDevice, null,
+                request);
     }
 
     @GetMapping("/api/v2/jobs")
@@ -67,9 +74,9 @@ public final class JobLogController {
             @RequestParam(name = "page_size", defaultValue = "50") int pageSize,
             @RequestParam(required = false) String sort, @RequestParam(required = false) String order,
             @RequestParam(name = "latest_per_device", defaultValue = "false") boolean latestPerDevice,
-            HttpServletRequest request) {
+            @RequestParam(name = "script_id", required = false) String scriptId, HttpServletRequest request) {
         Optional<JobQuery> query = parse(state, jobType, deviceId, since, until, q, page, pageSize, sort, order,
-                PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
+                PrivacyMaskingResponseBodyAdvice.isReplayViewer(request), scriptId);
         if (query.isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
@@ -103,7 +110,12 @@ public final class JobLogController {
 
     public ResponseEntity<byte[]> exportCsv(String state, String jobType, String deviceId, String since, String until,
             String q, HttpServletRequest request) {
-        return exportCsv(state, jobType, deviceId, since, until, q, null, null, request);
+        return exportCsv(state, jobType, deviceId, since, until, q, null, null, null, request);
+    }
+
+    public ResponseEntity<byte[]> exportCsv(String state, String jobType, String deviceId, String since, String until,
+            String q, String sort, String order, HttpServletRequest request) {
+        return exportCsv(state, jobType, deviceId, since, until, q, sort, order, null, request);
     }
 
     @GetMapping(value = "/api/v2/jobs/export.csv", produces = "text/csv")
@@ -112,9 +124,10 @@ public final class JobLogController {
             @RequestParam(name = "device_id", required = false) String deviceId,
             @RequestParam(required = false) String since, @RequestParam(required = false) String until,
             @RequestParam(required = false) String q, @RequestParam(required = false) String sort,
-            @RequestParam(required = false) String order, HttpServletRequest request) {
+            @RequestParam(required = false) String order,
+            @RequestParam(name = "script_id", required = false) String scriptId, HttpServletRequest request) {
         Optional<JobQuery> query = parse(state, jobType, deviceId, since, until, q, 1, 1, sort, order,
-                PrivacyMaskingResponseBodyAdvice.isReplayViewer(request));
+                PrivacyMaskingResponseBodyAdvice.isReplayViewer(request), scriptId);
         if (query.isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
@@ -152,7 +165,8 @@ public final class JobLogController {
     }
 
     private static Optional<JobQuery> parse(String state, String jobType, String deviceId, String since, String until,
-            String q, int page, int pageSize, String sort, String order, boolean masked) {
+            String q, int page, int pageSize, String sort, String order, boolean masked,
+            String scriptId) {
         try {
             Optional<Instant> s = instant(since);
             Optional<Instant> u = instant(until);
@@ -161,7 +175,7 @@ public final class JobLogController {
             }
             return Optional.of(new JobQuery(Optional.ofNullable(state), Optional.ofNullable(jobType),
                     Optional.ofNullable(deviceId), s, u, Optional.ofNullable(q), page, pageSize,
-                    Optional.ofNullable(sort), Optional.ofNullable(order), masked));
+                    Optional.ofNullable(sort), Optional.ofNullable(order), masked, Optional.ofNullable(scriptId)));
         } catch (JobLogQueryService.MaskedSortRefused refused) {
             throw refused; // answered with its message by maskedSortRefused, not as a bare 400
         } catch (DateTimeParseException | IllegalArgumentException e) {

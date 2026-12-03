@@ -222,9 +222,9 @@ export function ScriptRunsSection({
           <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
             <M3Button
               emphasis="outlined"
-              href={`?screen=operations&tab=jobs&job_type=script_run&q=${encodeURIComponent(script.script_id)}`}
+              href={`?screen=operations&tab=jobs&script_id=${encodeURIComponent(script.script_id)}`}
             >
-              Open in Jobs
+              Open all runs in Jobs
             </M3Button>
             <M3Button emphasis="outlined" disabled={runsLoading} onClick={() => void loadRuns()}>
               Refresh runs

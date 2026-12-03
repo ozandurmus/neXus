@@ -105,7 +105,8 @@ class OfflineAnalysisTest {
         assertEquals(List.of(1L, 0L), rules(result).stream().sorted(Comparator.comparing(r -> (String) r.get("ruleId"))).map(r -> r.get("flowCount")).toList());
         assertEquals(List.of(0L, 1L), rules(result).stream().sorted(Comparator.comparing(r -> (String) r.get("ruleId"))).map(r -> r.get("attributionChangedRows")).toList());
         assertEquals(1L, result.get("comparisonUnknownCount"));
-        var q = query("192.0.2.8"); assertEquals(PolicyLookup.evaluate(snapshot, q, 250000), PolicyLookup.prepare(snapshot, 250000).evaluate(q));
+        var q = query("192.0.2.8"); var asOf = java.time.Instant.parse("2026-12-01T12:00:00Z");
+        assertEquals(PolicyLookup.evaluate(snapshot, q, 250000, asOf), PolicyLookup.prepare(snapshot, 250000, asOf).evaluate(q));
     }
 
     // ---- One-rule mode ----

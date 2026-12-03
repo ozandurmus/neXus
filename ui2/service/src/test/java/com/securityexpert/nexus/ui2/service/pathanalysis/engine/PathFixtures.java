@@ -133,12 +133,12 @@ final class PathFixtures {
         private final Map<String, HopPolicy> byDevice = new LinkedHashMap<>();
 
         Policies bind(String deviceId, PolicySnapshot snapshot, Device device) {
-            return put(deviceId, new Bound(HopPolicyEvaluator.prepare(snapshot, device, Binding.NONE),
+            return put(deviceId, new Bound(HopPolicyEvaluator.prepare(snapshot, device, Binding.NONE, HopPolicyEvaluator.DEFAULT_WORK, COMPUTED_AT, null),
                     Optional.of(Instant.parse("2026-11-04T05:00:00Z")), false));
         }
 
         Policies stale(String deviceId, PolicySnapshot snapshot, Device device) {
-            return put(deviceId, new Bound(HopPolicyEvaluator.prepare(snapshot, device, Binding.NONE),
+            return put(deviceId, new Bound(HopPolicyEvaluator.prepare(snapshot, device, Binding.NONE, HopPolicyEvaluator.DEFAULT_WORK, COMPUTED_AT, null),
                     Optional.of(Instant.parse("2026-10-01T05:00:00Z")), true));
         }
 

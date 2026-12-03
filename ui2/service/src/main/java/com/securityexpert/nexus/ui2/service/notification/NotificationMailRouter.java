@@ -17,7 +17,10 @@ import org.jooq.Record;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
-/** One independent SMTP digest and watermark per configured notification type. */
+/**
+ * One watermark per configured notification type. The digest is one combined SMTP mail per send cycle and recipient set
+ * ({@code notification.mail.mode} = combined, the default) or one independent mail per type ({@code per_type}).
+ */
 final class NotificationMailRouter {
     private static final ObjectMapper JSON = new ObjectMapper();
     private static final System.Logger LOG = System.getLogger(NotificationMailRouter.class.getName());
@@ -59,10 +62,20 @@ final class NotificationMailRouter {
         }
     }
 
+    /** Section order of a combined mail, most severe first; a type not listed follows in route order. */
+    static final List<String> COMBINED_ORDER = List.of("backup_failure", "job_failure", "device_health",
+            "device_crash_file", "compliance_regression", "security_scan", "backup_size_anomaly", "login_security",
+            "config_change", "admin_event");
+
+    /** One due type of a cycle: its recipients and the batch whose watermark moves only when a mail carried it. */
+    private record Pending(String type, List<String> recipients, Batch batch) {}
+
     static void tick(DSLContext dsl, NotificationSettings settings, NotificationIdentity identity, Mailer mailer) {
         identity.warm(dsl);
         String baseUrl = MailBrand.publicBaseUrl(dsl);
         String environment = MailBrand.environment();
+        boolean combined = !settings.perTypeMail();
+        List<Pending> pending = new ArrayList<>();
         for (Record row : dsl.fetch("select * from notification_routes order by type")) {
             if (!Boolean.TRUE.equals(row.get("enabled", Boolean.class))) continue;
             String type = row.get("type", String.class);
@@ -92,22 +105,69 @@ final class NotificationMailRouter {
                     applyState(dsl, batch.state());
                     continue;
                 }
+                if (combined) {
+                    pending.add(new Pending(type, recipients, batch));
+                    continue;
+                }
                 NotificationMailTemplate.RenderedMail mail = NotificationMailTemplate.render(
                         type, batch, MailBrand.name(), baseUrl, environment);
                 mailer.send(settings, recipients, mail.subject(), mail.text(), mail.html());
-                com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordNotificationSend(type, "success");
-                applyState(dsl, batch.state());
-                dsl.execute("update notification_routes set watermark_audit = {0}, watermark_time = {1}, "
-                        + "last_sent_at = now(), last_error = null where type = {2}", batch.audit(),
-                        Timestamp.from(batch.time()), type);
+                markSent(dsl, type, batch);
             } catch (UnhandledTypeException e) {
                 warnSkippedOnce(type);
             } catch (Exception e) {
-                com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordNotificationSend(type, "failure");
-                dsl.execute("update notification_routes set last_error = {0} where type = {1}",
-                        e instanceof IOException ? "SMTP relay rejected or unavailable" : "event collection failed", type);
+                markFailed(dsl, type, e);
             }
         }
+        if (combined) sendCombined(dsl, settings, mailer, pending, baseUrl, environment);
+    }
+
+    /**
+     * One mail per distinct recipient set (never a mail to a set the type's route does not name): sections in
+     * {@link #COMBINED_ORDER}. Each type's watermark and state advance only when the mail that carried it was accepted;
+     * a failed send moves none of them and the next cycle retries every type of that mail.
+     */
+    private static void sendCombined(DSLContext dsl, NotificationSettings settings, Mailer mailer, List<Pending> pending,
+            String baseUrl, String environment) {
+        Map<String, List<Pending>> byRecipients = new LinkedHashMap<>();
+        for (Pending p : pending) {
+            byRecipients.computeIfAbsent(recipientKey(p.recipients()), unused -> new ArrayList<>()).add(p);
+        }
+        for (List<Pending> group : byRecipients.values()) {
+            group.sort(java.util.Comparator.comparingInt(p -> {
+                int index = COMBINED_ORDER.indexOf(p.type());
+                return index < 0 ? COMBINED_ORDER.size() + NotificationRoute.TYPES.indexOf(p.type()) : index;
+            }));
+            try {
+                NotificationMailTemplate.RenderedMail mail = NotificationMailTemplate.renderCombined(
+                        group.stream().map(p -> new NotificationMailTemplate.CombinedPart(p.type(), p.batch())).toList(),
+                        MailBrand.name(), baseUrl, environment);
+                mailer.send(settings, group.get(0).recipients(), mail.subject(), mail.text(), mail.html());
+            } catch (Exception e) {
+                for (Pending p : group) markFailed(dsl, p.type(), e);
+                continue;
+            }
+            for (Pending p : group) markSent(dsl, p.type(), p.batch());
+        }
+    }
+
+    private static String recipientKey(List<String> recipients) {
+        return recipients.stream().map(r -> r.toLowerCase(java.util.Locale.ROOT)).distinct().sorted()
+                .collect(java.util.stream.Collectors.joining(","));
+    }
+
+    private static void markSent(DSLContext dsl, String type, Batch batch) {
+        com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordNotificationSend(type, "success");
+        applyState(dsl, batch.state());
+        dsl.execute("update notification_routes set watermark_audit = {0}, watermark_time = {1}, "
+                + "last_sent_at = now(), last_error = null where type = {2}", batch.audit(),
+                Timestamp.from(batch.time()), type);
+    }
+
+    private static void markFailed(DSLContext dsl, String type, Exception e) {
+        com.securityexpert.nexus.ui2.platform.metrics.NexusMetrics.recordNotificationSend(type, "failure");
+        dsl.execute("update notification_routes set last_error = {0} where type = {1}",
+                e instanceof IOException ? "SMTP relay rejected or unavailable" : "event collection failed", type);
     }
 
     private static String safeReason(IOException e) {

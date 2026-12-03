@@ -553,7 +553,7 @@ describe("Operations > Jobs inline script_run output tail and audited download",
 });
 
 describe("ScriptRunsSection filtered Jobs and per-run deep links", () => {
-  it("renders the Open in Jobs link filtered by job_type=script_run&q=<script_id> and the per-run ?screen=operations&tab=jobs&job=<run_id> link", async () => {
+  it("renders the Open all runs in Jobs link filtered by script_id=<script_id> and the per-run ?screen=operations&tab=jobs&job=<run_id> link", async () => {
     vi.stubGlobal(
       "fetch",
       vi.fn().mockImplementation((input: RequestInfo | URL) => {
@@ -586,10 +586,10 @@ describe("ScriptRunsSection filtered Jobs and per-run deep links", () => {
     );
 
     const history = await screen.findByTestId("script-run-history");
-    const openInJobs = within(history).getByRole("link", { name: "Open in Jobs" });
+    const openInJobs = within(history).getByRole("link", { name: "Open all runs in Jobs" });
     expect(openInJobs).toHaveAttribute(
       "href",
-      "?screen=operations&tab=jobs&job_type=script_run&q=scr-alpha-01",
+      "?screen=operations&tab=jobs&script_id=scr-alpha-01",
     );
 
     const runsTable = await within(history).findByRole("table", { name: "Script runs table" });

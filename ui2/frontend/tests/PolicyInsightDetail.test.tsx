@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
-import { CHANGE_LIST_NOTICE, TYPE_LABEL, TYPE_SUGGESTION, changeItem, changeListCsv, changeListKey, changeListText, coverReasons, gradeWarning, insightHeadline, loadChangeList, saveChangeList, suggestedActions,
+import { CHANGE_LIST_NOTICE, OVERLAP_NOT_COMPUTED, TYPE_LABEL, TYPE_SUGGESTION, changeItem, changeListCsv, changeListKey, changeListText, coverReasons, gradeWarning, insightHeadline, loadChangeList, overlapRegionText, saveChangeList, suggestedActions,
   withChange, withoutChange } from "../src/screens/policyInsightActions";
 import { downloadText } from "../src/screens/DeviceShared";
 import type { InsightGrade, InsightType, PolicyInsight, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
@@ -222,6 +222,39 @@ it("marks differing action on I3 when a covering rule has another action and off
   expect(within(actions).getByRole("button", { name: "Disable instead" })).toHaveClass("MuiButton-outlined");
 });
 
+it("shows one overlap-region line per listed overlapping rule in closed words, and says so when a rule could not be judged", async () => {
+  const regions = make("I4", "PROVEN", { evidence: i4.evidence, counter: { overlappingRules: 2, moreOverlapping: 0, overlapDimensions: [
+    { ruleId: "r1", overlapWhole: ["destination", "service", "application"], overlapPart: ["source"], overlapUnknown: [] },
+    { ruleId: "r2", overlapWhole: ["source"], overlapPart: [], overlapUnknown: ["destination", "service"] }] } as never });
+  mount([regions], [detailOf(regions, unionRules("Accept"))]);
+  const dialog = await openPanel("I4");
+  const list = within(dialog).getByRole("list", { name: "Overlap region" });
+  const lines = within(list).getAllByRole("listitem");
+  expect(lines).toHaveLength(2);
+  expect(lines[0]).toHaveTextContent("#1 · RULE-ALPHA-01: covers all of destination, service, application; part of source.");
+  expect(lines[1]).toHaveTextContent("#2 · RULE-ALPHA-02: covers all of source; not judged in: destination, service.");
+  expect(dialog).toHaveTextContent("Zones and install-on are not part of this reading.");
+  expect(dialog.textContent).not.toContain("192.0.2");
+});
+it("says the overlap region was not computed when the counter carries none, never an empty line", async () => {
+  mount([i4], [d4]);
+  const dialog = await openPanel("I4");
+  expect(dialog.querySelector('[data-overlap-region="absent"]')).toHaveTextContent(OVERLAP_NOT_COMPUTED);
+  expect(within(dialog).queryByRole("list", { name: "Overlap region" })).toBeNull();
+});
+it("claims no overlap region for an I4 whose analysis ran out of its work budget", async () => {
+  const unproven = make("I4", "NOT_EVALUABLE", { rules: [subject], counter: { partialReason: "analysis budget" } });
+  mount([unproven], [detailOf(unproven, [rule("r3", 3, "RULE-ALPHA-03", "Accept", "host")])]);
+  const dialog = await openPanel("I4");
+  expect(dialog).toHaveTextContent("Not proven: analysis budget.");
+  expect(dialog.querySelector("[data-overlap-region]")).toBeNull();
+});
+it("words one overlap row from closed words only; an unknown word reads UNKNOWN and an empty row is not judged", () => {
+  expect(overlapRegionText({ ruleId: "r1", overlapWhole: ["source", "destination"], overlapPart: ["service"], overlapUnknown: ["application"] }))
+    .toBe("covers all of source, destination; part of service; not judged in: application");
+  expect(overlapRegionText({ ruleId: "r1", overlapWhole: ["192.0.2.9"], overlapPart: [], overlapUnknown: [] })).toBe("covers all of UNKNOWN");
+  expect(overlapRegionText({ ruleId: "r1", overlapWhole: [], overlapPart: [], overlapUnknown: [] })).toBe("not judged in: UNKNOWN");
+});
 it("shows I4 side by side with every overlapping earlier rule, +N more, and offers narrow or reorder but never a one-click remove", async () => {
   mount([i4], [d4]);
   const dialog = await openPanel("I4");
