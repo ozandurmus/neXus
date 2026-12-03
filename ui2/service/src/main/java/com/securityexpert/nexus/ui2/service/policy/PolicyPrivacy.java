@@ -232,6 +232,7 @@ public final class PolicyPrivacy {
         // Palo Alto inventory scopes (contract 3.8): the kind is a closed word, the name is a device-group name except the fixed word.
         if (key.equals("scopeKind")) return Set.of("SHARED", "DEVICE_GROUP").contains(text) ? text : "UNKNOWN";
         if (key.equals("scopeName")) return text.equals("Shared") ? text : names.maskDomainName(text);
+        if (key.equals("countsNote")) return PolicyInsights.PAN_OBJECTS_NOTE.equals(text) ? text : "UNKNOWN";
         if (key.equals("inventoryReason")) return PolicyQueryService.PAN_INVENTORY_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("inventoryNote")) return PolicyQueryService.PAN_INVENTORY_NOTE.equals(text) ? text : "UNKNOWN";
         if (key.equals("attemptStatus") || key.equals("inventoryStatus"))

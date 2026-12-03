@@ -12,6 +12,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -293,7 +294,8 @@ class ProjectPlanReaderTest {
                 "backlog_classifications":{"debt":"java_debt","agent":"agent_operations"},
                 "converted_lessons":[{"id":"lesson","source_id":"agent","status":"historical_derived"}]}
                 """);
-        ProjectPlanReader reader = new ProjectPlanReader(directory);
+        ProjectPlanReader reader = new ProjectPlanReader(directory,
+                java.time.Clock.fixed(java.time.Instant.parse("2026-09-16T12:00:00Z"), java.time.ZoneOffset.UTC));
         Map<String, Object> first = reader.read();
         assertEquals("java-build", first.get("current_product_build"));
         assertEquals(1, ((List<?>) first.get("backlog")).size());
@@ -301,7 +303,7 @@ class ProjectPlanReaderTest {
         assertEquals(2L, first.get("excluded_backlog_count"));
         assertEquals(List.of(), first.get("completed_features"));
         assertEquals(0.0, first.get("overall_progress_percent"));
-        assertEquals("UNKNOWN", ((Map<?, ?>) first.get("source_metadata")).get("freshness"));
+        assertEquals("FRESH", ((Map<?, ?>) first.get("source_metadata")).get("freshness"));
         assertTrue(warningsOf(first).contains("Backlog classification missing or invalid: new-unclassified"));
         Files.writeString(projection, Files.readString(projection).replace("2026-09-15", "2026-09-16"));
         assertFalse(((Map<?, ?>) first.get("source_metadata")).get("revision")
@@ -342,6 +344,37 @@ class ProjectPlanReaderTest {
                     id + " must remain a Java feature row in the product projection");
         }
         assertEquals("java_ui2", payload.get("product_scope"));
-        assertEquals("UNKNOWN", ((Map<?, ?>) payload.get("source_metadata")).get("freshness"));
+        assertTrue(Set.of("FRESH", "AGING", "STALE").contains(
+                String.valueOf(((Map<?, ?>) payload.get("source_metadata")).get("freshness"))),
+                "reviewed_at is recorded, so freshness must be dated, never UNKNOWN");
+        assertEquals(payload.get("current_build"), payload.get("current_product_build"));
+        assertEquals(((Map<?, ?>) payload.get("now_next")).get("now") instanceof Map<?, ?> now ? now.get("build") : null,
+                payload.get("current_product_build"));
+    }
+
+    @Test
+    void currentProductBuildFollowsTheRecordedCurrentBuildNotAnOlderProductHead(@TempDir Path directory) throws Exception {
+        Files.writeString(directory.resolve("roadmap.json"),
+                "{\"current_build\":\"B-2\",\"now_next\":{\"now\":{\"build\":\"B-2\"}}}");
+        Files.writeString(directory.resolve("build_history.json"),
+                "{\"builds\":[{\"build\":\"B-2\",\"status\":\"done\"},{\"build\":\"B-1\",\"status\":\"done\"}]}");
+        Files.writeString(directory.resolve("java_product_plan.json"),
+                "{\"reviewed_current_build\":\"B-2\",\"product_build_ids\":[\"B-1\"]}");
+        assertEquals("B-2", new ProjectPlanReader(directory).read().get("current_product_build"));
+    }
+
+    @Test
+    void freshnessIsDatedAndUnknownOnlyWhenTheReviewDateIsAbsent() {
+        java.time.LocalDate today = java.time.LocalDate.parse("2026-12-03");
+        assertEquals("FRESH", ProjectPlanReader.computeFreshness(true, "B", "B", "2026-12-02", today));
+        assertEquals("AGING", ProjectPlanReader.computeFreshness(true, "B", "B", "2026-11-20", today));
+        assertEquals("STALE", ProjectPlanReader.computeFreshness(true, "B", "B", "2026-10-01", today));
+        assertEquals("STALE", ProjectPlanReader.computeFreshness(true, "A", "B", "2026-12-02", today));
+        assertEquals("UNKNOWN", ProjectPlanReader.computeFreshness(true, "B", "B", null, today));
+        assertEquals("UNKNOWN", ProjectPlanReader.computeFreshness(true, "B", "B", "garbage", today));
+        assertEquals("UNKNOWN", ProjectPlanReader.computeFreshness(true, null, null, "2026-12-02", today));
+        assertEquals("UNKNOWN", ProjectPlanReader.computeFreshness(true, "B", null, "2026-12-02", today));
+        assertEquals("UNKNOWN", ProjectPlanReader.computeFreshness(true, "", "", "2026-12-02", today));
+        assertEquals("UNAVAILABLE", ProjectPlanReader.computeFreshness(false, null, null, null, today));
     }
 }
