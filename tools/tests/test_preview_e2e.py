@@ -1794,7 +1794,10 @@ def golden_setup_fake(monkeypatch, marker, pod, calls, fail_wait=False):
                 raise preview.PreviewFailure("TIMEOUT")
             return ""
         if ns == preview.NS and args[:2] == ("get", "pod"):
-            return json.dumps(dict(status=dict(podIP="192.0.2.10")))
+            if fail_wait:
+                return json.dumps(dict(status=dict(phase="Failed")))
+            return json.dumps(dict(status=dict(podIP="192.0.2.10",
+                                               conditions=[dict(type="Ready", status="True")])))
         if ns == preview.NS and args[0] in ("exec", "delete"):
             return ""
         raise AssertionError("unexpected kubectl call")
@@ -1824,7 +1827,9 @@ def test_golden_path_never_reads_the_live_database(monkeypatch, capsys):
     assert "SOURCE_DB_USER" not in env and "SOURCE_DB_PASSWORD" not in env
     (init,) = pod["spec"]["initContainers"]
     assert init["image"] == pinned_image()
-    assert "pg_basebackup" in init["command"][-1] and "192.0.2.77" not in init["command"][-1]
+    script = init["command"][-1]
+    assert "pg_isready" in script and "pg_basebackup" in script and "192.0.2.77" not in script
+    assert script.index("pg_isready") < script.index("pg_basebackup")
     init_env = {e["name"]: e for e in init["env"]}
     assert init_env["GOLDEN_HOST"]["value"] == "192.0.2.77"
     assert init_env["PGPASSWORD"]["valueFrom"]["secretKeyRef"] == dict(name=preview.preview_name("ui2-golden-copy"),
@@ -1884,8 +1889,10 @@ def test_failed_golden_copy_falls_back_to_live_unless_interrupted(monkeypatch, c
     golden_failed = {"done": False}
     original = preview.k
     def fake(ns, *args, **kwargs):
-        if args[0] == "wait" and golden_failed["done"]:
+        if ns == preview.NS and args[0] == "wait" and golden_failed["done"]:
             return ""
+        if ns == preview.NS and args[:2] == ("get", "pod") and golden_failed["done"]:
+            return json.dumps(dict(status=dict(podIP="192.0.2.10")))
         if args[:2] == ("delete", "pod"):
             golden_failed["done"] = True
         return original(ns, *args, **kwargs)
@@ -1896,6 +1903,19 @@ def test_failed_golden_copy_falls_back_to_live_unless_interrupted(monkeypatch, c
     assert copies == [True]
     pods = [o for o in objects if o["kind"] == "Pod"]
     assert "initContainers" in pods[0]["spec"] and "initContainers" not in pods[1]["spec"]
+
+
+def test_wait_pod_ready_fails_fast_on_pod_phase_failed(monkeypatch):
+    polls = []
+    monkeypatch.setattr(preview.time, "sleep", lambda _: pytest.fail("must not sleep after pod Failed"))
+    def fake(ns, *args, **kwargs):
+        polls.append((ns, args))
+        return json.dumps(dict(status=dict(phase="Failed")))
+    monkeypatch.setattr(preview, "k", fake)
+    with pytest.raises(preview.PreviewFailure) as error:
+        preview.wait_pod_ready("ui2-preview-x", "ui2-preview-x-db", timeout=300)
+    assert error.value.reason == "GOLDEN_POD_FAILED"
+    assert len(polls) == 1
 
 
 @pytest.mark.parametrize("hour, minute, allowed", [
