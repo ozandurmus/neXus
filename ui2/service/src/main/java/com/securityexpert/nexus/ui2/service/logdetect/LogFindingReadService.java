@@ -131,6 +131,7 @@ public final class LogFindingReadService {
         body.put("truncated", rows.size() >= bounded);
         List<Map<String, Object>> list = new ArrayList<>();
         for (FindingRow r : rows) list.add(finding(r));
+        attachEvidenceStates(rows, list);
         attachSuppressions(list);
         body.put("findings", list);
         // Layer C cards (design section 5) are read from the stored rows of the device, never from the filtered list: a
@@ -172,6 +173,7 @@ public final class LogFindingReadService {
         if (row.isEmpty()) return Answer.refused(404, "FINDING_NOT_FOUND", "No such finding.");
         Map<String, Object> body = envelope();
         Map<String, Object> shaped = finding(row.get());
+        attachEvidenceStates(List.of(row.get()), List.of(shaped));
         attachSuppressions(List.of(shaped));
         peerOf(row.get()).ifPresent(p -> shaped.put("peer", p));
         body.put("finding", shaped);
@@ -218,6 +220,27 @@ public final class LogFindingReadService {
             m.put("reason", LogFindingPeer.PEER_READ_FAILED);
             m.put("note", LogFindingPeer.NOTE);
             return Optional.of(m);
+        }
+    }
+
+    /**
+     * Says whether the evidence behind each finding can still be read (design section 8.5): {@code evidence_state} is AVAILABLE,
+     * EXPIRED (the evidence rows were rolled up or the pointed chunks were removed; the counts stay as stored) or UNKNOWN.
+     * A store that cannot be read gives UNKNOWN for every finding, never EXPIRED.
+     */
+    private void attachEvidenceStates(List<FindingRow> rows, List<Map<String, Object>> shaped) {
+        Map<String, LogDetectionRepository.EvidenceFacts> facts = Map.of();
+        boolean readable = true;
+        try {
+            facts = repository.evidenceFacts(rows);
+        } catch (RuntimeException e) {
+            readable = false;
+            LOG.log(System.Logger.Level.WARNING, "log finding evidence read failed cause={0}", e.getClass().getSimpleName());
+        }
+        for (int i = 0; i < rows.size(); i++) {
+            String state = readable ? LogEvidenceState.of(facts.get(rows.get(i).findingId())) : LogEvidenceState.UNKNOWN;
+            shaped.get(i).put("evidence_state", state);
+            shaped.get(i).put("evidence_note", LogEvidenceState.note(state));
         }
     }
 
@@ -456,6 +479,7 @@ public final class LogFindingReadService {
         if (row.isEmpty()) return Answer.refused(404, "FINDING_NOT_FOUND", "No such finding.");
         Map<String, Object> body = envelope();
         Map<String, Object> one = finding(row.get());
+        attachEvidenceStates(List.of(row.get()), List.of(one));
         attachSuppressions(List.of(one));
         body.put("finding", one);
         return Answer.ok(body);

@@ -15,9 +15,11 @@ import org.springframework.scheduling.annotation.Scheduled;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceReadRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogRetentionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
@@ -167,6 +169,49 @@ public class LogDetectionConfiguration {
     public LogDetectionRunner logDetectionRunner(LogDetectionService service, LogDetectionP2Service p2,
             @Value("${ui2.scheduling.enabled:false}") boolean schedulingEnabled) {
         return new LogDetectionRunner(service, p2, schedulingEnabled);
+    }
+
+    @Bean
+    public LogRetentionRepository logRetentionRepository(TransactionBoundary transactions) {
+        return new JooqLogRetentionRepository(transactions);
+    }
+
+    @Bean
+    public LogRetentionService logRetentionService(LogRetentionRepository store, LogDetectionRepository repository) {
+        return new LogRetentionService(store, repository, Clock.systemUTC());
+    }
+
+    @Bean
+    public LogRetentionRunner logRetentionRunner(LogRetentionService service,
+            @Value("${ui2.scheduling.enabled:false}") boolean schedulingEnabled) {
+        return new LogRetentionRunner(service, schedulingEnabled);
+    }
+
+    /**
+     * The daily retention pass (design section 8.5), behind the same P1 switch as the detection pass: once a day at 03:40
+     * device-local (Europe/Istanbul), outside the detection windows of the collection schedule, bounded batches of one
+     * transaction each. With scheduling off or the P1 switch off it does nothing.
+     */
+    public static final class LogRetentionRunner {
+        static final Duration PASS_BUDGET = Duration.ofMinutes(20);
+        private final LogRetentionService service;
+        private final boolean schedulingEnabled;
+
+        LogRetentionRunner(LogRetentionService service, boolean schedulingEnabled) {
+            this.service = service;
+            this.schedulingEnabled = schedulingEnabled;
+        }
+
+        @Scheduled(cron = "0 40 3 * * *", zone = "Europe/Istanbul")
+        public void tick() {
+            if (!schedulingEnabled) return;
+            try {
+                service.runOnce(PASS_BUDGET);
+            } catch (RuntimeException e) {
+                System.getLogger(LogRetentionRunner.class.getName()).log(System.Logger.Level.WARNING,
+                        "log retention pass failed cause={0}", e.getClass().getSimpleName());
+            }
+        }
     }
 
     /**

@@ -53,6 +53,9 @@ class LogDetectionRepositoryTest {
             "log_index_state.device_id", "log_index_state.source_key", "log_index_state.job_id", "log_index_state.status",
             "log_event_count.event_id", "log_event_count.chunk_id", "log_event_count.device_id", "log_event_count.source_key",
             "log_event_count.marker_id", "log_event_count.key_token", "log_event_count.time_basis",
+            "log_event_count_daily.device_id", "log_event_count_daily.source_key", "log_event_count_daily.marker_id",
+            "log_event_count_daily.key_token", "log_event_count_daily.time_basis", "log_retention_state.table_name",
+            "log_retention_state.outcome",
             "log_coverage.device_id", "log_coverage.source_key", "log_coverage.job_id", "log_coverage.state", "log_coverage.reason",
             "log_finding.finding_id", "log_finding.device_id", "log_finding.source_key", "log_finding.layer",
             "log_finding.rule_id", "log_finding.rule_version", "log_finding.kind", "log_finding.marker_id",
@@ -86,7 +89,7 @@ class LogDetectionRepositoryTest {
             "log_provisional_template.template_text");
     private static final Set<String> TABLES = Set.of("log_detection_settings", "log_index_state", "log_event_count", "log_coverage",
             "log_finding", "log_finding_action", "log_template_catalog", "log_template", "log_template_device_window",
-            "log_template_device_stat", "log_template_index_state", "log_template_count", "log_provisional_template");
+            "log_template_device_stat", "log_template_index_state", "log_template_count", "log_provisional_template", "log_event_count_daily", "log_retention_state");
 
     @Test
     void noNewTableHasAColumnThatCouldHoldALogLine() throws Exception {

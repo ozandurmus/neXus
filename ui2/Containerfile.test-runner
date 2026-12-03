@@ -7,6 +7,8 @@
 #   /opt/gradle                 the Gradle distribution the wrapper names (run directly; no wrapper download)
 #   /opt/gradle-ro-cache        a read-only Gradle dependency cache (GRADLE_RO_DEP_CACHE), shared by concurrent pods
 #   /opt/test-runner/frontend/node_modules   npm ci of ui2/frontend/package-lock.json
+#   /opt/test-runner/pyvenv     the interpreter environment of the pytest and governance phases (PO 2026-12-03), built from
+#                               requirements-dev.txt by tools/delivery/test_runner_tooling.sh
 #   /opt/test-runner/seed.sha256             fingerprint of every dependency-defining file the image was seeded from
 # A run whose fingerprint differs answers IMAGE_STALE (exit 3) without running anything: rebuild the image
 # (tools/delivery/hosta_test_runner_image.py) and the caller runs that tree on the Mac meanwhile.
@@ -52,12 +54,19 @@ RUN npm config set cafile "$NODE_EXTRA_CA_CERTS" \
  && npm cache clean --force \
  && rm -f /root/.npmrc
 
+# The scripting phases of a run (pytest and governance, PO 2026-12-03): the interpreter, git and the repository's pinned test
+# dependencies (requirements-dev.txt), installed by tools/delivery/test_runner_tooling.sh. Both files are streamed into the
+# build context by hosta_test_runner_image.py like the two runner files; the script proves the imports the tests need.
+COPY tools/delivery/test_runner_tooling.sh requirements-dev.txt /opt/test-runner/setup/
+RUN bash /opt/test-runner/setup/test_runner_tooling.sh /opt/test-runner/setup/requirements-dev.txt /opt/test-runner/pyvenv \
+ && rm -rf /opt/test-runner/setup
+
 # Gradle: resolve every resolvable configuration of every module once (tools/delivery/test_runner_seed.init.gradle.kts),
 # then keep the distribution and the module cache only. Lenient verification for the seed alone: the test runs verify
 # every artifact they use against ui2/gradle/verification-metadata.xml as usual.
 WORKDIR /seed
 COPY ui2/ /seed/ui2/
-COPY tools/delivery/test_runner_seed.init.gradle.kts tools/delivery/test_runner_pod.sh /seed/
+COPY tools/delivery/test_runner_seed.init.gradle.kts tools/delivery/test_runner_pod.sh requirements-dev.txt /seed/
 # The Gradle distribution is a host-supplied input under ui2/.gradle-home/wrapper (HOST_A_RUNBOOK, "The Gradle
 # distribution download"; the build network cannot fetch it): put it where the wrapper looks before the first ./gradlew
 # (2026-11-25: the first build tried the download and got 503).

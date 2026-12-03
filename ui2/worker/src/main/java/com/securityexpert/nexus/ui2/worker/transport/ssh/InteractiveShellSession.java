@@ -44,6 +44,13 @@ final class InteractiveShellSession implements AutoCloseable {
     private final InputStream in;
     private final OutputStream out;
     private String prompt;
+    /** True once the underlying channel is gone (closed or disconnected); a test seam for the fake-stream constructor. */
+    private final java.util.function.BooleanSupplier channelGone;
+    /** Confirmation questions a device may ask instead of printing its CLI prompt; never answered by runForResult. */
+    private static final java.util.regex.Pattern CONFIRM_PROMPT = java.util.regex.Pattern.compile(
+            "(?i)(\\(y/n\\)|\\[y/n\\]|do you want to continue\\?)\\s*:?\\s*$");
+    /** The read must stall this long on a confirmation question before it is reported as unanswered. */
+    private static final long PROMPT_STALL_MS = 1000;
 
     InteractiveShellSession(Session jschSession, int connectTimeoutMs) throws JSchException, IOException {
         this.channel = (ChannelShell) jschSession.openChannel("shell");
@@ -51,6 +58,7 @@ final class InteractiveShellSession implements AutoCloseable {
         this.channel.setPtySize(4096, 10000, 0, 0);
         this.in = channel.getInputStream();
         this.out = channel.getOutputStream();
+        this.channelGone = () -> channel.isClosed() || !channel.isConnected();
         this.channel.connect(connectTimeoutMs);
         // Drain the login banner, then ask the shell to repaint its prompt (never a
         // device command) and learn the prompt string from that repaint alone.
@@ -66,6 +74,11 @@ final class InteractiveShellSession implements AutoCloseable {
     }
 
     InteractiveShellSession(InputStream in, OutputStream out, String prompt) {
+        this(in, out, prompt, () -> false);
+    }
+
+    InteractiveShellSession(InputStream in, OutputStream out, String prompt, java.util.function.BooleanSupplier channelGone) {
+        this.channelGone = channelGone;
         this.channel = null;
         this.in = in;
         this.out = out;
@@ -90,7 +103,7 @@ final class InteractiveShellSession implements AutoCloseable {
     /** How one command on the shell ended: only {@link Kind#TIMED_OUT} means the prompt never came back. */
     record Result(Kind kind, String text, boolean streaming) {
         Result(Kind kind, String text) { this(kind, text, false); }
-        enum Kind { OUTPUT, EMPTY, CLI_ERROR, TIMED_OUT, NOT_SENT }
+        enum Kind { OUTPUT, EMPTY, CLI_ERROR, TIMED_OUT, NOT_SENT, CHANNEL_CLOSED, PROMPT_PENDING }
     }
 
     /**
@@ -219,6 +232,10 @@ final class InteractiveShellSession implements AutoCloseable {
                 // Fallback only when a stable prompt could not be learned at all.
                 completed = true;
                 break;
+            }
+            if (!got) {
+                Result early = stalledEnding(sawData, lastData, raw);
+                if (early != null) return early;
             }
             // Measured 2026-09-27: output arrives in ~1.3 KB pieces; a fixed 40 ms sleep between checks made a 2.7 MB read
             // take 84 s (2,099 sleeps). While output is flowing (data in the last second) poll every 2 ms; idle, 40 ms.
@@ -536,6 +553,31 @@ final class InteractiveShellSession implements AutoCloseable {
     String run(String command, int timeoutMs) {
         Result r = runForResult(command, timeoutMs);
         return r.kind() == Result.Kind.OUTPUT ? r.text() : null;
+    }
+
+    /**
+     * Why a read that got no new data this poll cannot go on (kept out of the read loop so that method stays small
+     * enough for the JIT): a gone channel with nothing left to read, or a stall on a confirmation question.
+     * Data already buffered is read first, so only a gone channel with nothing left ends here. A confirmation
+     * question is reported, never answered.
+     */
+    private Result stalledEnding(boolean sawData, long lastData, StringBuilder raw) {
+        if (channelGone.getAsBoolean() && !hasReadable()) {
+            return new Result(Result.Kind.CHANNEL_CLOSED, null);
+        }
+        if (sawData && System.currentTimeMillis() - lastData >= PROMPT_STALL_MS
+                && CONFIRM_PROMPT.matcher(lastLine(strippedTail(raw)).stripTrailing()).find()) {
+            return new Result(Result.Kind.PROMPT_PENDING, null);
+        }
+        return null;
+    }
+
+    private boolean hasReadable() {
+        try {
+            return in.available() > 0;
+        } catch (IOException e) {
+            return false;
+        }
     }
 
     private void drainReady() {

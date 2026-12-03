@@ -280,6 +280,22 @@ public interface LogDetectionRepository {
     /** Coverage rows in the {@code EVALUATION_FAILED} state, oldest attempt first: the windows the next pass evaluates again. */
     List<CoverageRow> failedEvaluations(int limit);
 
+    /**
+     * What is still stored behind a finding's evidence (design section 8.5): {@code rawRows} evidence rows of its marker (layer A)
+     * or template (layer B), key and device-local day, {@code rolledRows} daily roll-up rows of the same (layer A; 0 for layer B),
+     * the number of pointers the finding holds and how many distinct chunks of them are still stored (not pruned). Counters only.
+     */
+    record EvidenceFacts(long rawRows, long rolledRows, int pointers, int liveChunks) {
+    }
+
+    /**
+     * The evidence facts of each finding, by finding id. A finding missing from the answer is UNKNOWN to the reader; a store that
+     * cannot be read throws, and the reader says UNKNOWN for every finding, never "expired". The default answers nothing.
+     */
+    default Map<String, EvidenceFacts> evidenceFacts(List<FindingRow> findings) {
+        return Map.of();
+    }
+
     /** The finding as a reader sees it: the review state is SUPPRESSED while an active suppression holds it. */
     Optional<FindingRow> finding(String findingId);
 

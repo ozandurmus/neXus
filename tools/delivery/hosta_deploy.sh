@@ -27,8 +27,9 @@
 #      ui2-test runner image on the host (bounded 20 min, failure only logged, never failing the deploy).
 # PO rule 2026-09-22: every job I start is followed to an end state; a build is ~100 s, a deploy ~3 min.
 
-# Dependency-file set matching tools/delivery/test_runner_pod.sh fingerprint() (ship failure class 28).
-TEST_RUNNER_DEPENDENCY_RE='^(ui2/[^/]+\.gradle\.kts|ui2/[^/]+/build\.gradle\.kts|ui2/[^/]+/gradle\.lockfile|ui2/settings-gradle\.lockfile|ui2/gradle\.properties|ui2/gradle/libs\.versions\.toml|ui2/gradle/verification-metadata\.xml|ui2/gradle/wrapper/gradle-wrapper\.properties|ui2/frontend/package\.json|ui2/frontend/package-lock\.json)$'
+# Dependency-file set matching tools/delivery/test_runner_pod.sh fingerprint() (ship failure class 28), plus the image's own
+# Containerfile: it defines what those files are built into (the Python phases, PO 2026-12-03).
+TEST_RUNNER_DEPENDENCY_RE='^(ui2/[^/]+\.gradle\.kts|ui2/[^/]+/build\.gradle\.kts|ui2/[^/]+/gradle\.lockfile|ui2/settings-gradle\.lockfile|ui2/gradle\.properties|ui2/gradle/libs\.versions\.toml|ui2/gradle/verification-metadata\.xml|ui2/gradle/wrapper/gradle-wrapper\.properties|ui2/frontend/package\.json|ui2/frontend/package-lock\.json|requirements-dev\.txt|ui2/Containerfile\.test-runner)$'
 
 diff_touches_test_runner_deps() {
   local repo=$1 prev=$2 deployed=$3

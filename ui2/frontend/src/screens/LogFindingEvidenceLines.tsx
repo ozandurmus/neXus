@@ -97,7 +97,14 @@ function LineText({ state }: { readonly state: LineState }) {
   }
 }
 
-export function LogFindingEvidenceLines({ pointers }: { readonly pointers: readonly Pointer[] }) {
+/** The sentences of design section 8.5; EXPIRED is positive proof, UNKNOWN is never an expiry. */
+export const EVIDENCE_EXPIRED_TEXT = "Evidence expired; the counts above are kept";
+export const EVIDENCE_UNKNOWN_TEXT = "Evidence state UNKNOWN: it could not be determined; this is not an expiry";
+
+export function LogFindingEvidenceLines({ pointers, evidenceState }: {
+  readonly pointers: readonly Pointer[];
+  readonly evidenceState?: LogFinding["evidence_state"];
+}) {
   const [started, setStarted] = useState(false);
   const [shown, setShown] = useState(true);
   const [lines, setLines] = useState<readonly LineState[]>([]);
@@ -107,7 +114,12 @@ export function LogFindingEvidenceLines({ pointers }: { readonly pointers: reado
     return () => { alive.current = false; };
   }, []);
 
-  if (pointers.length === 0) return null;
+  const stateLine = evidenceState === "EXPIRED"
+    ? <Typography data-testid="finding-evidence-expired" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{EVIDENCE_EXPIRED_TEXT}</Typography>
+    : evidenceState === "UNKNOWN"
+      ? <Typography data-testid="finding-evidence-unknown" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar, mt: 0.5 }}>{EVIDENCE_UNKNOWN_TEXT}</Typography>
+      : null;
+  if (pointers.length === 0) return stateLine;
   const capped = pointers.slice(0, MAX_EVIDENCE_POINTERS);
   const more = pointers.length - capped.length;
 
@@ -130,6 +142,7 @@ export function LogFindingEvidenceLines({ pointers }: { readonly pointers: reado
   if (!started) {
     return (
       <Box sx={{ mt: 0.5 }}>
+        {stateLine}
         <M3Button emphasis="text" onClick={start}>Show evidence lines</M3Button>
       </Box>
     );
@@ -138,6 +151,7 @@ export function LogFindingEvidenceLines({ pointers }: { readonly pointers: reado
   const pending = lines.some((s) => s.kind === "loading");
   return (
     <Box data-testid="finding-evidence-lines" sx={{ mt: 0.5 }}>
+      {stateLine}
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
         <Typography data-testid="finding-evidence-summary" variant="caption" sx={{ color: m3.onSurfaceVar }}>
           {`${read} line${read === 1 ? "" : "s"} shown of ${pointers.length} pointer${pointers.length === 1 ? "" : "s"}${pending ? " (reading…)" : ""}${more > 0 ? `; +${more} more pointer${more === 1 ? "" : "s"} not read` : ""}; masked view`}

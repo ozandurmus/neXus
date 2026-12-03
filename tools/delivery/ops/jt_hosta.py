@@ -16,6 +16,10 @@ holding the Mac Gradle slot (one Gradle at a time). A run that died of infrastru
 host, runner error) is made once more on HOST-A first; a second death or an unreachable host falls back to the Mac. An
 infrastructure death is never printed as a test failure.
 
+The type check (PO 2026-12-03) is the pod's `tsc` phase (`--tsc`, only when the frontend is in scope): it prints `tsc-ok
+(HOST-A)` or `tsc-FAIL (HOST-A tsc phase ...)` with the failed `file > TSnnnn` names; a runner that answers no tsc phase
+leaves jt.sh to run the type check on the Mac as before.
+
 Integration is not part of the pretest (the ship's own integration step runs it). A project/ change adds :service:test
 to a scoped run (ProjectPlanReaderTest; the pod cannot filter tests).
 Seam: NEXUS_HOSTA_TEST_RUN names the runner script (default: the worktree's tools/delivery/hosta_test_run.py)."""
@@ -48,8 +52,8 @@ def plan_for(scope: dict, project_plan_reader: bool) -> dict:
         tasks = list(scope["gradle_tasks"])
         if project_plan_reader and ":service:test" not in tasks:
             tasks.append(":service:test")
-        return {"java": "scoped", "tasks": tasks, "vitest": bool(scope.get("frontend"))}
-    return {"java": "full", "tasks": [], "vitest": True}
+        return {"java": "scoped", "tasks": tasks, "vitest": bool(scope.get("frontend")), "tsc": bool(scope.get("frontend"))}
+    return {"java": "full", "tasks": [], "vitest": True, "tsc": True}
 
 
 def last_json(text: str) -> dict:
@@ -91,6 +95,8 @@ def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | N
         argv += ["--tasks", ",".join(plan["tasks"])]
     if plan["vitest"]:
         argv.append("--vitest")
+    if plan.get("tsc"):
+        argv.append("--tsc")
     try:
         done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout_s + 120, stdin=subprocess.DEVNULL)
     except subprocess.TimeoutExpired:
@@ -111,6 +117,12 @@ def verdict_lines(result: dict) -> list:
                 failures += len(names) or 1
                 listing += ["FAIL %s | HOST-A java phase (%s)" % (n, phase["reason"]) for n in names] or [
                     "FAIL gradle.exit %s | HOST-A java phase: no test named (a compile or task failure)" % phase["exit_code"]]
+        elif phase["name"] == "tsc":
+            if phase["status"] == "PASS":
+                lines.append("tsc-ok (HOST-A)")
+            else:
+                names = ", ".join(str(n) for n in (phase.get("failed") or [])[:10]) or "no diagnostic named"
+                lines.append("tsc-FAIL (HOST-A tsc phase %s: %s)" % (phase["reason"], names))
         elif phase["name"] == "vitest":
             if phase["status"] == "PASS":
                 lines.append("vitest-ok (HOST-A: %d tests)" % phase["tests"])

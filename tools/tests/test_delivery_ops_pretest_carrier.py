@@ -104,10 +104,10 @@ def test_the_pretest_runs_java_and_vitest_on_hosta_and_not_on_the_mac(ops):
 
 
 def test_a_scope_that_is_not_scoped_asks_for_the_full_suite():
-    assert jt_hosta.plan_for({"scope": "full"}, False) == {"java": "full", "tasks": [], "vitest": True}
+    assert jt_hosta.plan_for({"scope": "full"}, False) == {"java": "full", "tasks": [], "vitest": True, "tsc": True}
     assert jt_hosta.plan_for({}, False)["java"] == "full"
     assert jt_hosta.plan_for({"scope": "scoped", "gradle_tasks": [":a:test"], "frontend": False}, False) == {
-        "java": "scoped", "tasks": [":a:test"], "vitest": False}
+        "java": "scoped", "tasks": [":a:test"], "vitest": False, "tsc": False}
 
 
 def test_a_project_change_adds_the_service_tests_for_the_plan_reader_test_to_a_scoped_hosta_run(ops):
@@ -283,3 +283,45 @@ def test_the_pretest_run_writes_the_carrier_line_into_the_ship_out_file(ops):
     r = ops.source("shipq3.sh", f'OUT="{out_file}"; NEXUS_JT="{ops.bin}/fake-jt" pretest_run_recorded wt scope base "{jt_out}"; echo rc=$?')
     assert "rc=0" in r.stdout
     assert out_file.read_text().strip() == "PRETEST carrier=hosta duration_s=77 run=r"
+
+
+# ---- the type check is a phase of the pod run (PO 2026-12-03) ------------------------------------------------------------
+
+def test_the_type_check_runs_in_the_pod_and_the_mac_runs_no_tsc(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", f'echo "npx $@" >> "{ops.tmp}/npx.calls"; exit 0')
+    runner(ops, {"exit": 0, "json": answer("PASS", [phase("java", tests=321), phase("vitest", tests=54), phase("tsc", tests=1)])})
+    lines, text = jt(ops, wt)
+    assert "tsc-ok (HOST-A)" in lines and "tsc-ok" not in lines, text
+    assert not (ops.tmp / "npx.calls").exists(), "neither vitest nor tsc ran on the Mac"
+    call = runner_calls(ops)[0]
+    assert "--tsc" in call and "--vitest" in call
+
+
+def test_a_type_error_in_the_pod_fails_the_pretest_with_the_names_and_not_the_message(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    bad = phase("tsc", "FAIL", tests=1, failed=["src/App.tsx > TS2322"], exit_code=2)
+    runner(ops, {"exit": 1, "json": answer("FAIL", [phase("java"), phase("vitest"), bad])})
+    lines, _ = jt(ops, wt)
+    failure = [l for l in lines if l.startswith("tsc-FAIL")]
+    assert failure and "src/App.tsx > TS2322" in failure[0] and "HOST-A tsc phase" in failure[0]
+    assert "tsc-ok" not in lines
+
+
+def test_a_runner_that_answers_no_tsc_phase_leaves_the_type_check_to_this_machine(ops):
+    wt = jt_worktree(ops, "exit 0")
+    npx = ops.tmp / "npx.calls"
+    ops.fake("npx", f'echo "$@" >> "{npx}"; exit 0')
+    runner(ops, PASS)
+    lines, _ = jt(ops, wt)
+    assert "tsc-ok" in lines and "tsc --noEmit -p ." in npx.read_text()
+
+
+def test_a_scope_without_frontend_asks_for_no_type_check_in_the_pod(ops):
+    wt = jt_worktree(ops, "exit 0")
+    ops.fake("npx", "exit 0")
+    runner(ops, {"exit": 0, "json": answer("PASS", [phase("java")])})
+    scope = json.dumps({"scope": "scoped", "gradle_tasks": [":worker:test"], "frontend": False})
+    jt(ops, wt, scope=scope)
+    assert "--tsc" not in runner_calls(ops)[0]

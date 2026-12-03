@@ -7,6 +7,7 @@
 #               skipped). No base ref (or an unknown one) = the check runs: fail closed.
 # Class 21 (G1611): the Java and vitest run goes to the HOST-A test pod by default (jt_hosta.py, the lane harness's own
 # carrier; D20261202-13 ran this on the Mac for 75 minutes beside eight lanes); NEXUS_JT_CARRIER=mac keeps the old Mac run.
+# The type check (tsc, PO 2026-12-03) is a phase of that same pod run; the Mac runs it only on the Mac path below.
 # An unreachable HOST-A, or a second infrastructure death there, sends the same scope to the Mac (carrier=mac-fallback),
 # one Gradle at a time. The output ends with one line for the ship log: PRETEST-CARRIER carrier=... duration_s=N.
 # A Mac Gradle run that dies of infrastructure (daemon disappeared, OOM) is run once more; a second death prints
@@ -60,8 +61,10 @@ jt_main() {
   fi
   if [ "$hosta" = 1 ]; then
     [ -n "$ppr" ] && echo "ppr-ok (HOST-A :service:test)"
-    # vitest ran in the pod (its verdict line is printed above); the type check stays here (no Gradle, seconds).
-    [ "$front" = 1 ] && jt_tsc "$wt" "$front" "$name" || echo "frontend tests skipped (scoped: no frontend change)"
+    # vitest and the type check ran in the pod (their verdict lines are printed above); a runner that answered no tsc phase
+    # (an older one) leaves the type check to this machine.
+    [ "$front" = 1 ] || { echo "frontend tests skipped (scoped: no frontend change)"; return 0; }
+    printf '%s\n' "$ho" | grep -qE '^tsc-(ok|FAIL)' || jt_tsc "$wt" "$front" "$name"
     return 0
   fi
   # The Mac path: HOST-A could not run this tree (or NEXUS_JT_CARRIER=mac). One Gradle at a time (jt_gradle).

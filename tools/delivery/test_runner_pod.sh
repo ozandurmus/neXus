@@ -8,6 +8,11 @@
 #   TEST_GRADLE_TASKS ":worker:test :architecture-tests:test ..."   (scoped only; each token is :<module>:test)
 #   TEST_INTEGRATION  0 | 1                    :integration-tests:test against the sidecar
 #   TEST_VITEST       0 | 1                    vitest run in ui2/frontend
+#   TEST_TSC          0 | 1                    `tsc --noEmit -p .` in ui2/frontend (the frontend_tsc check; phase `tsc`)
+#   TEST_PYTEST       0 | 1                    the Python tooling regression (checks.yaml live_tooling_regression: every test
+#                                              under pytest.ini's testpaths, minus the browser test and the governance files);
+#                                              phase `pytest`, with the image's own interpreter (TEST_PYTHON)
+#   TEST_GOVERNANCE   0 | 1                    the project-state, size-budget and cold-start budget tests (phase `governance`)
 #   TEST_CPU_LIMIT    whole CPUs of the runner's limit (downward API; optional). Each phase gets an equal share of it:
 #                     Gradle as -Pui2.test.cpuLimit=<share> (one test fork per CPU, ui2/build.gradle.kts), vitest as
 #                     UI2_VITEST_WORKERS=<share> (vite.config.ts). Unset or invalid: Gradle and vitest keep their own rule.
@@ -23,6 +28,9 @@
 # own Gradle project directory (integration works on a copy, ui2-it) and its own Gradle user home, so they never share
 # a lock or a build directory, and each reports its own duration.
 #
+# The tsc, pytest and governance phases need no bundle and no database; they run beside the others and each reports its own
+# duration (PO 2026-12-03: no heavy suite on the Mac). Their raw output stays in /tmp like every other phase's.
+#
 #   test_runner_pod.sh --fingerprint <root>   prints the dependency fingerprint of the tree at <root> (also used once,
 #                                             by ui2/Containerfile.test-runner, to record what the image was seeded from)
 set -uo pipefail
@@ -34,7 +42,8 @@ fingerprint() {
     cd "$1" || exit 2
     for f in ui2/*.gradle.kts ui2/*/build.gradle.kts ui2/*/gradle.lockfile ui2/settings-gradle.lockfile \
              ui2/gradle.properties ui2/gradle/libs.versions.toml ui2/gradle/verification-metadata.xml \
-             ui2/gradle/wrapper/gradle-wrapper.properties ui2/frontend/package.json ui2/frontend/package-lock.json; do
+             ui2/gradle/wrapper/gradle-wrapper.properties ui2/frontend/package.json ui2/frontend/package-lock.json \
+             requirements-dev.txt; do
       if [ -f "$f" ]; then printf '%s\n' "$f"; fi
     done | LC_ALL=C sort -u | while IFS= read -r f; do "${hasher[@]}" "$f"; done
   )
@@ -52,13 +61,14 @@ summary_java=$workspace/.runner/TestRunSummary.java
 scratch=${TEST_SCRATCH:-/tmp}
 gradle_bin=${TEST_GRADLE_BIN:-/opt/gradle/bin/gradle}
 node_modules=${TEST_NODE_MODULES:-/opt/test-runner/frontend/node_modules}
+python_bin=${TEST_PYTHON:-/opt/test-runner/pyvenv/bin/python}
 results=$scratch/results
 exec 2>"$scratch/runner-setup.log"
 
 error_line() { printf 'TESTRUN_SUMMARY {"status":"%s","reason":"%s","phases":[]}\n' "$1" "$2"; }
 
 case "${TEST_JAVA:-none}" in none|scoped|full) ;; *) error_line ERROR bad_scope; exit 2 ;; esac
-for flag in "${TEST_INTEGRATION:-0}" "${TEST_VITEST:-0}"; do
+for flag in "${TEST_INTEGRATION:-0}" "${TEST_VITEST:-0}" "${TEST_TSC:-0}" "${TEST_PYTEST:-0}" "${TEST_GOVERNANCE:-0}"; do
   case "$flag" in 0|1) ;; *) error_line ERROR bad_scope; exit 2 ;; esac
 done
 tasks=()
@@ -88,6 +98,7 @@ concurrent=0
 [ "${#tasks[@]}" -gt 0 ] && concurrent=$((concurrent + 1))
 [ "${TEST_INTEGRATION:-0}" = 1 ] && concurrent=$((concurrent + 1))
 [ "${TEST_VITEST:-0}" = 1 ] && concurrent=$((concurrent + 1))
+[ "${TEST_PYTEST:-0}" = 1 ] && concurrent=$((concurrent + 1))
 cpu_share=""
 if [[ "${TEST_CPU_LIMIT:-}" =~ ^[1-9][0-9]{0,2}$ ]] && [ "$concurrent" -gt 0 ]; then
   cpu_share=$(( TEST_CPU_LIMIT / concurrent ))
@@ -123,7 +134,8 @@ run_phase() {
   start=$(date +%s)
   "$@" >"$log" 2>&1 </dev/null || rc=$?
   local reason=none
-  [ "$rc" = 0 ] || reason=$(reason_of "$log")
+  # Only a Gradle phase has a compile or dependency-cache failure to tell apart; another phase's output never decides it.
+  case "$name" in java|integration) [ "$rc" = 0 ] || reason=$(reason_of "$log") ;; esac
   local joined
   joined=$(IFS=,; printf '%s' "${paths[*]}")
   printf '%s=%s:%s:%s:%s\n' "$name" "$rc" "$(( $(date +%s) - start ))" "$reason" "$joined" >"$scratch/phase-$name.res"
@@ -134,6 +146,19 @@ in_dir() { local dir=$1; shift; (cd "$dir" && exec "$@"); }
 # The frontend's node_modules come from the image (read-only), linked into the workspace once for every user of it.
 if [ -d "$node_modules" ] && [ ! -e "$ui2/frontend/node_modules" ]; then
   ln -s "$node_modules" "$ui2/frontend/node_modules"
+fi
+
+# The Python phases (tsc and the Java phases need none of this): the image's own interpreter, and one committed snapshot of
+# the archive -- tests that list or diff tracked files need a repository, and `git archive` carries no .git.
+governance_files=(tools/tests/test_live_project_governance.py tools/tests/test_project_files_budget.py tools/tests/test_cold_start_budget.py)
+if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
+  [ -x "$python_bin" ] || { error_line ERROR no_python; exit 2; }
+  pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
+  if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
+    at=@
+    ( cd "$workspace" && git init -q && git add -A && \
+      git -c user.name=runner -c "user.email=runner${at}pod.invalid" commit -q -m snapshot ) >"$scratch/snapshot.log" 2>&1 || true
+  fi
 fi
 
 # Which phases package :service (its processResources reads frontend/dist): :service:test, every full run, integration.
@@ -179,8 +204,27 @@ if [ "${TEST_VITEST:-0}" = 1 ]; then
     in_dir "$ui2/frontend" env ${vitest_env[@]+"${vitest_env[@]}"} ./node_modules/.bin/vitest run --reporter=junit \
     --outputFile="$results/vitest-junit.xml" &
 fi
+if [ "${TEST_TSC:-0}" = 1 ]; then
+  [ -d "$ui2/frontend" ] || { error_line ERROR no_source; exit 2; }
+  # The compiler log is the phase's report (TestRunSummary reads diagnostic lines only); --pretty false keeps one plain
+  # `file(line,col): error TSnnnn:` line per diagnostic.
+  run_phase tsc "$scratch/tsc.log" "$scratch/tsc.log" -- \
+    in_dir "$ui2/frontend" ./node_modules/.bin/tsc --noEmit --pretty false -p . &
+fi
+if [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
+  run_phase governance "$scratch/governance.log" "$results/governance-junit.xml" -- \
+    in_dir "$workspace" env PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" --junitxml="$results/governance-junit.xml" \
+    "${governance_files[@]}" &
+fi
+if [ "${TEST_PYTEST:-0}" = 1 ]; then
+  ignores=()
+  for file in tools/tests/test_orchestrator_dashboard_browser.py "${governance_files[@]}"; do ignores+=("--ignore=$file"); done
+  run_phase pytest "$scratch/pytest.log" "$results/pytest-junit.xml" -- \
+    in_dir "$workspace" env PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" -n "${cpu_share:-2}" --dist worksteal \
+    --junitxml="$results/pytest-junit.xml" "${ignores[@]}" &
+fi
 wait
-for name in java integration vitest; do
+for name in java integration vitest tsc pytest governance; do
   if [ -f "$scratch/phase-$name.res" ]; then phases+=("$(cat "$scratch/phase-$name.res")"); fi
 done
 [ "${#phases[@]}" -gt 0 ] || { error_line ERROR empty_scope; exit 2; }

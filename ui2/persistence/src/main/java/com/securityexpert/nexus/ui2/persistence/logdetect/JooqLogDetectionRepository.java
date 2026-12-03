@@ -107,8 +107,15 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     @Override
     public void replaceChunkIndex(IndexState state, List<EventRow> events) {
         transactions.inTransaction(dsl -> {
-            dsl.execute("delete from log_event_count where chunk_id = {0}", state.chunkId());
+            // A day with a daily roll-up row may be only partly rolled (a batch can end mid-day), so its raw rows of
+            // this chunk are neither deleted nor re-inserted: they stay as they are and the next roll-up pass takes them.
+            java.util.Set<LocalDate> rolled = rolledDays(dsl, state.deviceId(), state.sourceKey(), events);
+            dsl.execute("delete from log_event_count c where c.chunk_id = {0} and not exists (select 1 from log_event_count_daily d "
+                    + "where d.device_id = c.device_id and d.source_key = c.source_key and d.day = cast(c.bucket_start as date))",
+                    state.chunkId());
             for (EventRow e : events) {
+                // A day the retention pass has rolled up is frozen (design 8.5): rewriting its rows would count them twice.
+                if (rolled.contains(e.bucketStart().toLocalDate())) continue;
                 dsl.execute("insert into log_event_count(event_id, chunk_id, device_id, source_key, marker_id, key_token, "
                                 + "bucket_start, severity_weight, line_count, first_line_time, last_line_time, pointers) "
                                 + "values ({0}, {1}, {2}, {3}, {4}, {5}, {6}, {7}, {8}, {9}, {10}, cast({11} as jsonb)) "
@@ -121,6 +128,19 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
             upsertState(dsl, state);
             return null;
         });
+    }
+
+    /** The device-local days of {@code events} that already have a daily roll-up row for this device and source. */
+    private static java.util.Set<LocalDate> rolledDays(DSLContext dsl, String deviceId, String sourceKey, List<EventRow> events) {
+        java.util.Set<LocalDate> days = new java.util.TreeSet<>();
+        for (EventRow e : events) days.add(e.bucketStart().toLocalDate());
+        if (days.isEmpty()) return java.util.Set.of();
+        java.util.Set<LocalDate> rolled = new java.util.HashSet<>();
+        dsl.fetch("select cast(day as text) as day from log_event_count_daily where device_id = {0} and source_key = {1} "
+                + "and day >= cast({2} as date) and day <= cast({3} as date)", deviceId, sourceKey,
+                ((java.util.TreeSet<LocalDate>) days).first().toString(), ((java.util.TreeSet<LocalDate>) days).last().toString())
+                .forEach(r -> rolled.add(LocalDate.parse(r.get("day", String.class))));
+        return rolled;
     }
 
     @Override
@@ -230,9 +250,14 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                             + "order by d", deviceId, sourceKey, day.toString())
                     .map(r -> r.get("d", java.sql.Date.class).toLocalDate());
             Map<LocalDate, Long> counts = new LinkedHashMap<>();
-            dsl.fetch("select cast(bucket_start as date) as d, sum(line_count) as n from log_event_count where device_id = {0} "
-                            + "and source_key = {1} and marker_id = {2} and bucket_start >= cast({3} as date) - 28 "
-                            + "and bucket_start < cast({3} as date) group by d", deviceId, sourceKey, markerId, day.toString())
+            // Recent days come from the evidence rows, days the retention pass rolled up (design 8.5) from the daily table:
+            // a rolled day is whole, so a day is in one table or the other and a usable day never reads as zero lines.
+            dsl.fetch("select d, sum(n) as n from (select cast(bucket_start as date) as d, line_count as n from log_event_count "
+                            + "where device_id = {0} and source_key = {1} and marker_id = {2} and bucket_start >= cast({3} as date) - 28 "
+                            + "and bucket_start < cast({3} as date) "
+                            + "union all select day as d, line_count as n from log_event_count_daily where device_id = {0} "
+                            + "and source_key = {1} and marker_id = {2} and day >= cast({3} as date) - 28 "
+                            + "and day < cast({3} as date)) u group by d", deviceId, sourceKey, markerId, day.toString())
                     .forEach(r -> counts.put(r.get("d", java.sql.Date.class).toLocalDate(), r.get("n", Long.class)));
             List<Long> perDay = new ArrayList<>();
             int present = 0;
@@ -248,9 +273,11 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     @Override
     public PeerDay peerDayCount(String peerDeviceId, String sourceKey, String markerId, LocalDate logDay) {
         return transactions.inTransaction(dsl -> {
-            var counted = dsl.fetchOne("select coalesce(sum(line_count), 0) as n, count(*) as cnt from log_event_count "
-                    + "where device_id = {0} and source_key = {1} and marker_id = {2} and bucket_start >= cast({3} as date) "
-                    + "and bucket_start < cast({3} as date) + 1", peerDeviceId, sourceKey, markerId, logDay.toString());
+            var counted = dsl.fetchOne("select coalesce(sum(n), 0) as n, count(*) as cnt from (select line_count as n "
+                    + "from log_event_count where device_id = {0} and source_key = {1} and marker_id = {2} "
+                    + "and bucket_start >= cast({3} as date) and bucket_start < cast({3} as date) + 1 "
+                    + "union all select line_count as n from log_event_count_daily where device_id = {0} and source_key = {1} "
+                    + "and marker_id = {2} and day = cast({3} as date)) u", peerDeviceId, sourceKey, markerId, logDay.toString());
             return peerDay(dsl, peerDeviceId, sourceKey, logDay, counted.get("n", Long.class), counted.get("cnt", Integer.class));
         });
     }
@@ -425,6 +452,33 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                 .map(r -> new CoverageRow(r.get("device_id", String.class), r.get("source_key", String.class),
                         r.get("job_id", String.class), LocalDate.parse(r.get("window_day", String.class)),
                         r.get("state", String.class), r.get("reason", String.class), r.get("history_days", Integer.class))));
+    }
+
+    @Override
+    public Map<String, EvidenceFacts> evidenceFacts(List<FindingRow> findings) {
+        if (findings.isEmpty()) return Map.of();
+        return transactions.inTransaction(dsl -> {
+            Map<String, EvidenceFacts> out = new LinkedHashMap<>();
+            for (FindingRow f : findings) {
+                String rawSql = f.layerB() == null
+                        ? "select count(*) from log_event_count where device_id = {0} and source_key = {1} and marker_id = {2} "
+                                + "and key_token = {3} and bucket_start >= cast({4} as date) and bucket_start < cast({4} as date) + 1"
+                        : "select count(*) from log_template_count where device_id = {0} and source_key = {1} and template_id = {2} "
+                                + "and catalog_version = {3} and bucket_start >= cast({4} as date) and bucket_start < cast({4} as date) + 1";
+                Object third = f.layerB() == null ? f.markerId() : f.layerB().templateId();
+                Object fourth = f.layerB() == null ? f.keyToken() : f.layerB().catalogVersion();
+                var r = dsl.fetchOne("select (" + rawSql + ") as raw_rows, "
+                        + "(select count(*) from log_event_count_daily where device_id = {0} and source_key = {1} and marker_id = {5} "
+                        + "and key_token = {6} and day = cast({4} as date)) as rolled_rows, "
+                        + "(select count(*) from system_log_chunk c where c.pruned_at is null and c.chunk_id in "
+                        + "(select e ->> 'chunk_id' from jsonb_array_elements(cast({7} as jsonb)) e)) as live_chunks",
+                        f.deviceId(), f.sourceKey(), third, fourth, f.windowDay().toString(),
+                        f.layerB() == null ? f.markerId() : "", f.layerB() == null ? f.keyToken() : "", pointersJson(f.pointers()));
+                out.put(f.findingId(), new EvidenceFacts(r.get("raw_rows", Long.class),
+                        f.layerB() == null ? r.get("rolled_rows", Long.class) : 0L, f.pointers().size(), r.get("live_chunks", Integer.class)));
+            }
+            return out;
+        });
     }
 
     @Override

@@ -3,8 +3,8 @@
 
 docs/design/HOSTA_TEST_NAMESPACE_2026_11_24.md (DRAFT). One Kaniko Job in ui2-build from the deploy's own context claim
 and the host's own build-job template (proxy, corporate CA, tolerations) -- the same mechanics as
-hosta_script_exec_image.py -- building ui2/Containerfile.test-runner (JDK 21, Node.js 22, the Gradle distribution, a
-read-only Gradle dependency cache and the frontend node_modules). Pushed as nexus-ui2-test-runner:<commit12>; prints
+hosta_script_exec_image.py -- building ui2/Containerfile.test-runner (JDK 21, Node.js 22, Python 3.12 with
+requirements-dev.txt, the Gradle distribution, a read-only Gradle dependency cache and the frontend node_modules). Pushed as nexus-ui2-test-runner:<commit12>; prints
 the pushed reference by digest. With --record it also writes that reference to ~/.config/nexus/test-runner-image, the
 one file hosta_test_run_remote.py reads. Not part of any deploy: the PO session runs it when a run answers IMAGE_STALE
 (a dependency file changed) or the base image is refreshed.
@@ -32,7 +32,10 @@ RECORD = Path.home() / ".config" / "nexus" / "test-runner-image"
 # Containerfile also copies these two files, so they are streamed in from this checkout (2026-11-25: first build failed
 # with "lstat /workspace/tools/delivery/test_runner_seed.init.gradle.kts").
 REPO = Path(__file__).resolve().parents[2]
-RUNNER_FILES = ("tools/delivery/test_runner_seed.init.gradle.kts", "tools/delivery/test_runner_pod.sh")
+# requirements-dev.txt (PO 2026-12-03) is the Python phases' dependency list: the image's venv is built from it and it is
+# part of the seed fingerprint, so a change of it answers IMAGE_STALE until the image is rebuilt.
+RUNNER_FILES = ("tools/delivery/test_runner_seed.init.gradle.kts", "tools/delivery/test_runner_pod.sh",
+                "tools/delivery/test_runner_tooling.sh", "requirements-dev.txt")
 LOADER = "ui2-build-context-loader"
 CACHE_REPO = REGISTRY + "/nexus-ui2-build-cache"
 # The seed resolves every dependency and runs npm ci: more memory than the side images.
@@ -106,7 +109,8 @@ def load_runner_files(commit, root=REPO, run=subprocess.run):
         (["kubectl", "apply", "-f", manifest], None),
         (["kubectl", "wait", "--for=condition=Ready", "pod/" + LOADER, "-n", "ui2-build", "--timeout=60s"], None),
         (["kubectl", "-n", "ui2-build", "exec", "-i", LOADER, "--", "sh", "-c",
-          "mkdir -p /workspace/tools/delivery && tar -xf - -C /workspace && chmod -R a+rX /workspace/tools"],
+          "mkdir -p /workspace/tools/delivery && tar -xf - -C /workspace && chmod -R a+rX /workspace/tools "
+          "&& chmod a+r /workspace/requirements-dev.txt"],
          runner_files_tar(root)),
     ]
     try:
