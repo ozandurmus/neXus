@@ -196,6 +196,7 @@ class AiviewMaskingLeakAuditTest {
             Map.entry("username", "credential administration, security_admin only"),
             Map.entry("vs_name", "InventoryController: one of the body's own virtual_systems, masked earlier in the body"),
             Map.entry("zone_name", "zone-matrix lookup, never aiview"),
+            Map.entry("cohort_label", "LogSuppressionRules.cohortLabel: vendor display words and a closed log source key, no device or host identity"),
             Map.entry("confirmed_by", "zone-matrix cell confirmation, tokenised by actors.token, never aiview"),
             Map.entry("two_factor", "ADM-01 closed flag (YES, NO, UNKNOWN) of a stored administrator account; 'actor' in 'factor' is not an identity, "
                     + "and the account name beside it is tokenised in ConfigurationController"));

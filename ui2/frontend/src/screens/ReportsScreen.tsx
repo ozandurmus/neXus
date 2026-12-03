@@ -79,11 +79,28 @@ function runFromUrl(): string | null {
   return run !== null && RUN_ID.test(run) ? run : null;
 }
 
+const TEMPLATE_ID = /^[A-Z]{2,4}-\d{2}$/;
+
+/** `?template=LIC-01` (the Lifecycle screen's expired licenses shortcut): that report opened on Run & preview. */
+function templateFromUrl(): string | null {
+  const t = urlParam("template");
+  return t !== null && TEMPLATE_ID.test(t) ? t : null;
+}
+
+const LICENSE_SCOPE_LABELS: Readonly<Record<string, string>> = {
+  EXPIRED: "Expired only",
+  EXPIRING_30: "Expired & expiring <= 30d",
+  EXPIRING_90: "Expired & expiring <= 90d",
+  ALL: "All stored licenses",
+};
+const LICENSE_SCOPES = ["EXPIRED", "EXPIRING_30", "EXPIRING_90", "ALL"];
+
 export function ReportsScreen() {
   const catalogue = useFetchOnMount(getReportCatalogue, reportError);
   const focusRun = runFromUrl();
-  const [tab, setTab] = useState(focusRun ? 2 : 0);
-  const [template, setTemplate] = useState("RPT-01");
+  const urlTemplate = templateFromUrl();
+  const [tab, setTab] = useState(focusRun ? 2 : urlTemplate ? 1 : 0);
+  const [template, setTemplate] = useState(urlTemplate ?? "RPT-01");
   const [historyKey, setHistoryKey] = useState(0);
   const masked = catalogue.data?.permissions.masked ?? true;
   const open = (id: string) => { setTemplate(id); setTab(1); };
@@ -142,6 +159,7 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const [policyId, setPolicyId] = useState("");
   const [outcome, setOutcome] = useState("");
   const [appendix, setAppendix] = useState(false);
+  const [licenseScope, setLicenseScope] = useState("EXPIRED");
   const [doc, setDoc] = useState<ReportDocumentView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -171,6 +189,8 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
     template_id: card.template_id, ...(byAssessment ? { assessment_id: assessmentId.trim() } : { from, to }),
     projection: effectiveProjection,
     ...(card.framework_parameter ? { framework } : {}), ...zoneMatrixKeys(), ...(format ? { format } : {}),
+    // LIC-01 only: the server refuses a license scope on every other template.
+    ...(card.license_scope_parameter ? { license_scope: licenseScope } : {}),
   });
   const runPreview = async () => {
     setBusy(true); setFailure(null); setMessage(null);
@@ -213,6 +233,10 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
             </>}
         {card.framework_parameter && <TextField label="Framework" select size="small" value={framework} onChange={e => setFramework(e.target.value)}>
           {["ALL", ...catalogue.frameworks].map(f => <MenuItem key={f} value={f}>{FRAMEWORK_LABELS[f] ?? f}</MenuItem>)}
+        </TextField>}
+        {card.license_scope_parameter && <TextField label="License scope" select size="small" value={licenseScope}
+          onChange={e => setLicenseScope(e.target.value)} sx={{ minWidth: 240 }}>
+          {(catalogue.license_scopes ?? LICENSE_SCOPES).map(sc => <MenuItem key={sc} value={sc}>{LICENSE_SCOPE_LABELS[sc] ?? sc}</MenuItem>)}
         </TextField>}
         {rawAllowed
           ? <TextField label="Projection" select size="small" value={projection} onChange={e => setProjection(e.target.value as ReportProjection)}>

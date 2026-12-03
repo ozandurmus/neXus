@@ -63,6 +63,16 @@ class LogSuppressionControllerTest {
         }
 
         @Override
+        public Optional<String> deviceVendor(String deviceId) {
+            return Optional.empty();
+        }
+
+        @Override
+        public int cohortDevices(String vendor, String sourceKey) {
+            return 0;
+        }
+
+        @Override
         public Map<String, Reference> referencesFor(java.util.Collection<String> findingIds) {
             return Map.of();
         }
@@ -139,25 +149,28 @@ class LogSuppressionControllerTest {
         assertEquals("MARKER_NOT_SUPPRESSIBLE", response.getBody().get("code"));
         assertFalse(response.getBody().toString().contains("hw.edac.ue"));
         Map<String, Object> cohort = body();
-        cohort.put("scope", "COHORT");
+        cohort.put("scope", "GALAXY");
         assertEquals("SCOPE_NOT_SUPPORTED", controller(true).create(cohort, request(false, true)).getBody().get("code"));
+        cohort.put("scope", "COHORT");
+        assertEquals("SUPPRESSION_INVALID", controller(true).create(cohort, request(false, true)).getBody().get("code"),
+                "a cohort suppression names a vendor and a source, not devices");
         var missing = controller(true).revoke("11111111-1111-1111-1111-111111111111", Map.of("reason", "x"), request(false, true));
         assertEquals(404, missing.getStatusCode().value());
     }
 
     @Test
     void theListSaysWhetherThisSessionMayWrite() {
-        assertEquals(true, controller(true).list(null, request(false, true)).getBody().get("may_write"));
-        assertEquals(false, controller(false).list(null, request(false, true)).getBody().get("may_write"), "a session without the action");
-        assertEquals(false, controller(true).list(null, request(true, true)).getBody().get("may_write"), "aiview never writes");
-        assertEquals(false, controller(true).list(null, request(false, false)).getBody().get("may_write"), "no session");
+        assertEquals(true, controller(true).list(null, null, null, request(false, true)).getBody().get("may_write"));
+        assertEquals(false, controller(false).list(null, null, null, request(false, true)).getBody().get("may_write"), "a session without the action");
+        assertEquals(false, controller(true).list(null, null, null, request(true, true)).getBody().get("may_write"), "aiview never writes");
+        assertEquals(false, controller(true).list(null, null, null, request(false, false)).getBody().get("may_write"), "no session");
     }
 
     @Test
     void theListTakesOnlyIncludeExpired() {
-        assertEquals(200, controller(true).list(null, request(false, true)).getStatusCode().value());
-        assertEquals(200, controller(true).list("expired", request(false, true)).getStatusCode().value());
-        var bad = controller(true).list("everything", request(false, true));
+        assertEquals(200, controller(true).list(null, null, null, request(false, true)).getStatusCode().value());
+        assertEquals(200, controller(true).list("expired", null, null, request(false, true)).getStatusCode().value());
+        var bad = controller(true).list("everything", null, null, request(false, true));
         assertEquals(400, bad.getStatusCode().value());
         assertEquals("SUPPRESSION_INCLUDE_INVALID", bad.getBody().get("code"));
     }

@@ -932,6 +932,8 @@ class AuditRedactionPolicyTest {
             "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
+            // V301: the cohort scope's closed words, classified in the policy (tier 2) rather than in the presentation register
+            "log_finding_suppression.scope", 2, "log_finding_suppression.cohort_vendor", 2, "log_finding_suppression.cohort_source_key", 2,
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,
             "rou_ledger_upload.covered_gateways", 2,
             "rou_ledger_gateway_alias.log_value", 2, "rou_ledger_gateway_alias.confirmed_by", 2,

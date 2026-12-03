@@ -576,7 +576,8 @@
     "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature",
     "failover_controlled_execution__run_view_words": "java_feature",
     "failover_controlled_execution__fortigate_execution": "java_feature",
-    "zone_matrix_delivery__first_observed_future_filter": "java_feature"
+    "zone_matrix_delivery__first_observed_future_filter": "java_feature",
+    "log_detection_engine_design_open_questions__suppress_cohort_scope": "java_feature"
   },
   "converted_lessons": [
     {

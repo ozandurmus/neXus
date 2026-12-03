@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogTemplateRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingQuery;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.LayerB;
@@ -32,7 +33,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionReposito
 import com.securityexpert.nexus.ui2.service.logdetect.LogSuppressionRules;
 
 /**
- * Suppression of a finding rule (V282, design section 7.3) on PostgreSQL: the SQL that derives a finding's reading from the
+ * Suppression of a finding rule (V282 and the cohort scope of V301, design section 7.3) on PostgreSQL: the SQL that derives a finding's reading from the
  * suppression row agrees with the pure rules; a suppression applies to a finding raised before it and one raised after it;
  * expiry and revoke change the next read at once, with no job; the table is audited with the reason redacted and is insert-only
  * but for the one revoke. Synthetic values only.
@@ -335,6 +336,209 @@ class LogFindingSuppressionRepositoryTest {
             assertThrows(RuntimeException.class, () -> r.suppressions().create("a", empty), "an empty reason");
             assertEquals(1, r.suppressions().list(true, now).size());
             assertEquals(Map.of(), r.suppressions().referencesFor(List.of()));
+        }
+    }
+
+    // ------------------------------------------------------------------------------------------- the cohort scope (V301)
+
+    private static SuppressionRow cohortRow(String key, String vendor, String source, Duration fromNow) {
+        Instant now = Instant.now();
+        return SuppressionRow.cohort(UUID.randomUUID().toString(), "MARKER", key, vendor, source, "known noise on the whole vendor",
+                "actor-synthetic", now.minus(Duration.ofHours(1)), now.plus(fromNow), null, null, null);
+    }
+
+    private static FindingRow onSource(FindingRow f, String source) {
+        return new FindingRow(f.findingId(), f.deviceId(), source, f.ruleId(), f.ruleVersion(), f.kind(), f.markerId(), f.keyToken(), f.windowDay(),
+                f.windowStart(), f.windowEnd(), f.severity(), f.severityRule(), f.severityWeight(), f.provenance(), f.eventCount(), f.peakBucketCount(),
+                f.historyDays(), f.baselineDays(), f.presenceDays(), f.cohortDevices(), f.prevalenceDevices(), f.chronic(), f.fleetBackground(), f.labels(),
+                f.incidentGroup(), f.coverageState(), f.pointers(), f.maskingRuleSet(), f.markerListVersion(), f.configVersion(), f.reviewState(),
+                f.reviewBy(), f.reviewAt(), f.firstRaisedAt(), f.updatedAt());
+    }
+
+    private static void device(Connection db, String id, String vendor) throws SQLException {
+        String credential = com.securityexpert.nexus.ui2.integration.support.Ui2Rows.insertCredentialReference(db);
+        db.setAutoCommit(false);
+        try (var st = db.createStatement()) {
+            st.execute("select set_config('app.actor_fingerprint', 'actor-synthetic', true), set_config('app.action_id', 'device_seed_by_test', true)");
+            st.execute(com.securityexpert.nexus.ui2.integration.support.Ui2Rows.insertDeviceSql(id, credential, "ENROLLED")
+                    .replace("'harness-vendor'", "'" + vendor + "'"));
+            db.commit();
+        } finally {
+            db.setAutoCommit(true);
+        }
+    }
+
+    @Test
+    void theCohortMigrationRunsTwiceInOneRolledBackTransaction() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_suppression_cohort_dry_run")) {
+            fixture.runFlyway();
+            String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V301__log_finding_suppression_cohort.sql"));
+            try (var db = fixture.migrateConnection()) {
+                db.setAutoCommit(false);
+                try (var st = db.createStatement()) {
+                    st.execute(sql);
+                    st.execute(sql);
+                } finally {
+                    db.rollback();
+                    db.setAutoCommit(true);
+                }
+            }
+        }
+    }
+
+    @Test
+    void theCohortMigrationAppliesOnTopOfV282RowsWhichStayDevicesAndTheShapeIsChecked() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_suppression_cohort_upgrade")) {
+            org.flywaydb.core.Flyway.configure().dataSource(fixture.migrateDataSource())
+                    .locations("filesystem:" + Ui2PostgresFixture.migrationDirectory()).target("287").load().migrate();
+            String existing = UUID.randomUUID().toString();
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                db.setAutoCommit(false);
+                st.execute("select set_config('app.actor_fingerprint', 'actor-synthetic', true), set_config('app.action_id', 'log_finding_suppress', true)");
+                st.execute("insert into log_finding_suppression(suppression_id, rule_kind, rule_key, device_ids, reason, created_by, created_at, expires_at) "
+                        + "values ('" + existing + "', 'MARKER', 'hw.edac.ce', '{FW-TANGO-04,FW-JULIET-06}', 'older row', 'actor-synthetic', now(), now() + interval '10 days')");
+                db.commit();
+            }
+            fixture.runFlyway();
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                try (ResultSet rs = st.executeQuery("select scope, cohort_vendor, cohort_source_key, cardinality(device_ids) from log_finding_suppression where suppression_id = '" + existing + "'")) {
+                    assertTrue(rs.next());
+                    assertEquals("DEVICES", rs.getString(1), "an existing row stays DEVICES");
+                    assertEquals(null, rs.getString(2));
+                    assertEquals(null, rs.getString(3));
+                    assertEquals(2, rs.getInt(4));
+                }
+                String head = "insert into log_finding_suppression(suppression_id, rule_kind, rule_key, scope, device_ids, cohort_vendor, cohort_source_key, "
+                        + "reason, created_by, created_at, expires_at) values ('" + UUID.randomUUID() + "', 'MARKER', 'hw.edac.ce', ";
+                String tail = ", 'r', 'actor-synthetic', now(), now() + interval '5 days')";
+                // a COHORT row with real device ids or without cohort words, a DEVICES row with cohort words or the placeholder, and
+                // malformed cohort words are refused
+                assertShape(db, head + "'COHORT', '{FW-TANGO-04}', 'check_point', 'cp_messages'" + tail);
+                assertShape(db, head + "'COHORT', '{*}', null, null" + tail);
+                assertShape(db, head + "'COHORT', '{*}', 'Check Point', 'cp_messages'" + tail);
+                assertShape(db, head + "'COHORT', '{*}', 'check_point', 'cp messages'" + tail);
+                assertShape(db, head + "'DEVICES', '{FW-TANGO-04}', 'check_point', 'cp_messages'" + tail);
+                assertShape(db, head + "'DEVICES', '{*}', null, null" + tail);
+                assertShape(db, head + "'WORLD', '{*}', 'check_point', 'cp_messages'" + tail);
+                // the well-formed ones are accepted
+                db.setAutoCommit(false);
+                st.execute("select set_config('app.actor_fingerprint', 'actor-synthetic', true), set_config('app.action_id', 'log_finding_suppress', true)");
+                st.execute(head + "'COHORT', '{*}', 'check_point', 'cp_messages'" + tail);
+                st.execute(head.replace(head.substring(head.indexOf('\'') + 1, head.indexOf('\'') + 37), UUID.randomUUID().toString())
+                        + "'DEVICES', '{FW-TANGO-04}', null, null" + tail);
+                db.rollback();
+                db.setAutoCommit(true);
+            }
+        }
+    }
+
+    private static void assertShape(Connection db, String sql) throws SQLException {
+        db.setAutoCommit(false);
+        try (var st = db.createStatement()) {
+            st.execute("select set_config('app.actor_fingerprint', 'actor-synthetic', true), set_config('app.action_id', 'log_finding_suppress', true)");
+            var e = assertThrows(SQLException.class, () -> st.execute(sql), sql);
+            assertTrue(e.getMessage().contains("log_finding_suppression_scope_shape") || e.getMessage().contains("scope_check"), e.getMessage());
+        } finally {
+            db.rollback();
+            db.setAutoCommit(true);
+        }
+    }
+
+    @Test
+    void aCohortSuppressionHoldsSameVendorSameSourceFindingsAndTheSqlAgreesWithThePureRules() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_suppression_cohort_matrix")) {
+            fixture.runFlyway();
+            var r = Repos.of(fixture);
+            try (var db = fixture.migrateConnection()) {
+                device(db, "FW-TANGO-04", "check_point");
+                device(db, "FW-JULIET-06", "check_point");
+                device(db, "FW-BRAVO-02", "palo_alto");
+                // FW-ECHO-09 has no devices row: no stored vendor
+            }
+            var vendors = Map.of("FW-TANGO-04", "check_point", "FW-JULIET-06", "check_point", "FW-BRAVO-02", "palo_alto");
+            for (String d : List.of("FW-TANGO-04", "FW-JULIET-06", "FW-BRAVO-02")) {
+                r.findings().upsertCoverage(new CoverageRow(d, "cp_messages", "job-" + d, DAY, "EVALUATED", "WINDOW_EVALUATED", 30));
+            }
+            r.findings().upsertFinding(layerA(id('1'), "FW-TANGO-04", "hw.edac.ce", 0.8));
+            r.findings().upsertFinding(layerA(id('2'), "FW-JULIET-06", "hw.edac.ce", 0.8));
+            r.findings().upsertFinding(layerA(id('3'), "FW-BRAVO-02", "hw.edac.ce", 0.8));
+            r.findings().upsertFinding(layerA(id('4'), "FW-ECHO-09", "hw.edac.ce", 0.8));
+            r.findings().upsertFinding(onSource(layerA(id('5'), "FW-TANGO-04", "hw.edac.ce", 0.8, DAY.minusDays(1)), "pan_system"));
+            r.findings().upsertFinding(layerA(id('6'), "FW-TANGO-04", "hw.mce", 0.8));
+            r.findings().upsertFinding(layerA(id('7'), "FW-TANGO-04", "hw.edac.ue", 1.0));
+            r.templates().upsertLayerBFinding(layerB(id('8'), "FW-JULIET-06", TEMPLATE));
+
+            assertEquals(2, r.suppressions().cohortDevices("check_point", "cp_messages"));
+            assertEquals(1, r.suppressions().cohortDevices("palo_alto", "cp_messages"));
+            assertEquals(0, r.suppressions().cohortDevices("check_point", "pan_system"), "no coverage of that source");
+            assertEquals(0, r.suppressions().cohortDevices("fortinet", "cp_messages"));
+            assertEquals("check_point", r.suppressions().deviceVendor("FW-TANGO-04").orElseThrow());
+            assertTrue(r.suppressions().deviceVendor("FW-ECHO-09").isEmpty());
+
+            var cohortMarker = r.suppressions().create("actor-synthetic", cohortRow("hw.edac.ce", "check_point", "cp_messages", Duration.ofDays(14)));
+            assertEquals("COHORT", cohortMarker.scope());
+            assertEquals(List.of(), cohortMarker.deviceIds());
+            assertEquals("check_point", cohortMarker.cohortVendor());
+            Instant now = Instant.now();
+            r.suppressions().create("actor-synthetic", SuppressionRow.cohort(UUID.randomUUID().toString(), "MARKER", "hw.edac.ue", "check_point", "cp_messages",
+                    "forced weight-one row", "actor-synthetic", now.minus(Duration.ofHours(1)), now.plus(Duration.ofDays(3)), null, null, null));
+            r.suppressions().create("actor-synthetic", SuppressionRow.cohort(UUID.randomUUID().toString(), "TEMPLATE", TEMPLATE, "check_point", "cp_messages",
+                    "template noise", "actor-synthetic", now.minus(Duration.ofHours(1)), now.plus(Duration.ofDays(3)), null, null, null));
+
+            assertEquals("SUPPRESSED", state(r, id('1')));
+            assertEquals("SUPPRESSED", state(r, id('2')), "another device of the cohort");
+            assertEquals("OPEN", state(r, id('3')), "another vendor");
+            assertEquals("OPEN", state(r, id('4')), "no stored vendor: the finding stays visible");
+            assertEquals("OPEN", state(r, id('5')), "another source");
+            assertEquals("OPEN", state(r, id('6')), "another rule");
+            assertEquals("OPEN", state(r, id('7')), "a weight-one marker is never held, even by a forced cohort row");
+            assertEquals("SUPPRESSED", state(r, id('8')), "a template cohort suppression holds a layer-B finding");
+            // a device that joins the cohort later is covered at the next read
+            try (var db = fixture.migrateConnection()) {
+                device(db, "FW-NOVEMBER-11", "check_point");
+            }
+            r.findings().upsertFinding(layerA(id('9'), "FW-NOVEMBER-11", "hw.edac.ce", 0.8));
+            assertEquals("SUPPRESSED", state(r, id('9')), "a device that joins later is covered too");
+            assertEquals(9, r.findings().findings(new FindingQuery(null, null, null, DAY.minusDays(1), 100)).size(), "findings are still created and counted");
+
+            var stored = r.suppressions().list(true, now);
+            assertEquals(3, stored.size());
+            var allVendors = new java.util.HashMap<>(vendors);
+            allVendors.put("FW-NOVEMBER-11", "check_point");
+            for (FindingRow f : r.findings().findings(new FindingQuery(null, null, null, DAY.minusDays(1), 100))) {
+                boolean expected = stored.stream().anyMatch(s -> LogSuppressionRules.holds(s, f, allVendors.get(f.deviceId()), now));
+                assertEquals(expected, "SUPPRESSED".equals(f.reviewState()), f.deviceId() + " " + f.markerId() + " " + f.sourceKey());
+            }
+            var refs = r.suppressions().referencesFor(List.of(id('1'), id('3')));
+            assertEquals(1, refs.size());
+            assertEquals(cohortMarker.suppressionId(), refs.get(id('1')).suppressionId());
+            // read-back of the list carries the scope
+            assertTrue(stored.stream().allMatch(SuppressionRow::isCohort));
+        }
+    }
+
+    @Test
+    void aCohortSuppressionIsAuditedAndGuardedLikeADeviceOne() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("log_suppression_cohort_audit")) {
+            fixture.runFlyway();
+            var r = Repos.of(fixture);
+            var s = r.suppressions().create("actor-synthetic", cohortRow("hw.edac.ce", "check_point", "cp_messages", Duration.ofDays(10)));
+            r.suppressions().revoke("actor-synthetic", s.suppressionId(), "the reason it was revoked", Instant.now());
+            try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
+                int rows = 0;
+                try (ResultSet rs = st.executeQuery("select operation, action_id, after_state::text from audit_log where table_name = 'log_finding_suppression' order by 1")) {
+                    while (rs.next()) {
+                        rows++;
+                        assertFalse(rs.getString(3).contains("known noise"), "operator free text never reaches the audit log in clear");
+                    }
+                }
+                assertEquals(2, rows, "the creation and the revoke are audited");
+                assertGuard(db, "update log_finding_suppression set cohort_vendor = 'palo_alto' where suppression_id = '" + s.suppressionId() + "'");
+                assertGuard(db, "update log_finding_suppression set cohort_source_key = 'pan_system' where suppression_id = '" + s.suppressionId() + "'");
+                assertGuard(db, "update log_finding_suppression set scope = 'DEVICES', cohort_vendor = null, cohort_source_key = null, device_ids = '{FW-TANGO-04}' "
+                        + "where suppression_id = '" + s.suppressionId() + "'");
+                assertGuard(db, "delete from log_finding_suppression where suppression_id = '" + s.suppressionId() + "'");
+            }
         }
     }
 }

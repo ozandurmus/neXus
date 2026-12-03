@@ -4,7 +4,7 @@ import { getLifecycle, getDeviceLifecycle, type LifecycleDevice, type LifecycleL
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { M3Button, M3Tabs } from "../shell/M3Widgets";
 import { useTableSort, type SortColumn } from "../shell/tableSort";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { downloadText, toCsv } from "./DeviceShared";
 import { LifecycleCatalogPanel, lifecycleError } from "./LifecycleCatalogPanel";
 import {
@@ -262,6 +262,7 @@ export function LifecycleScreen() {
           ))}
         </TextField>
         <M3Button emphasis="tonal" disabled={!sorted.length} onClick={() => downloadText("lifecycle.csv", lifecycleCsv(sorted))}>Export lifecycle CSV</M3Button>
+        <M3Button emphasis="tonal" onClick={() => navigateTo("?screen=reports&template=LIC-01", "push")}>Expired licenses report</M3Button>
         <M3Button emphasis="tonal" onClick={fleet.refresh}>Refresh</M3Button>
       </Stack>
       <Box component="details" data-lifecycle-notes>

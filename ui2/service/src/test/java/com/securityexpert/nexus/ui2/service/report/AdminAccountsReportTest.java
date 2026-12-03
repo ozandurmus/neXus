@@ -248,6 +248,7 @@ class AdminAccountsReportTest {
             sql = new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
+            if (t == ReportTemplate.LIC_01) continue; // LIC-01 joined the CHECK in its own migration (LicenseExpiryReportBuilderTest)
             assertTrue(sql.contains("'" + t.id() + "'"), "report_run.template_id admits " + t.id());
         }
         assertTrue(sql.contains("ADD CONSTRAINT chk_report_run_template_id"));

@@ -3605,7 +3605,13 @@ export interface LogSuppression {
   readonly suppression_id: string;
   readonly rule_kind: "MARKER" | "TEMPLATE";
   readonly rule_key: string;
+  /** DEVICES: `device_ids` lists 1 to 20 devices. COHORT: no devices; every device of `cohort_vendor` with log source `cohort_source_key`. */
+  readonly scope?: "DEVICES" | "COHORT";
   readonly device_ids: readonly string[];
+  readonly cohort_vendor?: string;
+  readonly cohort_source_key?: string;
+  /** "Cohort: Check Point, source cp messages" (closed words; no device name). */
+  readonly cohort_label?: string;
   readonly state: "ACTIVE" | "EXPIRED" | "REVOKED";
   readonly reason: string;
   readonly created_at: string;
@@ -3614,8 +3620,24 @@ export interface LogSuppression {
   readonly revoke_reason: string | null;
 }
 
+/** The cohort a suppression of one device's finding would name (design 6.4: same vendor and same source). */
+export interface LogCohortPreview {
+  /** False when the device's vendor is not stored or no stored device of that vendor has coverage of the source. */
+  readonly available: boolean;
+  readonly vendor?: string;
+  readonly vendor_words?: string;
+  readonly source_key?: string;
+  readonly source_words?: string;
+  /** Stored devices of the vendor with log coverage of the source today. */
+  readonly devices?: number;
+  readonly counts?: string;
+  readonly note?: string;
+}
+
 export interface LogSuppressionsAnswer {
   readonly suppressions: readonly LogSuppression[];
+  /** Present when the request named a device and a source (see {@link getLogCohortPreview}). */
+  readonly cohort_preview?: LogCohortPreview;
   readonly include: "active" | "expired";
   readonly counts: string;
   /** Whether this session may create and revoke; decided by the server, so no role is read here. */
@@ -3625,7 +3647,15 @@ export interface LogSuppressionsAnswer {
 export const getLogSuppressions = (includeExpired = false) =>
   call<LogSuppressionsAnswer>(`/api/v2/log-suppressions${includeExpired ? "?include=expired" : ""}`, "GET");
 
-export const createLogSuppression = (body: { readonly rule_key: string; readonly device_ids: readonly string[]; readonly days: number; readonly reason: string }) =>
+export const getLogCohortPreview = (deviceId: string, sourceKey: string) =>
+  call<LogSuppressionsAnswer>(
+    `/api/v2/log-suppressions?cohort_device_id=${encodeURIComponent(deviceId)}&cohort_source_key=${encodeURIComponent(sourceKey)}`, "GET");
+
+export type LogSuppressionRequest =
+  | { readonly rule_key: string; readonly device_ids: readonly string[]; readonly days: number; readonly reason: string }
+  | { readonly rule_key: string; readonly scope: "COHORT"; readonly vendor: string; readonly source_key: string; readonly days: number; readonly reason: string };
+
+export const createLogSuppression = (body: LogSuppressionRequest) =>
   call<{ readonly suppression: LogSuppression }>("/api/v2/log-suppressions", "POST", body);
 
 export const revokeLogSuppression = (suppressionId: string, reason: string) =>
@@ -4296,6 +4326,8 @@ export interface ReportTemplateCard {
   readonly zone_matrix_parameters: boolean;
   /** ACI-01 only: the template takes one stored cutover assessment id (`assessment_id`) and no date range. */
   readonly assessment_parameter?: boolean;
+  /** LIC-01 only: the template takes the closed `license_scope` (EXPIRED by default) and the usual date-free run. */
+  readonly license_scope_parameter?: boolean;
   /** Underlying domain reads this session lacks; non-empty means the report is refused. */
   readonly missing_reads: readonly string[];
 }
@@ -4308,6 +4340,7 @@ export interface ReportPermissions {
 export interface ReportCatalogue {
   readonly templates: readonly ReportTemplateCard[];
   readonly frameworks: readonly string[];
+  readonly license_scopes?: readonly string[];
   readonly permissions: ReportPermissions;
   readonly retention_days: number;
 }
@@ -4386,6 +4419,8 @@ export interface ReportRequest {
   readonly include_blocks_appendix?: boolean;
   /** ACI-01 only: the opaque id of one stored cutover assessment (the server refuses it on every other template). */
   readonly assessment_id?: string;
+  /** LIC-01 only: EXPIRED, EXPIRING_30, EXPIRING_90 or ALL; refused on every other template. */
+  readonly license_scope?: string;
   readonly projection: ReportProjection;
   readonly format?: ReportFormat;
 }

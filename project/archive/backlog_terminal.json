@@ -1125,6 +1125,15 @@
       "priority": "P1",
       "target": "PO priority 3, PO 2026-12-01 item 8",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__suppress_cohort_scope",
+      "category": "engineering",
+      "title": "Log detection: suppress a rule for the cohort (vendor and log source, design 7.3, PO record row 10)",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.3",
+      "note": ""
     }
   ]
 }

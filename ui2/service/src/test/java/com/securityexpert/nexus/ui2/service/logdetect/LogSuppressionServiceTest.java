@@ -189,9 +189,9 @@ class LogSuppressionServiceTest {
     }
 
     @Test
-    void theCohortScopeIsNotBuiltAndSaysSo() {
+    void anUnknownScopeIsRefusedAndDevicesStaysTheDefault() {
         var withScope = body("hw.edac.ce", List.of("FW-TANGO-04"), 5, "r");
-        withScope.put("scope", "COHORT");
+        withScope.put("scope", "GALAXY");
         var a = service.create("a", withScope);
         assertEquals("SCOPE_NOT_SUPPORTED", code(a));
         assertEquals(400, a.refusal().status());
@@ -200,6 +200,115 @@ class LogSuppressionServiceTest {
         var unknown = body("hw.edac.ce", List.of("FW-TANGO-04"), 5, "r");
         unknown.put("cohort", true);
         assertEquals("SUPPRESSION_INVALID", code(service.create("a", unknown)), "a field that is no part of a suppression");
+        var mixed = body("hw.edac.ce", List.of("FW-TANGO-04"), 5, "r");
+        mixed.put("vendor", "check_point");
+        assertEquals("SUPPRESSION_INVALID", code(service.create("a", mixed)), "cohort words belong to the cohort scope only");
+    }
+
+    private Map<String, Object> cohortBody(String key, String vendor, String source, int days) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("rule_key", key);
+        m.put("scope", "COHORT");
+        m.put("vendor", vendor);
+        m.put("source_key", source);
+        m.put("days", days);
+        m.put("reason", "known noise on the whole vendor");
+        return m;
+    }
+
+    @Test
+    void aCohortSuppressionIsCreatedWithTheVendorAndSourceWordsAndNoDevices() {
+        store.cohortSizes.put("check_point|cp_messages", 3);
+        var a = service.create("actor-synthetic", cohortBody("hw.edac.ce", "check_point", "cp_messages", 30));
+        assertTrue(a.isOk(), code(a));
+        @SuppressWarnings("unchecked")
+        var s = (Map<String, Object>) a.body().get("suppression");
+        assertEquals("COHORT", s.get("scope"));
+        assertEquals(List.of(), s.get("device_ids"));
+        assertEquals("check_point", s.get("cohort_vendor"));
+        assertEquals("cp_messages", s.get("cohort_source_key"));
+        assertEquals("Cohort: Check Point, source cp messages", s.get("cohort_label"));
+        assertEquals("ACTIVE", s.get("state"));
+        assertEquals(T0.plus(Duration.ofDays(30)).toString(), s.get("expires_at"));
+        assertEquals(List.of("actor-synthetic|SUPPRESS|" + s.get("suppression_id")), store.audit);
+        var list = service.list(false);
+        @SuppressWarnings("unchecked")
+        var rows = (List<Map<String, Object>>) list.body().get("suppressions");
+        assertEquals("COHORT", rows.get(0).get("scope"));
+        assertFalse(rows.get(0).toString().contains("FW-"), "a cohort row names no device");
+    }
+
+    @Test
+    void aCohortSuppressionKeepsTheRuleReasonAndExpiryRules() {
+        store.cohortSizes.put("check_point|cp_messages", 3);
+        assertEquals("MARKER_NOT_SUPPRESSIBLE", code(service.create("a", cohortBody("hw.edac.ue", "check_point", "cp_messages", 5))),
+                "an S = 1.0 marker cannot be suppressed for the cohort either");
+        assertEquals("SUPPRESSION_DAYS_INVALID", code(service.create("a", cohortBody("hw.edac.ce", "check_point", "cp_messages", 91))));
+        assertEquals("SUPPRESSION_DAYS_INVALID", code(service.create("a", cohortBody("hw.edac.ce", "check_point", "cp_messages", 0))));
+        var noReason = cohortBody("hw.edac.ce", "check_point", "cp_messages", 5);
+        noReason.put("reason", "  ");
+        assertEquals("SUPPRESSION_REASON_INVALID", code(service.create("a", noReason)));
+        assertEquals("SUPPRESSION_RULE_KEY_INVALID", code(service.create("a", cohortBody("Bad Key", "check_point", "cp_messages", 5))));
+        assertTrue(store.rows.isEmpty());
+    }
+
+    @Test
+    void anInvalidOrEmptyCohortIsRefusedWithoutEchoingTheInput() {
+        store.cohortSizes.put("check_point|cp_messages", 3);
+        for (String[] bad : new String[][] {{"Check Point", "cp_messages"}, {"check_point", "cp messages"}, {"x", "cp_messages"},
+                {"check_point", "9bad"}, {"check_point; drop", "cp_messages"}}) {
+            var a = service.create("a", cohortBody("hw.edac.ce", bad[0], bad[1], 5));
+            assertEquals("SUPPRESSION_COHORT_INVALID", code(a), String.join("|", bad));
+            assertFalse(a.refusal().message().contains("drop"));
+        }
+        var missing = cohortBody("hw.edac.ce", "check_point", "cp_messages", 5);
+        missing.remove("source_key");
+        assertEquals("SUPPRESSION_COHORT_INVALID", code(service.create("a", missing)));
+        var a = service.create("a", cohortBody("hw.edac.ce", "palo_alto", "cp_messages", 5));
+        assertEquals("SUPPRESSION_COHORT_EMPTY", code(a), "no stored device of that vendor has coverage of that source");
+        assertEquals(409, a.refusal().status());
+        var withDevices = cohortBody("hw.edac.ce", "check_point", "cp_messages", 5);
+        withDevices.put("device_ids", List.of("FW-TANGO-04"));
+        assertEquals("SUPPRESSION_INVALID", code(service.create("a", withDevices)));
+        assertTrue(store.rows.isEmpty());
+    }
+
+    @Test
+    void aCohortSuppressionHoldsSameVendorSameSourceFindingsAndOnlyThose() {
+        store.vendors.put("FW-TANGO-04", "check_point");
+        store.vendors.put("FW-JULIET-06", "check_point");
+        store.vendors.put("FW-BRAVO-02", "palo_alto");
+        store.cohortSizes.put("check_point|cp_messages", 2);
+        FindingRow same = put("1", "FW-TANGO-04", "hw.edac.ce", 0.8, "ATTENTION");
+        FindingRow joinedLater = put("2", "FW-JULIET-06", "hw.edac.ce", 0.8, "ATTENTION");
+        FindingRow otherVendor = put("3", "FW-BRAVO-02", "hw.edac.ce", 0.8, "ATTENTION");
+        FindingRow unknownVendor = put("4", "FW-ECHO-09", "hw.edac.ce", 0.8, "ATTENTION");
+        FindingRow otherMarker = put("5", "FW-TANGO-04", "hw.mce", 0.8, "ATTENTION");
+        assertEquals("OK", code(service.create("a", cohortBody("hw.edac.ce", "check_point", "cp_messages", 14))));
+        assertTrue(store.holds(same));
+        assertTrue(store.holds(joinedLater));
+        assertFalse(store.holds(otherVendor), "another vendor");
+        assertFalse(store.holds(unknownVendor), "a device with no stored vendor stays visible (fail closed)");
+        assertFalse(store.holds(otherMarker), "another rule");
+        var sameState = list("SUPPRESSED").stream().map(m -> m.get("finding_id")).toList();
+        assertEquals(java.util.Set.of(same.findingId(), joinedLater.findingId()), new java.util.HashSet<>(sameState));
+    }
+
+    @Test
+    void theCohortPreviewNamesTheStoredVendorAndHowManyDevicesItHasToday() {
+        store.vendors.put("FW-TANGO-04", "check_point");
+        store.cohortSizes.put("check_point|cp_messages", 7);
+        @SuppressWarnings("unchecked")
+        var preview = (Map<String, Object>) service.list(false, "FW-TANGO-04", "cp_messages").body().get("cohort_preview");
+        assertEquals(true, preview.get("available"));
+        assertEquals("Check Point", preview.get("vendor_words"));
+        assertEquals(7, preview.get("devices"));
+        assertFalse(preview.toString().contains("FW-TANGO-04"), "the device is never echoed");
+        @SuppressWarnings("unchecked")
+        var unknown = (Map<String, Object>) service.list(false, "FW-ECHO-09", "cp_messages").body().get("cohort_preview");
+        assertEquals(false, unknown.get("available"), "no stored vendor, no cohort");
+        assertEquals("SUPPRESSION_DEVICES_INVALID", code(service.list(false, "bad id!", "cp_messages")));
+        assertEquals("SUPPRESSION_COHORT_INVALID", code(service.list(false, "FW-TANGO-04", "Bad Source")));
     }
 
     @Test
