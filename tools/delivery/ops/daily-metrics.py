@@ -12,6 +12,8 @@ work, the hours being the union of the [batch_start_at, live_at] intervals -- an
 wip_capacity_hours), never below wip_floor, to ship-queue/WIP_LIMIT (first line N, second line how it was computed).
 Versioned copy (tools/delivery/ops, 2026-11-24 review): also counts first BLOCKs returned to the author lane
 (review_returned) and lane ALERT lines (lane_alerts: held, failed, worktree failed twice); a missing log counts as empty.
+Workloads rolled per deploy (module map step 1, 2026-12-02; target median 1-2): ship-runner.sh logs one
+"DEPLOY batch/<id>: <n>/<all> ..." line per deploy; deploys counts them, workloads_median is the median n.
 """
 import os
 import collections
@@ -67,9 +69,13 @@ def read_lines(name: str) -> list:
 def day_metrics(day: str) -> dict:
     m = collections.Counter()
     fails = collections.Counter()
-    start, durations = {}, []
+    start, durations, workloads = {}, [], []
     for line in read_lines("ship-runner.log"):
         if not line.startswith(day):
+            continue
+        d = re.match(r"\S+ \S+ DEPLOY batch/\S+: ([0-9]+)/([0-9]+) ", line)
+        if d:
+            workloads.append(int(d.group(1)))
             continue
         g = re.match(r"(\S+ \S+) (SHIPPING|SHIPPED|FAILED) batch/(\S+?):(.*)", line)
         if g:
@@ -123,6 +129,8 @@ def day_metrics(day: str) -> dict:
         "conflicts": m["conflict"],
         "lane_errors": m["lane_errors"],
         "ship_median_min": round(statistics.median(durations), 1) if durations else None,
+        "deploys": len(workloads),
+        "workloads_median": statistics.median(workloads) if workloads else None,
         "fail_classes": dict(fails),
     }
 
@@ -295,7 +303,8 @@ def main() -> None:
     days = sys.argv[1:] or [(dt.date.today() - dt.timedelta(days=i)).isoformat() for i in (2, 1, 0)]
     rows = [day_metrics(d) for d in days]
     cols = ["lane_starts", "product_pct", "rework_pct", "sync_pct", "refill_pct", "batches_shipped", "items_shipped",
-            "ship_fail_pct", "ci_only_fails", "held", "review_block", "review_returned", "conflicts", "lane_errors", "lane_alerts", "ship_median_min"]
+            "ship_fail_pct", "ci_only_fails", "held", "review_block", "review_returned", "conflicts", "lane_errors", "lane_alerts", "ship_median_min",
+            "deploys", "workloads_median"]
     print("| metric | " + " | ".join(r["day"] for r in rows) + " |")
     print("|---|" + "---|" * len(rows))
     for c in cols:

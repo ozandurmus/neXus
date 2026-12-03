@@ -161,18 +161,23 @@ def test_rollback_edges_skips_the_middle_e2e_only_when_asked(monkeypatch):
 
 # ---------------------------------------------------------------------------------------------- pretest scope
 
+WORKER_POLICY = "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/policy/A.java"
+
+
 def test_scope_leaf_module_and_dependents():
-    v = scope.scope_for(["ui2/worker/src/main/java/A.java"])
+    v = scope.scope_for([WORKER_POLICY])
     assert v["scope"] == "scoped" and ":worker:test" in v["gradle_tasks"]
     assert ":architecture-tests:test" in v["gradle_tasks"] and ":platform-core:test" not in v["gradle_tasks"]
     assert ":service:test" in v["gradle_tasks"]          # service has runtimeOnly(worker)
-    assert v["frontend"] is False
+    assert v["frontend"] is False and v["map_modules"] == ["policy"]
 
 
-def test_scope_core_module_pulls_in_everything_above_it():
+def test_scope_core_module_is_shared_and_runs_the_full_suite():
+    # ui2/MODULE_MAP.yaml (2026-12-02 step 1, safeguard a): platform-core is a cross-module contract path.
     v = scope.scope_for(["ui2/platform-core/src/main/java/A.java"])
-    assert {":persistence:test", ":job-engine:test", ":service:test", ":worker:test"} <= set(v["gradle_tasks"])
-    assert ":integration-tests:test" not in v["gradle_tasks"]
+    assert v["scope"] == "full" and "shared path" in v["why"]
+    # A worker file outside every module package is the worker composition root: shared too.
+    assert scope.scope_for(["ui2/worker/src/main/java/A.java"])["scope"] == "full"
 
 
 def test_scope_frontend_only():
@@ -195,7 +200,7 @@ def test_scope_frontend_only_and_docs_only_run_no_java_module_tests():
     "ui2/newmodule/src/A.java",
 ])
 def test_scope_fails_closed_to_full(path):
-    assert scope.scope_for(["ui2/worker/src/main/java/A.java", path])["scope"] == "full"
+    assert scope.scope_for([WORKER_POLICY, path])["scope"] == "full"
 
 
 def test_scope_empty_is_full():

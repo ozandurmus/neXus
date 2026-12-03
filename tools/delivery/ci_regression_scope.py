@@ -1,56 +1,31 @@
 #!/usr/bin/env python3
-"""Fail-closed PR regression routing for closed component selections."""
+"""Fail-closed PR regression routing for closed component selections.
+
+The component prefixes (ldap, discovery, inventory, privacy, shell) are read from ui2/MODULE_MAP.yaml `ci_components`
+(Fable module-independence review 2026-12-02, step 1): one path map for the pretest scope, this routing and the deploy
+targets, instead of a second hand-written copy here. The tooling and delivery lists below are CI routing, not module
+ownership, and stay in this file. An unreadable map makes this script fail, which the workflow turns into `blocked`.
+"""
 
 import argparse
 from pathlib import Path
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pretest_scope  # noqa: E402  (the module map loader)
 
-LDAP_PREFIXES = {
-    "ui2/cli/",
-    "ui2/ldap-adapter/",
-    "ui2/platform-core/",
-    "ui2/frontend/tests/ProjectPlanPanel.test.tsx",
-    "ui2/frontend/tests/fixtures/project-plan-provenance.json",
-    "ui2/frontend/src/auth/LoginScreen.tsx",
-    "ui2/frontend/tests/LoginScreen.test.tsx",
-}
-LDAP_ANCHORS = ("ui2/cli/", "ui2/ldap-adapter/", "ui2/platform-core/")
-INVENTORY_PREFIXES = (
-    "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/",
-    "ui2/persistence/src/test/java/com/securityexpert/nexus/ui2/persistence/device/",
-    "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/",
-    "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/",
-    "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/",
-    "ui2/worker/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/",
-    "ui2/frontend/src/screens/DeviceRegistryPanel.tsx",
-    "ui2/frontend/src/screens/Inventory",
-    "ui2/frontend/src/screens/DeviceWorkspaceScreen.tsx",
-    "ui2/frontend/src/shell/deviceCopy.ts",
-    "ui2/frontend/tests/AdministrationScreen.test.tsx",
-    "ui2/frontend/tests/Inventory",
-)
-DISCOVERY_PREFIXES = (
-    "ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/discovery/",
-    "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/discovery/",
-    "ui2/persistence/src/test/java/com/securityexpert/nexus/ui2/persistence/discovery/",
-    "ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/discovery/",
-    "ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/discovery/",
-    "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/discovery/",
-    "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/discovery/",
-    "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/",
-    "ui2/worker/src/test/java/com/securityexpert/nexus/ui2/worker/discovery/",
-    "ui2/frontend/src/shell/AddDeviceDialog.tsx",
-    "ui2/frontend/tests/AddDeviceDialog.test.tsx",
-)
-PRIVACY_PREFIXES = (
-    "ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/",
-    "ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/privacy/",
-)
-SHELL_PREFIXES = (
-    "ui2/frontend/src/",
-    "ui2/frontend/tests/",
-)
+
+def _component_prefixes(name: str) -> tuple:
+    return tuple(MODULE_MAP.ci_components[name]["prefixes"])
+
+
+MODULE_MAP = pretest_scope.load_module_map()
+LDAP_PREFIXES = set(_component_prefixes("ldap"))
+LDAP_ANCHORS = tuple(MODULE_MAP.ci_components["ldap"]["anchors"])
+INVENTORY_PREFIXES = _component_prefixes("inventory")
+DISCOVERY_PREFIXES = _component_prefixes("discovery")
+PRIVACY_PREFIXES = _component_prefixes("privacy")
+SHELL_PREFIXES = _component_prefixes("shell")
 DELIVERY_FILES = {
     ".github/workflows/codeql.yml",
     ".github/workflows/validation.yml",

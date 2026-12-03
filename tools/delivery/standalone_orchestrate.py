@@ -37,6 +37,15 @@ Usage:
     already runs a commit that differs from this branch in frontend/documentation paths alone; anything ambiguous
     takes the full path. The ship prints the chosen path and why (`ship_path`). `classify --branch B
     [--check-deployed]` prints the same decision without shipping.
+    Diff-driven deploy targets (Fable module-independence review 2026-12-02, step 1): every other code ship rolls out
+    only the workloads its change reaches, read from ui2/MODULE_MAP.yaml (`deploy_plan`): the union of the changed
+    modules' deploy_targets, the service whenever a UI folder or a service package changed, every target for a shared
+    or unmapped path. Right before the rollout a read-only host probe adds every workload whose deployed commit is behind
+    on a path that reaches it (a failed earlier deploy) and the general worker for a policy/backup target on the general
+    fallback; an unreadable probe deploys every target. The frontend fast path is the case where that rule yields the
+    service alone. module_deploy.py stays the authority on how each target is rolled. The ship log carries one
+    `DEPLOY_TARGETS <n>/<all> <targets> | <why>` line per deploy (ship-runner.sh copies it to its log for
+    daily-metrics.py: workloads rolled per deploy).
 """
 from __future__ import annotations
 
@@ -57,6 +66,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orchestrator as orch  # noqa: E402  (reuse: git roots, frontend link, toolchains, pid liveness)
 from orchestrator_providers import CodexAdapter  # noqa: E402
+import pretest_scope  # noqa: E402  (ui2/MODULE_MAP.yaml loader: the deploy targets of a ship)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOME = REPO_ROOT.parent / f"{REPO_ROOT.name}-standalone"
@@ -517,19 +527,25 @@ def _registry_fetch_failed(deploy_log: str) -> bool:
 
 
 def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = None,
-            packet_analysis_image: bool = True) -> None:
+            packet_analysis_image: bool = True, script_exec_image: bool | None = None) -> None:
     """tools/delivery/hosta_deploy.sh with its exit-4 retry (a job in flight), then ui2-configuration set to the service image.
 
-    `targets` (frontend fast path: ("service",)) rolls out only those modules; the others keep their image, so the
-    ui2-configuration sync is skipped unless configuration is one of them. `packet_analysis_image=False` builds no
-    Packet Analysis image (NEXUS_BUILD_PACKET_ANALYSIS_IMAGE=0); the security gate then scans the service image only."""
+    `targets` (frontend fast path: ("service",); otherwise select_deploy_targets) rolls out only those modules; the
+    others keep their image, so the ui2-configuration sync is skipped unless configuration is one of them.
+    `packet_analysis_image=False` builds no Packet Analysis image (NEXUS_BUILD_PACKET_ANALYSIS_IMAGE=0) and
+    `script_exec_image=False` (default: the same as packet_analysis_image) no script execution image; the security gate
+    then scans what was built."""
     log = STATE_DIR / "last_deploy.log"
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     registry_retries = 2
     env = dict(os.environ)
+    if script_exec_image is None:
+        script_exec_image = packet_analysis_image
     if not packet_analysis_image:
         env["NEXUS_BUILD_PACKET_ANALYSIS_IMAGE"] = "0"
-        # The frontend fast path rolls out the service only: no script execution image either.
+    if not script_exec_image:
+        # The frontend fast path rolls out the service only: no script execution image either. A diff-driven target
+        # list builds each side image only when its workload (packet-analysis, script-runner) is a target.
         env["NEXUS_BUILD_SCRIPT_EXEC_IMAGE"] = "0"
     for _ in range(30):
         with open(log, "w") as out:
@@ -588,6 +604,13 @@ def _deploy(skip_security: str | None = None, targets: tuple[str, ...] | None = 
     if targets is not None and "configuration" not in targets:
         print(json.dumps({"deploy": "ok", "summary": [t[:160] for t in tail], "targets": list(targets),
                           "configuration": "not part of this deploy; keeps its image"}))
+        return
+    if targets is not None and "service" not in targets:
+        # The sync copies the SERVICE image onto ui2-configuration. A diff-driven deploy can roll configuration without
+        # the service (module map, 2026-12-02): module_deploy.py already gave configuration the new image, and copying
+        # the service's older image back would undo that.
+        print(json.dumps({"deploy": "ok", "summary": [t[:160] for t in tail], "targets": list(targets),
+                          "configuration": "rolled by module_deploy.py; no service image sync (service not a target)"}))
         return
     host = (Path.home() / ".config" / "nexus" / "hosta").read_text().splitlines()[0].strip()
     sync = ('export KUBECONFIG=$HOME/.kube/config; '
@@ -695,6 +718,9 @@ FRONTEND_TREE_PREFIXES = ("ui2/frontend/src/", "ui2/frontend/tests/", "ui2/front
 FRONTEND_EXTENSIONS = (".ts", ".tsx", ".mts", ".mjs", ".css", ".json", ".svg", ".png", ".jpg", ".jpeg", ".webp", ".woff2")
 FRONTEND_FORBIDDEN_SEGMENTS = ("node_modules", "dist", ".git")
 FRONTEND_DEPLOY_TARGETS = ("service",)
+# Every rollout target, in hosta_deploy.sh's default order (= ui2/MODULE_MAP.yaml all_deploy_targets; a test pins both).
+ALL_DEPLOY_TARGETS = ("service", "worker", "configuration", "compliance", "policy", "backup", "script-runner",
+                      "packet-analysis")
 # The modules that keep their current image on a frontend ship; each must already run a commit whose difference to
 # this branch is frontend/documentation only (see evaluate_deployed_modules).
 OTHER_MODULES = ("worker", "configuration", "compliance", "policy", "packet-analysis")
@@ -866,6 +892,186 @@ def _deployed_state_check(branch: str) -> tuple[bool, str]:
     return evaluate_deployed_modules(probe.stdout, classify_since)
 
 
+# --- Diff-driven deploy targets (Fable module-independence review 2026-12-02, step 1) --------------------------------
+# The probe reads, per workload, its image digest and the commit its running pod was built from (deploy_info.json), and
+# the general-fallback flags of module_runtime_control (module name and a boolean only). Read-only: get and exec of cat
+# and of one SELECT; nothing is applied, scaled or set.
+MODULE_STATE_PROBE = r"""export KUBECONFIG=$HOME/.kube/config
+for d in service worker configuration compliance policy backup script-runner packet-analysis; do
+  img=$(kubectl -n ui2 get deploy ui2-$d -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)
+  pod=$(kubectl -n ui2 get pods -l app.kubernetes.io/component=$d --field-selector=status.phase=Running -o name 2>/dev/null | head -1)
+  c=
+  [ -n "$pod" ] && c=$(kubectl -n ui2 exec "$pod" -- cat /app/project/deploy_info.json 2>/dev/null | tr -d ' \n' | sed -n 's/.*"commit":"\([0-9a-f]\{40\}\)".*/\1/p')
+  i=${img##*@}
+  echo "$d ${i:--} ${c:--}"
+done
+kubectl -n ui2 exec ui2-db-0 -- sh -c 'psql -U "${POSTGRES_USER:-$POSTGRESQL_USER}" -d ui2 -Atc "select module, fallback_enabled from module_runtime_control"' 2>/dev/null \
+  | sed -n 's/^\([a-z_]*\)|\([tf]\)$/fallback \1 \2/p'
+"""
+
+
+def _module_map():
+    return pretest_scope.load_module_map(REPO_ROOT)
+
+
+def deploy_plan(paths: list[str], module_map=None) -> dict:
+    """The workloads a change reaches, from ui2/MODULE_MAP.yaml alone (no host state).
+
+    {"all": bool, "targets": tuple in all_deploy_targets order (may be empty: documentation and test sources reach no
+    workload), "modules": [...], "why": str}. "all" (every target) for an unmapped or shared path, an unusual path, no
+    paths, or an unreadable map: fail closed."""
+    def everything(why):
+        return {"all": True, "targets": tuple(getattr(module_map, "all_targets", ())), "modules": [], "why": why}
+    if module_map is None:
+        try:
+            module_map = _module_map()
+        except ValueError as error:
+            return everything("module map unreadable: " + str(error)[:160])
+    if not paths:
+        return everything("no changed paths")
+    targets, modules = set(), set()
+    for path in paths:
+        if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+            return everything("unusual path: " + path[:80])
+        if path in IMAGE_BAKED_PROJECT_FILES or path.startswith(IMAGE_BAKED_PROJECT_PREFIXES) \
+                or path.startswith("docs/design/ui2_mockups/"):
+            targets |= set(module_map.ui_targets)        # baked into the image the service serves
+            continue
+        if is_docs_path(path):
+            continue
+        rule = module_map.rule_for(path)
+        if rule is None:
+            return everything("path outside the module map: " + path[:120])
+        if rule.shared:
+            return everything("shared path (module %s): %s" % (rule.module, path[:120]))
+        modules.add(rule.module)
+        targets |= module_map.deploy_targets_of(path, rule)
+    ordered = module_map.ordered(targets)
+    return {"all": False, "targets": ordered, "modules": sorted(modules),
+            "why": "modules %s reach %s" % (",".join(sorted(modules)) or "-", ",".join(ordered) or "no workload")}
+
+
+def parse_module_state(listing: str) -> tuple[dict, dict]:
+    """MODULE_STATE_PROBE output -> ({workload: (digest or '-', commit or '-')}, {module: fallback_enabled})."""
+    rows, fallback = {}, {}
+    for line in listing.splitlines():
+        line = line.strip()
+        match = re.fullmatch(r"([a-z-]+) (sha256:[0-9a-f]{64}|-) ([0-9a-f]{40}|-)", line)
+        if match:
+            rows[match.group(1)] = (match.group(2), match.group(3))
+            continue
+        match = re.fullmatch(r"fallback ([a-z_]+) ([tf])", line)
+        if match:
+            fallback[match.group(1)] = match.group(2) == "t"
+    return rows, fallback
+
+
+def settle_targets(base: tuple, listing: str, plan_since, module_map) -> tuple[tuple | None, list[str]]:
+    """Add to `base` every workload the running fleet needs beyond this change; (None, [why]) means deploy everything.
+
+    A workload outside `base` is added when its image or deployed commit is unreadable, or when deploy_plan of the diff
+    from its deployed commit to the shipped commit reaches it (or is "all"): main carries a change it never received.
+    A policy/backup target adds the general worker unless the host reads fallback_enabled=false for it (module_deploy.py
+    skips a target still on the general fallback; the general worker runs its jobs). `plan_since(commit)` returns that
+    deploy_plan or None when git cannot compute it."""
+    rows, fallback = parse_module_state(listing)
+    by_digest: dict[str, str] = {}
+    for digest, commit in rows.values():
+        if digest != "-" and commit != "-" and by_digest.setdefault(digest, commit) != commit:
+            return None, ["one image digest reports two commits"]
+    targets, notes, plans = set(base), [], {}
+    for workload in module_map.all_targets:
+        if workload in targets:
+            continue
+        digest, commit = rows.get(workload, ("-", "-"))
+        if digest == "-":
+            targets.add(workload)
+            notes.append(workload + ": image unreadable")
+            continue
+        commit = commit if commit != "-" else by_digest.get(digest)
+        if commit is None:
+            targets.add(workload)
+            notes.append(workload + ": deployed commit unknown")
+            continue
+        if commit not in plans:
+            plans[commit] = plan_since(commit)
+        since = plans[commit]
+        if since is None:
+            targets.add(workload)
+            notes.append(workload + ": deployed commit " + commit[:12] + " not in the local history")
+        elif since["all"] or workload in since["targets"]:
+            targets.add(workload)
+            notes.append("%s: behind since %s (%s)" % (workload, commit[:12], since["why"][:80]))
+    for module in module_map.fallback_targets:
+        role = module.replace("-", "_")
+        if module in targets and "worker" not in targets and fallback.get(role) is not False:
+            targets.add("worker")
+            notes.append("%s: %s, so the general worker is rolled too" % (
+                module, "on the general fallback" if fallback.get(role) else "fallback state unreadable"))
+    return module_map.ordered(targets), notes
+
+
+def _module_state() -> tuple[str | None, str]:
+    """Run MODULE_STATE_PROBE on the host; (listing, '') or (None, why)."""
+    host = _host()
+    if host is None:
+        return None, "no host configured (NEXUS_HOST or ~/.config/nexus/hosta)"
+    try:
+        probe = subprocess.run(["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, "bash", "-s"],
+                               input=MODULE_STATE_PROBE, capture_output=True, text=True, timeout=120)
+    except (OSError, subprocess.SubprocessError):
+        return None, "host probe failed"
+    if probe.returncode != 0:
+        return None, "host probe failed (exit %d)" % probe.returncode
+    return probe.stdout, ""
+
+
+def _plan_since(commit: str, target: str):
+    try:
+        raw = subprocess.run(["git", "diff", "--raw", "-z", "--no-renames", commit, target],
+                             cwd=str(REPO_ROOT), capture_output=True, text=True, timeout=120)
+    except (subprocess.SubprocessError, OSError):  # a slow or failed diff after the merge deploys everything
+        return None
+    if raw.returncode != 0:
+        return None
+    if raw.stdout == "":
+        return {"all": False, "targets": (), "modules": [], "why": "no change"}
+    entries = _diff_entries(raw.stdout)
+    return None if entries is None else deploy_plan([path for _, path in entries])
+
+
+def select_deploy_targets(plan: dict, commit: str) -> dict:
+    """The rollout of one ship: {"all": bool, "targets": tuple, "why": str}. Every target when the plan says so or the
+    fleet's state cannot be read; otherwise the plan, plus what settle_targets adds; the service alone when nothing
+    in the change reaches a workload (test sources only)."""
+    try:
+        module_map = _module_map()
+    except ValueError as error:
+        return {"all": True, "targets": (), "why": "module map unreadable: " + str(error)[:160]}
+    everything = {"all": True, "targets": module_map.all_targets}
+    if plan["all"]:
+        return dict(everything, why=plan["why"])
+    listing, problem = _module_state()
+    if listing is None:
+        return dict(everything, why="deployed module state unreadable: " + problem)
+    targets, notes = settle_targets(plan["targets"], listing, lambda since: _plan_since(since, commit), module_map)
+    if targets is None:
+        return dict(everything, why="; ".join(notes))
+    why = plan["why"] + ("; " + "; ".join(notes) if notes else "")
+    if not targets:
+        targets, why = tuple(module_map.ui_targets), why + "; no workload reached: the service is rolled"
+    if set(targets) == set(module_map.all_targets):
+        return dict(everything, why=why)
+    return {"all": False, "targets": targets, "why": why}
+
+
+def _log_deploy_targets(targets: tuple, total: int, why: str) -> None:
+    """One parseable line per deploy (ship-runner.sh copies it to its log; daily-metrics.py counts workloads rolled)."""
+    print("DEPLOY_TARGETS %d/%d %s | %s" % (len(targets), total, ",".join(targets), why[:300]), flush=True)
+    print(json.dumps({"deploy_targets": list(targets), "workloads": len(targets), "of": total, "why": why[:300]}),
+          flush=True)
+
+
 def cmd_classify(args: argparse.Namespace) -> int:
     """Print the ship path a branch would take (for the pretest wrapper); read-only."""
     verdict = _change_verdict(args.branch, merge_base=not args.two_dot)
@@ -874,7 +1080,9 @@ def cmd_classify(args: argparse.Namespace) -> int:
         current, detail = _deployed_state_check(args.branch)
         if not current:
             path, why = "full", "frontend-only change, but the other modules are not provably current: " + detail
-    print(json.dumps({"path": path, "why": why, "first_paths": verdict["offenders"][:3]}))
+    plan = deploy_plan(verdict["paths"]) if path != "docs_only" else {"all": False, "targets": ()}
+    print(json.dumps({"path": path, "why": why, "first_paths": verdict["offenders"][:3],
+                      "deploy_targets": "all" if plan["all"] else list(plan["targets"])}))
     return 0
 
 
@@ -1704,11 +1912,14 @@ def _ship(args: argparse.Namespace) -> int:
         raise SystemExit("privacy gate did not pass on the shipped branch; nothing pushed")
     fast_path = False
     frontend_path = False
+    module_plan = {"all": True, "targets": (), "modules": [], "why": "every target"}
     if getattr(args, "full", False) or getattr(args, "no_fast_path", False):
         print(json.dumps({"ship_path": "full", "why": "--full requested" if getattr(args, "full", False)
                           else "--no-fast-path requested"}), flush=True)
+        module_plan["why"] = "--full requested" if getattr(args, "full", False) else "--no-fast-path requested"
     else:
         verdict = _change_verdict(branch)
+        module_plan = deploy_plan(verdict["paths"])
         if verdict["kind"] == "docs_only":
             fast_path = True
             paths = verdict["paths"]
@@ -1720,6 +1931,11 @@ def _ship(args: argparse.Namespace) -> int:
                     p for p in paths if p in IMAGE_BAKED_PROJECT_FILES or p.startswith(IMAGE_BAKED_PROJECT_PREFIXES))[:10],
             }), flush=True)
             print(json.dumps({"ship_path": "docs_only", "why": verdict["why"]}), flush=True)
+        elif verdict["kind"] == "frontend" and (module_plan["all"] or module_plan["targets"] not in (FRONTEND_DEPLOY_TARGETS, ())):
+            # The map no longer sends these frontend paths to the service alone: the general rule decides.
+            print(json.dumps({"fast_path": "not_applicable", "first_paths": [], "classes": {}}), flush=True)
+            print(json.dumps({"ship_path": "full", "why": "frontend change, but the module map reaches "
+                              + ("every target" if module_plan["all"] else ",".join(module_plan["targets"]))}), flush=True)
         elif verdict["kind"] == "frontend":
             current, detail = _deployed_state_check(branch)
             if current:
@@ -1740,6 +1956,9 @@ def _ship(args: argparse.Namespace) -> int:
             print(json.dumps({"fast_path": "not_applicable", "first_paths": verdict["offenders"][:3],
                               "classes": verdict["classes"]}), flush=True)
             print(json.dumps({"ship_path": "full", "why": verdict["why"]}), flush=True)
+        if not fast_path:
+            print(json.dumps({"deploy_plan": "all" if module_plan["all"] else list(module_plan["targets"]),
+                              "modules": module_plan["modules"], "why": module_plan["why"][:300]}), flush=True)
     run_preview = skip_preview is None and not fast_path
     candidate_repo = wt if args.task else REPO_ROOT
     # The one commit this ship checks and merges (2026-11-23): the preview, the pre-merge security gate, the push and
@@ -1860,9 +2079,19 @@ def _ship(args: argparse.Namespace) -> int:
     _rollout_slot_wait()
     deploy_started = time.monotonic()
     if frontend_path:
+        _log_deploy_targets(FRONTEND_DEPLOY_TARGETS, len(ALL_DEPLOY_TARGETS), "frontend fast path: " + module_plan["why"])
         _deploy(skip_security, targets=FRONTEND_DEPLOY_TARGETS, packet_analysis_image=False)
     else:
-        _deploy(skip_security)
+        # Probed now, under the deploy lock: the fleet state the rollout starts from, not the one before the preview.
+        selection = select_deploy_targets(module_plan, ship_commit)
+        if selection["all"]:
+            _log_deploy_targets(ALL_DEPLOY_TARGETS, len(ALL_DEPLOY_TARGETS), "every target: " + selection["why"])
+            _deploy(skip_security)
+        else:
+            chosen = selection["targets"]
+            _log_deploy_targets(chosen, len(ALL_DEPLOY_TARGETS), selection["why"])
+            _deploy(skip_security, targets=chosen, packet_analysis_image="packet-analysis" in chosen,
+                    script_exec_image="script-runner" in chosen)
     print(f"TIMING ship_deploy {time.monotonic() - deploy_started:.0f}", flush=True)
     # The in-cluster e2e screen suite after every deploy (PO 2026-09-27); a failure is reported, not rolled back.
     e2e_started = time.monotonic()

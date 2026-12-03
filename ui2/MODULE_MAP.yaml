@@ -1,0 +1,268 @@
+# Module map: path prefix -> module -> {gradle_tests, deploy_targets, ui_bundle, shared}.
+#
+# Status: LIVE tooling input (Fable module-independence review 2026-12-02, step 1; PO approved 2026-12-02 01:25).
+# Read by tools/delivery/pretest_scope.py (pre-ship test scope), tools/delivery/ci_regression_scope.py (the GitHub
+# targeted-regression components) and tools/delivery/standalone_orchestrate.py (the deploy targets of a ship).
+# tools/tests/test_module_map.py pins this file against the Gradle build, the deploy scripts and the working tree.
+#
+# Format: a small YAML subset the tools read without a YAML library (the GitHub scope job has none): full-line
+# comments, block mappings, block lists, flow lists [a, b] and flow mappings {k: v}. No anchors, no multi-line scalars.
+#
+# Matching: the LONGEST matching prefix wins. A path no prefix matches is UNMAPPED. Fail closed, both ways:
+# - an unmapped path, or a path whose rule (or module) is shared, runs the FULL suite and deploys EVERY target;
+# - a mapped path runs the Gradle dependents closure of its subproject plus architecture tests (gradle_tests below is
+#   the declared upper bound of that closure: a selected task the module does not declare widens to the full suite),
+#   and the frontend tests when it is under ui2/frontend/{src,tests,e2e}.
+#
+# Deploy targets of a mapped, non-shared path:
+# - a rule's own deploy_targets, when it has them;
+# - under ui2/frontend/: ui_deploy_targets (the service serves the bundle; the ingress routes only to it);
+# - under ui2/service/: the service;
+# - otherwise the module's deploy_targets, plus the service under ui2/persistence/ (the service reads every table);
+# - plus, for a contract rule, the deploy_targets of every module the contract names (safeguard b: a class one module
+#   produces and another consumes rolls both);
+# - test sources (ui2/*/src/test/, ui2/frontend/tests/, ui2/frontend/e2e/) are not in the image: no target.
+# general_fallback_targets: module_deploy.py skips a target still on the general fallback (the general worker runs its
+# jobs), so the ship adds worker unless the host reads fallback_enabled=false for it.
+#
+# Java rules: {gradle: G, package: P} stands for ui2/G/src/main/java/com/securityexpert/nexus/ui2/P and the same under
+# src/test/java. P ends with "/" for a package or with ".java" for one class.
+
+version: 1
+
+all_deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
+ui_deploy_targets: [service]
+always_gradle_tests: [":architecture-tests:test"]
+general_fallback_targets: [policy, backup]
+shared_suffixes: [build.gradle.kts, gradle.lockfile]
+
+modules:
+  policy:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    deploy_targets: [policy]
+    ui_bundle: true
+    shared: false
+  backup:
+    gradle_tests: [":service:test", ":worker:test", ":architecture-tests:test"]
+    deploy_targets: [backup, worker]
+    ui_bundle: true
+    shared: false
+  devices:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    deploy_targets: [worker]
+    ui_bundle: true
+    shared: false
+  configuration:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    deploy_targets: [configuration, worker]
+    ui_bundle: true
+    shared: false
+  compliance:
+    gradle_tests: [":service:test", ":worker:test", ":architecture-tests:test"]
+    deploy_targets: [compliance]
+    ui_bundle: true
+    shared: false
+  operations:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    deploy_targets: [worker]
+    ui_bundle: true
+    shared: false
+  tools:
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":packet-analysis:test"]
+    deploy_targets: [packet-analysis]
+    ui_bundle: true
+    shared: false
+  platform-shared:
+    # Cross-module contracts and the composition roots. Its rules are shared unless a rule says shared: false
+    # (platform code that runs only in the service pod: controllers, security, the shell UI, the CLI, LDAP).
+    gradle_tests: [":ldap-adapter:test", ":service:test", ":cli:test", ":architecture-tests:test"]
+    deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
+    ui_bundle: true
+    shared: true
+
+paths:
+  # ---- shared contracts (safeguard a): full suite, every target -----------------------------------------------------
+  - {prefix: ui2/platform-core/, module: platform-shared}
+  - {prefix: ui2/job-engine/, module: platform-shared}
+  - {prefix: ui2/capability-registry/, module: platform-shared}
+  - {prefix: ui2/scheduler/, module: platform-shared}
+  - {prefix: ui2/persistence/, module: platform-shared}
+  - {prefix: ui2/service/src/main/resources/db/migration/, module: platform-shared}
+  # The service boot jar is the jar EVERY role runs (application.yml: "shared by service and workers"); its resources
+  # (config, logback, logdetect/systemlog catalogs) reach every workload, so a change there rolls all targets.
+  - {prefix: ui2/service/src/main/resources/, module: platform-shared}
+  - {prefix: ui2/worker/, module: platform-shared}
+
+  # ---- platform code that runs only in the service pod (not shared) ------------------------------------------------
+  - {prefix: ui2/service/, module: platform-shared, shared: false}
+  - {prefix: ui2/cli/, module: platform-shared, shared: false, deploy_targets: [service]}
+  - {prefix: ui2/ldap-adapter/, module: platform-shared, shared: false, deploy_targets: [service]}
+  - {prefix: ui2/frontend/src/, module: platform-shared, shared: false}
+  - {prefix: ui2/frontend/tests/, module: platform-shared, shared: false}
+  - {prefix: ui2/frontend/e2e/, module: platform-shared, shared: false}
+
+  # ---- policy ------------------------------------------------------------------------------------------------------
+  - {gradle: worker, package: worker/policy/, module: policy}
+  # Read by the general worker's diagnostic readers (worker/diagnostic): producer policy, consumer operations.
+  - {gradle: worker, package: worker/policy/PolicyCompletenessSettings.java, module: policy, contract: [policy, operations]}
+  - {gradle: worker, package: worker/policy/CheckPointPolicyCollector.java, module: policy, contract: [policy, operations]}
+  - {gradle: persistence, package: persistence/policy/, module: policy, contract: [policy, operations]}
+  - {gradle: persistence, package: persistence/zonematrix/, module: policy}
+  - {gradle: persistence, package: persistence/changes/, module: policy}
+  - {gradle: service, package: service/policy/, module: policy}
+  - {gradle: service, package: service/zonematrix/, module: policy}
+  - {gradle: service, package: service/changes/, module: policy}
+  - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyCli.java, module: policy, deploy_targets: [service]}
+  - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyOpsCli.java, module: policy, deploy_targets: [service]}
+  - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/ZonesMatrixCli.java, module: policy, deploy_targets: [service]}
+  - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/CutoverCli.java, module: policy, deploy_targets: [service]}
+  - {prefix: ui2/frontend/src/screens/Policy, module: policy}
+  - {prefix: ui2/frontend/src/screens/policy, module: policy}
+  - {prefix: ui2/frontend/src/screens/RuleUsage, module: policy}
+  - {prefix: ui2/frontend/src/screens/ruleUsage, module: policy}
+  - {prefix: ui2/frontend/src/screens/zonematrix/, module: policy}
+  - {prefix: ui2/frontend/src/screens/cutover/, module: policy}
+  - {prefix: ui2/frontend/src/screens/CutoverScreen.tsx, module: policy}
+  - {prefix: ui2/frontend/src/screens/Change, module: policy}
+  - {prefix: ui2/frontend/src/screens/change, module: policy}
+
+  # ---- backup ------------------------------------------------------------------------------------------------------
+  # The general worker uses the backup plans and executors (inventory, discovery, failover, support bundles, static
+  # routes, configuration collection): consumers devices, operations and configuration.
+  - {gradle: worker, package: worker/backup/, module: backup, contract: [backup, devices, operations, configuration]}
+  - {gradle: service, package: service/device/backup/, module: backup}
+  - {prefix: ui2/frontend/src/screens/Backup, module: backup}
+  - {prefix: ui2/frontend/src/screens/backup, module: backup}
+
+  # ---- devices (inventory, discovery, enrollment, lifecycle) ------------------------------------------------------
+  - {gradle: worker, package: worker/inventory/, module: devices}
+  - {gradle: worker, package: worker/discovery/, module: devices}
+  # Read by the policy collector (worker/policy): producer devices, consumer policy.
+  - {gradle: persistence, package: persistence/discovery/, module: devices, contract: [devices, policy]}
+  - {gradle: persistence, package: persistence/lifecycle/, module: devices}
+  - {gradle: service, package: service/device/, module: devices}
+  - {gradle: service, package: service/discovery/, module: devices}
+  - {gradle: service, package: service/lifecycle/, module: devices}
+  - {gradle: service, package: service/lifecyclesource/, module: devices}
+  - {prefix: ui2/frontend/src/screens/Inventory, module: devices}
+  - {prefix: ui2/frontend/src/screens/Device, module: devices}
+  - {prefix: ui2/frontend/src/screens/Lifecycle, module: devices}
+
+  # ---- configuration -----------------------------------------------------------------------------------------------
+  # The compliance evaluator and the inventory collector parse with these classes: consumers compliance and devices.
+  - {gradle: worker, package: worker/configuration/, module: configuration, contract: [configuration, compliance, devices]}
+  - {gradle: persistence, package: persistence/device/configuration/, module: configuration, contract: [configuration, devices]}
+  - {gradle: service, package: service/device/configuration/, module: configuration}
+  - {prefix: ui2/frontend/src/screens/Configuration, module: configuration}
+  - {prefix: ui2/frontend/src/screens/configuration, module: configuration}
+
+  # ---- compliance --------------------------------------------------------------------------------------------------
+  - {gradle: worker, package: worker/compliance/, module: compliance}
+  - {gradle: service, package: service/compliance/, module: compliance}
+  - {prefix: ui2/frontend/src/screens/Compliance, module: compliance}
+  - {prefix: ui2/frontend/src/screens/compliance, module: compliance}
+
+  # ---- operations (failover, diagnostics, script execution, static routes, support bundles, SNMP, path validation) --
+  - {gradle: worker, package: worker/failover/, module: operations}
+  - {gradle: worker, package: worker/diagnostic/, module: operations}
+  - {gradle: worker, package: worker/staticroute/, module: operations}
+  - {gradle: worker, package: worker/supportbundle/, module: operations}
+  - {gradle: worker, package: worker/snmp/, module: operations}
+  - {gradle: worker, package: worker/pathvalidation/, module: operations}
+  - {gradle: worker, package: worker/systemlog/, module: operations}
+  - {gradle: worker, package: worker/scriptrunner/, module: operations, deploy_targets: [script-runner]}
+  - {gradle: persistence, package: persistence/diagnostic/, module: operations}
+  - {gradle: persistence, package: persistence/rouledger/, module: operations}
+  - {gradle: persistence, package: persistence/script/, module: operations}
+  - {gradle: persistence, package: persistence/snmp/, module: operations}
+  - {gradle: persistence, package: persistence/staticroute/, module: operations}
+  - {gradle: persistence, package: persistence/pathvalidation/, module: operations}
+  - {gradle: persistence, package: persistence/logdetect/, module: operations}
+  # The claim loop every claiming worker role runs (worker/confirm) reads it: consumers policy and backup.
+  - {gradle: persistence, package: persistence/supportbundle/, module: operations, contract: [operations, policy, backup]}
+  - {gradle: service, package: service/failover/, module: operations}
+  - {gradle: service, package: service/device/diagnostic/, module: operations}
+  - {gradle: service, package: service/script/, module: operations}
+  - {gradle: service, package: service/staticroute/, module: operations}
+  - {gradle: service, package: service/supportbundle/, module: operations}
+  - {gradle: service, package: service/snmp/, module: operations}
+  - {gradle: service, package: service/pathanalysis/, module: operations}
+  - {gradle: service, package: service/logdetect/, module: operations}
+  - {prefix: ui2/frontend/src/screens/failover/, module: operations}
+  - {prefix: ui2/frontend/src/screens/Failover, module: operations}
+  - {prefix: ui2/frontend/src/screens/Diagnostic, module: operations}
+  - {prefix: ui2/frontend/src/screens/Operations, module: operations}
+  - {prefix: ui2/frontend/src/screens/pathanalysis/, module: operations}
+  - {prefix: ui2/frontend/src/screens/PathAnalysis, module: operations}
+  - {prefix: ui2/frontend/src/screens/script, module: operations}
+  - {prefix: ui2/frontend/src/screens/Script, module: operations}
+
+  # ---- tools (packet analysis, sanitizer, reports) -----------------------------------------------------------------
+  # The packet-analysis subproject is a compile dependency of the service and the worker.
+  - {prefix: ui2/packet-analysis/, module: tools, deploy_targets: [packet-analysis, service, worker]}
+  - {prefix: ui2/sanitizer/, module: tools, deploy_targets: [service]}
+  - {gradle: worker, package: worker/packetanalysis/, module: tools}
+  - {gradle: persistence, package: persistence/packetanalysis/, module: tools}
+  - {gradle: persistence, package: persistence/sanitizer/, module: tools}
+  - {gradle: persistence, package: persistence/report/, module: tools}
+  - {gradle: service, package: service/packetanalysis/, module: tools}
+  - {gradle: service, package: service/sanitizer/, module: tools}
+  - {gradle: service, package: service/report/, module: tools}
+  - {prefix: ui2/frontend/src/screens/packetanalysis/, module: tools}
+  - {prefix: ui2/frontend/src/screens/PacketAnalysis, module: tools}
+  - {prefix: ui2/frontend/src/screens/Report, module: tools}
+  - {prefix: ui2/frontend/src/screens/Sanitizer, module: tools}
+
+# GitHub targeted-regression components (ci_regression_scope.py; .github/workflows/validation.yml runs one test step
+# per component). Each names the module it belongs to; the prefixes are matched with startswith.
+ci_components:
+  ldap:
+    module: platform-shared
+    prefixes:
+      - ui2/cli/
+      - ui2/ldap-adapter/
+      - ui2/platform-core/
+      - ui2/frontend/tests/ProjectPlanPanel.test.tsx
+      - ui2/frontend/tests/fixtures/project-plan-provenance.json
+      - ui2/frontend/src/auth/LoginScreen.tsx
+      - ui2/frontend/tests/LoginScreen.test.tsx
+    anchors: [ui2/cli/, ui2/ldap-adapter/, ui2/platform-core/]
+  discovery:
+    module: devices
+    prefixes:
+      - ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/discovery/
+      - ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/discovery/
+      - ui2/persistence/src/test/java/com/securityexpert/nexus/ui2/persistence/discovery/
+      - ui2/platform-core/src/main/java/com/securityexpert/nexus/ui2/discovery/
+      - ui2/platform-core/src/test/java/com/securityexpert/nexus/ui2/discovery/
+      - ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/discovery/
+      - ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/discovery/
+      - ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/
+      - ui2/worker/src/test/java/com/securityexpert/nexus/ui2/worker/discovery/
+      - ui2/frontend/src/shell/AddDeviceDialog.tsx
+      - ui2/frontend/tests/AddDeviceDialog.test.tsx
+  inventory:
+    module: devices
+    prefixes:
+      - ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/
+      - ui2/persistence/src/test/java/com/securityexpert/nexus/ui2/persistence/device/
+      - ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/device/
+      - ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/device/
+      - ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/inventory/
+      - ui2/worker/src/test/java/com/securityexpert/nexus/ui2/worker/inventory/
+      - ui2/frontend/src/screens/DeviceRegistryPanel.tsx
+      - ui2/frontend/src/screens/Inventory
+      - ui2/frontend/src/screens/DeviceWorkspaceScreen.tsx
+      - ui2/frontend/src/shell/deviceCopy.ts
+      - ui2/frontend/tests/AdministrationScreen.test.tsx
+      - ui2/frontend/tests/Inventory
+  privacy:
+    module: platform-shared
+    prefixes:
+      - ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/
+      - ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/privacy/
+  shell:
+    module: platform-shared
+    prefixes:
+      - ui2/frontend/src/
+      - ui2/frontend/tests/
