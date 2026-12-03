@@ -109,6 +109,7 @@ def gradle_repo(repo, tmp_path):
     for module, text in BUILDS.items():
         write(repo, "ui2/%s/build.gradle.kts" % module, text)
     write(repo, "tools/delivery/pretest_scope.py", (ROOT / "tools/delivery/pretest_scope.py").read_text(encoding="utf-8"))
+    write(repo, "ui2/MODULE_MAP.yaml", (ROOT / "ui2/MODULE_MAP.yaml").read_text(encoding="utf-8"))
     write(repo, "ui2/gradlew", "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/../gradle-calls.txt\"\nexit 0\n")
     (repo / "ui2/gradlew").chmod(FAKE_BIN_MODE)
     write(repo, ".gitignore", "gradle-calls.txt\n")
@@ -117,8 +118,12 @@ def gradle_repo(repo, tmp_path):
     return repo
 
 
+# A worker class in a module package (ui2/MODULE_MAP.yaml: policy); a class outside every package is shared (full).
+WORKER_POLICY_CLASS = "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/policy/W.java"
+
+
 def test_the_quick_profile_runs_the_pretest_scope_from_pretest_scope_py(gradle_repo, tmp_path):
-    write(gradle_repo, "ui2/worker/src/main/java/W.java", "class W {}\n")
+    write(gradle_repo, WORKER_POLICY_CLASS, "class W {}\n")
     commit(gradle_repo)
     code, report = run_harness(gradle_repo, tmp_path, PRE + [step("java_scoped")], "--profile", "quick", "--jobs", "1")
     assert code == 0 and statuses(report)["java_scoped"] == "pass"
@@ -126,7 +131,7 @@ def test_the_quick_profile_runs_the_pretest_scope_from_pretest_scope_py(gradle_r
     for task in (":worker:test", ":service:test", ":architecture-tests:test"):     # module, its dependent, always
         assert task in called
     assert ":platform-core:test" not in called and ":integration-tests:test" not in called
-    expected = pretest_scope.gate_list(["ui2/worker/src/main/java/W.java"], gradle_repo)
+    expected = pretest_scope.gate_list([WORKER_POLICY_CLASS], gradle_repo)
     assert report["gate_list"]["gradle_tasks"] == expected["gradle_tasks"]
     assert report["gate_list"]["tool_tests"] == list(pretest_scope.PRETEST_TOOL_TESTS)
 

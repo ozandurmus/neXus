@@ -266,7 +266,8 @@ def test_main_green_re_runs_only_allowlisted_vitest_files_and_goes_red_on_a_cras
     (wt / "ui2" / "frontend").mkdir(parents=True)
     ops.fake("python3", "exit 0")
     ops.fake("npx", 'if [ "$1" = tsc ]; then exit 0; fi; if [ "$3" = "--reporter=dot" ]; then cat "$MG_OUT"; exit "$MG_RC"; fi; exit 0')
-    base = {"NEXUS_MAIN_GREEN_WT": str(wt), "MG_OUT": str(ops.tmp / "mg.out")}
+    # The Java suite (module map step 1) has its own test below; this one pins the vitest rules.
+    base = {"NEXUS_MAIN_GREEN_WT": str(wt), "MG_OUT": str(ops.tmp / "mg.out"), "NEXUS_MAIN_GREEN_JAVA": "0"}
     (ops.state / "logs").mkdir(exist_ok=True)
     def check(output, rc):
         (ops.tmp / "mg.out").write_text(output)
@@ -276,6 +277,77 @@ def test_main_green_re_runs_only_allowlisted_vitest_files_and_goes_red_on_a_cras
     assert check(" FAIL  tests/Real.test.tsx\n Tests 1 failed\n", 1) == "vitest"
     allow(ops, "vitest tests/Flaky.test.tsx\n")
     assert check(" FAIL  tests/Flaky.test.tsx\n Tests 1 failed\n", 1) == ""    # allowlisted and passes on its re-run
+
+
+def main_green_doubles(ops, java_failures: int, gradle_rc: int = 0):
+    """A main-green worktree with tooling, tsc and vitest green and a fake Gradle whose results jt_java_results.py
+    reads: `java_failures` failing tests (0 = green). Returns the file the fake Gradle records its arguments in."""
+    wt = ops.tmp / "mgwt"
+    (wt / "ui2" / "frontend").mkdir(parents=True, exist_ok=True)
+    calls = ops.tmp / "gradle-calls.txt"
+    results = wt / "ui2" / "worker" / "build" / "test-results" / "test"
+    case = "".join('<testcase classname="pkg.FooTest" name="t%d"><failure message="boom"/></testcase>' % i
+                   for i in range(java_failures))
+    xml = '<testsuite name="pkg.FooTest" tests="%d" failures="%d">%s<testcase classname="pkg.FooTest" name="ok"/></testsuite>' % (
+        java_failures + 1, java_failures, case)
+    gradle = ops.fake("gradlew", f'echo "$@ | jdbc=${{UI2_TEST_JDBC_URL:-none}}" >> "{calls}"; mkdir -p "{results}"; '
+                                 f"printf '%s' '{xml}' > \"{results}/TEST-pkg.FooTest.xml\"; exit {gradle_rc}")
+    ops.fake("npx", 'exit 0')
+    # python3: the real one for jt_java_results.py, a database probe that answers $MG_DB_UP, green project-state tools.
+    ops.fake("python3", 'case "$*" in *jt_java_results.py*) exec "%s" "$@";; *create_connection*) [ "${MG_DB_UP:-0}" = 1 ]; exit $?;; esac; exit 0'
+             % sys.executable)
+    return wt, calls, {"NEXUS_MAIN_GREEN_WT": str(wt), "NEXUS_GRADLE": str(gradle)}
+
+
+def test_main_green_runs_the_full_java_suite_and_goes_red_on_a_java_failure(ops):
+    wt, calls, env = main_green_doubles(ops, java_failures=0)
+    assert ops.source("main-green.sh", "mg_check_sha deadbeefcafe", extra_env=env).stdout.strip() == ""
+    called = calls.read_text()
+    assert called.startswith("--no-daemon test --continue -q -x :integration-tests:test")   # every module, no subset
+    wt, calls, env = main_green_doubles(ops, java_failures=2, gradle_rc=1)
+    assert ops.source("main-green.sh", "mg_check_sha deadbeefcafe", extra_env=env).stdout.strip() == "java"
+    assert "failures 2" in (ops.tmp / "main-green-java.log").read_text()
+
+
+def test_a_red_main_sets_main_red_and_writes_an_alert_to_the_ship_runner_log(ops):
+    repo = ops.git_repo(ops.repo, {"README.md": "x\n", "ui2/frontend/README.md": "x\n"})
+    origin = ops.tmp / "origin.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(origin)], check=True, capture_output=True)
+    ops.git(repo, "remote", "add", "origin", str(origin))
+    _, _, env = main_green_doubles(ops, java_failures=1, gradle_rc=1)
+    env["NEXUS_MAIN_GREEN_WT"] = str(ops.tmp / "wt-main-green")
+    result = ops.source("main-green.sh", 'mkdir -p "$SQ"; mg_once', extra_env=env)
+    assert result.returncode == 0, result.stderr
+    assert (ops.sq / "MAIN_RED").read_text().strip().endswith(": java")
+    runner = (ops.logs / "ship-runner.log").read_text()
+    assert "ALERT MAIN RED " in runner and ": java (main-green full suite" in runner
+
+
+def test_the_nightly_regression_runs_integration_tests_and_reports_to_the_ship_runner_log(ops):
+    repo = ops.git_repo(ops.repo, {"README.md": "x\n", "ui2/frontend/README.md": "x\n"})
+    origin = ops.tmp / "origin.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(repo), str(origin)], check=True, capture_output=True)
+    ops.git(repo, "remote", "add", "origin", str(origin))
+    _, calls, env = main_green_doubles(ops, java_failures=0)
+    env.update({"NEXUS_MAIN_GREEN_WT": str(ops.tmp / "wt-main-green"),
+                "NEXUS_NIGHTLY_JDBC_URL": "jdbc:postgresql://127.0.0.1:1/postgres?user=postgres",
+                "NEXUS_NIGHTLY_REGRESSION_AT": "00:00"})
+    assert ops.source("main-green.sh", "mg_nightly_due && echo due", extra_env=env).stdout.strip() == "due"
+    # Port 1 is closed: the run goes on without the integration tests and says so (an ALERT, never a silent green).
+    ops.source("main-green.sh", "mg_nightly", extra_env=env)
+    runner = (ops.logs / "ship-runner.log").read_text()
+    assert "ALERT NIGHTLY RED " in runner and "integration-database-unreachable" in runner
+    assert ops.source("main-green.sh", "mg_nightly_due && echo due", extra_env=env).stdout.strip() == ""   # once a day
+    # A reachable database: the integration task runs with the JDBC URL and a green run is logged.
+    (ops.state / "counters" / "nightly-regression.last").unlink()
+    ops.source("main-green.sh", "mg_nightly", extra_env=dict(env, MG_DB_UP="1"))
+    last = calls.read_text().strip().splitlines()[-1]
+    assert last.startswith("--no-daemon test --continue -q |") and "jdbc=jdbc:postgresql://127.0.0.1:1/" in last
+    assert "NIGHTLY GREEN " in (ops.logs / "ship-runner.log").read_text()
+    (ops.state / "counters" / "nightly-regression.last").unlink()
+    late = dict(env, NEXUS_NIGHTLY_REGRESSION_AT="23:59")
+    if __import__("datetime").datetime.now().strftime("%H:%M") < "23:59":
+        assert ops.source("main-green.sh", "mg_nightly_due || echo not-due", extra_env=late).stdout.strip() == "not-due"
 
 
 # ---- hygiene -------------------------------------------------------------------------------------------------------
