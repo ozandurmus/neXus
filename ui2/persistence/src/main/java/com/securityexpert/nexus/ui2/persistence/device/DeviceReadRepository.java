@@ -77,6 +77,15 @@ public interface DeviceReadRepository {
         return listAll().stream().filter(summary -> summary.deviceId().equals(deviceId)).findFirst();
     }
 
+    /**
+     * The two members of a FortiGate two-member pair unit under the raw-reference rule of
+     * FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md Amendment A1 §1 (both device rows carry the {@code fgt-ha|}
+     * reference themselves and V209 holds its pair identity), ordered by device id; empty otherwise.
+     */
+    default List<String> fortigatePairMembers(String clusterMemberRef) {
+        return List.of();
+    }
+
     /** Returns members of a specific cluster (by cluster_member_ref or candidate display name) directly without full scan. */
     default List<DeviceSummaryRecord> findMembersByClusterRef(String clusterMemberRef) {
         return listAll().stream()

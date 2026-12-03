@@ -229,6 +229,14 @@ export type CheckCell = { memberLabel: string; role: string; headline: string; d
 export type CheckEntry = { no: number; title: string; cells: [CheckCell, CheckCell]; /** Both members report the same text: one merged cell. */ same: boolean; perMember: boolean };
 export type CheckGroups = { blocking: CheckEntry[]; unknown: CheckEntry[]; warnings: CheckEntry[]; passed: CheckEntry[]; info: CheckEntry[] };
 
+/**
+ * A FortiGate two-member pair on per-unit addresses (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md Amendment A1): each
+ * member is read on its own address, so its rows carry two device ids and neither member speaks for the other.
+ */
+export function fortigatePairUnit(vendor: string | undefined, members: readonly { device_id: string }[]) {
+  return vendor === "fortinet" && members.length === 2 && members[0].device_id !== members[1].device_id;
+}
+
 /** The two member columns, active first: the readiness roles when they name every member, else the inventory roles (as the table). */
 export function memberColumns(checks: ReadinessCheck[], members: ReadinessMember[], vendor?: string, observedAt?: string | null) {
   const peer = primaryReportsPeer(vendor, members);

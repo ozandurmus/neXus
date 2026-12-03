@@ -504,6 +504,34 @@ public final class JooqDeviceRepository
             && cluster.length() > FGT_SINGLE_PREFIX.length();
     }
 
+    /** The serial-corroborated FortiGate pair reference inventory writes (FortiGatePlan.haPairClaim, recordHaPairClaim). */
+    public static final String FGT_PAIR_PREFIX = "fgt-ha|";
+
+    /**
+     * The two members of a FortiGate two-member pair unit (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md Amendment A1
+     * §1), else empty. The raw-reference rule: the reference is not {@code fgt-single|}, it resolves to exactly two enrolled
+     * FortiGate gateways, BOTH device rows carry this exact reference in their own {@code devices.cluster_member_ref}
+     * (a discovery name on the listing is never enough), the reference starts with {@code fgt-ha|}, and V209
+     * {@code ha_pair_identity} holds a FortiGate row for it. Ordered by device id.
+     */
+    public static List<String> fortigatePair(DSLContext dsl, String cluster) {
+        if (cluster == null || !cluster.startsWith(FGT_PAIR_PREFIX) || cluster.length() == FGT_PAIR_PREFIX.length()
+                || fortigateSingle(cluster, "fortinet")) return List.of();
+        List<String> members = enrolledFailoverMembers(dsl, cluster, "fortinet");
+        if (members.size() != 2 || members.get(0).equals(members.get(1))) return List.of();
+        int raw = dsl.fetch("select device_id from devices where device_id in ({0}, {1}) "
+            + "and vendor_hint = 'fortinet' and cluster_member_ref = {2}", members.get(0), members.get(1), cluster).size();
+        if (raw != 2) return List.of();
+        if (dsl.fetch("select 1 from ha_pair_identity where cluster_member_ref = {0} and vendor = 'fortinet'", cluster).isEmpty())
+            return List.of();
+        return List.copyOf(members);
+    }
+
+    @Override
+    public List<String> fortigatePairMembers(String cluster) {
+        return transactionBoundary.inTransaction(dsl -> fortigatePair(dsl, cluster));
+    }
+
     /** Two members for every unit, one for a FortiGate single-address unit. */
     public static int failoverUnitSize(String cluster, String vendor) {
         return fortigateSingle(cluster, vendor) ? 1 : 2;

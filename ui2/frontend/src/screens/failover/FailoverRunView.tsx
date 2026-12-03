@@ -10,7 +10,7 @@ import { runStopLabel, statusWord } from "../../shell/presenters";
 import { formatStamp, relativeAge } from "../../shell/time";
 import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FINAL_PHASES, runStep } from "./failoverShared";
-import { groupChecks } from "./failoverRowModel";
+import { fortigatePairUnit, groupChecks } from "./failoverRowModel";
 import { ResumeReturn } from "./ResumeReturn";
 
 /** The six steps of a failover run, in plain words (the worker's last two steps are one for the reader: the final checks). */
@@ -19,6 +19,8 @@ export const RUN_STEPS = ["Pre-checks", "Switch", "Roles confirmed", "Post-check
 export const FGT_RUN_STEPS = ["Pre-checks", "Fail over", "Confirm new roles", "Post-checks"] as const;
 const FGT_ACTIVE_SENTENCE = ["Failing over - running the pre-checks", "Failing over - sending the switch to the primary",
   "Failing over - waiting for the former secondary to become primary", "Failing over - checking the cluster after the switch"];
+/** A FortiGate two-member pair (Amendment A1): the confirmation needs both members' own words. */
+const FGT_PAIR_CONFIRMING = "Failing over - waiting for the former secondary to answer as primary on its own address and the former primary to agree";
 /**
  * The FortiGate step of a run: the worker's state, or its step while FAILING_OVER (FAILING_OVER, then CONFIRMING) and once
  * stopped (the step it stopped in). SWITCHED means the new roles were confirmed; DONE is past the last step.
@@ -40,10 +42,12 @@ const phaseGroups = [
 ] as const;
 
 /** The outcome sentence from the run's state and what it says about a device write (the same three cases as before). */
-export function runOutcomeSentence(run: CpFailoverRunDetail, vendor?: string): string {
+export function runOutcomeSentence(run: CpFailoverRunDetail, vendor?: string, fgtPair = false): string {
   if (run.state === "DONE") return "Failover verified";
-  if (vendor === "fortinet" && run.state !== "STOPPED" && run.state !== "PLANNED")
-    return FGT_ACTIVE_SENTENCE[Math.min(fgtRunStep(run.state, run.step), FGT_ACTIVE_SENTENCE.length - 1)];
+  if (vendor === "fortinet" && run.state !== "STOPPED" && run.state !== "PLANNED") {
+    const fgtStep = Math.min(fgtRunStep(run.state, run.step), FGT_ACTIVE_SENTENCE.length - 1);
+    return fgtPair && fgtStep === 2 ? FGT_PAIR_CONFIRMING : FGT_ACTIVE_SENTENCE[fgtStep];
+  }
   if (run.state === "STOPPED") return run.mutationPossible === false ? "Stopped before anything was sent"
     : run.mutationPossible === true ? "Stopped after the switch - action needed"
     : "Stopped - it is not known whether anything was sent; action needed";
@@ -98,7 +102,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true }: 
   const showResume = resumeActions && Boolean(resume) && !(resume?.refusal === "RESUME_RUN_NOT_ELIGIBLE" && run.mutationPossible === false);
   const resumeOffered = Boolean(resume?.canResume || resume?.state);
   return <Stack spacing={1.5} aria-label="Failover run">
-    <Typography role="status" variant="h6" sx={{ fontWeight: 600, color: stopped ? m3.onErrorContainer : undefined }}>{runOutcomeSentence(run, unit.vendor)}</Typography>
+    <Typography role="status" variant="h6" sx={{ fontWeight: 600, color: stopped ? m3.onErrorContainer : undefined }}>{runOutcomeSentence(run, unit.vendor, fortigatePairUnit(unit.vendor, unit.members ?? []))}</Typography>
     <Stepper activeStep={done ? steps.length : Math.min(step, steps.length - 1)} alternativeLabel data-run-steps={fortigate ? "fortigate" : "standard"}>{steps.map((label, index) =>
       <Step key={label} completed={done || index < step}><StepLabel error={stopped && index === Math.min(step, steps.length - 1)}>{label}</StepLabel></Step>)}</Stepper>
     <Typography variant="body2" data-run-facts>

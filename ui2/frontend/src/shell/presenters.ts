@@ -241,6 +241,16 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   OVERRIDE_NOT_DISABLED: "HA override is not disabled",
   CONTEXT_MOVES_NOT_APPROVED: "The global context could not be entered",
   PRIVILEGE_NOT_15: "SSH account is not at privilege level 15",
+  // FortiGate two-member pair on per-unit addresses (Amendment A1): identity gates and per-member stops in words.
+  PAIR_NOT_SERIAL_CORROBORATED: "The two members are not a serial-corroborated FortiGate pair",
+  MEMBER_UNREACHABLE: "A member could not be read on its own address",
+  MEMBER_IDENTITY_CHANGED: "A member address answered from another unit after the switch",
+  SAME_UNIT_ON_BOTH_ADDRESSES: "Both member addresses answered from the same unit",
+  PEER_NOT_CORROBORATED: "A member's own HA status does not list both members",
+  ROLE_VIEWS_DISAGREE: "The two members name different primaries",
+  PAIR_IDENTITY_MISMATCH: "The recorded pair identity names other units",
+  PAIR_IDENTITY_NOT_RECORDED: "No recorded pair identity for this pair yet",
+  UNEXPECTED_ROLES: "The roles after the switch are not the expected ones",
 };
 
 /** `READ_SIZE_BELOW_OFFSET` as plain words, `read size below offset`; only for codes a prefix already names. */

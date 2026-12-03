@@ -150,6 +150,26 @@ public final class CpFailoverService {
         return u.vsId() == null && u.members().size() == 1
             && u.members().get(0).clusterMemberRef().filter(r -> r.startsWith(FGT_SINGLE_PREFIX)).isPresent();
     }
+    /** The serial-corroborated FortiGate pair reference (Amendment A1): inventory's own pair claim, never a new scheme. */
+    public static final String FGT_PAIR_PREFIX = "fgt-ha|";
+    /**
+     * A FortiGate two-member pair unit (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md Amendment A1 §1): no virtual
+     * system, exactly two distinct FortiGate members whose listing reference is the same {@code fgt-ha|} pair reference.
+     * The raw-reference rule (both device rows carry it themselves, its pair identity is recorded) is enforced again by
+     * the admission in the repository and by the worker before any contact.
+     */
+    public static boolean fortigatePairUnit(Unit u) {
+        if (u.vsId() != null || u.members().size() != 2) return false;
+        var a = u.members().get(0);
+        var b = u.members().get(1);
+        if (a.deviceId().equals(b.deviceId()) || !"fortinet".equals(a.vendorHint()) || !"fortinet".equals(b.vendorHint())) return false;
+        var ref = a.clusterMemberRef().filter(r -> r.startsWith(FGT_PAIR_PREFIX) && r.length() > FGT_PAIR_PREFIX.length());
+        return ref.isPresent() && ref.equals(b.clusterMemberRef());
+    }
+    /** A FortiGate unit the execution contract covers: the single-address unit, or (Amendment A1) the two-member pair. */
+    public static boolean fortigateExecutableUnit(Unit u) {
+        return fortigateSingleUnit(u) || fortigatePairUnit(u);
+    }
     private boolean fgtExecutionOn() {
         try { return fgtExecution.enabled(); }
         catch (RuntimeException unreadable) { return false; }
@@ -440,11 +460,11 @@ public final class CpFailoverService {
     private void requireAvailable(String vendor) {
         if (unavailable(vendor) && !executionOffered(vendor)) throw new Refusal(VENDOR_NOT_AVAILABLE);
     }
-    /** A FortiGate request: the unit's member must present a trusted host key, and the start is immediate only. */
+    /** A FortiGate request: every member must present a trusted host key, and the start is immediate only. */
     private void requireFortigateRequest(String vendor, Unit u, Instant scheduledFor) {
         if (!isVendor(vendor, FailoverVendor.FORTINET)) return;
-        // Contract §1: the single-address FGCP unit only (the one enrolled cluster address); no two-member FortiGate pair.
-        if (!fortigateSingleUnit(u)) throw new Refusal("CLUSTER_NOT_ELIGIBLE");
+        // Contract §1 and Amendment A1: the single-address FGCP unit or the serial-corroborated two-member pair.
+        if (!fortigateExecutableUnit(u)) throw new Refusal("CLUSTER_NOT_ELIGIBLE");
         if (scheduledFor != null) throw new Refusal(FGT_SCHEDULE_NOT_OFFERED);
         for (DeviceSummaryRecord member : u.members()) requireTrusted(member);
     }

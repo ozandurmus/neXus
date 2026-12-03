@@ -56,6 +56,15 @@ import com.securityexpert.nexus.ui2.worker.failover.FgtFailoverJobExecutor.Read;
  * Overwatch never fails back automatically and never sends a second write. Serials stay in memory for the comparisons;
  * a check row carries derived values only. The measured settle time and whether the session dropped are recorded as
  * information check 11 of the post phase (contract §9 UNKNOWNs).
+ *
+ * <p>Amendment A1 (FROZEN, PO 2026-12-03 00:11): a two-member pair on per-unit ({@code ha-mgmt}) addresses, reference
+ * {@code fgt-ha|...}. PRECHECK reads BOTH members on their own addresses and resolves which one is primary right now
+ * ({@link FgtPairChecks}); the write goes to the current primary's own address only, after {@code get system status} AND
+ * {@code get system ha status} on the write's own session still name it primary; the mutation fence binds BOTH members;
+ * CONFIRMING polls both members' own addresses until the former secondary itself answers as primary and the former primary
+ * independently reports the same roles; POSTCHECK reads both again. Failback is the same run in the other direction: the
+ * roles are resolved afresh on every run. The pair path needs the pair identity repository: an executor built without it
+ * keeps the single-address unit only.
  */
 public final class FgtFailoverExecutionJobExecutor {
     private static final System.Logger LOG = System.getLogger(FgtFailoverExecutionJobExecutor.class.getName());
@@ -155,6 +164,8 @@ public final class FgtFailoverExecutionJobExecutor {
     private final FgtFailoverJobExecutor.Pause pause;
     private final Duration commandPause;
     private final Nanos nanos;
+    /** V209 pair identities; null when this executor is built for the single-address unit only. */
+    private final com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository identities;
 
     private String jobId, runId, clusterRef, deviceId;
     private long epoch;
@@ -170,10 +181,29 @@ public final class FgtFailoverExecutionJobExecutor {
             d -> Thread.sleep(d.toMillis()), commandPause, System::nanoTime);
     }
 
+    /** Amendment A1: with the pair identities, the two-member pair unit is executed as well. */
+    public FgtFailoverExecutionJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices, JobLeaseRepository leases,
+            JobStepAttemptRepository attempts, DeviceTransport ssh, GateRegistryPort gates, DevicePlatformFactsRepository platformFacts,
+            FailoverMutationSwitch mutationSwitch, FgtFailoverExecutionSwitch executionSwitch, Settings settings, Duration commandPause,
+            com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository identities) {
+        this(store, devices, leases, attempts, ssh, gates, platformFacts, mutationSwitch, executionSwitch, settings,
+            d -> Thread.sleep(d.toMillis()), commandPause, System::nanoTime, java.util.Objects.requireNonNull(identities));
+    }
+
     FgtFailoverExecutionJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices, JobLeaseRepository leases,
             JobStepAttemptRepository attempts, DeviceTransport ssh, GateRegistryPort gates, DevicePlatformFactsRepository platformFacts,
             FailoverMutationSwitch mutationSwitch, FgtFailoverExecutionSwitch executionSwitch, Settings settings,
             FgtFailoverJobExecutor.Pause pause, Duration commandPause, Nanos nanos) {
+        this(store, devices, leases, attempts, ssh, gates, platformFacts, mutationSwitch, executionSwitch, settings, pause, commandPause,
+            nanos, null);
+    }
+
+    FgtFailoverExecutionJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices, JobLeaseRepository leases,
+            JobStepAttemptRepository attempts, DeviceTransport ssh, GateRegistryPort gates, DevicePlatformFactsRepository platformFacts,
+            FailoverMutationSwitch mutationSwitch, FgtFailoverExecutionSwitch executionSwitch, Settings settings,
+            FgtFailoverJobExecutor.Pause pause, Duration commandPause, Nanos nanos,
+            com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository identities) {
+        this.identities = identities;
         this.store = store; this.devices = devices; this.leases = leases; this.attempts = attempts; this.ssh = ssh;
         this.gates = java.util.Objects.requireNonNull(gates);
         this.platformFacts = java.util.Objects.requireNonNull(platformFacts);
@@ -214,6 +244,10 @@ public final class FgtFailoverExecutionJobExecutor {
         if (!mutationSwitch.enabled()) throw new Stop(FailoverMutationSwitch.DISABLED);
         if (!executionSwitch.enabled()) throw new Stop(FgtFailoverExecutionSwitch.OFF_CODE);
         if (!store.windowValid(runId)) throw new Stop("WINDOW_EXPIRED");
+        if (identities != null && clusterRef != null && clusterRef.startsWith(FgtFailoverJobExecutor.PAIR_PREFIX)) {
+            runPair();
+            return;
+        }
         String prefix = FgtFailoverJobExecutor.SINGLE_PREFIX;
         if (clusterRef == null || !clusterRef.startsWith(prefix) || !DEVICE_ID.matcher(clusterRef.substring(prefix.length())).matches())
             throw new Stop("CLUSTER_NOT_ELIGIBLE");
@@ -410,6 +444,298 @@ public final class FgtFailoverExecutionJobExecutor {
             else if ("SECONDARY".equals(m.role())) { if (secondary != null) return Optional.empty(); secondary = m.serial(); }
         }
         return primary == null || secondary == null || primary.equals(secondary) ? Optional.empty() : Optional.of(new Pair(primary, secondary));
+    }
+
+    // ---- the two-member pair (Amendment A1) ------------------------------------------------------------------------
+
+    /** The pair run: the same four stages, each member on its own address, the roles resolved afresh (failback alike). */
+    private void runPair() throws InterruptedException {
+        List<FgtFailoverJobExecutor.PairMember> members = FgtFailoverJobExecutor.pairMembers(devices, platformFacts, clusterRef);
+        Map<String, FgtFailoverJobExecutor.PairMember> byId = new LinkedHashMap<>();
+        for (var m : members) byId.put(m.deviceId(), m);
+        List<String> ids = List.copyOf(byId.keySet());
+        this.deviceId = ids.get(0);
+        this.requestMembers = Set.copyOf(ids);
+        requireMutationAdmission();
+        var recordedPair = identities.find(clusterRef);
+        if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Stop("PRIOR_ATTEMPT_NOT_REPLAYED");
+        this.reader = new FgtReader(store, devices, attempts, ssh, pause, commandPause, jobId, runId, deviceId, epoch);
+
+        Map<Read, GateResolution.Known> approved = new LinkedHashMap<>();
+        Map<Read, String> refused = new LinkedHashMap<>();
+        for (Read read : Read.values()) {
+            String state = FgtFailoverJobExecutor.resolve(gates, new CanonicalCommandKey(VENDOR, "fortigate", read.shell, "SSH_EXEC", read.command),
+                read.gateId, approved, read);
+            if (state != null) refused.put(read, state);
+        }
+        if (!approved.keySet().containsAll(REQUIRED)) throw new Stop("COMMAND_GATE_UNAVAILABLE");
+        boolean movesOk = FgtFailoverJobExecutor.resolveMoves(gates);
+        GateResolution.Known writeGate = writeGate();
+
+        // ---- PRECHECK: both members on their own addresses; the roles of this run come from their own views.
+        state("PRECHECK", "PRECHECK");
+        PairRead pre = readPair(members, approved, movesOk, recordedPair);
+        List<Result> preResults = recordPair("pre", pre, refused, null);
+        FgtPairChecks.Roles roles = precheckPair(pre, preResults);
+        String primary = roles.primaryDeviceId(), secondary = roles.secondaryDeviceId();
+        boolean primaryVdoms = Boolean.TRUE.equals(pre.multiVdom().get(primary));
+
+        // ---- FAILING_OVER: the current primary's own address, the roles named again on the write's own session.
+        state("FAILING_OVER", "FAILING_OVER");
+        WriteAnswer answer;
+        long sentAt;
+        TransportSession session = reader.connect(primary, byId.get(primary).credentialRef());
+        boolean inGlobal = false;
+        try {
+            if (primaryVdoms) {
+                if (!movesOk) throw new Stop("CONTEXT_MOVES_NOT_APPROVED");
+                if (!reader.moveChecked(session, FortiGatePlan.CONFIG_GLOBAL)) throw new Stop("CONTEXT_MOVE_FAILED_BEFORE_WRITE", 1, true);
+                inGlobal = true;
+            }
+            Optional<String> serial = FortiGatePlan.parseStatus(reader.read(session, approved.get(Read.STATUS), Read.STATUS)
+                .filter(o -> o.contains("Version:")).orElse(null)).serial();
+            if (serial.isEmpty()) throw new Stop("PRIMARY_NOT_IDENTIFIED_BEFORE_WRITE", 1, true);
+            if (!roles.primarySerial().equals(serial.get())) throw new Stop("PRIMARY_CHANGED_BEFORE_WRITE", 1, true);
+            // A unit-pinned address answers get system status with its own serial whatever its role: its HA status on the
+            // same session must still list it as Primary and the peer as Secondary (Carbon review 2026-12-03).
+            Optional<String> haText = reader.read(session, approved.get(Read.HA_STATUS), Read.HA_STATUS);
+            Optional<Pair> now = pair(FgtFailoverChecks.parseHaStatus(haText.orElse(null)));
+            if (now.isEmpty()) throw new Stop("PRIMARY_NOT_IDENTIFIED_BEFORE_WRITE", 1, true);
+            if (!now.get().primary().equals(roles.primarySerial()) || !now.get().secondary().equals(roles.secondarySerial()))
+                throw new Stop("PRIMARY_CHANGED_BEFORE_WRITE", 1, true);
+            requireMutationAdmission();
+            if (!mutationSwitch.enabled()) throw new Stop(FailoverMutationSwitch.DISABLED);
+            if (!executionSwitch.enabled()) throw new Stop(FgtFailoverExecutionSwitch.OFF_CODE);
+            dispatch = store.prepareDispatch(runId, epoch, reader.nextIndex(), primary, writeGate.gateId(), writeGate.actionClass().id());
+            wrote = true;
+            WriteAnswer[] seen = {WriteAnswer.NOT_WRITTEN};
+            long[] started = {nanos.now()};
+            final TransportSession writeSession = session;
+            var delivery = store.dispatchDelivery(dispatch, () -> {
+                if (!mutationSwitch.enabled() || !executionSwitch.enabled()) throw new JooqCpFailoverRepository.NotSent();
+                started[0] = nanos.now();
+                ExecResult result;
+                try {
+                    result = com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.withoutRecording(
+                        () -> ssh.execInteractive(writeSession, new ExecSpec(WRITE, true), Duration.ofSeconds(writeGate.timeoutS())));
+                } catch (RuntimeException uncertain) {
+                    seen[0] = WriteAnswer.SESSION_DROPPED;
+                    return seen[0].delivery;
+                }
+                seen[0] = classify(result);
+                return seen[0].delivery;
+            });
+            answer = seen[0];
+            sentAt = started[0];
+            LOG.log(System.Logger.Level.INFO, "[FGT_FAILOVER_WRITE] run={0} pair=true answer={1} delivery={2}", runId, answer, delivery);
+            if (delivery == JooqCpFailoverRepository.Delivery.NO_REPLY) throw new Stop("OUTCOME_UNCERTAIN");
+            if (answer == WriteAnswer.REFUSED) throw new Stop("WRITE_REFUSED_BY_DEVICE");
+            if (answer == WriteAnswer.PROMPT_NOT_ANSWERED) throw new Stop("UNEXPECTED_PROMPT_NOT_ANSWERED");
+        } finally {
+            try { if (inGlobal && !wrote) reader.move(session, FortiGatePlan.END); }
+            catch (RuntimeException ignored) { /* the session is closed next either way */ }
+            finally { safeDisconnect(session); }
+        }
+
+        // ---- CONFIRM: the former secondary answers as primary on its own address, the former primary agrees on its own.
+        state("FAILING_OVER", "CONFIRMING");
+        PairConfirmation confirmation = confirmPair(byId, approved, movesOk, pre.multiVdom(), roles, sentAt);
+        if (!confirmation.settled()) {
+            recordPairMeasurement(answer, null, confirmation, "NOT_CONFIRMED", secondary);
+            throw new Stop("SENT_NOT_CONFIRMED");
+        }
+        if (dispatch == null || !store.confirmDispatch(dispatch)) throw new Stop("OUTCOME_UNCERTAIN");
+        long settleSeconds = Math.max(0, (confirmation.settledAt() - sentAt) / 1_000_000_000L);
+        state("SWITCHED", "SWITCHED");
+
+        // ---- POSTCHECK: both members again; the new primary's traffic against the old primary's pre-check reading.
+        state("POSTCHECK", "POSTCHECK");
+        PairRead post = readPair(members, approved, movesOk, recordedPair);
+        List<Result> postResults = recordPair("post", post, refused, pre.views().get(ids.indexOf(primary)).observation());
+        recordPairMeasurement(answer, settleSeconds, confirmation, "CONFIRMED", secondary);
+        postcheckPair(post, postResults, roles);
+        state("DONE", "DONE", "SUCCEEDED", null, "NO_PROBLEMS_FOUND");
+    }
+
+    /** Both members' own reads of one phase, in device-id order, with the identity verdict and each member's VDOM mode. */
+    record PairRead(List<FgtPairChecks.MemberView> views, FgtPairChecks.Identity identity, Map<String, Boolean> multiVdom) {}
+
+    private PairRead readPair(List<FgtFailoverJobExecutor.PairMember> members, Map<Read, GateResolution.Known> approved, boolean movesOk,
+            Optional<com.securityexpert.nexus.ui2.persistence.device.HaPairIdentity> recordedPair) throws InterruptedException {
+        List<FgtPairChecks.MemberView> views = new ArrayList<>();
+        Map<String, Boolean> vdoms = new LinkedHashMap<>();
+        for (var m : members) {
+            Observation o;
+            try {
+                o = reader.collect(m.deviceId(), m.credentialRef(), approved, movesOk);
+            } catch (FgtReader.Stop unreachable) {
+                if (!"TRUSTED_CONNECTION_REQUIRED".equals(unreachable.code)) throw unreachable;
+                throw new Stop("MEMBER_UNREACHABLE", 1, !wrote);
+            }
+            vdoms.put(m.deviceId(), reader.lastMultiVdom());
+            views.add(new FgtPairChecks.MemberView(m.deviceId(), o, m.recordedSerial()));
+        }
+        return new PairRead(views, FgtPairChecks.identity(views.get(0), views.get(1), recordedPair), vdoms);
+    }
+
+    /** Evaluate and record one phase of the pair: one row per member; check 10 the primary's (post: against the old primary). */
+    private List<Result> recordPair(String phase, PairRead read, Map<Read, String> refused, Observation formerPrimaryPre) {
+        List<Result> evaluated = new ArrayList<>(FgtPairChecks.evaluate(read.views().get(0), read.views().get(1), read.identity()));
+        List<String> ids = read.views().stream().map(FgtPairChecks.MemberView::deviceId).toList();
+        if ("pre".equals(phase)) {
+            evaluated.replaceAll(r -> r.check() == 8 ? FgtPairChecks.withMarginWarning(r, store.secondsSinceLastFgtSwitch(ids),
+                FgtFailoverJobExecutor.margin(read.views())) : r);
+        }
+        Optional<FgtPairChecks.Roles> roles = read.identity().roles();
+        int active = roles.isEmpty() ? -1 : ids.indexOf(roles.get().primaryDeviceId());
+        TrafficArpCheck.Reading reading = active < 0 || read.views().get(active).observation().traffic() == null
+            ? TrafficArpCheck.Reading.NONE : read.views().get(active).observation().traffic();
+        TrafficArpCheck.Outcome traffic;
+        if (active < 0) {
+            traffic = TrafficArpCheck.notRead("ACTIVE_MEMBER_NOT_DETERMINED");
+        } else {
+            Optional<TrafficArpCheck.Previous> previous = formerPrimaryPre == null
+                ? TrafficArpCheck.previous(store, runId, FgtFailoverChecks.TRAFFIC_ARP) : previousOf(formerPrimaryPre);
+            traffic = TrafficArpCheck.evaluate(reading,
+                reading.trafficBytesPerSecond() == null && reading.arpEntries() == null ? Optional.empty() : previous);
+        }
+        Map<String, Object> trafficEvidence = new LinkedHashMap<>(traffic.evidence());
+        if (formerPrimaryPre != null && active >= 0) trafficEvidence.put("acrossMembers", true);
+        evaluated.add(new Result(FgtFailoverChecks.TRAFFIC_ARP, traffic.status(), traffic.reason(), trafficEvidence));
+        boolean multiVdom = read.multiVdom().values().stream().anyMatch(Boolean.TRUE::equals);
+        List<Result> results = FgtFailoverJobExecutor.withGateReasons(evaluated, refused, multiVdom);
+        FgtFailoverJobExecutor.writePairRows(store, runId, phase, ids, active, results);
+        return results;
+    }
+
+    private static Optional<TrafficArpCheck.Previous> previousOf(Observation pre) {
+        var r = pre.traffic();
+        if (r == null || r.trafficBytesPerSecond() == null || r.arpEntries() == null) return Optional.empty();
+        Map<String, Long> byVdom = null;
+        if (r.arpByVdom() != null) {
+            byVdom = new LinkedHashMap<>();
+            for (var e : r.arpByVdom().entrySet()) if (e.getValue() != null) byVdom.put(e.getKey(), e.getValue().longValue());
+        }
+        return Optional.of(new TrafficArpCheck.Previous(r.trafficBytesPerSecond(), r.arpEntries(), byVdom));
+    }
+
+    /** G1-G5 PASS, every blocking combined check PASS, override disabled on both members: the roles of this run. */
+    private FgtPairChecks.Roles precheckPair(PairRead pre, List<Result> results) {
+        if (!pre.identity().pass()) throw new Stop(pre.identity().reason(), 1, true);
+        for (Result r : results) if (r.blocking() && !"PASS".equals(r.status())) throw new Stop(r.reason(), r.check(), true);
+        for (var view : pre.views()) {
+            String override = view.observation().config() == null ? null : view.observation().config().settings().get("override");
+            if (!"disable".equals(override)) throw new Stop("OVERRIDE_NOT_DISABLED", 8, true);
+        }
+        return pre.identity().roles().orElseThrow(() -> new Stop("MEMBERS_NOT_RESOLVED", 1, true));
+    }
+
+    /** After the switch: G1-G5 again, both views show the swapped roles, every blocking combined check PASS. */
+    private void postcheckPair(PairRead post, List<Result> results, FgtPairChecks.Roles before) {
+        var now = post.identity().roles();
+        if (now.isEmpty() && !post.identity().pass()) throw new Stop("POSTCHECK_FAILED", 1, false);
+        if (now.isEmpty() || !now.get().primaryDeviceId().equals(before.secondaryDeviceId())
+                || !now.get().secondaryDeviceId().equals(before.primaryDeviceId()))
+            throw new Stop("UNEXPECTED_ROLES", 1, false);
+        for (Result r : results) if (r.blocking() && !"PASS".equals(r.status())) throw new Stop("POSTCHECK_FAILED", r.check(), false);
+    }
+
+    /** The counts of the pair's confirmation: per member, and whether each side was observed directly in the settled pass. */
+    record PairConfirmation(boolean settled, long settledAt, int polls, int unreachableNewPrimary, int unreachableFormerPrimary,
+            boolean newPrimaryDirect, boolean formerPrimaryDirect) {}
+
+    /** One member's read in a poll pass: its answering serial and its own HA status, or null when it could not be read. */
+    private record PollRead(Optional<String> answering, HaStatus ha) {}
+
+    private PairConfirmation confirmPair(Map<String, FgtFailoverJobExecutor.PairMember> byId, Map<Read, GateResolution.Known> approved,
+            boolean movesOk, Map<String, Boolean> vdoms, FgtPairChecks.Roles before, long sentAt) throws InterruptedException {
+        long budget = settings.confirmBudget().toNanos();
+        int polls = 0, unreachableNew = 0, unreachableFormer = 0;
+        boolean newSeen = false, formerSeen = false;
+        while (true) {
+            pause.sleep(settings.pollInterval());
+            if (nanos.now() - sentAt > budget)
+                return new PairConfirmation(false, 0, polls, unreachableNew, unreachableFormer, newSeen, formerSeen);
+            polls++;
+            // The former secondary first: it must itself answer as primary.
+            PollRead formerSecondary = poll(byId.get(before.secondaryDeviceId()), approved,
+                movesOk && Boolean.TRUE.equals(vdoms.get(before.secondaryDeviceId())));
+            PollRead formerPrimary = poll(byId.get(before.primaryDeviceId()), approved,
+                movesOk && Boolean.TRUE.equals(vdoms.get(before.primaryDeviceId())));
+            if (formerSecondary == null) unreachableNew++;
+            if (formerPrimary == null) unreachableFormer++;
+            // Each address keeps its pinned unit: any other serial stops at once (also the floating-address hazard of §1).
+            if (formerSecondary != null && formerSecondary.answering().isPresent()
+                    && !formerSecondary.answering().get().equals(before.secondarySerial()))
+                throw new Stop("MEMBER_IDENTITY_CHANGED", 1, false);
+            if (formerPrimary != null && formerPrimary.answering().isPresent()
+                    && !formerPrimary.answering().get().equals(before.primarySerial()))
+                throw new Stop("MEMBER_IDENTITY_CHANGED", 1, false);
+            // What each side showed on its own, for the measurement: never a confirmation by itself.
+            if (formerSecondary != null)
+                newSeen = newSeen || FgtFailoverExecutionJobExecutor.settled(formerSecondary.ha(), formerSecondary.answering(),
+                    new Pair(before.primarySerial(), before.secondarySerial()));
+            if (formerPrimary != null) formerSeen = formerSeen || FgtPairChecks.swappedView(formerPrimary.ha(), before);
+            if (formerSecondary == null || formerPrimary == null) continue;
+            boolean settled = FgtPairChecks.settled(formerSecondary.ha(), formerSecondary.answering(), formerPrimary.ha(),
+                formerPrimary.answering(), before);
+            if (settled) return new PairConfirmation(true, nanos.now(), polls, unreachableNew, unreachableFormer, true, true);
+        }
+    }
+
+    /** One fresh session to the member's own address: get system status and get system ha status; null when not read. */
+    private PollRead poll(FgtFailoverJobExecutor.PairMember member, Map<Read, GateResolution.Known> approved, boolean global) {
+        TransportSession session;
+        try {
+            session = reader.connect(member.deviceId(), member.credentialRef());
+        } catch (FgtReader.Stop notYet) {
+            return null;
+        } catch (RuntimeException notYet) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(notYet);
+            return null;
+        }
+        try {
+            if (global) reader.move(session, FortiGatePlan.CONFIG_GLOBAL);
+            Optional<String> answering = FortiGatePlan.parseStatus(reader.read(session, approved.get(Read.STATUS), Read.STATUS)
+                .filter(o -> o.contains("Version:")).orElse(null)).serial();
+            Optional<String> text = reader.read(session, approved.get(Read.HA_STATUS), Read.HA_STATUS);
+            HaStatus ha = FgtFailoverChecks.parseHaStatus(text.orElse(null));
+            reader.logShape(Read.HA_STATUS, text, text.isPresent() && !ha.recognised());
+            if (global) reader.move(session, FortiGatePlan.END);
+            return new PollRead(answering, ha);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new Stop("INTERRUPTED");
+        } catch (RuntimeException dropped) {
+            com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(dropped);
+            return null;
+        } finally {
+            safeDisconnect(session);
+        }
+    }
+
+    /** Check 11 of a pair: what the switch measured, observed directly on both members (derived values only). */
+    private void recordPairMeasurement(WriteAnswer answer, Long settleSeconds, PairConfirmation confirmation, String verdict,
+            String newPrimaryDeviceId) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("reason", "CONFIRMED".equals(verdict) ? "SWITCH_MEASURED" : "SWITCH_NOT_CONFIRMED");
+        body.put("writeAnswer", answer.name());
+        body.put("sessionDropped", answer.sessionDropped);
+        body.put("settleSeconds", settleSeconds == null ? "UNKNOWN" : settleSeconds);
+        body.put("polls", confirmation.polls());
+        body.put("unreachablePolls", confirmation.unreachableNewPrimary() + confirmation.unreachableFormerPrimary());
+        body.put("unreachablePollsNewPrimary", confirmation.unreachableNewPrimary());
+        body.put("unreachablePollsFormerPrimary", confirmation.unreachableFormerPrimary());
+        body.put("newPrimaryDirect", confirmation.newPrimaryDirect());
+        body.put("formerPrimaryDirect", confirmation.formerPrimaryDirect());
+        body.put("pollIntervalSeconds", settings.pollInterval().toSeconds());
+        body.put("budgetSeconds", settings.confirmBudget().toSeconds());
+        body.put("basis", FgtPairChecks.DIRECT_BASIS);
+        String json;
+        try { json = new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(body); }
+        catch (com.fasterxml.jackson.core.JsonProcessingException invalid) { throw new IllegalStateException("Derived projection unavailable"); }
+        store.check(runId, "post", newPrimaryDeviceId, null, MEASUREMENT, "CONFIRMED".equals(verdict) ? "PASS" : "UNKNOWN", json);
+        LOG.log(System.Logger.Level.INFO, "[FGT_FAILOVER_MEASURED] run={0} {1}", runId, json);
     }
 
     // ---- records ------------------------------------------------------------------------------------------------
