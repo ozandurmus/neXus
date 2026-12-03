@@ -217,7 +217,7 @@ class FortiGateLookupOracleTest {
             PolicySnapshot snapshot = snapshot(policies);
             assertTrue(snapshot.failures().isEmpty(), "seed " + seed + ": " + snapshot.failures());
             for (int i = 1; i < policies.size(); i++) if (policies.get(i).id() < policies.get(i - 1).id()) { nonAscending++; break; }
-            var prepared = PolicyLookup.prepare(snapshot, 250000);
+            var prepared = PolicyLookup.prepare(snapshot, 250000, ExpirySkip.NONE);
             for (int pair = 0; pair < 2; pair++)
                 for (int s = 0; s < 6; s++) for (int d = 0; d < 6; d++)
                     for (String proto : PROTOS) for (int port : PORTS) {

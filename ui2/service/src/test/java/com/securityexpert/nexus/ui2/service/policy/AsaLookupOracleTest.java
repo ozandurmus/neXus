@@ -174,7 +174,7 @@ class AsaLookupOracleTest {
             Bench bench = generate(seed);
             PolicySnapshot snapshot = AsaPolicyEvaluationTest.asa(bench.config());
             assertTrue(snapshot.failures().isEmpty(), "seed " + seed + ": " + snapshot.failures());
-            var prepared = PolicyLookup.prepare(snapshot, 250000);
+            var prepared = PolicyLookup.prepare(snapshot, 250000, ExpirySkip.NONE);
             for (String in : IFACES) for (String out : IFACES)
                 for (int s = 0; s < 6; s++) for (int d = 0; d < 6; d++)
                     for (String proto : PROTOS) for (int port : PORTS) {

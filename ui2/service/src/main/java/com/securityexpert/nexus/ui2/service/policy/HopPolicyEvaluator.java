@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.policy;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.function.Function;
 
@@ -29,6 +30,10 @@ import java.util.function.Function;
  * <li>{@code application-default} (decision D-5): matched on the application's default ports where the stored application
  * object carries them; such a match is never plain ALLOWED (caveat {@code APP_ID_ASSUMED}). Without stored ports, or with
  * application any, the rule stays unresolvable ({@code APP_DEFAULT_PORTS_NOT_STORED}).</li>
+ * <li>Expired schedules (PO decision 2026-12-01 08:25, item 8): the lookup leaves out a rule whose every time/schedule object is
+ * proven expired at the caller's {@code asOf} ({@link PolicyScheduleExpiry}, the same proof the Policy lookup uses); the
+ * verdict is computed over the remaining rules and {@link Verdict#expiredSkip()} names the skipped rules (capped) with the
+ * full count and the instant. Every other scheduled rule keeps today's answer (UNKNOWN).</li>
  * <li>Palo Alto default rules (§5): when no rule matches, the collected {@code intrazone-default}/{@code interzone-default}
  * override of a local (unmanaged) firewall decides; without it, or for a Panorama snapshot (the firewall level, which
  * takes precedence, is not collected, A0 §4c), the hop is UNKNOWN. A vendor default is never assumed.</li>
@@ -149,10 +154,18 @@ public final class HopPolicyEvaluator {
      * the API layer's job.
      */
     public record Verdict(String verdict, String reason, String detail, Map<String, Object> decidingRule,
-            List<Map<String, Object>> undecidableRules, List<Map<String, Object>> layers, List<String> caveats, List<String> notes) {
+            List<Map<String, Object>> undecidableRules, List<Map<String, Object>> layers, List<String> caveats, List<String> notes,
+            ExpiredSkip expiredSkip) {
         public Verdict {
             undecidableRules = List.copyOf(undecidableRules); layers = List.copyOf(layers);
             caveats = List.copyOf(new LinkedHashSet<>(caveats)); notes = List.copyOf(new LinkedHashSet<>(notes));
+        }
+        public Verdict(String verdict, String reason, String detail, Map<String, Object> decidingRule,
+                List<Map<String, Object>> undecidableRules, List<Map<String, Object>> layers, List<String> caveats, List<String> notes) {
+            this(verdict, reason, detail, decidingRule, undecidableRules, layers, caveats, notes, null);
+        }
+        Verdict withExpiredSkip(ExpiredSkip skip) {
+            return new Verdict(verdict, reason, detail, decidingRule, undecidableRules, layers, caveats, notes, skip);
         }
         static Verdict unknown(String reason, String detail, List<String> notes) {
             return new Verdict(UNKNOWN, reason, detail, null, List.of(), List.of(), List.of(), notes);
@@ -160,6 +173,18 @@ public final class HopPolicyEvaluator {
         public boolean plain() { return verdict.equals(ALLOWED) && caveats.isEmpty(); }
         public boolean decided() { return !verdict.equals(UNKNOWN); }
     }
+
+    /**
+     * The rules the access evaluation left out because every schedule they use is proven expired (PO decision 2026-12-01
+     * 08:25, item 8): at most {@link #EXPIRED_LISTED} rows (rule id, number, name), the full {@code total}, and the instant
+     * the schedules were judged at ({@code asOf}, ISO instant). A skipped rule never decides a verdict by itself.
+     */
+    public record ExpiredSkip(String asOf, int total, List<Map<String, Object>> rules) {
+        public ExpiredSkip {
+            rules = List.copyOf(rules);
+        }
+    }
+    public static final int EXPIRED_LISTED = PolicyLookup.EXPIRED_LISTED;
 
     /**
      * One hop: NAT, then access in the vendor order of §5. {@code preNatAccess} is always the access evaluation on the
@@ -170,18 +195,37 @@ public final class HopPolicyEvaluator {
             String egressZone, List<String> caveats, List<String> notes) {
         public Hop { caveats = List.copyOf(new LinkedHashSet<>(caveats)); notes = List.copyOf(new LinkedHashSet<>(notes)); }
         public boolean plain() { return verdict.equals(ALLOWED) && caveats.isEmpty(); }
+        /** The expired-schedule disclosure of the access evaluation ({@code null} when no access evaluation ran). */
+        public ExpiredSkip skippedExpired() {
+            if (preNatAccess != null && preNatAccess.expiredSkip() != null) return preNatAccess.expiredSkip();
+            return postNatAccess == null ? null : postNatAccess.expiredSkip();
+        }
     }
 
-    /** Prepare once per (snapshot, device); every tuple then reuses the device view and the normalized rules. */
-    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding) {
-        return prepare(snapshot, device, binding, DEFAULT_WORK);
+    /**
+     * Prepare once per (snapshot, device); every tuple then reuses the device view and the normalized rules.
+     * {@code asOf}: the instant every rule's schedules are judged at (the caller's, the same one the Policy lookup takes);
+     * {@code scheduleObjects}: the object map schedules are read from ({@code null} = the snapshot's own objects).
+     */
+    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf,
+            Map<String, PolicyObject> scheduleObjects) {
+        Objects.requireNonNull(asOf, "asOf");
+        return prepare(snapshot, device, binding, workLimit, ExpirySkip.at(asOf), scheduleObjects);
     }
-    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit) {
-        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit);
+    /** As above with the skip mode named: {@link ExpirySkip#NONE} evaluates every enabled rule (no hidden clock). */
+    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry,
+            Map<String, PolicyObject> scheduleObjects) {
+        Objects.requireNonNull(expiry, "expiry");
+        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, expiry, scheduleObjects);
+    }
+
+    /** The one-shot helpers below evaluate every enabled rule ({@link ExpirySkip#NONE}); a caller that skips expired rules prepares with its own instant. */
+    private static Prepared everyRule(PolicySnapshot snapshot, Device device, Binding binding) {
+        return prepare(snapshot, device, binding, DEFAULT_WORK, ExpirySkip.NONE, null);
     }
 
     public static Verdict security(PolicySnapshot snapshot, Device device, Binding binding, Tuple tuple, String ingressZone, String egressZone) {
-        return prepare(snapshot, device, binding).security(tuple, ingressZone, egressZone);
+        return everyRule(snapshot, device, binding).security(tuple, ingressZone, egressZone);
     }
 
     /**
@@ -190,7 +234,7 @@ public final class HopPolicyEvaluator {
      * UNKNOWN ({@link #CP_ACCESS_NAT_ORDER_UNKNOWN}). An UNKNOWN NAT makes the hop UNKNOWN: a translation may exist.
      */
     public static Hop checkPoint(PolicySnapshot snapshot, Device device, Binding binding, Tuple tuple) {
-        return prepare(snapshot, device, binding).checkPoint(tuple);
+        return everyRule(snapshot, device, binding).checkPoint(tuple);
     }
 
     /**
@@ -201,7 +245,7 @@ public final class HopPolicyEvaluator {
      */
     public static Hop paloAlto(PolicySnapshot snapshot, Device device, Tuple tuple, String ingressZone, String provisionalEgressZone,
             String egressInterface, Function<String, String> egressZoneFor) {
-        return prepare(snapshot, device, Binding.NONE).paloAlto(tuple, ingressZone, provisionalEgressZone, egressInterface, egressZoneFor);
+        return everyRule(snapshot, device, Binding.NONE).paloAlto(tuple, ingressZone, provisionalEgressZone, egressInterface, egressZoneFor);
     }
 
     public static final class Prepared {
@@ -212,15 +256,20 @@ public final class HopPolicyEvaluator {
         private final String vendor;
         private final View view;
         private final PolicyLookup.Prepared lookup;
-        private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit) {
-            this.snapshot = snapshot; this.device = device; this.binding = binding; this.workLimit = workLimit;
+        private final ExpirySkip expiry;
+        private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry, Map<String, PolicyObject> scheduleObjects) {
+            this.snapshot = snapshot; this.device = device; this.binding = binding; this.workLimit = workLimit; this.expiry = expiry;
             this.vendor = snapshot.metadata().vendor();
             this.view = Set.of("CP", "PAN").contains(vendor) ? view(snapshot, device, binding)
                 // The ASA and FortiGate snapshots are the device's (or VDOM's) own configuration: nothing to select per device.
                 : Set.of("ASA", "FGT").contains(vendor) ? new View(snapshot, Map.of(), Set.of(), true) : null;
-            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit);
+            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, expiry, scheduleObjects);
         }
         public PolicySnapshot snapshot() { return snapshot; }
+        /** Whether, and at which instant, this view leaves out rules whose schedules are proven expired. */
+        public ExpirySkip expirySkip() { return expiry; }
+        /** The instant this view judges schedules at; only valid when it skips expired rules ({@link ExpirySkip#active()}). */
+        public Instant asOf() { return expiry.asOf(); }
 
         public Verdict security(Tuple tuple, String ingressZone, String egressZone) {
             List<String> notes = new ArrayList<>(), caveats = new ArrayList<>();
@@ -244,20 +293,21 @@ public final class HopPolicyEvaluator {
                 if (reason != null) copy.put("pathReason", reason);
                 undecidable.add(copy);
             }
+            var skip = expiredSkip(body);
             String reason = reason(detail);
             if (vendor.equals("ASA") && ZONE_REQUIRED.equals(reason)) {
                 reason = ASA_INTERFACE_UNKNOWN;
             }
             if (!cp && verdict.equals(UNKNOWN) && undecidable.isEmpty() && deciding == null
                     && (PAN_DEFAULT_DETAILS.contains(detail))) {
-                return panDefault(ingressZone, egressZone, detail, caveats, notes);
+                return panDefault(ingressZone, egressZone, detail, caveats, notes).withExpiredSkip(skip);
             }
             Set<String> decidingIds = new HashSet<>();
             if (deciding != null) decidingIds.add((String) deciding.get("ruleId"));
             for (var layer : layers) if (layer.get("decidingRule") instanceof Map<?, ?> rule) decidingIds.add((String) rule.get("ruleId"));
             if (decidingIds.stream().anyMatch(view.appAssumed()::contains)) caveats.add(APP_ID_ASSUMED);
             if (!cp && !view.local() && deciding != null && PAN_POST.equals(deciding.get("sectionName"))) caveats.add(PAN_LOCAL_RULES_NOT_COLLECTED);
-            return new Verdict(verdict, reason, detail, deciding, undecidable, layers, caveats, notes);
+            return new Verdict(verdict, reason, detail, deciding, undecidable, layers, caveats, notes, skip);
         }
 
         /** NAT first match for this device (see {@link HopNatEvaluator}). */
@@ -377,6 +427,14 @@ public final class HopPolicyEvaluator {
         "no rule matched; interzone-default applies (deny by default, override not collected)");
     /** A placement no stored install-on reference equals: a CP rule whose install-on stays in the view is never bound. */
     private static final String DEVICE_PLACEMENT = "path-analysis:device";
+
+    /** The skipped-expired disclosure of a lookup body: the capped rows, the full count and the instant the schedules were judged at. */
+    @SuppressWarnings("unchecked")
+    private static ExpiredSkip expiredSkip(Map<String, Object> body) {
+        if (!(body.get("schedulesAsOf") instanceof String asOf) || !(body.get("skippedExpiredTotal") instanceof Integer total)) return null;
+        var rows = body.get("skippedExpiredRules") instanceof List<?> list ? (List<Map<String, Object>>) list : List.<Map<String, Object>>of();
+        return new ExpiredSkip(asOf, total, rows);
+    }
 
     private static String reason(String detail) {
         if (detail == null) return LOOKUP_UNKNOWN;

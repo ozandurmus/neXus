@@ -145,6 +145,22 @@ class PathPolicyBinderTest {
         assertFalse(first.prepared() == changed.prepared());
     }
     @Test
+    void thePreparedViewJudgesSchedulesAtTheQueryInstantAndIsRebuiltWhenThatInstantMovesOn() {
+        var cp = PathGoldenAccess.cpChain("dev-t04");
+        var catalog = new InMemoryPathPolicyCatalog().add(cp);
+        var binder = new PathPolicyBinder(catalog);
+        var t04 = node(TopologyInput.VENDOR_CHECK_POINT, "physical", "dev-t04");
+        var first = (HopPolicySource.Bound) binder.forQuery(NOW).policyFor(t04);
+        assertEquals(NOW, first.prepared().asOf(), "the evaluation instant is the query's, not the clock's");
+        var soon = (HopPolicySource.Bound) binder.forQuery(NOW.plusSeconds(300)).policyFor(t04);
+        assertSame(first.prepared(), soon.prepared(), "within the reuse window the prepared view is kept");
+        var later = NOW.plus(PathPolicyBinder.PREPARED_REUSE).plusSeconds(60);
+        var rebuilt = (HopPolicySource.Bound) binder.forQuery(later).policyFor(t04);
+        assertFalse(first.prepared() == rebuilt.prepared(), "an old view is not reused for a much later query");
+        assertEquals(later, rebuilt.prepared().asOf());
+    }
+
+    @Test
     void aCiscoAsaUnitBindsItsOwnConfigurationPolicyInThePhysicalContextOnly() {
         var asa = com.securityexpert.nexus.ui2.policy.asa.AsaPolicyMapper.map("dev-asa-1", "Cisco ASA dev-asa-1",
                 "2026-11-04T05:00:00Z", "artefact", com.securityexpert.nexus.ui2.policy.asa.AsaConfigPolicyParser.parse(

@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.policy;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyNormalization.*;
+import java.time.Instant;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -54,8 +55,15 @@ public final class PolicyLookup {
     private record Entry(Section section, Rule rule, Match match, int layer, Partial prior) {
         Entry(Section section, Rule rule, Match match, int layer) { this(section, rule, match, layer, null); }
     }
-    private record Evaluation(List<Entry> entries, List<Integer> layers, Asa asa) {
-        Evaluation(List<Entry> entries, List<Integer> layers) { this(entries, layers, null); }
+    /** Rules left out of the evaluation because every schedule they reference is proven expired: up to {@link #EXPIRED_LISTED} rows and the full count. */
+    private record Expired(List<Map<String, Object>> rows, int total) {
+        static final Expired NONE = new Expired(List.of(), 0);
+    }
+    /** At most this many skipped-expired rule rows are listed in a result; the count is always complete. */
+    static final int EXPIRED_LISTED = 50;
+    private record Evaluation(List<Entry> entries, List<Integer> layers, Asa asa, Expired expired) {
+        Evaluation(List<Entry> entries, List<Integer> layers) { this(entries, layers, null, Expired.NONE); }
+        Evaluation(List<Entry> entries, List<Integer> layers, Asa asa) { this(entries, layers, asa, Expired.NONE); }
     }
     /**
      * Normalization work for one ASA access list, spent once per list and prepared lookup. An ASA policy can hold tens of
@@ -87,35 +95,62 @@ public final class PolicyLookup {
         if (value == null || value.length() > 18 || !QUERY_ADDRESS.matcher(value).matches()) throw invalid();
         long[] range = PolicyRuleQuery.interval(value); return new Range(range[0], range[1]);
     }
-    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit) {
-        return prepare(snapshot, workLimit).evaluate(query);
+    /** {@code asOf}: the instant a rule's schedule is judged at (a rule whose schedules are all proven expired then is skipped). */
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf) {
+        return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf), null);
     }
-    /** Normalize once for a streamed sample; every row still uses the same first-match evaluator and budget. */
-    public static Prepared prepare(PolicySnapshot snapshot, int workLimit) { return new Prepared(snapshot, workLimit); }
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip) {
+        return evaluate(snapshot, query, workLimit, skip, null);
+    }
+    /**
+     * {@code scheduleObjects}: the object map a rule's schedules are read from (for Check Point the snapshot objects joined with
+     * the domain inventory, as the rule viewer reads them); {@code null} reads the snapshot's own objects. It decides only
+     * whether a rule is skipped as expired and never reaches the result.
+     */
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
+        return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf), scheduleObjects);
+    }
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+        return prepare(snapshot, workLimit, skip, scheduleObjects).evaluate(query);
+    }
+    /** Normalize once for a streamed sample; every row still uses the same first-match evaluator and budget. An expired schedule stays expired, so the prepared lookup keeps its instant for every row. */
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, Instant asOf) { return prepare(snapshot, workLimit, ExpirySkip.at(asOf), null); }
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip) { return prepare(snapshot, workLimit, skip, null); }
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+        return new Prepared(snapshot, workLimit, skip, scheduleObjects == null ? snapshot.objects() : scheduleObjects);
+    }
     public static final class Prepared {
         private final PolicySnapshot snapshot;
         private final int workLimit;
         private final Evaluation evaluation;
         private final String problem;
-        private Prepared(PolicySnapshot snapshot, int workLimit) {
-            if (workLimit < 0) throw invalid();
-            this.snapshot = snapshot;
+        private final ExpirySkip skip;
+        private Prepared(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+            if (workLimit < 0 || skip == null) throw invalid();
+            this.snapshot = snapshot; this.skip = skip;
             var budget = new Budget(workLimit);
             Evaluation parsed = null; String failure = null;
-            try { parsed = entries(snapshot, budget); }
+            try { parsed = entries(snapshot, budget, skip, scheduleObjects); }
             catch (Unknown unknown) { failure = unknown.getMessage(); }
             evaluation = parsed; problem = failure; this.workLimit = Math.max(0, budget.left[0]);
         }
         public PolicyResponse evaluate(Query query) {
-            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem);
+            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, skip);
         }
     }
-    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem) {
+    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, ExpirySkip skip) {
         var budget = new Budget(workLimit);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("policyId", snapshot.metadata().id()); result.put("collectedAt", snapshot.metadata().collectedAt());
         result.put("query", query.view()); result.put("limitations", LIMITATIONS);
         result.put("layers", List.of()); result.put("decidingRule", null); result.put("undecidableRules", List.of()); result.put("parts", List.of());
+        // The instant schedules were judged at, and the rules skipped as proven expired (capped; the total is complete).
+        // An evaluation that skips nothing (historical traffic) carries none of these fields: its result is what it always was.
+        if (skip.active()) {
+            result.put("schedulesAsOf", skip.asOf().toString());
+            result.put("skippedExpiredRules", evaluation == null ? List.of() : evaluation.expired().rows());
+            result.put("skippedExpiredTotal", evaluation == null ? 0 : evaluation.expired().total());
+        }
         try {
             if (!snapshot.failures().isEmpty()) throw new Unknown("snapshot collection incomplete");
             if ((!query.context().isEmpty() || snapshot.metadata().vendor().equals("PAN") && !query.target().isEmpty()) && snapshot.metadata().targets().stream().noneMatch(t ->
@@ -154,10 +189,11 @@ public final class PolicyLookup {
         }
         return new PolicyResponse(result);
     }
-    private static Evaluation entries(PolicySnapshot snapshot, Budget budget) {
+    private static Evaluation entries(PolicySnapshot snapshot, Budget budget, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
         var resolver = new Resolver(snapshot.objects(), budget); List<Entry> entries = new ArrayList<>();
         var scope = new EvaluationScope<Object>(snapshot.metadata(), () -> null); Set<String> sectionIds = new HashSet<>();
         Set<String> ruleIds = new HashSet<>(); var cpLayers = new CpLayers();
+        List<Map<String, Object>> expiredRows = new ArrayList<>(); int expiredTotal = 0;
         Set<Integer> layers = new LinkedHashSet<>();
         Set<String> inlineParents = new HashSet<>();
         Map<String, Integer> asaLists = new LinkedHashMap<>();
@@ -192,12 +228,18 @@ public final class PolicyLookup {
                 if (!ruleIds.add(rule.id())) throw new Unknown("unsupported evaluation scope");
                 if (rule.action().equals("Apply Layer")) inlineParents.add(rule.id());
                 if (Boolean.FALSE.equals(rule.enabled())) continue;
+                // Only a rule whose every schedule is proven past its end cannot match; any other schedule keeps the rule's own answer.
+                if (skip.active() && PolicyScheduleExpiry.provenExpired(scheduleObjects, rule, skip.asOf(), budget)) {
+                    expiredTotal++;
+                    if (expiredRows.size() < EXPIRED_LISTED) expiredRows.add(Map.of("ruleId", rule.id(), "number", rule.number(), "name", rule.name()));
+                    continue;
+                }
                 entries.add(new Entry(section, rule, normalize(snapshot, section, rule, resolver, true), layer));
             }
         }
-        if (snapshot.metadata().vendor().equals("ASA")) return new Evaluation(entries, List.of(), asaInterfaces(snapshot, asaLists, asaSections));
+        if (snapshot.metadata().vendor().equals("ASA")) return new Evaluation(entries, List.of(), asaInterfaces(snapshot, asaLists, asaSections), new Expired(List.copyOf(expiredRows), expiredTotal));
         if (sectionIds.isEmpty()) throw new Unknown("unsupported evaluation scope");
-        return new Evaluation(entries, List.copyOf(layers));
+        return new Evaluation(entries, List.copyOf(layers), null, new Expired(List.copyOf(expiredRows), expiredTotal));
     }
     private static List<Range> partitions(Range query, List<Entry> entries, int index, Budget budget) {
         TreeSet<Long> cuts = new TreeSet<>(List.of(query.start(), query.end() + 1));
@@ -452,7 +494,7 @@ public final class PolicyLookup {
             if (list == null) throw new Unknown("analysis budget");
             entries.addAll(list);
         }
-        return new Evaluation(entries, List.of(), asa);
+        return new Evaluation(entries, List.of(), asa, evaluation.expired());
     }
     /** The binding an ASA access-group section stands for, proven by the mapper's opaque section id, or null. */
     private static String asaBinding(PolicySnapshot snapshot, Section section) {

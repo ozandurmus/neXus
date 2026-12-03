@@ -68,7 +68,8 @@ public interface RouLedgerRepository {
 
     /** A registry row as stored. */
     record StoredUpload(String uploadId, String scope, LocalDate day, List<String> gatewaySet, String variant, String digestSha256,
-            String status, long rowCount, long attributedCount, long unattributableCount, long notInSnapshotCount) {}
+            String status, long rowCount, long attributedCount, long unattributableCount, long notInSnapshotCount,
+            List<String> coveredGateways) {}
 
     /** One rule or rule-object row of the ledger: folded cumulative rows plus the live daily rows. */
     record UsageRow(String ruleKey, Dimension dimension, String objectId, Instant firstSeen, Instant lastSeen, long flowCount,
@@ -101,7 +102,16 @@ public interface RouLedgerRepository {
      * written. A sealed day: {@link UploadOutcome#DAY_SEALED}, nothing written. The uploader of the registry row is
      * {@code actor}.
      */
-    UploadResult putUpload(String actor, Upload upload, List<DailyRow> daily, List<ValueSetRow> valueSets, LocalDate today);
+    default UploadResult putUpload(String actor, Upload upload, List<DailyRow> daily, List<ValueSetRow> valueSets, LocalDate today) {
+        return putUpload(actor, upload, List.of(), daily, valueSets, today);
+    }
+
+    /**
+     * As {@link #putUpload(String, Upload, List, List, LocalDate)}, and stores {@code coveredGateways}: the device ids the
+     * day's log rows resolved to ({@code RouLedgerDayCoverage.Result#coveredGateways}). An empty list covers no gateway.
+     */
+    UploadResult putUpload(String actor, Upload upload, List<String> coveredGateways, List<DailyRow> daily,
+            List<ValueSetRow> valueSets, LocalDate today);
 
     /** The registry rows of one scope and day (several when disjoint gateway sets were uploaded). */
     List<StoredUpload> uploadsOfDay(String scope, LocalDate day);
