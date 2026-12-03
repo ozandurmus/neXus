@@ -44,7 +44,7 @@ class AsaInterfaceNamesTest {
                 "Port-channel1.100", "dmz",
                 "Vlan200", "mgmt"), AsaInterfaceNames.table(s));
         // The interface table still answers the lookup (the added physical value is not an unknown key).
-        var lookup = PolicyLookup.evaluate(s, new PolicyLookup.Query("192.0.2.5", "198.51.100.9", "tcp/443", "dmz", "outside", null, null), 250000).body();
+        var lookup = PolicyLookup.evaluate(s, new PolicyLookup.Query("192.0.2.5", "198.51.100.9", "tcp/443", "dmz", "outside", null, null), 250000, ExpirySkip.NONE).body();
         assertEquals(PolicyLookup.ASA_LEVEL_ALLOW, lookup.get("lookupReason"));
     }
 

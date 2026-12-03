@@ -164,6 +164,10 @@ public final class PathResultView {
         }).orElse(null));
         m.put("security", h.security().map(s -> security(s, ruleIdentity)).orElse(null));
         m.put("post_nat_security", h.postNatSecurity().map(s -> security(s, ruleIdentity)).orElse(null));
+        // The rules the access evaluation left out as proven expired, and the instant that was judged at.
+        m.put("skipped_expired_rules", h.skippedExpired().map(k -> skippedRules(k.rules(), ruleIdentity)).orElse(List.of()));
+        m.put("skipped_expired_total", h.skippedExpired().map(k -> k.total()).orElse(0));
+        m.put("skipped_expired_as_of", h.skippedExpired().map(k -> k.asOf()).orElse(null));
         m.put("policy_stale", h.policyStale());
         m.put("policy_collected_at", h.policyCollectedAt().map(Object::toString).orElse(null));
         m.put("own_verdict", h.ownVerdict());
@@ -216,6 +220,23 @@ public final class PathResultView {
         m.put("deciding_rule", s.decidingRule().map(r -> rule(r, ruleIdentity)).orElse(null));
         m.put("undecidable_rules", rules(s.undecidableRules(), ruleIdentity));
         return m;
+    }
+
+    /** Id, number and name of a skipped rule only; a caller without {@code policy_read} gets the count and no identity. */
+    private static List<Map<String, Object>> skippedRules(List<Map<String, Object>> rows, boolean ruleIdentity) {
+        List<Map<String, Object>> out = new ArrayList<>(rows.size());
+        for (Map<String, Object> r : rows) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            if (ruleIdentity) {
+                m.put("rule_id", text(r.get("ruleId")));
+                m.put("rule_number", r.get("number") instanceof Number n ? n : null);
+                m.put("rule_name", text(r.get("name")));
+            } else {
+                m.put("rule_identity", RULE_WITHHELD);
+            }
+            out.add(m);
+        }
+        return out;
     }
 
     private static List<Map<String, Object>> rules(List<Map<String, Object>> rules, boolean ruleIdentity) {

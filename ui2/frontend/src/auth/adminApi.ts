@@ -2794,8 +2794,12 @@ export interface PolicyLookupDecision {
   verdict: "ALLOWED" | "DENIED" | "PARTIAL" | "UNKNOWN"; lookupReason: string;
   decidingRule: PolicyLookupRule | null; undecidableRules: PolicyLookupRule[];
 }
+/** A rule the lookup left out because every schedule it names is proven expired (skippedExpiredTotal counts all of them; the rows are capped). */
+export interface PolicyLookupSkippedRule { ruleId: string; number: number; name: string }
 export interface PolicyLookupResult extends PolicyLookupDecision {
   policyId: string; collectedAt: string; limitations: string;
+  /** The instant rule schedules were judged at (absent from a result stored before it existed). */
+  schedulesAsOf?: string; skippedExpiredRules?: PolicyLookupSkippedRule[]; skippedExpiredTotal?: number;
   query: { querySource: string; queryDestination: string; queryService: string };
   parts: (PolicyLookupDecision & { querySource: string; queryDestination: string })[];
 }

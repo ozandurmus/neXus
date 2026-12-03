@@ -115,7 +115,7 @@ public final class PolicyPrivacy {
         if (key.equals("observedSource") || key.equals("observedDestination"))
             return text.matches("[0-9.]+(?:/[0-9]{1,2})?") ? ips.maskText(text) : "Withheld in AIView";
         if (key.equals("observedService")) return text.matches("(?:tcp|udp)/[0-9]{1,5}(?:-[0-9]{1,5})?") ? text : "UNKNOWN";
-        if (Set.of("periodStart", "periodEnd", "firstTime", "lastTime").contains(key)) {
+        if (Set.of("periodStart", "periodEnd", "firstTime", "lastTime", "schedulesAsOf").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return ""; }
         }
         if (key.equals("objectReason")) return objectUsageReason(text);

@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.pathanalysis.query;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -41,6 +42,11 @@ public final class StoredPathPolicyCatalog implements PathPolicyCatalog {
     @Override
     public List<PolicyCollectionRepository.TargetBinding> bindings(String policyId) {
         return collections.targetBindings(policyId);
+    }
+
+    @Override
+    public Map<String, PolicySnapshot.PolicyObject> scheduleObjects(PolicySnapshot snapshot) {
+        return policies.scheduleObjects(snapshot);
     }
 
     @Override

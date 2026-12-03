@@ -205,6 +205,35 @@ export function ruleLabel(rule: PathRule): string {
   return [number, name, rule.section_name, rule.action].filter(Boolean).join(" · ");
 }
 
+/** At most this many skipped rules are named on a hop; the rest is "+N more". */
+export const SKIPPED_EXPIRED_NAMED = 10;
+
+export interface SkippedExpiredNote {
+  /** `N rule(s) skipped: every schedule they use had ended as of` -- the instant follows it. */
+  readonly lead: string;
+  readonly asOf: string | null;
+  readonly named: readonly string[];
+  /** Rules counted in the total that are not named (past the cap, or withheld from a caller without policy_read). */
+  readonly more: number;
+  readonly total: number;
+}
+
+/**
+ * The line a hop prints when its policy evaluation left out rules whose every schedule had ended (PO decision 2026-12-01
+ * 08:25 item 8). `null` = nothing was skipped, so nothing is printed. The count is the server's full total, never the
+ * length of the capped list; a rule without identity (withheld) is counted, not named.
+ */
+export function skippedExpiredNote(hop: Pick<PathHop, "skipped_expired_rules" | "skipped_expired_total" | "skipped_expired_as_of">): SkippedExpiredNote | null {
+  const rows = hop.skipped_expired_rules ?? [];
+  const total = Math.max(hop.skipped_expired_total ?? 0, rows.length);
+  if (total <= 0) return null;
+  const named = rows.filter((r) => r.rule_identity === undefined).slice(0, SKIPPED_EXPIRED_NAMED).map((r) => {
+    const number = r.rule_number != null ? `#${r.rule_number}` : null;
+    return [number, r.rule_name || (number ? null : "Unnamed rule")].filter(Boolean).join(" · ");
+  });
+  return { lead: `${total} rule(s) skipped: every schedule they use had ended as of`, asOf: hop.skipped_expired_as_of ?? null, named, more: total - named.length, total };
+}
+
 /** A decided hop whose rule is not in the body: the server withheld it (fail-closed rule map, or a masked view). */
 export function ruleWithheld(verdict: string, rule: PathRule | null | undefined): boolean {
   return (verdict === "ALLOWED" || verdict === "DENIED") && !rule;
