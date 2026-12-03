@@ -1269,6 +1269,15 @@
       "priority": "P1",
       "target": "PO record 2026-11-26 Q4 and Q6 safeguard 4",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_rule_table_seen_in_logs",
+      "category": "policy",
+      "title": "ROU ledger: the policy rule table shows 'Seen in logs' from the usage ledger beside the counter columns",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT section 13",
+      "note": ""
     }
   ]
 }

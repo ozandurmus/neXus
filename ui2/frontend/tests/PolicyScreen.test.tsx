@@ -1063,3 +1063,33 @@ it("shows one top scope bar: Policy heading, the picker label of the open policy
   expect(within(bar).getByText("Management intent · not runtime")).toBeInTheDocument();
   expect(screen.queryByRole("navigation", { name: "Management policies" })).toBeNull();
 });
+
+// ---- rule table: log evidence of the visible page is read after the page renders and never blocks the table
+function ledgerFetch(answer: (url: string) => Response) {
+  const base = mockFetch();
+  const ledgerUrls: string[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (input: string, init?: RequestInit) => {
+    if (input.includes("/rule-usage-ledger/rules")) { ledgerUrls.push(input); return answer(input); }
+    return (base as unknown as (input: string, init?: RequestInit) => Promise<Response>)(input, init);
+  }));
+  return ledgerUrls;
+}
+it("reads the ledger for the rule ids of the visible page and shows Seen in logs beside the counters", async () => {
+  const urls = ledgerFetch(() => new Response(JSON.stringify({ countedWords: ["COVERED"], rules: [{ ruleId: "rule-1", state: "SEEN", reason: null, lastSeen: "2026-10-02T09:15:00Z", firstSeen: "2026-09-20T01:00:00Z",
+    flowCount: 12, daysSeen: 2, coveredDays: 3, calendarSpanDays: 4, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false }] }), { status: 200, headers: { "X-Nexus-Masked": "true" } }));
+  mount(); await navigate();
+  const table = await screen.findByRole("region", { name: "Policy rulebase" });
+  expect(await within(table).findByText("Last seen 2026-10-02")).toBeInTheDocument();
+  expect(within(table).getByText("3 covered days", { exact: false })).toBeInTheDocument();
+  expect(within(table).getByRole("columnheader", { name: "Hits and last hit (counter)" })).toBeInTheDocument();
+  expect(urls.length).toBeGreaterThan(0);
+  expect(new URL(urls[0], "https://example.invalid").searchParams.getAll("rule")).toEqual(["rule-1"]);
+  expect(urls[0]).toContain("/api/v2/policy/policies/policy-1/rule-usage-ledger/rules?");
+});
+it("a failed ledger call leaves the rule table intact and says Log evidence unavailable", async () => {
+  ledgerFetch(() => new Response(JSON.stringify({ error: "BOOM" }), { status: 500 }));
+  mount(); await navigate();
+  const table = await screen.findByRole("region", { name: "Policy rulebase" });
+  expect(await within(table).findByText("Log evidence unavailable")).toBeInTheDocument();
+  expect(within(table).getByRole("row", { name: /Rule 1:/ })).toBeInTheDocument();
+});

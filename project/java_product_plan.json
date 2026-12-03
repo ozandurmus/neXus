@@ -544,6 +544,7 @@
     "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_rule_table_seen_in_logs": "java_feature",
     "rule_object_usage__cp_enclosing_group_resolution": "java_feature",
     "aci_segmentation_step1__segment_list_last_verdict": "java_feature",
     "aci_segmentation_step1__log_rule_disagrees": "java_feature",

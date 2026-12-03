@@ -74,7 +74,9 @@ class PolicyCliParityTest {
 
     private static List<Extra> extraCommands() {
         return List.of(new Extra(new String[] {"policy-rule-usage-coverage", POLICY, "K1"}, "RuleUsageCoverageController.java",
-            "/api/v2/policy/policies/{id}/rule-usage-coverage"));
+            "/api/v2/policy/policies/{id}/rule-usage-coverage"),
+            new Extra(new String[] {"policy-rule-usage-ledger-rules", POLICY, "R1"}, "RuleUsageLedgerRulesController.java",
+            "/api/v2/policy/policies/{id}/rule-usage-ledger/rules"));
     }
 
     private static String normalised(String method, String uri) {
@@ -192,6 +194,9 @@ class PolicyCliParityTest {
             // The ledger coverage route lives in RuleUsageCoverageController (see extraCommands); its query names are checked here.
             assertEquals("rule=K1", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1").query());
             assertEquals("rule=K1&since=2026-11-01", one(cli, seen, "policy-rule-usage-coverage", POLICY, "K1", "2026-11-01").query());
+            // The ledger rule-table route lives in RuleUsageLedgerRulesController (see extraCommands); the id is the snapshot rule id.
+            assertEquals("rule=R1", one(cli, seen, "policy-rule-usage-ledger-rules", POLICY, "R1").query());
+            assertEquals("rule=a%26b%3Dc", one(cli, seen, "policy-rule-usage-ledger-rules", POLICY, "a&b=c").query());
             assertEquals("ruleId=a%26b%3Dc", one(cli, seen, "policy-rule", POLICY, "a&b=c").query());
             assertEquals("ruleId=R1&days=5", one(cli, seen, "policy-rule", POLICY, "R1", "5").query());
             assertEquals("findingClass=SHADOWED&days=9", one(cli, seen, "policy-hygiene-csv", POLICY, "SHADOWED", "-", "9").query());
@@ -239,6 +244,8 @@ class PolicyCliParityTest {
                 new String[] {"policy-rule", POLICY},
                 new String[] {"policy-rule-usage-coverage", POLICY},
                 new String[] {"policy-rule-usage-coverage", "not-an-id", "K1"},
+                new String[] {"policy-rule-usage-ledger-rules", POLICY},
+                new String[] {"policy-rule-usage-ledger-rules", "not-an-id", "R1"},
                 new String[] {"policy-device"},
                 new String[] {"policy-device", "not-an-id"},
                 new String[] {"policy-object", "not-an-id"},
