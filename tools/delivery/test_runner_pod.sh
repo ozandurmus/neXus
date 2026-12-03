@@ -154,12 +154,17 @@ governance_files=(tools/tests/test_live_project_governance.py tools/tests/test_p
 if [ "${TEST_PYTEST:-0}" = 1 ] || [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   [ -x "$python_bin" ] || { error_line ERROR no_python; exit 2; }
   py_path="$(dirname "$python_bin"):$PATH"
-  mkdir -p "$scratch/home"
+  mkdir -p "$scratch/home" "$scratch/pytest_tmp"
+  chmod 0700 "$scratch/pytest_tmp"
+  chmod g-s "$scratch/pytest_tmp" 2>/dev/null || true
+  printf '[safe]\n\tdirectory = *\n' > "$scratch/gitconfig"
+  py_unset=(-u TEST_JAVA -u TEST_GRADLE_TASKS -u TEST_INTEGRATION -u TEST_VITEST -u TEST_TSC -u TEST_PYTEST -u TEST_GOVERNANCE -u TEST_CPU_LIMIT -u TEST_VITEST_POOL -u TEST_PYTHON -u TEST_WORKSPACE -u TEST_RUNNER_SEED -u TEST_SCRATCH -u TEST_GRADLE_BIN -u TEST_NODE_MODULES)
   pytest_base=("$python_bin" -m pytest -q -p no:cacheprovider -o junit_family=xunit2)
   if [ ! -e "$workspace/.git" ] && command -v git >/dev/null 2>&1; then
     at=@
-    ( cd "$workspace" && HOME="$scratch/home" git init -q && HOME="$scratch/home" git add -A && \
-      HOME="$scratch/home" git -c user.name=runner -c "user.email=runner${at}pod.invalid" commit -q -m snapshot ) >"$scratch/snapshot.log" 2>&1 || true
+    ( cd "$workspace" && GIT_CONFIG_GLOBAL="$scratch/gitconfig" HOME="$scratch/home" git init -q && \
+      GIT_CONFIG_GLOBAL="$scratch/gitconfig" HOME="$scratch/home" git add -A && \
+      GIT_CONFIG_GLOBAL="$scratch/gitconfig" HOME="$scratch/home" git -c user.name=runner -c "user.email=runner${at}pod.invalid" commit -q -m snapshot ) >"$scratch/snapshot.log" 2>&1 || true
   fi
 fi
 
@@ -215,14 +220,14 @@ if [ "${TEST_TSC:-0}" = 1 ]; then
 fi
 if [ "${TEST_GOVERNANCE:-0}" = 1 ]; then
   run_phase governance "$scratch/governance.log" "$results/governance-junit.xml" -- \
-    in_dir "$workspace" env PATH="$py_path" HOME="$scratch/home" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" --junitxml="$results/governance-junit.xml" \
+    in_dir "$workspace" env "${py_unset[@]}" PATH="$py_path" HOME="$scratch/home" TMPDIR="$scratch/pytest_tmp" GIT_CONFIG_GLOBAL="$scratch/gitconfig" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" --junitxml="$results/governance-junit.xml" \
     "${governance_files[@]}" &
 fi
 if [ "${TEST_PYTEST:-0}" = 1 ]; then
   ignores=()
   for file in tools/tests/test_orchestrator_dashboard_browser.py "${governance_files[@]}"; do ignores+=("--ignore=$file"); done
   run_phase pytest "$scratch/pytest.log" "$results/pytest-junit.xml" -- \
-    in_dir "$workspace" env PATH="$py_path" HOME="$scratch/home" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" -n "${cpu_share:-2}" --dist worksteal \
+    in_dir "$workspace" env "${py_unset[@]}" PATH="$py_path" HOME="$scratch/home" TMPDIR="$scratch/pytest_tmp" GIT_CONFIG_GLOBAL="$scratch/gitconfig" PYTHONDONTWRITEBYTECODE=1 "${pytest_base[@]}" -n "${cpu_share:-2}" --dist worksteal \
     --junitxml="$results/pytest-junit.xml" "${ignores[@]}" &
 fi
 wait

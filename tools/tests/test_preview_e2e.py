@@ -1492,6 +1492,9 @@ def jobs_ddl_database():
     ddl = 'CREATE TABLE jobs (' + ','.join(declarations) + ')'
     ddl = ddl.replace('::jsonb', '').replace('DEFAULT now()', 'DEFAULT CURRENT_TIMESTAMP')
     ddl = re.sub(r'(\w+)\s+~\s+', r'\1 REGEXP ', ddl)
+    # SQLite < 3.39 (including RHEL/UBI 9's 3.34) lacks IS [NOT] DISTINCT FROM; SQLite IS / IS NOT is identical.
+    ddl = re.sub(r'\bIS\s+NOT\s+DISTINCT\s+FROM\b', 'IS', ddl, flags=re.I)
+    ddl = re.sub(r'\bIS\s+DISTINCT\s+FROM\b', 'IS NOT', ddl, flags=re.I)
     connection = sqlite3.connect(':memory:')
     connection.create_function('regexp', 2, lambda pattern, value: value is not None and bool(re.search(pattern, value)))
     connection.execute(ddl)
