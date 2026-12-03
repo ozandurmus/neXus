@@ -151,6 +151,27 @@ class PolicyObjectUsageTest {
         assertEquals(false, masked.get("usageComplete"));
     }
 
+    /** PANINV-21: the sentence names what is not collected (NAT is collected), every new reason is in the closed vocabulary and passes AIView. */
+    @Test void panRulebaseSentenceMatchesWhatIsCountedAndEveryNewReasonPassesPrivacy() {
+        assertFalse(PolicyDomainIndex.PAN_RULEBASES.contains("NAT"), "security, NAT and default rules are collected and counted");
+        assertTrue(PolicyDomainIndex.PAN_RULEBASES.contains("Decryption") && PolicyDomainIndex.PAN_RULEBASES.contains("not collected"));
+        var names = new TopologyNamePseudonymizer(new byte[32]); var ips = new SubnetPreservingIpMasker(new byte[32]);
+        var reasons = List.of(PolicyDomainIndex.PAN_RULEBASES, PolicyDomainIndex.PAN_OBJECT_TAGS, PolicyDomainIndex.PAN_OUTSIDE_READS);
+        assertTrue(PolicyDomainIndex.REASONS.containsAll(reasons));
+        assertEquals(reasons, PanObjectInsights.USAGE_GAPS);
+        var masked = (Map<?, ?>) PolicyPrivacy.mask(Map.of("usageReasons", reasons), "", names, ips);
+        assertEquals(reasons, masked.get("usageReasons"));
+        // The not-evaluated sentences are evidence the projection passes; a sentence outside the closed set never does.
+        for (String sentence : PanObjectInsights.NOT_EVALUABLE_REASONS) {
+            assertTrue(PolicyInsights.EVIDENCE.contains(sentence), sentence);
+            assertEquals(List.of(sentence), ((Map<?, ?>) PolicyPrivacy.mask(Map.of("evidence", List.of(sentence)), "", names, ips)).get("evidence"));
+        }
+        assertEquals(List.of("Evidence withheld in AIView."), ((Map<?, ?>) PolicyPrivacy.mask(Map.of("evidence", List.of("FW-TANGO-04 is unused")), "", names, ips)).get("evidence"));
+        assertEquals(List.of(PanObjectInsights.INDICATED_EVIDENCE), ((Map<?, ?>) PolicyPrivacy.mask(Map.of("evidence", List.of(PanObjectInsights.INDICATED_EVIDENCE)), "", names, ips)).get("evidence"));
+        assertEquals(PolicyInsights.PAN_OBJECTS_NOTE, ((Map<?, ?>) PolicyPrivacy.mask(Map.of("countsNote", PolicyInsights.PAN_OBJECTS_NOTE), "", names, ips)).get("countsNote"));
+        assertEquals("UNKNOWN", ((Map<?, ?>) PolicyPrivacy.mask(Map.of("countsNote", "FW-TANGO-04 counted"), "", names, ips)).get("countsNote"));
+    }
+
     @Test void panWhereUsedIsALowerBoundFromStoredSecurityAndNatRulesAfterAJsonRoundTrip() throws Exception {
         String xml = "<config><shared><address><entry name='ADDR-SHARED-01'><ip-netmask>192.0.2.1/32</ip-netmask></entry>"
             + "<entry name='ADDR-NAT-01'><ip-netmask>198.51.100.1/32</ip-netmask></entry></address></shared>"

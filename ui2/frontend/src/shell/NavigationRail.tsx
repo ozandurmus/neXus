@@ -41,7 +41,7 @@ import {
  * every request); Administration's pages are listed for every session and locked where it may not use them.
  */
 export const DRAWER_BELOW_PX = 1100;
-export const EXPANDED_BY_DEFAULT_PX = 1280;
+export const EXPANDED_BY_DEFAULT_PX = 1600;
 export const SIDEBAR_PX = 248;
 export const FOLDED_PX = 56;
 

@@ -125,3 +125,8 @@ ingress selection (`Q9`), and the Phase 1 Check Point pilot (`Q3`). The underlyi
 
 - 2026-11-30 (PO APPROVED 23:45): §2 fact-check sequencing waived for the Check Point pilot only; V291 may precede
   the fact check. See `PO_DECISION_RECORD_2026_11_30_EVENT_TRIGGER_CP_PILOT_FACT_CHECK_WAIVER.md`.
+
+**Amendment pointer (2026-12-02, append-only):** `Q1` and `Q2` are amended by
+[PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md](PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md)
+(RATIFIED — PO APPROVED 2026-12-02 00:55): Check Point sends audit syslog directly over plain UDP or TCP on an
+operator-set port; no TLS or certificates. All other clauses of this record stand.

@@ -213,11 +213,29 @@ describe("Java product provenance", () => {
     });
     await waitFor(() => expect(screen.getByText(/Source revision: snapshot-1/)).toBeInTheDocument());
     expect(screen.getByText(/Freshness: STALE/)).toBeInTheDocument();
+    expect(screen.getByTestId("freshness-explanation")).toHaveTextContent(/review covers java-build/);
     expect(screen.getByText(/Deployed software version: UNKNOWN/)).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: provenanceFixture.converted_lessons_heading })).toBeInTheDocument();
     expect(screen.getByText("Verify opaque identity in Java")).toBeInTheDocument();
     expect(screen.getByLabelText("Open backlog count")).toHaveTextContent("1");
     fireEvent.click(screen.getByRole("button", { name: "Refresh project plan" }));
     await waitFor(() => expect(fetch).toHaveBeenCalledTimes(2));
+  });
+
+  it("keeps UNKNOWN freshness for a missing review date and names the cause", async () => {
+    renderWithPlan({ ...BASE_PLAN,
+      source_metadata: { revision: "snapshot-2", reviewed_at: null, reviewed_current_build: "build_1", freshness: "UNKNOWN", update_policy: "p" },
+    });
+    await waitFor(() => expect(screen.getByText(/Freshness: UNKNOWN/)).toBeInTheDocument());
+    expect(screen.getByTestId("freshness-explanation")).toHaveTextContent(/review date is absent/);
+  });
+
+  it("explains a dated FRESH review of the recorded current build", async () => {
+    renderWithPlan({ ...BASE_PLAN, current_product_build: "build_1",
+      source_metadata: { revision: "snapshot-3", reviewed_at: "2026-12-02", reviewed_current_build: "build_1", freshness: "FRESH", update_policy: "p" },
+    });
+    await waitFor(() => expect(screen.getByText(/Freshness: FRESH/)).toBeInTheDocument());
+    expect(screen.getByText(/Current recorded product build: build_1/)).toBeInTheDocument();
+    expect(screen.getByTestId("freshness-explanation")).toHaveTextContent(/covers the recorded current build build_1/);
   });
 });

@@ -2,6 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
+import { openPicker } from "./fastQueries";
 import { PolicyScreen } from "../src/screens/PolicyScreen";
 import type { PolicyMetadata } from "../src/auth/adminApi";
 
@@ -30,7 +31,7 @@ afterEach(() => vi.unstubAllGlobals());
 const mount = () => render(<ThemeProvider theme={m3Theme}><PolicyScreen /></ThemeProvider>);
 
 it("shows Installation as two columns of the container table, with the management server's status, until a container is opened", async () => {
-  stub(); mount();
+  stub(); mount(); await openPicker();
   await screen.findByRole("button", { name: "MGR-BRAVO-01", expanded: true });
   // Installation is no tab (UI review 2026-11-05, C2): it is a column of Rules & Containers.
   expect(screen.queryByRole("tab", { name: "Installation" })).toBeNull();
@@ -49,7 +50,7 @@ it("shows Installation as two columns of the container table, with the managemen
 });
 
 it("opens a container from the list, then the Installation section shows that container's installation table", async () => {
-  stub(); mount();
+  stub(); mount(); await openPicker();
   await screen.findByRole("button", { name: "MGR-BRAVO-01", expanded: true });
   fireEvent.click(await screen.findByRole("button", { name: "Open DOM-ALPHA-01" }));
   const section = await screen.findByRole("region", { name: "Installation" });
@@ -61,7 +62,7 @@ it("opens a container from the list, then the Installation section shows that co
 });
 
 it("gives Objects the same prompt instead of a blank card", async () => {
-  stub(); mount();
+  stub(); mount(); await openPicker();
   await screen.findByRole("button", { name: "MGR-BRAVO-01", expanded: true });
   fireEvent.click(screen.getByRole("tab", { name: "Objects" }));
   expect(await screen.findByText("Select a policy container to see its objects")).toBeInTheDocument();
