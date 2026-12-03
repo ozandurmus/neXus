@@ -163,6 +163,7 @@ public final class LogFindingReadService {
         for (FindingRow r : rows) list.add(finding(r));
         attachEvidenceStates(rows, list);
         attachSuppressions(list);
+        attachAcknowledgements(list);
         body.put("findings", list);
         // Layer C cards (design section 5) are read from the stored rows of the device, never from the filtered list: a
         // severity or state filter must not remove the evidence a card counts.
@@ -205,6 +206,7 @@ public final class LogFindingReadService {
         Map<String, Object> shaped = finding(row.get());
         attachEvidenceStates(List.of(row.get()), List.of(shaped));
         attachSuppressions(List.of(shaped));
+        attachAcknowledgements(List.of(shaped));
         peerOf(row.get()).ifPresent(p -> shaped.put("peer", p));
         body.put("finding", shaped);
         FindingRow r = row.get();
@@ -296,6 +298,40 @@ public final class LogFindingReadService {
             m.put("expires_at", iso(ref.expiresAt()));
             m.put("acknowledged", ref.acknowledged());
             f.put("suppression", m);
+        }
+    }
+
+    /**
+     * A finding read as ACKNOWLEDGED carries {@code acknowledgement: {at, by, note}} from the newest {@code ACKNOWLEDGE} row of
+     * {@code log_finding_action} (design section 7.3: acknowledged "with a note"; the note is optional, so {@code note} may be
+     * null). {@code by} is the stored actor fingerprint, shown as other principals of these routes are; for aiview the
+     * response masking turns {@code by} into the user token and the note into masked free text. Every other finding, a
+     * reopened one included, carries {@code acknowledgement: null}: the old note is not shown once the state is OPEN again.
+     * One batched read for the whole list. When that read fails, or a legacy finding has no such row, the field stays null:
+     * the card then says only that the finding is acknowledged, never that it has no note.
+     */
+    private void attachAcknowledgements(List<Map<String, Object>> findings) {
+        List<String> acknowledged = new ArrayList<>();
+        for (Map<String, Object> f : findings) {
+            f.put("acknowledgement", null);
+            if ("ACKNOWLEDGED".equals(f.get("review_state"))) acknowledged.add((String) f.get("finding_id"));
+        }
+        if (acknowledged.isEmpty()) return;
+        Map<String, LogDetectionRepository.AcknowledgementRow> rows;
+        try {
+            rows = repository.latestAcknowledgements(acknowledged);
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log finding acknowledgement read failed cause={0}", e.getClass().getSimpleName());
+            return;
+        }
+        for (Map<String, Object> f : findings) {
+            LogDetectionRepository.AcknowledgementRow row = rows.get((String) f.get("finding_id"));
+            if (row == null) continue;
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("at", iso(row.at()));
+            m.put("by", row.actor());
+            m.put("note", row.note());
+            f.put("acknowledgement", m);
         }
     }
 
@@ -512,6 +548,7 @@ public final class LogFindingReadService {
         Map<String, Object> one = finding(row.get());
         attachEvidenceStates(List.of(row.get()), List.of(one));
         attachSuppressions(List.of(one));
+        attachAcknowledgements(List.of(one));
         body.put("finding", one);
         return Answer.ok(body);
     }

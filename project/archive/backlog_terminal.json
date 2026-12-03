@@ -1124,15 +1124,24 @@
       "status": "automated_validated",
       "priority": "P1",
       "target": "PO priority 3, PO 2026-12-01 item 8",
+        "note": ""
+      },
+      {
+      "id": "change_tracking__feed_config_deviation_source",
+      "category": "policy",
+      "title": "Change feed: device configuration changes for every vendor (stored section deviation) and a per-device last successful read, so a missed change is never shown as no changes",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 4; ChangeFeedService contract",
       "note": ""
     },
     {
-      "id": "log_detection_engine_design_open_questions__cli_fleet_findings",
-      "category": "java_feature",
-      "title": "aiv CLI: log-fleet-findings reads the fleet findings tab",
-      "status": "done",
-      "priority": "P2",
-      "target": "",
+      "id": "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar",
+      "category": "policy",
+      "title": "ROU ledger L8: day calendar per gateway on the ledger screen",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
     },
     {
@@ -1232,6 +1241,15 @@
       "status": "done",
       "priority": "P2",
       "target": "",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__acknowledge_note",
+      "category": "engineering",
+      "title": "Log findings: acknowledge with a note, and show the note on the finding",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.3",
       "note": ""
     }
   ]

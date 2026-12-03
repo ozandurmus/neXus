@@ -143,7 +143,7 @@ public final class CutoverAssessment {
         private final Map<String, Set<String>> identities = new HashMap<>();
         Lookup(PolicySnapshot snapshot, String target, String context) {
             this.snapshot = snapshot; this.target = target; this.context = context;
-            engine = PolicyLookup.prepare(snapshot, WORK);
+            engine = PolicyLookup.prepare(snapshot, WORK, ExpirySkip.NONE);
             for (Section section : snapshot.sections()) {
                 if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
                 for (Rule rule : section.rules()) {

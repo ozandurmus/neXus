@@ -599,7 +599,7 @@
       "category": "engineering",
       "title": "Run the system-log template census (P0 of the detection engine) and review its report before any detector design",
       "status": "planned",
-      "priority": "P2",
+      "priority": "P1",
       "target": "docs/design/LOG_TEMPLATE_CENSUS_TOOL_2026_11_24.md",
       "note": ""
     },
@@ -617,7 +617,7 @@
       "category": "engineering",
       "title": "System-log detection engine: design FROZEN by the PO, P1 shipped in shadow (842ff7cb, V272), P2 shipped off (d2a95f34, V273); later phases open",
       "status": "planned",
-      "priority": "P2",
+      "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md",
       "note": ""
     },
@@ -626,7 +626,7 @@
       "category": "engineering",
       "title": "Log detection P1 runs in shadow: review findings against real evidence before any alerting (V272)",
       "status": "planned",
-      "priority": "P2",
+      "priority": "P1",
       "target": "842ff7cb; G980 root cause and marker list a626b1ff; Devices chips and catalog admin UI 5f03c3ea",
       "note": ""
     },
@@ -1033,6 +1033,15 @@
       "status": "in_progress",
       "priority": "P1",
       "target": "",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values",
+      "category": "policy",
+      "title": "ROU ledger L5 follow-up: S2 marginals variant, source collapse prefix, observed value sets, coverage recompute wiring - after the PO's volume method",
+      "status": "planned",
+      "priority": "P1",
+      "target": "ROU_LEDGER_DRAFT",
       "note": ""
     }
   ]

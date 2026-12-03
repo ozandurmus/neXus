@@ -505,6 +505,17 @@ export interface LogFindingSuppressionRef {
   readonly acknowledged: boolean;
 }
 
+/**
+ * Who acknowledged a finding, when, and the optional note (design section 7.3); only on a finding read as ACKNOWLEDGED, and
+ * absent or null when the stored row could not be read. `by` is the stored principal (a user token for aiview); `note` is
+ * operator free text (masked for aiview by the server), null when none was written.
+ */
+export interface LogFindingAcknowledgement {
+  readonly at: string | null;
+  readonly by: string | null;
+  readonly note: string | null;
+}
+
 export interface LogFinding {
   readonly finding_id: string;
   readonly device_id: string;
@@ -552,6 +563,8 @@ export interface LogFinding {
   readonly review_state: "OPEN" | "ACKNOWLEDGED" | "SUPPRESSED" | "CLOSED";
   /** The suppression that holds a SUPPRESSED finding (design section 7.3); null on every other finding. */
   readonly suppression?: LogFindingSuppressionRef | null;
+  /** The newest acknowledgement of an ACKNOWLEDGED finding; null on every other finding (a reopened one shows none). */
+  readonly acknowledgement?: LogFindingAcknowledgement | null;
   readonly review_at: string | null;
   readonly first_raised_at: string | null;
   readonly updated_at: string | null;

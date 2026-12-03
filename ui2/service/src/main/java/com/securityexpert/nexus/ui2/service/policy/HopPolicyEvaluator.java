@@ -202,25 +202,30 @@ public final class HopPolicyEvaluator {
         }
     }
 
-    /** Prepare once per (snapshot, device); every tuple then reuses the device view and the normalized rules. */
-    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding) {
-        return prepare(snapshot, device, binding, DEFAULT_WORK);
-    }
-    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit) {
-        return prepare(snapshot, device, binding, workLimit, Instant.now(), null);
-    }
     /**
+     * Prepare once per (snapshot, device); every tuple then reuses the device view and the normalized rules.
      * {@code asOf}: the instant every rule's schedules are judged at (the caller's, the same one the Policy lookup takes);
      * {@code scheduleObjects}: the object map schedules are read from ({@code null} = the snapshot's own objects).
      */
     public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf,
             Map<String, PolicyObject> scheduleObjects) {
         Objects.requireNonNull(asOf, "asOf");
-        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, asOf, scheduleObjects);
+        return prepare(snapshot, device, binding, workLimit, ExpirySkip.at(asOf), scheduleObjects);
+    }
+    /** As above with the skip mode named: {@link ExpirySkip#NONE} evaluates every enabled rule (no hidden clock). */
+    public static Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry,
+            Map<String, PolicyObject> scheduleObjects) {
+        Objects.requireNonNull(expiry, "expiry");
+        return new Prepared(snapshot.withPageSplitsMerged(), device, binding == null ? Binding.NONE : binding, workLimit, expiry, scheduleObjects);
+    }
+
+    /** The one-shot helpers below evaluate every enabled rule ({@link ExpirySkip#NONE}); a caller that skips expired rules prepares with its own instant. */
+    private static Prepared everyRule(PolicySnapshot snapshot, Device device, Binding binding) {
+        return prepare(snapshot, device, binding, DEFAULT_WORK, ExpirySkip.NONE, null);
     }
 
     public static Verdict security(PolicySnapshot snapshot, Device device, Binding binding, Tuple tuple, String ingressZone, String egressZone) {
-        return prepare(snapshot, device, binding).security(tuple, ingressZone, egressZone);
+        return everyRule(snapshot, device, binding).security(tuple, ingressZone, egressZone);
     }
 
     /**
@@ -229,7 +234,7 @@ public final class HopPolicyEvaluator {
      * UNKNOWN ({@link #CP_ACCESS_NAT_ORDER_UNKNOWN}). An UNKNOWN NAT makes the hop UNKNOWN: a translation may exist.
      */
     public static Hop checkPoint(PolicySnapshot snapshot, Device device, Binding binding, Tuple tuple) {
-        return prepare(snapshot, device, binding).checkPoint(tuple);
+        return everyRule(snapshot, device, binding).checkPoint(tuple);
     }
 
     /**
@@ -240,7 +245,7 @@ public final class HopPolicyEvaluator {
      */
     public static Hop paloAlto(PolicySnapshot snapshot, Device device, Tuple tuple, String ingressZone, String provisionalEgressZone,
             String egressInterface, Function<String, String> egressZoneFor) {
-        return prepare(snapshot, device, Binding.NONE).paloAlto(tuple, ingressZone, provisionalEgressZone, egressInterface, egressZoneFor);
+        return everyRule(snapshot, device, Binding.NONE).paloAlto(tuple, ingressZone, provisionalEgressZone, egressInterface, egressZoneFor);
     }
 
     public static final class Prepared {
@@ -251,18 +256,20 @@ public final class HopPolicyEvaluator {
         private final String vendor;
         private final View view;
         private final PolicyLookup.Prepared lookup;
-        private final Instant asOf;
-        private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
-            this.snapshot = snapshot; this.device = device; this.binding = binding; this.workLimit = workLimit; this.asOf = asOf;
+        private final ExpirySkip expiry;
+        private Prepared(PolicySnapshot snapshot, Device device, Binding binding, int workLimit, ExpirySkip expiry, Map<String, PolicyObject> scheduleObjects) {
+            this.snapshot = snapshot; this.device = device; this.binding = binding; this.workLimit = workLimit; this.expiry = expiry;
             this.vendor = snapshot.metadata().vendor();
             this.view = Set.of("CP", "PAN").contains(vendor) ? view(snapshot, device, binding)
                 // The ASA and FortiGate snapshots are the device's (or VDOM's) own configuration: nothing to select per device.
                 : Set.of("ASA", "FGT").contains(vendor) ? new View(snapshot, Map.of(), Set.of(), true) : null;
-            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, asOf, scheduleObjects);
+            this.lookup = view == null ? null : PolicyLookup.prepare(view.snapshot(), workLimit, expiry, scheduleObjects);
         }
         public PolicySnapshot snapshot() { return snapshot; }
-        /** The instant this view judges schedules at. */
-        public Instant asOf() { return asOf; }
+        /** Whether, and at which instant, this view leaves out rules whose schedules are proven expired. */
+        public ExpirySkip expirySkip() { return expiry; }
+        /** The instant this view judges schedules at; only valid when it skips expired rules ({@link ExpirySkip#active()}). */
+        public Instant asOf() { return expiry.asOf(); }
 
         public Verdict security(Tuple tuple, String ingressZone, String egressZone) {
             List<String> notes = new ArrayList<>(), caveats = new ArrayList<>();

@@ -173,6 +173,97 @@ class LogFindingReadServiceTest {
         assertEquals(400, service.acknowledge("actor", id, "x".repeat(501)).refusal().status());
     }
 
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> ackOf(Map<String, Object> finding) {
+        return (Map<String, Object>) finding.get("acknowledgement");
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Map<String, Object>> listed() {
+        Map<String, Map<String, Object>> byId = new java.util.TreeMap<>();
+        for (Map<String, Object> f : (List<Map<String, Object>>) service.findings("FW-TANGO-04", null, null, 7, 50).body().get("findings")) {
+            byId.put((String) f.get("finding_id"), f);
+        }
+        return byId;
+    }
+
+    @Test
+    void anAcknowledgedFindingCarriesWhoWhenAndTheNoteAndAnOpenOneCarriesNone() {
+        String withNote = "a".repeat(32);
+        String withoutNote = "b".repeat(32);
+        String open = "c".repeat(32);
+        repo.findings.put(withNote, finding(withNote, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        repo.findings.put(withoutNote, finding(withoutNote, "FW-TANGO-04", "hw.mce", "CRITICAL", "OPEN"));
+        repo.findings.put(open, finding(open, "FW-TANGO-04", "kern.oops", "ATTENTION", "OPEN"));
+        repo.acknowledgeAt = Instant.parse("2026-11-24T10:15:00Z");
+        service.acknowledge("operator-1", withNote, "  DIMM swap ordered, ticket 42  ");
+        repo.acknowledgeAt = Instant.parse("2026-11-24T11:00:00Z");
+        service.acknowledge("operator-2", withoutNote, null);
+
+        var byId = listed();
+        Map<String, Object> noted = ackOf(byId.get(withNote));
+        assertEquals("2026-11-24T10:15:00Z", noted.get("at"));
+        assertEquals("operator-1", noted.get("by"));
+        assertEquals("DIMM swap ordered, ticket 42", noted.get("note"), "the note is stored trimmed");
+        assertEquals(java.util.Set.of("at", "by", "note"), noted.keySet());
+        Map<String, Object> bare = ackOf(byId.get(withoutNote));
+        assertEquals("operator-2", bare.get("by"));
+        assertNull(bare.get("note"), "the note is optional: none written reads as null, never as an empty text");
+        assertTrue(byId.get(open).containsKey("acknowledgement") && byId.get(open).get("acknowledgement") == null);
+    }
+
+    @Test
+    void aListReadsTheAcknowledgementsInOneBatchAndTheDetailRouteCarriesTheSameObject() {
+        for (char c : new char[] {'a', 'b', 'c'}) {
+            String id = String.valueOf(c).repeat(32);
+            repo.findings.put(id, finding(id, "FW-TANGO-04", "hw." + c, "ATTENTION", "OPEN"));
+            service.acknowledge("operator-1", id, "note " + c);
+        }
+        int before = repo.acknowledgementReads;
+        assertEquals(3, listed().size());
+        assertEquals(before + 1, repo.acknowledgementReads, "one batched read for three findings, not one per finding");
+        @SuppressWarnings("unchecked")
+        var detail = (Map<String, Object>) service.finding("b".repeat(32)).body().get("finding");
+        assertEquals("note b", ackOf(detail).get("note"));
+    }
+
+    @Test
+    void aListWithoutAcknowledgedFindingsMakesNoAcknowledgementRead() {
+        String id = "a".repeat(32);
+        repo.findings.put(id, finding(id, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        listed();
+        assertEquals(0, repo.acknowledgementReads);
+    }
+
+    @Test
+    void aReopenedFindingShowsNoOldNoteAndAFreshAcknowledgementShowsTheNewOne() {
+        String id = "a".repeat(32);
+        FindingRow row = finding(id, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN");
+        repo.findings.put(id, row);
+        service.acknowledge("operator-1", id, "first note");
+        assertEquals("first note", ackOf(listed().get(id)).get("note"));
+
+        repo.reopenFinding("system:log-detection", row, "score doubled");
+        var reopened = listed().get(id);
+        assertEquals("OPEN", reopened.get("review_state"));
+        assertNull(reopened.get("acknowledgement"), "the old note is not shown once the finding is open again");
+
+        service.acknowledge("operator-2", id, "second note");
+        var again = ackOf(listed().get(id));
+        assertEquals("second note", again.get("note"));
+        assertEquals("operator-2", again.get("by"));
+    }
+
+    @Test
+    void theAcknowledgeAnswerCarriesTheAcknowledgementItJustRecorded() {
+        String id = "a".repeat(32);
+        repo.findings.put(id, finding(id, "FW-TANGO-04", "hw.edac.ce", "ATTENTION", "OPEN"));
+        @SuppressWarnings("unchecked")
+        var f = (Map<String, Object>) service.acknowledge("operator-1", id, "known").body().get("finding");
+        assertEquals("known", ackOf(f).get("note"));
+        assertEquals("operator-1", ackOf(f).get("by"));
+    }
+
     @Test
     void theFindingShapeCarriesNoLineTextAndSaysThatRarityAndChangeArriveLater() {
         String id = "a".repeat(32);

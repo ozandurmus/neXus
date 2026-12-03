@@ -407,6 +407,9 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
         if (isLogPeer(map)) {
             return maskLogPeer(map, clusterRef);
         }
+        if (isLogAcknowledgement(map)) {
+            return maskLogAcknowledgement(map, clusterRef);
+        }
         // A device row's own hostname is masked with its device ID, so two devices with the same name (an ASA
         // failover pair) never share a pseudonym (UI review 2026-10-18, F-1).
         final String rowDeviceId = map.get("device_id") instanceof String id && !id.isBlank() ? id : null;
@@ -678,6 +681,31 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
      * path is free text, with a capture file name after a capture-keyed segment masked as a capture name, as the map keys
      * are. Everything else is masked exactly as before.
      */
+    /**
+     * The {@code acknowledgement} object of a log finding ({@code LogFindingReadService#attachAcknowledgements}): exactly
+     * {@code at}, {@code by} and {@code note}. Keyed on the body shape, because a bare {@code by} or {@code at} means
+     * other things elsewhere.
+     */
+    private static boolean isLogAcknowledgement(Map<?, ?> map) {
+        return map.size() == 3 && map.containsKey("at") && map.containsKey("by") && map.containsKey("note")
+                && (map.get("at") == null || map.get("at") instanceof String);
+    }
+
+    /**
+     * The time passes; the acknowledging principal becomes the user token every other principal of the masked view gets (a
+     * system actor stays readable, as under {@code created_by_actor_fingerprint}); the note is operator free text and is
+     * masked by both text maskers, like a suppression reason.
+     */
+    private Map<String, Object> maskLogAcknowledgement(Map<?, ?> map, String clusterRef) {
+        Map<String, Object> result = new LinkedHashMap<>();
+        result.put("at", map.get("at"));
+        result.put("by", maskKind(map.get("by"), clusterRef, s -> !s.isBlank() && !s.startsWith("system:")
+                && !s.startsWith("migration:") && !s.endsWith("-migration") && !s.startsWith("USR-")
+                ? topologyPseudonymizer.identityTokens().user(s.strip()) : s));
+        result.put("note", maskObject(map.get("note"), clusterRef));
+        return result;
+    }
+
     /**
      * The {@code peer} object of a log finding detail (LogFindingPeer): an opaque device ref, the peer's registry name,
      * the cluster reference, closed-vocabulary words and counts. Keyed on the body shape, because a bare {@code label}

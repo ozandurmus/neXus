@@ -95,12 +95,12 @@ public final class PolicyLookup {
         if (value == null || value.length() > 18 || !QUERY_ADDRESS.matcher(value).matches()) throw invalid();
         long[] range = PolicyRuleQuery.interval(value); return new Range(range[0], range[1]);
     }
-    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit) {
-        return evaluate(snapshot, query, workLimit, null, null);
-    }
-    /** {@code asOf}: the instant a rule's schedule is judged at (a rule whose schedules are all proven expired then is skipped); {@code null} skips nothing. */
+    /** {@code asOf}: the instant a rule's schedule is judged at (a rule whose schedules are all proven expired then is skipped). */
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf) {
-        return evaluate(snapshot, query, workLimit, asOf, null);
+        return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf), null);
+    }
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip) {
+        return evaluate(snapshot, query, workLimit, skip, null);
     }
     /**
      * {@code scheduleObjects}: the object map a rule's schedules are read from (for Check Point the snapshot objects joined with
@@ -108,47 +108,47 @@ public final class PolicyLookup {
      * whether a rule is skipped as expired and never reaches the result.
      */
     public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
-        return prepare(snapshot, workLimit, asOf, scheduleObjects).evaluate(query);
+        return evaluate(snapshot, query, workLimit, ExpirySkip.at(asOf), scheduleObjects);
     }
-    /** Normalize once for a streamed sample; every row still uses the same first-match evaluator and budget. */
-    public static Prepared prepare(PolicySnapshot snapshot, int workLimit) { return prepare(snapshot, workLimit, null); }
-    /**
-     * An expired schedule stays expired, so the prepared lookup keeps its preparation instant for every row. Without an instant
-     * (historical log attribution, cutover assessment) no rule is skipped and no schedule disclosure is made.
-     */
-    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, Instant asOf) { return prepare(snapshot, workLimit, asOf, null); }
-    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
-        return new Prepared(snapshot, workLimit, asOf, scheduleObjects == null ? snapshot.objects() : scheduleObjects);
+    public static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+        return prepare(snapshot, workLimit, skip, scheduleObjects).evaluate(query);
+    }
+    /** Normalize once for a streamed sample; every row still uses the same first-match evaluator and budget. An expired schedule stays expired, so the prepared lookup keeps its instant for every row. */
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, Instant asOf) { return prepare(snapshot, workLimit, ExpirySkip.at(asOf), null); }
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip) { return prepare(snapshot, workLimit, skip, null); }
+    public static Prepared prepare(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+        return new Prepared(snapshot, workLimit, skip, scheduleObjects == null ? snapshot.objects() : scheduleObjects);
     }
     public static final class Prepared {
         private final PolicySnapshot snapshot;
         private final int workLimit;
         private final Evaluation evaluation;
         private final String problem;
-        private final Instant asOf;
-        private Prepared(PolicySnapshot snapshot, int workLimit, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
-            if (workLimit < 0) throw invalid();
-            this.snapshot = snapshot; this.asOf = asOf;
+        private final ExpirySkip skip;
+        private Prepared(PolicySnapshot snapshot, int workLimit, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
+            if (workLimit < 0 || skip == null) throw invalid();
+            this.snapshot = snapshot; this.skip = skip;
             var budget = new Budget(workLimit);
             Evaluation parsed = null; String failure = null;
-            try { parsed = entries(snapshot, budget, asOf, scheduleObjects); }
+            try { parsed = entries(snapshot, budget, skip, scheduleObjects); }
             catch (Unknown unknown) { failure = unknown.getMessage(); }
             evaluation = parsed; problem = failure; this.workLimit = Math.max(0, budget.left[0]);
         }
         public PolicyResponse evaluate(Query query) {
-            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, asOf);
+            return PolicyLookup.evaluate(snapshot, query, workLimit, evaluation, problem, skip);
         }
     }
-    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, Instant asOf) {
+    private static PolicyResponse evaluate(PolicySnapshot snapshot, Query query, int workLimit, Evaluation evaluation, String problem, ExpirySkip skip) {
         var budget = new Budget(workLimit);
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("policyId", snapshot.metadata().id()); result.put("collectedAt", snapshot.metadata().collectedAt());
         result.put("query", query.view()); result.put("limitations", LIMITATIONS);
         result.put("layers", List.of()); result.put("decidingRule", null); result.put("undecidableRules", List.of()); result.put("parts", List.of());
         // The instant schedules were judged at, and the rules skipped as proven expired (capped; the total is complete).
+        // An evaluation that skips nothing (historical traffic) carries none of these fields: its result is what it always was.
         // Filled only once the snapshot is complete and evaluation runs, so a partial list is never shown as the total.
-        if (asOf != null) {
-            result.put("schedulesAsOf", asOf.toString());
+        if (skip.active()) {
+            result.put("schedulesAsOf", skip.asOf().toString());
             result.put("skippedExpiredRules", List.of());
             result.put("skippedExpiredTotal", 0);
         }
@@ -158,7 +158,7 @@ public final class PolicyLookup {
                     (query.context().isEmpty() || t.context().equals(query.context())) && (query.target().isEmpty() || t.deviceId().equals(query.target()))))
                 throw new Unknown("target context unproven");
             if (problem != null) throw new Unknown(problem);
-            if (asOf != null) {
+            if (skip.active()) {
                 result.put("skippedExpiredRules", evaluation.expired().rows());
                 result.put("skippedExpiredTotal", evaluation.expired().total());
             }
@@ -194,7 +194,7 @@ public final class PolicyLookup {
         }
         return new PolicyResponse(result);
     }
-    private static Evaluation entries(PolicySnapshot snapshot, Budget budget, Instant asOf, Map<String, PolicyObject> scheduleObjects) {
+    private static Evaluation entries(PolicySnapshot snapshot, Budget budget, ExpirySkip skip, Map<String, PolicyObject> scheduleObjects) {
         var resolver = new Resolver(snapshot.objects(), budget); List<Entry> entries = new ArrayList<>();
         var scope = new EvaluationScope<Object>(snapshot.metadata(), () -> null); Set<String> sectionIds = new HashSet<>();
         Set<String> ruleIds = new HashSet<>(); var cpLayers = new CpLayers();
@@ -238,7 +238,7 @@ public final class PolicyLookup {
                 if (applyLayer) inlineParents.add(rule.id());
                 if (Boolean.FALSE.equals(rule.enabled())) { if (applyLayer) unreachableParents.add(rule.id()); continue; }
                 // Only a rule whose every schedule is proven past its end cannot match; any other schedule keeps the rule's own answer.
-                if (asOf != null && PolicyScheduleExpiry.provenExpired(scheduleObjects, rule, asOf, budget)) {
+                if (skip.active() && PolicyScheduleExpiry.provenExpired(scheduleObjects, rule, skip.asOf(), budget)) {
                     if (applyLayer) unreachableParents.add(rule.id());
                     if (reachable) {
                         expiredTotal++;

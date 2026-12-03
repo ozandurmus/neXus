@@ -8,6 +8,7 @@ import { SessionContext } from "../src/auth/SessionContext";
 import { InventoryScreen } from "../src/screens/InventoryScreen";
 import { LogFindingChip } from "../src/screens/LogFindingChip";
 import { LogFindingsPanel, chipFromAnswers } from "../src/screens/LogFindingsPanel";
+import { formatStamp } from "../src/shell/time";
 import type { LogCoverageAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /**
@@ -39,9 +40,9 @@ const coverage = (total: number, evaluated: number, by: Record<string, number> =
   sources: [{ source_key: "cp_messages", ...summary(total, evaluated, by) }, { source_key: "cp_fwk_elg", ...summary(1, 0, { UNSUPPORTED: 1 }) }], windows: [],
 });
 
-function stub(f: LogFindingsAnswer | number, c: LogCoverageAnswer | number, ack?: () => Promise<Response>) {
+function stub(f: LogFindingsAnswer | number, c: LogCoverageAnswer | number, ack?: (init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
-    if (url.includes("/acknowledge")) return ack ? ack() : json({ ...envelope, finding: finding({ review_state: "ACKNOWLEDGED" }) });
+    if (url.includes("/acknowledge")) return ack ? ack(init) : json({ ...envelope, finding: finding({ review_state: "ACKNOWLEDGED" }) });
     if (url.startsWith("/api/v2/log-findings/coverage")) return typeof c === "number" ? json({ error: "X" }, c) : json(c);
     if (url.startsWith("/api/v2/log-findings?")) return typeof f === "number" ? json({ error: "X" }, f) : json(f);
     if (url.includes("csrf") || url.includes("/session")) return json({ token: "t", csrf_token: "t" });
@@ -183,11 +184,88 @@ describe("LogFindingsPanel", () => {
     const ack = vi.fn(() => json({ error: "LOG_FINDING_ACK_NOT_PERMITTED" }, 403));
     stub(findings([finding()]), coverage(4, 4), ack);
     view();
-    const button = await screen.findByRole("button", { name: /Acknowledge/ });
+    const button = await screen.findByRole("button", { name: /^Acknowledge$/ });
     fireEvent.click(button);
+    fireEvent.click(await screen.findByRole("button", { name: "Confirm acknowledgement" }));
     await waitFor(() => expect(ack).toHaveBeenCalled());
     await screen.findByRole("alert");
     expect(screen.getByRole("alert").textContent).toContain("LOG_FINDING_ACK_NOT_PERMITTED");
+    expect(screen.getByTestId("log-finding-ack-dialog"), "a refusal keeps the dialog open").toBeTruthy();
+  });
+
+  async function openDialog() {
+    fireEvent.click(await screen.findByRole("button", { name: /^Acknowledge$/ }));
+    return screen.findByRole("textbox", { name: "Acknowledgement note" }) as Promise<HTMLTextAreaElement>;
+  }
+
+  it("opens a dialog on Acknowledge and sends nothing until it is confirmed; Cancel sends nothing", async () => {
+    const ack = vi.fn(() => json({ ...envelope, finding: finding({ review_state: "ACKNOWLEDGED" }) }));
+    stub(findings([finding()]), coverage(4, 4), ack);
+    view();
+    await openDialog();
+    expect(ack).not.toHaveBeenCalled();
+    expect(screen.getByText(/The note is optional/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByTestId("log-finding-ack-dialog")).toBeNull());
+    expect(ack).not.toHaveBeenCalled();
+  });
+
+  it("sends the trimmed note with the acknowledgement, and sends none when the note is empty or blank", async () => {
+    const bodies: string[] = [];
+    const ack = vi.fn((init?: RequestInit) => { bodies.push(String(init?.body)); return json({ ...envelope, finding: finding({ review_state: "ACKNOWLEDGED" }) }); });
+    stub(findings([finding()]), coverage(4, 4), ack);
+    view();
+    const field = await openDialog();
+    fireEvent.change(field, { target: { value: "  DIMM swap ordered, ticket 42  " } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm acknowledgement" }));
+    await waitFor(() => expect(ack).toHaveBeenCalledTimes(1));
+    expect(JSON.parse(bodies[0])).toEqual({ note: "DIMM swap ordered, ticket 42" });
+    await waitFor(() => expect(screen.queryByTestId("log-finding-ack-dialog")).toBeNull());
+
+    const second = await openDialog();
+    fireEvent.change(second, { target: { value: "   " } });
+    fireEvent.click(screen.getByRole("button", { name: "Confirm acknowledgement" }));
+    await waitFor(() => expect(ack).toHaveBeenCalledTimes(2));
+    expect(JSON.parse(bodies[1])).toEqual({});
+  });
+
+  it("counts the note against the 500-character limit and stops at 500", async () => {
+    stub(findings([finding()]), coverage(4, 4));
+    view();
+    const field = await openDialog();
+    expect(screen.getByTestId("log-finding-ack-counter").textContent).toBe("0/500");
+    fireEvent.change(field, { target: { value: "x".repeat(499) } });
+    expect(screen.getByTestId("log-finding-ack-counter").textContent).toBe("499/500");
+    fireEvent.change(field, { target: { value: "y".repeat(650) } });
+    expect(screen.getByTestId("log-finding-ack-counter").textContent).toBe("500/500");
+    expect(field.value.length).toBe(500);
+    expect(field.maxLength).toBe(500);
+  });
+
+  it("shows who acknowledged the finding, when, and the note as text while it is ACKNOWLEDGED", async () => {
+    const at = "2026-11-24T10:15:00Z";
+    stub(findings([
+      finding({ review_state: "ACKNOWLEDGED", acknowledgement: { at, by: "SN-0123456789", note: "known noise <b>bold</b> & more" } }),
+      finding({ finding_id: "b".repeat(32), marker_id: "hw.mce", key_token: "", review_state: "ACKNOWLEDGED", acknowledgement: { at, by: "SN-ABCDEF0123", note: null } }),
+      finding({ finding_id: "c".repeat(32), marker_id: "kern.oops", key_token: "", review_state: "OPEN", acknowledgement: null }),
+    ]), coverage(4, 4));
+    view();
+    const lines = await screen.findAllByTestId("finding-acknowledgement");
+    expect(lines).toHaveLength(2);
+    expect(lines[0].querySelector("p")?.textContent).toBe(`Acknowledged ${formatStamp(at)} by Masked actor (SN-0123456789)`);
+    const note = screen.getAllByTestId("finding-acknowledgement-note");
+    expect(note).toHaveLength(1);
+    expect(note[0].textContent).toBe("Note: known noise <b>bold</b> & more");
+    expect(note[0].querySelector("b"), "the note is text, never HTML").toBeNull();
+    expect(lines[1].textContent).not.toContain("Note:");
+    expect(document.querySelector("#log-finding-" + "c".repeat(32) + " [data-testid=finding-acknowledgement]")).toBeNull();
+  });
+
+  it("shows no acknowledgement line for an acknowledged finding whose acknowledgement could not be read", async () => {
+    stub(findings([finding({ review_state: "ACKNOWLEDGED", acknowledgement: null })]), coverage(4, 4));
+    view();
+    await screen.findAllByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    expect(screen.queryByTestId("finding-acknowledgement")).toBeNull();
   });
 
   it("offers no acknowledge button for an INFO or an already acknowledged finding", async () => {
