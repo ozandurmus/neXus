@@ -566,6 +566,7 @@
     "failover_controlled_execution__release_incident_on_run": "java_feature",
     "log_detection_engine_design_open_questions__fleet_findings_tab": "java_feature",
     "log_detection_engine_design_open_questions__fleet_not_evaluated_counts": "java_feature",
+    "log_detection_engine_design_open_questions__cli_fleet_findings": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_build": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_contract": "java_feature",
     "rule_recertification_campaigns__rou_reason_words": "java_feature",

@@ -73,6 +73,7 @@ server session and deletes the file.
 | `policy-sources`, `policy-collection <jobId>`, `policy-collect <sourceId> [CHANGED_ONLY\|FULL] [domainRef]` | Policy: collection sources; status of a collection job; the Collect button (`POST .../sources/{id}/collect`, same role gates) |
 | `policy-lookup <policyId> <source> <destination> <service> [sourceZone] [destinationZone] [target] [context]` | Policy: lookup (read-only; `service` is `any`, `tcp/<port>` or `udp/<port>`; `-` leaves an optional field out) |
 | `policy-install-status [vendor] [state] [q] [page]` | Operations: Policy installation, read-only monitoring |
+| `log-fleet-findings [source=S] [limit=N]` | Administration > Notifications and logging > Fleet log findings: `GET /api/v2/log-templates/fleet-findings` (`system_log_read`, read-only; `source` an analysed source key, `limit` 1 to 200, default 50; the AIView session sees the server's masked answer) |
 | `api GET\|POST\|PUT <path> [json\|@file]` | anything else |
 
 Exit codes: 0 success, 1 the service refused or failed, 2 usage / not logged

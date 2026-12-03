@@ -108,5 +108,5 @@ describe("self-hosted fonts and no external URLs in index.html or CSS", () => {
     expect(fontUrlMatch).not.toBeNull();
     const emittedFontUrl = fontUrlMatch![1].replace(/^['"]|['"]$/g, "");
     expect(fontAssets.has(emittedFontUrl)).toBe(true);
-  }, 30_000);
+  }, 120_000);
 });

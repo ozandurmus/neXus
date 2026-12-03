@@ -1,4 +1,4 @@
-import type { LogCoverageSummary, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingSeverity } from "../auth/adminApi";
+import type { LogCoverageAnswer, LogCoverageSummary, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingSeverity, LogP2Status } from "../auth/adminApi";
 import type { Tone } from "../shell/tone";
 
 /**
@@ -45,6 +45,51 @@ export function coverageLine(c: LogCoverageSummary): string {
   return unknown === 0
     ? `${c.windows_evaluated} of ${c.windows_total} recorded windows evaluated`
     : `${c.windows_evaluated} of ${c.windows_total} recorded windows evaluated; ${unknown} UNKNOWN`;
+}
+
+/** The sources layer A analyses when the server does not say (design 3.1); every other source is UNSUPPORTED until the template census. */
+const DEFAULT_ANALYSED_SOURCES: readonly string[] = ["cp_messages", "pan_system"];
+
+/**
+ * The coverage split: analysed sources against the sources not analysed in P1 (their windows are UNSUPPORTED, hence UNKNOWN).
+ * Null when nothing was recorded. The totals of `coverageLine` are unchanged; this line only says where the UNKNOWN comes from.
+ */
+export function analysedCoverageLine(c: LogCoverageAnswer): string | null {
+  const analysedKeys = c.p2_status?.analysed_sources ?? DEFAULT_ANALYSED_SOURCES;
+  const analysed = c.sources.filter((s) => analysedKeys.includes(s.source_key));
+  const others = c.sources.filter((s) => !analysedKeys.includes(s.source_key));
+  if (analysed.length === 0 && others.length === 0) return null;
+  const total = analysed.reduce((n, s) => n + s.windows_total, 0);
+  const evaluated = analysed.reduce((n, s) => n + s.windows_evaluated, 0);
+  const label = analysedKeys.join(", ");
+  const head = total === 0
+    ? `Analysed sources (${label}): no window recorded`
+    : `Analysed sources (${label}): ${evaluated}/${total} evaluated${evaluated === total ? "" : `; ${total - evaluated} UNKNOWN`}`;
+  if (others.length === 0) return head;
+  const unsupported = others.reduce((n, s) => n + (s.by_state.UNSUPPORTED ?? 0), 0);
+  const unevaluated = others.reduce((n, s) => n + (s.windows_total - s.windows_evaluated), 0);
+  const tail = unevaluated > unsupported ? `${unsupported} UNSUPPORTED, ${unevaluated - unsupported} otherwise UNKNOWN` : `${unsupported} UNSUPPORTED`;
+  return `${head} · ${others.length} other source${others.length === 1 ? "" : "s"} not analysed in P1 (${tail})`;
+}
+
+const P2_REASON_WORDS: Record<string, string> = {
+  ACTIVE: "ACTIVE",
+  P1_SWITCH_OFF: "OFF (log detection is off; layer B runs only with layer A)",
+  P2_SWITCH_OFF: "OFF (p2_enabled=false)",
+  NO_FROZEN_CATALOG: "OFF (no frozen template catalog)",
+};
+
+/** The layer B status line. Null for a server that predates the block (the panel then says nothing it cannot know). */
+export function layerBStatusLine(s: LogP2Status | undefined): string | null {
+  if (!s) return null;
+  const word = P2_REASON_WORDS[s.p2_reason] ?? `UNKNOWN (${s.p2_reason})`;
+  if (s.p2_reason === "ACTIVE") {
+    return `Layer B (template anomaly): ACTIVE · catalog ${s.frozen_catalog_version ?? "unknown"} · ${s.template_count} templates`;
+  }
+  const waiting = s.p2_reason === "NO_FROZEN_CATALOG" || s.p2_reason === "P2_SWITCH_OFF"
+    ? "; sources outside layer A (e.g. .elg) stay UNSUPPORTED until a template catalog is frozen and the census measures them"
+    : "";
+  return `Layer B (template anomaly): ${word}${waiting}`;
 }
 
 /** The chip's label: the worst open severity with its count, or the coverage word when there is nothing to count. */

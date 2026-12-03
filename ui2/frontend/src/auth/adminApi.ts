@@ -3494,6 +3494,19 @@ export interface LogFinding {
   readonly peer?: LogFindingPeer;
 }
 
+/** Closed reason a layer B (P2) run is or is not active; unknown codes from a newer server stay displayable. */
+export type LogP2Reason = "ACTIVE" | "P1_SWITCH_OFF" | "P2_SWITCH_OFF" | "NO_FROZEN_CATALOG" | (string & {});
+
+/** The compact read-only engine readiness block of the findings and coverage answers: switches, active FROZEN catalog, analysed sources. */
+export interface LogP2Status {
+  readonly p1_enabled: boolean;
+  readonly p2_enabled: boolean;
+  readonly frozen_catalog_version: string | null;
+  readonly template_count: number;
+  readonly analysed_sources: readonly string[];
+  readonly p2_reason: LogP2Reason;
+}
+
 export interface LogFindingEnvelope {
   readonly enabled: boolean;
   readonly shadow: boolean;
@@ -3501,6 +3514,8 @@ export interface LogFindingEnvelope {
   readonly phase: string;
   readonly layers: readonly string[];
   readonly p2_enabled?: boolean;
+  /** Absent from a server that predates the readiness block (findings and coverage answers only). */
+  readonly p2_status?: LogP2Status;
   readonly time_basis: string;
 }
 

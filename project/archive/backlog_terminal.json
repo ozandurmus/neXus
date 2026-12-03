@@ -1125,6 +1125,15 @@
       "priority": "P1",
       "target": "PO priority 3, PO 2026-12-01 item 8",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__cli_fleet_findings",
+      "category": "java_feature",
+      "title": "aiv CLI: log-fleet-findings reads the fleet findings tab",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

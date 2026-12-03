@@ -528,4 +528,42 @@ class LogFindingReadServiceTest {
         assertEquals("UNKNOWN", LogEvidenceState.of(null), "a finding the store did not answer for");
         assertTrue(f.getSimpleName().length() > 0);
     }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> p2Status(LogFindingReadService svc) {
+        return (Map<String, Object>) svc.findings("FW-TANGO-04", null, null, 7, 50).body().get("p2_status");
+    }
+
+    @Test
+    void p2StatusSaysWhyLayerBIsOffAndNeverCarriesATemplateOrALine() {
+        var withTemplates = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC)).withTemplates(new InMemoryLogTemplateRepository(repo));
+        Map<String, Object> off = p2Status(withTemplates);
+        assertEquals(true, off.get("p1_enabled"));
+        assertEquals(false, off.get("p2_enabled"));
+        assertEquals("P2_SWITCH_OFF", off.get("p2_reason"));
+        assertEquals(null, off.get("frozen_catalog_version"));
+        assertEquals(0, off.get("template_count"));
+        assertEquals(java.util.Set.of("cp_messages", "pan_system"), new java.util.HashSet<>((java.util.Collection<?>) off.get("analysed_sources")));
+
+        repo.settings = new LogDetectionRepository.Settings(true, null, null, null, true);
+        assertEquals("NO_FROZEN_CATALOG", p2Status(withTemplates).get("p2_reason"));
+        // A reading without the catalog store never invents a catalog.
+        assertEquals("NO_FROZEN_CATALOG", p2Status(service).get("p2_reason"));
+
+        repo.settings = new LogDetectionRepository.Settings(false, null, null, null, true);
+        assertEquals("P1_SWITCH_OFF", p2Status(withTemplates).get("p2_reason"));
+    }
+
+    @Test
+    void p2StatusIsActiveOnlyWithBothSwitchesAndAFrozenCatalog() {
+        var templates = new InMemoryLogTemplateRepository(repo);
+        templates.catalogs.put("cat-1", new com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow(
+                "cat-1", "FROZEN", null, "{}", "d", 42, "{}", NOW, NOW));
+        var svc = new LogFindingReadService(repo, Clock.fixed(NOW, ZoneOffset.UTC)).withTemplates(templates);
+        repo.settings = new LogDetectionRepository.Settings(true, null, null, null, true);
+        Map<String, Object> on = p2Status(svc);
+        assertEquals("ACTIVE", on.get("p2_reason"));
+        assertEquals("cat-1", on.get("frozen_catalog_version"));
+        assertEquals(42, on.get("template_count"));
+    }
 }
