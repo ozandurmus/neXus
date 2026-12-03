@@ -94,7 +94,7 @@ function NavList({ entries, activeId, session, openGroup, onToggle }: {
             <Box component="li" key={entry.id}>
               <Box component="a" href={entry.href} aria-current={on ? "page" : undefined} sx={top(on, false)}>
                 <Icon name={entry.icon} size={20} />
-                <Box component="span" sx={LABEL}>{entry.label}</Box>
+                <Box component="span" title={entry.label} sx={LABEL}>{entry.label}</Box>
               </Box>
             </Box>
           );
@@ -107,7 +107,7 @@ function NavList({ entries, activeId, session, openGroup, onToggle }: {
             <Box component="button" type="button" aria-expanded={open} aria-controls={listId} data-holds-current={holdsActive ? "true" : undefined}
               onClick={() => onToggle(entry, !open)} sx={{ ...top(false, holdsActive), bgcolor: "transparent" }}>
               <Icon name={entry.icon} size={20} />
-              <Box component="span" sx={LABEL}>{entry.label}</Box>
+              <Box component="span" title={entry.label} sx={LABEL}>{entry.label}</Box>
               <Box component="span" sx={{ ml: "auto", display: "inline-flex", flex: "none" }}><Icon name={open ? "chevron-down" : "chevron-right"} size={16} /></Box>
             </Box>
             {open && (

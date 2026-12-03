@@ -19,7 +19,7 @@ import { formatStamp } from "../../shell/time";
 import { WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX } from "./failoverShared";
 
 /** "Resume return step" (docs/design/CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6): stepper of the resumed return. */
-const resumeLabels = ["Reading cluster state", "Returning former active to standby", "Verifying final cluster health", "Return verified"];
+export const resumeLabels = ["Reading cluster state", "Returning former active to standby", "Verifying final cluster health", "Return verified"];
 export const resumeActiveStates: CpFailoverResumeState[] = ["QUEUED", "READING_STATE", "RETURNING", "POST_RETURN"];
 /**
  * Poll while a resume runs or awaits its second approval; never once it has ended (DONE, STOPPED, EXPIRED). The server

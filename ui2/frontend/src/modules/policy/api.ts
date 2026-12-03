@@ -118,15 +118,25 @@ export interface PolicyInsightCounts {
 
 export interface PolicyInsightNotEvaluable {
   insightType: InsightType; evidenceGrade: "NOT_EVALUABLE"; evidence: string[]; rules: number | null;
+  /** Palo Alto I11: the number of objects this reason applies to (a reason that covers some objects, not the whole package). Absent otherwise. */
+  objects?: number;
   raiseTo: { evidenceGrade: InsightGrade; insightNeeds: string };
 }
-
+/** One chain scope of a Palo Alto package's I11/I12 counts: what it defines and how many of those are referenced, INDICATED, not evaluable or in a duplicate set. */
+export interface PolicyPanObjectsScope {
+  scopeRef: string; scopeKind: "SHARED" | "DEVICE_GROUP" | "UNKNOWN"; scopeName: string | null; depth: number; collectedAt: string | null;
+  objects: number; referenced: number; indicated: number; notEvaluable: number; duplicateSets: number;
+}
+/** What the Palo Alto object counts count (fixed sentence), per chain scope, and the age of the oldest evidence used. */
+export interface PolicyPanObjects { countsNote: string; scopes: PolicyPanObjectsScope[]; oldestCollectedAt: string | null }
 export interface PolicyInsightsPage {
   vendor: string;
   /** False for a package whose vendor has no insights (neither Check Point nor Palo Alto): that is not "nothing found". */
   supported: boolean;
   /** Types or passes the service could not evaluate for this package, each with its reason: never a zero (design 3.1). `rules` null means the whole package. Absent from an older service. */
   notEvaluable?: PolicyInsightNotEvaluable[];
+  /** Palo Alto only, and only when the chain's object inventory is RESOLVED: what I11 and I12 count, per scope, with the evidence age. Absent otherwise. */
+  panObjects?: PolicyPanObjects;
   insights?: PolicyInsight[]; counts?: PolicyInsightCounts;
   byType?: Record<string, number>; byGrade?: Record<string, number>;
   /** Phase P2a: the I3 union-cover pass in numbers. Absent from an older service. */
@@ -144,7 +154,7 @@ export interface PolicyInsightsPage {
 }
 
 export interface PolicyInsightDetail {
-  insight: PolicyInsight; rules: PolicyRuleDetail["rule"][]; objects: { id: string; uid: string; name: string; type: string; values?: string[]; members?: string[]; ruleCount?: number; groupCount?: number }[];
+  insight: PolicyInsight; rules: PolicyRuleDetail["rule"][]; objects: { id: string; uid: string; name: string; type: string; values?: string[]; members?: string[]; memberCount?: number; ruleCount?: number; groupCount?: number }[];
   /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
   ruleObjects?: PolicyObject[];
   days: number; collectedAt?: string; complete?: boolean;

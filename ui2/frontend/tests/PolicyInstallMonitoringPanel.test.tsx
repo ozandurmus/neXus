@@ -273,7 +273,7 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     render(<PolicyInstallMonitoringPanel />);
     await screen.findByRole("table", { name: "Policy installation status table" });
     fireEvent.click(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" }));
-    expect(await screen.findByText("This account can not view or change it.")).toBeInTheDocument();
+    expect(await screen.findByText("This account cannot view or change it.")).toBeInTheDocument();
   });
 
   it("groups rows by shared container and keeps every stored state", async () => {

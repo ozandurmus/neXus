@@ -142,7 +142,7 @@ describe("Zone matrix Violations: Show witness", () => {
     fireEvent.click(within(row).getByRole("button", { name: /Show witness/ }));
     const restricted = await within(row).findByTestId("witness-restricted");
     expect(restricted).toHaveTextContent("Witness addresses");
-    expect(restricted).toHaveTextContent("This account can not view or change it.");
+    expect(restricted).toHaveTextContent("This account cannot view or change it.");
     expect(row.textContent).not.toContain("198.51.100.");
     expect(witnessGets(s)).toHaveLength(1);
   });

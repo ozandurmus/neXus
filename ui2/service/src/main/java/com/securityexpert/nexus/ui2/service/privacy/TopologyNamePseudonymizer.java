@@ -102,7 +102,20 @@ public class TopologyNamePseudonymizer {
     private final Map<String, String> rawNameToPseudonym = new ConcurrentHashMap<>();
     private final java.util.Set<String> mintedPseudonyms = ConcurrentHashMap.newKeySet();
 
+    /**
+     * Generic operating-system and platform words. A VSYS or device may be named like one (a Palo Alto "root"), but the
+     * word also occurs in technical platform text (disk mounts, Semgrep rule IDs such as run-as-non-root-unsafe-value),
+     * where substituting it corrupts the finding. These names are masked in their structured name fields, never by
+     * free-text substitution (2026-12-03 AIView audit).
+     */
+    private static final java.util.Set<String> GENERIC_TEXT_WORDS = java.util.Set.of(
+            "root", "default", "system", "global", "shared", "common", "local", "localhost", "home", "tmp", "var", "usr",
+            "etc", "boot", "data", "logs");
+
     private void registerTextName(String raw, String masked) {
+        if (GENERIC_TEXT_WORDS.contains(raw.toLowerCase(java.util.Locale.ROOT))) {
+            return;
+        }
         if (raw.length() >= 3 && !raw.matches("\\p{N}+")) {
             rawNameToPseudonym.put(raw, masked);
             mintedPseudonyms.add(masked);

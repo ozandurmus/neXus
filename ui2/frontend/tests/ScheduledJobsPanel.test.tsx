@@ -257,8 +257,9 @@ describe("ScheduledJobsPanel", () => {
     show();
     await screen.findByRole("list", { name: "Scheduled job families" });
     expect(row("discovery_refresh").getByText(/USR-0a1b2c3d4e/)).toBeInTheDocument();
-    expect(row("discovery_refresh").getByTestId("scheduled-family-reason")).toHaveTextContent("Reason withheld (masked view)");
-    expect(screen.getByTestId("scheduled-jobs-read-only")).toHaveTextContent(/Masked view: accounts are shown as tokens and reasons are withheld/);
+    expect(row("discovery_refresh").queryByTestId("scheduled-family-reason")).toBeNull();
+    expect(screen.getAllByText("Reason withheld (masked view)")).toHaveLength(1);
+    expect(screen.getByTestId("scheduled-jobs-masked")).toHaveTextContent(/Masked view: accounts are shown as tokens/);
     expect(screen.queryByRole("switch")).toBeNull();
   });
 
@@ -328,5 +329,14 @@ describe("ScheduledJobsPanel", () => {
       .toBe("Discovery refresh is OFF. 1 queued job was cancelled.");
     expect(savedSentence({ ...family(4, { will_run: false, note: "Backup policy schedule is off (Backups screen)" }), cancelled_jobs: 0, closed_runs: 0 }))
       .toBe("Scheduled backup is ON, but idle: Backup policy schedule is off (Backups screen). No job runs until that is resolved.");
+  });
+});
+
+describe("changedByLabel", () => {
+  it("shows a schema migration as system provenance and leaves people alone", async () => {
+    const { changedByLabel } = await import("../src/screens/ScheduledJobsPanel");
+    expect(changedByLabel("migration:V203")).toBe("System migration");
+    expect(changedByLabel("USR-0a1b2c3d4e")).toBe("USR-0a1b2c3d4e");
+    expect(changedByLabel(null)).toBe("UNKNOWN");
   });
 });

@@ -600,7 +600,7 @@ export function OverviewScreen() {
       <ScreenRoot>
         <ScreenHeader title="Overview" subtitle="The overview could not be read" />
         {error.restricted
-          ? <StatePanel variant="restricted" title="Overview" body="This account can not view the overview." />
+          ? <StatePanel variant="restricted" title="Overview" body="This account cannot view the overview." />
           : <StatePanel variant="error" title="Overview unavailable" body="The overview could not be read. It retries every 60 s." code={error.message}
               action={<Link component="button" onClick={load}>Retry</Link>} />}
       </ScreenRoot>

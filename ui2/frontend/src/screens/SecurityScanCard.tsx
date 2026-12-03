@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -7,6 +7,10 @@ import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
+import TablePagination from "@mui/material/TablePagination";
+import TextField from "@mui/material/TextField";
+import MenuItem from "@mui/material/MenuItem";
+import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import { StatusChip } from "../shell/M3Widgets";
@@ -15,6 +19,8 @@ import { m3 } from "../theme/m3Theme";
 import { getSecurityScanSummary, type SecurityScanSummaryView } from "../auth/adminApi";
 
 const TOOLS = ["semgrep", "gitleaks", "trivy", "zap"] as const;
+const PAGE_SIZE = 25;
+const fmt = (n: number) => n.toLocaleString("en-US");
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "UNKNOWN"] as const;
 
 /** Why the daily results are not reaching a person by mail, in the words of Settings > Notifications. */
@@ -27,6 +33,71 @@ export function mailWarning(view: SecurityScanSummaryView): string | null {
     !mail.recipients_configured && "no recipient is set",
   ].filter(Boolean);
   return `Daily scan results are not being mailed: configure Settings > Notifications (${missing.join("; ")}).`;
+}
+
+type FindingRow = NonNullable<SecurityScanSummaryView["findings"]>[number];
+
+/** The findings list: search, severity/status/tool filters and 25-row pages, so the cards below it stay reachable. */
+function FindingsTable({ rows, total }: { readonly rows: readonly FindingRow[]; readonly total: number }) {
+  const [q, setQ] = useState("");
+  const [severity, setSeverity] = useState("all");
+  const [status, setStatus] = useState("all");
+  const [tool, setTool] = useState("all");
+  const [page, setPage] = useState(0);
+  const statuses = useMemo(() => Array.from(new Set(rows.map((r) => r.status))).sort(), [rows]);
+  const tools = useMemo(() => Array.from(new Set(rows.map((r) => r.tool))).sort(), [rows]);
+  const filtered = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return rows.filter((r) => (severity === "all" || r.severity === severity)
+      && (status === "all" || r.status === status)
+      && (tool === "all" || r.tool === tool)
+      && (needle === "" || `${r.rule} ${r.location}`.toLowerCase().includes(needle)));
+  }, [rows, q, severity, status, tool]);
+  const pageCount = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
+  const current = Math.min(page, pageCount - 1);
+  const visible = filtered.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
+  const reset = <T,>(set: (v: T) => void) => (v: T) => { set(v); setPage(0); };
+  const select = (label: string, value: string, options: readonly string[], set: (v: string) => void) => (
+    <TextField select size="small" label={label} value={value} onChange={(e) => reset(set)(e.target.value)} sx={{ minWidth: 130 }}>
+      <MenuItem value="all">All</MenuItem>
+      {options.map((o) => <MenuItem key={o} value={o}>{o}</MenuItem>)}
+    </TextField>
+  );
+  return (
+    <>
+      <Typography variant="subtitle2" sx={{ mb: 1 }}>High and medium findings ({fmt(total)}{total > rows.length ? `, first ${fmt(rows.length)} listed` : ""})</Typography>
+      <Box sx={{ display: "flex", gap: 1, flexWrap: "wrap", mb: 1 }}>
+        <TextField size="small" label="Search rule or location" value={q} onChange={(e) => reset(setQ)(e.target.value)} sx={{ minWidth: 220 }} inputProps={{ "data-testid": "security-scan-search" }} />
+        {select("Severity", severity, ["HIGH", "MEDIUM", "CRITICAL"], setSeverity)}
+        {select("Status", status, statuses, setStatus)}
+        {select("Tool", tool, tools, setTool)}
+      </Box>
+      <Box sx={{ overflowX: "auto", maxWidth: "100%" }}>
+        <Table size="small" data-testid="security-scan-findings" sx={{ tableLayout: "fixed", width: "100%" }}>
+          <TableHead>
+            <TableRow>
+              {["SEVERITY", "STATUS", "TOOL", "RULE", "LOCATION", "FIX AVAILABLE"].map((h) => <TableCell key={h} sx={{ fontSize: 11, letterSpacing: "0.06em", width: h === "RULE" || h === "LOCATION" ? "30%" : "10%" }}>{h}</TableCell>)}
+            </TableRow>
+          </TableHead>
+          <TableBody>
+            {visible.map((r, i) => (
+              <TableRow key={`${r.tool}-${r.rule}-${r.location}-${i}`} hover>
+                <TableCell><StatusChip tone={r.severity === "MEDIUM" ? "warn" : "bad"} label={r.severity} dense /></TableCell>
+                <TableCell>{r.status}</TableCell>
+                <TableCell>{r.tool}</TableCell>
+                <TableCell sx={{ fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere", wordBreak: "break-word" }}>{r.rule}</TableCell>
+                <TableCell sx={{ fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere", wordBreak: "break-word" }}>{r.location}</TableCell>
+                <TableCell>{r.fix_available ? "Yes" : "No"}</TableCell>
+              </TableRow>
+            ))}
+            {visible.length === 0 && <TableRow><TableCell colSpan={6}>No findings match the filters.</TableCell></TableRow>}
+          </TableBody>
+        </Table>
+      </Box>
+      <TablePagination component="div" data-testid="security-scan-pagination" count={filtered.length} page={current} rowsPerPage={PAGE_SIZE} rowsPerPageOptions={[PAGE_SIZE]}
+        onPageChange={(_e, p) => setPage(p)} />
+    </>
+  );
 }
 
 /** Administration > Platform status > Security scans: the last daily scan, counts and the HIGH/MEDIUM findings. */
@@ -51,7 +122,7 @@ export function SecurityScanCard() {
   );
 
   if (unavailable) return shell(<Typography variant="body2" color="text.secondary">The latest scan summary is not available to your role or could not be read.</Typography>);
-  if (!view) return shell(<Typography variant="body2" color="text.secondary">Reading the latest scan summary…</Typography>);
+  if (!view) return shell(<Box data-testid="security-scan-loading"><Skeleton variant="text" width="40%" /><Skeleton variant="rounded" height={96} /></Box>);
 
   const warning = mailWarning(view);
   const rows = view.findings ?? [];
@@ -96,7 +167,7 @@ export function SecurityScanCard() {
                   {SEVERITIES.map((s) => {
                     const c = view.counts?.[tool]?.[s];
                     const open = c ? c.new + c.existing + c.accepted : 0;
-                    return <TableCell key={s} title={c ? `new ${c.new}, existing ${c.existing}, accepted ${c.accepted}, fixed ${c.fixed}` : undefined}>{open === 0 ? "—" : c && c.new > 0 ? `${open} (${c.new} new)` : String(open)}</TableCell>;
+                    return <TableCell key={s} title={c ? `new ${c.new}, existing ${c.existing}, accepted ${c.accepted}, fixed ${c.fixed}` : undefined}>{open === 0 ? "—" : c && c.new > 0 ? `${fmt(open)} (${fmt(c.new)} new)` : fmt(open)}</TableCell>;
                   })}
                 </TableRow>
               ))}
@@ -107,28 +178,7 @@ export function SecurityScanCard() {
           ) : rows.length === 0 ? (
             <Typography variant="body2">No high or medium findings.</Typography>
           ) : (
-            <>
-              <Typography variant="subtitle2" sx={{ mb: 0.5 }}>High and medium findings ({total}{total > rows.length ? `, first ${rows.length} shown` : ""})</Typography>
-              <Table size="small" data-testid="security-scan-findings">
-                <TableHead>
-                  <TableRow>
-                    {["SEVERITY", "STATUS", "TOOL", "RULE", "LOCATION", "FIX AVAILABLE"].map((h) => <TableCell key={h} sx={{ fontSize: 11, letterSpacing: "0.06em" }}>{h}</TableCell>)}
-                  </TableRow>
-                </TableHead>
-                <TableBody>
-                  {rows.map((r, i) => (
-                    <TableRow key={`${r.tool}-${r.rule}-${r.location}-${i}`} hover>
-                      <TableCell><StatusChip tone={r.severity === "MEDIUM" ? "warn" : "bad"} label={r.severity} dense /></TableCell>
-                      <TableCell>{r.status}</TableCell>
-                      <TableCell>{r.tool}</TableCell>
-                      <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>{r.rule}</TableCell>
-                      <TableCell sx={{ fontFamily: "monospace", fontSize: 12 }}>{r.location}</TableCell>
-                      <TableCell>{r.fix_available ? "Yes" : "No"}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </>
+            <FindingsTable rows={rows} total={total} />
           )}
         </>
       )}

@@ -231,7 +231,7 @@ describe("Zone matrix: Violations tab", () => {
     serve({ status: 403, body: { error: "FORBIDDEN", reason: "no" } });
     await open("Violations");
     expect(await screen.findByText("Zone matrix violations")).toBeInTheDocument();
-    expect(screen.getByText(/This account can not view or change it\./)).toBeInTheDocument();
+    expect(screen.getByText(/This account cannot view or change it\./)).toBeInTheDocument();
     expect(screen.queryByRole("table", { name: "Violation findings" })).not.toBeInTheDocument();
   });
 
@@ -349,7 +349,7 @@ describe("Zone matrix: Coverage tab", () => {
     serve({ status: 403, body: { error: "FORBIDDEN", reason: "no" } });
     await open("Coverage");
     expect(await screen.findByText("Zone matrix coverage")).toBeInTheDocument();
-    expect(screen.getByText(/This account can not view or change it\./)).toBeInTheDocument();
+    expect(screen.getByText(/This account cannot view or change it\./)).toBeInTheDocument();
   });
 
   it("shows the error panel with Retry for a failure", async () => {

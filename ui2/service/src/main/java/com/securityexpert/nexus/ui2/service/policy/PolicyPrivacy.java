@@ -235,6 +235,7 @@ public final class PolicyPrivacy {
         if (key.equals("scopeName")) return text.equals("Shared") ? text : names.maskDomainName(text);
         if (key.equals("inventoryReason")) return PolicyQueryService.PAN_INVENTORY_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("inventoryNote")) return PolicyQueryService.PAN_INVENTORY_NOTE.equals(text) ? text : "UNKNOWN";
+        if (key.equals("countsNote")) return PolicyInsights.PAN_OBJECTS_NOTE.equals(text) ? text : "UNKNOWN";
         if (key.equals("attemptStatus") || key.equals("inventoryStatus"))
             return Set.of("RESOLVED", "COLLECTION_FAILED", "UNKNOWN").contains(text) ? text : "UNKNOWN";
         if (key.equals("permissivenessLevel")) return Set.of("Low", "Medium", "High", "Unknown").contains(text) ? text : "Unknown";

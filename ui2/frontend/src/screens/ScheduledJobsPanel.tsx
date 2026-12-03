@@ -30,6 +30,12 @@ import {
 
 export const REASON_MIN = 5;
 export const REASON_MAX = 500;
+/** A schema migration's recorded actor (migration:V203) is system provenance, not a person: it reads "System migration". */
+export function changedByLabel(actor: string | null | undefined): string {
+  if (!actor) return "UNKNOWN";
+  return /^migration:/i.test(actor) ? "System migration" : actor;
+}
+
 export const REASON_WITHHELD = "Reason withheld (masked view)";
 
 interface Problem { readonly message: string; readonly code: string | null }
@@ -126,7 +132,7 @@ function Summary({ view, now }: { readonly view: ScheduledJobsView; readonly now
   const first = firstAt ? upcoming.filter((f) => new Date(f.next_window_at!).getTime() === new Date(firstAt).getTime()) : [];
   const ahead = untilText(firstAt, now);
   return (
-    <Box data-testid="scheduled-jobs-summary" sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+    <Card data-testid="scheduled-jobs-summary" sx={{ display: "flex", flexDirection: "column", gap: 0.25, p: 2, borderRadius: "16px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, boxShadow: "none" }}>
       <Typography variant="body1" sx={{ fontWeight: 600, color: m3.onSurface }}>
         {on.length} of {view.families.length} job families will run
       </Typography>
@@ -147,7 +153,7 @@ function Summary({ view, now }: { readonly view: ScheduledJobsView; readonly now
             ? "Next window: UNKNOWN"
             : <>Next to run: {first.map((f) => f.label).join(", ")} · <Timestamp at={firstAt} age={false} />{ahead ? ` · ${ahead}` : ""}</>}
       </Typography>
-    </Box>
+    </Card>
   );
 }
 
@@ -200,8 +206,9 @@ function FamilyRow({ family, masked, canWrite, busy, now, onFlip }: {
         <Fact label="Next window">
           {running ? (
             <>
-              {family.window_open_now && <Box component="span" sx={{ fontWeight: 600 }}>Window open now</Box>}
-              <span><Timestamp at={family.next_window_at} age={false} />{ahead ? ` · ${ahead}` : ""}</span>
+              {family.window_open_now
+                ? <Box component="span" sx={{ fontWeight: 600 }}>Window open now</Box>
+                : <span><Timestamp at={family.next_window_at} age={false} />{ahead ? ` · ${ahead}` : ""}</span>}
             </>
           ) : (
             <>
@@ -218,10 +225,13 @@ function FamilyRow({ family, masked, canWrite, busy, now, onFlip }: {
         <Fact label="Last change">
           {neverChanged ? <span>Not changed since installation</span> : (
             <>
-              <span>{family.changed_by ?? "UNKNOWN"} · <Timestamp at={family.changed_at} /></span>
-              <Box component="span" data-testid="scheduled-family-reason" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>
-                {masked ? REASON_WITHHELD : family.reason ? `Reason: ${family.reason}` : "No reason recorded"}
-              </Box>
+              <span>{changedByLabel(family.changed_by)} · <Timestamp at={family.changed_at} /></span>
+              {/* A masked view says once, in the page banner, that reasons are withheld; a row repeats nothing. */}
+              {!masked && (
+                <Box component="span" data-testid="scheduled-family-reason" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>
+                  {family.reason ? `Reason: ${family.reason}` : "No reason recorded"}
+                </Box>
+              )}
             </>
           )}
         </Fact>
@@ -356,7 +366,7 @@ export function ScheduledJobsPanel({ now }: { readonly now?: Date } = {}) {
         </Box>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flex: "none" }}>
           <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Read <Timestamp at={readAt} age={false} seconds /></Typography>
-          <M3Button emphasis="text" disabled={refreshing} onClick={load}>{refreshing ? "Refreshing…" : "Refresh"}</M3Button>
+          <M3Button emphasis="outlined" disabled={refreshing} onClick={load}>{refreshing ? "Refreshing…" : "Refresh"}</M3Button>
         </Box>
       </Box>
 
@@ -370,7 +380,7 @@ export function ScheduledJobsPanel({ now }: { readonly now?: Date } = {}) {
               {view.families.some((f) => f.state !== "LOCKED")
                 ? "Only the families shown as not locked still run (system log collection runs on its own timer). The switches of the locked families are locked. "
                 : "No scheduled job family runs and the switches on this page are locked. "}
-              Turning scheduling back on needs a deployment change; it can not be done from this page.
+              Turning scheduling back on needs a deployment change; it cannot be done from this page.
             </Typography>
           </Box>
         </Box>
@@ -384,7 +394,11 @@ export function ScheduledJobsPanel({ now }: { readonly now?: Date } = {}) {
       {!view.can_write && (
         <Typography role="status" variant="body2" data-testid="scheduled-jobs-read-only">
           Read-only: turning a job family on or off needs the Security Admin or Operation Admin role.
-          {view.masked ? " Masked view: accounts are shown as tokens and reasons are withheld." : ""}
+        </Typography>
+      )}
+      {view.masked && (
+        <Typography role="status" variant="body2" data-testid="scheduled-jobs-masked">
+          Masked view: accounts are shown as tokens. <span>{REASON_WITHHELD}</span>.
         </Typography>
       )}
       {notice && <Typography role="status" variant="body2" data-testid="scheduled-jobs-notice" sx={{ fontWeight: 500 }}>{notice}</Typography>}

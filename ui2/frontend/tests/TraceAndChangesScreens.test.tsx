@@ -80,7 +80,7 @@ describe("Trace (C3): one screen, two modes", () => {
     window.history.replaceState(null, "", "/?screen=trace&mode=lookup");
     vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 })));
     render(themed(<TraceScreen />));
-    expect(await screen.findByText(/This account can not view or change it/)).toBeInTheDocument();
+    expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
   });
 
   it("reads the mode from the address, defaulting to the path", () => {

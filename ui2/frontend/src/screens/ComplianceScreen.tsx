@@ -589,7 +589,7 @@ export function ComplianceScreen() {
       <StaleEvidenceBanner freshness={fleetFreshness?.freshness ?? null} newestAt={fleetFreshness?.newestAt} what="Compliance results" />
 
       {loadError && (loadError.restricted
-        ? <StatePanel variant="restricted" title="Compliance" body="This account can not view compliance results." />
+        ? <StatePanel variant="restricted" title="Compliance" body="This account cannot view compliance results." />
         : <StatePanel variant="error" title="Compliance could not be read" body="The results below may be missing." code={loadError.message}
             action={<M3Button emphasis="text" onClick={loadData}>Retry</M3Button>} />)}
 

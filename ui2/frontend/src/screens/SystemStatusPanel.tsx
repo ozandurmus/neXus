@@ -6,6 +6,8 @@ import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import LinearProgress from "@mui/material/LinearProgress";
 import Stack from "@mui/material/Stack";
+import Skeleton from "@mui/material/Skeleton";
+import Tooltip from "@mui/material/Tooltip";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -31,7 +33,7 @@ export function formatBytes(value: number | null | undefined): string {
     v /= 1024;
     i++;
   }
-  return `${v >= 100 || i === 0 ? Math.round(v) : v.toFixed(1)} ${units[i]}`;
+  return `${v >= 100 || i === 0 ? Math.round(v).toLocaleString("en-US") : v.toFixed(1)} ${units[i]}`;
 }
 
 function age(startedAt: string | null): string {
@@ -92,7 +94,9 @@ export function SystemStatusPanel() {
   }, [load]);
 
   if (error) return <Alert severity="error">{error}</Alert>;
-  if (!pods || !storage) return <Typography sx={{ p: 3 }}>Reading the system status…</Typography>;
+  if (!pods || !storage) return <Stack spacing={2} data-testid="system-status-loading" aria-busy="true">
+    <Skeleton variant="rounded" height={120} /><Skeleton variant="rounded" height={220} /><Skeleton variant="rounded" height={64} />
+  </Stack>;
 
   const roles = podRoles(pods.pods);
   const failedLatest = new Set(failedLatestRuns(pods.pods, roles).map((run) => run.job));
@@ -125,16 +129,18 @@ export function SystemStatusPanel() {
         )}
         <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: "repeat(auto-fill, minmax(210px, 1fr))", mb: 2 }}>
           {[
-            ["Backups (encrypted)", formatBytes(backupStored), `${backupCount} archives`],
-            ["Configuration evidence", formatBytes(storage.configuration.stored_bytes), `${storage.configuration.artefacts} reads · ${formatBytes(storage.configuration.text_in_database_bytes)} text in the database`],
+            ["Backups (encrypted)", formatBytes(backupStored), `${backupCount.toLocaleString("en-US")} archives`],
+            ["Configuration evidence", formatBytes(storage.configuration.stored_bytes), `${storage.configuration.artefacts.toLocaleString("en-US")} reads · ${formatBytes(storage.configuration.text_in_database_bytes)} text in the database`],
             ["Database", formatBytes(storage.database_bytes), "PostgreSQL, all tables"],
-            ["Artefact volume free", formatBytes(vol.usable_bytes), vol.total_bytes ? `of ${formatBytes(vol.total_bytes)}${typeof vol.used_percent === "number" ? ` · ${vol.used_percent}% used` : ""} · ${vol.note ?? ""}` : vol.note ?? ""],
+            ["Artefact volume free", formatBytes(vol.usable_bytes), vol.total_bytes ? `of ${formatBytes(vol.total_bytes)}${typeof vol.used_percent === "number" ? ` · ${vol.used_percent}% used` : ""}` : "", vol.note ?? ""],
             ...(vol.quota_bytes !== undefined
               ? [["Artefact store quota", `${vol.usage_percent ?? 0}%`, `${formatBytes(vol.used_bytes)} of ${formatBytes(vol.quota_bytes)} · writes refused when full`]]
               : []),
-          ].map(([label, value, note]) => (
+          ].map(([label, value, note, info]) => (
             <Box key={label} sx={{ p: 1.5, borderRadius: "12px", border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLow }}>
-              <Typography variant="caption" sx={{ color: m3.onSurfaceVar, letterSpacing: "0.06em" }}>{label.toUpperCase()}</Typography>
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar, letterSpacing: "0.06em" }}>{label.toUpperCase()}
+                {info ? <Tooltip title={info}><span aria-label={`About ${label}`} role="img" data-testid="storage-info" style={{ marginLeft: 6, cursor: "help" }}>ⓘ</span></Tooltip> : null}
+              </Typography>
               <Typography variant="h5" sx={{ fontWeight: 600 }}>{value}</Typography>
               <Typography variant="caption" color="text.secondary">{note}</Typography>
             </Box>
@@ -149,8 +155,8 @@ export function SystemStatusPanel() {
               <TableRow key={`${b.vendor}-${b.class}`}>
                 <TableCell title={b.vendor}>{vendorLabel(b.vendor)}</TableCell>
                 <TableCell title={b.class}>{artefactClassLabel(b.class)}</TableCell>
-                <TableCell>{b.artefacts}</TableCell>
-                <TableCell>{b.devices}</TableCell>
+                <TableCell>{b.artefacts.toLocaleString("en-US")}</TableCell>
+                <TableCell>{b.devices.toLocaleString("en-US")}</TableCell>
                 <TableCell sx={{ fontFamily: "monospace" }}>{formatBytes(b.stored_bytes)}</TableCell>
                 <TableCell sx={{ fontFamily: "monospace" }}>{formatBytes(b.original_bytes)}</TableCell>
                 <TableCell><Stamp at={b.oldest} age={false} /></TableCell>
@@ -167,7 +173,7 @@ export function SystemStatusPanel() {
                 {storage.top_devices.map((d) => (
                   <TableRow key={d.device_id}>
                     <TableCell sx={{ fontWeight: 600, fontSize: 12.5 }}>{d.hostname ?? d.device_id}</TableCell>
-                    <TableCell>{d.artefacts} archives</TableCell>
+                    <TableCell>{d.artefacts.toLocaleString("en-US")} archives</TableCell>
                     <TableCell sx={{ fontFamily: "monospace" }}>{formatBytes(d.stored_bytes)}</TableCell>
                   </TableRow>
                 ))}
@@ -180,7 +186,7 @@ export function SystemStatusPanel() {
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", mb: 1 }}>
           <Box>
             <Typography variant="overline" sx={{ color: m3.onSurfaceVar }}>Service view · observed {observedAt ? formatStamp(observedAt) : "UNKNOWN"} · refreshes every 15 s</Typography>
-            <Typography variant="h6" sx={{ fontWeight: 600, mt: -0.5 }}>Service pods ({pods.available ? pods.pods.length : "UNKNOWN"})</Typography>
+            <Typography variant="h6" sx={{ fontWeight: 600, mt: -0.5 }}>Service pods ({pods.available ? pods.pods.length.toLocaleString("en-US") : "UNKNOWN"})</Typography>
           </Box>
           <Box sx={{ display: "flex", gap: 1 }}>
             <M3Button emphasis="text" onClick={load}>Refresh</M3Button>

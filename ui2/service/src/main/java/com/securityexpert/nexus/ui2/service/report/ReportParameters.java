@@ -26,17 +26,23 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  * assessment, and no date range, framework or zone matrix parameter. Every other template refuses it.</p>
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
-        boolean includeBlocksAppendix, String assessmentId) {
+        boolean includeBlocksAppendix, String assessmentId, String licenseScope) {
 
     /** The R1 parameters without any zone matrix parameter. */
     public ReportParameters(LocalDate from, LocalDate to, String framework) {
-        this(from, to, framework, null, null, false, null);
+        this(from, to, framework, null, null, false, null, null);
     }
 
     /** The zone matrix parameters of ZM-01, without an assessment id. */
     public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
             boolean includeBlocksAppendix) {
-        this(from, to, framework, policyId, outcome, includeBlocksAppendix, null);
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, null, null);
+    }
+
+    /** The ACI-01 assessment id form, without a license scope. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, null);
     }
 
     /** Default range: the last seven days, today included. */
@@ -50,6 +56,11 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static final String INCLUDE_BLOCKS_APPENDIX = "include_blocks_appendix";
     /** The {@code parameters_json} key of the ACI-01 assessment id. */
     public static final String ASSESSMENT_ID = "assessment_id";
+    /** The {@code parameters_json} key of the LIC-01 license scope. */
+    public static final String LICENSE_SCOPE = "license_scope";
+    /** The closed LIC-01 license scopes; {@link #DEFAULT_LICENSE_SCOPE} when omitted. */
+    public static final List<String> LICENSE_SCOPES = List.of("EXPIRED", "EXPIRING_30", "EXPIRING_90", "ALL");
+    public static final String DEFAULT_LICENSE_SCOPE = "EXPIRED";
     private static final java.util.regex.Pattern UUID_SHAPE = java.util.regex.Pattern
             .compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
@@ -89,6 +100,26 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
      */
     public static ReportParameters parse(ReportTemplate template, String from, String to, String framework,
             String policyId, String outcome, Boolean includeBlocksAppendix, String assessmentId, Instant now) {
+        return parse(template, from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, null, now);
+    }
+
+    /**
+     * As above, with the LIC-01 {@code licenseScope} ({@code null} or blank: {@code EXPIRED} on LIC-01). Only LIC-01
+     * accepts it; any other template, and any value outside {@link #LICENSE_SCOPES}, is refused with
+     * {@code INVALID_PARAMETER}.
+     */
+    public static ReportParameters parse(ReportTemplate template, String from, String to, String framework,
+            String policyId, String outcome, Boolean includeBlocksAppendix, String assessmentId, String licenseScope,
+            Instant now) {
+        String scope = null;
+        if (template.licenseScopeParameter()) {
+            scope = licenseScope == null || licenseScope.isBlank() ? DEFAULT_LICENSE_SCOPE : licenseScope.strip();
+            if (!LICENSE_SCOPES.contains(scope)) {
+                throw new Invalid("INVALID_PARAMETER", "Unknown license scope");
+            }
+        } else if (licenseScope != null) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no license scope");
+        }
         if (template.assessmentParameter()) {
             if (from != null && !from.isBlank() || to != null && !to.isBlank()) {
                 throw new Invalid("INVALID_PARAMETER", "This report takes no date range, only one assessment id");
@@ -128,7 +159,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
             if (policyId != null || outcome != null || appendix) {
                 throw new Invalid("INVALID_PARAMETER", "This report takes no zone matrix parameter");
             }
-            return new ReportParameters(start, end, fw);
+            return new ReportParameters(start, end, fw, null, null, false, null, scope);
         }
         ZoneMatrixSummaryView.Query query;
         try {
@@ -172,6 +203,7 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         if (policyId != null) m.put("policy_id", policyId);
         if (outcome != null) m.put("outcome", outcome);
         if (includeBlocksAppendix) m.put(INCLUDE_BLOCKS_APPENDIX, "true");
+        if (licenseScope != null) m.put(LICENSE_SCOPE, licenseScope);
         return m;
     }
 }

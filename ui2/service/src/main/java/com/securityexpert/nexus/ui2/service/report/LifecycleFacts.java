@@ -28,6 +28,10 @@ final class LifecycleFacts {
             Long daysRemaining, Instant observedAt) {
     }
 
+    /** A device with no collected license or support contract read (LIC-01 coverage): UNKNOWN, never zero expired. */
+    record LicenseMissingRow(DeviceSummaryRecord device, String licenseStatus, String contractStatus) {
+    }
+
     record AdvisoryAffectedRow(DeviceSummaryRecord device, String comparedVersion, String state, long exploited,
             long critical, long high, long criticalHigh, Instant sourceLoadedAt) {
     }
@@ -49,6 +53,9 @@ final class LifecycleFacts {
     final List<Instant> lifecycleEvidenceTimes = new ArrayList<>();
     final List<Instant> inventoryEvidenceTimes = new ArrayList<>();
     final List<LicenseFinding> licenseFindings = new ArrayList<>();
+    /** Stored items that are not urgent (valid, permanent or dated beyond 90 days); only LIC-01 {@code ALL} lists them. */
+    final List<LicenseFinding> nonUrgentLicenseItems = new ArrayList<>();
+    final List<LicenseMissingRow> licenseMissing = new ArrayList<>();
     final List<AdvisoryAffectedRow> advisoryAffected = new ArrayList<>();
     final List<AdvisoryUnknownRow> advisoryUnknown = new ArrayList<>();
     final List<HotfixRow> hotfixRows = new ArrayList<>();
@@ -123,12 +130,15 @@ final class LifecycleFacts {
         String contractStatus = row == null ? "NOT_COLLECTED" : str(row.get("support_contract_status"));
         if ("COLLECTED".equals(licenseStatus) || "COLLECTED".equals(contractStatus)) {
             licenseCoveredDevices++;
+        } else {
+            licenseMissing.add(new LicenseMissingRow(d, blankToUnknown(licenseStatus), blankToUnknown(contractStatus)));
         }
         List<Map<String, Object>> licenses = listOfMaps(row == null ? null : row.get("licenses"));
         boolean hasValidSupportContract = licenses.stream().anyMatch(l -> "SUPPORT_CONTRACT".equals(l.get("category"))
                 && ("DATED".equals(l.get("status")) || "PERMANENT".equals(l.get("status"))));
 
         for (Map<String, Object> l : licenses) {
+            boolean urgent = true;
             String rawCategory = str(l.get("category"));
             String kind = str(l.get("kind"));
             String category = rawCategory != null ? rawCategory
@@ -159,12 +169,14 @@ final class LifecycleFacts {
                     itemState = "WITHIN 90 DAYS";
                     expiringWithin90Days++;
                 } else {
-                    continue;
+                    itemState = "VALID";
+                    urgent = false;
                 }
             } else if ("UNREGISTERED".equals(status) || "OUT_OF_COMPLIANCE".equals(status)) {
                 itemState = status;
             } else if ("PERMANENT".equals(status)) {
-                continue;
+                itemState = "PERMANENT";
+                urgent = false;
             } else {
                 // UNKNOWN, null, DATED without days, or any unrecognised status: never silently dropped.
                 itemState = "UNKNOWN";
@@ -172,8 +184,8 @@ final class LifecycleFacts {
 
             String name = str(l.get("name"));
             if (name == null || name.isBlank()) name = str(l.get("label"));
-            licenseFindings.add(new LicenseFinding(d, categoryLabel(category), blankToUnknown(name), itemState, expiry,
-                    days, observedAt));
+            (urgent ? licenseFindings : nonUrgentLicenseItems).add(new LicenseFinding(d, categoryLabel(category),
+                    blankToUnknown(name), itemState, expiry, days, observedAt));
         }
     }
 
@@ -323,13 +335,14 @@ final class LifecycleFacts {
         };
     }
 
-    private static int licenseRank(String state) {
+    static int licenseRank(String state) {
         return switch (state) {
             case "EXPIRED" -> 0;
             case "UNREGISTERED", "OUT_OF_COMPLIANCE" -> 1;
             case "WITHIN 30 DAYS" -> 2;
             case "WITHIN 90 DAYS" -> 3;
-            default -> 4;
+            case "UNKNOWN" -> 4;
+            default -> 5;
         };
     }
 

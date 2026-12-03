@@ -53,7 +53,8 @@ public final class ReportsController {
     private static final String BASE = "/api/v2/reports";
 
     public record ReportRequest(String template_id, String from, String to, String framework, String projection,
-            String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id) {
+            String format, String policy_id, String outcome, Boolean include_blocks_appendix, String assessment_id,
+            String license_scope) {
     }
 
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -79,12 +80,14 @@ public final class ReportsController {
             m.put("framework_parameter", t.frameworkParameter());
             m.put("zone_matrix_parameters", t.zoneMatrixParameters());
             m.put("assessment_parameter", t.assessmentParameter());
+            m.put("license_scope_parameter", t.licenseScopeParameter());
             m.put("missing_reads", service.missingDomainReads(actor, t));
             templates.add(m);
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("templates", templates);
         body.put("frameworks", ReportParameters.FRAMEWORKS);
+        body.put("license_scopes", ReportParameters.LICENSE_SCOPES);
         body.put("permissions", permissions(request));
         body.put("retention_days", ReportService.RETENTION.toDays());
         return ok(body, true);
@@ -229,7 +232,7 @@ public final class ReportsController {
 
     private ReportParameters parameters(ReportTemplate template, ReportRequest body) {
         return ReportParameters.parse(template, body.from(), body.to(), body.framework(), body.policy_id(), body.outcome(),
-                body.include_blocks_appendix(), body.assessment_id(), service.now());
+                body.include_blocks_appendix(), body.assessment_id(), body.license_scope(), service.now());
     }
 
     private static ProjectionMode projection(ReportRequest body) {
