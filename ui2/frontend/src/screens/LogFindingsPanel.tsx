@@ -20,8 +20,8 @@ import { LogFindingPeerLine } from "./LogFindingPeerLine";
 import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
-  countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  LOG_RETENTION_NOTE, layerBStatsLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
+  analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
+  LOG_RETENTION_NOTE, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
 } from "./logFindingsModel";
 import { cardsOf } from "./logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
@@ -181,6 +181,16 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
       {shadow && <Typography data-testid="log-findings-shadow" variant="body2" sx={{ color: m3.onSurfaceVar }}>{shadow}</Typography>}
       <Box data-testid="log-findings-coverage">
         <Typography variant="body2" sx={{ fontWeight: 600 }}>{`Coverage: ${coverageLine(c.summary)}`}</Typography>
+        {analysedCoverageLine(c) && (
+          <Typography data-testid="log-findings-analysed-coverage" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
+            {analysedCoverageLine(c)}
+          </Typography>
+        )}
+        {layerBStatusLine(f.p2_status ?? c.p2_status) && (
+          <Typography data-testid="log-findings-layer-b-status" variant="caption" sx={{ display: "block", color: m3.onSurfaceVar }}>
+            {layerBStatusLine(f.p2_status ?? c.p2_status)}
+          </Typography>
+        )}
         <Stack direction="row" spacing={0.75} sx={{ mt: 0.5 }} flexWrap="wrap" useFlexGap>
           {c.sources.map((s) => (
             <StatusChip

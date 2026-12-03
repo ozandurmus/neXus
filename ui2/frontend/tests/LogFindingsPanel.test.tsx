@@ -522,4 +522,28 @@ describe("InventoryScreen Devices-list LogFindingChip", () => {
     expect(screen.queryByText("NO FINDINGS")).toBeNull();
     expect(screen.getAllByText("UNKNOWN").length).toBe(2);
   });
+
+  it("splits the coverage into analysed sources and UNSUPPORTED sources and says why layer B is off", async () => {
+    const p2_status = { p1_enabled: true, p2_enabled: false, frozen_catalog_version: null, template_count: 0, analysed_sources: ["cp_messages", "pan_system"], p2_reason: "NO_FROZEN_CATALOG" };
+    const c = { ...coverage(4, 4), p2_status };
+    stub(findings([], { p2_status }), c);
+    view();
+    expect(await screen.findByTestId("log-findings-analysed-coverage")).toHaveTextContent(
+      "Analysed sources (cp_messages, pan_system): 4/4 evaluated · 1 other source not analysed in P1 (1 UNSUPPORTED)");
+    expect(screen.getByTestId("log-findings-layer-b-status")).toHaveTextContent(
+      "Layer B (template anomaly): OFF (no frozen template catalog); sources outside layer A (e.g. .elg) stay UNSUPPORTED");
+    expect(screen.getByTestId("log-findings-coverage")).toHaveTextContent("Coverage: 4 of 4 recorded windows evaluated");
+  });
+
+  it("shows layer B ACTIVE with its frozen catalog, and says nothing about layer B for a server without the block", async () => {
+    const p2_status = { p1_enabled: true, p2_enabled: true, frozen_catalog_version: "cat-7", template_count: 42, analysed_sources: ["cp_messages", "pan_system"], p2_reason: "ACTIVE" };
+    stub(findings([], { p2_status }), coverage(4, 4));
+    const first = view();
+    expect(await screen.findByTestId("log-findings-layer-b-status")).toHaveTextContent("Layer B (template anomaly): ACTIVE · catalog cat-7 · 42 templates");
+    first.unmount();
+    stub(findings([]), coverage(4, 4));
+    view();
+    await screen.findByTestId("log-findings-analysed-coverage");
+    expect(screen.queryByTestId("log-findings-layer-b-status")).toBeNull();
+  });
 });

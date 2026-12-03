@@ -91,7 +91,7 @@ public class LogDetectionConfiguration {
 
     @Bean
     public LogFindingReadService logFindingReadService(LogDetectionRepository repository, DeviceReadRepository devices,
-            LogSuppressionRepository suppressions) {
+            LogSuppressionRepository suppressions, LogTemplateRepository templates) {
         return new LogFindingReadService(repository, Clock.systemUTC(), new LogFindingPeer(new LogFindingPeer.Port() {
             @Override
             public java.util.Optional<LogFindingPeer.Cluster> clusterOf(String deviceId) {
@@ -116,7 +116,7 @@ public class LogDetectionConfiguration {
                     String catalogVersion, java.time.LocalDate day) {
                 return repository.peerTemplateDayCount(peerDeviceId, sourceKey, templateId, catalogVersion, day);
             }
-        }), suppressions);
+        }), suppressions).withTemplates(templates);
     }
 
     /** The fleet rare-events read side (design section 9); device names come from the device read port. */

@@ -22,6 +22,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Pointer;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 
 /**
  * The read side of the log detection engine, phase P1 (design sections 7.2 to 7.4 and 9): findings, the log chip of the
@@ -74,6 +75,14 @@ public final class LogFindingReadService {
     private final LogFindingPeer peer;
     /** Names the suppression that holds a SUPPRESSED finding (design section 7.3); null: the reading carries no suppression object. */
     private final LogSuppressionRepository suppressions;
+    /** The template catalog store, for the P2 readiness block only; null: the block then says no catalog is known. */
+    private LogTemplateRepository templates;
+
+    /** Wires the catalog store the read-only {@code p2_status} block reads (the active FROZEN catalog and its template count). */
+    public LogFindingReadService withTemplates(LogTemplateRepository templateRepository) {
+        this.templates = templateRepository;
+        return this;
+    }
 
     public LogFindingReadService(LogDetectionRepository repository, Clock clock) {
         this(repository, clock, (LogFindingPeer) null, (LogSuppressionRepository) null);
@@ -112,6 +121,26 @@ public final class LogFindingReadService {
         return m;
     }
 
+    /**
+     * The compact, read-only engine readiness block (counts, a version label and closed codes; never a template text or a
+     * line). {@code p2_reason} is {@code ACTIVE}, {@code P1_SWITCH_OFF} (P2 runs only with P1), {@code P2_SWITCH_OFF} or
+     * {@code NO_FROZEN_CATALOG}; the sources outside {@code analysed_sources} are {@code UNSUPPORTED} until the template
+     * census measures them (design 3.1, 7.4).
+     */
+    Map<String, Object> p2Status() {
+        Settings s = repository.settings();
+        LogTemplateRepository.CatalogRow active = templates == null ? null : templates.activeCatalog().orElse(null);
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("p1_enabled", s.enabled());
+        m.put("p2_enabled", s.p2Enabled());
+        m.put("frozen_catalog_version", active == null ? null : active.catalogVersion());
+        m.put("template_count", active == null ? 0 : active.templateCount());
+        m.put("analysed_sources", new java.util.TreeSet<>(LogEvidenceExtractor.ANALYSED_SOURCES));
+        String reason = !s.enabled() ? "P1_SWITCH_OFF" : !s.p2Enabled() ? "P2_SWITCH_OFF" : active == null ? "NO_FROZEN_CATALOG" : "ACTIVE";
+        m.put("p2_reason", reason);
+        return m;
+    }
+
     public Answer findings(String deviceId, String severity, String state, int days, int limit) {
         if (deviceId != null && !DEVICE_ID.matcher(deviceId).matches()) {
             return Answer.refused(400, "DEVICE_ID_INVALID", "The device id is not a valid opaque identifier.");
@@ -126,6 +155,7 @@ public final class LogFindingReadService {
         int bounded = Math.max(1, Math.min(limit, 500));
         List<FindingRow> rows = repository.findings(new FindingQuery(deviceId, severity, state, today().minusDays(boundedDays), bounded));
         Map<String, Object> body = envelope();
+        body.put("p2_status", p2Status());
         body.put("device_id", deviceId);
         body.put("days", boundedDays);
         body.put("truncated", rows.size() >= bounded);
@@ -344,6 +374,7 @@ public final class LogFindingReadService {
         LocalDate since = today().minusDays(CHIP_WINDOW_DAYS);
         List<CoverageRow> rows = repository.coverage(deviceId, since);
         Map<String, Object> body = envelope();
+        body.put("p2_status", p2Status());
         body.put("device_id", deviceId);
         body.put("window_days", CHIP_WINDOW_DAYS);
         Map<String, Object> summary = coverageSummary(rows);
