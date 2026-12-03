@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 import { listCpFailoverUnits, listFailoverIncidents, type CpFailoverSummary, type CpFailoverUnit } from "../auth/adminApi";
@@ -26,13 +26,18 @@ const withMaskedMembers = (units: CpFailoverUnit[]) => orderUnits(units).map(uni
  * systems) as a single surface (`FailoverDetail`). `summaryRows` / `incidents` come from a screen that already read them; without
  * them (the inventory page mounts this on its own) the detail reads for itself.
  */
-export function CpFailoverPanel({ memberDeviceId, vendor = "check_point", initialUnitId, summaryRows, incidents }: { memberDeviceId: string;
-  vendor?: "check_point" | "palo_alto" | "cisco_asa" | "fortinet"; initialUnitId?: string | null; summaryRows?: readonly CpFailoverSummary[]; incidents?: SharedIncidents }) {
+export function CpFailoverPanel({ memberDeviceId, vendor = "check_point", initialUnitId, summaryRows, incidents, onSummaryStale }: { memberDeviceId: string;
+  vendor?: "check_point" | "palo_alto" | "cisco_asa" | "fortinet"; initialUnitId?: string | null; summaryRows?: readonly CpFailoverSummary[]; incidents?: SharedIncidents;
+  /** Called when a re-check or release may have changed the stored pair facts, so the screen that owns `summaryRows` re-reads them. */ onSummaryStale?: () => void }) {
   const [units, setUnits] = useState<CpFailoverUnit[]>([]), [selected, setSelected] = useState<string | null>(initialUnitId ?? null);
   const [error, setError] = useState<string | null>(null);
   // undefined = not asked or not answered yet; null = the read failed (the dialog then words both outcomes).
   const [singleAdmin, setSingleAdmin] = useState<boolean | null | undefined>(undefined);
+  // Held in a ref so a parent re-render with a new callback identity never re-creates `refreshUnits` (and so never re-reads the failover endpoints).
+  const staleRef = useRef(onSummaryStale);
+  staleRef.current = onSummaryStale;
   const refreshUnits = useCallback(() => {
+    staleRef.current?.();
     void listCpFailoverUnits(memberDeviceId, vendor).then(value => setUnits(withMaskedMembers(value))).catch(e => setError(errorText(e)));
   }, [memberDeviceId, vendor]);
   useEffect(() => {
