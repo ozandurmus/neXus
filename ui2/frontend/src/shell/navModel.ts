@@ -80,6 +80,7 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     { id: "operations-policy-install", label: "Policy installation", screen: "operations", href: "?screen=operations&tab=policy-install" },
     { id: "operations-routes", label: "Static routes", screen: "operations", href: "?screen=operations&tab=routes" },
     { id: "operations-script-execution", label: "Script execution", screen: "operations", href: "?screen=operations&tab=script-execution" },
+    { id: "operations-event-trigger", label: "Event trigger", screen: "operations", href: "?screen=operations&tab=event-trigger" },
   ] },
   // Reports below the fleet screens (PO 2026-11-13): it reads the same evidence, it is not the second question of the day.
   { kind: "link", id: "reports", label: "Reports", icon: "report", screen: "reports", href: "?screen=reports" },
@@ -142,6 +143,7 @@ export function activeLeafId(screen: ScreenId, search: string): string {
       if (tab === "policy-install") return "operations-policy-install";
       if (tab === "routes") return "operations-routes";
       if (tab === "script-execution") return "operations-script-execution";
+      if (tab === "event-trigger") return "operations-event-trigger";
       if (tab === "ha") return "operations-ha";
       // A job link that names only `?job=<id>` lands on Jobs (roadmap 3.6).
       return params.get("job") ? "operations-jobs" : "operations-ha";

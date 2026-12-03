@@ -6,6 +6,7 @@ import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -609,6 +610,25 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                     note);
             return dsl.fetchOptional("select " + FINDING_COLUMNS + " from log_finding f where finding_id = {0}", findingId)
                     .map(JooqLogDetectionRepository::finding);
+        });
+    }
+
+    @Override
+    public Map<String, AcknowledgementRow> latestAcknowledgements(Collection<String> findingIds) {
+        Map<String, AcknowledgementRow> out = new LinkedHashMap<>();
+        if (findingIds.isEmpty()) return out;
+        for (String id : findingIds) {
+            if (!id.matches("[0-9a-f]{32}")) throw new IllegalArgumentException("finding id outside the closed character set");
+        }
+        String array = "{" + String.join(",", findingIds) + "}";
+        return transactions.inTransaction(dsl -> {
+            for (Record r : dsl.fetch("select distinct on (finding_id) finding_id, actor, note, created_at from log_finding_action "
+                    + "where action = 'ACKNOWLEDGE' and finding_id = any(cast({0} as text[])) "
+                    + "order by finding_id, created_at desc, action_id", array)) {
+                String id = r.get("finding_id", String.class);
+                out.put(id, new AcknowledgementRow(id, r.get("actor", String.class), instant(r, "created_at"), r.get("note", String.class)));
+            }
+            return out;
         });
     }
 

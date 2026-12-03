@@ -796,3 +796,69 @@ export function getPolicyInstallStatus(params: {
   const suffix = qs.toString();
   return call(`/api/v2/operations/policy-install/status${suffix ? `?${suffix}` : ""}`, "GET");
 }
+
+/**
+ * The rule object usage ledger's day intake (amendment section 6, step L5). Counts, dates and closed words only: the service never returns a
+ * row, a gateway value, a rule value or a digest. `coverage` is UNKNOWN until rule-day coverage words exist for the policy.
+ */
+export interface RuleUsageLedgerDay {
+  day: string; status: "LIVE" | "SEALED"; uploads: number; rows: number; attributedRows: number; unattributableRows: number;
+  notInSnapshotRows: number; gatewayCount: number; invalidByReason: Record<string, number>; uploadedAt: string; coverage: string;
+}
+export interface RuleUsageLedgerSummary {
+  days: RuleUsageLedgerDay[]; daysHeld: number; moreDays: number; coverage: string; canManage: boolean; canConfirmAliases: boolean; aliasCount: number;
+  limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number };
+}
+/** The word an upload answered with: ACCEPTED, SUPERSEDED, ALREADY_INGESTED, DAY_OVERLAP, DAY_SEALED or a named refusal. */
+export type RuleUsageLedgerOutcomeWord = "ACCEPTED" | "SUPERSEDED" | "ALREADY_INGESTED" | "DAY_OVERLAP" | "DAY_SEALED" | "DAY_MISMATCH" | "LIMIT_EXCEEDED"
+  | "NO_COVERED_GATEWAY" | "EMPTY_DAY" | "UNREADABLE" | "MAPPING_INCOMPLETE" | "VENDOR_NOT_EVALUABLE" | "POLICY_NOT_FOUND";
+export interface RuleUsageLedgerOutcome {
+  outcome: RuleUsageLedgerOutcomeWord; uploadId?: string; day?: string; rows: number; attributedRows: number; unattributableRows: number;
+  notInSnapshotRows: number; dayMismatchRows: number; invalidByReason: Record<string, number>; coveredGateways: number;
+  unresolvedGatewayValues: number; notEnrolledGatewayValues: number; identityFactsRecorded: boolean; coverageRecomputed: boolean; error?: string;
+}
+export interface RuleUsageLedgerAlias { aliasId: string; logValue: string; deviceId: string; confirmedAt: string }
+export function getRuleUsageLedger(policy: string): Promise<RuleUsageLedgerSummary> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger`, "GET");
+}
+/**
+ * Posts one day of an S1 export. A refusal (409, 413, 422) still carries the outcome word and counts, so it is returned, not thrown;
+ * anything without an outcome word (forbidden, busy, bad multipart) throws as every other upload does.
+ */
+export async function uploadRuleUsageLedgerDay(policy: string, file: File, mapping: Record<string, string>): Promise<RuleUsageLedgerOutcome> {
+  const body = new FormData(); body.append("mapping", JSON.stringify(mapping)); body.append("file", file);
+  try {
+    return await offlineMutation<RuleUsageLedgerOutcome>(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/uploads`, "POST", body);
+  } catch (failure) {
+    const refused = (failure as { body?: Partial<RuleUsageLedgerOutcome> }).body;
+    if (refused && typeof refused.outcome === "string") return refused as RuleUsageLedgerOutcome;
+    throw failure;
+  }
+}
+export function listRuleUsageLedgerAliases(policy: string): Promise<{ aliasCount: number; aliases: RuleUsageLedgerAlias[]; canConfirmAliases: boolean }> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/gateway-aliases`, "GET");
+}
+export function confirmRuleUsageLedgerAlias(policy: string, logValue: string, deviceId: string): Promise<{ aliasId: string }> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/gateway-aliases`, "POST", { logValue, deviceId });
+}
+export function removeRuleUsageLedgerAlias(policy: string, aliasId: string): Promise<{ deleted: boolean }> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/gateway-aliases/remove`, "POST", { aliasId });
+}
+
+/**
+ * The gateway day calendar of the rule object usage ledger (amendment section 13): per ledger day (newest first) and per enrolled gateway one
+ * closed word; `gatewayWords` follows the order of `gateways`. Counts, dates and closed words only. `degradedAboveRatio` is null while the
+ * installation has no ratio setting: then no day is DEGRADED and the measured ratio is all there is.
+ */
+export type RuleUsageLedgerGatewayWord = "COVERED" | "UNKNOWN" | "NO_UPLOAD";
+export interface RuleUsageLedgerCalendarDay {
+  ledgerDay: string; open: boolean; dayState: "UPLOADED" | "NO_UPLOAD"; sealed: boolean; uploads: number; rows: number; unattributableRows: number;
+  unattributableRatio: number | null; dayQuality: "MEASURED" | "DEGRADED" | "NOT_MEASURED"; gatewayWords: RuleUsageLedgerGatewayWord[];
+}
+export interface RuleUsageLedgerCalendar {
+  daysRequested: number; daysHeld: number; gatewayCount: number; moreGateways: number; gateways: { deviceId: string; name: string }[];
+  ledgerDays: RuleUsageLedgerCalendarDay[]; degradedAboveRatio: number | null; timezone: string;
+}
+export function getRuleUsageLedgerCalendar(policy: string, days: number): Promise<RuleUsageLedgerCalendar> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/calendar?days=${encodeURIComponent(String(days))}`, "GET");
+}

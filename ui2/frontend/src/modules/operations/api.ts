@@ -505,6 +505,17 @@ export interface LogFindingSuppressionRef {
   readonly acknowledged: boolean;
 }
 
+/**
+ * Who acknowledged a finding, when, and the optional note (design section 7.3); only on a finding read as ACKNOWLEDGED, and
+ * absent or null when the stored row could not be read. `by` is the stored principal (a user token for aiview); `note` is
+ * operator free text (masked for aiview by the server), null when none was written.
+ */
+export interface LogFindingAcknowledgement {
+  readonly at: string | null;
+  readonly by: string | null;
+  readonly note: string | null;
+}
+
 export interface LogFinding {
   readonly finding_id: string;
   readonly device_id: string;
@@ -552,6 +563,8 @@ export interface LogFinding {
   readonly review_state: "OPEN" | "ACKNOWLEDGED" | "SUPPRESSED" | "CLOSED";
   /** The suppression that holds a SUPPRESSED finding (design section 7.3); null on every other finding. */
   readonly suppression?: LogFindingSuppressionRef | null;
+  /** The newest acknowledgement of an ACKNOWLEDGED finding; null on every other finding (a reopened one shows none). */
+  readonly acknowledgement?: LogFindingAcknowledgement | null;
   readonly review_at: string | null;
   readonly first_raised_at: string | null;
   readonly updated_at: string | null;
@@ -1198,6 +1211,81 @@ export interface SystemHealth {
 }
 
 export const getSystemHealth = () => call<SystemHealth>("/api/v2/system-logs/health", "GET");
+
+// ---------------------------------------------------------------------------------------------------------------
+// Operations › Event trigger (`GET /api/v2/event-trigger/status`; docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md §7).
+// Read-only: the kill-switch state, the liveness of each event source and the per-unit trigger state. Names arrive
+// already projected by the server (pseudonyms and keyed tokens for aiview); the page never decides masking.
+// ---------------------------------------------------------------------------------------------------------------
+
+export interface EventTriggerStatusUnitRow {
+  readonly unitKind: string;
+  readonly displayName: string;
+  readonly vendor: string;
+  readonly livenessState: string;
+  readonly livenessHealthy: boolean;
+  readonly lastDeviceEventAt: string | null;
+  readonly lastReceivedAt: string | null;
+  readonly lastPolicyCollectedAt: string | null;
+  readonly pendingDeferState: string;
+  readonly pendingStatusText: string | null;
+  readonly triggerDueAt: string | null;
+  readonly noChangeEventsFlag: boolean;
+  readonly noChangeEventsCode: string | null;
+  readonly noChangeEventsMessage: string | null;
+  readonly noChangeEventsAlarm: boolean;
+}
+
+export interface EventTriggerStatusSourceRow {
+  readonly sourceRef: string;
+  readonly vendor: string;
+  readonly transport: string;
+  readonly livenessState: string;
+  readonly livenessHealthy: boolean;
+  readonly lastEventAt: string | null;
+  readonly lastHeartbeatAt: string | null;
+}
+
+export interface EventTriggerStatusTraffic {
+  readonly countedSince: string;
+  readonly unenrolledRfc1918: number;
+  readonly unenrolledOtherIpv4: number;
+  readonly unenrolledIpv6: number;
+  readonly refusedRateLimited: number;
+  readonly refusedQueueFull: number;
+  readonly refusedFloodFuse: number;
+}
+
+export interface EventTriggerStatus {
+  readonly masked: boolean;
+  readonly generatedAt: string;
+  readonly killSwitch: {
+    readonly globalEnabled: boolean;
+    readonly haltedVendors: readonly string[];
+    readonly haltedVendorsMore: number;
+    readonly haltedSources: readonly string[];
+    readonly haltedSourcesMore: number;
+    readonly failClosedUnknown: boolean;
+  };
+  /** False when the server could not read the event source status: UNKNOWN, no claim about configured sources. */
+  readonly sourceStatusAvailable: boolean;
+  readonly eventSourceConfigured: boolean;
+  readonly emptyStateMessage: string | null;
+  readonly fallbackMessage: string;
+  readonly sources: readonly EventTriggerStatusSourceRow[];
+  readonly sourcesMore: number;
+  readonly projection: {
+    readonly masked: boolean;
+    readonly projectedAt: string;
+    readonly units: readonly EventTriggerStatusUnitRow[];
+    readonly fleetCoverageByVendor: Readonly<Record<string, { readonly vendor: string; readonly healthyLiveUnits: number; readonly totalUnits: number }>>;
+  };
+  readonly unitsMore: number;
+  /** `null`: the counters are not measured (never zero). */
+  readonly traffic: EventTriggerStatusTraffic | null;
+}
+
+export const getEventTriggerStatus = () => call<EventTriggerStatus>("/api/v2/event-trigger/status", "GET");
 
 // ---------------------------------------------------------------------------------------------------------------
 // System-log collection settings (contract section 14, `GET/PUT /api/v2/config/system-logs`; Administration › Platform ›

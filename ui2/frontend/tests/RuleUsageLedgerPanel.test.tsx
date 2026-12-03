@@ -1,0 +1,259 @@
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+
+import { RuleUsageLedgerPanel } from "../src/screens/RuleUsageLedgerPanel";
+import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/screens/ruleUsageLedgerWords";
+import { confirmRuleUsageLedgerAlias, getRuleUsageLedger, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
+
+vi.mock("../src/auth/adminApi", async (original) => ({
+  ...(await original<typeof import("../src/auth/adminApi")>()),
+  getRuleUsageLedger: vi.fn(), uploadRuleUsageLedgerDay: vi.fn(), listRuleUsageLedgerAliases: vi.fn(), confirmRuleUsageLedgerAlias: vi.fn(), removeRuleUsageLedgerAlias: vi.fn(),
+}));
+
+/** The "Daily uploads" panel of the rule object usage screen (ledger amendment step L5). Synthetic values only. */
+const day = (d: string, over: Record<string, unknown> = {}) => ({ day: d, status: "LIVE" as const, uploads: 1, rows: 120, attributedRows: 100, unattributableRows: 5,
+  notInSnapshotRows: 7, gatewayCount: 2, invalidByReason: { GATEWAY_NOT_CONFIRMED: 8 }, uploadedAt: "2026-11-25T10:00:00Z", coverage: "UNKNOWN", ...over });
+const summary = (over: Partial<RuleUsageLedgerSummary> = {}): RuleUsageLedgerSummary => ({ days: [day("2026-11-20"), day("2026-11-19", { status: "SEALED", invalidByReason: {} })], daysHeld: 2, moreDays: 0,
+  coverage: "UNKNOWN", canManage: true, canConfirmAliases: true, aliasCount: 1, limits: { maxRows: 10_000_000, maxBytes: 1_000_000_000, maxCompressedBytes: 250_000_000 }, ...over });
+const outcome = (word: RuleUsageLedgerOutcome["outcome"], over: Partial<RuleUsageLedgerOutcome> = {}): RuleUsageLedgerOutcome => ({ outcome: word, uploadId: "u1", day: "2026-11-20", rows: 6, attributedRows: 2,
+  unattributableRows: 1, notInSnapshotRows: 1, dayMismatchRows: 0, invalidByReason: {}, coveredGateways: 1, unresolvedGatewayValues: 0, notEnrolledGatewayValues: 0, identityFactsRecorded: true, coverageRecomputed: false, ...over });
+const targets = [{ deviceId: "device-1", name: "FW-TANGO-04", context: "vsys1", syncStatus: "IN_SYNC" }];
+const CSV = "src,dst,port,proto,rule_uid,gateway,first_time,last_time,count\n192.0.2.8,198.51.100.8,443,tcp,uid-1,GW-LOG-1,2026-11-20T01:00:00Z,2026-11-20T02:00:00Z,5\n";
+function csvFile(text: string, name = "synthetic-day.csv") {
+  const f = new File([text], name, { type: "text/csv" });
+  vi.spyOn(f, "slice").mockReturnValue({ size: f.size, text: async () => text } as Blob); return f;
+}
+beforeEach(() => {
+  vi.mocked(getRuleUsageLedger).mockResolvedValue(summary());
+  vi.mocked(listRuleUsageLedgerAliases).mockResolvedValue({ aliasCount: 1, aliases: [{ aliasId: "alias-0001", logValue: "GW-LOG-1", deviceId: "device-1", confirmedAt: "2026-11-25T10:00:00Z" }], canConfirmAliases: true });
+  vi.mocked(uploadRuleUsageLedgerDay).mockResolvedValue(outcome("ACCEPTED"));
+  vi.mocked(confirmRuleUsageLedgerAlias).mockResolvedValue({ aliasId: "alias-0002" });
+});
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); });
+
+describe("column suggestion", () => {
+  it("maps the S1 export columns by exact header alias and needs every required column mapped once", () => {
+    const headers = CSV.split("\n")[0].split(",");
+    const mapping = suggestLedgerMapping(headers);
+    expect(mapping).toMatchObject({ rule: "rule_uid", device: "gateway", time: "first_time", lastTime: "last_time", source: "src", destination: "dst", port: "port", protocol: "proto", count: "count" });
+    expect(ledgerMappingValid(mapping)).toBe(true);
+    expect(ledgerMappingValid({ ...mapping, device: undefined })).toBe(false);
+    expect(ledgerMappingValid({ ...mapping, lastTime: "first_time" })).toBe(false);
+  });
+});
+
+describe("Daily uploads panel", () => {
+  it("lists the days held with what every count counts, and says coverage is UNKNOWN", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const region = await screen.findByRole("region", { name: "Daily uploads" });
+    expect(await within(region).findByText(/2 days held for this policy/)).toBeTruthy();
+    expect(region.querySelector("[data-ledger-coverage]")?.textContent).toBe("UNKNOWN");
+    for (const header of ["Rows read", "Rows attributed to a rule", "Rows with no usable rule identity", "Rows whose rule is not in this policy", "Gateways covered", "Rows not used, by reason", "Rule coverage"])
+      expect(within(region).getByText(header)).toBeTruthy();
+    const first = region.querySelector('[data-ledger-day="2026-11-20"]')!;
+    expect(first.textContent).toContain("Correctable"); expect(first.textContent).toContain("8 rows naming a gateway value with no confirmed alias"); expect(first.textContent).toContain("UNKNOWN");
+    expect(region.querySelector('[data-ledger-day="2026-11-19"]')!.textContent).toContain("Sealed");
+    expect(region.querySelector("[data-ledger-more]")).toBeNull();
+  });
+
+  it("prints +N more past the cap and an empty ledger as empty, never as covered", async () => {
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ moreDays: 12, daysHeld: 72 }));
+    const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect((await screen.findByText(/\+12 more days held/)).textContent).toContain("older than the days listed");
+    unmount();
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ days: [], daysHeld: 0 }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByText(/No day is held for this policy yet/)).toBeTruthy();
+    expect(screen.queryByRole("table")).toBeNull();
+  });
+
+  it("posts one day with the confirmed mapping and shows the outcome word and counts", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    fireEvent.change(await screen.findByLabelText("Daily CSV files"), { target: { files: [csvFile(CSV)] } });
+    const button = screen.getByRole("button", { name: "Upload this day" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const banner = await screen.findByText("ACCEPTED");
+    expect(vi.mocked(uploadRuleUsageLedgerDay)).toHaveBeenCalledTimes(1);
+    const [policy, file, mapping] = vi.mocked(uploadRuleUsageLedgerDay).mock.calls[0];
+    expect(policy).toBe("p1"); expect((file as File).name).toBe("synthetic-day.csv");
+    expect(mapping).toMatchObject({ rule: "rule_uid", device: "gateway", time: "first_time", lastTime: "last_time" });
+    const alert = banner.closest("[data-ledger-outcome]")!;
+    expect(alert.textContent).toContain("The day was added to the ledger.");
+    expect(alert.textContent).toContain("6 rows read · 2 attributed to a rule · 1 with no usable rule identity · 1 whose rule is not in this policy · 1 gateway covered");
+  });
+
+  it("says a refusal by its word and why, and keeps the file for another try", async () => {
+    vi.mocked(uploadRuleUsageLedgerDay).mockResolvedValue(outcome("NO_COVERED_GATEWAY", { coveredGateways: 0, unresolvedGatewayValues: 2, invalidByReason: { GATEWAY_NOT_CONFIRMED: 6 } }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    fireEvent.change(await screen.findByLabelText("Daily CSV files"), { target: { files: [csvFile(CSV)] } });
+    const button = screen.getByRole("button", { name: "Upload this day" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    const alert = (await screen.findByText("NO_COVERED_GATEWAY")).closest("[data-ledger-outcome]")!;
+    expect(alert.textContent).toContain("no gateway is covered"); expect(alert.textContent).toContain("2 gateway values with no confirmed alias");
+    expect(alert.textContent).toContain("6 rows naming a gateway value with no confirmed alias");
+    expect((screen.getByRole("button", { name: "Upload this day" }) as HTMLButtonElement).disabled).toBe(false);
+  });
+
+  it("keeps the upload locked, with the reason, for a role that may not upload, and offers alias confirmation only to a security administrator", async () => {
+    vi.mocked(getRuleUsageLedger).mockResolvedValue(summary({ canManage: false, canConfirmAliases: false }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByText(/Upload a day · Role: not permitted/)).toBeTruthy();
+    expect(screen.queryByLabelText("Daily CSV files")).toBeNull();
+    expect(screen.queryByRole("group", { name: "Gateway aliases" })).toBeNull();
+    expect(listRuleUsageLedgerAliases).not.toHaveBeenCalled();
+  });
+
+  it("confirms one gateway alias for an enrolled gateway of the policy", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const group = await screen.findByRole("group", { name: "Gateway aliases" });
+    expect(await within(group).findByText("GW-LOG-1 = FW-TANGO-04")).toBeTruthy();
+    fireEvent.change(within(group).getByLabelText("Gateway value as the log writes it"), { target: { value: "GW-LOG-2" } });
+    fireEvent.mouseDown(within(group).getByLabelText("Enrolled gateway"));
+    fireEvent.click(await screen.findByRole("option", { name: "FW-TANGO-04" }));
+    fireEvent.click(within(group).getByRole("button", { name: "Confirm alias" }));
+    await waitFor(() => expect(confirmRuleUsageLedgerAlias).toHaveBeenCalledWith("p1", "GW-LOG-2", "device-1"));
+  });
+
+  it("shows a failed read as an error, not as an empty ledger", async () => {
+    vi.mocked(getRuleUsageLedger).mockRejectedValue({ status: 500, body: {} });
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByRole("alert")).toBeTruthy();
+    expect(screen.queryByText(/No day is held/)).toBeNull();
+  });
+});
+
+const part = (gateway: string, name: string) => csvFile(CSV.replace("GW-LOG-1", gateway), name);
+const pick = async (...files: File[]) => {
+  fireEvent.change(await screen.findByLabelText("Daily CSV files"), { target: { files } });
+  await waitFor(() => expect(screen.getByRole("list", { name: "Upload queue" }).querySelectorAll("li").length).toBe(files.length));
+};
+const queueItem = (name: string) => screen.getByRole("list", { name: "Upload queue" }).querySelector(`[data-ledger-queue-item="${name}"]`)!;
+
+describe("elapsed time and previewed gateways", () => {
+  it("says elapsed time in whole seconds, then minutes", () => {
+    expect(elapsedWords(0)).toBe("0 s"); expect(elapsedWords(59_999)).toBe("59 s"); expect(elapsedWords(61_000)).toBe("1 min 1 s"); expect(elapsedWords(-5)).toBe("0 s");
+  });
+  it("lists the exact gateway values of the previewed rows once each, in order, and none when the column is not mapped", () => {
+    const headers = ["origin", "x"], rows = [["GW-LOG-2", "1"], ["GW-LOG-1", "2"], ["GW-LOG-2", "3"], ["", "4"]];
+    expect(previewGateways(headers, rows, "origin")).toEqual(["GW-LOG-2", "GW-LOG-1"]);
+    expect(previewGateways(headers, rows, undefined)).toEqual([]); expect(previewGateways(headers, rows, "missing")).toEqual([]);
+  });
+  it("names a later file whose previewed rows share a gateway value with an earlier one, capped with +N more", () => {
+    expect(sharedGatewayNotes([{ name: "a.csv", gateways: ["GW-LOG-1"] }, { name: "b.csv", gateways: ["GW-LOG-2"] }])).toEqual([]);
+    const notes = sharedGatewayNotes([{ name: "a.csv", gateways: ["GW-LOG-1", "GW-LOG-2"] }, { name: "b.csv", gateways: ["GW-LOG-2", "GW-LOG-9"] }]);
+    expect(notes).toHaveLength(1); expect(notes[0]).toContain("b.csv (file 2)"); expect(notes[0]).toContain("GW-LOG-2"); expect(notes[0]).toContain("a.csv (file 1)"); expect(notes[0]).toContain("supersede");
+    const many = Array.from({ length: 8 }, (_, i) => ({ name: `f${i}.csv`, gateways: ["GW-LOG-1"] }));
+    const capped = sharedGatewayNotes(many);
+    expect(capped.at(-1)).toMatch(/^\+\d+ more$/); expect(capped).toHaveLength(6);
+  });
+});
+
+describe("Daily uploads queue (several files of one day)", () => {
+  it("takes several files in one selection, lists them in order and uploads them strictly one after another", async () => {
+    let running = 0, overlap = 0; const order: string[] = [];
+    vi.mocked(uploadRuleUsageLedgerDay).mockImplementation(async (_policy, file) => {
+      running++; if (running > 1) overlap++; order.push((file as File).name);
+      await Promise.resolve(); running--;
+      return outcome("ACCEPTED", { uploadId: `u-${order.length}`, coveredGateways: 1 });
+    });
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect((await screen.findByLabelText("Daily CSV files")).hasAttribute("multiple")).toBe(true);
+    await pick(part("GW-LOG-1", "part-tango.csv"), part("GW-LOG-2", "part-bravo.csv"), part("GW-LOG-3", "part-romeo.csv"));
+    for (const name of ["part-tango.csv", "part-bravo.csv", "part-romeo.csv"]) expect(queueItem(name).getAttribute("data-ledger-queue-state")).toBe("waiting");
+    const button = screen.getByRole("button", { name: "Upload 3 files in order" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(queueItem("part-romeo.csv").getAttribute("data-ledger-queue-state")).toBe("recorded"));
+    expect(order).toEqual(["part-tango.csv", "part-bravo.csv", "part-romeo.csv"]); expect(overlap).toBe(0);
+    for (const name of order) expect(queueItem(name).getAttribute("data-ledger-queue-state")).toBe("recorded");
+    expect(screen.getAllByText("ACCEPTED")).toHaveLength(3);
+    expect((screen.getByRole("button", { name: "Upload this day" }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
+  it("shows the file being read with its elapsed time only, and the others waiting, until the answer comes", async () => {
+    let release: (value: RuleUsageLedgerOutcome) => void = () => {};
+    vi.mocked(uploadRuleUsageLedgerDay).mockImplementationOnce(() => new Promise(resolve => { release = resolve; }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await pick(part("GW-LOG-1", "part-1.csv"), part("GW-LOG-2", "part-2.csv"));
+    const button = screen.getByRole("button", { name: "Upload 2 files in order" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(queueItem("part-1.csv").getAttribute("data-ledger-queue-state")).toBe("reading"));
+    expect(queueItem("part-1.csv").textContent).toMatch(/file 1 of 2, \d+ s elapsed/);
+    expect(queueItem("part-1.csv").textContent).not.toMatch(/rows read so far/);
+    expect(queueItem("part-2.csv").getAttribute("data-ledger-queue-state")).toBe("waiting");
+    expect(vi.mocked(uploadRuleUsageLedgerDay)).toHaveBeenCalledTimes(1);
+    release(outcome("ACCEPTED"));
+    await waitFor(() => expect(queueItem("part-2.csv").getAttribute("data-ledger-queue-state")).toBe("recorded"));
+    expect(vi.mocked(uploadRuleUsageLedgerDay)).toHaveBeenCalledTimes(2);
+  });
+
+  it("records two gateways of one day, refuses the third file over the row limit with the split advice, and keeps the order", async () => {
+    const answers = [outcome("ACCEPTED", { uploadId: "u1" }), outcome("ACCEPTED", { uploadId: "u2" }), outcome("LIMIT_EXCEEDED", { uploadId: undefined, rows: 10_000_001, attributedRows: 0, coveredGateways: 0,
+      error: "LIMIT_EXCEEDED: ROWS: split this day's export by gateway (origin) and upload the parts together" }), outcome("ACCEPTED", { uploadId: "u4" })];
+    const order: string[] = [];
+    vi.mocked(uploadRuleUsageLedgerDay).mockImplementation(async (_policy, file) => { order.push((file as File).name); return answers[order.length - 1]; });
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await pick(part("GW-LOG-1", "part-tango.csv"), part("GW-LOG-2", "part-bravo.csv"), part("GW-LOG-3", "part-oversize.csv"), part("GW-LOG-4", "part-romeo.csv"));
+    const button = screen.getByRole("button", { name: "Upload 4 files in order" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(queueItem("part-romeo.csv").getAttribute("data-ledger-queue-state")).toBe("recorded"));
+    expect(order).toEqual(["part-tango.csv", "part-bravo.csv", "part-oversize.csv", "part-romeo.csv"]);
+    expect(queueItem("part-tango.csv").getAttribute("data-ledger-queue-state")).toBe("recorded");
+    expect(queueItem("part-bravo.csv").getAttribute("data-ledger-queue-state")).toBe("recorded");
+    const refused = queueItem("part-oversize.csv");
+    expect(refused.getAttribute("data-ledger-queue-state")).toBe("refused");
+    expect(refused.textContent).toContain("LIMIT_EXCEEDED"); expect(refused.textContent).toContain("Split this day's export by gateway (origin) and upload the parts together.");
+    expect(refused.textContent).toContain("10000001 rows read");
+    // The refused file stays for another try; the recorded ones do not go again.
+    const retry = screen.getByRole("button", { name: "Upload this day" });
+    expect((retry as HTMLButtonElement).disabled).toBe(false);
+    vi.mocked(uploadRuleUsageLedgerDay).mockClear(); order.length = 0;
+    vi.mocked(uploadRuleUsageLedgerDay).mockImplementation(async (_policy, file) => { order.push((file as File).name); return outcome("ACCEPTED"); });
+    fireEvent.click(retry);
+    await waitFor(() => expect(queueItem("part-oversize.csv").getAttribute("data-ledger-queue-state")).toBe("recorded"));
+    expect(order).toEqual(["part-oversize.csv"]);
+  });
+
+  it("tells before it runs that a later file follows the supersede rule when its previewed rows name a gateway an earlier file named", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await pick(part("GW-LOG-1", "first.csv"), part("GW-LOG-2", "second.csv"));
+    expect(document.querySelector("[data-ledger-supersede]")!.textContent).toContain("supersede rule");
+    expect(document.querySelector("[data-ledger-shared-gateway]")).toBeNull();
+    await pick(part("GW-LOG-1", "first.csv"), part("GW-LOG-1", "second.csv"));
+    const warning = document.querySelector("[data-ledger-shared-gateway]")!;
+    expect(warning.textContent).toContain("second.csv (file 2)"); expect(warning.textContent).toContain("GW-LOG-1"); expect(warning.textContent).toContain("first.csv (file 1)");
+    expect(vi.mocked(uploadRuleUsageLedgerDay)).not.toHaveBeenCalled();
+  });
+
+  it("stops the queue at a request that gave no outcome word and says which files were not sent", async () => {
+    const order: string[] = [];
+    vi.mocked(uploadRuleUsageLedgerDay).mockImplementation(async (_policy, file) => {
+      order.push((file as File).name);
+      if (order.length === 2) throw { status: 429, body: {} };
+      return outcome("ACCEPTED");
+    });
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    await pick(part("GW-LOG-1", "a.csv"), part("GW-LOG-2", "b.csv"), part("GW-LOG-3", "c.csv"));
+    const button = screen.getByRole("button", { name: "Upload 3 files in order" });
+    await waitFor(() => expect((button as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(button);
+    await waitFor(() => expect(queueItem("c.csv").getAttribute("data-ledger-queue-state")).toBe("stopped"));
+    expect(order).toEqual(["a.csv", "b.csv"]);
+    expect(queueItem("a.csv").getAttribute("data-ledger-queue-state")).toBe("recorded");
+    expect(queueItem("b.csv").getAttribute("data-ledger-queue-state")).toBe("failed");
+    expect(queueItem("b.csv").textContent).toContain("Another upload is running.");
+    expect(queueItem("c.csv").textContent).toContain("nothing of this file was sent");
+  });
+
+  it("leaves a file that is not a CSV out of the queue and says so", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    fireEvent.change(await screen.findByLabelText("Daily CSV files"), { target: { files: [part("GW-LOG-1", "ok.csv"), new File(["x"], "notes.txt")] } });
+    await waitFor(() => expect(screen.getByRole("list", { name: "Upload queue" }).querySelectorAll("li").length).toBe(1));
+    expect(screen.getByRole("alert").textContent).toContain("1 file left out");
+    expect(screen.getByRole("button", { name: "Upload this day" })).toBeTruthy();
+  });
+});

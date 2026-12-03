@@ -135,6 +135,103 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
         return joined == null || joined.isEmpty() ? List.of() : Arrays.asList(joined.split("\u001f", -1));
     }
 
+    @Override
+    public List<StoredUpload> uploadsSince(String scope, LocalDate from) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select upload_id, scope, day, array_to_string(gateway_set, E'\\u001f') as gateways, "
+                + "variant, digest_sha256, status, row_count, attributed_count, unattributable_count, not_in_snapshot_count, "
+                + "array_to_string(covered_gateways, E'\\u001f') as covered "
+                + "from rou_ledger_upload where scope = {0} and day >= {1} order by day desc, upload_id", scope, from).map(r -> new StoredUpload(
+                r.get("upload_id", String.class), r.get("scope", String.class), r.get("day", LocalDate.class),
+                gateways(r.get("gateways", String.class)), r.get("variant", String.class),
+                r.get("digest_sha256", String.class), r.get("status", String.class), r.get("row_count", Long.class),
+                r.get("attributed_count", Long.class), r.get("unattributable_count", Long.class), r.get("not_in_snapshot_count", Long.class),
+                splitOrEmpty(r.get("covered", String.class)))));
+    }
+
+    private static List<String> gateways(String joined) {
+        return joined == null || joined.isEmpty() ? List.of() : Arrays.asList(joined.split("\u001f", -1));
+    }
+
+    @Override
+    public List<UploadSummary> uploadSummaries(String scope) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select day, variant, status, created_at, cardinality(gateway_set) as gateways, row_count, "
+                + "attributed_count, unattributable_count, not_in_snapshot_count, cast(invalid_by_reason as text) as invalid "
+                + "from rou_ledger_upload where scope = {0} order by day desc, created_at desc, upload_id", scope).map(r -> new UploadSummary(
+                r.get("day", LocalDate.class), r.get("variant", String.class), r.get("status", String.class), instant(r, "created_at"),
+                r.get("gateways", Integer.class), r.get("row_count", Long.class), r.get("attributed_count", Long.class),
+                r.get("unattributable_count", Long.class), r.get("not_in_snapshot_count", Long.class), parseInvalid(r.get("invalid", String.class)))));
+    }
+
+    /** The closed-word counts of the invalid_by_reason column: a flat object of {@code "WORD": count} pairs written by {@link #invalidJson}. */
+    private static Map<String, Long> parseInvalid(String json) {
+        Map<String, Long> out = new TreeMap<>();
+        if (json == null) return out;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile("\"([A-Z0-9_]+)\"\\s*:\\s*([0-9]+)").matcher(json);
+        while (m.find()) out.put(m.group(1), Long.parseLong(m.group(2)));
+        return out;
+    }
+
+    @Override
+    public List<RuleRecord> rules(String scope) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select rule_key, identity_fallback, added_on, removed_on from rou_ledger_rule "
+                + "where scope = {0} order by rule_key", scope).map(r -> new RuleRecord(r.get("rule_key", String.class),
+                Boolean.TRUE.equals(r.get("identity_fallback", Boolean.class)), r.get("added_on", LocalDate.class), r.get("removed_on", LocalDate.class))));
+    }
+
+    @Override
+    public void recordRules(String actor, String scope, List<RuleRecord> rules) {
+        if (rules.isEmpty()) return;
+        audited.inTransaction(actor, ACTION, dsl -> {
+            for (RuleRecord r : rules) {
+                dsl.execute("insert into rou_ledger_rule(scope, rule_key, identity_fallback, added_on) "
+                        + "values ({0}, {1}, {2}, {3}) on conflict (scope, rule_key) do update set removed_on = null "
+                        + "where rou_ledger_rule.removed_on is not null", scope, r.ruleKey(), r.identityFallback(), r.addedOn());
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void markRulesRemoved(String actor, String scope, List<String> ruleKeys, LocalDate removedOn) {
+        if (ruleKeys.isEmpty()) return;
+        audited.inTransaction(actor, ACTION, dsl -> {
+            for (String key : ruleKeys) {
+                dsl.execute("update rou_ledger_rule set removed_on = greatest({2}, added_on) "
+                        + "where scope = {0} and rule_key = {1} and removed_on is null", scope, key, removedOn);
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void recordMembers(String actor, String scope, List<MemberFact> members, LocalDate since) {
+        if (members.isEmpty()) return;
+        for (MemberFact member : members) requireObject(member.dimension(), member.objectId());
+        audited.inTransaction(actor, ACTION, dsl -> {
+            for (MemberFact m : members) {
+                dsl.execute("insert into rou_ledger_cumulative(scope, rule_key, dimension, object_id, member_since) "
+                        + "values ({0}, {1}, {2}, {3}, {4}) on conflict (scope, rule_key, dimension, object_id) do update "
+                        + "set member_since = excluded.member_since, state = 'ACTIVE', removed_on = null "
+                        + "where rou_ledger_cumulative.state = 'MEMBER_REMOVED'", scope, m.ruleKey(), m.dimension().name(), m.objectId(), since);
+            }
+            return null;
+        });
+    }
+
+    @Override
+    public void markMembersRemoved(String actor, String scope, List<MemberFact> members, LocalDate removedOn) {
+        if (members.isEmpty()) return;
+        for (MemberFact member : members) requireObject(member.dimension(), member.objectId());
+        audited.inTransaction(actor, ACTION, dsl -> {
+            for (MemberFact m : members) {
+                dsl.execute("update rou_ledger_cumulative set state = 'MEMBER_REMOVED', removed_on = {4} "
+                        + "where scope = {0} and rule_key = {1} and dimension = {2} and object_id = {3} and state = 'ACTIVE'",
+                        scope, m.ruleKey(), m.dimension().name(), m.objectId(), removedOn);
+            }
+            return null;
+        });
+    }
+
     // ------------------------------------------------------------------------------------------------ identity
 
     @Override

@@ -46,7 +46,7 @@ class SystemLogReadSecurityRouteTest {
 
     /**
      * Every route mapped to {@code system_log_read}: the eight system-log reads, the log detection engine reads (findings,
-     * chips, coverage, budget, retention, pipeline status, one finding), the fleet rare-events reads and the suppression list read, whose
+     * chips, coverage, budget, retention, pipeline status, one finding), the fleet rare-events reads, the suppression list read and the event-trigger status read, whose
      * writes are their own security_admin actions. They share the action so the aiview action set stays what the PO decided.
      */
     private static final Set<String> EXPECTED_READ_ROUTES = Set.of(
@@ -67,7 +67,8 @@ class SystemLogReadSecurityRouteTest {
             "GET /api/v2/log-findings/*",
             "GET /api/v2/log-templates",
             "GET /api/v2/log-templates/*",
-            "GET /api/v2/log-suppressions");
+            "GET /api/v2/log-suppressions",
+            "GET /api/v2/event-trigger/status");
 
     @Test
     void theTwoActionsAreRegisteredWithTheirRoles() {

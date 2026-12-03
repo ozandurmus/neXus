@@ -121,6 +121,9 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/log-findings/pipeline", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/*", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("POST /api/v2/log-findings/*/acknowledge", ActionRegistry.LOG_FINDING_ACKNOWLEDGE),
+            // Operations > Event trigger (POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7): the read-only status of the
+            // policy-change event trigger (kill switch, pipeline liveness, per-unit state); the existing read action, aiview masked.
+            Map.entry("GET /api/v2/event-trigger/status", ActionRegistry.SYSTEM_LOG_READ),
             // Log detection engine P2, the fleet rare-events view (design section 9): two reads of system_log_read, no write.
             Map.entry("GET /api/v2/log-templates", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-templates/*", ActionRegistry.SYSTEM_LOG_READ),

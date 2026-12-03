@@ -73,7 +73,11 @@ public final class EventTriggerOperatorProjection {
         DEBOUNCING,
         DEFERRED_SOURCE_BUSY,
         DEFERRED_BACKUP_WINDOW,
-        DEFERRED_WINDOW_GUARD
+        DEFERRED_WINDOW_GUARD,
+        /** A collection was started for the detected change and has not finished. */
+        DISPATCHED,
+        /** A triggered collection finished; the per-unit cool-down (PO record Q6, 10 minutes) holds the next one. */
+        COOLING_DOWN
     }
 
     /** Input activity snapshot for one collection unit. */
@@ -282,6 +286,8 @@ public final class EventTriggerOperatorProjection {
             case DEFERRED_SOURCE_BUSY -> "Deferred: management source busy (DEFERRED_SOURCE_BUSY)";
             case DEFERRED_BACKUP_WINDOW -> "Held for 01:45–03:00 backup window (DEFERRED_BACKUP_WINDOW)";
             case DEFERRED_WINDOW_GUARD -> "Held for scheduled collection window guard (DEFERRED_WINDOW_GUARD)";
+            case DISPATCHED -> "Collection dispatched for the detected change";
+            case COOLING_DOWN -> "Cooling down after a triggered collection (COOLING_DOWN)";
         };
     }
 

@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
@@ -27,12 +28,53 @@ import {
   unitKindLabel,
   type EventTriggerKillSwitchSummary,
   type EventTriggerProjection,
+  type KillSwitchBannerMeta,
 } from "./eventTriggerModel";
 
 export interface EventTriggerStatusPanelProps {
   readonly projection: EventTriggerProjection | null | undefined;
   readonly killSwitch: EventTriggerKillSwitchSummary | null | undefined;
   readonly now?: Date;
+  /**
+   * The operator screen shows the server's own (unmasked) names; the server decides masking and states it in
+   * `projection.masked`. Default false: an unmasked projection is refused, as the aiview-only panel always did.
+   */
+  readonly allowUnmasked?: boolean;
+  /**
+   * Whether an event source exists. With a kill switch that permits the trigger but no source (or an unreadable
+   * source status) the banner is neutral, never green. Default `CONFIGURED`.
+   */
+  readonly eventSources?: "CONFIGURED" | "NONE" | "UNKNOWN";
+  /** Rendered directly under the kill-switch banner (the event source list). */
+  readonly sourcesSlot?: ReactNode;
+  /** Rendered after the unit table (counters, the schedule fallback sentence). */
+  readonly footerSlot?: ReactNode;
+}
+
+/**
+ * A permitting kill switch is not a live pipeline: with no event source (or an unreadable source status) the banner
+ * says so in a neutral pill instead of the green ACTIVE. A halted or unknown kill switch is kept as it is.
+ */
+function bannerWithSources(banner: KillSwitchBannerMeta, eventSources: "CONFIGURED" | "NONE" | "UNKNOWN"): KillSwitchBannerMeta {
+  if (banner.status !== "ACTIVE" || eventSources === "CONFIGURED") {
+    return banner;
+  }
+  if (eventSources === "NONE") {
+    return {
+      ...banner,
+      pillLabel: "NO EVENT SOURCE",
+      tone: "neutral",
+      title: "Kill switch permits the trigger, but no event source is configured",
+      detail: "Nothing can start an event-triggered collection. Policy is collected by the schedule only.",
+    };
+  }
+  return {
+    ...banner,
+    pillLabel: "SOURCE STATUS UNKNOWN",
+    tone: "unknown",
+    title: "Kill switch permits the trigger, but the event source status is unknown",
+    detail: "The event source status is unavailable, so the trigger is not shown as active.",
+  };
 }
 
 /**
@@ -44,8 +86,12 @@ export function EventTriggerStatusPanel({
   projection,
   killSwitch,
   now,
+  allowUnmasked = false,
+  eventSources = "CONFIGURED",
+  sourcesSlot,
+  footerSlot,
 }: EventTriggerStatusPanelProps) {
-  const banner = describeKillSwitchBanner(killSwitch);
+  const banner = bannerWithSources(describeKillSwitchBanner(killSwitch), eventSources);
   const coverageEntries = projection ? Object.values(projection.fleetCoverageByVendor ?? {}) : [];
   const units = projection?.units ?? [];
   const density = DENSITY.compact;
@@ -78,7 +124,9 @@ export function EventTriggerStatusPanel({
         </Stack>
       </Card>
 
-      {projection && !isProjectionMasked(projection) ? (
+      {sourcesSlot}
+
+      {projection && !allowUnmasked && !isProjectionMasked(projection) ? (
         <StatePanel
           variant="unknown"
           title="Masking not confirmed"
@@ -291,6 +339,7 @@ export function EventTriggerStatusPanel({
           )}
         </>
       )}
+      {footerSlot}
     </Stack>
   );
 }

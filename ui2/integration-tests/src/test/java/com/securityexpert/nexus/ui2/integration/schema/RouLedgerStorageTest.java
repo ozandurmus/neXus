@@ -306,6 +306,27 @@ class RouLedgerStorageTest {
         assertEquals(1, find(repo.usage(scope, null), RULE_A, Dimension.RULE, "").daysSeen(), "two uploads of one day are one day seen");
     }
 
+    /** The gateway day calendar read: registry rows from a day on, newest day first, with the gateway sets and no row of another scope. */
+    @Test
+    void uploadsSinceListsTheRegistryRowsFromADayOnWithTheirGatewaySets() {
+        String scope = scope(), other = scope();
+        LocalDate d1 = TODAY.minusDays(3), d2 = TODAY.minusDays(2), old = TODAY.minusDays(10);
+        repo.putUpload(ACTOR, upload("a", scope, d1, List.of("dev-b", "dev-a"), "S1", 51), List.of(), List.of(), TODAY);
+        repo.putUpload(ACTOR, upload("b", scope, d2, List.of("dev-a"), "S1", 52), List.of(), List.of(), TODAY);
+        repo.putUpload(ACTOR, upload("c", scope, d2, List.of("dev-c"), "S1", 53), List.of(), List.of(), TODAY);
+        repo.putUpload(ACTOR, upload("d", scope, old, List.of("dev-a"), "S1", 54), List.of(), List.of(), TODAY);
+        repo.putUpload(ACTOR, upload("e", other, d1, List.of("dev-z"), "S1", 55), List.of(), List.of(), TODAY);
+        var since = repo.uploadsSince(scope, TODAY.minusDays(5));
+        assertEquals(3, since.size());
+        assertEquals(List.of(d2, d2, d1), since.stream().map(RouLedgerRepository.StoredUpload::day).toList());
+        assertEquals(List.of("dev-a", "dev-b"), since.get(2).gatewaySet());
+        assertEquals(10, since.get(2).rowCount());
+        assertEquals(1, since.get(2).unattributableCount());
+        assertEquals(4, repo.uploadsSince(scope, old).size());
+        assertTrue(repo.uploadsSince(scope, TODAY).isEmpty());
+        assertEquals(1, repo.uploadsSince(other, old).size());
+    }
+
     @Test
     void theSealBoundaryIsThirtyFiveDays() {
         String scope = scope();
