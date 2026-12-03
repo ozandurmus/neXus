@@ -56,7 +56,7 @@ class DeviceRoleVocabularyTest {
 
     @Test
     void frontendTypeEqualsJavaVocabulary() throws IOException {
-        Path ts = Path.of("../frontend/src/auth/adminApi.ts");
+        Path ts = Path.of("../frontend/src/modules/devices/api.ts");
         Matcher m = Pattern.compile("export type DeviceRole = ([^;]*);").matcher(Files.readString(ts));
         assertFalse(!m.find(), "DeviceRole type not found");
         Set<String> fe = new LinkedHashSet<>();

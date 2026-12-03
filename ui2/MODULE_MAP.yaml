@@ -28,6 +28,17 @@
 # Java rules: {gradle: G, package: P} stands for ui2/G/src/main/java/com/securityexpert/nexus/ui2/P and the same under
 # src/test/java. P ends with "/" for a package or with ".java" for one class.
 
+# Step 3 (route ownership; FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md sections 2.1, 3.1 and 3.3): each module also
+# carries its route ownership and the per-module files of the three former hot files.
+#   title           one line naming what the module owns
+#   route_prefixes  path prefixes whose routes the module owns; `*` is one path segment; the longest matching prefix wins;
+#                   platform-shared's "/" takes every route no other module claims.
+#   route_class     the module's part of the route-to-action map (service.security.routes), merged by ModuleRoutes.
+#   route_golden    the module's rows of the route authorization decision table; the whole table
+#                   (route-authorization-decision-table.golden.txt) stays the concatenation of these files.
+#   frontend_api    the module's API client; ui2/frontend/src/auth/adminApi.ts re-exports every module file.
+# Checked by ModuleRoutesTest and RouteAuthorizationDecisionTableTest (service) and moduleMap.test.ts (frontend).
+
 version: 1
 
 all_deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
@@ -42,36 +53,121 @@ modules:
     deploy_targets: [policy]
     ui_bundle: true
     shared: false
+    title: "Policy, changes, rule usage, zone matrix, cutover, trace (path analysis and topology)"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.PolicyRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt
+    frontend_api: ui2/frontend/src/modules/policy/api.ts
+    route_prefixes:
+      - "/api/v2/policy"
+      - "/api/v2/zone-matrix"
+      - "/api/v2/cutover"
+      - "/api/v2/changes"
+      - "/api/v2/operations/policy-install"
+      - "/api/v2/path-analysis"
+      - "/api/v2/topology"
   backup:
     gradle_tests: [":service:test", ":worker:test", ":architecture-tests:test"]
     deploy_targets: [backup, worker]
     ui_bundle: true
     shared: false
+    title: "Backups and backup secrets"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.BackupRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-backup.golden.txt
+    frontend_api: ui2/frontend/src/modules/backup/api.ts
+    route_prefixes:
+      - "/backups"
+      - "/api/v2/backups"
+      - "/devices/*/backup"
+      - "/devices/*/backups"
+      - "/devices/*/backup-target"
+      - "/devices/*/backup-baseline"
+      - "/devices/*/secrets"
   devices:
     gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
+    title: "Devices: inventory, discovery, enrollment, lifecycle, credentials, SSH trust"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.DevicesRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt
+    frontend_api: ui2/frontend/src/modules/devices/api.ts
+    route_prefixes:
+      - "/devices"
+      - "/api/v2/devices"
+      - "/discovery"
+      - "/clusters/*/inventory"
+      - "/api/v2/lifecycle"
+      - "/api/v2/software-history"
+      - "/api/v2/ssh-trust"
+      - "/credentials"
   configuration:
     gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [configuration, worker]
     ui_bundle: true
     shared: false
+    title: "Configuration snapshots and cluster member diff"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ConfigurationRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-configuration.golden.txt
+    frontend_api: ui2/frontend/src/modules/configuration/api.ts
+    route_prefixes:
+      - "/configuration"
+      - "/api/v2/configuration"
+      - "/devices/*/configuration"
+      - "/devices/configuration"
+      - "/clusters/*/member-diff"
   compliance:
     gradle_tests: [":service:test", ":worker:test", ":architecture-tests:test"]
     deploy_targets: [compliance]
     ui_bundle: true
     shared: false
+    title: "Compliance evaluation"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ComplianceRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-compliance.golden.txt
+    frontend_api: ui2/frontend/src/modules/compliance/api.ts
+    route_prefixes:
+      - "/compliance"
+      - "/api/v2/compliance"
+      - "/devices/*/compliance"
   operations:
     gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
+    title: "Operations: failover, diagnostics, script execution, static routes, support bundles, system logs, SNMP settings"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.OperationsRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt
+    frontend_api: ui2/frontend/src/modules/operations/api.ts
+    route_prefixes:
+      - "/api/v2/cp-failover"
+      - "/api/v2/pan-failover"
+      - "/api/v2/fgt-failover"
+      - "/api/v2/asa-failover"
+      - "/api/v2/failover"
+      - "/api/v2/diagnostics"
+      - "/api/v2/scripts"
+      - "/api/v2/operations/static-route"
+      - "/api/v2/support-bundles"
+      - "/api/v2/devices/*/support-bundles"
+      - "/api/v2/system-logs"
+      - "/api/v2/log-findings"
+      - "/api/v2/log-templates"
+      - "/api/v2/log-suppressions"
+      - "/api/v2/config/log-detection"
+      - "/api/v2/config/system-logs"
+      - "/api/v2/config/snmp-polling"
   tools:
     gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":packet-analysis:test"]
     deploy_targets: [packet-analysis]
     ui_bundle: true
     shared: false
+    title: "Tools: packet analysis, data sanitizer, reports"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ToolsRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-tools.golden.txt
+    frontend_api: ui2/frontend/src/modules/tools/api.ts
+    route_prefixes:
+      - "/api/v2/packet-analysis"
+      - "/api/v2/sanitize"
+      - "/api/v2/reports"
   platform-shared:
     # Cross-module contracts and the composition roots. Its rules are shared unless a rule says shared: false
     # (platform code that runs only in the service pod: controllers, security, the shell UI, the CLI, LDAP).
@@ -79,6 +175,12 @@ modules:
     deploy_targets: [service, worker, configuration, compliance, policy, backup, script-runner, packet-analysis]
     ui_bundle: true
     shared: true
+    title: "Shared platform: sessions, roles, identities, sign-in settings, notifications, jobs, system, search, audit, project plan"
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.PlatformRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-platform-shared.golden.txt
+    frontend_api: ui2/frontend/src/modules/platform-shared/api.ts
+    route_prefixes:
+      - "/"
 
 paths:
   # ---- shared contracts (safeguard a): full suite, every target -----------------------------------------------------
