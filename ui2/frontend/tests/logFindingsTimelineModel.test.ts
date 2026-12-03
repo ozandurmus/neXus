@@ -108,7 +108,7 @@ describe("logFindingsTimelineModel", () => {
     expect(l.sources.map((s) => s.sourceKey)).toEqual(["cp_messages", "cp_audit"]);
     expect(l.sources[0].cells.map((c) => [c.state, c.evaluated])).toEqual([["GAP", false], ["EVALUATED", true]]);
     expect(l.sources[0].cells[0].text).toBe("GAP · UNKNOWN");
-    expect(l.sources[1].cells.map((c) => c.text)).toEqual(["EVALUATED · evaluated", "UNSUPPORTED · UNKNOWN"]);
+    expect(l.sources[1].cells.map((c) => c.text)).toEqual(["EVALUATED", "UNSUPPORTED · UNKNOWN"]);
     expect(l.summary).toContain("4 windows recorded, 2 evaluated, 2 UNKNOWN");
     expect(l.summary).not.toMatch(/expected|healthy|\bOK\b/i);
   });
@@ -137,5 +137,16 @@ describe("logFindingsTimelineModel", () => {
     expect(addDays("2026-03-01", -1)).toBe("2026-02-28");
     expect(clock(86399)).toBe("23:59");
     expect(serverToday(new Date("2026-11-24T22:30:00Z"))).toBe("2026-11-25");
+  });
+
+  it("splits analysed sources from sources whose every window of the day is UNSUPPORTED", () => {
+    const t = build([], coverage({ windows: [
+      window(TODAY, "EVALUATED"), window(TODAY, "UNSUPPORTED", "cp_cpd_elg"), window(TODAY, "UNSUPPORTED", "cp_audit"), window(TODAY, "GAP", "cp_audit"),
+    ] }));
+    const l = lane(t, TODAY);
+    expect(l.analysedSources.map((s) => s.sourceKey)).toEqual(["cp_messages", "cp_audit"]);
+    expect(l.unsupportedSources.map((s) => s.sourceKey)).toEqual(["cp_cpd_elg"]);
+    expect(l.sources).toHaveLength(3);
+    expect(l.windowsEvaluated).toBe(1);
   });
 });

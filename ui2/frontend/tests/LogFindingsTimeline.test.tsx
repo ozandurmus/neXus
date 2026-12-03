@@ -48,7 +48,7 @@ describe("LogFindingsTimeline", () => {
     expect(gap.getAttribute("data-hatched")).toBe("true");
     expect(gap.textContent).toBe("GAP · UNKNOWN");
     expect(ok.getAttribute("data-hatched")).toBe("false");
-    expect(ok.textContent).toBe("EVALUATED · evaluated");
+    expect(ok.textContent).toBe("EVALUATED");
   });
 
   it("draws a day without coverage as UNKNOWN and claims no health while a window is not evaluated", () => {
@@ -101,5 +101,23 @@ describe("LogFindingsTimeline", () => {
     const text = within(laneOf(TODAY)).getByTestId("timeline-lane-summary").textContent!;
     expect(text).toBe("3 windows recorded, 2 evaluated, 1 UNKNOWN · 1 finding drawn · 0 boot anchors");
     expect(text).not.toMatch(/expected/i);
+  });
+
+  it("folds pure-UNSUPPORTED sources into one expandable hatched summary and keeps analysed sources visible", () => {
+    view([], coverage({ windows: [
+      win(TODAY, "EVALUATED", "cp_messages"), win(TODAY, "UNSUPPORTED", "cp_cpd_elg"), win(TODAY, "UNSUPPORTED", "cp_cpd_elg"),
+      win(TODAY, "UNSUPPORTED", "cp_fwd_elg"),
+    ] }));
+    const lane = laneOf(TODAY);
+    expect(within(lane).getByTestId("timeline-coverage-divider").textContent).toBe("Coverage windows (no clock position)");
+    expect(within(lane).getAllByTestId("timeline-window")).toHaveLength(1);
+    const toggle = within(lane).getByTestId("timeline-unsupported-toggle");
+    expect(toggle.textContent).toContain("2 sources not analysed in P1 (UNSUPPORTED · UNKNOWN)");
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    const cells = within(lane).getAllByTestId("timeline-window");
+    expect(cells).toHaveLength(4);
+    expect(cells.filter((c) => c.getAttribute("data-hatched") === "true")).toHaveLength(3);
   });
 });
