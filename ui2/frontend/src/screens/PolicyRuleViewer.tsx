@@ -9,6 +9,7 @@ import { getPolicyHistory, type PolicyCell, type PolicyHygieneAssessment, type P
 import { statusWord } from "../shell/presenters";
 import { SortHeaderCell, useServerTableSort, type ServerTableSortState } from "../shell/tableSort";
 import { firewallLabels, firewallSerialTitle, withFirewallNames } from "./policyFirewalls";
+import { COUNTER_HEADER, FIRST_HIT_COUNTER_HEADER, LAST_HIT_COUNTER_HEADER, LEDGER_UNAVAILABLE, SEEN_IN_LOGS_HEADER, ruleLedgerFacts, ruleLedgerWords, type LedgerTone, type RuleLedgerLoad } from "./ruleLedgerWords";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -428,8 +429,21 @@ function ReasonChips({ reasons, tone }: { reasons: string[]; tone: "neutral" | "
     {reasons.map((reason, i) => <Box component="li" key={i} sx={{ display: "inline-flex", alignItems: "center", height: 20, px: 0.75, borderRadius: "6px", fontSize: 11, fontWeight: 600, bgcolor: bg, color: fg }}>{reason}</Box>)}
   </Box>;
 }
+const ledgerToneColor = (tone: LedgerTone) => tone === "seen" ? m3.onSurface : tone === "warn" ? m3.warningInk : m3.neutralInk;
+/** The log-evidence card: what the usage ledger holds for the rule, beside (never merged with) the counter card. */
+function LedgerCard({ rule, ledger, cardSx, cardTitle, big }: { rule: PolicyRule; ledger: RuleLedgerLoad; cardSx: object; cardTitle: object; big: object }) {
+  const words = ruleLedgerWords(ledger, rule.id), facts = ruleLedgerFacts(ledger, rule.id);
+  return <Tooltip title={words.detail}><Box sx={cardSx} data-ledger-state={words.kind} aria-label="Seen in logs">
+    <Typography component="span" sx={cardTitle}>{SEEN_IN_LOGS_HEADER}</Typography>
+    <Typography data-field="ledger-head" sx={{ ...big, color: ledgerToneColor(words.tone) }}>{words.head}</Typography>
+    {!!facts.length && <Stack direction="row" gap={2} flexWrap="wrap" sx={{ mt: 0.5 }}>
+      {facts.map(fact => <Box key={fact.label}><Typography variant="caption" color="text.secondary">{fact.label}</Typography><Typography sx={{ fontSize: 13, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{fact.value}</Typography></Box>)}
+    </Stack>}
+    <Typography variant="caption" display="block" data-field="ledger-detail" sx={{ mt: 0.75, color: m3.onSurfaceVar }}>{words.detail}</Typography>
+  </Box></Tooltip>;
+}
 /** The evidence cards: usage, permissiveness, hygiene, schedule. Each UNKNOWN says why. */
-export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string }) {
+export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor, ledger = LEDGER_UNAVAILABLE }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string; ledger?: RuleLedgerLoad }) {
   const usage = usageWords(rule, now, 90, vendor), permissive = permissivenessWords(rule);
   const status = rule.timeStatus ?? "unknown";
   const findings = rule.hygiene?.findings ?? [];
@@ -438,14 +452,15 @@ export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), v
   const usageColor = usage.state === "stale" ? m3.warningInk : usage.state === "never" ? m3.neutralInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
   return <Box className="policy-rule-metrics" aria-label="Rule metrics" sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "repeat(2, minmax(0, 1fr))" }, gap: 1.5, alignContent: "start" }}>
     <Tooltip title={usage.detail}><Box sx={cardSx} data-usage-state={usage.state}>
-      <Typography component="span" sx={cardTitle}>Usage</Typography>
+      <Typography component="span" sx={cardTitle}>Usage (counter)</Typography>
       <Stack direction="row" gap={2} flexWrap="wrap">
-        <Box><Typography variant="caption" color="text.secondary">Hits</Typography><Typography sx={{ ...big, fontVariantNumeric: "tabular-nums", color: usage.hits === "UNKNOWN" || usage.hits === "Not collected" ? m3.neutralInk : undefined }}>{usage.hits}</Typography></Box>
-        <Box><Typography variant="caption" color="text.secondary">Last hit</Typography><Typography sx={{ ...big, color: usageColor }}>{usage.lastHit}</Typography></Box>
-        <Box><Typography variant="caption" color="text.secondary">First hit</Typography><Typography sx={{ ...big, color: rule.hitCounts?.firstHit ? undefined : m3.neutralInk }}>{rule.hitCounts?.firstHit ? formatStamp(rule.hitCounts.firstHit) : usage.state === "not-collected" ? "Not collected" : "UNKNOWN"}</Typography></Box>
+        <Box><Typography variant="caption" color="text.secondary">{COUNTER_HEADER}</Typography><Typography sx={{ ...big, fontVariantNumeric: "tabular-nums", color: usage.hits === "UNKNOWN" || usage.hits === "Not collected" ? m3.neutralInk : undefined }}>{usage.hits}</Typography></Box>
+        <Box><Typography variant="caption" color="text.secondary">{LAST_HIT_COUNTER_HEADER}</Typography><Typography sx={{ ...big, color: usageColor }}>{usage.lastHit}</Typography></Box>
+        <Box><Typography variant="caption" color="text.secondary">{FIRST_HIT_COUNTER_HEADER}</Typography><Typography sx={{ ...big, color: rule.hitCounts?.firstHit ? undefined : m3.neutralInk }}>{rule.hitCounts?.firstHit ? formatStamp(rule.hitCounts.firstHit) : usage.state === "not-collected" ? "Not collected" : "UNKNOWN"}</Typography></Box>
       </Stack>
       <Typography variant="caption" display="block" sx={{ mt: 0.75, color: m3.onSurfaceVar }}>{usage.detail}</Typography>
     </Box></Tooltip>
+    <LedgerCard rule={rule} ledger={ledger} cardSx={cardSx} cardTitle={cardTitle} big={big} />
     <Tooltip title={permissive.reasons.join("; ")}><Box sx={cardSx} data-permissiveness={permissive.level}>
       <Typography component="span" sx={cardTitle}>Permissiveness</Typography>
       <Typography sx={{ ...big, color: permissivenessColor(permissive.level) }}>{permissive.word}</Typography>
@@ -540,7 +555,7 @@ function Badge({ badge, onOpen }: { badge: HygieneBadge; onOpen?: (findingClass:
 function StateTag({ label, title }: { label: string; title?: string }) {
   return <Box component="span" title={title} sx={{ display: "inline-flex", alignItems: "center", height: 16, px: 0.5, borderRadius: "4px", fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", bgcolor: m3.scHigh, color: m3.onSurfaceVar, flex: "none" }}>{label}</Box>;
 }
-type Column = { key: string; label: string; /** The header word when the full label cannot fit the column; the label stays the accessible name. */ short?: string; width: number | string; cell: (rule: PolicyRule, api: { open: () => void }) => React.ReactNode };
+type Column = { key: string; label: string; /** False for a column the server cannot sort by (the ledger column); its header is plain text. */ sortable?: false; /** The header word when the full label cannot fit the column; the label stays the accessible name. */ short?: string; width: number | string; cell: (rule: PolicyRule, api: { open: () => void }) => React.ReactNode };
 function MeasuredRow({ id, onHeight, children }: { id: string; onHeight: (id: string, height: number) => void; children: React.ReactNode }) {
   const ref = useRef<HTMLTableRowElement>(null);
   useLayoutEffect(() => {
@@ -560,14 +575,14 @@ const line2Wrap = { ...line2, whiteSpace: "normal", display: "-webkit-box", Webk
 /** The token the masked view (AIView) writes in place of a value it withholds (`PolicyPrivacy`); never a real comment. */
 const WITHHELD = "Withheld in AIView";
 /** The rule table's columns for one render context. Built once per change of its inputs (see {@link PolicyRuleTable}), so the memoised rows share them. */
-function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor }: {
-  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string;
+function ruleColumns({ showApplication, objects, openObject, openHygiene, now, vendor, ledger }: {
+  showApplication: boolean; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openHygiene?: (findingClass: string) => void; now: Date; vendor?: string; ledger: RuleLedgerLoad;
 }): Column[] {
   const cell = (key: "source" | "destination" | "service" | "application") => (rule: PolicyRule, api: { open: () => void }) => <CompactCell cell={rule[key]} objects={objects} openObject={openObject} onMore={api.open} />;
   // Widths at 1440 (N4): the object columns get the room, the action and the number give it up; a short header word where
   // the full one cannot fit (`Apps`, `Permissive`), the full word as the column's accessible name and on hover.
   return [
-    { key: "name", label: "Rule", width: showApplication ? "12%" : "14%", cell: rule => <Box sx={{ minWidth: 0 }}>
+    { key: "name", label: "Rule", width: showApplication ? "11%" : "12%", cell: rule => <Box sx={{ minWidth: 0 }}>
       <Box component="span" title={rule.name || undefined} sx={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block", textDecoration: rule.enabled === false ? "line-through" : undefined, textDecorationColor: m3.outline }}>{rule.name || rule.uuid.slice(0, 8) || "Unnamed rule"}</Box>
       <Box sx={{ ...line2, display: "flex", alignItems: "center", gap: 0.5 }}>
         {rule.enabled === false && <StateTag label="Disabled" title="Rule is disabled on the source" />}
@@ -578,12 +593,12 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           : <Box component="span" title={rule.comment || undefined} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontStyle: rule.comment ? undefined : "italic" }}>{rule.comment || "No comment"}</Box>}
       </Box>
     </Box> },
-    { key: "source", label: "Source", width: showApplication ? "14%" : "16%", cell: cell("source") },
-    { key: "destination", label: "Destination", width: showApplication ? "14%" : "16%", cell: cell("destination") },
-    { key: "service", label: "Service", width: showApplication ? "10%" : "12%", cell: cell("service") },
-    ...(showApplication ? [{ key: "application", label: "Application", short: "Apps", width: "9%", cell: cell("application") } as Column] : []),
-    { key: "action", label: "Action", width: "6%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
-    { key: "usage", label: "Usage", width: showApplication ? "11%" : "12%", cell: rule => {
+    { key: "source", label: "Source", width: showApplication ? "12%" : "14%", cell: cell("source") },
+    { key: "destination", label: "Destination", width: showApplication ? "12%" : "14%", cell: cell("destination") },
+    { key: "service", label: "Service", width: showApplication ? "9%" : "10%", cell: cell("service") },
+    ...(showApplication ? [{ key: "application", label: "Application", short: "Apps", width: "8%", cell: cell("application") } as Column] : []),
+    { key: "action", label: "Action", width: "5%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
+    { key: "usage", label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "10%" : "11%", cell: rule => {
       const usage = usageWords(rule, now, 90, vendor);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
@@ -593,14 +608,21 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? "No hits recorded" : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
       </Box>;
     } },
-    { key: "permissiveness", label: "Permissiveness", short: "Permissive", width: "12%", cell: rule => {
+    { key: "seenInLogs", label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "11%" : "12%", cell: rule => {
+      const words = ruleLedgerWords(ledger, rule.id);
+      return <Box title={words.detail} data-ledger-state={words.kind} sx={{ minWidth: 0 }}>
+        <Box component="span" data-field="ledgerHead" sx={{ display: "block", fontSize: 12.5, fontWeight: words.tone === "seen" ? 500 : 600, color: ledgerToneColor(words.tone), overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{words.head}</Box>
+        {!!words.sub && <Box component="span" data-field="ledgerSub" sx={line2Wrap}>{words.sub}</Box>}
+      </Box>;
+    } },
+    { key: "permissiveness", label: "Permissiveness", short: "Permissive", width: showApplication ? "11%" : "11%", cell: rule => {
       const words = permissivenessWords(rule);
       return <Box title={`${words.word}: ${words.reasons.join("; ")}`} data-permissiveness={words.level} sx={{ minWidth: 0 }}>
         <Box component="span" sx={{ display: "block", fontWeight: 700, fontSize: 12.5, color: permissivenessColor(words.level) }}>{words.word}</Box>
         <Box component="span" sx={line2Wrap}>{words.reasons.join(" · ")}</Box>
       </Box>;
     } },
-    { key: "hygiene", label: "Flags", width: "12%", cell: rule => {
+    { key: "hygiene", label: "Flags", width: "11%", cell: rule => {
       const badges = hygieneBadges(rule).filter(badge => badge.key !== "disabled" || rule.enabled !== false);
       const gap = unknownFlagWords(rule.hygiene);
       return <Box title={badges.map(badge => badge.label).join(", ") || undefined} sx={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center", alignContent: "flex-start", maxHeight: 44, overflow: "hidden" }}>
@@ -649,10 +671,12 @@ const RuleRow = memo(function RuleRow({ rule, ruleKey, open, checked, columns, o
  * SERVICES · ACTION as the reading order, objects as named chips), section groups as collapsible header rows, and an
  * inline detail panel per expanded row holding everything the rule carries. Only rows inside the scroll window render.
  */
-export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight = 0, stickyTop = 0, toggle, objects, metadata, openObject, selected, onSelect, openRuleId, openHygiene, headerSelect, sort, now = new Date() }: {
+export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight = 0, stickyTop = 0, toggle, objects, metadata, openObject, selected, onSelect, openRuleId, openHygiene, headerSelect, sort, now = new Date(), ledger = LEDGER_UNAVAILABLE }: {
   sections: PolicyPage["sections"]; collapsed: Set<string>; scrollTop: number; viewportHeight?: number; stickyTop?: number; toggle: (id: string) => void;
   objects: Map<string, PolicyObject>; metadata: PolicyMetadata; openObject: (id: string) => void;
   selected: Set<string>; onSelect: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; headerSelect?: React.ReactNode; sort?: ServerTableSortState; now?: Date;
+  /** The usage ledger's facts for the rules of this page (log evidence, separate from the counters); absent reads as unavailable. */
+  ledger?: RuleLedgerLoad;
 }) {
   const fallbackSort = useServerTableSort();
   const activeSort = sort ?? fallbackSort;
@@ -670,7 +694,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
     onSelect: (id: string) => latest.current.onSelect(id),
   }), [Boolean(openHygiene)]);
   const showApplication = metadata.vendor === "PAN" || sections.some(section => section.rules.some(rule => rule.application.refs.length > 0));
-  const columns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor }), [showApplication, objects, stable, now, metadata.vendor]);
+  const columns = useMemo(() => ruleColumns({ showApplication, objects, openObject: stable.openObject, openHygiene: stable.openHygiene, now, vendor: metadata.vendor, ledger }), [showApplication, objects, stable, now, metadata.vendor, ledger]);
   const span = columns.length + 2;
   const viewport = viewportHeight > 0 ? viewportHeight : VIEWPORT_FALLBACK;
   const start = Math.max(0, scrollTop - OVERSCAN), end = scrollTop + viewport + OVERSCAN;
@@ -724,7 +748,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
       if (open) append(() => <MeasuredRow key={`${key}:detail`} id={key} onHeight={onHeight}>
         <TableCell colSpan={span} sx={{ p: 0, bgcolor: m3.scLow, borderBottom: `1px solid ${m3.outlineVar}` }}>
           <Box role="region" aria-label={`Rule ${rule.number} details`} sx={{ p: 2, borderLeft: `3px solid ${rule.timeStatus === "expired" ? m3.error : m3.primary}`, whiteSpace: "normal", overflowWrap: "anywhere" }}>
-            <RuleDetailPanel inline rule={rule} section={section} metadata={metadata} objects={objects} openObject={openObject} openRuleId={openRuleId} openHygiene={openHygiene} now={now} />
+            <RuleDetailPanel inline rule={rule} section={section} metadata={metadata} objects={objects} openObject={openObject} openRuleId={openRuleId} openHygiene={openHygiene} now={now} ledger={ledger} />
           </Box>
         </TableCell>
       </MeasuredRow>, heights[key] ?? DETAIL_ESTIMATE);
@@ -746,7 +770,9 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
         whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", zIndex: 3, borderBottom: `1px solid ${m3.outlineVar}` }, "& > th:first-of-type": { px: 0.5, textOverflow: "clip" } }}>
         <TableCell padding="checkbox">{headerSelect}</TableCell>
         <SortHeaderCell label="#" state={activeSort.header("number")} words={{ asc: "lowest first", desc: "highest first" }}>#</SortHeaderCell>
-        {columns.map(column => <SortHeaderCell key={column.key} label={column.label} state={activeSort.header(column.key)} title={column.label} aria-label={column.short ? column.label : undefined} sx={column.key === "destination" ? { pl: "18px !important" } : undefined}>{column.short ?? column.label}</SortHeaderCell>)}
+        {columns.map(column => column.sortable === false
+          ? <TableCell key={column.key} title={column.label} aria-label={column.short ? column.label : undefined}>{column.short ?? column.label}</TableCell>
+          : <SortHeaderCell key={column.key} label={column.label} state={activeSort.header(column.key)} title={column.label} aria-label={column.short ? column.label : undefined} sx={column.key === "destination" ? { pl: "18px !important" } : undefined}>{column.short ?? column.label}</SortHeaderCell>)}
       </TableRow></TableHead>
       <TableBody>{top > 0 && spacer(top, "spacer-top")}{rows}{bottom > 0 && spacer(bottom, "spacer-bottom")}</TableBody>
     </Table>
@@ -783,7 +809,7 @@ export function RuleHistory({ policy, rule = "" }: { policy: string; rule?: stri
     </Table><Stack direction="row"><Button disabled={page === 0} onClick={() => setPage(p => p - 1)}>Previous revisions</Button><Button disabled={revisions.length < 200} onClick={() => setPage(p => p + 1)}>Next revisions</Button></Stack>
   </Box>;
 }
-export function RuleDetailPanel({ rule, section, metadata, objects, openObject, openRuleId, openHygiene, inline = false, now = new Date() }: { rule: PolicyRule; section: PolicySection; metadata: PolicyMetadata; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; inline?: boolean; now?: Date }) {
+export function RuleDetailPanel({ rule, section, metadata, objects, openObject, openRuleId, openHygiene, inline = false, now = new Date(), ledger = LEDGER_UNAVAILABLE }: { rule: PolicyRule; section: PolicySection; metadata: PolicyMetadata; objects: Map<string, PolicyObject>; openObject: (id: string) => void; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; inline?: boolean; now?: Date; ledger?: RuleLedgerLoad }) {
   const [tab, setTab] = useState("Overview");
   const cells: [string, PolicyCell][] = [["Source", rule.source], ["Destination", rule.destination], ["Service", rule.service], ["Application", rule.application]];
   const extraRefs = [...new Set((rule.extras.time ?? []).concat(rule.extras.schedule ?? []))];
@@ -804,7 +830,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
       </Stack><Box sx={{ minWidth: 0 }}>
         {tab === "Overview" && <Box sx={{ display: "grid", gap: 1.5 }}>
           <RuleFields rule={rule} objects={objects} openObject={openObject} />
-          <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} />
+          <RuleMetrics rule={rule} openRuleId={openRuleId} openHygiene={openHygiene} now={now} vendor={metadata.vendor} ledger={ledger} />
           {!!rule.hitCounts?.firewalls.length && <Box sx={{ overflowX: "auto" }}><Typography variant="body2">Hits: {rule.hitCounts.hits ?? "UNKNOWN"} · First hit: {rule.hitCounts.firstHit ? formatStamp(rule.hitCounts.firstHit) : "not reported"} · Source: {rule.hitCounts.source} · Collected: {formatStamp(rule.hitCounts.collectedAt)} · {usageWords(rule, now, 90, metadata.vendor).window}</Typography>
             {<Table size="small" aria-label="Per-firewall hit counts"><TableHead><TableRow>
               {["Firewall", "Context", "Hits", "First hit", "Last hit", "Created", "Modified", "Collected"].map(label => <TableCell key={label}>{label}</TableCell>)}

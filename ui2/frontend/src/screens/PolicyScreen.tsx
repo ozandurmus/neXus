@@ -13,6 +13,7 @@ import { JobTranscriptDrawer } from "./JobTranscriptDrawer";
 import { m3 } from "../theme/m3Theme";
 import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../auth/adminApi";
 
+import { useRuleLedger } from "./useRuleLedger";
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
@@ -383,6 +384,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<PolicyPage | null>(null);
+  // Log evidence of the visible page (the usage ledger), read after the page renders; never blocks the table.
+  const pageRuleIds = useMemo(() => data ? data.sections.flatMap(section => section.rules.map(rule => rule.id)) : [], [data]);
+  const ruleLedger = useRuleLedger(data?.metadata.id, pageRuleIds);
   // Cisco ASA and FortiGate hit counters are not read in this phase (PO 2026-11-14 decision 7): no usage preset can match, so none is ever sent for them.
   const usageVendor = selected ? (data?.metadata.id === selected ? data.metadata : catalog.find(policy => policy.id === selected))?.vendor : undefined;
   const hitsNotReadName = hitsNotReadVendorName(usageVendor);
@@ -947,7 +951,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
               {/* Not a scroll container itself: sticky headers need the pane to be the nearest scrolling ancestor. */}
               <Box role="region" aria-label="Policy rulebase" ref={rulebase} sx={{ flexShrink: 0, minWidth: 0 }}>
                 <PolicyRuleTable key={data.metadata.id} sections={data.sections} collapsed={collapsed} scrollTop={scrollTop} viewportHeight={viewport} stickyTop={stickyTop}
-                  metadata={data.metadata} objects={objects} openObject={openObject} openRuleId={id => void openRuleId(id)} sort={ruleSort} now={now}
+                  metadata={data.metadata} objects={objects} openObject={openObject} openRuleId={id => void openRuleId(id)} sort={ruleSort} now={now} ledger={ruleLedger}
                   openHygiene={findingClass => { setHygieneClass(findingClass); setTab("Hygiene"); setDrawer(null); drawerRequest.current++; }}
                   selected={selectedRules} onSelect={id => setSelectedRules(previous => toggle(previous, id))}
                   toggle={id => setCollapsed(previous => toggle(previous, id))}
@@ -971,7 +975,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
         {drawer?.rule && (drawer.detail || data) && <RuleDetailPanel key={drawer.rule.id} rule={drawer.rule} metadata={drawer.detail?.metadata ?? data!.metadata}
           section={drawer.detail?.section ?? data!.sections.find(section => section.rules.some(rule => rule.id === drawer.rule?.id))!}
           objects={drawer.detail ? new Map(drawer.detail.objects.map(o => [o.id, o])) : objects} openObject={id => void openObject(id, drawer.detail?.metadata.id ?? selected)} openRuleId={id => void openRuleId(id, 90, drawer.detail?.metadata.id ?? selected)}
-          openHygiene={findingClass => { setHygieneClass(findingClass); setTab("Hygiene"); setDrawer(null); drawerRequest.current++; }} now={now} />}
+          openHygiene={findingClass => { setHygieneClass(findingClass); setTab("Hygiene"); setDrawer(null); drawerRequest.current++; }} now={now}
+          ledger={(drawer.detail?.metadata.id ?? data?.metadata.id) === data?.metadata.id ? ruleLedger : undefined} />}
       </Box>
     </Drawer>
   </ScreenRoot>;
