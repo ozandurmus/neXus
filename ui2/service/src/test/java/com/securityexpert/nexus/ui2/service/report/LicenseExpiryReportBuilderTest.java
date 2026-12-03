@@ -177,8 +177,8 @@ class LicenseExpiryReportBuilderTest {
     @Test
     void migrationV303AdmitsEveryCatalogueTemplateIdExpandSafeWithNoNewTable() throws Exception {
         String sql;
-        try (java.io.InputStream in = getClass().getResourceAsStream("/db/migration/V303__report_lic01_firewall_licenses.sql")) {
-            assertTrue(in != null, "V303 is on the classpath");
+        try (java.io.InputStream in = getClass().getResourceAsStream("/db/migration/V305__report_lic01_firewall_licenses.sql")) {
+            assertTrue(in != null, "V305 is on the classpath");
             sql = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
         }
         for (ReportTemplate t : ReportTemplate.values()) {
