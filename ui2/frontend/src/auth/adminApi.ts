@@ -5045,3 +5045,18 @@ export const getFgtExecutionSwitch = () => call<FgtExecutionSwitch>("/api/v2/fgt
 /** security_admin only; the reason (8 to 500 characters) is recorded in the audit log. */
 export const setFgtExecutionSwitch = (enabled: boolean, reason: string) =>
   call<FgtExecutionSwitch>("/api/v2/fgt-failover/execution-switch", "POST", { enabled, reason });
+
+/**
+ * {@code GET /api/v2/scripts/schedule-preview?schedule=...} (SCRIPT_EXECUTION_CONTRACT.md section 3.6): the next five fires
+ * of a schedule, or the closed reason it is refused, from the parser the save path uses. Stores and runs nothing.
+ */
+export interface ScriptSchedulePreview {
+  readonly valid: boolean;
+  readonly next_five_fires?: readonly string[];
+  readonly timezone?: string;
+  readonly reason?: string;
+  readonly detail?: string;
+  readonly message?: string;
+}
+export const previewScriptSchedule = (schedule: string) =>
+  call<ScriptSchedulePreview>(`/api/v2/scripts/schedule-preview?schedule=${encodeURIComponent(schedule)}`, "GET");

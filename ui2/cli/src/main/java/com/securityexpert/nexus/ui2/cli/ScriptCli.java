@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.cli;
 
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -18,7 +19,8 @@ import java.util.regex.Pattern;
  * and Amendment 2026-11-18 in {@code PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md}):
  * {@code script-list}, {@code script-get}, {@code script-add <file>}, {@code script-version-add <id> <file>},
  * {@code script-set <id>}, {@code script-enable} / {@code script-disable}, {@code script-run <id>},
- * {@code script-runs <id>}, {@code script-run-show <runId>} and {@code script-output <runId>}.
+ * {@code script-runs <id>}, {@code script-run-show <runId>}, {@code script-output <runId>} and
+ * {@code script-schedule-preview <schedule>} (the next five fires or the reason a schedule is refused; stores nothing).
  */
 final class ScriptCli {
 
@@ -35,7 +37,8 @@ final class ScriptCli {
             "script-run",
             "script-runs",
             "script-run-show",
-            "script-output");
+            "script-output",
+            "script-schedule-preview");
 
     private final NexusSessionCli cli;
 
@@ -65,6 +68,7 @@ final class ScriptCli {
         System.out.println("  script-runs <scriptId>                         list recent runs for a script");
         System.out.println("  script-run-show <runId>                        show one script run (metadata, masked output tail, notification, output audit read count)");
         System.out.println("  script-output <runId>                          download audited captured output for a run");
+        System.out.println("  script-schedule-preview <schedule>             next five fires of a five-field cron, or why it is refused (\"\" = no schedule)");
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not a script command */
@@ -131,6 +135,13 @@ final class ScriptCli {
                     }
                 }
                 yield code;
+            }
+            case "script-schedule-preview" -> {
+                if (args.length != 2) {
+                    throw new IllegalArgumentException("usage: script-schedule-preview <schedule>");
+                }
+                yield NexusSessionCli.print(cli.call("GET",
+                        BASE + "/schedule-preview?schedule=" + URLEncoder.encode(args[1], StandardCharsets.UTF_8), null));
             }
             case "script-output" -> {
                 need(args, 2, "script-output <runId>");

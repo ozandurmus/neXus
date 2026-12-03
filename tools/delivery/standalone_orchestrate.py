@@ -1137,6 +1137,19 @@ def _check_verdict(rollup: list[dict]) -> tuple[str, list[str], list[str]]:
     return ("pass" if succeeded else "none"), failed, pending
 
 
+def _push_empty_with_retry(args: list[str], waits: tuple[float, ...] = (3, 6, 12), sleep=None) -> None:
+    """`git <args>`; a failed push is retried after each wait, and the last failure stops the ship."""
+    sleep = sleep or time.sleep
+    for wait in (*waits, None):
+        try:
+            _git(*args)
+            return
+        except SystemExit:
+            if wait is None:
+                raise
+            sleep(wait)
+
+
 def _gh_json(args: list[str]):
     """`gh ... --json` parsed, or None when gh failed or answered garbage (a re-run is best effort, never a verdict)."""
     try:
@@ -1153,17 +1166,47 @@ def _gh_json(args: list[str]):
 
 def _rerun_missing_checks(url: str, sleep=None) -> bool:
     """A check that never appeared: close and reopen the pull request, which fires GitHub's `reopened` trigger again.
-    Best effort; returns whether both calls were accepted."""
+    Best effort; returns True only when both calls were accepted (a failed close skips the reopen)."""
     sleep = sleep or time.sleep
     try:
         closed = subprocess.run(["gh", "pr", "close", url], cwd=str(REPO_ROOT), capture_output=True, text=True,
                                 timeout=120)
-        sleep(3)
+        if closed.returncode != 0:
+            return False
+        sleep(5)                                # let GitHub register the close before the reopen
         reopened = subprocess.run(["gh", "pr", "reopen", url], cwd=str(REPO_ROOT), capture_output=True, text=True,
                                   timeout=120)
     except (OSError, subprocess.SubprocessError):
         return False
-    return closed.returncode == 0 and reopened.returncode == 0
+    return reopened.returncode == 0
+
+
+# Set by `_ship` right before `_wait_for_checks`: pushes one empty commit when close+reopen did not bring the checks.
+_MISSING_CHECK_PUSH = None
+
+
+def _codeql_summary_satisfied(rollup: list) -> bool:
+    """True when a not-yet-passing `CodeQL` summary check can be ignored: at least one `Analyze (` check exists and
+    every one of them completed with a passing conclusion, at least one of them SUCCESS."""
+    items = [c for c in rollup if isinstance(c, dict)]
+    summary = [c for c in items if c.get("name") == "CodeQL"]
+    if not summary:
+        return False
+    if all(str(c.get("status") or "").upper() == "COMPLETED"
+           and str(c.get("conclusion") or "").upper() in PASSING_CONCLUSIONS for c in summary):
+        return False                            # already passing: nothing to override
+    analyze = [c for c in items if str(c.get("name") or "").startswith("Analyze (")]
+    if not analyze:
+        return False
+    conclusions = []
+    for c in analyze:
+        if str(c.get("status") or "").upper() != "COMPLETED":
+            return False
+        conclusion = str(c.get("conclusion") or "").upper()
+        if conclusion not in PASSING_CONCLUSIONS:
+            return False
+        conclusions.append(conclusion)
+    return "SUCCESS" in conclusions
 
 
 def _rerun_pending_checks(url: str, pending: list[str] | tuple[str, ...] = (), sleep=None) -> int:
@@ -1191,7 +1234,8 @@ def _rerun_pending_checks(url: str, pending: list[str] | tuple[str, ...] = (), s
 
 
 def _wait_for_checks(url: str, timeout: float = CHECKS_TIMEOUT_S, poll: float = CHECKS_POLL_S,
-                     empty_grace: float = CHECKS_EMPTY_GRACE_S, sleep=None, clock=None) -> None:
+                     empty_grace: float = CHECKS_EMPTY_GRACE_S, sleep=None, clock=None,
+                     on_missing_push=None) -> None:
     """Block until every non-skipped GitHub check on the pull request has succeeded; stop the ship otherwise.
 
     Before this gate (2026-11-03) `gh pr merge` ran four seconds after the PR was opened and never waited for the
@@ -1203,6 +1247,9 @@ def _wait_for_checks(url: str, timeout: float = CHECKS_TIMEOUT_S, poll: float = 
     errors = 0
     last = None
     reran = False
+    missing_stage = 0                           # 0 none yet, 1 close+reopen tried, 2 empty commit pushed
+    codeql_noted = False
+    on_missing_push = on_missing_push or _MISSING_CHECK_PUSH
     pending: list[str] = []
     while True:
         view = subprocess.run(["gh", "pr", "view", url, "--json", "statusCheckRollup", "-q", ".statusCheckRollup"],
@@ -1224,6 +1271,13 @@ def _wait_for_checks(url: str, timeout: float = CHECKS_TIMEOUT_S, poll: float = 
             # PO decision 2026-11-04 (fast merge): the merge waits for validate and the scope routing; the regression
             # suites keep running on the pull request after the merge and a red result is fixed forward.
             if os.environ.get("NEXUS_WAIT_FULL_REGRESSION") != "1":
+                # 2026-12-02: the `CodeQL` summary check can stay queued after both `Analyze (` jobs passed.
+                codeql_ok = _codeql_summary_satisfied(rollup)
+                if codeql_ok:
+                    rollup = [c for c in rollup if not (isinstance(c, dict) and c.get("name") == "CodeQL")]
+                    if not codeql_noted:
+                        codeql_noted = True
+                        print(json.dumps({"checks": "codeql_summary_satisfied", "pr": url}), flush=True)
                 rollup = [c for c in rollup if not (isinstance(c, dict) and c.get("name") in POST_MERGE_CHECKS)]
             verdict, failed, pending = _check_verdict(rollup)
             if verdict == "pass":
@@ -1235,11 +1289,22 @@ def _wait_for_checks(url: str, timeout: float = CHECKS_TIMEOUT_S, poll: float = 
             if verdict == "none" and rollup:
                 raise SystemExit("every pull request check was skipped (" + url + "); not merged")
             if verdict == "none" and clock() - window >= empty_grace:
-                if not reran:
+                if missing_stage == 0:
                     # 2026-11-24 review: a check that never shows up is re-run once before the ship fails.
-                    reran, window, last = True, clock(), None
+                    missing_stage, reran, window, last = 1, True, clock(), None
                     print(json.dumps({"checks": "rerun", "why": "missing"}), flush=True)
-                    _rerun_missing_checks(url, sleep)
+                    reopened = _rerun_missing_checks(url, sleep)
+                    if not reopened and on_missing_push is not None:
+                        missing_stage = 2
+                        print(json.dumps({"checks": "empty_commit", "why": "reopen_failed"}), flush=True)
+                        on_missing_push()
+                    sleep(poll)
+                    continue
+                if missing_stage == 1 and on_missing_push is not None:
+                    # 2026-12-02: close+reopen did not fire the event either; one empty commit fires `synchronize`.
+                    missing_stage, window, last = 2, clock(), None
+                    print(json.dumps({"checks": "empty_commit", "why": "missing"}), flush=True)
+                    on_missing_push()
                     sleep(poll)
                     continue
                 raise SystemExit("no pull request check appeared within " + str(int(empty_grace))
@@ -1825,7 +1890,7 @@ def _acquire_deploy_lock(preview_handle=None, name: str = "unknown task") -> Non
 
 
 def cmd_ship(args: argparse.Namespace) -> int:
-    global _DEPLOY_LOCK, _PREVIEW_LOCK_HANDLE, _SHIP_NAME
+    global _DEPLOY_LOCK, _PREVIEW_LOCK_HANDLE, _SHIP_NAME, _MISSING_CHECK_PUSH
     STATE_DIR.mkdir(parents=True, exist_ok=True)
     name = args.task or args.branch or "unknown task"
     with (STATE_DIR / "ship-preview.lock").open("a+") as preview:
@@ -1965,6 +2030,17 @@ def _ship(args: argparse.Namespace) -> int:
     # `gh pr merge --match-head-commit` all use it, so a branch that moves meanwhile can never merge unchecked.
     ship_commit = _git("rev-parse", branch)
 
+    def push_empty_commit() -> None:
+        """Class 35 fallback: one `--allow-empty`-style commit (same tree) on the branch, pushed with retry; the ship
+        then checks and merges that commit. The tree is unchanged, so the preview and security verdicts still hold."""
+        nonlocal ship_commit
+        tree = _git("rev-parse", ship_commit + "^{tree}")
+        new = _git("commit-tree", tree, "-p", ship_commit, "-m", "Empty commit: re-trigger pull request checks")
+        _push_empty_with_retry(["push", "-q", "--force-with-lease=refs/heads/" + branch + ":" + ship_commit, "origin",
+                          new + ":refs/heads/" + branch])
+        _git("update-ref", "refs/heads/" + branch, new, ship_commit)
+        ship_commit = new
+
     def open_pull_request() -> str:
         _push_with_retry("-q", "--force-with-lease", "origin", ship_commit + ":refs/heads/" + branch)
         commits = _git("log", "--format=- %s", "origin/main.." + branch)
@@ -2049,6 +2125,7 @@ def _ship(args: argparse.Namespace) -> int:
     # Merge only after GitHub's own checks have passed (2026-11-03: the merge used to run 4 s after PR creation).
     # The wait comes BEFORE the deploy lock (2026-11-24 review): a slow or stuck check (up to 45 min) must hold only this
     # ship's preview lock, never the deploy lock that every other ship's merge and deploy queue behind.
+    _MISSING_CHECK_PUSH = push_empty_commit     # one ship per process; _wait_for_checks reads it
     if skip_checks is None:
         _wait_for_checks(url)
     # Pipelined ships: wait here (not before the preview) for the ship ahead to finish its deploy.

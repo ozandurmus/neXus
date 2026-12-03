@@ -113,6 +113,16 @@ public final class ScriptExecutionService {
             List<String> warnings) {
     }
 
+    /** {@code reason} and {@code detail} are closed words, null when {@code valid}; fires are empty unless a schedule is given. */
+    public record SchedulePreview(
+            boolean valid,
+            boolean hasSchedule,
+            String reason,
+            String detail,
+            List<Instant> nextFiveFires,
+            String zone) {
+    }
+
     public record CreateScriptCommand(
             String name,
             String fileName,
@@ -258,6 +268,27 @@ public final class ScriptExecutionService {
         }
         return List.copyOf(out);
     }
+
+    /**
+     * Read-only answer for the create form's schedule field (contract section 3.6): the same {@link ScriptSchedule}
+     * parser the save path uses, evaluated at the service clock. Stores nothing, runs nothing.
+     */
+    public SchedulePreview previewSchedule(String schedule) {
+        String zone = ScriptSchedule.zone().getId();
+        if (schedule == null || schedule.isBlank()) {
+            return new SchedulePreview(true, false, null, null, List.of(), zone);
+        }
+        Optional<String> normalized = ScriptSchedule.normalizeFiveFieldCron(schedule);
+        if (normalized.isEmpty()) {
+            String detail = schedule.strip().split("\\s+").length == 5 ? "FIELD_NOT_UNDERSTOOD" : "FIELD_COUNT_NOT_FIVE";
+            return new SchedulePreview(false, true, SCHEDULE_PREVIEW_INVALID, detail, List.of(), zone);
+        }
+        return new SchedulePreview(true, true, null, null,
+                ScriptSchedule.nextFiveFires(normalized.get(), clock.instant(), ScriptSchedule.zone()), zone);
+    }
+
+    /** Closed reason word of an unreadable schedule (the save path refuses it with the same code). */
+    public static final String SCHEDULE_PREVIEW_INVALID = "INVALID_SCHEDULE";
 
     public Optional<ScriptDetails> findById(String scriptId) {
         if (scriptId == null || scriptId.isBlank()) {

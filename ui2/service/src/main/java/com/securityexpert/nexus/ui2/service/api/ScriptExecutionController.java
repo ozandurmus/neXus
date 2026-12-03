@@ -21,6 +21,7 @@ import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -192,6 +193,41 @@ public final class ScriptExecutionController {
         response.put("schedule_zone", ScriptSchedule.zone().getId());
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(response);
     }
+
+    /**
+     * The create form's schedule preview (contract section 3.6): the next five fires, or the closed reason the schedule
+     * is refused, from the parser the save path uses. Gated like creating a script ({@code script_write}); the replay
+     * viewer is refused as defence in depth. Stores nothing, runs nothing.
+     */
+    @GetMapping("/api/v2/scripts/schedule-preview")
+    public ResponseEntity<Map<String, Object>> schedulePreview(
+            @RequestParam(name = "schedule", required = false) String schedule,
+            HttpServletRequest request) {
+        String actor = actor(request);
+        if (actor == null || actor.isBlank()) {
+            return error(403, "AUTHENTICATION_REQUIRED", "An authenticated security_admin is required");
+        }
+        if (isReplayViewer(request)) {
+            return error(403, "FORBIDDEN_FOR_VIEWER", "The schedule preview is not permitted for the replay viewer");
+        }
+        ScriptExecutionService.SchedulePreview preview = service.previewSchedule(schedule);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("valid", preview.valid());
+        if (preview.valid()) {
+            out.put("next_five_fires", preview.nextFiveFires().stream().map(Instant::toString).toList());
+            out.put("timezone", preview.zone());
+            if (!preview.hasSchedule()) {
+                out.put("message", NO_SCHEDULE_MESSAGE);
+            }
+        } else {
+            out.put("reason", preview.reason());
+            out.put("detail", preview.detail());
+            out.put("timezone", preview.zone());
+        }
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(out);
+    }
+
+    static final String NO_SCHEDULE_MESSAGE = "No schedule: the script runs only when started by hand.";
 
     @GetMapping("/api/v2/scripts/{id}")
     public ResponseEntity<Map<String, Object>> get(@PathVariable("id") String id, HttpServletRequest request) {

@@ -120,15 +120,25 @@ usage_pause() {
   return 0
 }
 
+# lane_exit_code <nohup-log>: the last "[argon] exit=" code (normalizing 128+15/128+9); returns 1 if still running.
+lane_exit_code() {
+  local line rc
+  line=$(grep '^\[argon\] exit=' "$1" 2>/dev/null | tail -1)
+  [ -n "$line" ] || return 1
+  rc=${line#*exit=}; rc=${rc%% *}
+  case "$rc" in 128+15) rc=143;; 128+9) rc=137;; esac
+  printf '%s\n' "$rc"
+}
+
 # lane_outcome <nohup-log>: one word for how a lane ended. RUNNING = no "[argon] exit=" line yet.
 lane_outcome() {
-  local f=$1 line rc
-  line=$(grep '^\[argon\] exit=' "$f" 2>/dev/null | tail -1)
-  [ -n "$line" ] || { echo RUNNING; return 0; }
-  rc=${line#*exit=}; rc=${rc%% *}
+  local f=$1 rc
+  rc=$(lane_exit_code "$f") || { echo RUNNING; return 0; }
   # Class 15: a usage-limit line makes the lane NOT done, whatever its exit code and duration.
   [ -n "$(usage_limit_line "$f")" ] && { echo USAGE_LIMIT; return 0; }
   [ "$rc" = 0 ] && { echo OK; return 0; }
+  # Class 27 (2026-12-02): external signal (SIGTERM=143, SIGKILL=137) is treated as INFRA (save WIP and continue once).
+  case "$rc" in 143|137) echo SIGNAL_KILLED; return 0;; esac
   # A refused permission also ends exit=3 ("no change"): lane 512 (fix-414, 2026-11-24) vanished into done/ silently.
   grep -qE "$PERM_RE" "$f" && { echo PERMISSION_DENIED; return 0; }
   quota_hit "$f" && { echo QUOTA; return 0; }
@@ -136,6 +146,19 @@ lane_outcome() {
   # exit=3 is a finished lane that found nothing to change (2026-11-22 lane 134): not an engine failure.
   [ "$rc" = 3 ] && { echo NO_CHANGE; return 0; }
   echo FAILED
+}
+
+# signal_save_wip <lane> <exit-code>: commit any uncommitted changes in the lane's worktree on its branch.
+# Sets WIP_SAVED=1 if a WIP commit was created, 0 if clean or no worktree; returns 1 if git commit failed.
+signal_save_wip() {
+  local n=$1 rc=$2 wt="$OPS_CODO/nexus-q-$1"
+  WIP_SAVED=0
+  [ -d "$wt" ] && git -C "$wt" rev-parse --is-inside-work-tree >/dev/null 2>&1 || return 0
+  [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ] || return 0
+  git -C "$wt" add -A 2>>"$L/lane-runner.err" \
+    && git -C "$wt" commit -q --no-verify -m "WIP $n: saved after signal exit $rc" 2>>"$L/lane-runner.err" \
+    && { WIP_SAVED=1; return 0; }
+  return 1
 }
 
 lane_exit_line() { grep '^\[argon\] exit=' "$L/q-$1.nohup" 2>/dev/null | tail -1; }
@@ -219,6 +242,50 @@ finish_lane() {
       rm -f "$Q/.transient-$n"
       [ "$age" -lt 120 ] && touch "$Q/PAUSED"
       hold_lane "$n" "$s" "second infrastructure error in a row ($(tail -2 "$L/q-$n.nohup" | head -1 | cut -c1-120))"; return 0;;
+    SIGNAL_KILLED)
+      # Class 27 (2026-12-02): external signal (SIGTERM 143 / SIGKILL 137) without a usage-limit line is treated as INFRA:
+      # commit uncommitted work on the lane branch, queue at most one continuation (preserving engine/model/prio, never
+      # allow_paths/approved per class 6), and hold a second signal death with an ALERT.
+      local rc meta="$Q/started/$n.meta" wt="$OPS_CODO/nexus-q-$n" orig_base cont_base cont_of nn ahead=0
+      rc=$(lane_exit_code "$L/q-$n.nohup" || echo 143)
+      if ! signal_save_wip "$n" "$rc"; then
+        hold_lane "$n" "$s" "signal exit $rc: failed to save WIP commit in $wt"; return 0
+      fi
+      cont_of=$(field continuation_of "$meta")
+      if [ -n "$cont_of" ]; then
+        hold_lane "$n" "$s" "second signal death (exit=$rc, continuation of $cont_of)"; return 0
+      fi
+      orig_base=$(field base "$meta"); orig_base=${orig_base:-origin/main}
+      if [ "$WIP_SAVED" = 1 ]; then
+        cont_base="lane/q-$n"
+      elif git -C "$REPO" rev-parse --verify "lane/q-$n" >/dev/null 2>&1; then
+        ahead=$(git -C "$REPO" rev-list --count "$orig_base..lane/q-$n" 2>/dev/null || echo 0)
+        if [ "${ahead:-0}" -gt 0 ]; then cont_base="lane/q-$n"; else cont_base="$orig_base"; fi
+      else
+        cont_base="$orig_base"
+      fi
+      # Drop the old worktree so it does not leak; drop the lane branch too only when it has 0 commits ahead of base.
+      git -C "$REPO" worktree remove --force "$wt" 2>/dev/null || true
+      [ "$cont_base" = "lane/q-$n" ] || git -C "$REPO" branch -D "lane/q-$n" >/dev/null 2>&1 || true
+      nn=$(bash "$OPS_DIR/lanename.sh" "$n") || { hold_lane "$n" "$s" "signal exit $rc: failed to allocate continuation lane name"; return 0; }
+      { grep -vE '^(base|allow_paths|approved|label|all_time|queued_as|agy_model|continuation_of)=' "$meta" 2>/dev/null || true
+        echo "base=$cont_base"
+        echo "continuation_of=$n"
+      } > "$Q/$nn.meta"
+      { if [ "$cont_base" = "lane/q-$n" ]; then
+          printf 'CONTINUATION: the previous run was killed by a signal; its work is in HEAD (WIP commit); do not start over\n\n'
+        else
+          printf 'CONTINUATION: the previous run was killed by a signal (clean tree; no WIP commit); do not start over\n\n'
+        fi
+        cat "$s"
+      } > "$Q/$nn.brief.tmp"
+      mv "$Q/$nn.brief.tmp" "$Q/$nn.brief"
+      if [ "$WIP_SAVED" = 1 ]; then
+        log "SIGNAL-KILLED $n exit=$rc -> WIP saved, continued as $nn"
+      else
+        log "SIGNAL-KILLED $n exit=$rc -> clean tree, continued as $nn"
+      fi
+      archive_lane "$n" "$s" "SIGNAL_KILLED_REQUEUED"; return 0;;
     NO_CHANGE)
       # Worktree leak (handover 2026-11-23: ~75 left behind): a lane that changed nothing needs no worktree; plain remove
       # refuses a dirty one, the branch stays.
