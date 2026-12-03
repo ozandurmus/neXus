@@ -3736,6 +3736,58 @@ export const getLogDetectionSettings = () =>
 export const saveLogDetectionSettings = (patch: LogDetectionSettingsPatch) =>
   call<LogDetectionSettings>("/api/v2/config/log-detection", "PUT", patch);
 
+/** `GET /api/v2/log-findings/pipeline`: how far the log detection indexer is and what it could not read. Counts only, no device id. */
+export type LogPipelineState = "OFF" | "INDEXING" | "COMPLETE" | "NO_CHUNKS" | "UNKNOWN";
+
+export interface LogPipelineStatusRow {
+  readonly status: string;
+  readonly chunks: number;
+  readonly meaning: string;
+}
+
+export interface LogPipelineSource {
+  readonly source_key: string;
+  readonly lines: number;
+  readonly unparsed_lines: number;
+  /** Null when the source has no indexed line: the share is UNKNOWN, never 0. */
+  readonly unparsed_share: number | null;
+  readonly over_limit: boolean;
+  readonly sentence: string;
+}
+
+export interface LogPipelineStatus {
+  readonly marker_list_version: string;
+  readonly masking_rule_set: string;
+  readonly pass_chunks: number;
+  readonly pass_minutes: number;
+  readonly enabled: boolean | null;
+  readonly shadow: boolean | null;
+  readonly shadow_until: string | null;
+  readonly switch_sentence: string;
+  readonly state: LogPipelineState;
+  readonly headline: string;
+  readonly chunks: {
+    readonly stored: number;
+    readonly indexed: number;
+    readonly pending: number;
+    readonly not_indexed: number;
+    readonly statuses: readonly LogPipelineStatusRow[];
+  } | null;
+  readonly estimate: { readonly passes: number; readonly minutes: number; readonly estimate: boolean; readonly sentence: string } | null;
+  readonly sources: readonly LogPipelineSource[] | null;
+  readonly newest_indexed_at: string | null;
+  readonly newest_indexed_age_minutes: number | null;
+  readonly findings: {
+    readonly total: number;
+    readonly devices: number;
+    readonly by_severity: Readonly<Record<string, number>>;
+  } | null;
+  readonly findings_sentence: string | null;
+}
+
+export const getLogPipelineStatus = () =>
+  call<LogPipelineStatus>("/api/v2/log-findings/pipeline", "GET");
+
 export const listLogCatalogs = () =>
   call<LogCatalogListAnswer>("/api/v2/config/log-detection/catalogs", "GET");
 

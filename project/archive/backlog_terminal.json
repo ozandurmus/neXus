@@ -1080,6 +1080,15 @@
       "priority": "P2",
       "target": "LogAlertBudgetCard in LogDetectionCatalogPanel",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__pipeline_status",
+      "category": "policy",
+      "title": "Log detection pipeline status panel: whether the engine is indexing, how far, and what it could not read (counts only)",
+      "status": "done",
+      "priority": "P1",
+      "target": "design 7.4 and the G980-D15 record",
+      "note": ""
     }
   ]
 }

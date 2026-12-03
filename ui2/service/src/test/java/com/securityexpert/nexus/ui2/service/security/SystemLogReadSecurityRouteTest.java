@@ -28,7 +28,7 @@ import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 
 /**
- * The phase B read side of the system-log programme (contract section 14): eight GET routes, all one action
+ * The phase B read side of the system-log programme (contract section 14): GET routes, all one action
  * ({@code system_log_read}: operator and above, aiview included); the unmasked view is a second action the text route's
  * controller checks, never a route of its own.
  */
@@ -44,6 +44,30 @@ class SystemLogReadSecurityRouteTest {
             "GET " + BASE + "/dev-1/spike-data", "spike-data",
             "GET " + BASE + "/health", "health");
 
+    /**
+     * Every route mapped to {@code system_log_read}: the eight system-log reads, the log detection engine reads (findings,
+     * chips, coverage, budget, pipeline status, one finding), the fleet rare-events reads and the suppression list read, whose
+     * writes are their own security_admin actions. They share the action so the aiview action set stays what the PO decided.
+     */
+    private static final Set<String> EXPECTED_READ_ROUTES = Set.of(
+            "GET /api/v2/system-logs/*/sources",
+            "GET /api/v2/system-logs/*/chunks",
+            "GET /api/v2/system-logs/chunks/*/text",
+            "GET /api/v2/system-logs/gaps",
+            "GET /api/v2/system-logs/crash-files",
+            "GET /api/v2/system-logs/*/hcp",
+            "GET /api/v2/system-logs/*/spike-data",
+            "GET /api/v2/system-logs/health",
+            "GET /api/v2/log-findings",
+            "GET /api/v2/log-findings/chips",
+            "GET /api/v2/log-findings/coverage",
+            "GET /api/v2/log-findings/budget",
+            "GET /api/v2/log-findings/pipeline",
+            "GET /api/v2/log-findings/*",
+            "GET /api/v2/log-templates",
+            "GET /api/v2/log-templates/*",
+            "GET /api/v2/log-suppressions");
+
     @Test
     void theTwoActionsAreRegisteredWithTheirRoles() {
         var registry = new ActionRegistry();
@@ -57,7 +81,7 @@ class SystemLogReadSecurityRouteTest {
     }
 
     @Test
-    void eightGetRoutesMapToSystemLogReadAndNoRouteMapsToTheUnmaskedAction() throws Exception {
+    void everyRouteMappedToSystemLogReadIsAllowlistedAndNoRouteMapsToTheUnmaskedAction() throws Exception {
         var interceptor = new GateChainInterceptor(null, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE);
         var method = GateChainInterceptor.class.getDeclaredMethod("actionIdFor", String.class, String.class);
         method.setAccessible(true);
@@ -68,15 +92,18 @@ class SystemLogReadSecurityRouteTest {
         // Reads only: nothing resolves for a write on the same paths.
         assertNull(method.invoke(interceptor, "POST", BASE + "/dev-1/sources"));
         assertNull(method.invoke(interceptor, "DELETE", BASE + "/chunks/chunk-1/text"));
+        // No route count is pinned: every route mapped to the action must be in EXPECTED_READ_ROUTES (adding a read route is
+        // adding one line there) and every listed route must still be mapped.
         var mapped = SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.entrySet().stream()
-                .filter(e -> ActionRegistry.SYSTEM_LOG_READ.equals(e.getValue()) && !e.getKey().contains("/api/v2/log-templates")) // counted in LogTemplateSecurityRouteTest
-                .map(Map.Entry::getKey).sorted().toList();
-        // Eight system-log read routes plus the five log detection engine reads (findings, chips, coverage, budget, one
-        // finding), which share the action so the aiview action set stays what the PO decided, and the one suppression list
-        // read (design section 7.3), whose writes are their own security_admin actions.
-        assertEquals(8 + 5 + 1, mapped.size(), mapped.toString());
-        assertEquals(5, mapped.stream().filter(r -> r.contains("/api/v2/log-findings")).count(), mapped.toString());
-        assertEquals(1, mapped.stream().filter(r -> r.contains("/api/v2/log-suppressions")).count(), mapped.toString());
+                .filter(e -> ActionRegistry.SYSTEM_LOG_READ.equals(e.getValue()))
+                .map(Map.Entry::getKey).collect(java.util.stream.Collectors.toCollection(java.util.TreeSet::new));
+        var unexpected = new java.util.TreeSet<>(mapped);
+        unexpected.removeAll(EXPECTED_READ_ROUTES);
+        assertTrue(unexpected.isEmpty(), "routes mapped to system_log_read but not in the allowlist: " + unexpected);
+        var missing = new java.util.TreeSet<>(EXPECTED_READ_ROUTES);
+        missing.removeAll(mapped);
+        assertTrue(missing.isEmpty(), "allowlisted routes no longer mapped to system_log_read: " + missing);
+        assertTrue(mapped.stream().allMatch(r -> r.startsWith("GET ")), "only reads share the action: " + mapped);
         assertTrue(SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.values().stream()
                 .noneMatch(ActionRegistry.SYSTEM_LOG_READ_UNMASKED::equals));
     }
