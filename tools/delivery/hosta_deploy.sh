@@ -1,21 +1,27 @@
 #!/usr/bin/env bash
 # Deploy the current origin/main to HOST-A and watch it to an end state -- never leave it hanging.
 #
-#   tools/delivery/hosta_deploy.sh [--apply <manifest.yaml> ...]
+#   tools/delivery/hosta_deploy.sh [--targets "service policy ..."] [--apply <manifest.yaml> ...] [--skip-security REASON]
 #
 # What it does, every step with a hard limit:
-#   1. refuses if a device job is CLAIMED/EXECUTING (a rollout would drain it mid-flight);
+#   1. checks --targets (default: every module) with module_deploy.py's target validation; standalone_orchestrate.py
+#      passes the diff-driven list from ui2/MODULE_MAP.yaml. There is no global "a job is CLAIMED/EXECUTING" refusal:
+#      run_build.sh -> module_deploy.py drains each TARGETED module only and waits for that module's barrier, printing
+#      `Module waiting ...` lines meanwhile (MODULE_POD_RUNTIME_CONTRACT.md section 3); untargeted modules keep running;
 #   2. passes any --apply manifests to run_build.sh, after its release snapshot;
-#   3. starts ~/run_build.sh on the host (detached) and polls every 15 s:
+#   3. starts ~/run_build.sh on the host (detached) and polls every 5 s (a status line every 15 s):
 #        - the NEWEST image-build pod (Completed / Error),
-#        - the NEW ui2-service and ui2-worker pods (the ones that were not there before);
+#        - the NEW pods of the targeted modules (the ones that were not there before);
 #   4. stops at the FIRST failure and prints the reason:
 #        exit 1  build pod Error (last log lines shown)
 #        exit 2  a new pod in CrashLoopBackOff / Error (its migration / startup error shown)
-#        exit 3  over the time limit (12 min)
-#        exit 4  jobs in flight, not started
-#        exit 5  run_build.sh ended without "Done." (its last lines shown) -- e.g. the worker was left on the old
-#                image because a job stayed in flight (run_build.sh waits for running jobs before replacing it)
+#        exit 3  over the time limit (NEXUS_DEPLOY_LIMIT_S, default 4500 s; time spent on `Module waiting` lines,
+#                i.e. a targeted module draining its own jobs, is not counted)
+#        exit 4  kept for the callers' retry loop (standalone_orchestrate.py retries on it); this script no longer
+#                returns it
+#        exit 5  run_build.sh ended without "Done." (its last lines shown) -- e.g. a targeted module could not be
+#                replaced because its drain did not finish in time
+#        exit 6  the push to the host repository failed
 #   5. on success prints the site status, the schema version and the image digest; if the deployed diff touched a
 #      test-runner dependency file (same list as tools/delivery/test_runner_pod.sh fingerprint()), rebuilds the
 #      ui2-test runner image on the host (bounded 20 min, failure only logged, never failing the deploy).

@@ -161,10 +161,14 @@ ci_failed_excerpt() {
 # Finish an in-flight batch whose shipq3 wrote DONE: SHIPPED items to done/, a failure back to the queue (retry, split,
 # blame or a fix lane). In-flight items live in ship-queue/inflight/<ID>/ so a pipelined batch cannot pick them again.
 finish_batch() {
-  local ID=$1 D="$SQ/inflight/$1" OUT="$L/ship-$1.out" ok=() names=() f i why culprit names_in hits br mb b n clean_why diag sec_summary="" sec_pregate_blocked=0 secfix=""
+  local ID=$1 D="$SQ/inflight/$1" OUT="$L/ship-$1.out" ok=() names=() f i dl why culprit names_in hits br mb b n clean_why diag sec_summary="" sec_pregate_blocked=0 secfix=""
   grep -q '^DONE' "$OUT" 2>/dev/null || return 0
   for f in "$D"/*.ship; do [ -e "$f" ] || continue; ok+=("$f"); names+=("$(field name "$f")"); done
   [ ${#ok[@]} -eq 0 ] && { rm -rf "$D"; return 0; }
+  # Workloads rolled by this batch's deploy (standalone_orchestrate.py DEPLOY_TARGETS line; module map step 1,
+  # 2026-12-02): "DEPLOY batch/<id>: <n>/<all> <targets> | <why>", counted by daily-metrics.py whether or not it shipped.
+  dl=$(grep -E '^DEPLOY_TARGETS [0-9]+/[0-9]+ ' "$L/ship-$ID.log" 2>/dev/null | tail -1 | cut -c16-260)
+  [ -n "$dl" ] && log "DEPLOY batch/$ID: $dl"
   if grep -q '^SHIPPED' "$OUT"; then
     infra=0; log "SHIPPED batch/$ID: ${names[*]}"
     for i in "${!ok[@]}"; do stamp_entry "${ok[$i]}" live_at; mv "${ok[$i]}" "$SQ/done/"; rm_lane_wt "${names[$i]}"; done
