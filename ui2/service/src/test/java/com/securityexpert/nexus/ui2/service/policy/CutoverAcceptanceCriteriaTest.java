@@ -305,7 +305,7 @@ class CutoverAcceptanceCriteriaTest {
         for (var flow : result.flows()) {
             boolean forward = flow.get("direction").equals("SEGMENT_TO_PEER");
             var lookup = PolicyLookup.evaluate(snapshot, new PolicyLookup.Query((String) flow.get("flowSource"), (String) flow.get("flowDestination"),
-                flow.get("protocol") + "/" + flow.get("port"), forward ? "Z-SEG" : "Z-PEER", forward ? "Z-PEER" : "Z-SEG", null, null), 250_000).body();
+                flow.get("protocol") + "/" + flow.get("port"), forward ? "Z-SEG" : "Z-PEER", forward ? "Z-PEER" : "Z-SEG", null, null), 250_000, ExpirySkip.NONE).body();
             String verdict = String.valueOf(lookup.get("verdict")); verdicts.add(verdict);
             assertEquals(switch (verdict) { case "ALLOWED" -> "WOULD_ALLOW"; case "DENIED" -> "WOULD_DROP"; default -> "NOT_DECIDED"; }, flow.get("decision"), String.valueOf(flow));
         }

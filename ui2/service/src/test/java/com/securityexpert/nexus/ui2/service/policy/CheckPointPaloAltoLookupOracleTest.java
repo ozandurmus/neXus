@@ -542,7 +542,7 @@ class CheckPointPaloAltoLookupOracleTest {
         for (long seed = 1; seed <= SEEDS; seed++) {
             Bench bench = generate(seed, cp);
             PolicySnapshot snapshot = bench.snapshot();
-            var prepared = PolicyLookup.prepare(snapshot, 250000);
+            var prepared = PolicyLookup.prepare(snapshot, 250000, ExpirySkip.NONE);
             for (Point p : points(cp, seed)) {
                 String where = (cp ? "CP" : "PAN") + " seed " + seed + " " + p;
                 Map<String, Object> body;
@@ -559,7 +559,7 @@ class CheckPointPaloAltoLookupOracleTest {
                 Point p = sample.get((int) ((seed * 31 + k * 977) % sample.size()));
                 Out contract = oracle(bench, p, false);
                 for (int limit : LADDER) {
-                    var body = PolicyLookup.evaluate(snapshot, new PolicyLookup.Query(p.source(), p.destination(), p.service(), p.zs(), p.zd(), p.target(), null), limit).body();
+                    var body = PolicyLookup.evaluate(snapshot, new PolicyLookup.Query(p.source(), p.destination(), p.service(), p.zs(), p.zd(), p.target(), null), limit, ExpirySkip.NONE).body();
                     String verdict = (String) body.get("verdict"), reason = (String) body.get("lookupReason");
                     String where = (cp ? "CP" : "PAN") + " seed " + seed + " limit " + limit + " " + p;
                     assertTrue(PolicyLookup.REASONS.contains(reason), where + ": unnamed reason " + reason);
@@ -633,7 +633,7 @@ class CheckPointPaloAltoLookupOracleTest {
             if (!phaseOrderBroken) continue;
             checked++;
             var body = PolicyLookup.evaluate(new PolicySnapshot(snapshot.metadata(), reversed, snapshot.objects()),
-                new PolicyLookup.Query("192.0.2.1", "192.0.2.2", "tcp/22", "ZONE-ALPHA", "ZONE-BRAVO", null, null), 250000).body();
+                new PolicyLookup.Query("192.0.2.1", "192.0.2.2", "tcp/22", "ZONE-ALPHA", "ZONE-BRAVO", null, null), 250000, ExpirySkip.NONE).body();
             assertEquals("UNKNOWN", body.get("verdict"), "seed " + seed);
             assertEquals("unsupported evaluation scope", body.get("lookupReason"), "seed " + seed);
         }
@@ -643,7 +643,7 @@ class CheckPointPaloAltoLookupOracleTest {
     // ---------- OBSERVED pins: the frozen text is silent or only infers; reported to the Product Owner as questions ----------
 
     static Map<String, Object> lookup(PolicySnapshot snapshot, String target) {
-        return PolicyLookup.evaluate(snapshot, new PolicyLookup.Query("192.0.2.1", "192.0.2.2", "tcp/22", null, null, target, null), 250000).body();
+        return PolicyLookup.evaluate(snapshot, new PolicyLookup.Query("192.0.2.1", "192.0.2.2", "tcp/22", null, null, target, null), 250000, ExpirySkip.NONE).body();
     }
 
     /**

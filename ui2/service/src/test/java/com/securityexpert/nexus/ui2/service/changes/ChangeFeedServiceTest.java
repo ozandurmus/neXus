@@ -25,6 +25,7 @@ import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore;
 import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedRepository;
+import com.securityexpert.nexus.ui2.service.device.configuration.FakeDeviceConfigurationRepository;
 import com.securityexpert.nexus.ui2.service.policy.PolicyChangesService;
 
 /** The merge, the cursor, the coverage notes and the aiview projection of the change feed, over synthetic rows. */
@@ -72,7 +73,8 @@ class ChangeFeedServiceTest {
     final FakeRepository repository = new FakeRepository();
     final PolicyChangesService policy = mock(PolicyChangesService.class);
     final ChunkTextReader reader = new ChunkTextReader(mock(ArtefactStore.class));
-    final ChangeFeedService service = new ChangeFeedService(repository, policy, reader, FeedFixtures::plain, FeedFixtures::masked);
+    final FakeDeviceConfigurationRepository configRepo = new FakeDeviceConfigurationRepository();
+    final ChangeFeedService service = new ChangeFeedService(repository, policy, reader, FeedFixtures::plain, FeedFixtures::masked, configRepo);
     final ChangeFeedService.Permissions all = new ChangeFeedService.Permissions(true);
 
     static ChangeFeedService.Request request(String kinds, String cursor, int limit) {
@@ -136,7 +138,8 @@ class ChangeFeedServiceTest {
         assertEquals("?screen=inventory&device_id=dev-cp-1&tab=logs", ((Map<?, ?>) events(response).get(0).get("links")).get("device"));
         Map<String, Map<String, Object>> coverage = coverage(response);
         assertEquals(Set.of("policy_rule_history", "pan_config", "device_policy_install", "policy_change_evidence", "jobs", "cp_cpwd_elg",
-                "device_crash_alert"), coverage.keySet());
+                "device_crash_alert", "config_deviation"), coverage.keySet());
+        assertEquals("EMPTY", coverage.get("config_deviation").get("state"), "no configuration run is stored in this fixture");
         assertEquals("OK", coverage.get("pan_config").get("state"));
         assertEquals("OFF", coverage.get("policy_change_evidence").get("state"));
         assertTrue(((String) coverage.get("policy_change_evidence").get("note")).contains("V163 reader is off by default"));
@@ -197,7 +200,7 @@ class ChangeFeedServiceTest {
     @Test
     void withoutAnArtefactStoreTheStoredLogSourcesAreUnavailable() {
         when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of());
-        ChangeFeedService noStore = new ChangeFeedService(repository, policy, new ChunkTextReader(null), FeedFixtures::plain, FeedFixtures::masked);
+        ChangeFeedService noStore = new ChangeFeedService(repository, policy, new ChunkTextReader(null), FeedFixtures::plain, FeedFixtures::masked, configRepo);
         ChangeFeedResponse response = noStore.feed(request("", "", 50), false, all, NOW);
         assertEquals("UNAVAILABLE", coverage(response).get("pan_config").get("state"));
         assertTrue(((String) coverage(response).get("pan_config").get("note")).contains("SYSTEM_LOG_STORE_UNAVAILABLE"));
@@ -225,7 +228,7 @@ class ChangeFeedServiceTest {
         assertTrue(json.contains("USR-"), "the PAN admin is a keyed user token");
         assertTrue(json.contains("masked-actor-token"), "the policy row is asked for masked");
 
-        ChangeFeedService closed = new ChangeFeedService(repository, policy, reader, FeedFixtures::plain, FeedFixtures::maskedWithoutText);
+        ChangeFeedService closed = new ChangeFeedService(repository, policy, reader, FeedFixtures::plain, FeedFixtures::maskedWithoutText, configRepo);
         ChangeFeedResponse unavailable = closed.feed(request("", "", 50), true, all, NOW);
         assertEquals("UNAVAILABLE", coverage(unavailable).get("pan_config").get("state"));
         assertFalse(unavailable.body().toString().contains("bob"));
@@ -255,7 +258,7 @@ class ChangeFeedServiceTest {
         inventory.add(FeedFixtures.device(ASA_DEVICE_2, "cisco_asa", "FW-TANGO-05", null));
         inventory.add(FeedFixtures.device(FORTI_DEVICE, "fortinet", "FW-JULIET-06", null));
         return new ChangeFeedService(repository, policy, reader,
-                () -> new DefaultProjection(false, inventory, FeedFixtures.names(), null, null), FeedFixtures::masked);
+                () -> new DefaultProjection(false, inventory, FeedFixtures.names(), null, null), FeedFixtures::masked, configRepo);
     }
 
     private static Map<String, Object> policyRowOn(long revision, List<Map<String, Object>> targets) {

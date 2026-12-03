@@ -71,7 +71,7 @@ class AsaA0ConformanceTest {
     /** One Trace hop through the ASA: NAT, then access on the real tuple, with the ingress and egress nameifs. */
     static HopPolicyEvaluator.Hop hop(PolicySnapshot s, String src, String dst, int port, String in, String out) {
         var device = new HopPolicyEvaluator.Device("dev-asa-1", "", null);
-        return HopPolicyEvaluator.prepare(s, device, HopPolicyEvaluator.Binding.NONE)
+        return HopPolicyEvaluator.prepare(s, device, HopPolicyEvaluator.Binding.NONE, HopPolicyEvaluator.DEFAULT_WORK, ExpirySkip.NONE, null)
             .asa(new HopPolicyEvaluator.Tuple(src, dst, "tcp", port), in, out);
     }
 

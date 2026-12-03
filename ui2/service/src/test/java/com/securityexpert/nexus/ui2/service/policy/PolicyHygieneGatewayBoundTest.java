@@ -193,7 +193,7 @@ class PolicyHygieneGatewayBoundTest {
 
     @Test void theLookupPathAnswersTheSameReason() {
         var snapshot = withGateways(rule("r1", 1, "any", "gw-incomplete"), rule("r2", 2, "any", "far"));
-        var body = PolicyLookup.evaluate(snapshot, new PolicyLookup.Query("192.0.2.5", "192.0.2.2", "tcp/22", null, null, null, null), 250000).body();
+        var body = PolicyLookup.evaluate(snapshot, new PolicyLookup.Query("192.0.2.5", "192.0.2.2", "tcp/22", null, null, null, null), 250000, ExpirySkip.NONE).body();
         assertEquals("UNKNOWN", body.get("verdict"), body.toString());
         assertTrue(body.toString().contains(PolicyHygiene.GATEWAY_ADDRESSES_NOT_COMPLETE), body.toString());
     }

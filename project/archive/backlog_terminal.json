@@ -1124,6 +1124,15 @@
       "status": "automated_validated",
       "priority": "P1",
       "target": "PO priority 3, PO 2026-12-01 item 8",
+        "note": ""
+      },
+      {
+      "id": "change_tracking__feed_config_deviation_source",
+      "category": "policy",
+      "title": "Change feed: device configuration changes for every vendor (stored section deviation) and a per-device last successful read, so a missed change is never shown as no changes",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 4; ChangeFeedService contract",
       "note": ""
     },
     {

@@ -60,7 +60,7 @@ class FortiGatePolicyEvaluationTest {
         return text.append("    next\n").toString();
     }
     static Map<String, Object> run(PolicySnapshot s, String src, String dst, String service, String in, String out) {
-        return PolicyLookup.evaluate(s, new PolicyLookup.Query(src, dst, service, in, out, null, null), 250000).body();
+        return PolicyLookup.evaluate(s, new PolicyLookup.Query(src, dst, service, in, out, null, null), 250000, ExpirySkip.NONE).body();
     }
     static final String[] ALL = {"srcaddr \"all\"", "dstaddr \"all\"", "schedule \"always\""};
     static String[] with(String... settings) {

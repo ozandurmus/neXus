@@ -572,6 +572,33 @@ export interface ChangeFeedEvent {
 }
 
 export interface ChangeFeedCoverage { readonly source: string; readonly kind: ChangeKind; readonly state: string; readonly note: string; readonly events: number }
+/** One device of the "last successful read per device" block: the newest primary configuration read and whether a read failed after it. */
+export interface ChangeFeedReadRow {
+  readonly device_id: string;
+  readonly device_name: string;
+  readonly vendor: string | null;
+  readonly state: "READ" | "LAST_READ_FAILED" | "NEVER_READ";
+  /** The collection time of the newest successful read (ISO); null when the device was never read. */
+  readonly newest_read_at: string | null;
+  /** True when the newest read is older than `stale_after_hours`: changes since may be missing. */
+  readonly stale: boolean;
+  /** Configuration jobs that failed after the newest read (inside the failure look-back). */
+  readonly failed_reads_since: number;
+}
+export interface ChangeFeedReadBlock {
+  readonly state: "OK" | "UNAVAILABLE";
+  readonly note: string;
+  readonly stale_after_hours: number;
+  readonly failure_lookback_days: number;
+  readonly cap: number;
+  /** OK, CAPPED (the job records hit their bound) or UNAVAILABLE (whether a read failed is unknown). */
+  readonly failed_reads: "OK" | "CAPPED" | "UNAVAILABLE";
+  readonly counts: { readonly read: number; readonly last_read_failed: number; readonly never_read: number; readonly stale: number } | null;
+  readonly total: number;
+  readonly shown: number;
+  readonly more: number;
+  readonly rows: readonly ChangeFeedReadRow[];
+}
 
 export interface ChangeFeedPage {
   readonly events: readonly ChangeFeedEvent[];
@@ -584,6 +611,8 @@ export interface ChangeFeedPage {
   readonly masked: boolean;
   readonly ordering_note: string;
   readonly coverage: readonly ChangeFeedCoverage[];
+  /** Absent from an older service, and null when the USER kind is not requested; the panel then shows no per-device block. */
+  readonly coverage_by_device?: ChangeFeedReadBlock | null;
 }
 
 export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; cursor?: string; limit?: number }

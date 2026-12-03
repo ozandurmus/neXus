@@ -147,6 +147,16 @@ class PolicyLookupExpiredScheduleTest {
         var now = PolicyLookup.evaluate(snapshot, QUERY, 250000, Instant.now()).body();
         assertEquals("ALLOWED", now.get("verdict")); assertNotNull(Instant.parse((String) now.get("schedulesAsOf")));
     }
+    /** G1575: historical traffic (offline log analysis, cutover) never skips a rule for its schedule (the rule stays in the evaluation, undecidable) and the result carries no as-of fields. */
+    @Test void noExpirySkipEvaluatesTheExpiredRuleAndCarriesNoAsOfFields() {
+        var snapshot = with(sections("CP", cpSection("s1", null, cpTimed("r1", "Drop", "t1"), cpRule("r2", "Accept"))), time("t1", endedHoursBefore(48, false)));
+        var skipped = PolicyLookup.evaluate(snapshot, QUERY, 250000, AS_OF).body();
+        assertEquals("ALLOWED", skipped.get("verdict"));
+        var every = PolicyLookup.evaluate(snapshot, QUERY, 250000, ExpirySkip.NONE).body();
+        assertEquals("UNKNOWN", every.get("verdict"), "the scheduled rule is still evaluated (and undecidable) when no skip is asked for");
+        assertFalse(every.containsKey("schedulesAsOf")); assertFalse(every.containsKey("skippedExpiredRules")); assertFalse(every.containsKey("skippedExpiredTotal"));
+        assertEquals("UNKNOWN", PolicyLookup.prepare(snapshot, 250000, ExpirySkip.NONE).evaluate(QUERY).body().get("verdict"));
+    }
     @Test void anAsaRuleWithAnExpiredScheduleIsNeverSkippedSilentlyAndTheResultStaysConsistent() {
         // ASA lists are normalized later and not through the skip path: the rule keeps its own answer, and the disclosure
         // fields (built from the same Expired value the ASA branch now carries) agree with what was actually skipped.
@@ -161,15 +171,6 @@ class PolicyLookupExpiredScheduleTest {
         assertEquals(skipped(body).size(), body.get("skippedExpiredTotal"));
         if (!"ALLOWED".equals(body.get("verdict"))) assertEquals(0, body.get("skippedExpiredTotal"));
         else assertEquals(1, body.get("skippedExpiredTotal"));
-    }
-    @Test void withoutAnInstantNothingIsSkippedAndNoScheduleDisclosureIsMade() {
-        // Historical log attribution and cutover assessment prepare without an instant: a rule active at the log time still counts.
-        var snapshot = with(sections("CP", cpSection("s1", null, cpTimed("r1", "Drop", "t1"), cpRule("r2", "Accept"))),
-            time("t1", endedHoursBefore(48, false)));
-        var body = PolicyLookup.evaluate(snapshot, QUERY, 250000).body();
-        assertEquals("UNKNOWN", body.get("verdict"));
-        assertFalse(body.containsKey("schedulesAsOf")); assertFalse(body.containsKey("skippedExpiredTotal"));
-        assertEquals("UNKNOWN", PolicyLookup.prepare(snapshot, 250000).evaluate(QUERY).body().get("verdict"));
     }
     @Test void anIncompleteSnapshotReportsNoSkippedRules() {
         var complete = with(sections("CP", cpSection("s1", null, cpTimed("r1", "Drop", "t1"), cpRule("r2", "Accept"))),
