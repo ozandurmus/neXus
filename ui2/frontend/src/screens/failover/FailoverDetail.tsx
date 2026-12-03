@@ -27,7 +27,7 @@ import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FailoverHistory } from "./FailoverHistory";
 import { FailoverRunView } from "./FailoverRunView";
 import { FgtExecutionSwitchControl } from "./FgtExecutionSwitchControl";
-import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, reasonLine } from "./failoverRowModel";
+import { ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisRollup, failoverButtonLabel, failoverVendorLabel, fortigatePairUnit, reasonLine } from "./failoverRowModel";
 import { DEFAULT_VALIDITY_MINUTES, VALIDITY_MINUTES, WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX, recoveryLabel } from "./failoverShared";
 import { useFailoverUnit } from "./useFailoverUnit";
 
@@ -58,6 +58,7 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
   const label = unitLabel(unit);
   const summary = summaryRows.find(row => row.unitId === unit.unitId);
   const chassis = unit.unitKind === "VSX_CHASSIS";
+  const fgtPair = fortigatePairUnit(unit.vendor, unit.members ?? []);
   const virtualSystems = units.filter(isVirtualSystem);
   const parent = isVirtualSystem(unit) ? units.find(u => u.unitKind === "VSX_CHASSIS") : undefined;
   const allVirtualSystems = uf.allVirtualSystems;
@@ -171,8 +172,13 @@ export function FailoverDetail({ unit, units, singleAdmin, summaryRows = [], inc
         {unit.vendor === "fortinet"
           ? <><Typography data-fgt-failover-scope>Intended role swap: the primary's HA uptime is reset (diagnose sys ha reset-uptime, HA override disabled), so the
             secondary becomes primary. The former primary stays secondary; there is no return step and {PRODUCT_NAME} never fails back by itself.</Typography>
-            <Typography>Traffic may be interrupted while the roles move. The session to the cluster address may drop; {PRODUCT_NAME} then reconnects and waits
-              for the new roles. If they are not confirmed in time the run stops as unknown and needs a person.</Typography></>
+            {fgtPair
+              ? <Typography data-fgt-pair-scope>Each member is read on its own address. The command goes to the current primary only, and the switch is
+                  confirmed by both members: the former secondary must answer as primary itself and the former primary must agree. Traffic may be
+                  interrupted while the roles move. If the new roles are not confirmed in time the run stops as unknown and needs a person.
+                  Failing back is a new failover the other way.</Typography>
+              : <Typography>Traffic may be interrupted while the roles move. The session to the cluster address may drop; {PRODUCT_NAME} then reconnects and waits
+                  for the new roles. If they are not confirmed in time the run stops as unknown and needs a person.</Typography>}</>
           : <><Typography>Intended role swap: current active becomes DOWN/suspended; current standby/passive becomes active. The former active is then returned to standby/passive after successful checks.</Typography>
             <Typography>Traffic may be interrupted. The run may stop with one member DOWN. Intervention may be required.</Typography></>}
         <Typography data-failover-flow>{uf.single ? "The failover starts as soon as you confirm. Nothing more is asked."

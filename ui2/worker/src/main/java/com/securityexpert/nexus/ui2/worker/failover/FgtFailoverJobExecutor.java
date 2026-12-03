@@ -39,6 +39,12 @@ import com.securityexpert.nexus.ui2.worker.failover.FgtFailoverChecks.Result;
  *
  * <p>The FortiGate switch (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN) is a different job type and a
  * different class, {@link FgtFailoverExecutionJobExecutor}; this class stays readiness only and sends no write.
+ *
+ * <p>Amendment A1 (FROZEN, PO 2026-12-03 00:11): a two-member pair enrolled on per-unit ({@code ha-mgmt}) addresses is read
+ * on BOTH members' own addresses, member by member in device-id order; the identity gates and the combination rule are
+ * {@link FgtPairChecks}. The pair is READY whichever member is primary. A member that cannot be reached leaves the run
+ * UNKNOWN ({@code MEMBER_UNREACHABLE}), never READY. The pair path needs the pair identity repository: an executor built
+ * without it keeps the single-address unit only.
  */
 public final class FgtFailoverJobExecutor {
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -89,6 +95,8 @@ public final class FgtFailoverJobExecutor {
     private final FgtFailoverReadinessSwitch readinessSwitch;
     private final Pause pause;
     private final Duration commandPause;
+    /** V209 pair identities; null when this executor is built for the single-address unit only. */
+    private final com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository identities;
     private String jobId, runId, deviceId;
     private long epoch;
 
@@ -98,10 +106,27 @@ public final class FgtFailoverJobExecutor {
         this(store, devices, leases, attempts, ssh, gates, platformFacts, readinessSwitch, d -> Thread.sleep(d.toMillis()), commandPause);
     }
 
+    /** Amendment A1: with the pair identities, the two-member pair unit is read as well. */
+    public FgtFailoverJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices, JobLeaseRepository leases,
+            JobStepAttemptRepository attempts, DeviceTransport ssh, GateRegistryPort gates,
+            DevicePlatformFactsRepository platformFacts, FgtFailoverReadinessSwitch readinessSwitch, Duration commandPause,
+            com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository identities) {
+        this(store, devices, leases, attempts, ssh, gates, platformFacts, readinessSwitch, d -> Thread.sleep(d.toMillis()), commandPause,
+            java.util.Objects.requireNonNull(identities));
+    }
+
     FgtFailoverJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices, JobLeaseRepository leases,
             JobStepAttemptRepository attempts, DeviceTransport ssh, GateRegistryPort gates,
             DevicePlatformFactsRepository platformFacts, FgtFailoverReadinessSwitch readinessSwitch, Pause pause,
             Duration commandPause) {
+        this(store, devices, leases, attempts, ssh, gates, platformFacts, readinessSwitch, pause, commandPause, null);
+    }
+
+    FgtFailoverJobExecutor(JooqCpFailoverRepository store, DeviceRepository devices, JobLeaseRepository leases,
+            JobStepAttemptRepository attempts, DeviceTransport ssh, GateRegistryPort gates,
+            DevicePlatformFactsRepository platformFacts, FgtFailoverReadinessSwitch readinessSwitch, Pause pause,
+            Duration commandPause, com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository identities) {
+        this.identities = identities;
         this.store = store; this.devices = devices; this.leases = leases; this.attempts = attempts; this.ssh = ssh;
         this.gates = java.util.Objects.requireNonNull(gates);
         this.platformFacts = java.util.Objects.requireNonNull(platformFacts);
@@ -129,6 +154,10 @@ public final class FgtFailoverJobExecutor {
                 return;
             }
             String ref = run.clusterRef();
+            if (identities != null && ref != null && ref.startsWith(PAIR_PREFIX)) {
+                pair(ref);
+                return;
+            }
             if (ref == null || !ref.startsWith(SINGLE_PREFIX) || !DEVICE_ID.matcher(ref.substring(SINGLE_PREFIX.length())).matches())
                 throw new Stop("CLUSTER_NOT_ELIGIBLE");
             this.deviceId = ref.substring(SINGLE_PREFIX.length());
@@ -171,6 +200,116 @@ public final class FgtFailoverJobExecutor {
         } catch (RuntimeException unexpected) {
             com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.rethrow(unexpected);
             finish("UNKNOWN", null, "COLLECTION_FAILED");
+        }
+    }
+
+    /** The reference of a serial-corroborated FortiGate pair (Amendment A1): inventory's own pair claim. */
+    public static final String PAIR_PREFIX = "fgt-ha|";
+
+    /** One member as the pair path holds it: device id, credential reference and the serial Overwatch recorded. */
+    record PairMember(String deviceId, String credentialRef, Optional<String> recordedSerial) {}
+
+    /**
+     * The members of a pair unit under the raw-reference rule, each eligible for reading, in device-id order; stops with
+     * PAIR_NOT_SERIAL_CORROBORATED (nothing contacted) when the rule does not hold.
+     */
+    static List<PairMember> pairMembers(DeviceRepository devices, DevicePlatformFactsRepository platformFacts, String ref) {
+        List<String> ids = devices.fortigatePairMembers(ref);
+        if (ids.size() != 2 || ids.get(0).equals(ids.get(1)) || ids.stream().anyMatch(id -> !DEVICE_ID.matcher(id).matches()))
+            throw new FgtReader.Stop("PAIR_NOT_SERIAL_CORROBORATED");
+        List<PairMember> out = new ArrayList<>();
+        for (String id : ids.stream().sorted().toList()) {
+            var device = devices.find(id).filter(d -> d.permitsReadCollection() && VENDOR.equals(d.vendorHint()))
+                .orElseThrow(() -> new FgtReader.Stop("DEVICE_NOT_ELIGIBLE"));
+            out.add(new PairMember(id, device.credentialReferenceId(),
+                platformFacts.find(id).flatMap(f -> f.serialNumber()).map(String::strip).filter(x -> !x.isEmpty())));
+        }
+        return out;
+    }
+
+    /** Amendment A1 §2.1: both members' own reads, G1-G5, the combined checks, one row per member. */
+    private void pair(String ref) throws InterruptedException {
+        List<PairMember> members = pairMembers(devices, platformFacts, ref);
+        var recordedPair = identities.find(ref);
+        if (!attempts.findByJobAndStep(jobId, 0).isEmpty()) throw new Stop("PRIOR_ATTEMPT_NOT_REPLAYED");
+        this.deviceId = members.get(0).deviceId();
+        this.reader = new FgtReader(store, devices, attempts, ssh, pause, commandPause, jobId, runId, deviceId, epoch);
+        Map<Read, GateResolution.Known> approved = new LinkedHashMap<>();
+        Map<Read, String> refused = new LinkedHashMap<>();
+        for (Read read : Read.values()) {
+            String state = resolve(gates, new CanonicalCommandKey(VENDOR, "fortigate", read.shell, "SSH_EXEC", read.command), read.gateId, approved, read);
+            if (state != null) refused.put(read, state);
+        }
+        boolean movesOk = resolveMoves(gates);
+        store.state(runId, "PRECHECK", "PRECHECK", null, null, null);
+        List<FgtPairChecks.MemberView> views = new ArrayList<>();
+        boolean multiVdom = false;
+        for (PairMember m : members) {
+            Observation o;
+            if (approved.isEmpty()) {
+                o = new Observation(null, null, null, null, null, Optional.empty(), Optional.empty(), false);
+            } else {
+                try {
+                    o = reader.collect(m.deviceId(), m.credentialRef(), approved, movesOk);
+                } catch (FgtReader.Stop unreachable) {
+                    if (!"TRUSTED_CONNECTION_REQUIRED".equals(unreachable.code)) throw unreachable;
+                    // One member not read: the pair is never READY on the other member's word alone.
+                    finish("UNKNOWN", null, "MEMBER_UNREACHABLE");
+                    return;
+                }
+                multiVdom = multiVdom || reader.lastMultiVdom();
+            }
+            views.add(new FgtPairChecks.MemberView(m.deviceId(), o, m.recordedSerial()));
+        }
+        var identity = FgtPairChecks.identity(views.get(0), views.get(1), recordedPair);
+        List<Result> evaluated = new ArrayList<>(FgtPairChecks.evaluate(views.get(0), views.get(1), identity));
+        Optional<FgtPairChecks.Roles> roles = identity.roles();
+        // PO 2026-12-03 item 2: a recent switch on either member is a warning on check 8, never a refusal.
+        evaluated.replaceAll(r -> r.check() == 8 ? FgtPairChecks.withMarginWarning(r,
+            store.secondsSinceLastFgtSwitch(members.stream().map(PairMember::deviceId).toList()),
+            margin(views)) : r);
+        // Check 10 (information): the primary's own reading against the unit's earlier readiness run.
+        int active = roles.isEmpty() ? -1 : roles.get().primaryDeviceId().equals(members.get(0).deviceId()) ? 0 : 1;
+        TrafficArpCheck.Reading reading = active < 0 || views.get(active).observation().traffic() == null
+            ? TrafficArpCheck.Reading.NONE : views.get(active).observation().traffic();
+        TrafficArpCheck.Outcome traffic = active < 0 ? TrafficArpCheck.notRead("ACTIVE_MEMBER_NOT_DETERMINED")
+            : TrafficArpCheck.evaluate(reading, reading.trafficBytesPerSecond() == null && reading.arpEntries() == null ? Optional.empty()
+                : TrafficArpCheck.previous(store, runId, FgtFailoverChecks.TRAFFIC_ARP));
+        evaluated.add(new Result(FgtFailoverChecks.TRAFFIC_ARP, traffic.status(), traffic.reason(), traffic.evidence()));
+        List<Result> results = withGateReasons(evaluated, refused, multiVdom || reading.trafficScope() != null);
+        writePairRows(store, runId, "pre", members.stream().map(PairMember::deviceId).toList(), active, results);
+        String outcome = FgtFailoverChecks.outcome(results);
+        Result lead = results.stream().filter(Result::blocking).filter(r -> "FAIL".equals(r.status())).findFirst()
+            .or(() -> results.stream().filter(Result::blocking).filter(r -> !"PASS".equals(r.status())).findFirst()).orElse(null);
+        finish(outcome, lead == null ? null : lead.check(), lead == null ? "ALL_CHECKS_PASSED" : lead.reason());
+    }
+
+    /** The configured ha-uptime-diff-margin: the larger of the two members' values when both report one. */
+    static Optional<Long> margin(List<FgtPairChecks.MemberView> views) {
+        return views.stream().map(v -> v.observation() == null ? Optional.<Long>empty() : FgtFailoverChecks.uptimeMargin(v.observation().config()))
+            .flatMap(Optional::stream).max(Long::compare);
+    }
+
+    /**
+     * One row per member device id (Amendment A1 §2.0): the combined result on both rows; check 1 PASS says ACTIVE for the
+     * primary and STANDBY for the secondary; check 10 is the primary's, the secondary's row NOT_EVALUATED / NOT_ACTIVE_MEMBER.
+     */
+    static void writePairRows(JooqCpFailoverRepository store, String runId, String phase, List<String> members, int active, List<Result> results) {
+        for (Result result : results) {
+            for (int i = 0; i < 2; i++) {
+                if (result.check() == FgtFailoverChecks.TRAFFIC_ARP && active >= 0 && i != active) {
+                    store.check(runId, phase, members.get(i), null, result.check(), TrafficArpCheck.NOT_EVALUATED,
+                        derived(new Result(result.check(), TrafficArpCheck.NOT_EVALUATED, TrafficArpCheck.NOT_ACTIVE_MEMBER, Map.of())));
+                    continue;
+                }
+                Result row = result;
+                if (result.check() == 1 && "PASS".equals(result.status()) && active >= 0) {
+                    Map<String, Object> evidence = new LinkedHashMap<>(result.evidence());
+                    evidence.put("role", i == active ? "ACTIVE" : "STANDBY");
+                    row = new Result(1, result.status(), result.reason(), evidence);
+                }
+                store.check(runId, phase, members.get(i), null, row.check(), row.status(), derived(row));
+            }
         }
     }
 

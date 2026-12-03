@@ -23,7 +23,7 @@ public final class ReadinessCheckView {
         if ("cisco_asa".equals(vendor)) return Map.of("title",asaTitle(no),"member",member,"result",status,
             "blocking",no!=9 && no!=TRAFFIC_ARP,"summary",asaSummary(no,status,d));
         if ("fortinet".equals(vendor)) return Map.of("title",fgtTitle(no),"member",member,"result",status,
-            "blocking",no!=6 && no!=9 && no!=TRAFFIC_ARP && no!=FGT_SWITCH_MEASUREMENT,"summary",fgtSummary(no,status,d));
+            "blocking",no!=6 && no!=9 && no!=TRAFFIC_ARP && no!=FGT_SWITCH_MEASUREMENT,"summary",fgtPairWords(fgtSummary(no,status,d),d));
         boolean pan="palo_alto".equals(vendor);
         // A VSX chassis has no traffic interface in VS0: each Virtual System's unit measures its own traffic.
         boolean perVirtualSystem=!pan && no==8 && "NOT_EVALUATED".equals(status)
@@ -62,8 +62,19 @@ public final class ReadinessCheckView {
             case TRAFFIC_ARP -> TRAFFIC_ARP_TITLE; case FGT_SWITCH_MEASUREMENT -> "Switch measurement (information)"; default -> "Check";
         };
     }
+    /**
+     * Amendment A1: a two-member pair's rows combine both members' own reads ({@code basis} BOTH_MEMBERS, or
+     * BOTH_MEMBERS_DIRECT for the switch measurement), so the words never say "as the primary reports" for them.
+     */
+    private static String fgtPairWords(String summary,JsonNode d) {
+        String basis=d.path("basis").asText();
+        if (!"BOTH_MEMBERS".equals(basis) && !"BOTH_MEMBERS_DIRECT".equals(basis)) return summary;
+        return summary.replace("(as the primary reports)","(each member read on its own address)")
+            .replace(", as the primary reports)",", read on both members)");
+    }
     /** The switch measurement in words: the settle time, the session behaviour and the poll counts (counts only). */
     private static String fgtMeasurement(String status,JsonNode d) {
+        if ("BOTH_MEMBERS_DIRECT".equals(d.path("basis").asText())) return fgtPairMeasurement(status,d);
         String dropped=switch(d.path("sessionDropped").asText()) {
             case "true" -> "the session to the device dropped after the command";
             case "false" -> "the device answered the command";
@@ -73,6 +84,28 @@ public final class ReadinessCheckView {
         if ("PASS".equals(status) && d.path("settleSeconds").isNumber())
             return "New roles confirmed "+d.path("settleSeconds").asLong()+" s after the command; "+dropped+"; "+polls;
         return "New roles not confirmed within "+d.path("budgetSeconds").asLong()+" s; "+dropped+"; "+polls;
+    }
+    /**
+     * The switch measurement of a two-member pair (Amendment A1 §2.3): confirmed only when the former secondary answered as
+     * primary on its own address and the former primary agreed on its own address; counts and booleans only.
+     */
+    private static String fgtPairMeasurement(String status,JsonNode d) {
+        String dropped=switch(d.path("sessionDropped").asText()) {
+            case "true" -> "the session to the primary dropped after the command";
+            case "false" -> "the primary answered the command";
+            default -> "whether the session dropped is unknown (no answer before the timeout)";
+        };
+        String polls=d.path("polls").asInt()+" polls; without an answer: "+d.path("unreachablePollsNewPrimary").asInt()
+            +" from the new primary, "+d.path("unreachablePollsFormerPrimary").asInt()+" from the former primary";
+        if ("PASS".equals(status) && d.path("settleSeconds").isNumber())
+            return "New roles confirmed by both members on their own addresses "+d.path("settleSeconds").asLong()
+                +" s after the command; "+dropped+"; "+polls;
+        String seen=d.path("newPrimaryDirect").asBoolean() ? "the new primary answered as primary"
+            : "the new primary never answered as primary on its own address";
+        String former=d.path("formerPrimaryDirect").asBoolean() ? "the former primary reported the new roles (never enough alone)"
+            : "the former primary did not report the new roles";
+        return "New roles not confirmed by both members within "+d.path("budgetSeconds").asLong()+" s: "+seen+"; "+former+"; "
+            +dropped+"; "+polls;
     }
     /** FortiGate: reason codes and counts only, and always "as the primary reports"; never a serial, host name, address or version. */
     private static String fgtSummary(int no,String status,JsonNode d) {
@@ -87,6 +120,12 @@ public final class ReadinessCheckView {
                 : "RECORDED_SERIAL_MISSING".equals(reason) ? "No recorded serial for the enrolled unit yet"
                 : "HA_OFF".equals(reason) ? "HA is not configured"
                 : "ANSWERED_BY_SECONDARY".equals(reason) ? "The enrolled address answered from the secondary"
+                : "SAME_UNIT_ON_BOTH_ADDRESSES".equals(reason) ? "Both member addresses answered from the same unit"
+                : "PEER_NOT_CORROBORATED".equals(reason) ? "A member's own HA status does not list both members"
+                : "ROLE_VIEWS_DISAGREE".equals(reason) ? "The two members name different primaries"
+                : "PAIR_IDENTITY_MISMATCH".equals(reason) ? "The recorded pair identity names other units"
+                : "PAIR_IDENTITY_NOT_RECORDED".equals(reason) ? "No recorded pair identity for this pair yet"
+                : "ANSWERING_UNIT_NOT_IDENTIFIED".equals(reason) ? "A member address did not identify its unit"
                 : "UNKNOWN".equals(status) ? "HA status not recognised" : "Members or health are not as expected";
             case 2 -> pass ? count(d,"heartbeatUp"," heartbeat links up on both members (as the primary reports)")
                 : "UNKNOWN".equals(status) ? "Heartbeat lines missing or not recognised" : "A heartbeat link is down";
@@ -100,7 +139,10 @@ public final class ReadinessCheckView {
             case 6 -> "Not evaluated yet";
             case 7 -> pass ? "Same software version on both members (derived: health OK and both in sync, as the primary reports)"
                 : "The primary cannot report its secondary's software version";
-            case 8 -> pass ? "Override disabled and no failover flag latched (HA uptime against the margin: information)"
+            case 8 -> pass && "UPTIME_MARGIN_NOT_ELAPSED".equals(d.path("warning").asText())
+                    ? "Override disabled and no failover flag latched; warning: a switch was sent less than the HA uptime margin ago,"
+                        + " so this one may not move the roles (information, never a refusal)"
+                : pass ? "Override disabled and no failover flag latched (HA uptime against the margin: information)"
                 : "UNKNOWN".equals(status) ? "Override, uptime or failover flag missing or not recognised"
                 : "OVERRIDE_ENABLED".equals(reason) ? "Override is enabled" : "FAILOVER_FLAG_LATCHED".equals(reason) ? "A failover flag is latched"
                 : "Secondary uptime is below the margin";

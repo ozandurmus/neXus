@@ -261,6 +261,22 @@ public class JooqCpFailoverRepository {
     }
 
     /**
+     * FortiGate Amendment A1 (PO 2026-12-03 item 2, warn only): whole seconds since the newest FortiGate switch
+     * ({@code fgt_failover_reset_uptime}) dispatched on any of these members, by Overwatch's own ledger time (the send of
+     * its attempt record); empty when none was ever sent. Information for a warning only: never a refusal.
+     */
+    public Optional<Long> secondsSinceLastFgtSwitch(java.util.Collection<String> members) {
+        if (members == null || members.isEmpty()) return Optional.empty();
+        return boundary.inTransaction(dsl -> {
+            Record r = dsl.fetchOne("select floor(extract(epoch from (clock_timestamp() - max(a.sent_at))))::bigint as age "
+                + "from failover_dispatch_intent i join job_step_attempt a on a.attempt_id = i.attempt_id "
+                + "where i.gate_id = 'fgt_failover_reset_uptime' and a.sent_at is not null and i.member_ref = any({0})",
+                (Object) members.toArray(new String[0]));
+            return r == null || r.get("age") == null ? Optional.<Long>empty() : Optional.of(r.get("age", Long.class));
+        });
+    }
+
+    /**
      * The most recent earlier finished readiness run of the SAME unit (vendor, cluster reference, opaque VS) that stored a
      * numeric {@code trafficBytesPerSecond} and {@code arpEntries} for the given check number, for the before/after
      * comparison of the "Traffic and ARP" information check. The member is not part of the key on purpose: the active
@@ -803,11 +819,14 @@ public class JooqCpFailoverRepository {
         String jobId = UUID.randomUUID().toString();
         if ("cisco_asa".equals(vendor) && !"READINESS".equals(runKind))
             throw new IllegalStateException("A Cisco ASA pair has readiness runs only");
-        // FortiGate failover runs (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN): a single-address unit only.
-        if ("fortinet".equals(vendor) && !"READINESS".equals(runKind)
-                && !JooqDeviceRepository.fortigateSingle(dsl.fetchOne("select cluster_ref from failover_run where run_id={0}",
-                    runId).get("cluster_ref",String.class),vendor))
-            throw new IllegalStateException("A FortiGate failover run needs a single-address FortiGate unit");
+        // FortiGate failover runs (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN, Amendment A1): the
+        // single-address unit, or the two-member pair under the raw-reference rule (both rows carry the fgt-ha| reference
+        // themselves and its pair identity is recorded).
+        if ("fortinet".equals(vendor) && !"READINESS".equals(runKind)) {
+            String fgtCluster = dsl.fetchOne("select cluster_ref from failover_run where run_id={0}", runId).get("cluster_ref",String.class);
+            if (!JooqDeviceRepository.fortigateSingle(fgtCluster,vendor) && JooqDeviceRepository.fortigatePair(dsl,fgtCluster).isEmpty())
+                throw new IllegalStateException("A FortiGate failover run needs a single-address FortiGate unit or a corroborated pair");
+        }
         String kind = "cisco_asa".equals(vendor) ? "asa_cluster_failover"
             : "fortinet".equals(vendor) ? ("READINESS".equals(runKind) ? "fgt_failover_readiness" : FGT_FAILOVER_JOB)
             : "palo_alto".equals(vendor)
