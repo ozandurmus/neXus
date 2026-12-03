@@ -110,3 +110,49 @@ it("sorts Policy objects and Installation tables on the server with asc -> desc 
   await waitFor(() => expect(calls.some(u => u.includes("page=0") && !u.includes("sort="))).toBe(true));
   view.unmount();
 });
+
+const schedule = (end: string | null, known = true) => ({ kind: "one-time" as const, start: null, end, windows: [], timezone: "UTC", timezoneKnown: known });
+const timeRow = (id: string, name: string, status: string, more: Record<string, unknown> = {}, sched = schedule("2026-11-28T12:00")) => ({
+  ...base, id, uid: id, name, type: "time", values: [], schedule: sched, unused: null, ruleCount: 0, groupCount: 0,
+  scheduleState: { status, expiring: false, daysLeft: null, timezoneKnown: true, asOf: "2026-12-01T12:00:00Z", ...more } }) as unknown as PolicyInventoryObject;
+function timePage(objects: PolicyInventoryObject[]): PolicyObjectPage { return { objects, total: objects.length, page: 0, pageSize: 200, types: [], usageGaps: [] }; }
+
+it("shows each schedule object's evaluated state, as-of time and the 26 h sentence; objects without a schedule show none", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-01T12:00:30Z"));
+  try {
+    const objects = [
+      timeRow("t1", "TIME-EXPIRED-01", "expired"),
+      timeRow("t2", "TIME-SOON-02", "active", { expiring: true, daysLeft: 10 }, schedule("2026-12-11T12:00")),
+      timeRow("t3", "TIME-ZONE-03", "unknown", { timezoneKnown: false }, schedule("2026-11-30T11:00", false)),
+      timeRow("t4", "TIME-ALWAYS-04", "always", {}, schedule(null)),
+      { ...rows[0], id: "h1", uid: "h1", name: "ADDR-PLAIN-01" } as PolicyInventoryObject,
+    ];
+    vi.stubGlobal("fetch", vi.fn(async () => response(timePage(objects))));
+    mount();
+    const table = await screen.findByRole("table", { name: "Policy objects" });
+    const row = (name: string) => within(table).getByText(name).closest("tr") as HTMLElement;
+    expect(row("TIME-EXPIRED-01")).toHaveTextContent("Expired 28 Nov 2026 · as of 1 Dec 2026 12:00 UTC");
+    expect(row("TIME-SOON-02")).toHaveTextContent("Active now · Expires in 10 days");
+    expect(row("TIME-ZONE-03")).toHaveTextContent("Unknown schedule");
+    expect(row("TIME-ZONE-03")).not.toHaveTextContent("Expired");
+    expect(row("TIME-ZONE-03")).toHaveTextContent("time zone unknown: expiry is shown only 26 h after the end");
+    expect(row("TIME-ALWAYS-04")).toHaveTextContent("Always");
+    expect(row("TIME-SOON-02")).not.toHaveTextContent("time zone unknown");
+    expect(row("ADDR-PLAIN-01").querySelector("[data-schedule-state]")).toBeNull();
+  } finally { vi.useRealTimers(); }
+});
+
+it("sends the Schedule state filter, resets the page and says what the count counts", async () => {
+  const fetcher = vi.fn(async (url: string) => response(url.includes("scheduleState=expired")
+    ? { ...timePage([timeRow("t1", "TIME-EXPIRED-01", "expired"), timeRow("t5", "TIME-EXPIRED-05", "expired")]), total: 3 } : timePage([timeRow("t1", "TIME-EXPIRED-01", "expired")])));
+  vi.stubGlobal("fetch", fetcher);
+  mount();
+  await screen.findByRole("table", { name: "Policy objects" });
+  expect(fetcher.mock.calls.every(([url]) => !String(url).includes("scheduleState"))).toBe(true);
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Schedule state" }));
+  const options = within(await screen.findByRole("listbox")).getAllByRole("option").map(o => o.textContent);
+  expect(options).toEqual(["All", "Active now", "Not yet active", "Expired", "Expiring within 14 days", "Unknown"]);
+  fireEvent.click(screen.getByRole("option", { name: "Expired" }));
+  expect(await screen.findByRole("status", { name: "Schedule state count" })).toHaveTextContent("3 expired time objects in this container");
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes("scheduleState=expired"))).toBe(true);
+});
