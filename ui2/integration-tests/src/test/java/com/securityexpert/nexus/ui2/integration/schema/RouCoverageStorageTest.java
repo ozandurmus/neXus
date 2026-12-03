@@ -99,9 +99,19 @@ class RouCoverageStorageTest {
             List.of(rule("uid-a", "Log"), rule("uid-b", "None")))), Map.of(), List.of());
     }
 
+    /** The log rows of the test day named every listed gateway (covered = gateways). */
     private static void put(LocalDate day, List<String> gateways, int digest) {
-        var upload = new Upload("up-" + day, POLICY, day, gateways, "S1", null, "q-v1", "UTC", String.format("%064x", digest), null, 100, 100, 0, 0, Map.of());
-        repo.putUpload(ACTOR, upload, List.of(), List.of(), D30);
+        putCovering(day, gateways, gateways, digest);
+    }
+
+    /** A manifest gateway set with the covered device ids its log rows resolved to (L5, stored at intake). */
+    private static void putCovering(LocalDate day, List<String> gateways, List<String> covered, int digest) {
+        putCovering(POLICY, day, gateways, covered, digest);
+    }
+
+    private static void putCovering(String scope, LocalDate day, List<String> gateways, List<String> covered, int digest) {
+        var upload = new Upload("up-" + scope + "-" + day, scope, day, gateways, "S1", null, "q-v1", "UTC", String.format("%064x", digest), null, 100, 100, 0, 0, Map.of());
+        repo.putUpload(ACTOR, upload, covered, List.of(), List.of(), D30);
     }
 
     private static RouCoverageService service() {
@@ -125,6 +135,19 @@ class RouCoverageStorageTest {
         assertEquals(List.of(), snapshots.ruleChangesInDay(POLICY, start(LocalDate.of(2026, 11, 1)), start(LocalDate.of(2026, 11, 2))),
             "the first capture of a policy is not a change");
         assertEquals(List.of(), snapshots.ruleChangesInDay("policy-unknown", start(D30), start(D30.plusDays(1))));
+    }
+
+    @Test
+    void aListedGatewayWithNoLogRowsIsStoredAsNotCoveredAndReadsPartialNeverCovered() {
+        // its own scope, so the other methods' rows and counts are untouched
+        String scope = POLICY + "-zero-row";
+        putCovering(scope, D28, List.of("dev-gw-1", "dev-gw-2"), List.of("dev-gw-1"), 28);
+        var stored = repo.uploadsOfDay(scope, D28);
+        assertEquals(List.of("dev-gw-1"), stored.get(0).coveredGateways(), "only the gateway the log rows named is covered");
+        assertEquals(List.of("dev-gw-1", "dev-gw-2"), stored.get(0).gatewaySet(), "the manifest set is kept, never a coverage source");
+        service().recomputeDay(scope, D28);
+        assertEquals(CoverageWord.PARTIAL_GATEWAYS, repo.coverage(scope, key("uid-a")).get(0).word());
+        assertEquals(1, repo.coverage(scope, key("uid-a")).get(0).missingGateways());
     }
 
     @Test

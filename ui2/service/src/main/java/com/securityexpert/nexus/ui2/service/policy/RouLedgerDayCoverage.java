@@ -72,8 +72,15 @@ public final class RouLedgerDayCoverage {
         if (!readable) return new Result(false, Collections.unmodifiableMap(byGateway), 0, 0);
         int unresolved = 0;
         int notEnrolled = 0;
-        for (String value : new TreeSet<>(logGatewayValues)) {
-            Optional<String> device = value == null ? Optional.empty() : resolveAlias.apply(value);
+        Set<String> values = new TreeSet<>();
+        boolean sawNull = false;
+        for (String value : logGatewayValues) {
+            if (value == null) sawNull = true; // a row with no gateway value resolves to nothing: one unresolved value, no throw
+            else values.add(value);
+        }
+        if (sawNull) unresolved++;
+        for (String value : values) {
+            Optional<String> device = resolveAlias.apply(value);
             if (device.isEmpty()) {
                 unresolved++;
             } else if (!byGateway.containsKey(device.get())) {

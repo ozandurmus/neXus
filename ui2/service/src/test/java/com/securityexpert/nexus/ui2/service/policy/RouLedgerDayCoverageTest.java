@@ -76,6 +76,15 @@ class RouLedgerDayCoverageTest {
     }
 
     @Test
+    void aRowWithNoGatewayValueDoesNotThrowAndCountsAsOneUnresolvedValue() {
+        java.util.List<String> values = new java.util.ArrayList<>(java.util.Arrays.asList("FW-TANGO-04", null, null));
+        Result day = RouLedgerDayCoverage.derive(ENROLLED, values, RouLedgerDayCoverageTest::alias, true);
+        assertEquals(List.of("dev-1"), day.coveredGateways());
+        assertEquals(1, day.unresolvedValues());
+        assertEquals(0, day.notEnrolledValues());
+    }
+
+    @Test
     void ruleDayWordsFollowTheContract() {
         Result day = RouLedgerDayCoverage.derive(ENROLLED, List.of("FW-TANGO-04", "FW-JULIET-06"), RouLedgerDayCoverageTest::alias, true);
         Set<String> enforcing = Set.of("dev-1", "dev-2");
