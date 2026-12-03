@@ -933,6 +933,7 @@ class AuditRedactionPolicyTest {
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,
+            "rou_ledger_upload.covered_gateways", 2,
             "rou_ledger_gateway_alias.log_value", 2, "rou_ledger_gateway_alias.confirmed_by", 2,
             "rou_ledger_value_set.sealed_payload", 1, "rou_ledger_value_set.wrapped_data_key", 1,
             "device_admin_account.account_name", 2, "device_admin_account.role_profile", 2, "device_admin_account.detail", 2,
