@@ -61,6 +61,7 @@ export function StatePanel({ variant, title, body, code, action, announce, nextS
           {v.word && variant !== "empty"
             ? <Box component="span" data-state-word sx={{ color: v.ink, mr: 1, ...(hatched ? { px: 0.75, borderRadius: `${RADIUS.pill}px`, bgcolor: ROLE_COLORS.unknown.bg, backgroundImage: UNKNOWN_HATCH, fontSize: TYPE.label.fontSize, fontWeight: 600, letterSpacing: "0.02em", verticalAlign: "middle" } : {}) }}>{v.word}{hatched ? "" : " ·"}</Box>
             : null}
+          {v.word && variant !== "empty" ? " " : null}
           {title}
         </Typography>
         {body ? <Typography variant="body1" sx={{ color: m3.onSurfaceVar, maxWidth: 760 }}>{body}</Typography> : null}

@@ -93,9 +93,9 @@ describe("Overview -- what to look at today (OVERVIEW_ATTENTION_LIST_DESIGN_2026
     expect(links[0]).toHaveAttribute("href", "?screen=backups&artefact=none");
     // the header keeps the populated-data line the e2e suite reads (e2e/screens.spec.ts)
     expect(screen.getByText(/Estate assurance · [1-9]\d* (enrolled )?devices/)).toBeInTheDocument();
-    // the list comes before the fleet summary and the framework bars
+    // the fleet strip leads, then the list, then the framework bars
     const fleet = screen.getByTestId("fleet-summary");
-    expect(list.compareDocumentPosition(fleet) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(fleet.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("orders rows by severity: Act now before Review before Watch", async () => {

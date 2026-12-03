@@ -747,8 +747,6 @@ export function OverviewScreen() {
 
       <StaleEvidenceBanner freshness={freshness} newestAt={newestRead} />
 
-      <AttentionList result={attention} />
-
       <Card sx={{ ...CARD, display: "flex", flexDirection: "column", gap: 1.5 }} data-testid="fleet-summary">
         <Typography sx={{ fontSize: 16, fontWeight: 700 }}>Fleet</Typography>
         <Box sx={{ display: "grid", gap: 1.5, gridTemplateColumns: { xs: "1fr 1fr", md: "repeat(4, 1fr)" } }}>
@@ -766,6 +764,9 @@ export function OverviewScreen() {
           })}
         </Box>
       </Card>
+
+      <AttentionList result={attention} />
+
 
       {planeGranted(permissions, "Compliance") && (
         <Card sx={{ ...CARD, display: "flex", flexDirection: "column", gap: 1.5 }} data-testid="framework-bars">

@@ -4,7 +4,7 @@ import { getLifecycle, getDeviceLifecycle, type LifecycleDevice, type LifecycleL
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { M3Button, M3Tabs } from "../shell/M3Widgets";
 import { useTableSort, type SortColumn } from "../shell/tableSort";
-import { useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { downloadText, toCsv } from "./DeviceShared";
 import { LifecycleCatalogPanel, lifecycleError } from "./LifecycleCatalogPanel";
 import {
@@ -19,11 +19,17 @@ import { RecentUpgradesPanel } from "./SoftwareHistoryPanel";
 const cards = [["devices", "Devices"], ["past_end_of_support", "Past end of support"], ["within_180_days", "Within 180 days"], ["within_365_days", "Within 365 days"], ["no_lifecycle_data", "No lifecycle data"], ["lifecycle_not_evaluated", "Lifecycle not evaluated"], ["lifecycle_needs_review", "Lifecycle needs review"], ["licenses_within_60_days", "Licenses within 60 days"], ["license_problems", "License problems"], ["live_patch_not_active", "Live Patch not active"], ["live_patch_missing", "No Live Patch package"]];
 const headings = ["Device / cluster", "Vendor", "Model", "Version", "Vulnerabilities", "Vuln score", "Hardware end of support", "Software end of support", "Next milestone", "Nearest license expiry", "Risk", "Match basis", "Licenses", "Live Patch"];
 /** Positions in {@link lifecycleCells} that the table draws as more than their text. Vulnerabilities and Vuln score sit beside the version they judge. */
-const COL = { device: 0, vulnerabilities: 4, vulnScore: 5, hardware: 6, software: 7, basis: 11, licenses: 12, livePatch: 13 } as const;
+const COL = { device: 0, vendor: 1, vulnerabilities: 4, vulnScore: 5, hardware: 6, software: 7, basis: 11, licenses: 12, livePatch: 13 } as const;
 const SCORE_SORT_COLUMNS: readonly SortColumn<LifecycleDevice>[] = [
   { key: "vuln_score", kind: "number", firstDirection: "desc", value: d => vulnerabilityScore(d.vulnerabilities).score },
 ];
 const SEVERITY_OPTION_LABELS = new Map<string, string>(VULN_SEVERITY_OPTIONS);
+const VENDOR_WORDS: Readonly<Record<string, string>> = { CHECKPOINT: "Check Point", PALOALTO: "Palo Alto", CISCO_ASA: "Cisco ASA", BLUECOAT: "Blue Coat", PULSE_SECURE: "Pulse Secure" };
+/** A backend vendor token as the operator reads it (`CISCO_ASA` -> `Cisco ASA`); an unlisted token is title-cased. */
+export function vendorWords(token: string | null | undefined): string {
+  if (!token) return "UNKNOWN";
+  return VENDOR_WORDS[token] ?? token.toLowerCase().split("_").map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ");
+}
 const shown = (value: string | null | undefined) => value || "UNKNOWN";
 /** A support date, or why there is none; a vendor date given only as a month is shown as that month. */
 export function supportText(m: LifecycleDevice["hardware"]): string {
@@ -129,6 +135,13 @@ export function LifecycleDetail({ d }: { d: LifecycleDevice }) {
   </Stack>;
 }
 
+/** The Overview link's `focus`: licenses with a problem or an expiry in the next 60 days, or a Check Point device with no Live Patch package. */
+function focusMatches(focus: string, d: LifecycleDevice): boolean {
+  if (focus === "licenses") return d.license_problem || (d.nearest_license?.days_remaining ?? Infinity) <= 60;
+  if (focus === "live_patch") return Boolean(d.live_patch?.missing);
+  return true;
+}
+
 /** The Vulnerability state filter: the label and the test of a device. */
 const vulnerabilityFilters: Record<string, [string, (d: LifecycleDevice) => boolean]> = {
   all: ["Any vulnerability state", () => true],
@@ -172,7 +185,10 @@ export function LifecycleScreen() {
   const [vendor, setVendor] = useState("all");
   const [risk, setRisk] = useState("all");
   const [missing, setMissing] = useState("all");
-  const [vulnerability, setVulnerability] = useState("all");
+  // `focus` arrives from the Overview's attention links: it narrows the table to what the item names.
+  const [focus, setFocus] = useState(() => urlParam("focus") ?? "");
+  useUrlParamSync("focus", useCallback((v: string | null) => setFocus(v ?? ""), []));
+  const [vulnerability, setVulnerability] = useState(() => (({ exploited: "exploited", affected: "affected" } as Record<string, string>)[urlParam("focus") ?? ""] ?? "all"));
   const [vulnSeverity, setVulnSeverityState] = useState<VulnSeverityFilter[]>(() =>
     typeof window === "undefined" ? [] : parseVulnSeverityParam(window.location.search));
   useUrlParamSync("vuln_severity", useCallback(() => {
@@ -190,7 +206,7 @@ export function LifecycleScreen() {
   const rows = fleet.data?.devices ?? [];
   // Devices affected by an exploited advisory come first, then the other affected devices; the rest keep the server's order.
   const filtered = rows.filter(d => (vendor === "all" || d.vendor === vendor) && (risk === "all" || d.risk === risk)
-    && (missing === "all" || d.status !== "MATCHED") && vulnerabilityFilters[vulnerability]?.[1](d) !== false
+    && (missing === "all" || d.status !== "MATCHED") && vulnerabilityFilters[vulnerability]?.[1](d) !== false && focusMatches(focus, d)
     && matchesVulnerabilitySeverity(d.vulnerabilities, vulnSeverity)
     && lifecycleCells(d).join(" ").toLowerCase().includes(search.toLowerCase()))
     .map((d, i) => [d, i] as const).sort((a, b) => vulnerabilityRank(a[0].vulnerabilities) - vulnerabilityRank(b[0].vulnerabilities) || a[1] - b[1]).map(([d]) => d);
@@ -205,9 +221,12 @@ export function LifecycleScreen() {
     {fleet.error && <Alert severity="error">{fleet.error}<M3Button emphasis="tonal" onClick={fleet.refresh}>Retry</M3Button></Alert>}
     {!fleet.data && !fleet.error && <Typography>Loading lifecycle…</Typography>}
     {fleet.data && <>
-      <Typography variant="caption">Stored inventory · as of {fleet.data.as_of} (UTC). Each cluster member is a separate evidence entity. Support windows overlap; the 60-day count is devices with at least one license, subscription or contract expiry in the next 60 days (all vendors); license problems are devices with an expired, evaluation-expired, unregistered or out-of-compliance item.</Typography>
+      <Typography variant="caption" data-lifecycle-as-of>Stored inventory · as of {fleet.data.as_of} (UTC). Each cluster member is a separate evidence entity.</Typography>
       <VulnerabilityCards summary={fleet.data.summary} devices={rows} />
-      <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap", gap: 1 }}>{cards.map(([key, label]) => <Box key={key} sx={{ p: 2, border: "1px solid", borderColor: "divider", borderRadius: 2 }}><Typography variant="h6">{fleet.data?.summary[key] ?? 0}</Typography><Typography variant="caption">{label}</Typography></Box>)}</Stack>
+      <Box role="group" aria-label="Lifecycle summary" sx={{ display: "grid", gap: 1, gridTemplateColumns: "repeat(auto-fill, minmax(150px, 1fr))" }}>{cards.map(([key, label]) => <Box key={key} sx={{ px: 1.5, py: 1, border: "1px solid", borderColor: "divider", borderRadius: 2, display: "flex", alignItems: "baseline", gap: 1 }}><Typography variant="subtitle1" component="span" sx={{ fontWeight: 600 }}>{fleet.data?.summary[key] ?? 0}</Typography><Typography variant="caption" component="span">{label}</Typography></Box>)}</Box>
+      {(focus === "licenses" || focus === "live_patch") && <Alert severity="info" data-lifecycle-focus action={<M3Button emphasis="text" onClick={() => { setFocus(""); writeUrlParams({ focus: null }); }}>Clear filter</M3Button>}>
+        Table narrowed to {focus === "licenses" ? "devices with a license problem or an expiry within 60 days" : "devices with no Live Patch package"}: {filtered.length} of {rows.length} devices. The summary cards above count the whole fleet.
+      </Alert>}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
         <TextField label="Search lifecycle" size="small" value={search} onChange={e => setSearch(e.target.value)} />
         <TextField label="Vendor" select size="small" value={vendor} onChange={e => setVendor(e.target.value)}><MenuItem value="all">All vendors</MenuItem>{[...new Set(rows.map(d => d.vendor))].sort().map(v => <MenuItem key={v} value={v}>{v}</MenuItem>)}</TextField>
@@ -245,17 +264,22 @@ export function LifecycleScreen() {
         <M3Button emphasis="tonal" disabled={!sorted.length} onClick={() => downloadText("lifecycle.csv", lifecycleCsv(sorted))}>Export lifecycle CSV</M3Button>
         <M3Button emphasis="tonal" onClick={fleet.refresh}>Refresh</M3Button>
       </Stack>
-      <Typography variant="caption">Risk uses the earliest known hardware/software end of support: EXPIRED before today, HIGH under 180 days, MEDIUM under 365 days. LOW requires both support dates; missing dates remain UNKNOWN. NOT_EVALUATED: no current vendor source or catalog row to compare with (see the Catalog tab). End of sale and engineering are separate milestones.</Typography>
-      <Typography variant="caption">Vulnerabilities compares each device's software version with the vendor's security advisories. Affected: an advisory names this version (by version alone; exposure depends on configuration). Exploited: the advisory is listed in the CISA Known Exploited Vulnerabilities catalog. "None affected" is only said with what was compared; a device that was not evaluated is not known to be safe. Advisory sources turn amber after 7 days and red after 30, when their devices stop being evaluated.</Typography>
-      <TableContainer><Table size="small" aria-label="Fleet lifecycle"><TableHead><TableRow>{headings.map((h, i) => i === COL.vulnScore ? (
+      <Box component="details" data-lifecycle-notes>
+        <Box component="summary" sx={{ cursor: "pointer", color: m3.onSurfaceVar, fontSize: "0.8125rem" }}>How to read this table</Box>
+        <Typography variant="caption" display="block">Support windows overlap; the 60-day count is devices with at least one license, subscription or contract expiry in the next 60 days (all vendors); license problems are devices with an expired, evaluation-expired, unregistered or out-of-compliance item.</Typography>
+      <Typography variant="caption" display="block">Risk uses the earliest known hardware/software end of support: EXPIRED before today, HIGH under 180 days, MEDIUM under 365 days. LOW requires both support dates; missing dates remain UNKNOWN. NOT_EVALUATED: no current vendor source or catalog row to compare with (see the Catalog tab). End of sale and engineering are separate milestones.</Typography>
+      <Typography variant="caption" display="block">Vulnerabilities compares each device's software version with the vendor's security advisories. Affected: an advisory names this version (by version alone; exposure depends on configuration). Exploited: the advisory is listed in the CISA Known Exploited Vulnerabilities catalog. "None affected" is only said with what was compared; a device that was not evaluated is not known to be safe. Advisory sources turn amber after 7 days and red after 30, when their devices stop being evaluated.</Typography>
+      </Box>
+      <TableContainer sx={{ maxHeight: "70vh" }}><Table size="small" stickyHeader aria-label="Fleet lifecycle" sx={{ "& td, & th": { verticalAlign: "top" }, "& td:first-of-type, & th:first-of-type": { position: "sticky", left: 0, zIndex: 2, bgcolor: m3.scLowest, whiteSpace: "nowrap", minWidth: 150 }, "& th:first-of-type": { zIndex: 3 } }}><TableHead><TableRow>{headings.map((h, i) => i === COL.vulnScore ? (
         <TableCell key={h} sortDirection={scoreSort.sortDirection}>
           <Tooltip describeChild title={VULN_SCORE_FORMULA}>
             <TableSortLabel active={scoreSort.active} direction={scoreSort.direction} onClick={scoreSort.onClick}>{h}</TableSortLabel>
           </Tooltip>
         </TableCell>
       ) : <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
-        {visible.map(d => <Fragment key={d.device_id}><TableRow>{lifecycleCells(d).map((cell, i) => <TableCell key={i}>
+        {visible.map(d => <Fragment key={d.device_id}><TableRow>{lifecycleCells(d).map((cell, i) => <TableCell key={i} sx={i === COL.vendor ? { whiteSpace: "nowrap" } : undefined}>
           {i === COL.licenses ? <Typography variant="body2" component="span" color={d.license_problem ? "error" : "text.primary"}>{cell}</Typography>
+            : i === COL.vendor ? vendorWords(d.vendor)
             : i === COL.vulnerabilities ? <VulnerabilityCell v={d.vulnerabilities} />
             : i === COL.vulnScore ? <VulnScoreCell v={d.vulnerabilities} />
             : i === COL.livePatch ? (d.live_patch ? <>{d.live_patch.missing ? <Typography variant="body2" component="span" sx={{ color: "warning.main" }}>{livePatchBase(d)}</Typography> : livePatchBase(d)}{notActive(d) && <Typography variant="body2" component="span" sx={{ color: "warning.main" }}>{` · ${d.live_patch.ready} not active`}</Typography>}</> : cell)

@@ -42,6 +42,8 @@ const PLANE_POLICY = "Policy";
 
 const q = (params: Record<string, string>) => `?${new URLSearchParams(params).toString()}`;
 const LIFECYCLE_HREF = q({ screen: "inventory", view: "lifecycle" });
+/** The Lifecycle view narrowed to what the item names (`focus`: exploited, affected, licenses, live_patch); read by the Lifecycle screen. */
+const lifecycleHref = (focus: string) => q({ screen: "inventory", view: "lifecycle", focus });
 
 export type RuleKey =
   | "ha-not-ready" | "backup-missing" | "advisory-exploited" | "compliance-critical" | "advisory-critical-high"
@@ -63,17 +65,17 @@ interface RuleSpec {
 export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   "ha-not-ready": { rank: 1, severity: "critical", plane: null, href: q({ screen: "operations", readiness: "NOT_READY" }), linkLabel: "Open HA readiness" },
   "backup-missing": { rank: 2, severity: "critical", plane: null, href: q({ screen: "backups", artefact: "none" }), linkLabel: "Open Backups" },
-  "advisory-exploited": { rank: 3, severity: "critical", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle" },
+  "advisory-exploited": { rank: 3, severity: "critical", plane: PLANE_DEVICES, href: lifecycleHref("exploited"), linkLabel: "Open Lifecycle" },
   "compliance-critical": { rank: 4, severity: "critical", plane: PLANE_COMPLIANCE, href: q({ screen: "compliance", severity: "critical", result: "fail" }), linkLabel: "Open Compliance" },
-  "advisory-critical-high": { rank: 5, severity: "serious", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle" },
+  "advisory-critical-high": { rank: 5, severity: "serious", plane: PLANE_DEVICES, href: lifecycleHref("affected"), linkLabel: "Open Lifecycle" },
   "backup-stale": { rank: 6, severity: "serious", plane: null, href: q({ screen: "backups" }), linkLabel: "Open Backups" },
   "failed-jobs": { rank: 7, severity: "serious", plane: null, href: q({ screen: "operations", tab: "jobs", state: "FAILED", since_hours: "24" }), linkLabel: "Open Jobs" },
   "not-read": { rank: 8, severity: "serious", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "stale" }), linkLabel: "Open Devices" },
-  "license-expired": { rank: 9, severity: "serious", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle" },
-  "license-30": { rank: 10, severity: "serious", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle" },
-  "license-60": { rank: 11, severity: "warning", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle" },
+  "license-expired": { rank: 9, severity: "serious", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
+  "license-30": { rank: 10, severity: "serious", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
+  "license-60": { rank: 11, severity: "warning", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
   "read-ageing": { rank: 12, severity: "warning", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "24h_72h" }), linkLabel: "Open Devices" },
-  "live-patch-missing": { rank: 13, severity: "warning", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle" },
+  "live-patch-missing": { rank: 13, severity: "warning", plane: PLANE_DEVICES, href: lifecycleHref("live_patch"), linkLabel: "Open Lifecycle" },
   "ha-unknown": { rank: 14, severity: "warning", plane: null, href: q({ screen: "operations", readiness: "UNKNOWN" }), linkLabel: "Open HA readiness" },
   "change-unknown-actor": { rank: 15, severity: "warning", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes" },
   // Zone matrix (contract 7.2). The severity here is the default; `zoneMatrixRows` sets critical / serious / unknown from the

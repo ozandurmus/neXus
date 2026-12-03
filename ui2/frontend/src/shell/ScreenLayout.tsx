@@ -66,8 +66,8 @@ export function EmptyPanel({
 }
 
 /** The KPI row under its older name. */
-export function MetricGrid({ children }: { readonly children: ReactNode }) {
-  return <KpiRow>{children}</KpiRow>;
+export function MetricGrid({ children, minCard }: { readonly children: ReactNode; readonly minCard?: number }) {
+  return <KpiRow minCard={minCard}>{children}</KpiRow>;
 }
 
 /**

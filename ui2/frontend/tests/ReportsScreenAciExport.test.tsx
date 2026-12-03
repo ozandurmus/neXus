@@ -42,7 +42,7 @@ describe("Reports screen: ACI-01", () => {
     await screen.findByText("Pre-cutover impact assessment");
     const card = document.querySelector("[data-report-card='ACI-01']") as HTMLElement;
     expect(within(card).getByText("On screen · CSV")).toBeInTheDocument();
-    fireEvent.click(within(card).getByRole("button", { name: "Run & preview" }));
+    fireEvent.click(within(card).getByRole("button", { name: "Open report" }));
     expect(screen.getByRole("button", { name: "Generate CSV" })).toBeDisabled();
     expect(screen.queryByRole("button", { name: "Generate PDF" })).toBeNull();
     expect(screen.queryByLabelText("From")).toBeNull();
@@ -52,7 +52,7 @@ describe("Reports screen: ACI-01", () => {
     const calls = server();
     render(<ReportsScreen />);
     await screen.findByText("Pre-cutover impact assessment");
-    fireEvent.click(within(document.querySelector("[data-report-card='ACI-01']") as HTMLElement).getByRole("button", { name: "Run & preview" }));
+    fireEvent.click(within(document.querySelector("[data-report-card='ACI-01']") as HTMLElement).getByRole("button", { name: "Open report" }));
     fireEvent.change(screen.getByLabelText("Assessment id"), { target: { value: "not-an-id" } });
     expect(screen.getByRole("button", { name: "Generate CSV" })).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Assessment id"), { target: { value: ASSESSMENT_ID } });

@@ -51,7 +51,8 @@ describe("the path query form", () => {
     expect(screen.queryByTestId("path-result")).toBeNull();
     const button = screen.getByTestId("path-submit");
     expect(button).toBeDisabled();
-    expect(button).toHaveTextContent("Needs a source, a destination");
+    expect(button).toHaveTextContent("Evaluate path");
+    expect(screen.getByTestId("path-submit-hint")).toHaveTextContent("Needs a source, a destination");
     expect(screen.getByTestId("path-input-hint")).toHaveTextContent(INPUT_HINT);
     expect(screen.getByTestId("path-input-hint")).toHaveAttribute("data-masked", "false");
   });

@@ -175,7 +175,8 @@ export function CoverageStrip({
   onOpenCoverage,
 }: {
   readonly summary: ZoneSummaryHandle;
-  readonly onOpenCoverage: () => void;
+  /** Absent while the Coverage tab itself is open: its own button would only repeat the tab. */
+  readonly onOpenCoverage?: (() => void) | undefined;
 }) {
   const [expanded, setExpanded] = useState(false);
   const { data } = summary;
@@ -228,7 +229,7 @@ export function CoverageStrip({
               {expanded ? "Hide coverage details" : "Coverage details"}
             </M3Button>
           ) : null}
-          <M3Button emphasis="text" onClick={onOpenCoverage}>Open Coverage</M3Button>
+          {onOpenCoverage ? <M3Button emphasis="text" onClick={onOpenCoverage}>Open Coverage</M3Button> : null}
         </Stack>
         {expanded && usable !== null ? (
           <CoverageStripDetail data={usable} derived={deriveCoverageSummary(usable)} />
@@ -289,7 +290,7 @@ export function CoverageStrip({
         >
           {expanded ? "Hide coverage details" : "Coverage details"}
         </M3Button>
-        <M3Button emphasis="text" onClick={onOpenCoverage}>Open Coverage</M3Button>
+        {onOpenCoverage ? <M3Button emphasis="text" onClick={onOpenCoverage}>Open Coverage</M3Button> : null}
       </Stack>
       {expanded ? <CoverageStripDetail data={usable} derived={derived} /> : null}
     </Box>

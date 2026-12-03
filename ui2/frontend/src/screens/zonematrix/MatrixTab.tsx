@@ -57,6 +57,8 @@ export interface MatrixTabProps extends ZoneTabProps {
   readonly summary: ZoneSummaryHandle;
   /** Opens the Violations tab filtered to one source and destination zone. */
   readonly onOpenCellViolations: (sourceZoneId: string, destinationZoneId: string) => void;
+  /** Opens the Versions tab, where a version is published. */
+  readonly onOpenVersions?: () => void;
 }
 
 /** The open-violation line, in the colour its tone says (a positive count is the only red). */
@@ -73,7 +75,7 @@ function subscribeToMasking(onChange: () => void) {
   return () => window.removeEventListener("nx-masked", onChange);
 }
 
-export function MatrixTab({ data, refresh, notify, summary, onOpenCellViolations }: MatrixTabProps) {
+export function MatrixTab({ data, refresh, notify, summary, onOpenCellViolations, onOpenVersions }: MatrixTabProps) {
   const { can, draft: rawDraft } = data.draft;
   // Contract 7.1: on the Matrix tab the draft is shown only to editors, labelled "draft, not evaluated".
   const draft = can.edit ? rawDraft : null;
@@ -194,7 +196,8 @@ export function MatrixTab({ data, refresh, notify, summary, onOpenCellViolations
   if (viewed === null) {
     return (
       <StatePanel variant="empty" title="No version has been published"
-        body={can.edit ? "Add zones on the Zones tab or import the segmentation template to start a draft." : "The matrix appears here once a version is published."} />
+        body={can.edit ? "Add zones on the Zones tab or import the segmentation template to start a draft." : "The matrix appears here once a version is published."}
+        action={onOpenVersions ? <M3Button emphasis="outlined" onClick={onOpenVersions}>Open Versions</M3Button> : undefined} />
     );
   }
 

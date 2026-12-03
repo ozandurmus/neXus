@@ -20,6 +20,13 @@ export function parameterLabel(key: string, value: string): string {
   return `${key} ${FRAMEWORK_LABELS[value] ?? value}`;
 }
 
+/** The parameters of a run on one line: a `from`/`to` pair reads as one range ("2026-11-01 to 2026-11-05"), the rest as named values. */
+export function parametersSummary(parameters: Readonly<Record<string, string>>): string {
+  const { from, to, ...rest } = parameters;
+  const range = from && to ? [`${from} to ${to}`] : [from ? `from ${from}` : null, to ? `until ${to}` : null].filter((x): x is string => x !== null);
+  return [...range, ...Object.entries(rest).map(([k, v]) => parameterLabel(k, v))].join(" · ");
+}
+
 export function toneOf(word: string): Tone {
   const w = word.toUpperCase();
   if (["OK", "HEALTHY", "READY", "CURRENT", "SUCCEEDED", "RESOLVED", "COLLECTED"].includes(w)) return "ok";

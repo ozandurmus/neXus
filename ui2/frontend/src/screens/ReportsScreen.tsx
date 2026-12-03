@@ -11,7 +11,7 @@ import { formatStamp } from "../shell/time";
 import { urlParam } from "../shell/urlParams";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
-import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, planeLine, toneOf } from "./ReportDocumentPanel";
+import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
 import { listZoneMatrixPolicies, type ZoneMatrixPolicyItem } from "./zonematrix/zoneMatrixApi";
 
 export { ReportDocumentPanel, parameterLabel };
@@ -125,7 +125,7 @@ function CatalogueCard({ card, onOpen }: { readonly card: ReportTemplateCard; re
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar, flex: 1 }}>{card.question}</Typography>
       <Typography variant="caption">On screen · {card.formats.join(" · ")}</Typography>
       {refused && <Typography variant="caption" sx={{ color: m3.error }}>Needs read access: {card.missing_reads.join(", ")}</Typography>}
-      <Box><M3Button emphasis="tonal" disabled={refused} onClick={() => onOpen(card.template_id)}>Run & preview</M3Button></Box>
+      <Box><M3Button emphasis="tonal" disabled={refused} onClick={() => onOpen(card.template_id)}>Open report</M3Button></Box>
     </Box>
   );
 }
@@ -400,8 +400,8 @@ function HistoryPanel({ focusRun, templates }: { readonly focusRun?: string | nu
           {rows.map(r => <TableRow key={r.run_id} data-history-run={r.run_id} data-history-focus={r.run_id === focusRun ? "true" : undefined}
             selected={r.run_id === focusRun}>
             <TableCell>{formatStamp(r.requested_at)}</TableCell>
-            <TableCell>{r.template_id} · {r.title}<Typography variant="caption" display="block">
-              {Object.entries(r.parameters).map(([k, v]) => parameterLabel(k, v)).join(" · ")}</Typography></TableCell>
+            <TableCell><Box component="span" display="block">{r.template_id} · {r.title}</Box><Typography variant="caption" display="block">
+              {parametersSummary(r.parameters)}</Typography></TableCell>
             <TableCell>{r.format}</TableCell>
             <TableCell>{r.projection}</TableCell>
             <TableCell><StatusChip tone={toneOf(r.state)} label={r.state} dense />{r.error_code && <Typography variant="caption" display="block">{r.error_code}</Typography>}<RunErrorNote code={r.error_code} /></TableCell>

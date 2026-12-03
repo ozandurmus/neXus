@@ -164,7 +164,8 @@ export function M3Tabs({
         }}
         aria-label={ariaLabel}
         variant="scrollable"
-        scrollButtons={false}
+        scrollButtons="auto"
+        allowScrollButtonsMobile
         selectionFollowsFocus
         sx={{
           minHeight: 48,

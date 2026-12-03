@@ -53,6 +53,12 @@ export function LatestAttemptCell({ latest, archiveComplete }: { readonly latest
   return <AttemptLine job={latest} compact archiveComplete={archiveComplete} />;
 }
 
+/** `true` when the latest attempt is on record and its words are the failure ones (the Latest attempt cell's red tone). */
+export function isFailedAttempt(latest: LatestAttempt | undefined, archiveComplete?: boolean): boolean {
+  if (!latest || typeof latest !== "object") return false;
+  return attemptWords(latest.state, latest.terminal_reason, { archiveComplete }).tone === "bad";
+}
+
 /** The time of a latest attempt for ordering the fleet table; unknown until read, and when there is none. */
 export function latestAttemptTime(latest: LatestAttempt | undefined): string | null {
   return latest && typeof latest === "object" ? latest.submitted_at : null;
