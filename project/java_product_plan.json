@@ -457,6 +457,7 @@
     "zone_matrix_delivery__afd2_fortigate_engine": "java_feature",
     "zone_matrix_delivery__afd3_asa_fgt_runs": "java_feature",
     "zone_matrix_delivery__afd4_tabs_masking": "java_feature",
+    "zone_matrix_delivery__afd6_report_asa_fgt": "java_feature",
     "zone_matrix_step_4b2__scale_run": "java_feature",
     "zone_matrix_step_4b2__observed_pins_po": "java_feature",
     "aci_segmentation_step1__ipv6_blocks_po": "java_feature",
