@@ -297,7 +297,7 @@ describe("the narrow layout", () => {
 
 describe("the sidebar folds to icons (PO 2026-10-20)", () => {
   it("collapses to icons, keeps every destination reachable by name, and expands again", () => {
-    viewport(1440);
+    viewport(1680);
     rail("inventory");
     const toggle = within(nav()).getByRole("button", { name: "Collapse menu" });
     expect(toggle).toHaveAttribute("aria-pressed", "false");
@@ -323,7 +323,7 @@ describe("the sidebar folds to icons (PO 2026-10-20)", () => {
   });
 
   it("opens a group's children from its icon as menu links, marking the open page, so the keyboard reaches each", () => {
-    viewport(1440);
+    viewport(1680);
     window.localStorage.setItem(FOLD_KEY, "1");
     rail("operations", null, "?screen=operations&tab=jobs");
     // the page is a child: the group's icon says it holds the current page, the page itself is marked in the menu
@@ -350,7 +350,7 @@ describe("the sidebar folds to icons (PO 2026-10-20)", () => {
   });
 
   it("applies the plane list to a folded group's menu too", () => {
-    viewport(1440);
+    viewport(1680);
     window.localStorage.setItem(FOLD_KEY, "1");
     rail("operations", viewer);
     fireEvent.click(header("Tools"));
@@ -358,7 +358,7 @@ describe("the sidebar folds to icons (PO 2026-10-20)", () => {
   });
 
   it("remembers the fold per viewer and reads it back on the next render", () => {
-    viewport(1440);
+    viewport(1680);
     const first = rail("overview");
     fireEvent.click(within(nav()).getByRole("button", { name: "Collapse menu" }));
     expect(window.localStorage.getItem(FOLD_KEY)).toBe("1");
@@ -398,7 +398,7 @@ describe("the sidebar folds to icons (PO 2026-10-20)", () => {
   });
 
   it("renders the expanded sidebar when the browser store is unusable, and still folds for the visit", () => {
-    viewport(1440);
+    viewport(1680);
     const store = Object.getOwnPropertyDescriptor(window, "localStorage")!;
     Object.defineProperty(window, "localStorage", { configurable: true, get() { throw new Error("blocked"); } });
     try {
@@ -418,7 +418,7 @@ describe("the logo (brand area 2026-11-13)", () => {
   const brands = (root: ParentNode = document) => [...root.querySelectorAll("[data-brand]")].map((el) => el.getAttribute("data-brand"));
 
   it("is the wordmark, once, on the expanded sidebar", () => {
-    viewport(1440);
+    viewport(1680);
     rail("overview");
     expect(nav()).toHaveAttribute("data-nav-layout", "expanded");
     expect(within(nav()).getAllByRole("img", { name: "Overwatch" })).toHaveLength(1);
@@ -427,7 +427,7 @@ describe("the logo (brand area 2026-11-13)", () => {
   });
 
   it("is the X mark alone, once, when the sidebar is folded", () => {
-    viewport(1440);
+    viewport(1680);
     rail("overview");
     fireEvent.click(within(nav()).getByRole("button", { name: "Collapse menu" }));
     expect(nav()).toHaveAttribute("data-nav-layout", "folded");

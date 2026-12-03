@@ -1134,6 +1134,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__rules_csv_export",
+      "category": "engineering",
+      "title": "Policy rule viewer: CSV export of the rules matching the query",
+      "status": "done",
+      "priority": "P2",
+      "target": "PolicyController hygiene.csv pattern",
+      "note": ""
     }
   ]
 }

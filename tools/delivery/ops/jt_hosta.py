@@ -20,6 +20,10 @@ The type check (PO 2026-12-03) is the pod's `tsc` phase (`--tsc`, only when the 
 (HOST-A)` or `tsc-FAIL (HOST-A tsc phase ...)` with the failed `file > TSnnnn` names; a runner that answers no tsc phase
 leaves jt.sh to run the type check on the Mac as before.
 
+A Java test that failed once and passed on the pod's single re-run (the pod re-runs the failed classes once when at most two
+test cases failed, test_runner_pod.sh; PO 2026-12-03) arrives as the java phase's `flaky` list: it is a PASS, printed as
+`FLAKY <name> passed on re-run (HOST-A)` and noted in flaky-tests.log (NEXUS_FLAKY_LOG, as jt_java_results.py does).
+
 Integration is not part of the pretest (the ship's own integration step runs it). A project/ change adds :service:test
 to a scoped run (ProjectPlanReaderTest; the pod cannot filter tests).
 Seam: NEXUS_HOSTA_TEST_RUN names the runner script (default: the worktree's tools/delivery/hosta_test_run.py)."""
@@ -106,12 +110,28 @@ def call(worktree: Path, base: str, plan: dict, timeout_s: int, script: Path | N
     return done.returncode, last_json(done.stdout), False
 
 
+def record_flaky(worktree: Path, names: list) -> None:
+    """One line per flaky test in flaky-tests.log, in jt_java_results.py's format; a log that cannot be written is ignored."""
+    if not names:
+        return
+    try:
+        log_path = os.environ.get("NEXUS_FLAKY_LOG") or os.path.expanduser("~/Codo/ops-scripts/flaky-tests.log")
+        with open(log_path, "a", encoding="utf-8") as log:
+            for name in names:
+                log.write("%s %s hosta-java %s | passed on the single re-run in the HOST-A pod\n" % (
+                    time.strftime("%F %T"), worktree.name, name))
+    except OSError:
+        pass
+
+
 def verdict_lines(result: dict) -> list:
     """The jt.sh vocabulary for a HOST-A verdict."""
-    lines, tests, failures, listing = [], 0, 0, []
+    lines, tests, failures, listing, flaky = [], 0, 0, [], []
     for phase in result["summary"]["phases"]:
         if phase["name"] == "java":
             tests += phase["tests"]
+            if phase["status"] == "PASS":
+                flaky += [str(n) for n in phase.get("flaky") or []]
             if phase["status"] != "PASS":
                 names = [str(n) for n in phase.get("failed") or []]
                 failures += len(names) or 1
@@ -129,7 +149,8 @@ def verdict_lines(result: dict) -> list:
             else:
                 names = ", ".join(str(n) for n in phase.get("failed") or []) or "no test named"
                 lines.append("vitest-FAIL (HOST-A vitest phase %s: %s)" % (phase["reason"], names))
-    return ["java tests %d failures %d" % (tests, failures)] + listing[:30] + lines
+    return ["java tests %d failures %d" % (tests, failures)] + listing[:30] + [
+        "FLAKY %s passed on re-run (HOST-A)" % n for n in flaky[:30]] + lines
 
 
 def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=sys.stdout, script: Path | None = None) -> int:
@@ -147,6 +168,8 @@ def run(worktree: Path, scope: dict, base: str, project_plan_reader: bool, out=s
     if problem is None:
         for line in verdict_lines(result):
             print(line, file=out)
+        record_flaky(worktree, [str(n) for p in result["summary"]["phases"] if p.get("name") == "java" and p.get("status") == "PASS"
+                                for n in p.get("flaky") or []])
         extra = " attempts=%d" % (len(attempts) + 1) if attempts else ""
         print("PRETEST-CARRIER carrier=hosta duration_s=%d run=%s%s" % (duration, result.get("run", "-"), extra), file=out)
         return 0

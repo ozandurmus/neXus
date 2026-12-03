@@ -52,6 +52,7 @@ class PolicyCliParityTest {
         table.put("GET /policies/{id}/proposal", new String[] {"policy-proposal", POLICY});
         table.put("GET /policies/{id}/rules", new String[] {"policy-rule", POLICY, "RULE-1"});
         table.put("GET /policies/{id}/hygiene.csv", new String[] {"policy-hygiene-csv", POLICY});
+        table.put("GET /policies/{id}/rules.csv", new String[] {"policy-rules-csv", POLICY});
         table.put("GET /tree", new String[] {"policy-tree"});
         table.put("GET /devices", new String[] {"policy-devices"});
         table.put("GET /devices/{id}", new String[] {"policy-device", DEVICE});
@@ -129,7 +130,7 @@ class PolicyCliParityTest {
     void everyScreenRouteHasACliCommand(@TempDir Path home) throws Exception {
         Map<String, String[]> table = commands();
         List<String> routes = controllerRoutes();
-        assertEquals(22, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
+        assertEquals(23, routes.size(), "the controller's mapping count changed; extend PolicyCli and this table: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route), "the controller route " + route + " has no PolicyCli command in this test's mapping table");
@@ -175,6 +176,10 @@ class PolicyCliParityTest {
             assertEquals("ruleId=a%26b%3Dc", one(cli, seen, "policy-rule", POLICY, "a&b=c").query());
             assertEquals("ruleId=R1&days=5", one(cli, seen, "policy-rule", POLICY, "R1", "5").query());
             assertEquals("findingClass=SHADOWED&days=9", one(cli, seen, "policy-hygiene-csv", POLICY, "SHADOWED", "-", "9").query());
+            assertNull(one(cli, seen, "policy-rules-csv", POLICY).query());
+            assertEquals("q=hits%3D0+AND+action%3D%27accept%27&hitFilter=inactive&days=30&sort=name&order=desc",
+                one(cli, seen, "policy-rules-csv", POLICY, "hits=0 AND action='accept'", "inactive", "30", "name", "desc").query());
+            assertEquals("hitFilter=never", one(cli, seen, "policy-rules-csv", POLICY, "-", "never").query());
             assertNull(one(cli, seen, "policy-tree").query());
             assertEquals("source=S1&container=C1&device=" + DEVICE, one(cli, seen, "policy-tree", "S1", "C1", DEVICE).query());
             assertEquals("container=C1", one(cli, seen, "policy-tree", "-", "C1").query());
@@ -249,7 +254,7 @@ class PolicyCliParityTest {
             for (String answer : List.of("{\"pairs\":[{\"name\":\"FW-TANGO-04\",\"state\":\"HA_POLICY_DIVERGENT\"}]}",
                     "rule,class,severity\nR1,SHADOWED,HIGH")) {
                 withServer(home, answer, (cli, seen) -> {
-                    for (String[] args : List.of(new String[] {"policy-ha-pairs"}, new String[] {"policy-hygiene-csv", POLICY}, new String[] {"policy-insights-csv", POLICY})) {
+                    for (String[] args : List.of(new String[] {"policy-ha-pairs"}, new String[] {"policy-hygiene-csv", POLICY}, new String[] {"policy-insights-csv", POLICY}, new String[] {"policy-rules-csv", POLICY})) {
                         ByteArrayOutputStream stdout = new ByteArrayOutputStream();
                         System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
                         int code = cli.run(args);

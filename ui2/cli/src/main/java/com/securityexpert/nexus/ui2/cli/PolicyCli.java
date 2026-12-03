@@ -12,7 +12,7 @@ import java.util.List;
  * routes, session cookie and role gates as the screens. Arguments are the controller's own parameter names, in the order of
  * the usage text; an optional argument given as {@code -} is "not given" and the server's own default applies. The CLI never
  * adds, renames or corrects a parameter. The output is the server's answer, so the server's aiview projection is the CLI's
- * output; {@code policy-hygiene-csv} and {@code policy-insights-csv} print the CSV body as it came.
+ * output; {@code policy-hygiene-csv}, {@code policy-insights-csv} and {@code policy-rules-csv} print the CSV body as it came.
  *
  * <p>Out of scope here (they have their own controllers): policy changes, policy collection, install monitoring and policy
  * lookup. The existing {@code policy}, {@code policy-set} and {@code policy-collect} (backups, collection) keep their names.</p>
@@ -55,6 +55,7 @@ final class PolicyCli {
             new Command("policy-rule-usage-coverage", "/policies/{id}/rule-usage-coverage", "policyId", 1, new String[] {"rule", "since"}, "rule-day coverage words and covered-day count of one rule in the usage ledger (rule = ledger rule key)"),
             new Command("policy-rule", "/policies/{id}/rules", "policyId", 1, new String[] {"ruleId", "days"}, "one rule with its findings and hits"),
             new Command("policy-hygiene-csv", "/policies/{id}/hygiene.csv", "policyId", 0, new String[] {"findingClass", "severity", "days"}, "hygiene findings as CSV (printed as received)"),
+            new Command("policy-rules-csv", "/policies/{id}/rules.csv", "policyId", 0, new String[] {"q", "hitFilter", "days", "sort", "order"}, "the rules matching a query as CSV, every page, at most 20000 (printed as received)"),
             new Command("policy-tree", "/tree", null, 0, new String[] {"source", "container", "device"}, "the policy tree"),
             new Command("policy-devices", "/devices", null, 0, NONE, "policies and the devices they are installed on"),
             new Command("policy-device", "/devices/{id}", "deviceId", 0, new String[] {"policy", "page", "q"}, "the policy of one device, one page of rules"),

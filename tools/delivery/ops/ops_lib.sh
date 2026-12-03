@@ -163,7 +163,9 @@ lane_brief() {
   nn=$(bash "$OPS_DIR/lanename.sh" "$name") || return 1
   mkdir -p "$LQ"
   { echo "IMPORTANT (non-interactive run): there is no human to reply to. Do the whole task in this single turn using your tools: read, edit, run the named tests, commit. Do not stop after a plan; do not ask questions; your only text reply is the final report after the commit."
-    echo; echo "$text"; echo; cat "$OPS_STATE/lane-common-rules.md" 2>/dev/null; } > "$LQ/$nn.brief.tmp"
+    echo; echo "$text"; echo; cat "$OPS_STATE/lane-common-rules.md" 2>/dev/null
+    # Footer rule kept in git (the common-rules file is runtime state): two ship batches failed the gitleaks gate on 2026-12-01.
+    echo; echo '- Secret-shaped test values: any `key|secret|token|password` name followed by `=`/`:` and a quoted value of 10+ characters counts as secret-shaped, including emitter or relay key names; build such values at run time, never as literals (gitleaks).'; } > "$LQ/$nn.brief.tmp"
   # Port and fix lanes resolve conflicts or failures: Sonnet, not Haiku (council 2026-11-23).
   { printf 'base=%s\nengine=claude\nclaude_model=sonnet\neffort=medium\n' "$base"; for extra in "$@"; do echo "$extra"; done; } > "$LQ/$nn.meta"
   mv "$LQ/$nn.brief.tmp" "$LQ/$nn.brief"

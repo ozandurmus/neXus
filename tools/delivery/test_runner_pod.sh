@@ -17,6 +17,13 @@
 #                     Gradle as -Pui2.test.cpuLimit=<share> (one test fork per CPU, ui2/build.gradle.kts), vitest as
 #                     UI2_VITEST_WORKERS=<share> (vite.config.ts). Unset or invalid: Gradle and vitest keep their own rule.
 #   TEST_VITEST_POOL  forks | threads (optional; vite.config.ts UI2_VITEST_POOL, default forks)
+#
+# One re-run of a flaky Java phase (PO 2026-12-03): when the java phase ends non-zero with no compile or cache failure and
+# exactly one or two failed test cases (none of them security-relevant, nothing else failed in Gradle), the failed test
+# classes are run once more, each alone (`:<module>:test --tests <class>`). Only when every one of them passes does the
+# phase count as passed -- its exit code is rewritten to 0, the re-run reports replace the failed ones, and the names ride
+# in the summary as the phase's `flaky` list. A class that fails again, more than two failures, a compile or task failure,
+# a missing report: the original result stands (FAIL), exactly as before. Only the java phase; never integration.
 # stdout carries exactly one line: TESTRUN_SUMMARY {json} (TestRunSummary.java). All raw Gradle/vitest output stays in
 # /tmp, an emptyDir that dies with the pod. Exit: 0 PASS, 1 FAIL, 2 ERROR, 3 IMAGE_STALE.
 #
@@ -197,6 +204,70 @@ if [ "${TEST_INTEGRATION:-0}" = 1 ] && [ "${#tasks[@]}" -gt 0 ]; then
   cp -a "$ui2" "$integration_ui2" || { error_line ERROR no_source; exit 2; }
 fi
 
+# The single re-run of 1-2 failed Java test cases (see the header). Reads and rewrites $scratch/phase-java.res; all raw
+# output stays in $scratch. Anything it cannot prove leaves the phase exactly as the first run reported it.
+rerun_flaky_java() {
+  local res=$scratch/phase-java.res
+  [ "${#tasks[@]}" -gt 0 ] && [ -f "$res" ] || return 0
+  local line rc secs reason paths
+  line=$(cat "$res")
+  IFS=: read -r rc secs reason paths <<<"${line#java=}"
+  [ "$rc" != 0 ] && [ "$reason" = none ] || return 0
+  local listing
+  listing=$(java "$summary_java" --failed-classes "${java_dirs[@]}" 2>>"$scratch/runner-setup.log") || return 0
+  local entries=() cases=() modules=() kind dir cls case_name module
+  while IFS=$'\t' read -r kind dir cls; do
+    case "$kind" in
+      class) module=${dir%/build/test-results/test}; module=${module##*/}
+             [[ "$module" =~ ^[a-z0-9-]+$ ]] && [[ "$cls" =~ ^[A-Za-z_$][A-Za-z0-9_$.]*$ ]] || return 0
+             entries+=("$module $cls"); modules+=("$module") ;;
+      case) cases+=("$dir") ;;
+    esac
+  done <<<"$listing"
+  { [ "${#entries[@]}" -ge 1 ] && [ "${#entries[@]}" -le 2 ] && [ "${#cases[@]}" -ge 1 ]; } || return 0
+  # Gradle must have failed only because of these test tasks: any other failed task keeps the first result.
+  local failed_tasks wanted
+  failed_tasks=$(grep -o "Execution failed for task ':[A-Za-z0-9:_-]*'" "$scratch/java.log" | sort -u)
+  wanted=$(for m in "${modules[@]}"; do echo "Execution failed for task ':$m:test'"; done | sort -u)
+  [ -n "$failed_tasks" ] && [ "$failed_tasks" = "$wanted" ] || return 0
+
+  local keep=$scratch/java-first started
+  started=$(date +%s)
+  rm -rf "$keep" "$scratch/java-rerun"; mkdir -p "$keep" "$scratch/java-rerun"
+  for dir in "${java_dirs[@]}"; do
+    [ -d "$dir" ] || continue
+    module=${dir%/build/test-results/test}; module=${module##*/}
+    cp -a "$dir" "$keep/$module" || return 0
+  done
+  local entry again_rc passed=1 xml
+  for entry in "${entries[@]}"; do
+    module=${entry%% *}; cls=${entry#* }
+    again_rc=0
+    in_dir "$ui2" env GRADLE_USER_HOME="$gradle_home/java" "${gradle[@]}" ":$module:test" --tests "$cls" \
+      >>"$scratch/java-rerun.log" 2>&1 </dev/null || again_rc=$?
+    xml=$ui2/$module/build/test-results/test/TEST-$cls.xml
+    if [ "$again_rc" = 0 ] && [ -s "$xml" ] && ! grep -qE '<(failure|error)[ >]' "$xml" && grep -qE 'tests="[1-9]' "$xml"; then
+      mkdir -p "$scratch/java-rerun/$module"; cp -a "$xml" "$scratch/java-rerun/$module/"
+    else
+      passed=0
+    fi
+  done
+  # Gradle may have cleaned the results directory of a re-run module: put the first run's reports back, then (only when
+  # every re-run passed) lay the passing re-run reports over the failed ones.
+  for dir in "${java_dirs[@]}"; do
+    module=${dir%/build/test-results/test}; module=${module##*/}
+    [ -d "$keep/$module" ] || continue
+    rm -rf "$dir"; cp -a "$keep/$module" "$dir"
+  done
+  [ "$passed" = 1 ] || return 0
+  for entry in "${entries[@]}"; do
+    module=${entry%% *}; cls=${entry#* }
+    cp -a "$scratch/java-rerun/$module/TEST-$cls.xml" "$ui2/$module/build/test-results/test/"
+  done
+  printf '%s\n' "${cases[@]}" >"$scratch/flaky-java.txt"
+  printf 'java=0:%s:none:%s\n' "$(( secs + $(date +%s) - started ))" "$paths" >"$res"
+}
+
 rm -f "$scratch"/phase-*.res
 if [ "${#tasks[@]}" -gt 0 ]; then
   java_dirs=()
@@ -237,9 +308,13 @@ if [ "${TEST_PYTEST:-0}" = 1 ]; then
     --junitxml="$results/pytest-junit.xml" "${ignores[@]}" &
 fi
 wait
+rm -f "$scratch/flaky-java.txt"
+rerun_flaky_java
+flaky_arg=()
+[ -s "$scratch/flaky-java.txt" ] && flaky_arg=("--flaky=$scratch/flaky-java.txt")
 for name in java integration vitest tsc pytest governance; do
   if [ -f "$scratch/phase-$name.res" ]; then phases+=("$(cat "$scratch/phase-$name.res")"); fi
 done
 [ "${#phases[@]}" -gt 0 ] || { error_line ERROR empty_scope; exit 2; }
 
-java "$summary_java" "${phases[@]}" || exit $?
+java "$summary_java" ${flaky_arg[@]+"${flaky_arg[@]}"} "${phases[@]}" || exit $?

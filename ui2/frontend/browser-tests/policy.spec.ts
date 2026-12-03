@@ -45,6 +45,10 @@ test("policy local: 54 containers, three tabs, rule table with inline details, r
     await route.fulfill({ status: 200, contentType: "application/json", headers: { "X-Nexus-Masked": "true" }, body: JSON.stringify(body) });
   });
   await page.goto("/?screen=policy");
+  const openPicker = async () => {
+    if (await page.getByRole("navigation", { name: "Management policies" }).count() === 0) await page.locator('button[aria-haspopup="dialog"]').click();
+  };
+  await openPicker();
   await expect(page.getByText("Panorama · 54 containers")).toBeVisible();
   await expect(page.getByText("Collected · 2 h ago")).toBeVisible();
   // The first source opens on its own and the right pane lists every stored container until one is opened.
@@ -55,6 +59,7 @@ test("policy local: 54 containers, three tabs, rule table with inline details, r
   await page.getByRole("button", { name: "Policy POL-ALPHA-53", exact: true }).click();
   await expect(page.getByRole("region", { name: "Policy content", exact: true })
     .getByRole("region", { name: "Policy rulebase", exact: true })).toBeVisible();
+  await openPicker(); // choosing a policy closed the picker
   await page.getByRole("textbox", { name: "Search containers, policies" }).fill("POL-ALPHA-53");
   await expect(page.getByRole("group", { name: "Policy container", exact: true })).toHaveCount(1);
   await page.getByRole("button", { name: "Policy POL-ALPHA-53", exact: true }).click();
@@ -96,6 +101,7 @@ test("policy local: 54 containers, three tabs, rule table with inline details, r
   await expect(installation.getByText("ALL", { exact: true })).toBeVisible();
   await expect(installation.getByText("UNKNOWN", { exact: true })).toBeVisible();
   await expect(page.getByRole("region", { name: "Policy rulebase" })).toBeVisible();
+  await openPicker();
   await page.getByRole("checkbox", { name: "Select DOM-TANGO-53" }).check();
   await page.getByRole("button", { name: "Selection actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Collect selected" })).toHaveCount(0);

@@ -64,6 +64,7 @@ server session and deletes the file.
 | `topology`, `topology-overrides`, `topology-override-add <json\|@file>`, `topology-override-revoke <overrideId>`, `topology-rebuild` | Trace / Topology: held L3 topology, link overrides, create or revoke override, rebuild (`security_admin` for writes) |
 | `policy-ha-pairs`, `policy-hygiene-summary` | Policy: HA pair policy comparison (SAME / HA_POLICY_DIVERGENT / UNKNOWN); cached fleet hygiene summary |
 | `policy-hygiene <policyId> [page] [findingClass] [severity] [days]`, `policy-hygiene-csv <policyId> [findingClass] [severity] [days]` | Policy: hygiene findings of a policy; the same as CSV (printed as received) |
+| `policy-rules-csv <policyId> [q] [hitFilter] [days] [sort] [order]` | Policy: the rules matching a query as CSV, every page, at most 20000 rows (printed as received; masked for aiview) |
 | `policy-insights <policyId> [page] [type] [grade] [days]`, `policy-insight <policyId> <insightId> [days]`, `policy-rule <policyId> <ruleId> [days]` | Policy: insight list, one insight, one rule |
 | `policy-tree [source] [container] [device]`, `policy-devices`, `policy-device <deviceId> [policy] [page] [q]` | Policy: tree; policies and devices; the policy of one device |
 | `policy-show <policyId> [page] [q] [hitFilter] [days] [sort] [order]`, `policy-history <policyId> [rule] [page]`, `policy-object <objectId> [device] [policy]` | Policy: rules page; change history; one object |

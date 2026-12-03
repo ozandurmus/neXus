@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
-import { Box, Button, Chip, FormControlLabel, MenuItem, Skeleton, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
+import { Box, Button, Chip, FormControlLabel, ToggleButton, ToggleButtonGroup, MenuItem, Skeleton, Stack, Switch, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import { downloadPolicyChanges, getPolicyActorCandidates, getPolicyChanges, type PolicyChangeFilters, type PolicyChangeRow, type PolicyChangesPage, type PolicyMetadata, type PolicyTarget } from "../auth/adminApi";
 import { m3 } from "../theme/m3Theme";
 import { withFirewallNames } from "./policyFirewalls";
@@ -70,8 +70,23 @@ export function diffLinesOf(row: PolicyChangeRow): { op: "-" | "+"; text: string
 }
 const renumberedOnly = (row: PolicyChangeRow) => row.changeType === "modified" && row.changedFields.length === 1 && row.changedFields[0] === "number";
 
-export function PolicyChangesTab({ policies, devices, openRule }: { policies: PolicyMetadata[]; devices: PolicyTarget[]; openRule: (policy: string, rule: string) => void }) {
-  const [filters, setFilters] = useState(initialFilters), [draft, setDraft] = useState(initialFilters);
+export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }: { policies: PolicyMetadata[]; devices: PolicyTarget[]; openRule: (policy: string, rule: string) => void; policyId?: string }) {
+  // With a policy open the tab starts on that policy; "All policies" is the explicit estate-wide choice.
+  const scoped = policyId ? { ...initialFilters, policy: policyId } : initialFilters;
+  const [filters, setFilters] = useState(scoped), [draft, setDraft] = useState(scoped);
+  useEffect(() => {
+    // The open policy changed: follow it (back to "Selected policy"), restarting the keyset.
+    const next = policyId ? { policy: policyId } : { policy: "" };
+    setFilters(previous => previous.policy === next.policy ? previous : { ...previous, ...next });
+    setDraft(previous => ({ ...previous, ...next })); setCursors([""]); range.current = null;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [policyId]);
+  const chooseScope = (next: "selected" | "all") => {
+    const policy = next === "selected" ? policyId : "";
+    setDraft(previous => ({ ...previous, policy })); setFilters(previous => ({ ...previous, policy })); setCursors([""]); range.current = null;
+  };
+  // The pressed button always mirrors the applied policy filter; a different policy picked in the form presses neither.
+  const scope: "selected" | "all" | null = filters.policy === "" ? "all" : filters.policy === policyId ? "selected" : null;
   const [data, setData] = useState<PolicyChangesPage | null>(null), [error, setError] = useState("");
   const [cursors, setCursors] = useState([""]), [revision, setRevision] = useState(0), [exporting, setExporting] = useState(false);
   // Explicit open/closed choices per collection; otherwise initial captures start collapsed and real changes open.
@@ -117,7 +132,12 @@ export function PolicyChangesTab({ policies, devices, openRule }: { policies: Po
   const groups = data ? groupByCollection(data.rows) : [];
   const open = (group: ChangeGroup) => toggled.get(group.key) ?? !group.initialCapture;
   return <Box role="tabpanel" aria-label="Changes">
-    <Typography variant="body2">Estate-wide stored rule revisions. Default period: last 30 days. Missing actors are UNKNOWN; collection observations do not prove the change time.
+    {policyId && <ToggleButtonGroup exclusive size="small" aria-label="Changes scope" value={scope} sx={{ mb: 1 }}
+      onChange={(_, value: "selected" | "all" | null) => { if (value) chooseScope(value); }}>
+      <ToggleButton value="selected" aria-label="Selected policy">Selected policy</ToggleButton>
+      <ToggleButton value="all" aria-label="All policies">All policies</ToggleButton>
+    </ToggleButtonGroup>}
+    <Typography variant="body2">Stored rule revisions of the selected policy (or the whole estate when no policy is open or "All policies" is chosen). Default period: last 30 days. Missing actors are UNKNOWN; collection observations do not prove the change time.
       {" "}A policy's first complete collection records every rule as added; these initial captures are not changes and are left out unless included.</Typography>
     {/* The one KPI card (design language, component 3; post-release review 2026-10-20, L10): a skeleton figure while the
         read is in flight, the number when it lands, the hatched UNKNOWN word when the read failed. Never a dash, never 0. */}

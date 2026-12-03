@@ -91,6 +91,7 @@ public final class PolicyRoutes {
             // Rule object usage ledger step L6 (amendment 6.4, 6.8): the rule-day coverage words of one rule; read-only, the existing action.
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-coverage", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rules", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/rules.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes.csv", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/changes/actor-candidates", ActionRegistry.POLICY_READ),
