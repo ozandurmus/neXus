@@ -64,7 +64,7 @@ class CpFgtFailoverControllerTest {
     @Test void revokeAndIncidentReleaseStayAvailableWhileTheFortiGateSwitchIsOff() throws Exception {
         var service = mock(CpFailoverService.class);
         when(service.executionOffered("fortinet")).thenReturn(false);
-        when(service.revoke("x", ACTOR)).thenReturn(true);
+        when(service.revoke("x", ACTOR)).thenReturn(com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult.REVOKED);
         when(service.releaseIncident("r", null, ACTOR)).thenReturn("RELEASED");
         var mvc = MockMvcBuilders.standaloneSetup(new CpFailoverController(service)).build();
         mvc.perform(post("/api/v2/fgt-failover/approvals/x/revoke").servletPath("/api/v2/fgt-failover/approvals/x/revoke").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, ACTOR))

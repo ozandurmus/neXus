@@ -2443,9 +2443,11 @@ export const approveCpFailover = (unit: CpFailoverUnit, from: string, until: str
 export type CpFailoverOperation = "FAILOVER" | "FAILOVER_ALL_VIRTUAL_SYSTEMS";
 export const secondApproveCpFailover = (unit: CpFailoverUnit, requestId: string, revision: number) =>
   call<CpFailoverApproval>(`${failoverPath(unit.vendor)}/approvals/${encodeURIComponent(requestId)}/approve`, "POST", { clusterId: unit.clusterId, unitId: unit.unitId, revision });
-/** Withdraw a request that has not started a run; `revoked: false` = it was already withdrawn or used. */
+/** Why a withdrawal did not happen (an older server sends no `reason`): the server refuses once a run or a sequence started. */
+export type CpFailoverRevokeReason = "REVOKED" | "ALREADY_REVOKED" | "ALREADY_USED" | "NOT_FOUND";
+/** Withdraw a request that has not started a run; `revoked: false` = it was already withdrawn, used or unknown (`reason` says which). */
 export const revokeCpFailoverApproval = (unit: CpFailoverUnit, approvalId: string) =>
-  call<{ revoked: boolean }>(`${failoverPath(unit.vendor)}/approvals/${encodeURIComponent(approvalId)}/revoke`, "POST", {});
+  call<{ revoked: boolean; reason?: CpFailoverRevokeReason }>(`${failoverPath(unit.vendor)}/approvals/${encodeURIComponent(approvalId)}/revoke`, "POST", {});
 export const startCpFailover = (unit: CpFailoverUnit, binding: { requestId: string; revision: number; executionNonce: string; warningConfirmed: true }) =>
   call<{ runId: string }>(`${failoverPath(unit.vendor)}/runs`, "POST", { clusterId: unit.clusterId, unitId: unit.unitId, scheduledFor: null, ...binding });
 /** {@code scope}: only the bulk readiness run passes one, so its units share one business-hours confirmation. */
@@ -2717,7 +2719,13 @@ export const getPolicy = (id: string, page: number, q: string, hitFilter = "", d
   call<PolicyPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}?page=${page}&q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}`, "GET");
 export const getPolicyObject = (id: string, policy: string) => call<{ object: PolicyObject }>(`/api/v2/policy/objects/${encodeURIComponent(id)}?policy=${encodeURIComponent(policy)}`, "GET");
 
+/** The stored schedule evaluated at `asOf` by the server (closed words only); absent for an object without a schedule. */
+export interface PolicyScheduleState {
+  status: "active" | "upcoming" | "expired" | "always" | "unknown"; expiring: boolean;
+  daysLeft?: number | null; timezoneKnown: boolean; asOf: string;
+}
 export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
+  scheduleState?: PolicyScheduleState | null;
   uid: string; unused: boolean | null; emptyGroup: boolean; singleMember: boolean;
   duplicateId: string | null; ruleCount: number; groupCount: number;
   /** True only when a zero/total count is proven; otherwise counts are a lower bound and usageReasons explain why. */
@@ -2745,8 +2753,8 @@ export interface PolicyInstallation {
 export interface PolicyInstallationPage { installations: PolicyInstallation[]; total: number; page: number; pageSize: number; types: PolicyTypeState[] }
 const policyDomainPath = (source: string, domain: string, view: string, page: number, q = "") =>
   `/api/v2/policy/domains/${encodeURIComponent(domain)}/${view}?source=${encodeURIComponent(source)}&page=${page}&q=${encodeURIComponent(q)}`;
-export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "") =>
-  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}`, "GET");
+export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "") =>
+  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, "GET");
 export const getPolicyUsage = (source: string, domain: string, uid: string, page = 0, sort = "", order = "") =>
   call<PolicyUsage>(`${policyDomainPath(source, domain, "object-usage", page)}&uid=${encodeURIComponent(uid)}${policySortParam(sort, order)}`, "GET");
 export const getPolicyInstallations = (source: string, domain: string, page = 0, q = "", policy = "", sort = "", order = "") =>
@@ -2905,7 +2913,12 @@ export interface PolicyChangeRow {
   /** Palo Alto: how the administrator was resolved from the Panorama config log. AMBIGUOUS carries the candidate count only. */
   actorState?: "MATCHED" | "AMBIGUOUS"; actorCandidates?: number;
   targetDevices?: PolicyFirewallRef[];
+  /** Additive provenance split (design 2026-12-02): who and when kept apart. `actorName` is null when unnamed or ambiguous. */
+  actorName?: string | null; attributionState?: AttributionState; actorReason?: string | null;
+  changedAt?: string | null; changedAtBasis?: ChangedAtBasis; observedAt?: string | null;
 }
+export type AttributionState = "VENDOR_STAMPED" | "MATCHED" | "AMBIGUOUS" | "UNKNOWN" | "UNSUPPORTED";
+export type ChangedAtBasis = "VENDOR_STAMP" | "OBSERVED_AT_COLLECTION";
 export interface PolicyChangesPage {
   rows: PolicyChangeRow[]; summary: { total: number; actors: number; rules: number; counts: Record<string, number>; initialCaptures?: number; initialCapturesIncluded?: boolean };
   nextCursor: string; rangeStart: string; rangeEnd: string;
@@ -2949,6 +2962,14 @@ export interface ChangeFeedEvent {
   readonly tone: "OK" | "WARN" | "BAD" | "NEUTRAL" | "UNKNOWN";
   readonly diff: readonly { readonly op: "-" | "+" | " "; readonly text: string }[];
   readonly links: { readonly device: string | null; readonly policy_id: string | null; readonly rule_id: string | null; readonly job_id: string | null; readonly job_type: string | null };
+  /** Additive provenance of a stored rule revision (policy_rule_history only): closed state and reason, the time split, the collection batch. */
+  readonly actor_state?: AttributionState | null;
+  readonly actor_reason?: string | null;
+  readonly changed_at?: string | null;
+  readonly changed_at_basis?: ChangedAtBasis | null;
+  readonly observed_at?: string | null;
+  readonly targets?: readonly string[];
+  readonly batch?: { readonly key: string; readonly kind: string; readonly policy_id: string; readonly observed_at: string | null } | null;
 }
 export interface ChangeFeedCoverage { readonly source: string; readonly kind: ChangeKind; readonly state: string; readonly note: string; readonly events: number }
 export interface ChangeFeedPage {

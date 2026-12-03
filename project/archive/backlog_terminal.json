@@ -1107,6 +1107,24 @@
       "priority": "P1",
       "target": "SCRIPT_EXECUTION_CONTRACT.md",
       "note": ""
+    },
+    {
+      "id": "failover_screens__revoke_before_run",
+      "category": "failover",
+      "title": "Failover: the server refuses to withdraw an approval whose run or sequence has started, and the operator reads the reason in words",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO decision 2026-12-01 08:25 item 3b",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_schedule_object_state",
+      "category": "policy",
+      "title": "Schedule (time) objects show their evaluated state (active, not yet active, expired, expiring, unknown) in the container object list and the cross-container search, with a Schedule state filter",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 3, PO 2026-12-01 item 8",
+      "note": ""
     }
   ]
 }

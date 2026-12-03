@@ -760,7 +760,7 @@ public final class CpFailoverService {
             ?store.approvals(u.members().get(0).clusterMemberRef().orElseThrow(),u.vsId())
             :store.approvals(u.members().get(0).clusterMemberRef().orElseThrow(),u.vsId(),vendor);
     }
-    public boolean revoke(String approvalId,String actor) { requireAdmin(actor); return store.revoke(approvalId,actor); }
+    public JooqCpFailoverRepository.RevokeResult revoke(String approvalId,String actor) { requireAdmin(actor); return store.revoke(approvalId,actor); }
 
     /** Explicit confirmation starts one request-bound job; its worker owns all fresh readiness checks. */
     public String request(String clusterId,String unitId,Instant scheduledFor,String actor) {

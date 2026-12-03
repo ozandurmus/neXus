@@ -82,6 +82,34 @@ class PolicyChangesServiceTest {
         assertEquals("\"a\"\"b\ntext\"", PolicyChangesService.csvCell("a\"b\ntext"));
         assertEquals("\"\"", PolicyChangesService.csvCell(null));
     }
+    @Test void attributionSplitsActorReasonFromTheTimeBasisAndKeepsLegacyFields() {
+        var unlinked = service.project(row(4, "  ", true), false);
+        assertEquals(PolicyChangesService.UNKNOWN_ACTOR, unlinked.get("changedBy"));
+        assertEquals("UNKNOWN", unlinked.get("attributionState")); assertEquals("NO_LINK_RECORDED", unlinked.get("actorReason"));
+        assertNull(unlinked.get("actorName")); assertNull(unlinked.get("changedAt"));
+        assertEquals("OBSERVED_AT_COLLECTION", unlinked.get("changedAtBasis")); assertEquals("2026-10-09T00:00:00Z", unlinked.get("observedAt"));
+        var stored = service.project(row(5, "  ", true).withAttribution("UNKNOWN", "READER_BACKLOG"), false);
+        assertEquals("READER_BACKLOG", stored.get("actorReason"));
+        assertEquals("UNCLASSIFIED", service.project(row(6, null, true).withAttribution("UNKNOWN", "FREE_TEXT_CODE"), false).get("actorReason"));
+        var named = service.project(row(7, "USR-ALPHA-01", false), false);
+        assertEquals("VENDOR_STAMPED", named.get("attributionState")); assertEquals("USR-ALPHA-01", named.get("actorName"));
+        assertEquals("VENDOR_STAMP", named.get("changedAtBasis")); assertEquals("2026-10-09T00:00:00Z", named.get("changedAt"));
+        assertNull(named.get("actorReason"));
+    }
+    @Test void attributionNamesAreMaskedLikeChangedByAndReasonsAreClosedWords() {
+        var masked = service.project(row(8, "Synthetic actor", false), true);
+        assertEquals(masked.get("changedBy"), masked.get("actorName"));
+        assertFalse(masked.toString().contains("Synthetic actor"));
+        var reason = service.project(row(9, null, true).withAttribution("UNKNOWN", "READER_OFF_FOR_SOURCE"), true);
+        assertEquals("READER_OFF_FOR_SOURCE", reason.get("actorReason")); assertEquals("UNKNOWN", reason.get("attributionState"));
+    }
+    @Test void csvCarriesActorStateReasonAndTimeBasis() throws Exception {
+        stub(List.of(row(2, "  ", true)));
+        var output = new ByteArrayOutputStream(); service.csv(request("", "", "", 1), true, output);
+        String csv = output.toString(java.nio.charset.StandardCharsets.UTF_8);
+        assertTrue(csv.startsWith("Time,Observed at collection,")); assertTrue(csv.contains("Actor state,Actor reason,Time basis"));
+        assertTrue(csv.contains("\"UNKNOWN\",\"NO_LINK_RECORDED\",\"OBSERVED_AT_COLLECTION\""));
+    }
     Row initialRow(long id) {
         Row base = row(id, "Synthetic actor", true);
         return new Row(id, "p1", "r" + id, "uuid:opaque-00" + id, "added", base.time(), true, "Synthetic actor", base.changes(), base.metadata(),
@@ -110,7 +138,7 @@ class PolicyChangesServiceTest {
         assertFalse(json.path("rows").get(0).path("initialCapture").asBoolean());
         var output = new ByteArrayOutputStream(); service.csv(shown, false, output);
         String csv = output.toString(java.nio.charset.StandardCharsets.UTF_8);
-        assertTrue(csv.startsWith("Time,Observed at collection,Policy,Devices,Rule number,Rule name,Current snapshot label,Change type,Actor,Field,Before,After,Collected at,Initial capture\r\n"));
+        assertTrue(csv.startsWith("Time,Observed at collection,Policy,Devices,Rule number,Rule name,Current snapshot label,Change type,Actor,Field,Before,After,Collected at,Initial capture,Actor state,Actor reason,Time basis\r\n"));
         assertTrue(csv.contains("\"2026-10-08T21:00:00Z\",\"true\""));
     }
     @Test void invalidFiltersAndCursorsAreRejectedBeforeHistoryRead() {

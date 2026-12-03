@@ -26,9 +26,9 @@ it("renders estate summary, UNKNOWN, collection fallback, expandable diffs and r
   expect(screen.getByText("UNKNOWN (observed by collection)")).toBeInTheDocument();
   expect(screen.getByText("Observed at collection")).toBeInTheDocument();
   expect(screen.getByText("Distinct actors")).toBeInTheDocument();
-  fireEvent.click(screen.getByText("action", { selector: "summary" }));
-  expect(screen.getByText('Before: "allow"')).toBeInTheDocument();
-  expect(screen.getByText('After: "deny"')).toBeInTheDocument();
+  fireEvent.click(screen.getByText("Diff · Action: allow → deny", { selector: "summary" }));
+  expect(document.querySelector('[data-field="action"] [data-line="text"]')?.textContent).toBe("allow → deny");
+  expect(screen.getByText("~ Modified")).toBeInTheDocument();
 });
 it("formats times in GMT+3 with the raw ISO on hover and never prints raw ISO", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => response(page))); mount();

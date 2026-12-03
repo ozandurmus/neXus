@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
-import type { ChangeFeedPage } from "../src/auth/adminApi";
+import { batchCounts, foldBatches, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
+import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
 
 /** Synthetic, masked-shaped data: pseudonyms, USR- tokens, RFC 5737 addresses; nothing from a real estate. */
 const page: ChangeFeedPage = {
@@ -52,6 +52,51 @@ function stub(feed: (url: string) => Response) {
   return calls;
 }
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+const revision = (n: number, type: string, extra: Partial<ChangeFeedEvent> = {}): ChangeFeedEvent => ({
+  key: `policy:${n}`, kind: "USER", source: "policy_rule_history", time: "2026-10-16T15:30:00Z", time_basis: "UTC", device_time: null,
+  vendor: "fortinet", device_id: null, device_name: "FW-JULIET-06, FW-JULIET-07, FW-JULIET-08, FW-JULIET-09", actor: "UNKNOWN (observed by collection)",
+  what: `${type} rule ${n} · RULE-ALPHA-0${n} · policy POLICY-ALPHA`, detail: "time observed at collection, not the change time", tone: "NEUTRAL",
+  diff: [{ op: "+", text: 'action: "allow"' }],
+  links: { device: null, policy_id: "p1", rule_id: `r${n}`, job_id: null, job_type: null },
+  actor_state: "UNSUPPORTED", actor_reason: "VENDOR_RECORDS_NO_RULE_AUTHOR", changed_at: null, changed_at_basis: "OBSERVED_AT_COLLECTION",
+  observed_at: "2026-10-16T15:30:00Z", targets: ["FW-JULIET-06", "FW-JULIET-07", "FW-JULIET-08", "FW-JULIET-09"],
+  batch: { key: "batch:p1:2026-10-16T15:30:00Z", kind: "COLLECTION", policy_id: "p1", observed_at: "2026-10-16T15:30:00Z" }, ...extra,
+});
+
+describe("batch folding", () => {
+  it("folds revisions that share a collection batch and leaves a batch of one alone", () => {
+    const events = [revision(1, "added"), revision(2, "modified"), revision(3, "removed"), { ...revision(4, "added"), batch: { ...revision(4, "added").batch!, key: "batch:p2:x" } }];
+    const folded = foldBatches(events);
+    expect(folded.map((e) => e.type)).toEqual(["batch", "event"]);
+    expect(folded[0].type === "batch" && folded[0].events.length).toBe(3);
+    expect(batchCounts(events.slice(0, 3))).toBe("1 added, 1 modified, 1 removed");
+  });
+  it("renders one Batch Card with the count, a gateways pill with a popover, and the actor and time basis apart", async () => {
+    stub(() => response({ ...page, events: [revision(1, "added"), revision(2, "modified"), revision(3, "modified")] }));
+    mount();
+    const list = await screen.findByRole("list", { name: "Change timeline" });
+    expect(within(list).getAllByRole("listitem", { hidden: false }).filter((li) => li.hasAttribute("data-batch"))).toHaveLength(1);
+    expect(within(list).getByText("3 rule changes: 1 added, 2 modified")).toBeInTheDocument();
+    expect(within(list).getAllByText("Observed at collection")).toHaveLength(1);
+    const pill = within(list).getByRole("button", { name: "4 gateways" });
+    expect(screen.queryByRole("list", { name: "Gateways" })).toBeNull();
+    fireEvent.click(pill);
+    expect(within(screen.getByRole("list", { name: "Gateways" })).getAllByRole("listitem")).toHaveLength(4);
+    fireEvent.click(within(list).getByRole("button", { name: /Collection batch/ }));
+    expect(within(list).getAllByText("UNSUPPORTED").length).toBeGreaterThan(0);
+    expect(within(list).getAllByText("This platform's configuration carries no per-rule author.").length).toBeGreaterThan(0);
+  });
+  it("keeps up to three gateways inline and names the reason of an unknown actor", async () => {
+    stub(() => response({ ...page, events: [revision(1, "added", { targets: ["FW-TANGO-01", "FW-TANGO-02"], actor_state: "UNKNOWN", actor_reason: "READER_BACKLOG", batch: null })] }));
+    mount();
+    const list = await screen.findByRole("list", { name: "Change timeline" });
+    expect(within(list).getByText("FW-TANGO-01, FW-TANGO-02")).toBeInTheDocument();
+    expect(within(list).getByText("UNKNOWN")).toBeInTheDocument();
+    expect(within(list).getByText("The log was not read up to this collection yet.")).toBeInTheDocument();
+    expect(within(list).queryByText("UNKNOWN (observed by collection)")).toBeNull();
+  });
+});
 
 describe("ChangeFeedPanel", () => {
   it("renders the timeline newest first with who · device · what, kind pills, device-clock times and deep links", async () => {
@@ -109,7 +154,7 @@ describe("ChangeFeedPanel", () => {
     expect(details.querySelector("summary")?.textContent).toBe("Diff · Action: allow → deny");
     const row = policyItem.querySelector('[data-field="action"]') as HTMLElement;
     expect(row.querySelector("dt")?.textContent).toBe("Action");
-    expect(row.querySelector("dd")?.textContent).toBe("allow → deny");
+    expect(row.querySelector("dd")?.textContent).toBe("~ Modifiedallow → deny");
     fireEvent.click(within(details).getByText("Raw"));
     expect(within(policyItem).getByText('- action: "allow"')).toHaveAttribute("data-op", "-");
     expect(within(policyItem).getByText('+ action: "deny"')).toHaveAttribute("data-op", "+");

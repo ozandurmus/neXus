@@ -16,6 +16,7 @@ import { jobTypeLabel, vendorLabel } from "../shell/presenters";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, ROLE_COLORS, TYPE, type StateRole } from "../theme/tokens";
 import { ChangeDiff } from "./ChangeDiff";
+import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 
 /**
  * Operations > Change feed (mockup "Cihaz logları için dört ekran" 2026-10-17, screen 3; PO 2026-10-20): one vertical
@@ -219,7 +220,9 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
 
       {data && data.events.length > 0 && (
         <Box component="ol" aria-label="Change timeline" sx={{ listStyle: "none", m: 0, p: 0, display: "grid" }}>
-          {data.events.map((event) => <TimelineItem key={event.key} event={event} />)}
+          {foldBatches(data.events).map((entry) => entry.type === "batch"
+            ? <BatchCard key={entry.key} batch={entry} />
+            : <TimelineItem key={entry.event.key} event={entry.event} />)}
         </Box>
       )}
 
@@ -249,6 +252,71 @@ function Coverage({ coverage, orderingNote }: { readonly coverage: readonly Chan
   );
 }
 
+/** One collection batch of one policy: the stored rule revisions that one collection recorded together. */
+export interface BatchGroup { readonly type: "batch"; readonly key: string; readonly events: readonly ChangeFeedEvent[] }
+export type TimelineEntry = BatchGroup | { readonly type: "event"; readonly event: ChangeFeedEvent };
+/**
+ * Folds the revisions that share a `(policy, collection)` batch key into one entry, placed where the batch first
+ * appears; a batch of one stays a plain event. Only `policy_rule_history` carries a batch key, so nothing else folds.
+ */
+export function foldBatches(events: readonly ChangeFeedEvent[]): TimelineEntry[] {
+  const sizes = new Map<string, number>();
+  for (const e of events) if (e.batch?.key) sizes.set(e.batch.key, (sizes.get(e.batch.key) ?? 0) + 1);
+  const groups = new Map<string, ChangeFeedEvent[]>();
+  const out: TimelineEntry[] = [];
+  for (const event of events) {
+    const key = event.batch?.key;
+    if (!key || (sizes.get(key) ?? 0) < 2) { out.push({ type: "event", event }); continue; }
+    const existing = groups.get(key);
+    if (existing) { existing.push(event); continue; }
+    const members = [event];
+    groups.set(key, members);
+    out.push({ type: "batch", key, events: members });
+  }
+  return out;
+}
+/** "N added, M modified, K removed" from the change type each stored revision's sentence starts with. */
+export function batchCounts(events: readonly ChangeFeedEvent[]): string {
+  const count = (word: string) => events.filter((e) => e.what.startsWith(`${word} `)).length;
+  return (["added", "modified", "removed"] as const).map((w) => [w, count(w)] as const).filter(([, n]) => n > 0).map(([w, n]) => `${n} ${w}`).join(", ");
+}
+
+function BatchCard({ batch }: { readonly batch: BatchGroup }) {
+  const [open, setOpen] = useState(false);
+  const first = batch.events[0];
+  const gateways = first.targets ?? [];
+  const policyWord = first.what.split(" · policy ").slice(1).join(" · policy ");
+  return (
+    <Box component="li" data-batch={batch.key} sx={{ display: "grid", gridTemplateColumns: "212px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
+      <Box sx={{ pt: 0.25, textAlign: "right" }}>
+        <Timestamp at={first.time} seconds stacked />
+        <Box component="span" sx={{ display: "block", fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar }}>{timeBasisWord(first.changed_at_basis)}</Box>
+      </Box>
+      <Box aria-hidden sx={{ position: "relative", alignSelf: "stretch", minHeight: 40 }}>
+        <Box sx={{ position: "absolute", left: 8, top: 0, bottom: 0, width: 2, bgcolor: m3.outlineVar }} />
+        <Box data-dot="brand" sx={{ position: "absolute", left: 3, top: 8, width: 12, height: 12, borderRadius: "50%", bgcolor: ROLE_COLORS.brand.fg, border: `2px solid ${m3.scLowest}` }} />
+      </Box>
+      <Box sx={{ pb: 1.75, minWidth: 0, display: "flex", flexDirection: "column", gap: 0.75 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+          <Box component="button" type="button" aria-expanded={open} onClick={() => setOpen((on) => !on)}
+            sx={{ font: "inherit", fontWeight: 600, background: "none", border: 0, p: 0, cursor: "pointer", color: m3.onSurface, textAlign: "left",
+                  "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
+            {`${open ? "▾" : "▸"} Collection batch · ${policyWord || "policy"}`}
+          </Box>
+          <Box component="span" data-batch-counts sx={{ fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar }}>{`${plural(batch.events.length, "rule change")}: ${batchCounts(batch.events)}`}</Box>
+          <GatewayPill names={gateways} />
+        </Box>
+        {open && (
+          <Box component="ol" aria-label="Batch changes" sx={{ listStyle: "none", m: 0, p: 0, display: "grid" }}>
+            {batch.events.map((event) => <TimelineItem key={event.key} event={event} />)}
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
+}
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
   const tone = kindTone(event);
   const dot = ROLE_COLORS[tone];
@@ -265,6 +333,7 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
               <Box component="span" sx={{ display: "block", fontFamily: "Roboto, sans-serif", fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar }}>device clock</Box>
             </Box>
           : <Timestamp at={event.time} seconds stacked />}
+        {event.changed_at_basis && <Box component="span" data-time-basis={event.changed_at_basis} sx={{ display: "block", fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar }}>{timeBasisWord(event.changed_at_basis)}</Box>}
       </Box>
       <Box aria-hidden sx={{ position: "relative", alignSelf: "stretch", minHeight: 40 }}>
         <Box sx={{ position: "absolute", left: 8, top: 0, bottom: 0, width: 2, bgcolor: m3.outlineVar }} />
@@ -272,8 +341,11 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
       </Box>
       <Box sx={{ pb: 1.75, minWidth: 0, display: "flex", flexDirection: "column", gap: 0.5 }}>
         <Typography variant="body2" sx={{ color: m3.onSurface, overflowWrap: "anywhere" }}>
-          <Box component="span" sx={{ fontWeight: 600 }}>{event.actor ?? "UNKNOWN"}</Box>
-          {deviceWord && <>
+          {event.actor_state
+            ? <ActorBadge name={event.actor_state === "VENDOR_STAMPED" || event.actor_state === "MATCHED" ? event.actor : null} state={event.actor_state} reason={event.actor_reason} />
+            : <Box component="span" sx={{ fontWeight: 600 }}>{event.actor ?? "UNKNOWN"}</Box>}
+          {event.targets && event.targets.length > 0 && <>{" · "}<GatewayPill names={event.targets} /></>}
+          {deviceWord && !(event.targets && event.targets.length > 0) && <>
             {" · "}
             {deviceLink ? <Box component="a" href={deviceLink} sx={{ color: m3.primary, fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>{deviceWord}</Box>
               : <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>{deviceWord}</Box>}
@@ -289,7 +361,7 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
           {event.links.job_id && <StatusPill tone="brand" word="Job" dense href={`?screen=operations&tab=jobs&job=${encodeURIComponent(event.links.job_id)}`} />}
           {!event.links.job_id && event.links.job_type && <StatusPill tone="brand" word="Jobs of this type" dense href={`?screen=operations&tab=jobs&job_type=${encodeURIComponent(event.links.job_type)}`} />}
         </PillRow>
-        {event.detail && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{event.detail}</Typography>}
+        {event.detail && !event.actor_state && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{event.detail}</Typography>}
         {event.diff.length > 0 && <ChangeDiff lines={event.diff} readable={event.source === READABLE_DIFF_SOURCE} />}
       </Box>
     </Box>

@@ -269,6 +269,23 @@ class ChangeFeedServiceTest {
     }
 
     @Test
+    void policyEventsCarryTheAdditiveAttributionBatchAndTargets() {
+        ChangeFeedService svc = vendorService();
+        Map<String, Object> row = policyRowOn(1, List.of(Map.of("deviceId", ASA_DEVICE, "name", "FW-TANGO-04")));
+        row.put("policyId", "POLICY-ALPHA"); row.put("attributionState", "UNSUPPORTED"); row.put("actorReason", "VENDOR_RECORDS_NO_RULE_AUTHOR");
+        row.put("changedAt", null); row.put("changedAtBasis", "OBSERVED_AT_COLLECTION"); row.put("observedAt", "2026-10-17T05:00:00Z");
+        when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of(row));
+        Map<String, Object> event = events(feedForVendor(svc, "cisco_asa")).stream().filter(e -> "policy_rule_history".equals(e.get("source"))).findFirst().orElseThrow();
+        assertEquals("UNSUPPORTED", event.get("actor_state")); assertEquals("VENDOR_RECORDS_NO_RULE_AUTHOR", event.get("actor_reason"));
+        assertNull(event.get("changed_at")); assertEquals("OBSERVED_AT_COLLECTION", event.get("changed_at_basis"));
+        assertEquals("2026-10-17T05:00:00Z", event.get("observed_at")); assertEquals(List.of("FW-TANGO-04"), event.get("targets"));
+        Map<?, ?> batch = (Map<?, ?>) event.get("batch");
+        assertEquals("batch:POLICY-ALPHA:2026-10-17T05:00:00Z", batch.get("key")); assertEquals("COLLECTION", batch.get("kind"));
+        assertEquals("POLICY-ALPHA", batch.get("policy_id"));
+        assertEquals("alice", event.get("actor")); // the legacy field is unchanged
+    }
+
+    @Test
     void ciscoAsaAndFortinetAreAcceptedVendorsAndFilterPolicyEvents() {
         ChangeFeedService svc = vendorService();
         when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of(

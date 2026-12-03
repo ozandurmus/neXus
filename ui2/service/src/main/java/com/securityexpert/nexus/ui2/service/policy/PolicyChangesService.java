@@ -64,10 +64,42 @@ public final class PolicyChangesService {
             switch (link.state()) {
                 case "MATCHED" -> out.add(row.withResolvedActor(link.names().get(0), "MATCHED", 1));
                 case "AMBIGUOUS" -> out.add(row.withResolvedActor(ambiguousActor(link.names().size()), "AMBIGUOUS", link.names().size()));
+                case "UNKNOWN" -> out.add(row.withAttribution("UNKNOWN", link.reason()));
                 default -> out.add(row);
             }
         }
         return out;
+    }
+    /** Closed reason words an unattributed row may carry (design 2026-12-02 A4); any other stored code reads UNCLASSIFIED. */
+    public static final Set<String> ACTOR_REASONS = Set.of("READER_OFF_FOR_SOURCE", "READER_BACKLOG", "NO_COMMIT_SEEN", "WINDOW_NOT_COVERED",
+        "NO_ENTRY", "RULE_REF_UNAVAILABLE", "EVIDENCE_AGED_OUT", "REMOVED_RULE_NO_VENDOR_STAMP", "VENDOR_STAMP_PREDATES_WINDOW",
+        "VENDOR_RECORDS_NO_RULE_AUTHOR", "KEY_UNAVAILABLE", "RESOLVER_FAILED", "NO_LINK_RECORDED", "UNCLASSIFIED");
+    /** Closed attribution states projected as {@code attributionState}. */
+    public static final Set<String> ATTRIBUTION_STATES = Set.of("VENDOR_STAMPED", "MATCHED", "AMBIGUOUS", "UNKNOWN", "UNSUPPORTED");
+    /** Closed time bases projected as {@code changedAtBasis}. */
+    public static final Set<String> TIME_BASES = Set.of("VENDOR_STAMP", "OBSERVED_AT_COLLECTION");
+    /**
+     * The additive attribution projection of one row: who (state, reason) and when (changed vs observed) as separate fields.
+     * Only stored facts are used: the vendor's last-modifier, the stored actor link and the collection time; nothing is guessed.
+     */
+    private static void putAttribution(Map<String, Object> out, Row row, Map<String, Object> metadata) {
+        boolean named = row.actor() != null && !row.actor().isBlank();
+        String vendor = String.valueOf(metadata.get("vendor"));
+        String state; String reason = null;
+        if (named) state = row.actorState() != null ? row.actorState() : "VENDOR_STAMPED";
+        else if (row.actorState() != null && !row.actorState().isEmpty()) {
+            state = "UNKNOWN"; reason = row.actorReason() == null ? null : (ACTOR_REASONS.contains(row.actorReason()) ? row.actorReason() : "UNCLASSIFIED");
+        } else if ("cisco_asa".equals(vendor) || "fortinet".equals(vendor)) { state = "UNSUPPORTED"; reason = "VENDOR_RECORDS_NO_RULE_AUTHOR"; }
+        else if ("removed".equals(row.changeType()) && "check_point".equals(vendor)) { state = "UNKNOWN"; reason = "REMOVED_RULE_NO_VENDOR_STAMP"; }
+        else { state = "UNKNOWN"; reason = "NO_LINK_RECORDED"; }
+        if ("UNKNOWN".equals(state) && reason == null) reason = "UNCLASSIFIED";
+        out.put("actorName", named && !"AMBIGUOUS".equals(state) ? row.actor() : null);
+        out.put("attributionState", state);
+        out.put("actorReason", reason);
+        // observed = the stored time is the collection time, not a vendor change stamp.
+        out.put("changedAt", row.observed() ? null : row.time());
+        out.put("changedAtBasis", row.observed() ? "OBSERVED_AT_COLLECTION" : "VENDOR_STAMP");
+        out.put("observedAt", row.collectedAt());
     }
     /** The candidate administrators of one change, for authorised (non-replay-viewer) callers only; empty when none are linked. */
     public List<String> actorCandidates(long revision) { return actors == null ? List.of() : actors.candidates(revision); }
@@ -134,7 +166,8 @@ public final class PolicyChangesService {
             out.put("changedOn", row.time()); out.put("observedAtCollection", row.observed()); out.put("changeType", row.changeType());
             out.put("collectedAt", row.collectedAt()); out.put("initialCapture", row.initialCapture());
             out.put("changedBy", row.actor() == null || row.actor().isBlank() ? UNKNOWN_ACTOR : row.actor());
-            if (row.actorState() != null) { out.put("actorState", row.actorState()); out.put("actorCandidates", row.actorCandidates()); }
+            if ("MATCHED".equals(row.actorState()) || "AMBIGUOUS".equals(row.actorState())) { out.put("actorState", row.actorState()); out.put("actorCandidates", row.actorCandidates()); }
+            putAttribution(out, row, metadata);
             out.put("changes", changes); out.put("changedFields", changes.stream().map(c -> c.get("field")).toList());
             if (firewalls != null) {
                 var selectors = firewalls.changeSelectors(changes);
@@ -212,7 +245,7 @@ public final class PolicyChangesService {
     public void csv(Request request, boolean masked, OutputStream output) throws IOException {
         Cursor cursor = cursor(request); Position scan = null;
         var writer = new BufferedWriter(new OutputStreamWriter(output, StandardCharsets.UTF_8));
-        writer.write("Time,Observed at collection,Policy,Devices,Rule number,Rule name,Current snapshot label,Change type,Actor,Field,Before,After,Collected at,Initial capture\r\n");
+        writer.write("Time,Observed at collection,Policy,Devices,Rule number,Rule name,Current snapshot label,Change type,Actor,Field,Before,After,Collected at,Initial capture,Actor state,Actor reason,Time basis\r\n");
         while (true) {
             var batch = enrich(repository.rows(filter(request, cursor), cursor.ceiling(), scan));
             for (Row row : batch) {
@@ -224,7 +257,7 @@ public final class PolicyChangesService {
                     List<Object> cells = Arrays.asList(view.get("changedOn"), view.get("observedAtCollection"), view.get("policyName"),
                         mapper.writeValueAsString(view.get("targets")), view.get("number"), view.get("name"), view.get("currentSnapshotLabel"), view.get("changeType"), view.get("changedBy"),
                         c.get("field"), mapper.writeValueAsString(c.get("before")), mapper.writeValueAsString(c.get("after")),
-                        view.get("collectedAt"), view.get("initialCapture"));
+                        view.get("collectedAt"), view.get("initialCapture"), view.get("attributionState"), view.get("actorReason"), view.get("changedAtBasis"));
                     writer.write(String.join(",", cells.stream().map(PolicyChangesService::csvCell).toList())); writer.write("\r\n");
                 }
             }

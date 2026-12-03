@@ -250,7 +250,16 @@ const REASON_LABELS: Readonly<Record<string, string>> = {
   ROLE_VIEWS_DISAGREE: "The two members name different primaries",
   PAIR_IDENTITY_MISMATCH: "The recorded pair identity names other units",
   PAIR_IDENTITY_NOT_RECORDED: "No recorded pair identity for this pair yet",
-  UNEXPECTED_ROLES: "The roles after the switch are not the expected ones",
+  // Run-level stop codes of a failover run (worker stops): what happened, and what the operator may do next.
+  FAILOVER_TIMEOUT: "The former active member did not go down and hand over to its peer within the time allowed; check the role of both members before asking for another failover.",
+  RETURN_TIMEOUT: "The former active member did not rejoin as Standby within the time allowed after the return command; check the role of both members, and use Resume return step if the run offers it.",
+  UNEXPECTED_ROLES: "The members held roles the run did not expect after a step (possible preemption); check the role of both members before anything more is sent.",
+  RETURN_PREEMPTION_POSSIBLE: "The cluster is not in Active Up recovery mode, so the return step was stopped before it was sent; check the recovery mode on both members.",
+  OUTCOME_UNCERTAIN: "A command may have reached a device but its result could not be confirmed, and it is not sent again; check the role of both members on the devices, then release the incident.",
+  WINDOW_EXPIRED: "The approval window ended before the run could continue, so the run was stopped before its next command; request a new approval if the failover is still wanted.",
+  DISPATCH_OWNER_LOST: "The job running this failover lost its claim on the run and stopped; check the role of both members and any open incident before starting another failover.",
+  POLL_BUDGET_EXHAUSTED: "The run used its whole allowance of device reads and stopped before the return command was sent; the former active member may still be down, so check both members and use Resume return step if the run offers it.",
+  READINESS_WRITE_REFUSED: "A readiness run reached a command that changes a device and the gate refused it before it was sent; nothing was changed, and the run should be reported to the product owner.",
 };
 
 /** `READ_SIZE_BELOW_OFFSET` as plain words, `read size below offset`; only for codes a prefix already names. */

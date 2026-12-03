@@ -6,6 +6,7 @@ import { StatePanel } from "../shell/States";
 import { plural } from "../shell/plural";
 import { m3 } from "../theme/m3Theme";
 import { scheduleLabel } from "./PolicyRuleViewer";
+import { ScheduleStateLine } from "./ScheduleStateLine";
 import type { ContainerSummary } from "./PolicyScreen";
 
 /** Containers asked at once, containers searched at most, and objects kept per container. The server answers one container per call. */
@@ -86,7 +87,7 @@ export function PolicyObjectSearch({ containers, open }: { readonly containers: 
                   <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{hit.row.sourceName}{hit.total > PER_CONTAINER_SHOWN ? ` · ${hit.total - PER_CONTAINER_SHOWN} more here` : ""}</Typography></> : null}</TableCell>
                 <TableCell>{object.name}</TableCell>
                 <TableCell>{object.type}</TableCell>
-                <TableCell sx={{ maxWidth: 320 }}>{object.schedule ? scheduleLabel(object.schedule) : object.values?.join("; ") || "—"}</TableCell>
+                <TableCell sx={{ maxWidth: 320 }}>{object.schedule ? scheduleLabel(object.schedule) : object.values?.join("; ") || "—"}<ScheduleStateLine object={object} /></TableCell>
                 <TableCell align="right">{index === 0 && <Button size="small" aria-label={`Open ${hit.row.containerName}`} onClick={() => open(hit.row)}>Open container</Button>}</TableCell>
               </TableRow>
             )))}

@@ -196,7 +196,7 @@ final class FailoverCli {
             }
             case "failover-revoke-approval" -> {
                 Parsed p = parse(args, "failover-revoke-approval <approvalId> [--vendor " + EXEC_VENDORS + "]", 1, Set.of("--vendor"), Set.of());
-                yield write("POST", plane(p) + "/approvals/" + enc(opaque(p.positional.get(0))) + "/revoke", "{}");
+                yield revoke(plane(p) + "/approvals/" + enc(opaque(p.positional.get(0))) + "/revoke");
             }
             case "failover-start" -> start(args);
             case "failover-incident-release" -> {
@@ -332,6 +332,22 @@ final class FailoverCli {
 
     private int read(String path) throws IOException, InterruptedException {
         return finish(cli.call("GET", path, null));
+    }
+
+    private static final Map<String, String> REVOKE_WORDS = Map.of(
+            "ALREADY_USED", "The failover has already started, so the request can no longer be withdrawn.",
+            "ALREADY_REVOKED", "This request was already withdrawn.",
+            "NOT_FOUND", "This request no longer exists.");
+
+    /** The server's JSON answer is printed as sent; a withdrawal that did not happen also says why, in words, on stderr. */
+    private int revoke(String path) throws IOException, InterruptedException {
+        HttpResponse<byte[]> response = cli.call("POST", path, "{}");
+        int code = finish(response);
+        if (code == 0) {
+            String reason = NexusSessionCli.jsonString(new String(response.body(), StandardCharsets.UTF_8), "reason").orElse("");
+            if (REVOKE_WORDS.containsKey(reason)) System.err.println(reason + ": " + REVOKE_WORDS.get(reason));
+        }
+        return code;
     }
 
     private int write(String method, String path, String body) throws IOException, InterruptedException {

@@ -7,6 +7,8 @@ import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 import { KpiCard } from "../shell/KpiCard";
 import { StatePanel } from "../shell/States";
 import { Stamp } from "../shell/PresentedText";
+import { ChangeDiff } from "./ChangeDiff";
+import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time";
 
 const fields = ["name", "number", "enabled", "source", "destination", "service", "application", "action", "log", "comment", "extras", "container", "section", "parentRuleId"];
@@ -55,6 +57,16 @@ export function groupByCollection(rows: PolicyChangeRow[]): ChangeGroup[] {
 function groupLabel(group: ChangeGroup) {
   const counts = ["added", "modified", "removed"].map(type => [type, group.rows.filter(row => row.changeType === type).length] as const).filter(([, n]) => n > 0);
   return `${group.rows.length} ${group.rows.length === 1 ? "change" : "changes"}${counts.length ? ` (${counts.map(([type, n]) => `${n} ${type}`).join(", ")})` : ""}`;
+}
+/** The stored before/after values as the feed's wire lines (`- field: <JSON>` / `+ field: <JSON>`), so one diff component serves both screens. */
+export function diffLinesOf(row: PolicyChangeRow): { op: "-" | "+"; text: string }[] {
+  const lines: { op: "-" | "+"; text: string }[] = [];
+  for (const change of row.changes) {
+    const before = withFirewallNames(change.before, row.targetDevices), after = withFirewallNames(change.after, row.targetDevices);
+    if (before !== null && before !== undefined) lines.push({ op: "-", text: `${change.field}: ${JSON.stringify(before)}` });
+    if (after !== null && after !== undefined) lines.push({ op: "+", text: `${change.field}: ${JSON.stringify(after)}` });
+  }
+  return lines;
 }
 const renumberedOnly = (row: PolicyChangeRow) => row.changeType === "modified" && row.changedFields.length === 1 && row.changedFields[0] === "number";
 
@@ -166,20 +178,19 @@ export function PolicyChangesTab({ policies, devices, openRule }: { policies: Po
           </TableCell>
         </TableRow>
         {open(group) && group.rows.map(row => <TableRow key={row.revision}>
-          <TableCell><Stamp at={row.changedOn} />{row.observedAtCollection && <Typography variant="caption" display="block">Observed at collection</Typography>}</TableCell>
-          <TableCell>{row.policyName}<Typography variant="caption" display="block" title={row.targets.filter(t => t.serial).map(t => `${t.name}: ${t.serial}`).join("\n") || undefined}>{row.targets.map(t => t.name).join(", ") || "Unassigned"}</Typography></TableCell>
+          <TableCell><Stamp at={row.changedOn} />{row.observedAtCollection && <Typography variant="caption" display="block">Observed at collection</Typography>}
+            {row.changedAtBasis && <Typography variant="caption" display="block" data-time-basis={row.changedAtBasis}>{timeBasisWord(row.changedAtBasis)}</Typography>}</TableCell>
+          <TableCell>{row.policyName}<Typography variant="caption" display="block"><GatewayPill names={row.targets.map(t => t.name)} title={row.targets.filter(t => t.serial).map(t => `${t.name}: ${t.serial}`).join("\n") || undefined} /></Typography></TableCell>
           <TableCell><Button onClick={() => openRule(row.policyId, row.ruleId)}>{row.number ?? "?"} · {row.name || "Unnamed rule"}</Button>
             {row.currentSnapshotLabel && <Typography variant="caption" display="block">Current snapshot label; historical label unavailable</Typography>}
             {row.changeType === "removed" && <Typography variant="caption" display="block">Removed; current rule details may be unavailable</Typography>}</TableCell>
           <TableCell><Chip size="small" label={row.changeType} />
             {row.initialCapture && <Typography variant="caption" display="block">Initial capture</Typography>}
             {renumberedOnly(row) && <Typography variant="caption" display="block">Position only</Typography>}</TableCell>
-          <TableCell>{row.changedBy || "UNKNOWN (observed by collection)"}{row.actorState === "AMBIGUOUS" && <ActorCandidates revision={row.revision} />}</TableCell>
-          <TableCell><Box component="details"><Box component="summary" sx={{ cursor: "pointer" }}>{row.changedFields.join(", ") || "No field details"}</Box>
-            {row.changes.map((change, index) => <Stack key={index} gap={0.5} sx={{ my: 1 }}><Typography variant="caption">{change.field}</Typography>
-              <Chip size="small" variant="outlined" label={`Before: ${JSON.stringify(withFirewallNames(change.before, row.targetDevices)) ?? "UNKNOWN"}`} sx={{ maxWidth: 480, height: "auto", "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere" } }} />
-              <Chip size="small" label={`After: ${JSON.stringify(withFirewallNames(change.after, row.targetDevices)) ?? "UNKNOWN"}`} sx={{ maxWidth: 480, height: "auto", "& .MuiChip-label": { whiteSpace: "normal", overflowWrap: "anywhere" } }} />
-            </Stack>)}</Box></TableCell>
+          <TableCell>{row.attributionState
+            ? <ActorBadge name={row.actorName} state={row.attributionState} reason={row.actorReason} />
+            : row.changedBy || "UNKNOWN (observed by collection)"}{row.actorState === "AMBIGUOUS" && <ActorCandidates revision={row.revision} />}</TableCell>
+          <TableCell>{row.changes.length === 0 ? "No field details" : <ChangeDiff lines={diffLinesOf(row)} readable />}</TableCell>
         </TableRow>)}
       </Fragment>)}</TableBody>
     </Table></Box>}
