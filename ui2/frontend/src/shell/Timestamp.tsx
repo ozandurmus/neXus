@@ -47,7 +47,7 @@ export function Timestamp({ at, age = true, stacked = false, compact = false, se
           ? <Box component="span" sx={stacked
               ? { display: "block", color: m3.onSurfaceVar, fontFamily: "Roboto, sans-serif", fontSize: TYPE.label.fontSize, lineHeight: TYPE.label.lineHeight }
               : { ml: 0.75, color: m3.onSurfaceVar, fontFamily: "Roboto, sans-serif", fontSize: TYPE.label.fontSize }}>
-              {stacked ? relative : `· ${relative}`}
+              {stacked ? <><Box component="span" sx={{ position: "absolute", width: 1, height: 1, overflow: "hidden", clip: "rect(0 0 0 0)" }}>{" · "}</Box>{relative}</> : `· ${relative}`}
             </Box>
           : null}
       </Box>

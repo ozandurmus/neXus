@@ -67,7 +67,7 @@ async function openCard(id: string) {
   render(<ReportsScreen />);
   await screen.findByText("Executive weekly summary");
   const card = document.querySelector(`[data-report-card='${id}']`) as HTMLElement;
-  fireEvent.click(within(card).getByRole("button", { name: "Run & preview" }));
+  fireEvent.click(within(card).getByRole("button", { name: "Open report" }));
 }
 
 function choose(label: string, option: string) {

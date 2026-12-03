@@ -187,9 +187,9 @@ export function PathAnalysisPanel() {
             <Box component="button" type="submit" disabled={busy || reason !== null} data-testid="path-submit"
               sx={{ font: "inherit", fontWeight: 500, fontSize: 14, border: 0, cursor: busy || reason ? "default" : "pointer", borderRadius: `${RADIUS.button}px`, px: 3, height: 40,
                     bgcolor: m3.primary, color: m3.onPrimary, "&:disabled": { opacity: 0.6 } }}>
-              {busy ? "Evaluating…" : reason ? `Evaluate path · ${reason}` : "Evaluate path"}
+              {busy ? "Evaluating…" : "Evaluate path"}
             </Box>
-            <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>Up to 30 queries a minute. Each query is recorded with its verdict; the result itself is not stored.</Typography>
+            <Typography variant="body2" data-testid="path-submit-hint" sx={{ color: m3.onSurfaceVar }}>{reason ? `${reason}. ` : ""}Up to 30 queries a minute. Each query is recorded with its verdict; the result itself is not stored.</Typography>
           </Stack>
         </Stack>
       </Card>

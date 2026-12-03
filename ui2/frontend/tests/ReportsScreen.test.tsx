@@ -120,7 +120,7 @@ describe("Reports screen (Reports R1)", () => {
     render(<ReportsScreen />);
     await screen.findByText("Lifecycle and licensing");
     const rpt17Card = document.querySelector("[data-report-card='RPT-17']") as HTMLElement;
-    fireEvent.click(within(rpt17Card).getByRole("button", { name: "Run & preview" }));
+    fireEvent.click(within(rpt17Card).getByRole("button", { name: "Open report" }));
     expect(screen.queryByLabelText("Framework")).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText("Licences, subscriptions and support contracts")).toBeInTheDocument();
@@ -163,7 +163,7 @@ describe("Reports screen (Reports R1)", () => {
     await screen.findByText("Zone matrix segmentation evidence");
     const zmCard = document.querySelector("[data-report-card='ZM-01']") as HTMLElement;
     expect(within(zmCard).getByText("On screen · PDF · CSV")).toBeInTheDocument();
-    fireEvent.click(within(zmCard).getByRole("button", { name: "Run & preview" }));
+    fireEvent.click(within(zmCard).getByRole("button", { name: "Open report" }));
     expect(screen.getByRole("button", { name: "Generate PDF" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate CSV" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Generate XLSX" })).toBeNull();
@@ -173,7 +173,7 @@ describe("Reports screen (Reports R1)", () => {
     const calls = server();
     render(<ReportsScreen />);
     await screen.findByText("Executive weekly summary");
-    fireEvent.click(screen.getAllByRole("button", { name: "Run & preview" })[1]);
+    fireEvent.click(screen.getAllByRole("button", { name: "Open report" })[1]);
     expect(screen.getByLabelText("Framework")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Generate CSV" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/runs" && c.method === "POST")).toBe(true));

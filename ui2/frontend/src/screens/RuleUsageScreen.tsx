@@ -43,7 +43,7 @@ export function RuleUsageScreen() {
   return (
     <ScreenRoot screenType="tool">
       <ScreenHeader title="Rule object usage"
-        subtitle="Upload a log export and see, rule by rule, which objects carried traffic in that period and which never did. A log with a rule column finds its own policy." />
+        subtitle="Upload a log export for a period. Each row is matched to its rule in the stored policies, and every object of that rule is reported as used or not seen. A log with a rule column finds its own policy." />
       {catalog === null ? <StatePanel variant="empty" title="Reading the stored policies…" announce="status" />
         : failure ? (isRestricted(failure)
           ? <RestrictedPanel area="Rule object usage" />

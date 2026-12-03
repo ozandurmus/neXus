@@ -25,6 +25,7 @@ import {
 /** The tab indexes the screen switches to itself; the order is the `tabs` list below. */
 const TAB_MATRIX = 0;
 const TAB_VIOLATIONS = 1;
+const TAB_VERSIONS = 3;
 const TAB_COVERAGE = 5;
 
 /** What one load of the screen holds. `blocks` says whether this load asked for (and so shows) the raw blocks. */
@@ -167,9 +168,9 @@ export function ZoneMatrixScreen() {
           ) : null}
           {notice ? <Notice notice={notice} /> : null}
           <DraftBanner data={data} />
-          <CoverageStrip summary={summary} onOpenCoverage={() => setActiveTab(TAB_COVERAGE)} />
+          <CoverageStrip summary={summary} onOpenCoverage={activeTab === TAB_COVERAGE ? undefined : () => setActiveTab(TAB_COVERAGE)} />
           <M3Tabs ariaLabel="Zone matrix views" value={activeTab} onChange={setActiveTab} tabs={[
-            { label: "Matrix", panel: <MatrixTab {...common} summary={summary} onOpenCellViolations={openCellViolations} /> },
+            { label: "Matrix", panel: <MatrixTab {...common} summary={summary} onOpenCellViolations={openCellViolations} onOpenVersions={() => setActiveTab(TAB_VERSIONS)} /> },
             { label: "Violations", panel: <ViolationsTab summary={summary} pair={pair} onPairChange={setPair} /> },
             { label: "Zones", panel: <ZonesTab {...common} summary={summary} onShowBlocks={showBlocks} /> },
             { label: "Versions", panel: <VersionsTab {...common} summary={summary} /> },

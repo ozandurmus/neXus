@@ -93,10 +93,13 @@ function SegmentList({ openSegment }: { readonly openSegment: (id: string) => vo
   if (failure) return isRestricted(failure) ? <RestrictedPanel area="Cutover impact" />
     : <StatePanel variant="error" title="Cutover segments could not be read" body={cutoverFailureText(failure, "The segment list could not be loaded.")} />;
   return <Box>
-    <Stack direction="row" gap={1} alignItems="center" sx={{ mb: 1 }}>
-      <Button variant="outlined" disabled={!data.canManage || creating} onClick={() => setCreating(true)}>New segment</Button>
-      {!data.canManage && <Typography variant="caption" data-fact="role-lock">{ROLE_LOCK_LABEL}</Typography>}
-    </Stack>
+    <Box sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 1, px: 2, py: 1.5, mb: 2 }}>
+      <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
+        <Typography variant="subtitle1" component="h2">Cutover segments</Typography>
+        <Button variant="contained" disabled={!data.canManage || creating} onClick={() => setCreating(true)}>New segment</Button>
+      </Stack>
+      {!data.canManage && <Typography variant="caption" display="block" data-fact="role-lock" sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>{ROLE_LOCK_LABEL}</Typography>}
+    </Box>
     {creating && <SegmentForm onCancel={() => setCreating(false)} onSaved={openSegment} />}
     {data.segments.length === 0 ? <StatePanel variant="empty" title="No cutover segment yet"
         body="A segment names the address blocks being moved behind the fabric and the peers they talk to. Each assessment replays that segment's uploaded logs."

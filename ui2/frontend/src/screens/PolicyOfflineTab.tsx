@@ -185,7 +185,7 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
       {/* The whole upload in one line: file, columns, analyze. */}
       <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center" data-upload-line>
         {step(1, "File")}
-        <Button component="label" variant="outlined" disabled={busy}>Choose log export<input aria-label="SIEM CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void selectFile(e.target.files?.[0]); e.target.value = ""; }} /></Button>
+        <Button component="label" role={undefined} variant="outlined" disabled={busy}>Choose log export<input aria-label="SIEM CSV file" type="file" accept=".csv,.csv.gz,text/csv" hidden onChange={e => { void selectFile(e.target.files?.[0]); e.target.value = ""; }} /></Button>
         {file && <Typography component="span" data-file-name sx={{ overflowWrap: "anywhere" }}>{file.name}</Typography>}
         <Box component="span" aria-hidden sx={{ color: m3.onSurfaceVar }}>→</Box>
         {step(2, "Columns")}

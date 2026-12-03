@@ -261,12 +261,16 @@ export function readinessFact(rows: readonly CpFailoverSummary[] | null | undefi
     return { key: "readiness", label: "Readiness · Not read yet", tone: "neutral", href,
       title: row?.refusalReason ? readinessReasonLabel(row.refusalReason) : "No readiness check has been recorded for this cluster." };
   }
-  const { word, tone } = READINESS_WORDS[row.readiness.status] ?? { word: row.readiness.status, tone: "neutral" as Tone };
+  // A READY word with no observation behind it (no checks and a member list the server sent empty) is not a Ready: the Failover tab says "No observations yet".
+  const noObservations = row.readiness.status === "READY" && Array.isArray(row.readiness.checks) && row.readiness.checks.length === 0
+    && Array.isArray(row.members) && row.members.length === 0;
+  const status = noObservations ? "UNKNOWN" : row.readiness.status;
+  const { word, tone } = READINESS_WORDS[status] ?? { word: status, tone: "neutral" as Tone };
   // A Ready word takes the age's colour from the one freshness scale (B1): amber 24-72 h, red over 72 h.
   const level = freshnessOf(row.readiness.observedAt, now);
   const stale = level === "ageing" || level === "stale";
   const effectiveTone: Tone = tone === "ok" && stale ? FRESHNESS_ROLE[level] : tone;
-  const reason = row.readiness.status === "NOT_READY" ? readinessReasonLabel(row.readiness.stopCode ?? row.readiness.failedCheck) : null;
+  const reason = noObservations ? "No observations yet" : row.readiness.status === "NOT_READY" ? readinessReasonLabel(row.readiness.stopCode ?? row.readiness.failedCheck) : null;
   return {
     key: "readiness",
     label: `Readiness ${word} · ${relativeAge(row.readiness.observedAt, now)}`,

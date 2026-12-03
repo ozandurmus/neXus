@@ -1,6 +1,6 @@
 import { useGate } from "../shell/JobWindow";
 import { PRODUCT_NAME } from "../brand/product";
-import { BackupAttempts, LatestAttemptCell, latestAttemptTime, useLatestBackupAttempts, type LatestAttempt } from "./BackupAttempts";
+import { BackupAttempts, LatestAttemptCell, isFailedAttempt, latestAttemptTime, useLatestBackupAttempts, type LatestAttempt } from "./BackupAttempts";
 import { DeviationChip, ValidationChip, deviationState, isArchiveManifestComplete } from "./backupWords";
 import { BackupStoreQuotaCard } from "./BackupStoreQuotaCard";
 import { BackupDeviationCard, MajorDeviationDrawer, majorDeviceIds } from "./BackupDeviationCard";
@@ -563,7 +563,8 @@ export function BackupScreen() {
       </Dialog>
 
       {/* Metric Cards, above the table (UI review 2026-10-18, F-4: the totals frame the list, they are read before it; the PO's 2026-09-24 placement below the table is superseded): a figure or the word for why there is none (UI review 2026-09-23) */}
-      <MetricGrid>
+      {/* Five cards: a 5-across minimum width keeps the quota card in the row instead of alone on a second one. */}
+      <MetricGrid minCard={200}>
         <MetricCard title="Targets with a stored backup" value={storeCounts ? storeCounts.targetsWithArchive : null}
           unit={storeCounts ? `of ${storeCounts.targets} targets` : undefined}
           detail={storeCounts && storeCounts.archivedNotTarget > 0
@@ -1017,7 +1018,7 @@ export function BackupScreen() {
 
 
 /** The show chips; `large` (Product Owner, 2026-11-02) is the rows whose latest archive is unusually large for its vendor. */
-type Show = "all" | "targets" | "without_archive" | "large";
+type Show = "all" | "targets" | "without_archive" | "large" | "failed";
 
 /** The fleet table pages at this many rows (UI review 2026-10-18, F-4: 131 targets were one scrolling block). */
 export const BACKUP_PAGE_SIZE = 50;
@@ -1076,8 +1077,8 @@ const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", 
 const ONE_LINE = { whiteSpace: "nowrap" } as const;
 /** The fleet table's columns and their share of the width (R3): percentages, so the table fills the card at 1440 and scrolls below 1100. */
 export const FLEET_COLUMNS: ReadonlyArray<readonly [string, string]> = [
-  ["Device", "16%"], ["Model · version", "13%"], ["Cluster", "10%"], ["Target", "9%"], ["Latest archive", "9%"], ["Size", "9%"],
-  ["Validation", "10%"], ["Deviation", "10%"], ["Latest attempt", "11%"], ["Actions", "3%"],
+  ["Device", "14%"], ["Model · version", "11%"], ["Cluster", "12%"], ["Target", "8%"], ["Latest archive", "11%"], ["Size", "8%"],
+  ["Validation", "10%"], ["Deviation", "10%"], ["Latest attempt", "13%"], ["Actions", "3%"],
 ];
 
 /** One fleet row: the enrolled device, the newest archive the store holds for it, and the time of its latest backup attempt once read. */
@@ -1329,6 +1330,10 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
     const medians = vendorMedianSizes(fleet);
     return new Map(fleet.flatMap((f) => { const flag = largeBackupFlag(f, medians); return flag ? [[f.deviceId, flag] as const] : []; }));
   }, [fleet]);
+  // Devices whose latest backup attempt failed (the same words and tone the Latest attempt cell prints).
+  // Until every attempt has been read (or when a read failed) the failed count is unknown, never zero.
+  const failedKnown = rows.every(({ id }) => { const a = attempts.get(id); return a !== "loading" && a !== "error"; });
+  const failedIds = new Set(rows.filter(({ id, item }) => isFailedAttempt(attempts.get(id), isArchiveManifestComplete(item))).map((r) => r.id));
   const q = search.trim().toLowerCase();
   // The "Large backups" chip shows the largest first unless a header was clicked; the other chips keep hostname order.
   const order: TableSort | null = sort.sort ?? (show === "large" ? { key: "size", direction: "desc" } : null);
@@ -1336,6 +1341,7 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
     if (show === "targets" && !summary?.backup_target) return false;
     if (show === "without_archive" && (!summary?.backup_target || item !== null)) return false;
     if (show === "large" && !largeById.has(id)) return false;
+    if (show === "failed" && failedKnown && !failedIds.has(id)) return false;
     if (!q) return true;
     return [summary?.hostname, summary?.model, summary?.cluster_member_ref, summary?.software_version, item?.name, summary?.device_id ?? item?.deviceId]
       .some((f) => (f ?? "").toLowerCase().includes(q));
@@ -1347,8 +1353,8 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
   const safePage = Math.min(page, pageCount - 1);
   const pageRows = shown.slice(safePage * BACKUP_PAGE_SIZE, (safePage + 1) * BACKUP_PAGE_SIZE);
 
-  const chip = (value: Show, label: string, count: number, title?: string) => (
-    <Chip key={value} clickable size="small" label={`${label} · ${count}`} onClick={() => setShow(value)} title={title}
+  const chip = (value: Show, label: string, count: number | null, title?: string) => (
+    <Chip key={value} clickable size="small" label={`${label} · ${count ?? "—"}`} onClick={() => setShow(value)} title={title}
       sx={{ bgcolor: show === value ? m3.primaryContainer : m3.scLow, color: show === value ? m3.onPrimaryContainer : m3.onSurface,
             fontWeight: show === value ? 600 : 400, border: `1px solid ${m3.outlineVar}` }} />
   );
@@ -1369,6 +1375,8 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
             : `Every enrolled device (${counts.enrolled}) can be backed up`)}
           {chip("targets", "Targets", targetCount)}
           {chip("without_archive", "Targets without archive", withoutArchive)}
+          {chip("failed", "Failed", failedKnown ? failedIds.size : null,
+            failedKnown ? "Devices whose latest backup attempt failed" : "Latest backup attempts are not all read yet (or could not be read): the failed count is unknown")}
           {chip("large", "Large backups", largeById.size,
             "Devices whose latest archive is at least 10x their vendor's fleet median and at least 1 GiB; largest first")}
           <TextField size="small" placeholder="Filter devices, clusters, models…" value={search} onChange={(e) => setSearch(e.target.value)}
@@ -1394,7 +1402,7 @@ function BackupFleetTable({ version, onTargetChanged, fleet, fleetLoaded, fleetE
         <TableContainer sx={{ maxHeight: "70vh", overflowX: "auto" }}>
           {/* Fixed column widths (post-release review 2026-10-18, R3): LATEST ATTEMPT keeps its room, a long value clips
               inside its own cell with the full text on hover, and the two time columns show the age with the exact stamp on hover. */}
-          <Table size="small" stickyHeader data-backup-fleet sx={{ tableLayout: "fixed", minWidth: 1100, "& td, & th": { px: 1, overflow: "hidden", textOverflow: "ellipsis", ...ONE_LINE }, "& td:first-of-type, & th:first-of-type": { pl: 2 }, "& td:last-of-type, & th:last-of-type": { pr: 1 } }}>
+          <Table size="small" stickyHeader data-backup-fleet sx={{ tableLayout: "fixed", minWidth: 1240, "& td, & th": { px: 1, overflow: "hidden", textOverflow: "ellipsis", ...ONE_LINE }, "& td:first-of-type, & th:first-of-type": { pl: 2 }, "& td:last-of-type, & th:last-of-type": { pr: 1 } }}>
             <colgroup>
               {FLEET_COLUMNS.map(([name, width]) => <col key={name} style={{ width }} />)}
             </colgroup>

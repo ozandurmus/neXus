@@ -201,7 +201,7 @@ function CaseCard({ row, bundlesKnown, readAt }: { readonly row: CaseRow; readon
         <Box component="a" href={CASE_ACTION_HREFS.newCapture} sx={linkSx}>New capture (standard view)</Box>
         <Box component="a" href={CASE_ACTION_HREFS.diagnostics} sx={linkSx}>Run diagnostics (standard view)</Box>
         <Box component="a" href={CASE_ACTION_HREFS.bundle} sx={linkSx}>Create bundle (standard view)</Box>
-        <Box component="a" href={CASE_ACTION_HREFS.sanitiser} sx={linkSx}>Sanitise a file (standard view)</Box>
+        <Box component="a" href={CASE_ACTION_HREFS.sanitiser} sx={linkSx}>Sanitize a file (standard view)</Box>
       </Box>
     </EstateCard>
     </Box>
@@ -216,7 +216,7 @@ export function EstateCasesScreen() {
       <Box>
         <Box sx={{ fontSize: 11, letterSpacing: ".09em", textTransform: "uppercase", fontWeight: 650, color: ev.ink3 }}>Cases</Box>
         <Box component="h1" sx={{ m: 0, fontSize: 26, lineHeight: 1.2, fontWeight: 650 }}>
-          Captures, sanitiser, diagnostics and bundles per case
+          Captures, sanitizer, diagnostics and bundles per case
         </Box>
         <Box sx={{ color: ev.ink2, mt: 0.5, maxWidth: 780 }}>
           Read-only, newest case first. Every action opens the standard view. Sanitiser and diagnostics runs are not recorded

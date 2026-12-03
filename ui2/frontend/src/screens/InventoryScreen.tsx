@@ -1313,7 +1313,7 @@ export function InventoryScreen() {
 
   if (lifecycleView) return <ScreenRoot screenType="list">
     <ScreenHeader title="Lifecycle and security" subtitle="End of support, licenses, support contracts and Live Patch"
-      actions={<M3Button emphasis="tonal" onClick={() => showLifecycle(false)}>Back to inventory</M3Button>} />
+      actions={<M3Button emphasis="tonal" onClick={() => showLifecycle(false)}>Back to Devices</M3Button>} />
     <LifecycleScreen />
   </ScreenRoot>;
 
