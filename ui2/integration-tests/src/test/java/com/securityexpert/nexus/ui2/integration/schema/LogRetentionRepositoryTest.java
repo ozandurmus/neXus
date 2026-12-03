@@ -33,7 +33,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository
 import com.securityexpert.nexus.ui2.service.logdetect.LogRetentionService;
 
 /**
- * The retention pass of the log detection engine on PostgreSQL (design 8.5, V295): evidence rows older than 30 days roll up to
+ * The retention pass of the log detection engine on PostgreSQL (design 8.5, V300): evidence rows older than 30 days roll up to
  * days with equal sums, nothing newer is touched, findings, actions, coverage and roll-ups go at 180 days while an OPEN finding
  * stays, the pass is idempotent, a failed batch leaves the earlier batches whole, and a rolled day is not counted twice by a
  * re-index. Synthetic values only; the clock is fixed so every boundary is exact.
@@ -377,7 +377,7 @@ class LogRetentionRepositoryTest {
     void theRetentionMigrationRunsTwiceInsideOneRolledBackTransactionAndHoldsNoLineColumn() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_retention_dry_run")) {
             fixture.runFlyway();
-            String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V295__log_event_count_daily.sql"));
+            String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V300__log_event_count_daily.sql"));
             try (var db = fixture.migrateConnection()) {
                 db.setAutoCommit(false);
                 try (var st = db.createStatement()) {

@@ -16,7 +16,7 @@ import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 /**
- * {@link LogRetentionRepository} over V272 and V295. Plain, parameterised SQL. Each batch is one statement, or one
+ * {@link LogRetentionRepository} over V272 and V300. Plain, parameterised SQL. Each batch is one statement, or one
  * transaction of two statements, that moves counts and removes the rows it moved together, so a failure rolls the batch back
  * and the earlier batches stay consistent. Rows locked by an index pass ({@code for update skip locked}) are skipped, never
  * waited for, so the pass cannot hold the indexer up. Every removal (findings, action rows, daily roll-up rows and coverage

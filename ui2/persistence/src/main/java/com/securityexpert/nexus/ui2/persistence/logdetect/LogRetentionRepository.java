@@ -5,7 +5,7 @@ import java.time.LocalDate;
 import java.util.List;
 
 /**
- * The storage port of the log detection retention pass (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 8.5, V295).
+ * The storage port of the log detection retention pass (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 8.5, V300).
  * Every method is one bounded batch in its own transaction: a failed batch leaves the batches before it committed and the
  * tables consistent, because a batch moves counts and removes the rows it moved in the same statement. Counters, days and
  * table names only: no device name, token, pointer or line crosses this port.
