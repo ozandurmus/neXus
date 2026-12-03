@@ -1071,6 +1071,15 @@
       "priority": "P1",
       "target": "violationFilters.matchesFirstObserved",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__budget_panel",
+      "category": "engineering",
+      "title": "Log detection: alert budget counters on the phases card",
+      "status": "done",
+      "priority": "P2",
+      "target": "LogAlertBudgetCard in LogDetectionCatalogPanel",
+      "note": ""
     }
   ]
 }

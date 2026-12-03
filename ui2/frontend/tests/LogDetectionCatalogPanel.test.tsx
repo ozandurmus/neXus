@@ -45,6 +45,15 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => {
   };
 });
 
+vi.mock("../src/components/settings/logBudgetApi", () => ({
+  getLogAlertBudget: vi.fn().mockResolvedValue({
+    enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], p2_enabled: false, time_basis: "DEVICE_LOCAL",
+    window_days: 28, counts: "findings of ATTENTION or higher (not suppressed) per device-week and fleet-day, over devices with coverage",
+    devices_with_coverage: 3, median_device_week: 0, p95_device_week: 1, max_fleet_day: 2, critical_total: 0,
+    budget: { median_device_week: 1, p95_device_week: 5, fleet_day: 20, status: "PROVISIONAL" }, within_budget: true, evaluable: true,
+  }),
+}));
+
 const storedSettings: LogDetectionSettings = {
   enabled: true,
   shadow_until: null,

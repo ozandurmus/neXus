@@ -421,6 +421,7 @@
     "log_detection_engine_design_open_questions__expected_windows_upgrade_install": "java_feature",
     "log_detection_engine_design_open_questions__upgrade_novelty": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
+    "log_detection_p1_shadow_validation__budget_panel": "java_feature",
     "log_detection_p1_shadow_validation__finding_time_lines": "java_feature",
     "sar_parser_nonnumeric_cpu_row_lost": "java_debt",
     "zone_matrix_step_6b_evidence_report_wiring": "java_feature",
