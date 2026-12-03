@@ -1143,6 +1143,24 @@
       "priority": "P2",
       "target": "PolicyController hygiene.csv pattern",
       "note": ""
+    },
+    {
+      "id": "asa_fortinet_cluster_view__failover_pair_verdict",
+      "category": "vendor",
+      "title": "Failover screens for Cisco ASA and FortiGate pairs: the HA pair verdict on every readiness row and in the failover detail, and the Failover tab on the cluster page (read-only)",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "PO priority 5",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__afd6_report_asa_fgt",
+      "category": "policy",
+      "title": "Zone matrix AFD-6: evidence report states ASA / FortiGate limitations and scope, masked",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT.md Amendment 2026-11-30 A.5 step 6",
+      "note": ""
     }
   ]
 }

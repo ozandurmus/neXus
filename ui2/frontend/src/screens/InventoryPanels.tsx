@@ -43,7 +43,7 @@ import { PLATFORM_IDENTITY_OPEN_KEY, PlatformIdentityPanel, PlatformIdentityPane
 import { DeviceSoftwareHistory } from "./SoftwareHistoryPanel";
 import { usePreferenceFlag } from "../shell/preference";
 import { FRESH_UNDER_MS } from "../shell/freshness";
-import { HeaderStateRow, READINESS_VENDORS, backupFact, backupsHref, clusterCompareFact, clusterComplianceFact, clusterConfigChangedFact, complianceFact, configChangedFact, readinessFact, useMemberHeaderReads } from "./HeaderStatePills";
+import { HeaderStateRow, READINESS_VENDORS, clusterReadinessRow, backupFact, backupsHref, clusterCompareFact, clusterComplianceFact, clusterConfigChangedFact, complianceFact, configChangedFact, readinessFact, useMemberHeaderReads } from "./HeaderStatePills";
 import { ClusterInterfacesPanel, ClusterInterfacesTable, ClusterMembersMarker, ClusterRoutesPanel, ClusterRoutesTable, PHYSICAL_GROUP_LABEL } from "./InventoryClusterPanels";
 export { ClusterInterfacesPanel, ClusterRoutesPanel, ClusterMembersMarker, ROUTES_PAGE_SIZE } from "./InventoryClusterPanels";
 import { CollectNowButton, describeApiError } from "./InventoryCollectMenu";
@@ -1853,10 +1853,39 @@ export function ClusterDetailPanels({
           }] : []),
           ...(firstMember && (firstMember.vendor_hint === "check_point" || firstMember.vendor_hint === "palo_alto")
             ? [{ label: "Failover", panel: <CpFailoverPanel memberDeviceId={firstMember.device_id} vendor={firstMember.vendor_hint} /> }] : []),
+          // Cisco ASA and FortiGate: the same detail the Operations drawer mounts (PO priority 5), readiness only; nothing is executed here.
+          ...(firstMember && (firstMember.vendor_hint === "cisco_asa" || firstMember.vendor_hint === "fortinet")
+            ? [{ label: "Failover", panel: <PairFailoverTab clusterRef={clusterRef} memberDeviceId={firstMember.device_id} vendor={firstMember.vendor_hint} /> }] : []),
         ]}
       />
     </Stack>
   );
+}
+
+/**
+ * The Failover tab of a Cisco ASA or FortiGate cluster: mounted under the same condition as the Operations drawer (readiness is not
+ * known to be unavailable), reading the failover summary only once the tab is opened so the pair verdict reaches the detail header.
+ * When the summary says readiness is not available the tab says so in words; a summary that could not be read is not "not available".
+ */
+function PairFailoverTab({ clusterRef, memberDeviceId, vendor }: {
+  readonly clusterRef: string; readonly memberDeviceId: string; readonly vendor: "cisco_asa" | "fortinet";
+}) {
+  const summary = useFetchOnMount<CpFailoverSummary[] | null>(() => listCpFailoverSummary(), () => "Readiness unavailable.");
+  const label = vendor === "cisco_asa" ? "Cisco ASA" : "FortiGate";
+  const usable = summary.error === null && Array.isArray(summary.data) ? summary.data : null;
+  const own = clusterReadinessRow(usable, clusterRef);
+  if (own?.readinessAvailable === false) {
+    return <Typography variant="body2" data-failover-unavailable role="status">
+      Readiness is not available yet for {label} pairs, so there is no failover detail to show. The pair is listed; nothing is assumed about its health.</Typography>;
+  }
+  if (summary.data === null && summary.error === null) {
+    return <Typography variant="body2" data-failover-loading role="status" sx={{ color: m3.onSurfaceVar }}>Reading the pair verdict…</Typography>;
+  }
+  return <>
+    {summary.error && <Typography variant="caption" role="status" sx={{ color: m3.onSurfaceVar }}>
+      The pair verdict could not be read ({summary.error}); the pair state below is not reported.</Typography>}
+    <CpFailoverPanel memberDeviceId={memberDeviceId} vendor={vendor} summaryRows={usable ?? []} onSummaryStale={summary.refresh} />
+  </>;
 }
 
 const BACKUP_REASON_MIN = 8;

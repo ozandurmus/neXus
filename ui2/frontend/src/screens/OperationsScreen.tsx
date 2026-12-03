@@ -255,7 +255,7 @@ export function OperationsScreen() {
     }
   };
 
-  const reloadSummary = () => { loadSummary(); };
+  const reloadSummary = useCallback(() => { loadSummary(); }, [loadSummary]);
   // UI review 2026-11-05, B3: the job figures belong to the Jobs tab, the readiness figure to HA and failover.
   const jobKpis = (
     <MetricGrid>
@@ -324,7 +324,7 @@ export function OperationsScreen() {
           || (["cisco_asa", "fortinet"].includes(selected.members[0].vendor_hint) && selectedReadinessRow?.readinessAvailable !== false)) ?
           <CpFailoverPanel key={selectedCluster} memberDeviceId={selected.members[0].device_id}
             vendor={selected.members[0].vendor_hint as "check_point" | "palo_alto" | "cisco_asa" | "fortinet"} initialUnitId={expandedUnit}
-            summaryRows={selectedReadinessRows} incidents={sharedIncidents} />
+            summaryRows={summaryFailure ? [] : selectedReadinessRows} incidents={sharedIncidents} onSummaryStale={reloadSummary} />
           : <StatePanel variant="empty" title={readinessReasonLabel("UNSUPPORTED_MODE")} body={selected?.members[0]?.vendor_hint === "fortinet" && selectedReadinessRow?.readinessAvailable ? "FortiGate clusters are evaluated for readiness only, from the enrolled address (as the primary reports); failover is not offered." : selected?.members[0]?.vendor_hint === "cisco_asa" ? (selectedReadinessRow?.readinessAvailable ? "Cisco ASA pairs are evaluated for readiness only; failover is not offered." : "Readiness is not available yet for Cisco ASA pairs.") : "Failover and readiness detail are offered for Check Point and Palo Alto clusters only."} code="UNSUPPORTED_MODE" />}
       </>}
     </Drawer>

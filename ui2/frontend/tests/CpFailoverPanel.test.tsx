@@ -555,3 +555,66 @@ it("without an incidents prop, releasing from the run view clears the incident l
   await waitFor(() => expect(screen.queryByRole("group", { name: "Failover incident run-opaque" })).toBeNull());
   expect(document.querySelector("[data-run-release-incident]")).toBeNull();
 });
+
+// ---- PO priority 5 (2026-12-01): the HA pair verdict in the header of an ASA / FortiGate failover detail ----
+const pairFacts = (vendor: string, extra: Record<string, unknown> = {}) => ({ vendor, state: "HEALTHY", reason: null, sync: "UNKNOWN", syncReason: "NOT_COLLECTED", syncObservedAt: null,
+  syncBasis: null, members: [{ device_id: "opaque-1", role: "active" }, { device_id: "opaque-2", role: "standby" }], ...extra });
+const pairSummary = (vendor: string, haView?: unknown) => [{ ...unit, vendor, activeWindow: false, lastRunState: null, lastRunOutcome: null, lastRunAt: null, canRunReadiness: true,
+  readinessAvailable: true, readiness: null, ...(haView ? { haView } : {}) }] as never;
+const pairPanel = (vendor: "cisco_asa" | "fortinet" | "check_point" | "palo_alto", summaryRows?: never) => {
+  api.units.mockResolvedValue([{ ...unit, vendor, canApprove: false, canStart: false, canSchedule: false, canRunReadiness: true,
+    ...(vendor === "cisco_asa" || vendor === "fortinet" ? { failoverRefusal: "FAILOVER_VENDOR_NOT_AVAILABLE" } : {}) }]);
+  return render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" vendor={vendor} summaryRows={summaryRows} /></ThemeProvider>);
+};
+it.each(["cisco_asa", "fortinet"] as const)("the %s detail header carries the pair verdict of the cluster's summary row", async vendor => {
+  const { container } = pairPanel(vendor, pairSummary(vendor, pairFacts(vendor)));
+  await screen.findByText(/Failover execution not enabled/);
+  const header = container.querySelector("[data-failover-detail-header]") as HTMLElement;
+  const pair = header.querySelector(`[data-ha-pair='${vendor}']`) as HTMLElement;
+  expect(pair).not.toBeNull();
+  expect(within(pair).getByText("Pair healthy")).toBeInTheDocument();
+  expect(pair.querySelectorAll("[data-ha-member]")).toHaveLength(2);
+  expect(screen.getByText(`Failover execution not enabled for ${vendor === "cisco_asa" ? "Cisco ASA" : "FortiGate"}`)).toBeInTheDocument();
+});
+it("a degraded pair is degraded in the detail header, with the reason in words", async () => {
+  const { container } = pairPanel("cisco_asa", pairSummary("cisco_asa", pairFacts("cisco_asa", { state: "DEGRADED", reason: "ROLES_NOT_COMPLEMENTARY" })));
+  await screen.findByText(/Failover execution not enabled/);
+  const pair = container.querySelector("[data-failover-detail-header] [data-ha-pair]") as HTMLElement;
+  expect(pair).toHaveTextContent("Pair degraded");
+  expect(pair).toHaveTextContent("Both members report the same role");
+  expect(pair).not.toHaveTextContent("Pair healthy");
+});
+it.each([["no summary rows were passed", undefined], ["the summary row carries no pair facts", pairSummary("fortinet")]] as const)(
+  "a FortiGate detail where %s says the pair state is unknown, never healthy", async (_why, rows) => {
+    const { container } = pairPanel("fortinet", rows as never);
+    await screen.findByText(/Failover execution not enabled/);
+    const pair = container.querySelector("[data-failover-detail-header] [data-ha-pair]") as HTMLElement;
+    expect(pair).toHaveTextContent("Pair state unknown");
+    expect(pair).not.toHaveTextContent("Pair healthy");
+  });
+it("a readiness run newer than the listed one asks the owner of the pair facts to re-read them, so the header verdict is not left stale", async () => {
+  const stale = vi.fn();
+  api.runs.mockResolvedValue([readinessSummary]); api.detail.mockResolvedValue(finishedReadiness("2026-10-06T09:30:00Z"));
+  render(<ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" initialUnitId={unit.unitId} summaryRows={[]} onSummaryStale={stale} /></ThemeProvider>);
+  await waitFor(() => expect(stale).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(api.units).toHaveBeenCalledTimes(2));
+});
+it("a parent re-render with a new onSummaryStale identity does not re-read the failover endpoints", async () => {
+  api.runs.mockResolvedValue([readinessSummary]); api.detail.mockResolvedValue(finishedReadiness("2026-10-06T09:30:00Z"));
+  const tree = (cb: () => void) => <ThemeProvider theme={m3Theme}><CpFailoverPanel memberDeviceId="opaque-1" initialUnitId={unit.unitId} summaryRows={[]} onSummaryStale={cb} /></ThemeProvider>;
+  const first = vi.fn(), second = vi.fn();
+  const view = render(tree(first));
+  await waitFor(() => expect(first).toHaveBeenCalledTimes(1));
+  await waitFor(() => expect(api.units).toHaveBeenCalledTimes(2));
+  const units = api.units.mock.calls.length, runs = api.runs.mock.calls.length, incidents = api.incidents.mock.calls.length;
+  view.rerender(tree(second)); view.rerender(tree(vi.fn()));
+  await act(async () => { await new Promise(r => setTimeout(r, 50)); });
+  expect(api.units).toHaveBeenCalledTimes(units); expect(api.runs).toHaveBeenCalledTimes(runs); expect(api.incidents).toHaveBeenCalledTimes(incidents);
+  expect(first).toHaveBeenCalledTimes(1); expect(second).not.toHaveBeenCalled();
+});
+it.each(["check_point", "palo_alto"] as const)("a %s detail header carries no pair verdict (unchanged)", async vendor => {
+  const { container } = pairPanel(vendor, pairSummary(vendor, pairFacts(vendor)));
+  await screen.findByLabelText(/failover$/);
+  await waitFor(() => expect(container.querySelector("[data-failover-detail-header]")).not.toBeNull());
+  expect(container.querySelector("[data-ha-pair]")).toBeNull();
+});
