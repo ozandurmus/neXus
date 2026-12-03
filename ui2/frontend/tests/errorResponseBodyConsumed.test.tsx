@@ -10,7 +10,10 @@ import { m3Theme } from "../src/theme/m3Theme";
  * 2026-11-15: an error response whose body is never read leaves the Chrome request pending when the response carries
  * Cache-Control: no-store. Every `!response.ok` / 403 branch in these modules must read or cancel the body.
  */
-const MODULES = ["src/auth/adminApi.ts", "src/screens/CustomRolesPanel.tsx"];
+/** The API client family (module step 3 split adminApi.ts into the shared request path and one file per module). */
+const MODULE_API_FILES = Object.keys(import.meta.glob("../src/modules/*/api.ts")).map((key) => key.slice("../".length)).sort();
+const API_CLIENT_FILES = ["src/auth/apiClient.ts", ...MODULE_API_FILES];
+const MODULES = [...API_CLIENT_FILES, "src/screens/CustomRolesPanel.tsx"];
 const CONSUMES = /\.(text|json|blob|arrayBuffer|formData)\(|body\?*\.cancel\(/;
 const BRANCH = /!response\.ok|response\.status === 403/g;
 
@@ -46,10 +49,15 @@ describe("error response bodies are consumed", () => {
         if (CONSUMES.test(branchBody(source, index)) || readBefore(source, index)) continue;
         offenders.push(`${module}:${source.slice(0, index).split("\n").length}`);
       }
-      expect(found).toBeGreaterThan(0);
+      if (!API_CLIENT_FILES.includes(module)) expect(found).toBeGreaterThan(0);
       expect(offenders).toEqual([]);
     });
   }
+
+  it("the API client family as a whole still has error branches to check", () => {
+    const branches = API_CLIENT_FILES.reduce((sum, file) => sum + [...readFileSync(file, "utf8").matchAll(BRANCH)].length, 0);
+    expect(branches).toBeGreaterThan(0);
+  });
 
   it("the lint itself flags a branch that returns without consuming the body", () => {
     const source = 'if (!response.ok) {\n  return null;\n}\nreturn await response.json();';

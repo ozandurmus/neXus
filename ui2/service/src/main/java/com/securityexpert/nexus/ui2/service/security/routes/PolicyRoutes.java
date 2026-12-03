@@ -1,0 +1,112 @@
+package com.securityexpert.nexus.ui2.service.security.routes;
+
+import java.util.Map;
+
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+
+/**
+ * The policy module's part of the route-to-action map (FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3): the route prefixes ui2/MODULE_MAP.yaml gives this module.
+ * {@link ModuleRoutes} merges every module's map at startup and refuses a route two modules both declare;
+ * {@code ModuleRoutesTest} checks each route against its owning module in ui2/MODULE_MAP.yaml. A new route of this module
+ * is added here, and its decision rows land in {@code route-authorization-policy.golden.txt}.
+ */
+public final class PolicyRoutes {
+
+    public static final String MODULE = "policy";
+
+    public static final Map<String, String> ACTION_ID_BY_ROUTE = Map.ofEntries(
+            // Zone matrix, delivery step 1 (ZONE_MATRIX_CONTRACT.md section 3.4, FROZEN 2026-11-13). The blocks view
+            // (?blocks=1) and the lookup are checked again in the controller against zone_matrix_zones_read.
+            Map.entry("GET /api/v2/zone-matrix/versions", ActionRegistry.ZONE_MATRIX_READ),
+            Map.entry("GET /api/v2/zone-matrix/versions/*", ActionRegistry.ZONE_MATRIX_READ),
+            Map.entry("GET /api/v2/zone-matrix/draft", ActionRegistry.ZONE_MATRIX_READ),
+            Map.entry("POST /api/v2/zone-matrix/lookup", ActionRegistry.ZONE_MATRIX_ZONES_READ),
+            Map.entry("POST /api/v2/zone-matrix/draft/zones", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("PUT /api/v2/zone-matrix/draft/zones/*", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/zones/*/delete", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/discard", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/publish", ActionRegistry.ZONE_MATRIX_PUBLISH),
+            // Zone matrix, delivery step 2 (sections 3.4, 4 and 6.1): the matrix, the template and reference confirmation.
+            Map.entry("GET /api/v2/zone-matrix/template", ActionRegistry.ZONE_MATRIX_READ),
+            Map.entry("POST /api/v2/zone-matrix/draft/cells", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/cells/clear", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/default", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/service-sets", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/service-sets/delete", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/template-import", ActionRegistry.ZONE_MATRIX_EDIT),
+            Map.entry("POST /api/v2/zone-matrix/draft/cells/confirm-reference", ActionRegistry.ZONE_MATRIX_REFERENCE_CONFIRM),
+            // Zone matrix, delivery step 3 (sections 3.4, 5 and 10.1): stored-policy catalogue and on-demand evaluation.
+            Map.entry("GET /api/v2/zone-matrix/policies", ActionRegistry.ZONE_MATRIX_READ),
+            Map.entry("POST /api/v2/zone-matrix/evaluate", ActionRegistry.ZONE_MATRIX_EVALUATE),
+            // Zone matrix, delivery step 4b-2 (section 5.1): the on-demand durable run, same action as the evaluation.
+            Map.entry("POST /api/v2/zone-matrix/runs", ActionRegistry.ZONE_MATRIX_EVALUATE),
+            // Zone matrix, delivery step 4b-2b (sections 7.1 and 7.2): the read-only stored summary; names masked in the controller.
+            Map.entry("GET /api/v2/zone-matrix/summary", ActionRegistry.ZONE_MATRIX_READ),
+            // Zone matrix, delivery step 4b-2 (sections 3.4, 7.1 and 8.1): the audited witness read of one stored finding;
+            // replay_viewer is refused in the controller too, whatever other role it holds.
+            Map.entry("GET /api/v2/zone-matrix/findings/*/witness", ActionRegistry.ZONE_MATRIX_ZONES_READ),
+            // PO record 2026-11-03 D-8 (path analysis A3): topology read, overrides, rebuild.
+            Map.entry("GET /api/v2/topology", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("GET /api/v2/topology/overrides", ActionRegistry.TOPOLOGY_READ),
+            Map.entry("POST /api/v2/topology/overrides", ActionRegistry.TOPOLOGY_OVERRIDE_WRITE),
+            Map.entry("POST /api/v2/topology/overrides/*/revoke", ActionRegistry.TOPOLOGY_OVERRIDE_WRITE),
+            Map.entry("POST /api/v2/topology/rebuild", ActionRegistry.TOPOLOGY_REBUILD),
+            // PO record 2026-11-03 D-2/D-3/D-8 (path analysis A5a): the read-only path query.
+            Map.entry("POST /api/v2/path-analysis/query", ActionRegistry.PATH_ANALYSIS_READ),
+            // A6: validation of a just-computed path against the vendors' own read-only matchers.
+            Map.entry("POST /api/v2/path-analysis/validate", ActionRegistry.PATH_ANALYSIS_VALIDATE),
+            Map.entry("GET /api/v2/path-analysis/validate/*", ActionRegistry.PATH_ANALYSIS_VALIDATE),
+            Map.entry("GET /api/v2/policy/sources", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/objects", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/object-usage", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/objects/duplicates", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/installation", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/unused", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/gateways", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/domains/*/hits", ActionRegistry.POLICY_READ),
+            Map.entry("POST /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/offline-analyses", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("GET /api/v2/policy/offline-analyses", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/offline-analyses", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/offline-analyses/*", ActionRegistry.POLICY_READ),
+            Map.entry("DELETE /api/v2/policy/offline-analyses/*", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/lookup", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/cutover/segments", ActionRegistry.CUTOVER_ASSESSMENT_READ),
+            Map.entry("POST /api/v2/cutover/segments", ActionRegistry.CUTOVER_ASSESSMENT_WRITE),
+            Map.entry("GET /api/v2/cutover/segments/*", ActionRegistry.CUTOVER_ASSESSMENT_READ),
+            Map.entry("PUT /api/v2/cutover/segments/*", ActionRegistry.CUTOVER_ASSESSMENT_WRITE),
+            Map.entry("DELETE /api/v2/cutover/segments/*", ActionRegistry.CUTOVER_ASSESSMENT_WRITE),
+            Map.entry("POST /api/v2/cutover/segments/*/assessments", ActionRegistry.CUTOVER_ASSESSMENT_WRITE),
+            Map.entry("GET /api/v2/cutover/assessments/*", ActionRegistry.CUTOVER_ASSESSMENT_READ),
+            Map.entry("GET /api/v2/cutover/assessments/*/flows", ActionRegistry.CUTOVER_ASSESSMENT_READ),
+            Map.entry("DELETE /api/v2/cutover/assessments/*", ActionRegistry.CUTOVER_ASSESSMENT_WRITE),
+            Map.entry("GET /api/v2/policy/hygiene-summary", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/ha-pairs", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/hygiene", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/hygiene.csv", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/insights", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/insights.csv", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/insight", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/proposal", ActionRegistry.POLICY_READ),
+            // Rule object usage ledger step L6 (amendment 6.4, 6.8): the rule-day coverage words of one rule; read-only, the existing action.
+            Map.entry("GET /api/v2/policy/policies/*/rule-usage-coverage", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/rules", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/changes", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/changes.csv", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/changes/actor-candidates", ActionRegistry.POLICY_READ),
+            // Operations > Change feed: gated like Policy > Changes; the stored-log sources also need system_log_read (checked in the controller).
+            Map.entry("GET /api/v2/changes/feed", ActionRegistry.POLICY_READ),
+            // Operations > Policy installation, Phase 1 (OPERATIONS_POLICY_INSTALL_P1_MONITORING_CONTRACT_2026_11_18.md): GET-only monitoring.
+            Map.entry("GET /api/v2/operations/policy-install/status", ActionRegistry.POLICY_INSTALL_READ),
+            Map.entry("GET /api/v2/policy/tree", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/collections/*", ActionRegistry.POLICY_READ),
+            Map.entry("POST /api/v2/policy/sources/*/collect", ActionRegistry.POLICY_COLLECT),
+            Map.entry("GET /api/v2/policy/devices", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/devices/*", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/policies/*/history", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/policy/objects/*", ActionRegistry.POLICY_READ));
+
+    private PolicyRoutes() {
+    }
+}

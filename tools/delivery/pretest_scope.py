@@ -234,9 +234,11 @@ class ModuleMap:
         if not isinstance(modules, dict) or not modules:
             raise ModuleMapError("modules missing")
         self.modules = {}
+        required_module_keys = {"gradle_tests", "deploy_targets", "ui_bundle", "shared"}
+        optional_module_keys = {"title", "route_class", "route_golden", "frontend_api", "route_prefixes"}
         for name, attrs in modules.items():
-            if not isinstance(attrs, dict) or set(attrs) != {"gradle_tests", "deploy_targets", "ui_bundle", "shared"}:
-                raise ModuleMapError("module %s needs exactly gradle_tests, deploy_targets, ui_bundle, shared" % name)
+            if not isinstance(attrs, dict) or not (required_module_keys <= set(attrs) <= required_module_keys | optional_module_keys):
+                raise ModuleMapError("module %s needs gradle_tests, deploy_targets, ui_bundle, shared" % name)
             if not isinstance(attrs["ui_bundle"], bool) or not isinstance(attrs["shared"], bool):
                 raise ModuleMapError("module %s: ui_bundle and shared are true/false" % name)
             tasks = _str_list(attrs, "gradle_tests")
