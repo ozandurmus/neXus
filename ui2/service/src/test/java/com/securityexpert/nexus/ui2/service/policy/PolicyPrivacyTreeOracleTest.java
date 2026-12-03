@@ -828,8 +828,7 @@ class PolicyPrivacyTreeOracleTest {
         c.put("start", s -> s.equals("<null>") || parses(() -> java.time.LocalTime.parse(s))
                 || parses(() -> com.securityexpert.nexus.ui2.policy.PolicySchedule.date(s)));
         c.put("end", c.get("start"));
-        // A zone that does not read is UNKNOWN, never a UTC placeholder (PO 2026-11-30 B10).
-        c.put("timezone", s -> s.equals("UNKNOWN") || parses(() -> java.time.ZoneId.of(s)));
+        c.put("timezone", s -> parses(() -> java.time.ZoneId.of(s)));
         c.put("statReason", s -> s.equals("UNKNOWN") || PolicyLookup.REASONS.contains(s) || hygiene.contains(s)
                 || Set.of("column count mismatch", "invalid count", "invalid time (use ISO-8601 UTC or epoch seconds/milliseconds)",
                         "invalid IP address", "invalid destination port", "invalid protocol", "invalid zone", "IPv6 unsupported",

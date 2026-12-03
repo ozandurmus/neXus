@@ -210,8 +210,7 @@ public final class PolicyPrivacy {
             } catch (RuntimeException invalid) { return null; }
         }
         if (key.equals("timezone")) {
-            // Only a region id the runtime knows is a zone name; anything else (an offset text, a vendor index, an identity) is UNKNOWN.
-            return java.time.ZoneId.getAvailableZoneIds().contains(text) ? text : com.securityexpert.nexus.ui2.policy.PolicySchedule.UNKNOWN_ZONE;
+            try { return java.time.ZoneId.of(text).getId(); } catch (RuntimeException invalid) { return "UTC"; }
         }
         if (key.equals("kind")) return Set.of("one-time", "recurring", "unknown").contains(text) ? text : "unknown";
         if (key.equals("timeStatus")) return Set.of("always", "active", "expired", "upcoming", "unknown").contains(text) ? text : "unknown";

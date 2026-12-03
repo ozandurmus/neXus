@@ -35,7 +35,7 @@ export function reportPolicyLoadError(scope: "snapshots" | "rules" | "object" | 
 }
 
 export function scheduleLabel(s: PolicySchedule) {
-  const zone = s.timezoneKnown ? s.timezone : "device timezone unknown";
+  const zone = `${s.timezone}${s.timezoneKnown ? "" : " (device timezone unknown)"}`;
   if (s.kind === "unknown") return `Unknown schedule · ${zone}`;
   const date = (value: string) => value.replace(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}).*$/, (_, year, month, day, hour) =>
     `${Number(day)} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(month) - 1]} ${year} ${hour}`);

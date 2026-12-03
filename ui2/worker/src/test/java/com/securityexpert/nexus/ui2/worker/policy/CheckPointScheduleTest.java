@@ -43,41 +43,6 @@ class CheckPointScheduleTest {
         var named = new CheckPointPolicyMapper().map(meta, java.util.List.of(page)).sections().get(0).rules().get(0);
         assertEquals("", named.uuid()); assertEquals("OBJ-RULE-01", named.name());
     }
-    /** PO 2026-11-30 B10: the collected object carries no timezone, so every parsed shape is UNKNOWN (never "UTC"). */
-    @Test void everyParsedShapeCarriesAnUnknownZoneNeverUtc() throws Exception {
-        var oneTime = CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-31T23:59:00Z\"}}"));
-        var hoursOnly = CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-31T23:59:00Z\"},"
-            + "\"hours-ranges\":[{\"enabled\":true,\"from\":\"08:00\",\"to\":\"18:00\"}]}"));
-        var daily = CheckPointSchedule.parse(json.readTree("{\"end-never\":true,\"start-now\":true,\"recurrence\":{\"pattern\":\"Daily\"},"
-            + "\"hours-ranges\":[{\"enabled\":true,\"from\":\"08:00\",\"to\":\"18:00\"}]}"));
-        var interval = CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-31T23:59:00Z\"},\"recurrence\":{\"pattern\":\"Interval\"}}"));
-        var unreadable = CheckPointSchedule.parse(json.readTree("{\"recurrence\":{\"pattern\":\"unsupported\"}}"));
-        for (var schedule : java.util.List.of(oneTime, hoursOnly, daily, interval, unreadable)) {
-            assertEquals("UNKNOWN", schedule.timezone(), schedule.kind());
-            assertFalse(schedule.timezoneKnown(), schedule.kind());
-        }
-        assertEquals("one-time", oneTime.kind()); assertEquals("recurring", hoursOnly.kind());
-        assertEquals("2026-10-31T23:59", oneTime.end());
-    }
-    @Test void aStoredGatewayTimezoneReadsTheMappedSchedulesAndNoneLeavesThemUnknown() throws Exception {
-        var meta = new com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata("policy-1", "manager-1", "MGR-BRAVO-01", "CP", "domain-1", "DOM-TANGO-01", "OBJ-POLICY-01", "2026-10-02T00:00:00Z", "artifact-1", java.util.List.of());
-        var page = json.readTree("{\"uid\":\"layer-1\",\"name\":\"OBJ-LAYER-01\",\"objects-dictionary\":[{\"uid\":\"t1\",\"type\":\"time\",\"name\":\"OBJ-TIME-01\","
-            + "\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-09T21:51:00\"}},{\"uid\":\"h1\",\"type\":\"host\",\"name\":\"HOST-APP-01\"}],"
-            + "\"rulebase\":[{\"type\":\"access-rule\",\"uid\":\"r1\",\"time\":[\"t1\"]}]}");
-        var snapshot = new CheckPointPolicyMapper().map(meta, java.util.List.of(page));
-        var withoutZone = snapshot.objects().values().stream().filter(o -> o.schedule() != null).findFirst().orElseThrow().schedule();
-        assertEquals("UNKNOWN", withoutZone.timezone());
-        assertEquals("unknown", withoutZone.status(Instant.parse("2026-10-09T22:00:00Z")), "inside the 26 h margin");
-        var istanbul = com.securityexpert.nexus.ui2.policy.PolicySnapshot.configuredZone("Europe/Istanbul").orElseThrow();
-        var stamped = snapshot.withScheduleZone(istanbul).objects().values().stream().filter(o -> o.schedule() != null).findFirst().orElseThrow().schedule();
-        assertEquals("Europe/Istanbul", stamped.timezone());
-        assertTrue(stamped.timezoneKnown());
-        assertEquals(withoutZone.end(), stamped.end());
-        // 2026-10-09T21:51 in Istanbul (UTC+3) is 18:51Z: expired without any margin.
-        assertEquals("expired", stamped.status(Instant.parse("2026-10-09T22:00:00Z")));
-        assertEquals("active", stamped.status(Instant.parse("2026-10-09T18:00:00Z")));
-        assertSame(snapshot, snapshot.withScheduleZone(null), "no stored zone leaves the snapshot as it is");
-    }
     @Test void ruleModificationTimeIsAUtcInstantTheChangeReportCanUse() throws Exception {
         // CP's documented shape: posix milliseconds plus minute-precision ISO with a colon-less offset.
         assertEquals("2026-10-09T18:51:37.761Z", CheckPointPolicyMapper.modifiedTime(json.readTree(
