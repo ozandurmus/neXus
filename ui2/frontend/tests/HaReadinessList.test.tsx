@@ -402,3 +402,80 @@ it("words a bare READY reason as Ready and keeps check names and sentences as th
   expect(primaryReasonWord(ready)).toBe("No blocking conditions observed");
   expect(primaryReasonWord(summary("CLS-BRAVO-02", "NOT_READY"))).toBe("Installed policy parity");
 });
+
+// PO priority 5 (2026-12-01): the HA pair verdict on every ASA / FortiGate readiness row, beside the role words.
+const pairView = (vendor: string, extra: Record<string, unknown> = {}) => ({ vendor, state: "HEALTHY" as const, reason: null, sync: "UNKNOWN" as const, syncReason: "NOT_COLLECTED",
+  syncObservedAt: null, syncBasis: null, members: [{ device_id: "CLS-DELTA-04-m1", role: "active" }, { device_id: "CLS-DELTA-04-m2", role: "standby" }], ...extra });
+const pairRow = (vendor: string, view?: ReturnType<typeof pairView>) => ({ ...summary("CLS-DELTA-04", "READY"), vendor, readinessAvailable: true, ...(view ? { haView: view } : {}) }) as CpFailoverSummary;
+const pairSetup = (vendor: string, haRow: CpFailoverSummary) => {
+  setup({ clusters: [...clusters.slice(0, 3), cluster("CLS-DELTA-04", vendor)], rows: { ...rows, "CLS-DELTA-04": [haRow] } });
+  fireEvent.click(segment("Readiness only", 1));
+  return row("CLS-DELTA-04");
+};
+const verdict = (r: HTMLElement) => r.querySelector("[data-ha-pair]") as HTMLElement;
+
+it.each(["cisco_asa", "fortinet"])("an evaluated %s pair row shows the pair verdict chip beside the role words, with Readiness only kept", vendor => {
+  const r = pairSetup(vendor, pairRow(vendor, pairView(vendor)));
+  expect(verdict(r)).toHaveAttribute("data-ha-pair", vendor);
+  expect(within(verdict(r)).getByText("Pair healthy")).toBeInTheDocument();
+  // The table row names its members already; the compact verdict does not repeat them.
+  expect(r.querySelector("[data-ha-member]")).toBeNull();
+  expect(within(r).getByText("Readiness only")).toBeInTheDocument();
+  expect(r.querySelector("[data-failover-execution-disabled]")).toHaveAttribute("title", expect.stringContaining("FAILOVER_VENDOR_NOT_AVAILABLE"));
+  expect(within(r).queryByRole("button", { name: /Fail over/ })).toBeNull();
+});
+
+it("a degraded pair row says which way: a member reports it has failed", () => {
+  const r = pairSetup("cisco_asa", pairRow("cisco_asa", pairView("cisco_asa", { state: "DEGRADED", reason: "MEMBER_FAILED" })));
+  expect(within(verdict(r)).getByText("Pair degraded")).toBeInTheDocument();
+  expect(verdict(r)).toHaveTextContent("A member reports it has failed");
+  expect(verdict(r)).not.toHaveTextContent("Pair healthy");
+});
+
+it("a pair whose members disagree (the same role on both) is degraded in words, never healthy", () => {
+  const r = pairSetup("fortinet", pairRow("fortinet", pairView("fortinet", { state: "DEGRADED", reason: "ROLES_NOT_COMPLEMENTARY",
+    members: [{ device_id: "CLS-DELTA-04-m1", role: "active" }, { device_id: "CLS-DELTA-04-m2", role: "active" }] })));
+  expect(verdict(r)).toHaveTextContent("Pair degraded");
+  expect(verdict(r)).toHaveTextContent("Both members report the same role");
+  expect(verdict(r)).not.toHaveTextContent("Pair healthy");
+});
+
+it("an UNKNOWN pair (a peer role not observed) says unknown with the reason, never healthy", () => {
+  const r = pairSetup("cisco_asa", pairRow("cisco_asa", pairView("cisco_asa", { state: "UNKNOWN", reason: "ROLE_NOT_OBSERVED" })));
+  expect(within(verdict(r)).getByText("Pair state unknown")).toBeInTheDocument();
+  expect(verdict(r)).toHaveTextContent("A member's role has not been observed");
+  expect(verdict(r)).not.toHaveTextContent("Pair healthy");
+});
+
+it("an ASA or FortiGate row the server sent no pair facts for says unknown, never healthy", () => {
+  const r = pairSetup("fortinet", pairRow("fortinet"));
+  expect(verdict(r)).toHaveAttribute("data-ha-pair-unreported");
+  expect(within(verdict(r)).getByText("Pair state unknown")).toBeInTheDocument();
+  expect(verdict(r)).not.toHaveTextContent("Pair healthy");
+});
+
+it("a Check Point and a Palo Alto row draw no pair verdict (unchanged)", () => {
+  setup();
+  expect(table().querySelector("[data-ha-pair]")).toBeNull();
+});
+
+it("a Virtual System row of an ASA or FortiGate pair carries its own verdict", () => {
+  const base = pairRow("fortinet", pairView("fortinet"));
+  const vs = { ...pairRow("fortinet", pairView("fortinet", { state: "DEGRADED", reason: "MEMBER_FAILED" })), unitId: "opaque-vdom-1", unitKind: "VIRTUAL_SYSTEM" as const, virtual_system: "VDOM-TANGO-01" };
+  setup({ clusters: [...clusters.slice(0, 3), cluster("CLS-DELTA-04", "fortinet")], rows: { ...rows, "CLS-DELTA-04": [base, vs] } });
+  all();
+  fireEvent.click(within(row("CLS-DELTA-04")).getByRole("button", { name: "Virtual systems in CLS-DELTA-04" }));
+  expect(within(row("Virtual System VDOM-TANGO-01")).getByText("Pair degraded")).toBeInTheDocument();
+  expect(within(row("CLS-DELTA-04")).getByText("Pair healthy")).toBeInTheDocument();
+});
+
+it("the 'not available yet' list still renders as before, with its own pair line", () => {
+  const asa = { ...pairRow("cisco_asa", pairView("cisco_asa")), readiness: null, canRunReadiness: false, readinessAvailable: false } as CpFailoverSummary;
+  setup({ rows: { ...rows, "CLS-DELTA-04": [asa] } });
+  all();
+  const item = screen.getByText("CLS-DELTA-04", { selector: "li *" }).closest("li")!;
+  expect(within(item).getByText("Readiness not available yet")).toBeInTheDocument();
+  expect(within(item).getByText("Pair healthy")).toBeInTheDocument();
+  expect(item.querySelector("[data-ha-member]")).not.toBeNull();
+  expect(within(item).queryByRole("button")).toBeNull();
+});

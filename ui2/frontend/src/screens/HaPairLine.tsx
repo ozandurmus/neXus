@@ -44,8 +44,25 @@ function memberName(row: CpFailoverSummary, deviceId: string): string {
   return masked?.maskedLabel ?? row.members?.find(m => m.device_id === deviceId)?.hostname ?? "Unknown member";
 }
 
+/** The two vendors whose readiness rows carry a pair verdict (`haView`); Check Point and Palo Alto have their own member checks. */
+export const haPairVendor = (vendor: string | null | undefined): boolean => vendor === "cisco_asa" || vendor === "fortinet";
+
+/**
+ * The pair verdict of a Cisco ASA or FortiGate row: the stored pair facts when the server sent them, else an UNKNOWN chip that
+ * says the facts were not reported. Never HEALTHY without facts (pair existence != pair health). `compact` leaves the member
+ * names out, for a table row that already names its members. Check Point and Palo Alto draw nothing.
+ */
+export function HaPairVerdict({ row, vendor, compact = false }: { row?: CpFailoverSummary; vendor?: string | null; compact?: boolean }) {
+  if (!haPairVendor(row?.vendor ?? vendor)) return null;
+  if (row?.haView) return <HaPairLine row={row} compact={compact} />;
+  return <Box data-ha-pair={row?.vendor ?? vendor} data-ha-pair-unreported sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+    <Chip size="small" label={STATE_WORD.UNKNOWN} sx={{ bgcolor: m3.scHigh, color: m3.onSurfaceVar }} />
+    <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>The stored pair facts were not reported for this row; nothing is assumed healthy.</Typography>
+  </Box>;
+}
+
 /** Members with roles, pair state and sync state for a Cisco ASA failover pair or FortiGate HA cluster; presentation only. */
-export function HaPairLine({ row }: { row: CpFailoverSummary }) {
+export function HaPairLine({ row, compact = false }: { row: CpFailoverSummary; compact?: boolean }) {
   const view = row.haView;
   if (!view) return null;
   const tone = view.state === "HEALTHY" ? { bg: m3.successContainer, ink: m3.onSuccessContainer }
@@ -53,7 +70,7 @@ export function HaPairLine({ row }: { row: CpFailoverSummary }) {
   return <Box data-ha-pair={view.vendor} sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
     <Chip size="small" label={STATE_WORD[view.state]} title={view.reason ? REASON_WORD[view.reason] ?? view.reason : undefined}
       sx={{ bgcolor: tone.bg, color: tone.ink }} />
-    {view.members.map(m => <Typography key={m.device_id} variant="body2" data-ha-member={m.device_id}>
+    {!compact && view.members.map(m => <Typography key={m.device_id} variant="body2" data-ha-member={m.device_id}>
       {memberName(row, m.device_id)}: {haRoleWord(m.role)}</Typography>)}
     <HaSyncSentence view={view} />
     {view.reason && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{REASON_WORD[view.reason] ?? view.reason}</Typography>}

@@ -384,3 +384,89 @@ describe("routing table headers order every filtered route, not the page (Produc
     expect(column(0)[10]).toBe("198.51.100.114/32");
   });
 });
+
+describe("PO priority 5 (2026-12-01): the cluster page Failover tab for every vendor", () => {
+  const member = (vendor: string, id: string, i: number): DeviceSummary => ({ device_id: id, vendor_hint: vendor, role: "gateway", enrollment_state: "ENROLLED", hostname: `FW-TANGO-0${i + 1}`,
+    model: "Model", software_version: "1.0", ha_role: i ? "STANDBY" : "ACTIVE", cluster_member_ref: "CLS-ROMEO-01" }) as DeviceSummary;
+  const unit = (vendor: string) => ({ clusterId: "opaque-cluster", unitId: "opaque-cluster", cluster_member_ref: "CLS-ROMEO-01", vendor, mode: "HA", masked: false,
+    canApprove: false, canStart: false, canSchedule: false, canRunReadiness: true, failoverRefusal: "FAILOVER_VENDOR_NOT_AVAILABLE",
+    members: [{ device_id: "m1", hostname: "FW-TANGO-01", ha_role: "ACTIVE" }, { device_id: "m2", hostname: "FW-TANGO-02", ha_role: "STANDBY" }] });
+  const summaryRow = (vendor: string, extra: Record<string, unknown> = {}) => ({ ...unit(vendor), activeWindow: false, lastRunState: null, lastRunOutcome: null, lastRunAt: null,
+    canRunReadiness: true, readinessAvailable: true, readiness: null, ...extra });
+  const pair = (vendor: string, extra: Record<string, unknown> = {}) => ({ vendor, state: "HEALTHY", reason: null, sync: "UNKNOWN", syncReason: "NOT_COLLECTED", syncObservedAt: null, syncBasis: null,
+    members: [{ device_id: "m1", role: "active" }, { device_id: "m2", role: "standby" }], ...extra });
+  const open = async (vendor: string, summary: unknown) => {
+    const members = ["m1", "m2"].map((id, i) => member(vendor, id, i));
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      if (url.includes("/clusters/CLS-ROMEO-01/inventory")) return json({ cluster_member_ref: "CLS-ROMEO-01", members, contexts: [{ context: "physical", interfaces: [], routes: [] }], virtual_systems: [] });
+      if (url.includes("/units?")) return json([unit(vendor)]);
+      if (url === "/api/v2/cp-failover/summary") return summary === "UNREADABLE" ? json({ error: "SYNTHETIC" }, 500) : json(summary);
+      return json({});
+    }));
+    render(as(adminPlanes, <ClusterDetailPanels clusterRef="CLS-ROMEO-01" members={members} />));
+    await screen.findByRole("tablist", { name: "Cluster detail" });
+    return calls;
+  };
+
+  it.each([["cisco_asa", "Cisco ASA", "asa-failover"], ["fortinet", "FortiGate", "fgt-failover"]])(
+    "a %s cluster has the Failover tab, read-only, with the pair verdict in the detail header", async (vendor, label, path) => {
+      const calls = await open(vendor, [summaryRow(vendor, { haView: pair(vendor, { state: "DEGRADED", reason: "ROLES_NOT_COMPLEMENTARY" }) })]);
+      // The summary is read when the tab is opened, not with the page.
+      expect(calls).not.toContain("/api/v2/cp-failover/summary");
+      fireEvent.click(screen.getByRole("tab", { name: "Failover" }));
+      expect(await screen.findByText(`Failover execution not enabled for ${label}`)).toBeInTheDocument();
+      const header = document.querySelector("[data-failover-detail-header]") as HTMLElement;
+      await waitFor(() => expect(header.querySelector(`[data-ha-pair='${vendor}']`)).toHaveTextContent("Pair degraded"));
+      expect(header).toHaveTextContent("Both members report the same role");
+      expect(header).not.toHaveTextContent("Pair healthy");
+      expect(calls.some((url) => url.includes(`/api/v2/${path}/units?`))).toBe(true);
+      expect(screen.queryByRole("button", { name: /Start failover|Fail over/ })).toBeNull();
+    });
+
+  it.each([["cisco_asa", "Cisco ASA"], ["fortinet", "FortiGate"]])("a %s cluster whose readiness is not available says so in words, with no detail", async (vendor, label) => {
+    await open(vendor, [summaryRow(vendor, { readinessAvailable: false })]);
+    fireEvent.click(screen.getByRole("tab", { name: "Failover" }));
+    expect(await screen.findByText(new RegExp(`Readiness is not available yet for ${label} pairs`))).toBeInTheDocument();
+    expect(document.querySelector("[data-failover-detail-header]")).toBeNull();
+  });
+
+  it("a summary that cannot be read shows the detail with an unknown pair state, never healthy", async () => {
+    await open("cisco_asa", "UNREADABLE");
+    fireEvent.click(screen.getByRole("tab", { name: "Failover" }));
+    expect(await screen.findByText("Failover execution not enabled for Cisco ASA")).toBeInTheDocument();
+    const header = document.querySelector("[data-failover-detail-header]") as HTMLElement;
+    expect(header.querySelector("[data-ha-pair]")).toHaveTextContent("Pair state unknown");
+    expect(header).not.toHaveTextContent("Pair healthy");
+  });
+
+  it("does not mount the failover detail (nor fetch units) while the summary is still loading", async () => {
+    const members = ["m1", "m2"].map((id, i) => member("cisco_asa", id, i));
+    const calls: string[] = [];
+    let release: (r: Response) => void = () => undefined;
+    vi.stubGlobal("fetch", vi.fn((url: string) => {
+      calls.push(url);
+      if (url.includes("/clusters/CLS-ROMEO-01/inventory")) return json({ cluster_member_ref: "CLS-ROMEO-01", members, contexts: [{ context: "physical", interfaces: [], routes: [] }], virtual_systems: [] });
+      if (url.includes("/units?")) return json([unit("cisco_asa")]);
+      if (url === "/api/v2/cp-failover/summary") return new Promise<Response>((resolve) => { release = resolve; });
+      return json({});
+    }));
+    render(as(adminPlanes, <ClusterDetailPanels clusterRef="CLS-ROMEO-01" members={members} />));
+    await screen.findByRole("tablist", { name: "Cluster detail" });
+    fireEvent.click(screen.getByRole("tab", { name: "Failover" }));
+    expect(await screen.findByText("Reading the pair verdict…")).toBeInTheDocument();
+    expect(document.querySelector("[data-failover-detail-header]")).toBeNull();
+    expect(calls.some((url) => url.includes("/units?"))).toBe(false);
+    release(await json([summaryRow("cisco_asa", { readinessAvailable: false })]));
+    expect(await screen.findByText(/Readiness is not available yet for Cisco ASA pairs/)).toBeInTheDocument();
+    expect(calls.some((url) => url.includes("/units?"))).toBe(false);
+  });
+
+  it.each(["check_point", "palo_alto"])("a %s cluster keeps its Failover tab and shows no pair verdict", async (vendor) => {
+    await open(vendor, []);
+    fireEvent.click(screen.getByRole("tab", { name: "Failover" }));
+    await waitFor(() => expect(document.querySelector("[data-failover-detail-header]")).not.toBeNull());
+    expect(document.querySelector("[data-ha-pair]")).toBeNull();
+  });
+});

@@ -63,7 +63,7 @@ it("a row without haView renders nothing", () => {
 
 // ---- list rows
 const listCluster = (ref: string, vendor: string) => ({ ref, title: ref, members: members.map(m => ({ ...m, vendor_hint: vendor, inventory_collected_at: at })) as never });
-it("a supported row shows the pair line only for a DEGRADED or UNKNOWN pair, never for HEALTHY or Check Point", () => {
+it("a supported row shows exactly one pair verdict (healthy, degraded or unknown), none for Check Point", () => {
   const ready = { status: "READY" as const, observedAt: at, failedCheck: "", checks: [] };
   const mk = (ref: string, vendor: string, ha?: HaPairViewFacts) => row(ha, { clusterId: ref, unitId: ref, cluster_member_ref: ref, vendor: vendor as never, readiness: ready });
   const rows = {
@@ -79,8 +79,21 @@ it("a supported row shows the pair line only for a DEGRADED or UNKNOWN pair, nev
   const tr = (name: string) => screen.getByRole("row", { name });
   expect(within(tr("CLS-ROMEO-02")).getByText("Pair degraded")).toBeInTheDocument();
   expect(within(tr("CLS-JULIET-03")).getByText("Pair state unknown")).toBeInTheDocument();
-  expect(tr("CLS-BRAVO-04").querySelector("[data-ha-pair]")).toBeNull();
+  expect(within(tr("CLS-BRAVO-04")).getByText("Pair healthy")).toBeInTheDocument();
+  for (const n of ["CLS-ROMEO-02", "CLS-JULIET-03", "CLS-BRAVO-04"]) expect(tr(n).querySelectorAll("[data-ha-pair]")).toHaveLength(1);
   expect(tr("CLS-ALPHA-05").querySelector("[data-ha-pair]")).toBeNull();
+});
+
+it("a failed summary read shows one unknown verdict per supported row, never the stale pair facts", () => {
+  const ready = { status: "READY" as const, observedAt: at, failedCheck: "", checks: [] };
+  const rows = { "CLS-ROMEO-02": [row(view("HEALTHY", null), { clusterId: "CLS-ROMEO-02", unitId: "CLS-ROMEO-02", cluster_member_ref: "CLS-ROMEO-02", vendor: "cisco_asa" as never, readiness: ready })] };
+  render(<ThemeProvider theme={m3Theme}><HaReadinessList clusters={[listCluster("CLS-ROMEO-02", "cisco_asa")]} rows={rows} running={null} busy={false} progress={{}} error={null}
+    summaryFailed onOpen={vi.fn()} onRun={vi.fn()} onBulkRun={vi.fn()} /></ThemeProvider>);
+  fireEvent.click(screen.getByRole("button", { name: /^All: \d+ clusters$/ }));
+  const r = screen.getByRole("row", { name: "CLS-ROMEO-02" });
+  expect(r.querySelectorAll("[data-ha-pair]")).toHaveLength(1);
+  expect(within(r).getByText("Pair state unknown")).toBeInTheDocument();
+  expect(within(r).queryByText("Pair healthy")).toBeNull();
 });
 
 // ---- detail
