@@ -28,7 +28,7 @@ public final class JooqLogSuppressionRepository implements LogSuppressionReposit
     public static final String UNSUPPRESS_ACTION = "log_finding_unsuppress";
     private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final int MAX_LIST = 500;
-    /** What device_ids holds for a cohort row (V301 keeps V282's one-to-twenty device check); never a valid device id, never read. */
+    /** What device_ids holds for a cohort row (V303 keeps V282's one-to-twenty device check); never a valid device id, never read. */
     private static final String COHORT_PLACEHOLDER = "*";
     private static final String COLUMNS = "suppression_id, rule_kind, rule_key, scope, array_to_string(device_ids, ',') as device_ids, "
             + "cohort_vendor, cohort_source_key, reason, created_by, created_at, expires_at, revoked_at, revoked_by, revoke_reason";

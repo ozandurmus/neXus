@@ -33,7 +33,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionReposito
 import com.securityexpert.nexus.ui2.service.logdetect.LogSuppressionRules;
 
 /**
- * Suppression of a finding rule (V282 and the cohort scope of V301, design section 7.3) on PostgreSQL: the SQL that derives a finding's reading from the
+ * Suppression of a finding rule (V282 and the cohort scope of V303, design section 7.3) on PostgreSQL: the SQL that derives a finding's reading from the
  * suppression row agrees with the pure rules; a suppression applies to a finding raised before it and one raised after it;
  * expiry and revoke change the next read at once, with no job; the table is audited with the reason redacted and is insert-only
  * but for the one revoke. Synthetic values only.
@@ -339,7 +339,7 @@ class LogFindingSuppressionRepositoryTest {
         }
     }
 
-    // ------------------------------------------------------------------------------------------- the cohort scope (V301)
+    // ------------------------------------------------------------------------------------------- the cohort scope (V303)
 
     private static SuppressionRow cohortRow(String key, String vendor, String source, Duration fromNow) {
         Instant now = Instant.now();
@@ -372,7 +372,7 @@ class LogFindingSuppressionRepositoryTest {
     void theCohortMigrationRunsTwiceInOneRolledBackTransaction() throws Exception {
         try (var fixture = Ui2PostgresFixture.create("log_suppression_cohort_dry_run")) {
             fixture.runFlyway();
-            String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V301__log_finding_suppression_cohort.sql"));
+            String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve("V303__log_finding_suppression_cohort.sql"));
             try (var db = fixture.migrateConnection()) {
                 db.setAutoCommit(false);
                 try (var st = db.createStatement()) {

@@ -1,4 +1,4 @@
--- V301 -- system-log detection engine: suppression of a finding rule for the cohort (design section 7.3).
+-- V303 -- system-log detection engine: suppression of a finding rule for the cohort (design section 7.3).
 -- Authority: docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md (FROZEN) section 7.3 "Suppress: a rule x (one device, a list of
 -- devices, or the cohort)", section 6.4 "Prevalence is computed per vendor and source", glossary "Cohort: same vendor and same source";
 -- docs/design/PO_DECISION_RECORD_2026_11_24_LOG_DETECTION_ENGINE.md (RATIFIED) row 10: vendor and source, model family later.
