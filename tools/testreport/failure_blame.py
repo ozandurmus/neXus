@@ -320,13 +320,17 @@ def changed_paths(repo, branch, main):
 # ---- isolation ------------------------------------------------------------------------------------------------------
 
 _LOCAL_LOCK = threading.Lock()
+# `git worktree add/remove` rewrite shared repo state (.git/config, worktrees/); parallel threads collide on the config lock.
+_WORKTREE_LOCK = threading.Lock()
 
 
 def item_tree(repo, base, branch, workdir, label):
     """A detached worktree at <base> with only <branch>'s own diff applied and committed; (path, error)."""
     path = tempfile.mkdtemp(prefix=f"isolate-{label}-", dir=workdir)
     os.rmdir(path)
-    if git(repo, "worktree", "add", "-q", "--detach", path, base).returncode:
+    with _WORKTREE_LOCK:
+        added = git(repo, "worktree", "add", "-q", "--detach", path, base)
+    if added.returncode:
         return None, "worktree add failed"
     mb = git(repo, "merge-base", branch, base).stdout.strip()
     diff = subprocess.run(["git", "-C", repo, "diff", "--binary", mb, branch], capture_output=True, timeout=120)
@@ -346,7 +350,8 @@ def item_tree(repo, base, branch, workdir, label):
 
 def drop_tree(repo, path):
     if path:
-        git(repo, "worktree", "remove", "--force", path)
+        with _WORKTREE_LOCK:
+            git(repo, "worktree", "remove", "--force", path)
         shutil.rmtree(path, ignore_errors=True)
 
 

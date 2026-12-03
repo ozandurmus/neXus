@@ -535,3 +535,18 @@ def test_status_prints_the_last_blame_lines(ops):
 
 def test_status_is_quiet_about_blame_when_nothing_was_blamed(ops):
     assert "last blame" not in ops.bash(f'bash "{OPS}/status.sh"').stdout
+
+
+def test_many_items_isolated_concurrently_never_fail_to_add_a_worktree(ops):
+    names = [f"lane-{c}" for c in "abcdef"]
+    for n in names:
+        lane(ops, n, {f"docs/{n}.md": f"{n}\n"})
+    batch(ops, "B10", names)
+    env, _ = seam(ops)
+    plan = plan_file(ops, names, [java("a.b.FooServiceTest", "fails")])
+    for _ in range(5):
+        r = ops.bash(f'python3 "{TESTREPORT}/failure_blame.py" isolate --plan "{plan}" --repo "{ops.repo}" '
+                     f'--base batch/B10~1 --workdir "{ops.tmp}"', extra_env=env)
+        assert "worktree add failed" not in r.stdout + r.stderr
+        assert all(f"ITEM {n} PASS" in r.stdout for n in names)
+        assert ops.git(ops.repo, "worktree", "list").count("\n") == 0
