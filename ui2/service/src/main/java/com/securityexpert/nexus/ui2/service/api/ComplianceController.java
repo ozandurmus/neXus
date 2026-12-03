@@ -35,6 +35,11 @@ public final class ComplianceController {
         return ResponseEntity.ok(complianceService.getOverview());
     }
 
+    @GetMapping("/api/v2/compliance/firewalls")
+    public ResponseEntity<Map<String, Object>> getFirewalls() {
+        return ResponseEntity.ok(complianceService.getFirewalls());
+    }
+
     @GetMapping("/compliance/controls")
     public ResponseEntity<Map<String, Object>> getControls() {
         List<Map<String, Object>> controls = complianceService.getControls();
@@ -63,6 +68,13 @@ public final class ComplianceController {
     public ResponseEntity<Map<String, Object>> evaluate(@RequestBody(required = false) EvaluateRequest req) {
         if (req != null && req.deviceId() != null && !req.deviceId().isBlank()) {
             return ResponseEntity.ok(complianceService.getDeviceCompliance(req.deviceId()));
+        }
+        // Fleet re-check: catch the stored evaluations up with any configuration collected since the last pass
+        // before answering (no device command; evaluation is a pure function of the stored configuration).
+        try {
+            complianceService.refreshInBackground();
+        } catch (RuntimeException ignored) {
+            // the overview still answers from the stored evaluations
         }
         return ResponseEntity.ok(complianceService.getOverview());
     }

@@ -1168,6 +1168,7 @@ class AiviewReportsAndComplianceSweepTest {
         seededTargets.put("GET /compliance", "/compliance");
         seededTargets.put("GET /compliance/overview", "/compliance/overview");
         seededTargets.put("GET /compliance/controls", "/compliance/controls");
+        seededTargets.put("GET /api/v2/compliance/firewalls", "/api/v2/compliance/firewalls");
         seededTargets.put("GET /api/v2/compliance/controls/{controlId}#CP-SYN-01", "/api/v2/compliance/controls/CP-SYN-01");
         seededTargets.put("GET /api/v2/compliance/controls/{controlId}#CP-SYN-02", "/api/v2/compliance/controls/CP-SYN-02");
         seededTargets.put("GET /api/v2/compliance/controls/{controlId}#PAN-SYN-01", "/api/v2/compliance/controls/PAN-SYN-01");
@@ -1232,6 +1233,9 @@ class AiviewReportsAndComplianceSweepTest {
             assertEquals(1, root.path("data_gaps").asInt(), key + " data_gaps");
             assertTrue(root.path("frameworks").size() >= 4, key + " framework cards");
         }
+        JsonNode firewallsRoot = JSON.readTree(responses.get("GET /api/v2/compliance/firewalls").body());
+        assertEquals(2, firewallsRoot.path("total_firewalls").asInt(), "firewall rows");
+        assertTrue(responses.get("GET /api/v2/compliance/firewalls").body().contains("FW-"), "firewall names masked as FW-");
         JsonNode controlsRoot = JSON.readTree(responses.get("GET /compliance/controls").body());
         assertEquals(3, controlsRoot.path("total_controls").asInt(), "seeded catalog controls");
         assertTrue(responses.get("GET /compliance/controls").body().contains("FW-"), "affected_devices masked as FW-");

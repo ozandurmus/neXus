@@ -54,8 +54,9 @@ class SystemLogSettingsSecurityRouteTest {
         assertEquals(ActionRegistry.SYSTEM_LOG_SETTINGS_WRITE, method.invoke(interceptor, "PUT", ROUTE));
         assertNull(method.invoke(interceptor, "POST", ROUTE));
         assertNull(method.invoke(interceptor, "DELETE", ROUTE));
-        assertEquals(1, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.values().stream()
-                .filter(ActionRegistry.SYSTEM_LOG_SETTINGS_WRITE::equals).count(), "one write route");
+        assertEquals(Set.of("PUT " + ROUTE), SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.entrySet().stream()
+                .filter(e -> ActionRegistry.SYSTEM_LOG_SETTINGS_WRITE.equals(e.getValue())).map(java.util.Map.Entry::getKey)
+                .collect(java.util.stream.Collectors.toSet()), "the allowlisted write route");
     }
 
     @Test

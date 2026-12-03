@@ -35,7 +35,7 @@ function stub() {
       : url.includes("/compliance/overview") ? OVERVIEW : { controls: CONTROLS }), { status: 200 }))));
 }
 
-const controlOrder = () => within(screen.getAllByRole("table").find((t) => within(t).queryByText("Control · code & title"))!)
+const controlOrder = () => within(screen.getAllByRole("table").find((t) => within(t).queryByText("Failing / Firewalls"))!)
   .getAllByRole("row").slice(1).map((row) => row.textContent?.match(/(gaia|pan|fg|asa)_[a-f]/)?.[0]);
 
 describe("Compliance triage (UI review 2026-10-18, F-14)", () => {
@@ -96,33 +96,37 @@ describe("Compliance triage (UI review 2026-10-18, F-14)", () => {
     expect(document.querySelector("[data-sticky-filter-bar]")).toHaveStyle({ position: "sticky", top: "0px" });
   });
 
-  it("opens the control drawer 560 px wide, with the vendor by name and the outcome in words", async () => {
+  it("opens the control drawer 720 px wide, with the vendor by name and the outcome in words", async () => {
     stub();
     render(<ComplianceScreen />);
     fireEvent.click(await screen.findByText("Title gaia_d"));
     const drawer = await screen.findByText("Too low");
     expect(drawer).toBeInTheDocument();
     const paper = document.querySelector(".MuiDrawer-paper") as HTMLElement;
-    // The width is responsive (full width on a phone, 560 px from the md breakpoint); jsdom applies no media query,
+    // The width is responsive (full width on a phone, 720 px from the md breakpoint); jsdom applies no media query,
     // so the rule is read from the stylesheet.
     const css = [...document.querySelectorAll("style")].map((node) => [...((node as HTMLStyleElement).sheet?.cssRules ?? [])].map((r) => r.cssText).join(" ")).join(" ");
-    expect(css).toMatch(/width:\s*560px/);
-    expect(css).not.toMatch(/width:\s*540px/);
+    expect(css).toMatch(/width:\s*720px/);
+    expect(css).not.toMatch(/width:\s*560px/);
     expect(within(paper).getAllByText("Check Point").length).toBeGreaterThan(0);
     expect(within(paper).queryByText("check_point")).toBeNull();
     expect(within(paper).getByText("Non-Compliant")).toBeInTheDocument();
+    // the raw control id moved from the row into the drawer
+    expect(within(paper).getAllByText(/gaia_d/).length).toBeGreaterThan(0);
   });
 
-  it("does not paint zero data gaps green: the badge is neutral and says so in words", async () => {
+  it("does not paint zero data gaps green: the figure is a neutral 0, never a pass word", async () => {
     stub();
     render(<ComplianceScreen />);
-    const badge = await screen.findByText("No data gaps");
-    const chip = badge.closest("[data-pill]") as HTMLElement;
+    await screen.findByText("Title pan_f");
+    const tile = document.querySelector('[data-kpi="Data Gaps (No Evidence)"]') as HTMLElement;
+    expect(tile.querySelector("[data-kpi-figure]")).toHaveTextContent("0");
+    expect(tile.querySelector("button")).toBeNull(); // no "show gaps" action when there are none
     const css = [...document.querySelectorAll("style")].map((node) => [...((node as HTMLStyleElement).sheet?.cssRules ?? [])].map((r) => r.cssText).join(" ")).join(" ");
-    const className = [...chip.classList].find((c) => c.startsWith("css-"))!;
+    const className = [...(tile.querySelector("[data-kpi-figure]") as HTMLElement).classList].find((c) => c.startsWith("css-"))!;
     const rule = css.match(new RegExp(`\\.${className}\\s*\\{[^}]*\\}`))?.[0] ?? "";
-    expect(rule).toContain("var(--nx-sc-high)");
-    expect(rule).not.toContain("var(--nx-success-container)");
+    expect(rule).not.toContain("success");
     expect(screen.queryByText("Full Coverage")).toBeNull();
+    expect(screen.queryByText("No data gaps")).toBeNull();
   });
 });

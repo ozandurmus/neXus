@@ -17,6 +17,11 @@ export interface ComplianceOverview {
   readonly control_checks?: number;
   /** Devices shown with their previous evaluation while the background re-evaluates a changed configuration or rule set. */
   readonly pending_reevaluation?: number;
+  /** Newest and oldest stored evaluation time (ISO); null when none is stored. */
+  readonly newest_evaluated_at?: string | null;
+  readonly oldest_evaluated_at?: string | null;
+  /** Checks without evidence by closed reason (COMMAND_NOT_APPROVED, NO_STORED_CONFIGURATION, NOT_DECIDABLE_FROM_CONFIGURATION). */
+  readonly data_gap_breakdown?: Readonly<Record<string, number>>;
   readonly frameworks: readonly {
     readonly framework: string;
     readonly score_pct: number;
@@ -103,6 +108,33 @@ export interface DeviceComplianceResult {
 
 export function getComplianceOverview(): Promise<ComplianceOverview> {
   return call<ComplianceOverview>("/compliance/overview", "GET");
+}
+
+/** One firewall's roll-up from the stored evaluations; zero failures with zero evidence is DATA_UNAVAILABLE, never PASS. */
+export interface ComplianceFirewallRow {
+  readonly device_id: string;
+  readonly hostname: string | null;
+  readonly vendor: string;
+  readonly status: "PASS" | "FAIL" | "DATA_UNAVAILABLE";
+  readonly pass_count: number;
+  readonly fail_count: number;
+  readonly data_unavailable_count: number;
+  readonly critical_fail_count: number;
+  readonly evidenced_checks: number;
+  readonly total_checks: number;
+  readonly evaluated_at: string | null;
+}
+
+export interface ComplianceFirewallsResponse {
+  readonly total_firewalls: number;
+  readonly passing_firewalls: number;
+  readonly failing_firewalls: number;
+  readonly data_unavailable_firewalls: number;
+  readonly firewalls: readonly ComplianceFirewallRow[];
+}
+
+export function getComplianceFirewalls(): Promise<ComplianceFirewallsResponse> {
+  return call<ComplianceFirewallsResponse>("/api/v2/compliance/firewalls", "GET");
 }
 
 export function getComplianceControls(): Promise<ComplianceControlsResponse> {

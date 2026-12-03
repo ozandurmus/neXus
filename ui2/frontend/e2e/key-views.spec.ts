@@ -70,8 +70,9 @@ for (const [vendor, label] of [["check_point", "Check Point"], ["palo_alto", "Pa
       }
     }
     expect(Boolean(controlId), `${label} must have at least one assigned compliance control`).toBe(true);
-    const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Control · code & title" }) });
-    await expect(table.getByRole("row").filter({ has: page.getByText(controlId!, { exact: true }) })).toBeVisible();
+    const table = page.getByRole("table").filter({ has: page.getByRole("columnheader", { name: "Control", exact: true }) });
+    // the raw control id is an attribute of the row (it left the visible row text)
+    await expect(table.locator(`tr[data-control-id="${controlId!}"]`)).toBeVisible();
     await safety.checkpoint();
   });
 }

@@ -14,8 +14,8 @@ const PRODUCT_MARKERS: Record<string, string> = {
   inventory: "No device to show",
   // One device screen (PO 2026-09-25): ?screen=configuration lands on Devices.
   configuration: "No device to show",
-  // Without a store the overview read fails: the headline writes UNKNOWN for every figure, never a claim (review 4.3).
-  compliance: "UNKNOWN of evidenced controls pass, UNKNOWN have no evidence · checks UNKNOWN · firewalls UNKNOWN · critical failing UNKNOWN",
+  // Without a store the overview read fails: the header line writes UNKNOWN for coverage and last check, never a claim (review 4.3).
+  compliance: "Firewall coverage UNKNOWN · last check UNKNOWN",
   operations: "No HA pair or cluster enrolled",
   // ?screen=administration alone opens the Device registry page (navigation redesign 2026-11-12); its own blurb is the marker.
   administration: "Enrollment is the one place a device enters the product: the registry, what is excluded from collection, the credentials collection uses, and per-device SSH trust.",

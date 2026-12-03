@@ -191,8 +191,105 @@ public final class ComplianceService {
         // Devices shown with their previous evaluation while the background re-evaluates a changed configuration
         // or a changed rule set (at most a minute): the figures are complete, one step behind for these devices.
         overview.put("pending_reevaluation", pending[0]);
+        putEvaluationTimes(overview, evaluated);
 
         return overview;
+    }
+
+    /** Closed reasons a check can be without evidence; derived from the stored evaluation item only. */
+    static final List<String> GAP_REASONS = List.of("COMMAND_NOT_APPROVED", "NO_STORED_CONFIGURATION",
+            "NOT_DECIDABLE_FROM_CONFIGURATION");
+
+    /**
+     * The closed reason of one check without evidence. The evaluators emit one code (EVIDENCE_MISSING) for all three
+     * causes, so the cause is read from the stored item's gate entry and message; anything not recognised is
+     * NOT_DECIDABLE_FROM_CONFIGURATION (the configuration did not decide it), never an invented cause.
+     */
+    static String gapReason(Map<String, Object> item) {
+        String message = item.get("message") == null ? "" : String.valueOf(item.get("message"));
+        if (message.startsWith("Required command is pending")) return "COMMAND_NOT_APPROVED";
+        if (message.startsWith("Device has no configuration")) return "NO_STORED_CONFIGURATION";
+        return "NOT_DECIDABLE_FROM_CONFIGURATION";
+    }
+
+    /** Newest and oldest stored evaluation time among the evaluated devices; null (never 0) when none is stored. */
+    private void putEvaluationTimes(Map<String, Object> out, List<Target> evaluated) {
+        Instant newest = null;
+        Instant oldest = null;
+        for (Target t : evaluated) {
+            CachedEvaluation c = evaluationCache.get(t.deviceId());
+            if (c == null) continue;
+            if (newest == null || c.timestamp().isAfter(newest)) newest = c.timestamp();
+            if (oldest == null || c.timestamp().isBefore(oldest)) oldest = c.timestamp();
+        }
+        out.put("newest_evaluated_at", newest == null ? null : newest.toString());
+        out.put("oldest_evaluated_at", oldest == null ? null : oldest.toString());
+    }
+
+    /**
+     * One row per evaluable firewall from the stored evaluations (no re-evaluation, no device call). A firewall with
+     * zero failures is PASS only when at least one check has evidence; with none it is DATA_UNAVAILABLE, never
+     * compliant.
+     */
+    public Map<String, Object> getFirewalls() {
+        List<Target> evaluated = evaluable(allDevices());
+        Map<String, Map<String, Object>> evaluations = evaluateAll(evaluated, false, new int[1]);
+        List<Map<String, Object>> rows = new ArrayList<>();
+        int pass = 0;
+        int fail = 0;
+        int gap = 0;
+        for (Target t : evaluated) {
+            Map<String, Object> eval = evaluations.get(t.deviceId());
+            long p = 0;
+            long f = 0;
+            long u = 0;
+            long criticalFail = 0;
+            if (eval != null && !eval.containsKey("error")) {
+                for (Map<String, Object> item : getItems(eval)) {
+                    CheckOutcome outcome = checkOutcome(item.get("displayStatus"));
+                    if (outcome == null) continue;
+                    switch (outcome) {
+                        case PASS -> p++;
+                        case FAIL -> {
+                            f++;
+                            if ("CRITICAL".equalsIgnoreCase(String.valueOf(item.get("severity")))) criticalFail++;
+                        }
+                        case UNAVAILABLE -> u++;
+                    }
+                }
+            }
+            String status = f > 0 ? "FAIL" : (p > 0 ? "PASS" : "DATA_UNAVAILABLE");
+            switch (status) {
+                case "FAIL" -> fail++;
+                case "PASS" -> pass++;
+                default -> gap++;
+            }
+            CachedEvaluation cached = evaluationCache.get(t.deviceId());
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("device_id", t.deviceId());
+            row.put("hostname", t.hostname().orElse(null));
+            row.put("vendor", t.vendor());
+            row.put("status", status);
+            row.put("pass_count", p);
+            row.put("fail_count", f);
+            row.put("data_unavailable_count", u);
+            row.put("critical_fail_count", criticalFail);
+            row.put("evidenced_checks", p + f);
+            row.put("total_checks", p + f + u);
+            row.put("evaluated_at", cached == null ? null : cached.timestamp().toString());
+            rows.add(row);
+        }
+        rows.sort(java.util.Comparator
+                .comparingLong((Map<String, Object> r) -> -((Number) r.get("critical_fail_count")).longValue())
+                .thenComparingLong(r -> -((Number) r.get("fail_count")).longValue())
+                .thenComparingLong(r -> -((Number) r.get("data_unavailable_count")).longValue()));
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("total_firewalls", rows.size());
+        out.put("passing_firewalls", pass);
+        out.put("failing_firewalls", fail);
+        out.put("data_unavailable_firewalls", gap);
+        out.put("firewalls", rows);
+        return out;
     }
 
     /** The outcome of one control on one firewall, as every figure on the Overview and Compliance screens counts it. */
@@ -229,6 +326,8 @@ public final class ComplianceService {
         long fail = 0;
         long unavailable = 0;
         int criticalDeficiencies = 0;
+        Map<String, Long> gapBreakdown = new LinkedHashMap<>();
+        for (String reason : GAP_REASONS) gapBreakdown.put(reason, 0L);
         // Framework accumulators: [pass, fail, unavailable]
         Map<String, long[]> frameworkStats = new LinkedHashMap<>();
         for (String name : List.of("CIS Benchmark", "PCI-DSS v4.0.1", "NIST SP 800-53", "Financial Baseline")) {
@@ -243,7 +342,10 @@ public final class ComplianceService {
                 switch (outcome) {
                     case PASS -> pass++;
                     case FAIL -> fail++;
-                    case UNAVAILABLE -> unavailable++;
+                    case UNAVAILABLE -> {
+                        unavailable++;
+                        gapBreakdown.merge(gapReason(item), 1L, Long::sum);
+                    }
                 }
                 if (outcome == CheckOutcome.FAIL && "CRITICAL".equalsIgnoreCase(String.valueOf(item.get("severity")))) {
                     criticalDeficiencies++;
@@ -278,6 +380,7 @@ public final class ComplianceService {
         out.put("observed_compliance_pct", pct1(pass, pass + fail));
         out.put("critical_deficiencies", criticalDeficiencies);
         out.put("data_gaps", unavailable);
+        out.put("data_gap_breakdown", gapBreakdown);
         out.put("control_checks", checks);
         out.put("frameworks", frameworkCards);
         return out;
@@ -869,6 +972,9 @@ public final class ComplianceService {
         overview.put("observed_compliance_pct", 0.0);
         overview.put("critical_deficiencies", 0);
         overview.put("data_gaps", 0);
+        overview.put("data_gap_breakdown", aggregateChecks(List.of()).get("data_gap_breakdown"));
+        overview.put("newest_evaluated_at", null);
+        overview.put("oldest_evaluated_at", null);
         overview.put("control_checks", 0);
         // No evaluation: every framework has no check at all (it used to report 24/16/20/10 invented checks).
         overview.put("frameworks", aggregateChecks(List.of()).get("frameworks"));

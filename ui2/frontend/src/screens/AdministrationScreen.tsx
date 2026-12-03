@@ -30,6 +30,7 @@ import { SamlSettingsPanel } from "../components/settings/SamlSettingsPanel";
 import { NotificationSettingsPanel } from "../components/settings/NotificationSettingsPanel";
 import { SystemLogSettingsPanel } from "../components/settings/SystemLogSettingsPanel";
 import { LogDetectionCatalogPanel } from "../components/settings/LogDetectionCatalogPanel";
+import { LogDetectionPipelinePanel } from "../components/settings/LogDetectionPipelinePanel";
 import { LogRareEventsPanel } from "../components/settings/LogRareEventsPanel";
 import { LogFleetFindingsPanel } from "../components/settings/LogFleetFindingsPanel";
 import { SnmpPollingPanel } from "../components/settings/SnmpPollingPanel";
@@ -120,6 +121,7 @@ const PAGES: readonly AdminPageDef[] = [
       { slug: "notifications", administratorOnly: true, label: "Notifications", panel: <NotificationSettingsPanel /> },
       { slug: "system-logs", administratorOnly: true, label: "Log collection", panel: <SystemLogSettingsPanel /> },
       { slug: "log-detection", administratorOnly: true, label: "Template catalog", panel: <LogDetectionCatalogPanel /> },
+      { slug: "log-detection-pipeline", administratorOnly: true, label: "Log detection pipeline", panel: <LogDetectionPipelinePanel /> },
       { slug: "log-rare-events", administratorOnly: true, label: "Rare log events", panel: <LogRareEventsPanel /> },
       { slug: "log-fleet-findings", administratorOnly: true, label: "Fleet log findings", panel: <LogFleetFindingsPanel /> },
     ],
