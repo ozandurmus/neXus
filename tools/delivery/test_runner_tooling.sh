@@ -14,11 +14,13 @@ requirements=${1:?requirements file}
 venv=${2:?virtual environment directory}
 interpreter=python3.12
 for attempt in 1 2 3; do
-  if microdnf install -y --nodocs --setopt=install_weak_deps=0 "$interpreter" "$interpreter-pip" git-core; then break; fi
+  if microdnf install -y --nodocs --setopt=install_weak_deps=0 "$interpreter" "$interpreter-pip" git-core which; then break; fi
   [ "$attempt" = 3 ] && exit 1
   sleep 30
 done
 microdnf clean all
+if ! grep -q '^runner:' /etc/group 2>/dev/null; then printf 'runner:x:999:\n' >> /etc/group; fi
+if ! grep -q ':999:999:' /etc/passwd 2>/dev/null; then printf 'runner:x:999:999:runner:/home/runner:/bin/bash\n' >> /etc/passwd; fi
 "$interpreter" -m venv "$venv"
 PIP_CERT="${NODE_EXTRA_CA_CERTS:-/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem}" "$venv/bin/python" -m pip install \
   --no-cache-dir --disable-pip-version-check -r "$requirements"

@@ -12,6 +12,7 @@ import os
 from pathlib import Path
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import time
@@ -1304,7 +1305,7 @@ def test_the_driver_accepts_a_run_of_only_the_new_phases(host):
 
 @pytest.mark.skipif(JAVA is None, reason="no JDK on this machine")
 def test_pod_pytest_puts_venv_bin_on_path_and_sets_writable_home(pod, tmp_path):
-    """Subprocesses spawning `python3` or `git` must resolve the image venv interpreter and have a writable HOME."""
+    """Subprocesses spawning `python3` or `git` resolve venv python, get safe HOME/TMPDIR/git config, and do not inherit parent TEST_* vars."""
     env = dict(_tooling(tmp_path, pod), TEST_PYTEST="1", HOME="/nonexistent")
     bin_dir = tmp_path / "pybin"
     bin_dir.mkdir()
@@ -1312,7 +1313,7 @@ def test_pod_pytest_puts_venv_bin_on_path_and_sets_writable_home(pod, tmp_path):
     interp.write_text(
         FAKE_PYTHON.replace(
             'echo "python $PWD',
-            'echo "py_env PATH_HEAD=${PATH%%:*} HOME=$HOME" >> "$FAKE_LOG"\necho "python $PWD',
+            'echo "py_env PATH_HEAD=${PATH%%:*} HOME=$HOME TMPDIR=$TMPDIR GITCFG=${GIT_CONFIG_GLOBAL:-unset} LEAK_PYTEST=${TEST_PYTEST:-unset}" >> "$FAKE_LOG"\necho "python $PWD',
         )
     )
     interp.chmod(0o755)
@@ -1324,3 +1325,8 @@ def test_pod_pytest_puts_venv_bin_on_path_and_sets_writable_home(pod, tmp_path):
     assert logged and logged[0][1] == f"PATH_HEAD={bin_dir}"
     assert logged[0][2].startswith("HOME=") and logged[0][2] != "HOME=/nonexistent"
     assert Path(logged[0][2].split("=", 1)[1]).is_dir()
+    tmpdir = Path(logged[0][3].split("=", 1)[1])
+    assert tmpdir.is_dir() and stat.S_IMODE(tmpdir.stat().st_mode) == 0o700
+    gitcfg = Path(logged[0][4].split("=", 1)[1])
+    assert gitcfg.is_file() and "directory = *" in gitcfg.read_text()
+    assert logged[0][5] == "LEAK_PYTEST=unset"
