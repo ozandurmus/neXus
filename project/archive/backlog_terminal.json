@@ -1089,6 +1089,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_configured_timezone",
+      "category": "java_feature",
+      "title": "Policy schedule timezone: stored device timezone, else UNKNOWN",
+      "status": "done",
+      "priority": "P1",
+      "target": "",
+      "note": ""
     }
   ]
 }
