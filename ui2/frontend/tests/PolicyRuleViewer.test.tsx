@@ -3,6 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyRuleTable, RuleDetailPanel, RuleHistory, RuleMetrics, RULE_ROW_HEIGHT, REASON_GROUPS, POLICY_BUSY_MESSAGE, actionWord, containerLabel, documentationEntries, hygieneBadges, isPolicyBusy, objectKind, permissivenessWords, policyFailureText, reasonGroupFor, reportPolicyLoadError, scheduleLabel, sectionLabel, snapshotFreshness, unknownFlagWords, unknownReasonGroup, unknownReasons, usageWords } from "../src/screens/PolicyRuleViewer";
+import { LEDGER_LOADING, LEDGER_UNAVAILABLE, NOT_SEEN_SENTENCE, type RuleLedgerLoad } from "../src/screens/ruleLedgerWords";
+import type { RuleLedgerEntry } from "../src/auth/adminApi";
 import type { PolicyHygieneAssessment, PolicyMetadata, PolicyObject, PolicyRule, PolicySchedule, PolicySection } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", name: "OBJ-POLICY-01", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "CP", containerId: "domain-1", containerName: "DOM-TANGO-01", collectedAt: "2026-10-02T00:00:00Z", artefactRef: "artifact-1", targets: [] };
@@ -21,7 +23,7 @@ const expand = (number = 1) => { fireEvent.click(screen.getByRole("row", { name:
 afterEach(() => { vi.unstubAllGlobals(); });
 it("explains missing hit evidence without showing a zero", async () => {
   mount(<RuleMetrics rule={rule} />);
-  const tile = screen.getByText("Last hit").parentElement!;
+  const tile = screen.getByText("Last hit (counter)").parentElement!;
   expect(tile).toHaveTextContent("UNKNOWN");
   fireEvent.mouseOver(tile);
   expect(await screen.findByRole("tooltip")).toHaveTextContent("Hit evidence is missing from this snapshot.");
@@ -88,7 +90,7 @@ it("shows collected last hit in table rows and per-firewall counters and timesta
   expect(column(row, "lastHit")).toHaveTextContent(/d ago/);
   expect(column(row, "hits")).toHaveTextContent("5 hits");
   const details = expand();
-  expect(within(details.querySelector<HTMLElement>(".policy-rule-metrics")!).getByText("First hit").parentElement).toHaveTextContent("UNKNOWN");
+  expect(within(details.querySelector<HTMLElement>(".policy-rule-metrics")!).getByText("First hit (counter)").parentElement).toHaveTextContent("UNKNOWN");
   unmount();
   mount(<RuleDetailPanel rule={counted} section={section} metadata={{ ...metadata, vendor: "PAN", targets: [
     { deviceId: "device-1", name: "FW-TANGO-04", context: "CTX-TANGO-01", syncStatus: "UNKNOWN" },
@@ -198,7 +200,7 @@ it("badges hygiene only from stored findings and rule state, and says UNKNOWN wh
 it("shows the application column only for vendors or pages that carry applications", () => {
   const { unmount } = mount(ruleTable());
   expect(screen.queryByRole("columnheader", { name: "Application" })).toBeNull();
-  expect(screen.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["", "#", "Rule", "Source", "Destination", "Service", "Action", "Usage", "Permissive", "Flags"]);
+  expect(screen.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["", "#", "Rule", "Source", "Destination", "Service", "Action", "Hits (counter)", "Seen in logs", "Permissive", "Flags"]);
   // The short header word keeps the full word as the column's accessible name and on hover (post-release review 2026-10-20, N4).
   expect(screen.getByRole("columnheader", { name: "Permissiveness" })).toHaveAttribute("title", "Permissiveness");
   unmount();
@@ -301,8 +303,8 @@ it("shows hit timestamps with relative last-hit and absolute title plus the full
   expect(usageBox(row)).toHaveAttribute("data-usage-state", "recent");
   expect(column(row, "hits")).toHaveTextContent("7 hits");
   const details = expand();
-  expect(within(details).getByText("First hit").parentElement).toHaveTextContent("2026-01-01 03:00 GMT+3");
-  const tile = within(details).getByText("Last hit").parentElement!;
+  expect(within(details).getByText("First hit (counter)").parentElement).toHaveTextContent("2026-01-01 03:00 GMT+3");
+  const tile = within(details).getByText("Last hit (counter)").parentElement!;
   fireEvent.mouseOver(tile);
   expect(await screen.findByRole("tooltip")).toHaveTextContent(lastHit);
   const [schedule] = within(details).getAllByText("Weekdays 08:00–17:00 · UTC");
@@ -477,4 +479,103 @@ it("words uncollected hit counters by vendor: ASA and FortiGate say they are not
   for (const vendor of ["ASA", "FGT"]) { const asa = reasonGroupFor(hits, vendor); expect(asa.explain).toContain("not read in this phase"); expect(asa.explain).not.toMatch(/full refresh/i); expect(asa.label).toBe(hits.label); }
   const other = REASON_GROUPS.find(group => group.key === "zone")!;
   expect(reasonGroupFor(other, "ASA")).toBe(other);
+});
+
+// ---- rule table: log evidence (the usage ledger) beside, never merged with, the counters (amendment section 13)
+const ledgerEntry = (over: Partial<RuleLedgerEntry> = {}): RuleLedgerEntry => ({ ruleId: "rule-1", state: "SEEN", reason: null, lastSeen: "2026-10-02T09:15:00Z", firstSeen: "2026-09-20T01:00:00Z",
+  flowCount: 1234, daysSeen: 6, coveredDays: 3, calendarSpanDays: 5, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, ...over });
+const ledgerOf = (...entries: RuleLedgerEntry[]): RuleLedgerLoad => ({ status: "ready", entries: new Map(entries.map(e => [e.ruleId, e])) });
+const counted: PolicyRule = { ...rule, hitCounts: { hits: 7, firstHit: "2026-01-01T00:00:00Z", lastHit: "2026-10-01T23:00:00Z", source: "device", collectedAt: "2026-10-02T00:00:00Z", firewalls: [] } };
+const seenCell = (row: HTMLElement) => column(row, "seenInLogs");
+
+it("shows two labelled evidence columns: the counter column keeps its numbers and the ledger column sits beside it", () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-02T01:00:00Z"));
+  try {
+    mount(ruleTable({ sections: [{ ...section, rules: [counted] }], ledger: ledgerOf(ledgerEntry()) }));
+    const headers = screen.getAllByRole("columnheader").map(h => h.textContent);
+    expect(headers).toContain("Hits (counter)"); expect(headers).toContain("Seen in logs");
+    expect(headers.indexOf("Seen in logs")).toBe(headers.indexOf("Hits (counter)") + 1);
+    expect(screen.getByRole("columnheader", { name: "Hits and last hit (counter)" })).toBeInTheDocument();
+    const row = screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" });
+    expect(column(row, "hits")).toHaveTextContent("7 hits");
+    expect(column(row, "lastHit")).toHaveTextContent("last 2 h ago");
+    expect(seenCell(row)).toHaveTextContent("Last seen 2026-10-02");
+    expect(seenCell(row)).toHaveTextContent("59 days before the newest log day (2026-11-30)");
+    expect(seenCell(row)).toHaveTextContent("3 covered days");
+    expect(seenCell(row).firstElementChild).toHaveAttribute("data-ledger-state", "SEEN");
+    expect(column(row, "usage")).not.toHaveTextContent("2026-10-02");
+    expect(seenCell(row)).not.toHaveTextContent("hits");
+  } finally { vi.useRealTimers(); }
+});
+it("says No log days uploaded for a rule with no ledger rows, never unused", () => {
+  mount(ruleTable({ ledger: ledgerOf(ledgerEntry({ state: "NO_LEDGER_DAYS", lastSeen: null, firstSeen: null, coveredDays: 0, calendarSpanDays: 0, latestCoverageWord: null, latestCoverageDay: null })) }));
+  const cell = seenCell(screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" }));
+  expect(cell).toHaveTextContent("No log days uploaded");
+  expect(cell).toHaveTextContent("UNKNOWN");
+  expect(cell.textContent).not.toMatch(/unused/i);
+});
+it("words every coverage word and the not-seen state in the ledger column", () => {
+  const cases: Array<[Partial<RuleLedgerEntry>, string]> = [
+    [{ state: "NOT_EVALUABLE", latestCoverageWord: "NOT_LOGGED" }, "Not logged by this rule"],
+    [{ state: "NOT_EVALUABLE", latestCoverageWord: "LOG_UNKNOWN" }, "Log setting unknown"],
+    [{ state: "NOT_EVALUABLE", latestCoverageWord: "PARTIAL_GATEWAYS", missingGateways: 2 }, "Partial: 2 gateways missing"],
+    [{ state: "NOT_EVALUABLE", latestCoverageWord: "RULE_CHANGED" }, "Rule changed that day"],
+    [{ state: "NOT_EVALUABLE", latestCoverageWord: "DEGRADED" }, "Degraded"],
+    [{ state: "NOT_SEEN_IN_COVERED_PERIOD", lastSeen: null }, "Not seen in the covered period"],
+    [{ state: "UNKNOWN", reason: "NO_LEDGER_KEY" }, "Log evidence UNKNOWN"],
+  ];
+  for (const [over, text] of cases) {
+    const { unmount } = mount(ruleTable({ ledger: ledgerOf(ledgerEntry(over)) }));
+    const cell = seenCell(screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" }));
+    expect(cell).toHaveTextContent(text);
+    expect(cell.textContent).not.toMatch(/unused|\b(safe|ok|healthy)\b/i);
+    if (over.state === "NOT_EVALUABLE") expect(cell).toHaveTextContent("Not evaluable");
+    unmount();
+  }
+});
+it("a loading or failed ledger call leaves the table intact and says Log evidence unavailable", () => {
+  const { unmount } = mount(ruleTable({ sections: [{ ...section, rules: [counted] }], ledger: LEDGER_LOADING }));
+  let row = screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" });
+  expect(seenCell(row)).toHaveTextContent("Loading log evidence");
+  expect(column(row, "hits")).toHaveTextContent("7 hits");
+  unmount();
+  for (const ledger of [LEDGER_UNAVAILABLE, undefined]) {
+    const view = mount(ruleTable({ sections: [{ ...section, rules: [counted] }], ledger }));
+    row = screen.getByRole("row", { name: "Rule 1: OBJ-RULE-01" });
+    expect(seenCell(row)).toHaveTextContent("Log evidence unavailable");
+    expect(column(row, "hits")).toHaveTextContent("7 hits");
+    expect(screen.getAllByRole("row").length).toBeGreaterThan(1);
+    view.unmount();
+  }
+});
+it("the ledger column is not a sort key: its header is plain text and sends no sort", () => {
+  const toggle = vi.fn();
+  mount(ruleTable({ ledger: LEDGER_UNAVAILABLE, sort: { sort: null, setSort: vi.fn(), toggle, header: () => ({ active: false, direction: "asc", firstDirection: "asc", sortDirection: false, onClick: toggle }) } }));
+  const header = screen.getByRole("columnheader", { name: "Seen in logs (usage ledger)" });
+  expect(within(header).queryByRole("button")).toBeNull();
+  fireEvent.click(header);
+  expect(toggle).not.toHaveBeenCalled();
+});
+it("the rule detail card shows the ledger facts, the first seen day and the flow count, beside the labelled counters", () => {
+  mount(ruleTable({ sections: [{ ...section, rules: [counted] }], ledger: ledgerOf(ledgerEntry()) }));
+  const details = expand();
+  const card = within(details).getByLabelText("Seen in logs");
+  expect(card).toHaveTextContent("Last seen 2026-10-02");
+  expect(card).toHaveTextContent("First seen in logs2026-09-20");
+  expect(card).toHaveTextContent("Days seen6 days");
+  expect(card).toHaveTextContent("Flow count1,234 flows");
+  expect(card).toHaveTextContent("Covered days3 covered days of 5 calendar days");
+  expect(within(details).getByText("Usage (counter)")).toBeInTheDocument();
+  expect(within(details).getByText("Hits (counter)")).toBeInTheDocument();
+  expect(card).not.toHaveTextContent(NOT_SEEN_SENTENCE);
+});
+it("the rule detail card carries the contract sentence wherever the ledger says the rule was not seen", () => {
+  mount(ruleTable({ ledger: ledgerOf(ledgerEntry({ state: "NOT_SEEN_IN_COVERED_PERIOD", lastSeen: null, firstSeen: null, flowCount: 0, daysSeen: 0 })) }));
+  const card = within(expand()).getByLabelText("Seen in logs");
+  expect(card).toHaveTextContent("Not seen in the covered period. This is not proof that the object is unused.");
+});
+it("a failed ledger call leaves the rule detail intact", () => {
+  mount(<RuleDetailPanel rule={counted} section={section} metadata={metadata} objects={objects} openObject={vi.fn()} />);
+  expect(screen.getByLabelText("Seen in logs")).toHaveTextContent("Log evidence unavailable");
+  expect(screen.getByText("Usage (counter)")).toBeInTheDocument();
 });

@@ -135,6 +135,7 @@
   "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger/calendar",
   "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger/gateway-aliases",
+  "/api/v2/policy/policies/synthetic-ref/rule-usage-ledger/rules",
   "/api/v2/policy/policies/synthetic-ref/rules",
   "/api/v2/policy/policies/synthetic-ref/rules.csv",
   "/api/v2/policy/sources",

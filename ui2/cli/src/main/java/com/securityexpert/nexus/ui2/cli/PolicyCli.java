@@ -56,6 +56,7 @@ final class PolicyCli {
             new Command("policy-insight", "/policies/{id}/insight", "policyId", 1, new String[] {"insightId", "days"}, "one insight"),
             new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy"),
             new Command("policy-rule-usage-coverage", "/policies/{id}/rule-usage-coverage", "policyId", 1, new String[] {"rule", "since"}, "rule-day coverage words and covered-day count of one rule in the usage ledger (rule = ledger rule key)"),
+            new Command("policy-rule-usage-ledger-rules", "/policies/{id}/rule-usage-ledger/rules", "policyId", 1, new String[] {"rule"}, "what the usage ledger holds for one rule of a policy: last seen in logs, covered days, coverage word (rule = rule id of the snapshot; the route takes up to 200 ids, this command sends one)"),
             new Command("policy-rule", "/policies/{id}/rules", "policyId", 1, new String[] {"ruleId", "days"}, "one rule with its findings and hits"),
             new Command("policy-hygiene-csv", "/policies/{id}/hygiene.csv", "policyId", 0, new String[] {"findingClass", "severity", "days"}, "hygiene findings as CSV (printed as received)"),
             new Command("policy-rules-csv", "/policies/{id}/rules.csv", "policyId", 0, new String[] {"q", "hitFilter", "days", "sort", "order"}, "the rules matching a query as CSV, every page, at most 20000 (printed as received)"),

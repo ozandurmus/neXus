@@ -250,6 +250,24 @@ export const getPolicyHaPairs = () => call<PolicyHaPairsResponse>("/api/v2/polic
 
 export const getPolicyRule = (id: string, rule: string, days = 90) =>
   call<PolicyRuleDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules?ruleId=${encodeURIComponent(rule)}&days=${days}`, "GET");
+/**
+ * What the rule object usage ledger holds for one rule of a policy (amendment section 13): log evidence only, never merged
+ * with the hit counters of the snapshot. Dates, counts and closed words; the server sends no gateway value, device id or digest.
+ */
+export type RuleLedgerState = "SEEN" | "NOT_SEEN_IN_COVERED_PERIOD" | "NOT_EVALUABLE" | "NO_LEDGER_DAYS" | "UNKNOWN";
+export type RuleLedgerReason = "LEDGER_UNREADABLE" | "SNAPSHOT_UNREADABLE" | "RULE_NOT_IN_SNAPSHOT" | "NO_LEDGER_KEY" | "SHARED_LEDGER_KEY";
+export type RuleCoverageWord = "COVERED" | "COUNTER_COVERED" | "PARTIAL_GATEWAYS" | "NOT_LOGGED" | "LOG_UNKNOWN" | "RULE_CHANGED" | "LOG_COUNTER_MISMATCH" | "DEGRADED";
+export interface RuleLedgerEntry {
+  ruleId: string; state: RuleLedgerState; reason: RuleLedgerReason | null;
+  lastSeen: string | null; firstSeen: string | null; flowCount: number; daysSeen: number;
+  /** Days with the word COVERED only (section 6.8), and the calendar span they were counted over. */
+  coveredDays: number; calendarSpanDays: number;
+  latestCoverageWord: RuleCoverageWord | null; latestCoverageDay: string | null; missingGateways: number; identityFallback: boolean;
+}
+export interface RuleLedgerAnswer { rules: RuleLedgerEntry[]; countedWords: string[] }
+/** The ledger facts of the given rule ids (the snapshot's rule ids; at most 200 per call). */
+export const getPolicyRuleLedger = (id: string, ruleIds: string[]) =>
+  call<RuleLedgerAnswer>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rule-usage-ledger/rules?${ruleIds.map(rule => `rule=${encodeURIComponent(rule)}`).join("&")}`, "GET");
 
 export async function downloadPolicyHygiene(id: string, findingClass: string, severity: string, days: number) {
   const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/hygiene.csv?${hygieneParams(findingClass, severity, days)}`, { credentials: "include" });
