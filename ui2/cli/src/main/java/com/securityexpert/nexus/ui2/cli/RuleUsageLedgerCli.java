@@ -4,14 +4,22 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.UUID;
 
 /**
- * CLI parity for the day upload of the rule object usage ledger ({@code RuleUsageLedgerController}, standing directive
+ * CLI parity for the rule object usage ledger screen. Table driven commands (rou-ledger, rou-ledger-aliases, rou-ledger-alias-confirm,
+ * rou-ledger-alias-remove, rou-ledger-upload, rou-ledger-upload-delete) mirror every route of {@code RuleUsageLedgerController}; the
+ * day upload below is the multi-file queue.
+ *
+ * <p>CLI parity for the day upload of the rule object usage ledger ({@code RuleUsageLedgerController}, standing directive
  * {@code cli_parity_for_every_ui_action}). {@code rule-usage-ledger-upload <policyId> <mappingJson|@file> <file>...} sends the
  * same multipart request as the Daily uploads screen, once per file, strictly one after another in the order given: the next request
  * leaves only after the answer to the one before it, as the screen's queue does, because the server holds one upload at a time and the
@@ -31,23 +39,102 @@ final class RuleUsageLedgerCli {
     static final String USAGE = NAME + " <policyId> <mappingJson|@file> <file.csv|file.csv.gz>...";
     static final String DESCRIPTION = "upload the files of one day of the rule object usage ledger, one after another in the order given (split a large day by gateway)";
 
+    /** One command. {@code route} is the full path with {@code {id}} for the policy; {@code fields} are the JSON body members, in argument order. */
+    private record Command(String name, String method, String route, String[] fields, String description) {
+        int args() {
+            return 2 + fields.length;
+        }
+
+        String usage() {
+            StringBuilder out = new StringBuilder(name).append(" <policyId>");
+            for (String field : fields) out.append(" <").append(field).append('>');
+            return out.toString();
+        }
+    }
+
+    static final String BASE = "/api/v2/policy/policies/{id}/rule-usage-ledger";
+    private static final String[] NONE = {};
+    private static final String UPLOAD = "rou-ledger-upload";
+    private static final String UPLOAD_USAGE = UPLOAD + " <policyId> <file.csv|file.csv.gz> <field=column>...";
+
+    private static final List<Command> COMMANDS = List.of(
+            new Command("rou-ledger", "GET", BASE, NONE, "the days held (counts, dates, closed words; uploads of each day with their ids) and what you may manage"),
+            new Command("rou-ledger-aliases", "GET", BASE + "/gateway-aliases", NONE, "the confirmed gateway aliases of a policy (aiview gets the count only)"),
+            new Command("rou-ledger-alias-confirm", "POST", BASE + "/gateway-aliases", new String[] {"logValue", "deviceId"},
+                    "confirm that a log gateway value is an enrolled device of the policy (security_admin)"),
+            new Command("rou-ledger-alias-remove", "POST", BASE + "/gateway-aliases/remove", new String[] {"aliasId"},
+                    "remove one gateway alias (security_admin)"),
+            new Command("rou-ledger-upload-delete", "POST", BASE + "/uploads/remove", new String[] {"uploadId"},
+                    "delete one uploaded day (resolves DAY_OVERLAP; refused with DAY_SEALED for a sealed day)"));
+
     private final NexusSessionCli cli;
 
     RuleUsageLedgerCli(NexusSessionCli cli) {
         this.cli = cli;
     }
 
+    /** The table-driven command names, for the parity test ({@link #NAME}, the multi-file queue, is covered by RuleUsageLedgerCliTest). */
     static List<String> names() {
-        return List.of(NAME);
+        List<String> names = new ArrayList<>(COMMANDS.stream().map(Command::name).toList());
+        names.add(UPLOAD);
+        return names;
     }
 
     static void printUsage() {
         System.out.println("  " + USAGE + "   " + DESCRIPTION);
+        for (Command command : COMMANDS) System.out.println("  " + command.usage() + "   " + command.description());
+        System.out.println("  " + UPLOAD_USAGE + "   upload one day of an S1 export; the mapping needs rule, device and time (and source, destination, port, protocol, count)");
     }
 
-    /** @return exit code, or -1 when {@code args[0]} is not this command */
+    /** @return exit code, or -1 when {@code args[0]} is not one of these commands */
     int run(String[] args) throws IOException, InterruptedException {
-        if (!args[0].equals(NAME)) return -1;
+        if (args[0].equals(NAME)) return uploadQueue(args);
+        if (args[0].equals(UPLOAD)) return upload(args);
+        Command command = COMMANDS.stream().filter(c -> c.name().equals(args[0])).findFirst().orElse(null);
+        if (command == null) return -1;
+        if (args.length != command.args()) throw new IllegalArgumentException("usage: " + command.usage());
+        String route = command.route().replace("{id}", NexusSessionCli.id(args[1]));
+        if (command.fields().length == 0) return NexusSessionCli.print(cli.call(command.method(), route, null));
+        Map<String, String> body = new LinkedHashMap<>();
+        for (int i = 0; i < command.fields().length; i++) body.put(command.fields()[i], args[2 + i]);
+        String idField = command.fields()[0];
+        if (!idField.equals("logValue")) NexusSessionCli.id(body.get(idField));
+        return NexusSessionCli.print(cli.call(command.method(), route, NexusSessionCli.json(body)));
+    }
+
+    /** One day: a multipart body of the {@code mapping} JSON object first, then the {@code file}, exactly as the screen sends it. */
+    private int upload(String[] args) throws IOException, InterruptedException {
+        if (args.length < 4) throw new IllegalArgumentException("usage: " + UPLOAD_USAGE);
+        Path file = Path.of(args[2]);
+        String lower = file.getFileName().toString().toLowerCase(Locale.ROOT);
+        if (!lower.endsWith(".csv") && !lower.endsWith(".csv.gz")) throw new IllegalArgumentException("usage: the file is a .csv or .csv.gz");
+        if (!Files.isRegularFile(file)) throw new IllegalArgumentException("usage: no such file: " + file);
+        Map<String, String> mapping = new LinkedHashMap<>();
+        for (int i = 3; i < args.length; i++) {
+            int eq = args[i].indexOf('=');
+            if (eq <= 0 || eq == args[i].length() - 1) throw new IllegalArgumentException("usage: " + UPLOAD_USAGE);
+            mapping.put(args[i].substring(0, eq), args[i].substring(eq + 1));
+        }
+        String route = (BASE + "/uploads").replace("{id}", NexusSessionCli.id(args[1]));
+        NexusSessionCli.Session session = cli.loadSession().orElseThrow(() -> new IllegalArgumentException("not logged in: run 'login <baseUrl> <username>' first"));
+        String boundary = "nexus-cli-" + java.util.UUID.randomUUID();
+        String name = file.getFileName().toString().replace("\"", "_").replace("\r", "_").replace("\n", "_");
+        HttpRequest request = HttpRequest.newBuilder(URI.create(session.baseUrl() + route))
+                .header("Cookie", NexusSessionCli.SESSION_COOKIE + "=" + session.cookie()).header("X-CSRF-Token", session.csrf())
+                .header("Origin", NexusSessionCli.originOf(session.baseUrl()))
+                .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                .POST(HttpRequest.BodyPublishers.concat(
+                        HttpRequest.BodyPublishers.ofString("--" + boundary + "\r\nContent-Disposition: form-data; name=\"mapping\"\r\n\r\n"
+                                + NexusSessionCli.json(mapping) + "\r\n--" + boundary + "\r\nContent-Disposition: form-data; name=\"file\"; filename=\""
+                                + name + "\"\r\nContent-Type: application/octet-stream\r\n\r\n", StandardCharsets.UTF_8),
+                        HttpRequest.BodyPublishers.ofFile(file),
+                        HttpRequest.BodyPublishers.ofString("\r\n--" + boundary + "--\r\n", StandardCharsets.UTF_8)))
+                .build();
+        System.err.println("uploading " + Files.size(file) + " bytes");
+        return NexusSessionCli.print(cli.client().send(request, HttpResponse.BodyHandlers.ofByteArray()));
+    }
+
+    private int uploadQueue(String[] args) throws IOException, InterruptedException {
         if (args.length < 4) throw new IllegalArgumentException("usage: " + USAGE);
         String route = ROUTE.replace("{id}", PathTopologyCli.opaqueId(args[1], USAGE));
         String mapping = PathTopologyCli.jsonBody(args[2], USAGE);

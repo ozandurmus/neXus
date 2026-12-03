@@ -1136,6 +1136,15 @@
       "note": ""
     },
     {
+      "id": "rule_recertification_campaigns__rou_ledger_l8_delete_day",
+      "category": "policy",
+      "title": "ROU ledger L8: delete one uploaded day (resolve DAY_OVERLAP)",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
+    },
+    {
       "id": "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar",
       "category": "policy",
       "title": "ROU ledger L8: day calendar per gateway on the ledger screen",

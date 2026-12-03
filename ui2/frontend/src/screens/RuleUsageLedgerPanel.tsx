@@ -1,15 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Alert, Box, Button, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
+import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
-  confirmRuleUsageLedgerAlias, getRuleUsageLedger, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
-  type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary,
+  confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
+  type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary, type RuleUsageLedgerUpload,
 } from "../auth/adminApi";
 import { ROLE_LOCK_LABEL } from "../shell/actionAccess";
 import { plural } from "../shell/plural";
 import { m3 } from "../theme/m3Theme";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, gzipPreviewText, isCsvName, isGzipName, parsePreview } from "./offlineCsv";
 import {
-  LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, SUPERSEDE_NOTE, elapsedWords, ledgerMappingValid, ledgerRowReason, previewGateways,
+  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, SUPERSEDE_NOTE, elapsedWords, ledgerMappingValid, ledgerRowReason, previewGateways,
   sharedGatewayNotes, suggestLedgerMapping, type LedgerField, type LedgerQueueState,
 } from "./ruleUsageLedgerWords";
 import { policyFailureText } from "./PolicyRuleViewer";
@@ -37,6 +37,21 @@ function OutcomeAlert({ outcome }: { outcome: RuleUsageLedgerOutcome }) {
   </Alert>;
 }
 
+/** The uploads of one held day, named by their opaque id; a delete is offered only to a role that may manage and only while the day is correctable. */
+function UploadList({ day, canManage, busy, onDelete }: { day: RuleUsageLedgerDay; canManage: boolean; busy: boolean; onDelete: (upload: RuleUsageLedgerUpload) => void }) {
+  const uploads = day.uploadList ?? [];
+  return <Box component="ul" aria-label={`Uploads of ${day.day}`} sx={{ m: 0, pl: 2 }}>
+    {uploads.map(upload => <Box component="li" key={upload.uploadId} data-ledger-upload={upload.uploadId}>
+      <Stack direction="row" gap={1.5} alignItems="center" flexWrap="wrap">
+        <Typography component="span" variant="body2">Upload {upload.uploadId.slice(0, 8)} · variant {upload.variant} · {plural(upload.gatewayCount, "gateway", "gateways")} covered · {plural(upload.rows, "row", "rows")} read
+          · uploaded {upload.uploadedAt || "at an unknown time"}{upload.status === "SEALED" || !upload.deletable ? " · sealed, cannot be deleted" : ""}</Typography>
+        {canManage && day.status === "LIVE" && upload.deletable && <Button size="small" color="error" disabled={busy} aria-label={`Delete this upload of ${day.day} (${upload.uploadId.slice(0, 8)})`}
+          onClick={() => onDelete(upload)}>Delete this upload</Button>}
+      </Stack>
+    </Box>)}
+  </Box>;
+}
+
 /**
  * Daily uploads of the rule object usage ledger (amendment sections 6 and 13, step L5), under the policy result: what the ledger holds for the
  * chosen policy, and one control that posts one day of an S1 export (a log already aggregated per day: rule identity, gateway identity, source,
@@ -47,11 +62,13 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
   const [summary, setSummary] = useState<RuleUsageLedgerSummary | null>(null), [failure, setFailure] = useState("");
   const [queue, setQueue] = useState<QueueItem[]>([]), [headers, setHeaders] = useState<string[]>([]), [note, setNote] = useState("");
   const [mapping, setMapping] = useState<Mapping>({}), [busy, setBusy] = useState(false), [error, setError] = useState(""), [refresh, setRefresh] = useState(0);
+  const [open, setOpen] = useState<string | null>(null), [confirming, setConfirming] = useState<{ day: string; upload: RuleUsageLedgerUpload } | null>(null);
+  const [deleted, setDeleted] = useState("");
   const [now, setNow] = useState(0);
   const [aliases, setAliases] = useState<RuleUsageLedgerAlias[]>([]), [aliasValue, setAliasValue] = useState(""), [aliasDevice, setAliasDevice] = useState("");
   const mounted = useRef(true), generation = useRef(0), inFlight = useRef(false);
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; generation.current++; }; }, []);
-  useEffect(() => { generation.current++; setQueue([]); setHeaders([]); setMapping({}); setNote(""); setError(""); }, [policy]);
+  useEffect(() => { generation.current++; setQueue([]); setHeaders([]); setMapping({}); setNote(""); setError(""); setOpen(null); setConfirming(null); setDeleted(""); }, [policy]);
   const reading = queue.some(item => item.state === "reading");
   useEffect(() => {
     if (!reading) return;
@@ -155,6 +172,20 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
     catch (reason) { if (mounted.current) setError(policyFailureText(reason, "The alias could not be removed.")); }
     finally { inFlight.current = false; if (mounted.current) setBusy(false); }
   };
+  const deleteUpload = async () => {
+    if (!confirming || inFlight.current) return;
+    const { day: heldDay, upload: chosen } = confirming;
+    inFlight.current = true; setBusy(true); setError(""); setDeleted("");
+    try {
+      await deleteRuleUsageLedgerUpload(policy, chosen.uploadId);
+      if (mounted.current) { setDeleted(`The upload of ${heldDay} was deleted. Its counts are out of the ledger; the other uploads of the day and the older days stay.`); }
+    } catch (reason) {
+      if (mounted.current) {
+        const code = (reason as { status?: number }).status ?? -1;
+        setError(LEDGER_DELETE_WORDS[code] ?? policyFailureText(reason, "The upload could not be deleted."));
+      }
+    } finally { inFlight.current = false; if (mounted.current) { setBusy(false); setConfirming(null); setRefresh(r => r + 1); } }
+  };
   const targetName = (id: string) => targets.find(t => t.deviceId === id)?.name || id;
 
   if (!policy) return null;
@@ -176,14 +207,21 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
             <TableCell align="right">Rows whose rule is not in this policy</TableCell><TableCell align="right">Gateways covered</TableCell>
             <TableCell>Rows not used, by reason</TableCell><TableCell>Rule coverage</TableCell>
           </TableRow></TableHead>
-          <TableBody>{summary.days.map(day => <TableRow key={day.day} data-ledger-day={day.day}>
-            <TableCell>{day.day}</TableCell>
-            <TableCell>{day.status === "SEALED" ? "Sealed (no longer correctable)" : "Correctable"}</TableCell>
-            <TableCell align="right">{day.uploads}</TableCell><TableCell align="right">{day.rows}</TableCell><TableCell align="right">{day.attributedRows}</TableCell>
-            <TableCell align="right">{day.unattributableRows}</TableCell><TableCell align="right">{day.notInSnapshotRows}</TableCell><TableCell align="right">{day.gatewayCount}</TableCell>
-            <TableCell>{reasons(day.invalidByReason).join("; ") || "none"}</TableCell>
-            <TableCell>{day.coverage}</TableCell>
-          </TableRow>)}</TableBody>
+          <TableBody>{summary.days.flatMap(day => {
+            const uploads = day.uploadList ?? [], expanded = open === day.day;
+            return [<TableRow key={day.day} data-ledger-day={day.day}>
+              <TableCell>{day.day}</TableCell>
+              <TableCell>{day.status === "SEALED" ? "Sealed (no longer correctable)" : "Correctable"}</TableCell>
+              <TableCell align="right">{day.uploads}{uploads.length > 0 && <Button size="small" aria-expanded={expanded} aria-label={`${expanded ? "Hide" : "Show"} the uploads of ${day.day}`}
+                onClick={() => setOpen(expanded ? null : day.day)}>{expanded ? "Hide" : "Show"}</Button>}</TableCell>
+              <TableCell align="right">{day.rows}</TableCell><TableCell align="right">{day.attributedRows}</TableCell>
+              <TableCell align="right">{day.unattributableRows}</TableCell><TableCell align="right">{day.notInSnapshotRows}</TableCell><TableCell align="right">{day.gatewayCount}</TableCell>
+              <TableCell>{reasons(day.invalidByReason).join("; ") || "none"}</TableCell>
+              <TableCell>{day.coverage}</TableCell>
+            </TableRow>, ...(expanded ? [<TableRow key={`${day.day}-uploads`} data-ledger-uploads={day.day}><TableCell colSpan={10}>
+              <UploadList day={day} canManage={summary.canManage} busy={busy} onDelete={upload => setConfirming({ day: day.day, upload })} />
+            </TableCell></TableRow>] : [])];
+          })}</TableBody>
         </Table>
       </Box>}
       {summary.moreDays > 0 && <Typography variant="body2" data-ledger-more>+{summary.moreDays} more {summary.moreDays === 1 ? "day" : "days"} held, older than the days listed.</Typography>}
@@ -247,6 +285,17 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
         </Box>}
     </>}
     {error && <Alert severity="error" sx={{ mt: 1 }}>{error}</Alert>}
+    {deleted && <Alert severity="success" sx={{ mt: 1 }} data-ledger-deleted>{deleted}</Alert>}
+    <Dialog open={confirming !== null} onClose={() => { if (!busy) setConfirming(null); }} aria-labelledby="ledger-delete-title">
+      <DialogTitle id="ledger-delete-title">Delete this upload?</DialogTitle>
+      <DialogContent>
+        <Typography data-ledger-delete-text>{confirming && `This removes the counts this upload added for ${confirming.day} (${plural(confirming.upload.rows, "row", "rows")} read, ${plural(confirming.upload.gatewayCount, "gateway", "gateways")} covered). The other uploads of the day and the older days stay. It cannot be undone; the day can be uploaded again.`}</Typography>
+      </DialogContent>
+      <DialogActions>
+        <Button disabled={busy} onClick={() => setConfirming(null)}>Cancel</Button>
+        <Button color="error" variant="contained" disabled={busy} onClick={() => void deleteUpload()}>Delete upload</Button>
+      </DialogActions>
+    </Dialog>
     {busy && <Typography role="status" sx={{ mt: 1 }}>Working… files are sent one at a time; a large file may take several minutes.</Typography>}
   </Box>;
 }

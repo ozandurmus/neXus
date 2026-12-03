@@ -531,8 +531,8 @@ final class NexusSessionCli {
                     if (pathTopology != -1) yield pathTopology;
                     int policyScreens = new PolicyCli(this).run(args);
                     if (policyScreens != -1) yield policyScreens;
-                    int ledgerUpload = new RuleUsageLedgerCli(this).run(args);
-                    if (ledgerUpload != -1) yield ledgerUpload;
+                    int ledger = new RuleUsageLedgerCli(this).run(args);
+                    if (ledger != -1) yield ledger;
                     int policyOps = new PolicyOpsCli(this).run(args);
                     yield policyOps != -1 ? policyOps : new SanitizerCli(this).run(args);
                 }

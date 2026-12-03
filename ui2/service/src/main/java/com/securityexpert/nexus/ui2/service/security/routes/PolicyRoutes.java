@@ -93,6 +93,7 @@ public final class PolicyRoutes {
             // Rule object usage ledger, day intake (RULE_OBJECT_USAGE_LEDGER_AMENDMENT section 6, step L5): one day upload, the summary read,
             // the gateway day calendar (section 13) and the gateway alias table (writes are security_admin only, checked again in the controller).
             Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/uploads", ActionRegistry.POLICY_OFFLINE_WRITE),
+            Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/uploads/remove", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger/calendar", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger/gateway-aliases", ActionRegistry.POLICY_READ),

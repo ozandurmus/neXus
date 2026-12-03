@@ -63,6 +63,9 @@ public interface RouLedgerRepository {
     /** The observed value set of one rule cell for one upload, as ciphertext only; {@code sealed} is null exactly when {@code tooDiverse}. */
     record ValueSetRow(String ruleKey, Cell cell, int entryCount, boolean tooDiverse, ObservedValueSetSealer.Sealed sealed) {}
 
+    /** Closed result words of {@link #deleteUpload}. */
+    enum DeleteOutcome { DELETED, DAY_SEALED, NOT_FOUND }
+
     /** What {@link #putUpload} did. */
     record UploadResult(UploadOutcome outcome, String uploadId) {}
 
@@ -85,8 +88,8 @@ public interface RouLedgerRepository {
     /** A confirmed gateway alias (D7). */
     record GatewayAlias(String aliasId, String scope, String logValue, String deviceId, String confirmedBy, Instant confirmedAt) {}
 
-    /** One registry row for the summary read: the counts of an upload and the number of gateways it covered; no digest, no gateway id. */
-    record UploadSummary(LocalDate day, String variant, String status, Instant createdAt, int gatewayCount, long rowCount,
+    /** One registry row for the summary read: the opaque upload id, the counts of an upload and the number of gateways it covered; no digest, no gateway id. */
+    record UploadSummary(String uploadId, LocalDate day, String variant, String status, Instant createdAt, int gatewayCount, long rowCount,
             long attributedCount, long unattributableCount, long notInSnapshotCount, Map<String, Long> invalidByReason) {}
 
     /** One rule of the ledger as recorded by {@link #recordRule}: the key, whether it is a name-fallback key, and its dates. */
@@ -122,6 +125,16 @@ public interface RouLedgerRepository {
      */
     UploadResult putUpload(String actor, Upload upload, List<String> coveredGateways, List<DailyRow> daily,
             List<ValueSetRow> valueSets, LocalDate today);
+
+    /**
+     * Deletes one upload of a scope in one transaction, serialized per scope with {@link #putUpload}: its registry row, its daily rows,
+     * its value sets and the coverage rows of its day (a coverage word was derived from the day's uploads; the caller recomputes the day
+     * when other uploads of it remain). Nothing else is recomputed, and the cumulative rows folded for older days are never touched.
+     * {@link DeleteOutcome#DAY_SEALED}: the upload is sealed or its day is past the correction window on {@code today}; nothing changes
+     * (its daily rows are folded and cannot be taken back out). {@link DeleteOutcome#NOT_FOUND}: the scope holds no such upload; nothing
+     * changes. The audited action is the one of {@link #putUpload}, with {@code actor}.
+     */
+    DeleteOutcome deleteUpload(String actor, String scope, String uploadId, LocalDate today);
 
     /** The registry rows of one scope and day (several when disjoint gateway sets were uploaded). */
     List<StoredUpload> uploadsOfDay(String scope, LocalDate day);
