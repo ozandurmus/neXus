@@ -64,6 +64,12 @@ import com.securityexpert.nexus.ui2.platform.RoleToken;
  * of any line is a change of authorization behaviour: record a fresh transcript with {@code UI2_DECISION_TABLE_RECORD=<path>}
  * only for an intended change, and state the reason in the commit.</p>
  *
+ * <p>Module step 3 (FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3): the same transcript is also kept as one
+ * file per module, {@code route-authorization-<module>.golden.txt}, holding the rows of the routes that module owns in
+ * ui2/MODULE_MAP.yaml. Recording writes the whole table to the given path and the module files beside it. Both drivers
+ * must match every module file, and the module files concatenated in route order must give the whole table byte for
+ * byte.</p>
+ *
  * <p>Break-glass mode on or off does not enter this table on purpose: it changes who may <em>sign in</em>
  * ({@code LocalAuthenticationProvider}), not what an established session may do; {@link GateChain} never reads it. The two
  * booted-application goldens ({@code HttpSurfaceCharacterizationTest}) cover both modes end to end.</p>
@@ -348,12 +354,35 @@ class RouteAuthorizationDecisionTableTest {
         }
     }
 
-    private static void compareOrRecord(String actual) throws IOException {
+    private static void compareOrRecord(String actual) throws Exception {
+        ModuleMapFile moduleMap = ModuleMapFile.load();
+        Map<String, String> byModule = byModule(actual, moduleMap);
         String record = System.getenv("UI2_DECISION_TABLE_RECORD");
         if (record != null && !record.isBlank()) {
-            Files.writeString(Path.of(record), actual);
+            Path whole = Path.of(record);
+            Files.writeString(whole, actual);
+            Path directory = whole.toAbsolutePath().getParent();
+            for (var module : byModule.entrySet()) {
+                Files.writeString(directory.resolve(moduleGoldenName(module.getKey())), module.getValue());
+            }
             return;
         }
+        compareWhole(actual);
+        for (var module : byModule.entrySet()) {
+            String file = moduleGoldenName(module.getKey());
+            String expected = resource("/authorization/" + file);
+            assertEquals(firstLine(expected), firstLine(module.getValue()), file + " header");
+            compareLines(expected, module.getValue(), file);
+        }
+        // The concatenated whole-table assertion: the module files alone rebuild the committed whole table.
+        var moduleGoldens = new ArrayList<String>();
+        for (String module : moduleMap.modules().keySet()) moduleGoldens.add(resource("/authorization/" + moduleGoldenName(module)));
+        List<String> routeOrder = routes().stream().map(Route::label).toList();
+        assertEquals(golden(), concatenate(moduleGoldens, routeOrder),
+                "the module golden files concatenated in route order must equal " + GOLDEN);
+    }
+
+    private static void compareWhole(String actual) throws IOException {
         String expected = golden();
         if (!expected.equals(actual)) {
             String[] want = expected.split("\n");
@@ -365,6 +394,108 @@ class RouteAuthorizationDecisionTableTest {
             }
         }
         assertEquals(expected, actual);
+    }
+
+    private static void compareLines(String expected, String actual, String file) {
+        if (!expected.equals(actual)) {
+            String[] want = expected.split("\n");
+            String[] got = actual.split("\n");
+            for (int i = 0; i < Math.max(want.length, got.length); i++) {
+                String w = i < want.length ? want[i] : "<missing>";
+                String g = i < got.length ? got[i] : "<missing>";
+                assertEquals(w, g, file + ": first differing decision row " + (i + 1));
+            }
+        }
+        assertEquals(expected, actual, file);
+    }
+
+    static String moduleGoldenName(String module) {
+        return "route-authorization-" + module + ".golden.txt";
+    }
+
+    private static String resource(String name) throws IOException {
+        try (InputStream in = RouteAuthorizationDecisionTableTest.class.getResourceAsStream(name)) {
+            assertTrue(in != null, "golden file " + name + " is missing; record it with UI2_DECISION_TABLE_RECORD");
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private static String firstLine(String text) {
+        int end = text.indexOf('\n');
+        return end < 0 ? text : text.substring(0, end);
+    }
+
+    private static final String COLUMNS =
+            "# columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits";
+
+    /** The route label of one decision row ({@code kind | METHOD path | verdict...}). */
+    private static String routeOf(String row) {
+        return row.split(" \\| ", 3)[1];
+    }
+
+    /**
+     * Splits a whole transcript into one text per module of ui2/MODULE_MAP.yaml (every module gets a file, in file order):
+     * a header with the module's own counts, the columns line, then the module's rows in transcript order.
+     */
+    static Map<String, String> byModule(String whole, ModuleMapFile moduleMap) {
+        String[] lines = whole.split("\n");
+        int kinds = Integer.parseInt(lines[0].replaceAll(".*kinds=(\\d+).*", "$1"));
+        var rows = new LinkedHashMap<String, List<String>>();
+        for (String module : moduleMap.modules().keySet()) rows.put(module, new ArrayList<>());
+        for (int i = 2; i < lines.length; i++) {
+            if (lines[i].isEmpty()) continue;
+            rows.get(moduleMap.ownerOfRoute(routeOf(lines[i]))).add(lines[i]);
+        }
+        var out = new LinkedHashMap<String, String>();
+        for (var module : rows.entrySet()) {
+            List<String> moduleRows = module.getValue();
+            StringBuilder text = new StringBuilder();
+            text.append("# route authorization decision table, module ").append(module.getKey()).append("; kinds=").append(kinds)
+                    .append(" routes=").append(moduleRows.size() / kinds).append(" rows=").append(moduleRows.size()).append('\n');
+            text.append(COLUMNS).append('\n');
+            for (String row : moduleRows) text.append(row).append('\n');
+            out.put(module.getKey(), text.toString());
+        }
+        return out;
+    }
+
+    /**
+     * Rebuilds the whole table from the module files: the whole header from their counts, then each route's block of
+     * {@code kinds} rows taken from whichever module file holds it, in the order {@link #routes()} lists the routes.
+     */
+    static String concatenate(List<String> moduleTexts, List<String> routeOrder) {
+        int kinds = -1;
+        int rowCount = 0;
+        var blocks = new LinkedHashMap<String, java.util.ArrayDeque<List<String>>>();
+        for (String text : moduleTexts) {
+            String[] lines = text.split("\n");
+            int moduleKinds = Integer.parseInt(lines[0].replaceAll(".*kinds=(\\d+).*", "$1"));
+            if (kinds >= 0 && kinds != moduleKinds) throw new IllegalStateException("module files disagree on kinds");
+            kinds = moduleKinds;
+            List<String> body = new ArrayList<>();
+            for (int i = 2; i < lines.length; i++) if (!lines[i].isEmpty()) body.add(lines[i]);
+            rowCount += body.size();
+            for (int i = 0; i < body.size(); i += kinds) {
+                List<String> block = body.subList(i, Math.min(i + kinds, body.size()));
+                blocks.computeIfAbsent(routeOf(block.get(0)), k -> new java.util.ArrayDeque<>()).add(block);
+            }
+        }
+        StringBuilder out = new StringBuilder();
+        out.append("# route authorization decision table; kinds=").append(kinds).append(" routes=").append(rowCount / kinds)
+                .append(" rows=").append(rowCount).append('\n');
+        out.append(COLUMNS).append('\n');
+        for (String route : routeOrder) {
+            var queue = blocks.get(route);
+            if (queue == null || queue.isEmpty()) {
+                out.append("<no module file holds ").append(route).append(">\n");
+                continue;
+            }
+            for (String row : queue.poll()) out.append(row).append('\n');
+        }
+        for (var leftover : blocks.entrySet()) {
+            if (!leftover.getValue().isEmpty()) out.append("<route in a module file but not in the table: ").append(leftover.getKey()).append(">\n");
+        }
+        return out.toString();
     }
 
     // ------------------------------------------------------------------

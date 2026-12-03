@@ -1,0 +1,560 @@
+# route authorization decision table, module backup; kinds=18 routes=31 rows=558
+# columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
+anonymous | GET /api/v2/backups/deviations | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/backups/deviations | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/backups/deviations | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/backups/deviations | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /api/v2/backups/deviations | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /api/v2/backups/deviations | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /api/v2/backups/policies | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /api/v2/backups/store-quotas | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /api/v2/backups/store-quotas | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /api/v2/backups/store-quotas | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /api/v2/backups/store-quotas | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /api/v2/backups/store-quotas | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /backups | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /backups | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /backups | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /backups | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /backups | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /backups | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /backups | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /backups/synthetic-ref/compare | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /backups/synthetic-ref/compare | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /backups/synthetic-ref/compare | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /backups/synthetic-ref/compare | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /backups/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-viewer | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operator | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-onboarding_admin | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-backup_admin | GET /backups/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+role-compliance_admin | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-security_admin | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operation_admin | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-replay_viewer | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+root | GET /backups/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+machine-replay-viewer | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+viewer-no-csrf | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+viewer-no-origin | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+must-change | GET /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /backups/synthetic-ref/entries | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /backups/synthetic-ref/entries | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /backups/synthetic-ref/entries | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /backups/synthetic-ref/entries | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /backups/synthetic-ref/entries | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | GET /devices/synthetic-ref/backups | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | GET /devices/synthetic-ref/backups | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | GET /devices/synthetic-ref/backups | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | GET /devices/synthetic-ref/backups | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-viewer | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operator | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-onboarding_admin | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-backup_admin | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-compliance_admin | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-security_admin | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-operation_admin | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+role-replay_viewer | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+root | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:PERMITTED]
+machine-replay-viewer | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=true | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-csrf | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+viewer-no-origin | GET /devices/synthetic-ref/backups | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_read:NO_APPLICABLE_AUTHORITY]
+must-change | GET /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/backups/deviations | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /api/v2/backups/store-quotas | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /backups/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /backups/synthetic-ref/entries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-csrf | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | HEAD /devices/synthetic-ref/backups | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-viewer | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-operator | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-onboarding_admin | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-backup_admin | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-compliance_admin | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-security_admin | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | PERMIT actor=match session=match replay-viewer=- | authz=[backup_size_anomaly_accept:PERMITTED]
+role-operation_admin | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+role-replay_viewer | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_size_anomaly_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_size_anomaly_accept:DENIED]
+root | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | PERMIT actor=match session=match replay-viewer=- | authz=[backup_size_anomaly_accept:PERMITTED]
+machine-replay-viewer | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/backups/deviations/size-anomalies/synthetic-ref/accept | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /api/v2/backups/synthetic-ref/run | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /api/v2/backups/synthetic-ref/run | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /api/v2/backups/synthetic-ref/run | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /api/v2/backups/synthetic-ref/run | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-viewer | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-operator | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-onboarding_admin | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-backup_admin | POST /api/v2/backups/synthetic-ref/run | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_collect:PERMITTED]
+role-compliance_admin | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-security_admin | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-operation_admin | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-replay_viewer | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+root | POST /api/v2/backups/synthetic-ref/run | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_collect:PERMITTED]
+machine-replay-viewer | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /api/v2/backups/synthetic-ref/run | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /api/v2/backups/synthetic-ref/run | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /api/v2/backups/synthetic-ref/run | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /backups/collect-all | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /backups/collect-all | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /backups/collect-all | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /backups/collect-all | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-viewer | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-operator | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-onboarding_admin | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-backup_admin | POST /backups/collect-all | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_collect:PERMITTED]
+role-compliance_admin | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-security_admin | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-operation_admin | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-replay_viewer | POST /backups/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+root | POST /backups/collect-all | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_collect:PERMITTED]
+machine-replay-viewer | POST /backups/collect-all | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /backups/collect-all | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /backups/collect-all | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /backups/collect-all | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /backups/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /backups/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /backups/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /backups/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-viewer | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-operator | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-onboarding_admin | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-backup_admin | POST /backups/synthetic-ref/delete | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_orphan_delete:PERMITTED]
+role-compliance_admin | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-security_admin | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-operation_admin | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+role-replay_viewer | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_orphan_delete","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_orphan_delete:DENIED]
+root | POST /backups/synthetic-ref/delete | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_orphan_delete:PERMITTED]
+machine-replay-viewer | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /backups/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /backups/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /backups/synthetic-ref/delete | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-viewer | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operator | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-onboarding_admin | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-backup_admin | POST /backups/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+role-compliance_admin | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-security_admin | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operation_admin | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-replay_viewer | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+root | POST /backups/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+machine-replay-viewer | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /backups/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /backups/synthetic-ref/download | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /backups/synthetic-ref/download-ticket | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /backups/synthetic-ref/download-ticket | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /backups/synthetic-ref/download-ticket | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /backups/synthetic-ref/download-ticket | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-viewer | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operator | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-onboarding_admin | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-backup_admin | POST /backups/synthetic-ref/download-ticket | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+role-compliance_admin | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-security_admin | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operation_admin | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-replay_viewer | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+root | POST /backups/synthetic-ref/download-ticket | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+machine-replay-viewer | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /backups/synthetic-ref/download-ticket | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /backups/synthetic-ref/download-ticket | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /backups/synthetic-ref/download-ticket | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /backups/synthetic-ref/relist | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /backups/synthetic-ref/relist | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /backups/synthetic-ref/relist | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /backups/synthetic-ref/relist | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-viewer | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operator | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-onboarding_admin | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-backup_admin | POST /backups/synthetic-ref/relist | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+role-compliance_admin | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-security_admin | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-operation_admin | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+role-replay_viewer | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_retrieve","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_retrieve:DENIED]
+root | POST /backups/synthetic-ref/relist | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_retrieve:PERMITTED]
+machine-replay-viewer | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /backups/synthetic-ref/relist | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /backups/synthetic-ref/relist | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /backups/synthetic-ref/relist | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /devices/synthetic-ref/backup/collect | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /devices/synthetic-ref/backup/collect | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /devices/synthetic-ref/backup/collect | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /devices/synthetic-ref/backup/collect | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-viewer | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-operator | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-onboarding_admin | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-backup_admin | POST /devices/synthetic-ref/backup/collect | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_collect:PERMITTED]
+role-compliance_admin | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-security_admin | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-operation_admin | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+role-replay_viewer | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_collect:DENIED]
+root | POST /devices/synthetic-ref/backup/collect | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_collect:PERMITTED]
+machine-replay-viewer | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /devices/synthetic-ref/backup/collect | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /devices/synthetic-ref/backup/collect | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /devices/synthetic-ref/backup/collect | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-viewer | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-operator | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-onboarding_admin | POST /devices/synthetic-ref/secrets/backup_receiver | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
+role-backup_admin | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-compliance_admin | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-security_admin | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-operation_admin | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-replay_viewer | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+root | POST /devices/synthetic-ref/secrets/backup_receiver | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
+machine-replay-viewer | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /devices/synthetic-ref/secrets/backup_receiver | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-viewer | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-operator | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-onboarding_admin | POST /devices/synthetic-ref/secrets/export_passphrase | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
+role-backup_admin | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-compliance_admin | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-security_admin | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-operation_admin | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-replay_viewer | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+root | POST /devices/synthetic-ref/secrets/export_passphrase | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
+machine-replay-viewer | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /devices/synthetic-ref/secrets/export_passphrase | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+unknown-cookie | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+expired | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+revoked | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+no-role | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-viewer | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operator | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-onboarding_admin | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-backup_admin | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-compliance_admin | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-security_admin | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-operation_admin | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-replay_viewer | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+root | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+machine-replay-viewer | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+viewer-no-origin | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+must-change | POST /devices/synthetic-ref/secrets/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+anonymous | PUT /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | PUT /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | PUT /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | PUT /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-viewer | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-operator | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-onboarding_admin | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-backup_admin | PUT /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_policy_set:PERMITTED]
+role-compliance_admin | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-security_admin | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-operation_admin | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+role-replay_viewer | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_policy_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_policy_set:DENIED]
+root | PUT /api/v2/backups/policies | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_policy_set:PERMITTED]
+machine-replay-viewer | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | PUT /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | PUT /api/v2/backups/policies | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | PUT /api/v2/backups/policies | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-viewer | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-operator | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-onboarding_admin | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-backup_admin | PUT /api/v2/backups/store-quotas/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[backup_store_quota_set:PERMITTED]
+role-compliance_admin | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-security_admin | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-operation_admin | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+role-replay_viewer | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"backup_store_quota_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[backup_store_quota_set:DENIED]
+root | PUT /api/v2/backups/store-quotas/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[backup_store_quota_set:PERMITTED]
+machine-replay-viewer | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | PUT /api/v2/backups/store-quotas/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | PUT /devices/synthetic-ref/backup-baseline | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | PUT /devices/synthetic-ref/backup-baseline | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | PUT /devices/synthetic-ref/backup-baseline | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | PUT /devices/synthetic-ref/backup-baseline | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-viewer | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-operator | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-onboarding_admin | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-backup_admin | PUT /devices/synthetic-ref/backup-baseline | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_baseline_set:PERMITTED]
+role-compliance_admin | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-security_admin | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-operation_admin | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+role-replay_viewer | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_baseline_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_baseline_set:DENIED]
+root | PUT /devices/synthetic-ref/backup-baseline | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_baseline_set:PERMITTED]
+machine-replay-viewer | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | PUT /devices/synthetic-ref/backup-baseline | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | PUT /devices/synthetic-ref/backup-baseline | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | PUT /devices/synthetic-ref/backup-baseline | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
+anonymous | PUT /devices/synthetic-ref/backup-target | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | PUT /devices/synthetic-ref/backup-target | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | PUT /devices/synthetic-ref/backup-target | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | PUT /devices/synthetic-ref/backup-target | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-viewer | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-operator | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-onboarding_admin | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-backup_admin | PUT /devices/synthetic-ref/backup-target | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_target_set:PERMITTED]
+role-compliance_admin | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-security_admin | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-operation_admin | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+role-replay_viewer | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_backup_target_set","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_backup_target_set:DENIED]
+root | PUT /devices/synthetic-ref/backup-target | PERMIT actor=match session=match replay-viewer=- | authz=[device_backup_target_set:PERMITTED]
+machine-replay-viewer | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | PUT /devices/synthetic-ref/backup-target | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | PUT /devices/synthetic-ref/backup-target | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | PUT /devices/synthetic-ref/backup-target | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}

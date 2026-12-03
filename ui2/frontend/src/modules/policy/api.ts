@@ -1,0 +1,724 @@
+/**
+ * Policy, changes, rule usage, zone matrix, cutover and trace: this module's API client
+ * (ui2/MODULE_MAP.yaml; FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3).
+ * Split out of adminApi.ts unchanged; adminApi.ts re-exports this file, so existing importers keep working.
+ */
+import { call, csrfToken, fetchWithTimeout, maskingEpoch, noteMasking, type ApiError } from "../../auth/apiClient";
+
+/** Secondary field: the recorded serial of an enrolled Palo Alto firewall shown by its hostname. */
+export interface PolicyTarget { deviceId: string; name: string; context: string; syncStatus: string; serial?: string }
+
+/** A Panorama target selector (a firewall serial) resolved against the inventory; `name` is the hostname when enrolled. */
+export interface PolicyFirewallRef { serial: string; deviceId: string; name: string; enrolled: boolean }
+
+export interface PolicyMetadata {
+  id: string; sourceId: string; sourceName: string; vendor: string; containerId: string;
+  containerName: string; name: string; collectedAt: string; artefactRef: string; targets: PolicyTarget[]; ruleCount?: number;
+}
+
+export interface PolicySchedule {
+  kind: "one-time" | "recurring" | "unknown"; start: string | null; end: string | null;
+  windows: { days: number[]; monthDays: number[]; months?: number[]; start: string; end: string }[];
+  timezone: string; timezoneKnown: boolean;
+}
+
+export interface PolicyRevision {
+  revision: number; ruleId: string; identityFallback: boolean; changeType: "added" | "removed" | "modified";
+  collectedAt: string; changedOn: string | null; changedBy: string | null;
+  changes: { field: string; before: unknown; after: unknown }[];
+  targetDevices?: PolicyFirewallRef[];
+}
+
+export const getPolicyHistory = (id: string, rule = "", page = 0) => call<{ revisions: PolicyRevision[]; page: number }>(
+  `/api/v2/policy/policies/${encodeURIComponent(id)}/history?rule=${encodeURIComponent(rule)}&page=${page}`, "GET");
+
+export interface PolicyObject {
+  id: string; name: string; type: string; status: string; members?: string[]; values?: string[]; children?: PolicyObject[]; schedule?: PolicySchedule | null;
+}
+
+export interface PolicyCell { refs: string[]; negated: boolean }
+
+export interface PolicyHitCounts {
+  hits: number | null; firstHit: string | null; lastHit: string | null; source: "device" | "mds";
+  collectedAt: string; level?: string | null;
+  firewalls: { deviceId: string; context: string; hits: number | null; firstHit: string | null; lastHit: string | null;
+    createdAt: string | null; modifiedAt: string | null; collectedAt: string }[];
+}
+
+export interface PolicyHygieneFinding { findingClass: string; severity: "HIGH" | "MEDIUM" | "LOW"; evidence: string }
+
+export interface PolicyHygieneAssessment {
+  shadowStatus: "UNKNOWN" | "NOT_SHADOWED" | "REDUNDANT" | "CONFLICT"; shadowReason: string | null; coveringRuleId: string | null;
+  /** For "earlier rule has unsupported constraints": the earliest earlier rule that kept this one from being proven, with its number. Absent from an older service. */
+  blockingRuleId?: string | null; blockingRuleNumber?: number | null;
+  findings: PolicyHygieneFinding[]; permissiveness: NonNullable<PolicyRule["permissiveness"]>;
+  timeStatus: string; expiring: boolean; counterWindow: string; hitSource: string; hitsCollectedAt: string | null;
+}
+
+/** Policy-wide analysis coverage, two separate questions: what the shadow analysis decided, and which rules carry hit counters at all. */
+export interface PolicyHygieneCoverage { rules: number; shadowProven: number; shadowUnknown: number; hitsCollected: number; hitsMissing: number }
+
+export interface PolicyHygienePage {
+  rows: { ruleId: string; number: number; name: string; sectionId: string; findings: PolicyHygieneFinding[]; hygiene: PolicyHygieneAssessment }[];
+  counts: Record<string, number>; total: number; page: number; pageSize: number; budgetReached: boolean; days: number;
+  /** Absent from an older service; the tab then says the coverage is UNKNOWN rather than deriving it from a page. */
+  coverage?: PolicyHygieneCoverage;
+  /** Every `unknown` evidence string counted over the whole policy (rules carrying it), most frequent first. */
+  unknownReasons?: { evidence: string; rules: number }[];
+  /** Policy-wide: how many distinct earlier rules keep others from being proven, and the five that block the most (ids, numbers, counts). Absent from an older service. */
+  blockers?: { distinct: number; top: { ruleId: string; number: number; blocks: number }[];
+    split?: { class: string; cell: string; status: string; type: string; nativeType: string; partialPrior: boolean | "UNKNOWN"; blockers: number; blockedRules: number }[] };
+}
+
+/** Policy Insights phase P1 (POLICY_INSIGHTS_DESIGN_2026_11_24.md): the closed vocabularies the service sends. */
+export type InsightType = "I1" | "I2" | "I3" | "I4" | "I5" | "I6" | "I7" | "I8" | "I9" | "I10" | "I11" | "I12" | "I13";
+
+export type InsightGrade = "PROVEN" | "SUPPORTED" | "INDICATED" | "NOT_ESTABLISHED" | "NOT_EVALUABLE";
+
+export type InsightNeeds = "NONE" | "TRAFFIC_LOGS" | "COUNTER_SAMPLES" | "NEW_COLLECTION" | "VENDOR_REPORT" | "NOT_RESOLVABLE";
+
+export interface InsightRuleRef { ruleId: string; number: number; name: string; insightRole: "subject" | "covering" | "overlapping" | "promoteAbove" | "crossed" | "merged" | "UNKNOWN" }
+
+export interface PolicyInsight {
+  insightId: string; insightType: InsightType; evidenceGrade: InsightGrade; insightScope: "package" | "domain";
+  rules: InsightRuleRef[]; objectIds: string[];
+  raiseTo: { evidenceGrade: InsightGrade; insightNeeds: InsightNeeds };
+  insightCaveats: string[]; evidence: string[];
+  /**
+   * I10: the counter evidence (hits, first/last hit, source, collection time, window); I11/I12: counts; I3: coveringRules
+   * and coverAction (SAME | DIFFERENT | INLINE_LAYER), or unionReason when the work budget ran out; I4: overlappingRules and
+   * moreOverlapping (the overlapping rules listed are capped at 10), or partialReason when the work budget ran out; I7:
+   * reorderResult (SAFE | SAFE_INSPECTION_CHANGES), equivalence (EQUIVALENT | CHANGES | NOT_PROVEN), crossedRules,
+   * moreCrossed, decidingRules, changedRules, changedBoxes and crossedProof (per rule: ruleId, crossedReason, inspectionChanges),
+   * or reorderReason when the work budget ran out.
+   */
+  counter: Record<string, string | number | boolean | string[] | null>;
+}
+
+export interface PolicyInsightWaiting {
+  blockingRuleId: string | null;
+  blockingRuleNumber: number | null;
+  shadowReason: string;
+  reasonClass: "LOGS" | "COLLECTION" | "NOT_RESOLVABLE";
+  rules: number;
+}
+
+/** I7: why one rule the promote crosses (or the broad rule itself) is harmless, and whether its profile or log setting differs. */
+export interface InsightCrossedProof { ruleId: string; crossedReason: "disjoint" | "same verdict effect" | "UNKNOWN"; inspectionChanges: boolean }
+
+export interface PolicyInsightCounts {
+  rules: number; decided: number; upToWithLogs: number; logResolvable: number; collectionResolvable: number; notResolvable: number;
+  notReadable?: number; waiting?: number;
+  notDecidable: { shadowReason: string; reasonClass: "LOGS" | "COLLECTION" | "NOT_RESOLVABLE"; rules: number }[];
+  waitingRules?: PolicyInsightWaiting[];
+  hitsCollected: number; hitsMissing: number; disabledRules: number; outsideSecurityRules: number;
+}
+
+export interface PolicyInsightNotEvaluable {
+  insightType: InsightType; evidenceGrade: "NOT_EVALUABLE"; evidence: string[]; rules: number | null;
+  raiseTo: { evidenceGrade: InsightGrade; insightNeeds: string };
+}
+
+export interface PolicyInsightsPage {
+  vendor: string;
+  /** False for a package whose vendor has no insights (neither Check Point nor Palo Alto): that is not "nothing found". */
+  supported: boolean;
+  /** Types or passes the service could not evaluate for this package, each with its reason: never a zero (design 3.1). `rules` null means the whole package. Absent from an older service. */
+  notEvaluable?: PolicyInsightNotEvaluable[];
+  insights?: PolicyInsight[]; counts?: PolicyInsightCounts;
+  byType?: Record<string, number>; byGrade?: Record<string, number>;
+  /** Phase P2a: the I3 union-cover pass in numbers. Absent from an older service. */
+  unionCover?: { evaluated: number; covered: number; notProven: number; notEvaluable: { unionReason: string; rules: number }[] };
+  /** Phase P2b: the I4 partial-shadow pass in numbers. Absent from an older service. */
+  partialShadow?: { evaluated: number; partial: number; differentAction: number; notProven: number; notEvaluable: { partialReason: string; rules: number }[] };
+  /** Phase P2c-2a: the I5 adjacent-merge pass in numbers. Absent from an older service. */
+  merge?: { evaluated: number; candidates: number; alreadyShadowed: number; differsInSeveralCells: number;
+    differentEffect: number; differentInstallOn: number; anchorBlocked: number; notProven: number;
+    notEvaluable: { mergeReason: string; rules: number }[] };
+  /** Phase P2c-1: the I7 safe-reorder pass in numbers (one move per I4 rule). Absent from an older service. */
+  safeReorder?: { evaluated: number; safe: number; safeInspectionChanges: number; unsafeDifferentEffect: number; anchorBlocked: number; crossesSection: number;
+    notProven: number; notEvaluable: { reorderReason: string; rules: number }[] };
+  total?: number; page?: number; pageSize?: number; days?: number; collectedAt?: string; complete?: boolean;
+}
+
+export interface PolicyInsightDetail {
+  insight: PolicyInsight; rules: PolicyRuleDetail["rule"][]; objects: { id: string; uid: string; name: string; type: string; values?: string[]; members?: string[]; ruleCount?: number; groupCount?: number }[];
+  /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
+  ruleObjects?: PolicyObject[];
+  days: number; collectedAt?: string; complete?: boolean;
+}
+
+export const getPolicyInsights = (id: string, page = 0, type = "", grade = "", days = 90) =>
+  call<PolicyInsightsPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insights?page=${page}&${new URLSearchParams({ type, grade, days: String(days) })}`, "GET");
+
+/** The insight list for the type / grade filter as one CSV file (no paging); the same error shape as `call`, so a 503 POLICY_BUSY reads as a wait. */
+export async function downloadPolicyInsights(id: string, type: string, grade: string, days: number) {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/insights.csv?${new URLSearchParams({ type, grade, days: String(days) })}`, { credentials: "include" });
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Insights export failed" })) } satisfies ApiError;
+  return response.blob();
+}
+
+export interface ProposalRuleRef { ruleId: string; ruleName: string; ruleNumber: number }
+
+export interface ProposalStep {
+  subject: ProposalRuleRef | null; above: ProposalRuleRef | null; result: string; reason?: string | null; accepted: boolean;
+  equivalence?: string | null; crossedRules?: ProposalRuleRef[] | number | null; inspectionChanges?: boolean;
+}
+
+export interface ProposalMerge {
+  surviving: ProposalRuleRef | null; merged: ProposalRuleRef | null; differingCell?: string | null; result?: string | null; reason?: string | null;
+  accepted: boolean; equivalence?: string | null;
+}
+
+export interface ProposalSectionOrder {
+  sectionId: string; offset: number; totalRules: number; before: string[]; after: string[]; moreRules: number; more?: string | null;
+}
+
+export interface PolicyProposalResponse {
+  vendor: string;
+  supported: boolean;
+  days?: number; collectedAt?: string; complete?: boolean;
+  packageVerdict?: string; label?: string | null; accepted?: number; refused?: Record<string, number>; inspectionChanges?: number;
+  budgetStopped?: boolean; emptyReason?: string | null; maxSubjects?: number; candidatesTotal?: number; tried?: number; notTried?: number;
+  truncated?: boolean; notTriedNote?: string | null;
+  steps?: ProposalStep[]; order?: ProposalSectionOrder[]; caveat?: string; insightCaveats?: string[];
+  merges?: ProposalMerge[]; mergesAccepted?: number; mergesRefused?: Record<string, number>; mergesBudgetStopped?: boolean; mergesEmptyReason?: string | null; mergesNote?: string | null;
+}
+
+/** Read-only and can take seconds on a large package: call it only when the user asks. */
+export const getPolicyProposal = (id: string, days = 90) =>
+  call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposal?${new URLSearchParams({ days: String(days) })}`, "GET");
+
+export const getPolicyInsight = (id: string, insightId: string, days = 90) =>
+  call<PolicyInsightDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insight?${new URLSearchParams({ insightId, days: String(days) })}`, "GET");
+
+export interface PolicyRuleDetail { metadata: PolicyMetadata; rule: PolicyRule; section: PolicySection; objects: PolicyObject[] }
+
+const hygieneParams = (findingClass: string, severity: string, days: number) => new URLSearchParams({ findingClass, severity, days: String(days) });
+
+export const getPolicyHygiene = (id: string, page = 0, findingClass = "", severity = "", days = 90) =>
+  call<PolicyHygienePage>(`/api/v2/policy/policies/${encodeURIComponent(id)}/hygiene?page=${page}&${hygieneParams(findingClass, severity, days)}`, "GET");
+
+/** The fleet hygiene summary (counts of rules carrying a finding of the class, per stored container); PENDING rows have no counts. */
+export interface PolicyHygieneSummaryRow {
+  sourceId: string; sourceName: string; vendor: string; containerId: string; containerName: string;
+  snapshotAt: string; state: "READY" | "PENDING"; rules?: number; counts?: Record<string, number>;
+  unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>;
+}
+
+/** Counts only: enrolled gateways of one vendor, how many are in the policy list, and why the rest are not (absent coverage is unknown, not zero). */
+export interface PolicyLocalGatewayCoverage { enrolled: number; listed: number; noStoredConfiguration: number; notReadable: number }
+
+export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
+
+export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
+
+/** Outcome of comparing the two members' policy content in one context; a word this build does not know is shown as the word. */
+export type PolicyHaOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN" | (string & {});
+
+/** Why a context was not compared (null for SAME and HA_POLICY_DIVERGENT); a word this build does not know is shown as the word. */
+export type PolicyHaReason = "MEMBER_POLICY_MISSING" | "PAIR_IDENTITY_NOT_MATCH" | "SNAPSHOT_HAS_COLLECTION_FAILURES" | "CONTEXT_SET_DIFFERS" | (string & {});
+
+/** One ASA context or FortiGate VDOM of an enrolled HA pair. `pairRef` is opaque (a React key only); neither the content hash nor the rules are returned. */
+export interface PolicyHaPairRow {
+  pairRef: string; vendor: "ASA" | "FGT" | (string & {}); haContext: string;
+  haOutcome: PolicyHaOutcome; haReason: PolicyHaReason | null;
+  memberDevices: { deviceId: string; name?: string | null }[];
+  newerSnapshotAgeSeconds: number | null; olderSnapshotAgeSeconds: number | null;
+}
+
+export interface PolicyHaPairsResponse {
+  pairCount: number; contextRowCount: number;
+  contextRowsByOutcome: Record<string, number>;
+  contextRows: PolicyHaPairRow[];
+}
+
+/** Read-only; the Hygiene fleet view calls it only when the operator opens the HA pair details. */
+export const getPolicyHaPairs = () => call<PolicyHaPairsResponse>("/api/v2/policy/ha-pairs", "GET");
+
+export const getPolicyRule = (id: string, rule: string, days = 90) =>
+  call<PolicyRuleDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules?ruleId=${encodeURIComponent(rule)}&days=${days}`, "GET");
+
+export async function downloadPolicyHygiene(id: string, findingClass: string, severity: string, days: number) {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/hygiene.csv?${hygieneParams(findingClass, severity, days)}`, { credentials: "include" });
+  // The same error shape as `call`, so the bulkhead's 503 POLICY_BUSY reads as a wait on the export too.
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Hygiene export failed" })) } satisfies ApiError;
+  return response.blob();
+}
+
+export interface PolicyRule {
+  id: string; uuid: string; number: number; name: string; enabled: boolean | null;
+  source: PolicyCell; destination: PolicyCell; service: PolicyCell; application: PolicyCell;
+  action: string; log: string; comment: string; extras: Record<string, string[]>;
+  /** The firewalls named by the rule's target selectors, resolved server side. */
+  targetDevices?: PolicyFirewallRef[];
+  hitCounts?: PolicyHitCounts | null;
+  hygiene?: PolicyHygieneAssessment;
+  identityFallback?: boolean; timeStatus?: string; schedules?: PolicySchedule[]; expiring?: boolean;
+  permissiveness?: { level: "Low" | "Medium" | "High" | "Unknown"; reasons: string[]; score?: number };
+}
+
+export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number }
+
+export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number }
+
+export const listPolicies = () => call<{ policies: PolicyMetadata[]; devices: PolicyTarget[] }>("/api/v2/policy/devices", "GET");
+
+const policySortParam = (sort = "", order = "") =>
+  sort ? `&sort=${encodeURIComponent(sort)}${order ? `&order=${encodeURIComponent(order)}` : ""}` : "";
+
+export const getPolicy = (id: string, page: number, q: string, hitFilter = "", days = 90, sort = "", order = "") =>
+  call<PolicyPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}?page=${page}&q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}`, "GET");
+
+export const getPolicyObject = (id: string, policy: string) => call<{ object: PolicyObject }>(`/api/v2/policy/objects/${encodeURIComponent(id)}?policy=${encodeURIComponent(policy)}`, "GET");
+
+export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
+  uid: string; unused: boolean | null; emptyGroup: boolean; singleMember: boolean;
+  duplicateId: string | null; ruleCount: number; groupCount: number;
+  /** True only when a zero/total count is proven; otherwise counts are a lower bound and usageReasons explain why. */
+  usageComplete?: boolean; managementInUse?: boolean; usageReasons?: string[]; unusedReasons?: string[];
+}
+
+export interface PolicyTypeState { type: string; status: string; collectedAt: string; objects: number }
+
+/**
+ * What a Palo Alto device group's object list was built from (PAN_POLICY_OBJECT_INVENTORY_CONTRACT 3.8): one row per chain scope
+ * (Shared first) with the age of its evidence and its latest attempt. Present only when the stored snapshot has inventory links.
+ */
+export interface PolicyPanScope { scopeRef: string; scopeKind: "SHARED" | "DEVICE_GROUP" | "UNKNOWN"; scopeName: string | null; depth: number;
+  collectedAt: string | null; attemptedAt: string | null; attemptStatus: string; objectCount: number | null }
+
+export interface PolicyPanInventory { inventoryStatus: string; inventoryReason: string | null; scopes: PolicyPanScope[];
+  oldestCollectedAt: string | null; inventoryNote: string }
+
+export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; types: PolicyTypeState[]; usageGaps?: string[]; inventory?: PolicyPanInventory }
+
+export interface PolicyUsage {
+  object: PolicyInventoryObject; rules: { policyId: string; policyName: string; layerRef: string; layerName: string; ruleId: string; number: number }[];
+  groups: { id: string; uid: string; name: string; type: string }[]; ruleCount: number; groupCount: number; page: number; pageSize: number;
+  usageComplete?: boolean; managementInUse?: boolean; usageReasons?: string[];
+}
+
+export interface PolicyInstallation {
+  id: string; policyId: string; policyName: string; name: string; deviceId: string;
+  targeted: boolean | null; allTargets: boolean; installed: boolean | null;
+}
+
+export interface PolicyInstallationPage { installations: PolicyInstallation[]; total: number; page: number; pageSize: number; types: PolicyTypeState[] }
+
+const policyDomainPath = (source: string, domain: string, view: string, page: number, q = "") =>
+  `/api/v2/policy/domains/${encodeURIComponent(domain)}/${view}?source=${encodeURIComponent(source)}&page=${page}&q=${encodeURIComponent(q)}`;
+
+export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "") =>
+  call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}`, "GET");
+
+export const getPolicyUsage = (source: string, domain: string, uid: string, page = 0, sort = "", order = "") =>
+  call<PolicyUsage>(`${policyDomainPath(source, domain, "object-usage", page)}&uid=${encodeURIComponent(uid)}${policySortParam(sort, order)}`, "GET");
+
+export const getPolicyInstallations = (source: string, domain: string, page = 0, q = "", policy = "", sort = "", order = "") =>
+  call<PolicyInstallationPage>(`${policyDomainPath(source, domain, "installation", page, q)}&policy=${encodeURIComponent(policy)}${policySortParam(sort, order)}`, "GET");
+
+export type PolicyCollectionSource = { sourceId: string; sourceName: string; vendor: string; collection?: PolicyCollectionStatus };
+
+export const listPolicySources = () => call<{ sources: PolicyCollectionSource[]; canCollect: boolean; canCancel?: boolean }>("/api/v2/policy/sources", "GET");
+
+export type PolicyCollectionMode = "CHANGED_ONLY" | "FULL";
+
+export const collectPolicies = (sourceId: string, domainRef = "", mode: PolicyCollectionMode = "CHANGED_ONLY") => call<{ jobId: string }>(
+  `/api/v2/policy/sources/${encodeURIComponent(sourceId)}/collect`, "POST", { domainRef, mode });
+
+export type PolicyUnknownPart = { part: "NAT" | "UNKNOWN"; reasonCode: "VENDOR_NAME_NOT_UNIQUE" | "UNKNOWN"; units: number };
+
+export type PolicyCollectionStatus = { domainsReused?: number; domainsCollected?: number; rulesReused?: number; domains?: { containerId: string; status: "COLLECTING" | "COLLECTED" | "REUSED"; complete?: boolean; rules: number; publishTime?: string; hitsCollectedAt?: string }[]; unknownParts?: PolicyUnknownPart[]; cancelRequested?: boolean; jobId: string; state: string; outcome?: string; reason: string; step: number; total: number; layer?: number; layers?: number; rulesFetched?: number; packagesDone?: number; packagesTotal?: number; domainsDone?: number; domainsTotal?: number; startedAt?: string; lastActivityAt?: string; readTimeoutSeconds?: number; gapUnits?: number; unitFailureCodes?: string[]; collectedAt?: string; hasTranscript?: boolean };
+
+export const getPolicyCollectionStatus = (id: string) => call<PolicyCollectionStatus>(`/api/v2/policy/collections/${encodeURIComponent(id)}`, "GET");
+
+export interface PolicyLookupQuery {
+  source: string; destination: string; service: string; sourceZone?: string; destinationZone?: string; target?: string; context?: string;
+}
+
+export interface PolicyLookupRule { ruleId: string; number: number; name: string; sectionId: string; sectionName: string; action: string; lookupReason?: string }
+
+export interface PolicyLookupDecision {
+  verdict: "ALLOWED" | "DENIED" | "PARTIAL" | "UNKNOWN"; lookupReason: string;
+  decidingRule: PolicyLookupRule | null; undecidableRules: PolicyLookupRule[];
+}
+
+export interface PolicyLookupResult extends PolicyLookupDecision {
+  policyId: string; collectedAt: string; limitations: string;
+  query: { querySource: string; queryDestination: string; queryService: string };
+  parts: (PolicyLookupDecision & { querySource: string; queryDestination: string })[];
+}
+
+export const lookupPolicy = (id: string, query: PolicyLookupQuery) =>
+  call<PolicyLookupResult>(`/api/v2/policy/policies/${encodeURIComponent(id)}/lookup`, "POST", query);
+
+export interface OfflineAnalysisSummary {
+  id: string; policyId: string; fileName: string; uploader: string; createdAt: string;
+  rowCount: number; periodStart: string; periodEnd: string;
+  /** Rule object usage (RULE_OBJECT_USAGE_CONTRACT.md): absent from an analysis stored before the modes existed, which is a whole-policy one. */
+  mode?: OfflineAnalysisMode; ruleId?: string | null;
+}
+
+export type OfflineAnalysisMode = "ONE_RULE" | "WHOLE_POLICY";
+
+export type RuleObjectDimension = "source" | "destination" | "service";
+
+export type RuleObjectState = "USED" | "NOT_SEEN" | "NOT_AUDITABLE" | "UNKNOWN";
+
+/** One object or nested member of a rule cell, in tree order; `parentId` is null for an object the rule names directly. */
+export interface RuleObjectUsage {
+  dimension: RuleObjectDimension; objectId: string; name: string; parentId: string | null; depth: number;
+  state: RuleObjectState; flowCount: number; reason?: string | null;
+  /** First and last time the object was seen in the file (ISO-8601 UTC text). Absent from an analysis stored before the field existed and for every state but USED; both or none. */
+  firstSeen?: string | null; lastSeen?: string | null;
+}
+
+export interface RuleCellStates { dimension: RuleObjectDimension; used: number; notSeen: number; notAuditable: number; unknown: number }
+
+export interface OfflineRule {
+  ruleId: string; name: string; number: number; action: string; sectionName: string; flowCount: number;
+  firstTime: string; lastTime: string; distinctSources: number; distinctDestinations: number; distinctServices: number;
+  topObserved: { observedSource?: string; observedDestination?: string; observedService?: string; count: number }[];
+  zeroTraffic: string; severity: string; memberStatus: string; lookupReason?: string;
+  unseenMembers: { memberId: string; name: string; dimension: string }[];
+  narrowing: { memberStatus?: string; suggestionNote?: string; observedSource?: string[]; observedDestination?: string[];
+    observedService?: string[]; coveragePercent?: number; coveredFlows?: number; caution?: string };
+  /** One-rule mode: every object and nested member of the rule's source, destination and service cells. Whole-policy mode: a capped list (NOT_SEEN first), see objectUsageTruncated. */
+  objectUsage?: RuleObjectUsage[];
+  /** Whole-policy mode only (ROU ledger L7). */
+  attributionChangedRows?: number;
+  objectStates?: { used: number; notSeen: number; notAuditable: number; unknown: number };
+  /** The same counts per rule cell, over every entry (not only the capped list). Absent from an analysis stored before the field existed. */
+  objectStatesByCell?: RuleCellStates[];
+  objectUsageTruncated?: boolean;
+  /** How many objects of this rule are UNKNOWN, per reason, over every entry (not only the capped list). Absent from an analysis stored before the field existed. */
+  objectUnknownReasons?: { objectReason: string; count: number }[];
+  /** Whole-policy mode with a rule column: flows the log gave to this rule while the lookup engine could not decide, per reason. */
+  unknownStats?: { statReason: string; count: number }[];
+}
+
+export interface OfflineAnalysisResult extends OfflineAnalysisSummary {
+  /** Collection time of the stored policy snapshot the sample was evaluated against; absent from an analysis stored before it was recorded. */
+  collectedAt?: string | null;
+  flowCount: number; attributedFlows: number; invalidRows: number; agreementCount: number; disagreementCount: number;
+  comparisonUnknownCount: number; comparisonEnabled: boolean; comparisonNote: string; attributionNote: string; limitations: string; caution: string;
+  parseStats: { statReason: string; count: number }[]; unknownStats: { statReason: string; count: number }[];
+  verdictStats: { statReason: string; count: number }[]; rules: OfflineRule[];
+  /** One-rule mode: rows that belong to other rules, counted and set aside. */
+  otherRuleRows?: number;
+  /** One-rule mode: of otherRuleRows, the rows the log gives to another rule while the lookup engine decides this rule (ROU-10); absent when there are none. */
+  otherRuleRowsEngineThisRule?: number;
+  /** Whole-policy mode with a rule column: reasons every evaluated flow carries, said once; policyLimitedFlows is the number of evaluated flows they apply to. */
+  policyLimitations?: { statReason: string }[]; policyLimitedFlows?: number;
+  /** Whole-policy mode with a rule column: of attributedFlows, the flows whose rule the log itself named; the rest were attributed by the lookup engine. Absent from an older analysis. */
+  attributedByLogRule?: number;
+  /** An analysis made by an upload bound by rule identity (D17): where this policy's rows came from. Counters only. */
+  binding?: { uploadId?: string; policyRows?: number; policyFlows?: number; totalRows?: number; totalFlows?: number; policiesInUpload?: number };
+}
+
+export function listOfflineAnalyses(policy: string, page = 0): Promise<{ analyses: OfflineAnalysisSummary[]; canManage: boolean }> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/offline-analyses?page=${page}`, "GET");
+}
+
+export function getOfflineAnalysis(id: string): Promise<OfflineAnalysisResult> {
+  return call(`/api/v2/policy/offline-analyses/${encodeURIComponent(id)}`, "GET");
+}
+
+async function offlineMutation<T>(path: string, method: "POST" | "DELETE", body?: FormData): Promise<T> {
+  const token = await csrfToken();
+  const epoch = maskingEpoch;
+  const response = await fetchWithTimeout(path, { method, credentials: "include", body,
+    headers: token ? { "X-CSRF-Token": token } : {} }, 600_000);
+  if (epoch === maskingEpoch) noteMasking(response);
+  const parsed = await response.json().catch(() => ({}));
+  if (!response.ok) throw { status: response.status, body: parsed } satisfies ApiError;
+  return parsed as T;
+}
+
+/** `mapping` is the column mapping; One-rule mode adds the chosen rule to it as `ruleId` (the server reads both from the one JSON part). */
+export function uploadOfflineAnalysis(policy: string, file: File, mapping: Record<string, string>): Promise<{ id: string }> {
+  const body = new FormData(); body.append("mapping", JSON.stringify(mapping)); body.append("file", file);
+  return offlineMutation(`/api/v2/policy/policies/${encodeURIComponent(policy)}/offline-analyses`, "POST", body);
+}
+
+/** What became of the rows of one upload bound by rule identity (ROU ledger amendment D17); counters only, never an identity value. */
+export interface OfflineBinding {
+  totalRows: number; totalFlows: number; storedPolicies: number; otherRuleRows: number;
+  rows: Record<string, number>; flows: Record<string, number>;
+}
+
+export interface OfflineBoundAnalysis { id: string; policyId: string; rowCount: number; flowCount: number; attributedFlows: number }
+
+export interface OfflineBoundUpload { id: string; uploadId: string; analyses: OfflineBoundAnalysis[]; binding: OfflineBinding }
+
+/** An upload with no policy: the service gives each row to the stored policy that holds its rule identity. Needs the `rule` column in the mapping. */
+export function uploadBoundOfflineAnalysis(file: File, mapping: Record<string, string>): Promise<OfflineBoundUpload> {
+  const body = new FormData(); body.append("mapping", JSON.stringify(mapping)); body.append("file", file);
+  return offlineMutation("/api/v2/policy/offline-analyses", "POST", body);
+}
+
+export function deleteOfflineAnalysis(id: string): Promise<{ deleted: boolean }> {
+  return offlineMutation(`/api/v2/policy/offline-analyses/${encodeURIComponent(id)}`, "DELETE");
+}
+
+/** includeInitial also lists a policy's initial baseline capture (every rule "added" when no baseline existed). */
+export interface PolicyChangeFilters { from: string; to: string; policy: string; device: string; actor: string; changeType: string; field: string; q: string; includeInitial?: boolean }
+
+export interface PolicyChangeRow {
+  revision: string; currentSnapshotLabel?: boolean; policyId: string; policyName: string; targets: PolicyTarget[]; ruleId: string;
+  number: number | null; name: string; changedOn: string; observedAtCollection: boolean;
+  changedBy: string; changeType: string; changedFields: string[]; changes: { field: string; before: unknown; after: unknown }[];
+  /** The collection that recorded the revision (UTC ISO); groups the list. */
+  collectedAt?: string; initialCapture?: boolean;
+  /** Palo Alto: how the administrator was resolved from the Panorama config log. AMBIGUOUS carries the candidate count only. */
+  actorState?: "MATCHED" | "AMBIGUOUS"; actorCandidates?: number;
+  targetDevices?: PolicyFirewallRef[];
+}
+
+export interface PolicyChangesPage {
+  rows: PolicyChangeRow[]; summary: { total: number; actors: number; rules: number; counts: Record<string, number>; initialCaptures?: number; initialCapturesIncluded?: boolean };
+  nextCursor: string; rangeStart: string; rangeEnd: string;
+}
+
+const changeParams = ({ includeInitial, ...filters }: PolicyChangeFilters) => {
+  const params = new URLSearchParams({ ...filters });
+  if (includeInitial) params.set("includeInitial", "true");
+  return params;
+};
+
+export const getPolicyChanges = (filters: PolicyChangeFilters, cursor = "") =>
+  call<PolicyChangesPage>(`/api/v2/policy/changes?${changeParams(filters)}&cursor=${encodeURIComponent(cursor)}`, "GET");
+
+/** The candidate administrators of an AMBIGUOUS change; authorised roles only (403 for the masked persona). */
+export const getPolicyActorCandidates = (revision: string) =>
+  call<{ revision: string; candidates: string[] }>(`/api/v2/policy/changes/actor-candidates?revision=${encodeURIComponent(revision)}`, "GET");
+
+export async function downloadPolicyChanges(filters: PolicyChangeFilters) {
+  const response = await fetch(`/api/v2/policy/changes.csv?${changeParams(filters)}`, { credentials: "include" });
+  if (!response.ok) {
+    await response.text().catch(() => {}); // consume the error body: an unread no-store body leaves the request pending in Chrome
+    throw new Error("Change export failed");
+  }
+  return response.blob();
+}
+
+// ---- Change feed (Operations > Change feed; mockup 2026-10-17 screen 3, PO 2026-10-20) -------------------------
+export type ChangeKind = "USER" | "NEXUS_JOB" | "DEVICE_EVENT";
+
+export interface ChangeFeedEvent {
+  readonly key: string;
+  readonly kind: ChangeKind;
+  readonly source: string;
+  /** The ordering instant (ISO). For a DEVICE_LOCAL event this is the device text read as Europe/Istanbul, for ordering only. */
+  readonly time: string;
+  readonly time_basis: "UTC" | "DEVICE_LOCAL";
+  /** The verbatim device-clock text when `time_basis` is DEVICE_LOCAL; null otherwise. */
+  readonly device_time: string | null;
+  readonly vendor: string | null;
+  readonly device_id: string | null;
+  readonly device_name: string | null;
+  readonly actor: string | null;
+  readonly what: string;
+  readonly detail: string | null;
+  readonly tone: "OK" | "WARN" | "BAD" | "NEUTRAL" | "UNKNOWN";
+  readonly diff: readonly { readonly op: "-" | "+" | " "; readonly text: string }[];
+  readonly links: { readonly device: string | null; readonly policy_id: string | null; readonly rule_id: string | null; readonly job_id: string | null; readonly job_type: string | null };
+}
+
+export interface ChangeFeedCoverage { readonly source: string; readonly kind: ChangeKind; readonly state: string; readonly note: string; readonly events: number }
+
+export interface ChangeFeedPage {
+  readonly events: readonly ChangeFeedEvent[];
+  readonly next_cursor: string;
+  readonly range_start: string;
+  readonly range_end: string;
+  readonly kinds: readonly ChangeKind[];
+  readonly vendor: string | null;
+  readonly device_id: string | null;
+  readonly masked: boolean;
+  readonly ordering_note: string;
+  readonly coverage: readonly ChangeFeedCoverage[];
+}
+
+export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; cursor?: string; limit?: number }
+
+export const getChangeFeed = (query: ChangeFeedQuery) => {
+  const params = new URLSearchParams();
+  if (query.from) params.set("from", query.from);
+  if (query.to) params.set("to", query.to);
+  if (query.kinds && query.kinds.length > 0) params.set("kinds", query.kinds.join(","));
+  if (query.vendor) params.set("vendor", query.vendor);
+  if (query.device) params.set("device", query.device);
+  if (query.cursor) params.set("cursor", query.cursor);
+  if (query.limit) params.set("limit", String(query.limit));
+  const text = params.toString();
+  return call<ChangeFeedPage>(`/api/v2/changes/feed${text ? `?${text}` : ""}`, "GET");
+};
+
+/*
+ * Pre-cutover impact analysis (ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md section 4, step 1;
+ * CUTOVER_IMPACT_UI_BRIEF_2026_11_14.md). Reads stored policies, the held topology and uploaded traffic-log CSV files;
+ * aiview answers arrive masked from the server. The browser computes no verdict.
+ */
+export type CutoverDecision = "WOULD_DROP" | "NOT_DECIDED" | "NOT_EVALUABLE" | "WOULD_ALLOW";
+
+export type CutoverReadiness = "BLOCKERS_FOUND" | "NOT_DECIDED" | "NO_BLOCKERS_IN_EVALUATED_FLOWS" | "NO_EVIDENCE";
+
+export type CutoverTargetSource = "PATH" | "OPERATOR_OVERRIDE";
+
+export interface CutoverSegment {
+  segmentId: string; name: string; revision: number; blocks: string[]; peerBlocks: string[];
+  createdBy?: string; createdAt?: string; updatedBy?: string; updatedAt?: string;
+  /** The newest assessment head, on the segment list answer only; absent when the segment was never assessed. */
+  latestAssessment?: CutoverAssessmentHead;
+  /** True when the server could not read the newest assessments: an absent head then means "not read", not "none". */
+  latestAssessmentUnavailable?: boolean;
+}
+
+export interface CutoverCounts {
+  tuples?: number; flows?: number; blockingTuples?: number; openTuples?: number; alreadyDroppedTuples?: number; missingRuleGroups?: number;
+  WOULD_DROP?: number; NOT_DECIDED?: number; NOT_EVALUABLE?: number; WOULD_ALLOW?: number;
+}
+
+export interface CutoverAssessmentHead {
+  assessmentId: string; segmentId: string; segmentRevision: number; createdAt: string; actor?: string;
+  targetSource: CutoverTargetSource | string; targetDeviceId?: string | null; topologySnapshotId?: string | null;
+  targetPolicyId?: string | null; targetCollectedAt?: string | null; oldPolicyId?: string | null; oldCollectedAt?: string | null;
+  engineVersion?: string; status: "COMPLETE" | "INCOMPLETE" | string; readiness: CutoverReadiness | string; headline?: string; counts?: CutoverCounts;
+}
+
+export interface CutoverCoverageItem { code: string; count?: number; periodStart?: string; periodEnd?: string }
+
+export interface CutoverUpload { index: number; rowCount: number; invalidRows: number; inScopeFlows: number; periodStart?: string; periodEnd?: string;
+  parseStats?: { statReason: string; count: number }[] }
+
+export interface CutoverAssessmentView extends CutoverAssessmentHead {
+  coverage?: CutoverCoverageItem[]; uploads?: CutoverUpload[]; targetVendor?: string; segmentZone?: string; peerZone?: string;
+  oldDeviceId?: string; stale?: boolean; staleReasons?: string[];
+}
+
+export interface CutoverRule { ruleId?: string; number?: number | string | null; name?: string; sectionName?: string; action?: string }
+
+export interface CutoverPathFirewall { deviceId: string; vendor?: string; hopVerdict?: string; decidingRule?: CutoverRule | null }
+
+export interface CutoverFlowItem {
+  direction: string; flowSource: string; flowDestination: string; protocol: string; port: number; flowCount: number;
+  firstSeen?: string; lastSeen?: string; decision: CutoverDecision | string; decisionReason?: string; targetSource?: string;
+  pathFirewalls?: CutoverPathFirewall[]; decidingRule?: CutoverRule | null; flags?: string[];
+  conditionalRule?: CutoverRule | null; droppedConstraints?: string[]; oldPathDecision?: string; oldPathReason?: string; oldPathRule?: CutoverRule | null;
+}
+
+export interface CutoverMissingRuleItem {
+  direction: string; flowDestination: string; protocol: string; port: number; sourceCount: number; flowSources?: string[]; sourceRange?: string;
+  flowCount: number; firstSeen?: string; lastSeen?: string; decisionCounts?: { decision: string; count: number }[]; oldPathRule?: CutoverRule | null;
+}
+
+/** {@code flowsExpired}: the assessment is past retention (Q7) and its flow rows were removed; the verdict and counts are kept. */
+export interface CutoverFlowPage<T> {
+  total: number; page: number; items: T[]; flowsExpired?: boolean; retentionDays?: number;
+  /** Only the Not decided FLOW answer: every decision reason and its flow count over the whole decision (never the reason filter). */
+  reasonCounts?: CutoverReasonCount[];
+  /** How many further reasons the capped list left out. */
+  reasonCountsMore?: number;
+}
+
+export interface CutoverReasonCount { decisionReason: string; count: number }
+
+export interface CutoverTargetOverride { deviceId: string; policyId?: string; context?: string; segmentZone?: string; peerZone?: string }
+
+export interface CutoverSpec {
+  targetOverride?: CutoverTargetOverride; oldPolicyId?: string; oldDeviceId?: string; oldContext?: string;
+  mappings: Record<string, string>[];
+}
+
+export interface CutoverSegmentInput { name: string; blocks: string[]; peerBlocks: string[] }
+
+const CUTOVER = "/api/v2/cutover";
+
+export const listCutoverSegments = () => call<{ segments: CutoverSegment[]; canManage: boolean }>(`${CUTOVER}/segments`, "GET");
+
+export const getCutoverSegment = (id: string) =>
+  call<CutoverSegment & { assessments: CutoverAssessmentHead[]; canManage: boolean }>(`${CUTOVER}/segments/${encodeURIComponent(id)}`, "GET");
+
+export const createCutoverSegment = (input: CutoverSegmentInput) => call<{ segmentId: string }>(`${CUTOVER}/segments`, "POST", input);
+
+export const updateCutoverSegment = (id: string, revision: number, input: CutoverSegmentInput) =>
+  call<{ segmentId: string; revision: number }>(`${CUTOVER}/segments/${encodeURIComponent(id)}`, "PUT", { ...input, revision });
+
+export const deleteCutoverSegment = (id: string) => offlineMutation<{ deleted: boolean }>(`${CUTOVER}/segments/${encodeURIComponent(id)}`, "DELETE");
+
+/** Multipart in the server's order: the `spec` field first, then one `file` part per mapping, in the same order. */
+export function runCutoverAssessment(segmentId: string, spec: CutoverSpec, files: readonly File[]) {
+  const body = new FormData(); body.append("spec", JSON.stringify(spec));
+  for (const file of files) body.append("file", file);
+  return offlineMutation<{ assessmentId: string; readiness: string; status: string }>(`${CUTOVER}/segments/${encodeURIComponent(segmentId)}/assessments`, "POST", body);
+}
+
+export const getCutoverAssessment = (id: string) => call<CutoverAssessmentView>(`${CUTOVER}/assessments/${encodeURIComponent(id)}`, "GET");
+
+export function getCutoverFlows(id: string, kind: "FLOW", decision: CutoverDecision | null, page: number, reason?: string | null): Promise<CutoverFlowPage<CutoverFlowItem>>;
+export function getCutoverFlows(id: string, kind: "MISSING_RULE", decision: null, page: number): Promise<CutoverFlowPage<CutoverMissingRuleItem>>;
+export function getCutoverFlows(id: string, kind: "FLOW" | "MISSING_RULE", decision: CutoverDecision | null, page: number, reason?: string | null) {
+  const query = new URLSearchParams({ kind, page: String(page) });
+  if (decision) query.set("decision", decision);
+  if (reason) query.set("reason", reason);
+  return call(`${CUTOVER}/assessments/${encodeURIComponent(id)}/flows?${query}`, "GET");
+}
+
+export const deleteCutoverAssessment = (id: string) => offlineMutation<{ deleted: boolean }>(`${CUTOVER}/assessments/${encodeURIComponent(id)}`, "DELETE");
+
+// ---- Operations > Policy installation, Phase 1 (OPERATIONS_POLICY_INSTALL_P1_MONITORING_CONTRACT_2026_11_18.md, FROZEN) ----
+export type PolicyInstallState =
+  | "INSTALLED"
+  | "OUT_OF_DATE"
+  | "NOT_INSTALLED"
+  | "SAVED"
+  | "UNSAVED"
+  | "NOT_APPLICABLE"
+  | "UNKNOWN";
+
+export type PolicyInstallHaParity = "EQUAL" | "DIFFER" | "UNKNOWN";
+
+export interface PolicyInstallStatusRow {
+  readonly row_id: string;
+  readonly device_id: string | null;
+  readonly hostname: string;
+  readonly context: string;
+  readonly vendor: string;
+  readonly container_id: string;
+  readonly container_name: string;
+  readonly package_id: string;
+  readonly package_name: string;
+  readonly state: PolicyInstallState;
+  readonly ha_parity: PolicyInstallHaParity | null;
+  readonly policy_name: string | null;
+  readonly installed_at: string | null;
+  readonly last_change_at: string | null;
+  readonly reason: string;
+}
+
+export interface PolicyInstallStatusResponse {
+  readonly counts: Readonly<Record<PolicyInstallState, number>>;
+  readonly total: number;
+  readonly page: number;
+  readonly page_size: number;
+  readonly masked: boolean;
+  readonly contract_ref: string;
+  readonly rows: readonly PolicyInstallStatusRow[];
+}
+
+export function getPolicyInstallStatus(params: {
+  vendor?: string;
+  state?: string;
+  q?: string;
+  page?: number;
+} = {}): Promise<PolicyInstallStatusResponse> {
+  const qs = new URLSearchParams();
+  if (params.vendor) qs.set("vendor", params.vendor);
+  if (params.state) qs.set("state", params.state);
+  if (params.q) qs.set("q", params.q);
+  if (params.page !== undefined && params.page > 0) qs.set("page", String(params.page));
+  const suffix = qs.toString();
+  return call(`/api/v2/operations/policy-install/status${suffix ? `?${suffix}` : ""}`, "GET");
+}

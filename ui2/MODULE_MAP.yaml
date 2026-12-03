@@ -1,0 +1,121 @@
+# ui2/MODULE_MAP.yaml -- the one machine-readable module ownership map (DRAFT plan:
+# docs/design/FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md sections 2.1, 3.1 and 3.3; PO approved the rollout 2026-12-02).
+#
+# Step 3 (this file's first content): route ownership and the per-module files of the three former hot files.
+#   route_prefixes  path prefixes whose routes the module owns; `*` is one path segment; the longest matching prefix wins;
+#                   platform's "/" takes every route no other module claims.
+#   route_class     the module's part of the route-to-action map (service.security.routes), merged by ModuleRoutes.
+#   route_golden    the module's rows of the route authorization decision table; the whole table
+#                   (route-authorization-decision-table.golden.txt) stays the concatenation of these files.
+#   frontend_api    the module's API client; ui2/frontend/src/auth/adminApi.ts re-exports every module file.
+# Checked by ModuleRoutesTest and RouteAuthorizationDecisionTableTest (service) and moduleMap.test.ts (frontend).
+# Step 1 adds the test and deploy keys (gradle_tests, deploy_targets, ui_bundle) to the same entries.
+version: 1
+modules:
+  policy:
+    title: "Policy, changes, rule usage, zone matrix, cutover, trace (path analysis and topology)"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.PolicyRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-policy.golden.txt
+    frontend_api: ui2/frontend/src/modules/policy/api.ts
+    route_prefixes:
+      - "/api/v2/policy"
+      - "/api/v2/zone-matrix"
+      - "/api/v2/cutover"
+      - "/api/v2/changes"
+      - "/api/v2/operations/policy-install"
+      - "/api/v2/path-analysis"
+      - "/api/v2/topology"
+  backup:
+    title: "Backups and backup secrets"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.BackupRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-backup.golden.txt
+    frontend_api: ui2/frontend/src/modules/backup/api.ts
+    route_prefixes:
+      - "/backups"
+      - "/api/v2/backups"
+      - "/devices/*/backup"
+      - "/devices/*/backups"
+      - "/devices/*/backup-target"
+      - "/devices/*/backup-baseline"
+      - "/devices/*/secrets"
+  devices:
+    title: "Devices: inventory, discovery, enrollment, lifecycle, credentials, SSH trust"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.DevicesRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-devices.golden.txt
+    frontend_api: ui2/frontend/src/modules/devices/api.ts
+    route_prefixes:
+      - "/devices"
+      - "/api/v2/devices"
+      - "/discovery"
+      - "/clusters/*/inventory"
+      - "/api/v2/lifecycle"
+      - "/api/v2/software-history"
+      - "/api/v2/ssh-trust"
+      - "/credentials"
+  configuration:
+    title: "Configuration snapshots and cluster member diff"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ConfigurationRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-configuration.golden.txt
+    frontend_api: ui2/frontend/src/modules/configuration/api.ts
+    route_prefixes:
+      - "/configuration"
+      - "/api/v2/configuration"
+      - "/devices/*/configuration"
+      - "/devices/configuration"
+      - "/clusters/*/member-diff"
+  compliance:
+    title: "Compliance evaluation"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ComplianceRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-compliance.golden.txt
+    frontend_api: ui2/frontend/src/modules/compliance/api.ts
+    route_prefixes:
+      - "/compliance"
+      - "/api/v2/compliance"
+      - "/devices/*/compliance"
+  operations:
+    title: "Operations: failover, diagnostics, script execution, static routes, support bundles, system logs, SNMP settings"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.OperationsRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-operations.golden.txt
+    frontend_api: ui2/frontend/src/modules/operations/api.ts
+    route_prefixes:
+      - "/api/v2/cp-failover"
+      - "/api/v2/pan-failover"
+      - "/api/v2/fgt-failover"
+      - "/api/v2/asa-failover"
+      - "/api/v2/failover"
+      - "/api/v2/diagnostics"
+      - "/api/v2/scripts"
+      - "/api/v2/operations/static-route"
+      - "/api/v2/support-bundles"
+      - "/api/v2/devices/*/support-bundles"
+      - "/api/v2/system-logs"
+      - "/api/v2/log-findings"
+      - "/api/v2/log-templates"
+      - "/api/v2/log-suppressions"
+      - "/api/v2/config/log-detection"
+      - "/api/v2/config/system-logs"
+      - "/api/v2/config/snmp-polling"
+  tools:
+    title: "Tools: packet analysis, data sanitizer, reports"
+    shared: false
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.ToolsRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-tools.golden.txt
+    frontend_api: ui2/frontend/src/modules/tools/api.ts
+    route_prefixes:
+      - "/api/v2/packet-analysis"
+      - "/api/v2/sanitize"
+      - "/api/v2/reports"
+  platform:
+    title: "Shared platform: sessions, roles, identities, sign-in settings, notifications, jobs, system, search, audit, project plan"
+    shared: true
+    route_class: com.securityexpert.nexus.ui2.service.security.routes.PlatformRoutes
+    route_golden: ui2/service/src/test/resources/authorization/route-authorization-platform.golden.txt
+    frontend_api: ui2/frontend/src/modules/platform/api.ts
+    route_prefixes:
+      - "/"
