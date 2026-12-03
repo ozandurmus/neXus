@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyHygieneTest.*;
@@ -105,8 +106,31 @@ class OfflineAnalysisTest {
         assertEquals(List.of(1L, 0L), rules(result).stream().sorted(Comparator.comparing(r -> (String) r.get("ruleId"))).map(r -> r.get("flowCount")).toList());
         assertEquals(List.of(0L, 1L), rules(result).stream().sorted(Comparator.comparing(r -> (String) r.get("ruleId"))).map(r -> r.get("attributionChangedRows")).toList());
         assertEquals(1L, result.get("comparisonUnknownCount"));
-        var q = query("192.0.2.8"); var asOf = java.time.Instant.parse("2026-12-01T12:00:00Z");
-        assertEquals(PolicyLookup.evaluate(snapshot, q, 250000, asOf), PolicyLookup.prepare(snapshot, 250000, asOf).evaluate(q));
+        var q = query("192.0.2.8"); assertEquals(PolicyLookup.evaluate(snapshot, q, 250000, ExpirySkip.NONE), PolicyLookup.prepare(snapshot, 250000, ExpirySkip.NONE).evaluate(q));
+    }
+    /**
+     * G1575: a log row is judged against the policy as it stood when the row was written. A rule whose schedule ended after
+     * the row (but before today) was in force for it, so it must neither be dropped from the evaluation nor leave the row
+     * attributed to a later rule: the row stays undecided ("earlier rule could match"), exactly as before expiry skipping.
+     */
+    @Test void aRuleThatExpiredAfterTheLogRowStillCountsForThatRow() throws Exception {
+        var ended = new PolicySchedule("one-time", "2026-01-01T00:00", "2026-06-30T00:00", List.of(), "UTC", true);
+        var timed = edit(rule("r1", "host", "port", "allow", true), cell("host"), Map.of("schedule", List.of("t1")));
+        var base = sections("PAN", panSection("Shared", "pre-rulebase", timed, rule("r2", "any", "any", "deny", true)));
+        var objects = new HashMap<>(base.objects());
+        objects.put("t1", new PolicyObject("t1", "OBJ-SCHEDULE-T1", "time", List.of(), List.of(), "RESOLVED", ended));
+        var snapshot = new PolicySnapshot(base.metadata(), base.sections(), objects);
+        var mapping = new HashMap<>(MAPPING); mapping.put("time", "time");
+        var result = OfflineAnalysis.analyze(snapshot, csv("src,dst,port,proto,time\n192.0.2.8,198.51.100.8,443,tcp,2026-06-01T10:00:00Z\n"), mapping);
+        assertEquals(1L, result.get("flowCount"));
+        assertEquals(0L, result.get("attributedFlows"), "the later deny rule must not be credited with a row the expired rule could have matched");
+        assertTrue(result.get("unknownStats").toString().contains("earlier rule could match"), String.valueOf(result.get("unknownStats")));
+        assertTrue(rules(result).stream().allMatch(r -> r.get("flowCount").equals(0L)));
+        // The same policy judged for a live request (schedule proven expired today) would leave r1 out and decide the row on r2:
+        // the difference this lane closes for the offline and cutover paths.
+        var q = query("192.0.2.8");
+        assertEquals("DENIED", PolicyLookup.evaluate(snapshot, q, 250000, java.time.Instant.parse("2026-12-01T12:00:00Z")).body().get("verdict"));
+        assertEquals("UNKNOWN", PolicyLookup.evaluate(snapshot, q, 250000, ExpirySkip.NONE).body().get("verdict"));
     }
 
     // ---- One-rule mode ----

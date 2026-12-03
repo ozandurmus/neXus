@@ -179,7 +179,7 @@ class FortiGateA0ConformanceTest {
     }
 
     private static Map<String, Object> look(PolicySnapshot s, String src, String dst, String service, String in, String out) {
-        return PolicyLookup.evaluate(s, new PolicyLookup.Query(src, dst, service, in, out, null, null), 250000).body();
+        return PolicyLookup.evaluate(s, new PolicyLookup.Query(src, dst, service, in, out, null, null), 250000, ExpirySkip.NONE).body();
     }
 
     /** The default packet of the lookup tests: client to web host over HTTPS, port1 -> port2. */

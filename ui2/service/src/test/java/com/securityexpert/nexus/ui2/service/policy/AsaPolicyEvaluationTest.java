@@ -33,7 +33,7 @@ class AsaPolicyEvaluationTest {
         return AsaPolicyMapper.map("dev-asa-1", "Cisco ASA dev-asa-1", "2026-11-14T02:00:00Z", "artefact", AsaConfigPolicyParser.parse(BASE + body));
     }
     static Map<String, Object> run(PolicySnapshot s, String src, String dst, String service, String in, String out) {
-        return PolicyLookup.evaluate(s, new PolicyLookup.Query(src, dst, service, in, out, null, null), 250000).body();
+        return PolicyLookup.evaluate(s, new PolicyLookup.Query(src, dst, service, in, out, null, null), 250000, ExpirySkip.NONE).body();
     }
     static String verdict(PolicySnapshot s, String src, String dst, String service, String in, String out) {
         return (String) run(s, src, dst, service, in, out).get("verdict");

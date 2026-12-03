@@ -15,6 +15,10 @@ import java.util.*;
  * (object ids = ref(policy, "object", uid)).
  */
 class HopCheckPointEvaluatorTest {
+    /** Hop tests evaluate every enabled rule: no schedule is judged, so there is no instant. */
+    private static HopPolicyEvaluator.Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding) {
+        return HopPolicyEvaluator.prepare(snapshot, device, binding, DEFAULT_WORK, ExpirySkip.NONE, null);
+    }
     static final String POLICY = "policy-synthetic-01";
     static final Device TANGO = new Device("device-tango", "", null);
     static final Device OTHER = new Device("device-other", "", null);

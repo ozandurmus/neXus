@@ -9,7 +9,7 @@ import java.util.*;
 
 class PolicyLookupTest {
     static PolicyLookup.Query query(String source) { return new PolicyLookup.Query(source, "198.51.100.8", "tcp/443", null, null, null, null); }
-    static Map<String, Object> run(PolicySnapshot snapshot, PolicyLookup.Query query) { return PolicyLookup.evaluate(snapshot, query, 250000).body(); }
+    static Map<String, Object> run(PolicySnapshot snapshot, PolicyLookup.Query query) { return PolicyLookup.evaluate(snapshot, query, 250000, ExpirySkip.NONE).body(); }
     static PolicySnapshot pan(Rule... rules) { return sections("PAN", panSection("Shared", "pre-rulebase", rules)); }
     static String verdict(PolicySnapshot snapshot) { return (String) run(snapshot, query("192.0.2.8")).get("verdict"); }
     @Test void allowDenyNoMatchAndDisabled() {
@@ -141,7 +141,7 @@ class PolicyLookupTest {
     }
     @Test void budgetIncompleteAndAnyServiceRemainFailClosed() {
         var snapshot = pan(rule("r1", "any", "any", "allow", true));
-        assertEquals("analysis budget", PolicyLookup.evaluate(snapshot, query("192.0.2.8"), 0).body().get("lookupReason"));
+        assertEquals("analysis budget", PolicyLookup.evaluate(snapshot, query("192.0.2.8"), 0, ExpirySkip.NONE).body().get("lookupReason"));
         assertEquals("UNKNOWN", verdict(new PolicySnapshot(snapshot.metadata(), snapshot.sections(), snapshot.objects(), List.of(new CollectionFailure("s1", "COLLECTION_PENDING")))));
         assertEquals("ALLOWED", run(snapshot, new PolicyLookup.Query("192.0.2.8", "198.51.100.8", "any", null, null, null, null)).get("verdict"));
         assertEquals("UNKNOWN", run(pan(rule("r1", "any", "port", "allow", true)), new PolicyLookup.Query("192.0.2.8", "198.51.100.8", "any", null, null, null, null)).get("verdict"));

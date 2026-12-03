@@ -15,6 +15,10 @@ import java.util.*;
  * (documentation addresses, masked names; the serials are synthetic placeholders).
  */
 class HopPaloAltoEvaluatorTest {
+    /** Hop tests evaluate every enabled rule: no schedule is judged, so there is no instant. */
+    private static HopPolicyEvaluator.Prepared prepare(PolicySnapshot snapshot, Device device, Binding binding) {
+        return HopPolicyEvaluator.prepare(snapshot, device, binding, DEFAULT_WORK, ExpirySkip.NONE, null);
+    }
     static final String SERIAL = "SYNTHETIC-SERIAL-0004", OTHER_SERIAL = "SYNTHETIC-SERIAL-0006";
     static final Device TANGO = new Device("device-tango", "vsys1", SERIAL);
     static final Tuple CLIENT_TO_PUBLIC = new Tuple("198.51.100.20", "203.0.113.10", "tcp", 443);
