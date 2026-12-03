@@ -56,6 +56,68 @@ pretest_run_recorded() { pretest_execute "$@"; local rc=$?; pretest_record "$4" 
 prev_failed_after_merge() {
   grep -q '^FAILED' "$1" 2>/dev/null && ! grep -q '^SHIPPED' "$1" 2>/dev/null && grep -q '"merged": "' "${1%.out}.log" 2>/dev/null
 }
+# renumber_stale_migrations <worktree> <base-ref> [repo] [branch]: if the branch added db/migration/V<n>__*.sql at or
+# below <base-ref>'s highest Flyway version, git mv them above it and update matching version literals in branch-touched files.
+renumber_stale_migrations() {
+  local wt=$1 base=$2 repo=${3:-} br=${4:-} msg
+  msg=$(python3 - "$wt" "$base" <<'PY'
+import os, re, subprocess, sys
+wt, base = sys.argv[1], sys.argv[2]
+def git(*args):
+    return subprocess.check_output(["git", "-C", wt, *args], text=True)
+mx = 0
+for p in git("ls-tree", "-r", "--name-only", base).splitlines():
+    m = re.search(r"db/migration/V(\d+)__", p)
+    if m:
+        mx = max(mx, int(m.group(1)))
+stale = []
+for p in git("diff", "--name-only", "--diff-filter=A", f"{base}..HEAD").splitlines():
+    m = re.match(r"^(.*db/migration/)V(\d+)__(.+\.sql)$", p)
+    if m and int(m.group(2)) <= mx:
+        stale.append((int(m.group(2)), m.group(1), m.group(3), p))
+if not stale:
+    sys.exit(0)
+stale.sort()
+touched = [p for p in git("diff", "--name-only", f"{base}..HEAD").splitlines() if p]
+renames = []
+next_v = mx + 1
+for old_v, prefix, tail, old_p in stale:
+    new_p = f"{prefix}V{next_v}__{tail}"
+    subprocess.check_call(["git", "-C", wt, "mv", old_p, new_p])
+    renames.append((old_v, next_v, old_p, new_p))
+    touched = [new_p if p == old_p else p for p in touched]
+    next_v += 1
+for rel in touched:
+    fp = os.path.join(wt, rel)
+    if not os.path.isfile(fp):
+        continue
+    try:
+        raw = open(fp, encoding="utf-8").read()
+    except (OSError, UnicodeDecodeError):
+        continue
+    updated = raw
+    for old_v, new_v, _, _ in renames:
+        updated = re.sub(rf"(?<![A-Za-z0-9_])V{old_v}__", f"V{new_v}__", updated)
+        updated = re.sub(rf"(?<![A-Za-z0-9_])V{old_v}(?![A-Za-z0-9_])", f"V{new_v}", updated)
+    if updated != raw:
+        with open(fp, "w", encoding="utf-8") as fh:
+            fh.write(updated)
+        subprocess.check_call(["git", "-C", wt, "add", rel])
+desc = ", ".join(f"V{o}->V{n}" for o, n, _, _ in renames)
+print(f"MIGRATION auto-renumbered ({desc}) above V{mx}")
+PY
+  ) || return 1
+  [ -n "$msg" ] || return 0
+  local an ae
+  an=$(git -C "$wt" config user.name 2>/dev/null || echo "nexus-ops")
+  ae=$(git -C "$wt" config user.email 2>/dev/null || echo "$OPS_NOREPLY")
+  ( cd "$wt" && GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_COMMITTER_NAME="$an" GIT_COMMITTER_EMAIL="$ae" \
+      git commit -q --no-verify -m "Auto-renumber stale migration(s) above main" -m "$msg" ) || return 1
+  if [ -n "$repo" ] && [ -n "$br" ]; then
+    git -C "$repo" branch -f "$br" "$(git -C "$wt" rev-parse HEAD)" || return 1
+  fi
+  echo "$msg${br:+ for $br}"
+}
 # Sourced (tests): functions only.
 [ "${BASH_SOURCE[0]}" = "$0" ] || return 0
 OUT=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); WAIT=$2; BR=$3; TITLE=$4; NOTES=$5; LOG=$6; shift 6
@@ -98,7 +160,10 @@ fetchm() { local i; for i in 1 2 3; do git -C "$REPO" fetch -q --refmap= origin 
 W=$S/pretest-wt-$LOG; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 fetchm && git -C "$REPO" worktree add -q --detach $W "$BR" && git -C $W rebase -q $M >/dev/null 2>&1 \
   || { echo "FAILED $BR: does not rebase on main" >> $OUT; echo DONE >> $OUT; exit 1; }
-# New migrations must be above the highest version already on main (Flyway refuses an older one; b13 2026-11-16).
+# New migrations must be above the highest version already on main; auto-renumber stale V<n>__ versions before failing closed.
+if ! renumber_stale_migrations "$W" "$M" "$REPO" "$BR" >> "$OUT"; then
+  echo "FAILED $BR: failed to auto-renumber stale migration(s)" >> $OUT; echo DONE >> $OUT; exit 1
+fi
 mx=$(git -C "$REPO" ls-tree -r --name-only $M | grep -oE 'db/migration/V[0-9]+__' | grep -oE '[0-9]+' | sort -n | tail -1)
 low=$(git -C $W diff --name-only --diff-filter=A $M HEAD | grep -oE 'db/migration/V[0-9]+__' | grep -oE '[0-9]+' | awk -v m="$mx" '$1<=m' | tr '\n' ' ')
 [ -z "$low" ] || { echo "FAILED $BR: new migration version(s) $low not above main's V$mx" >> $OUT; echo DONE >> $OUT; exit 1; }
