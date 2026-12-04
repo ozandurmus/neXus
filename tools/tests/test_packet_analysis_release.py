@@ -345,8 +345,8 @@ def test_preview_keeps_the_module_self_owned_and_exercises_its_claim(monkeypatch
     reset = []
     monkeypatch.setattr(preview, 'k', lambda *a, **kw: reset.append(kw.get('input')) or '')
     preview.reset_preview_runtime()
-    assert "effective_owner=CASE WHEN module='packet_analysis' THEN module ELSE 'general' END" in reset[0]
-    assert 'fallback_enabled=(module<>\'packet_analysis\')' in reset[0]
+    assert "effective_owner=CASE WHEN module IN ('packet_analysis','script_runner') THEN module ELSE 'general' END" in reset[0]
+    assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner'))" in reset[0]
     assert "WHEN capability = 'packet_analysis_run' THEN 'packet_analysis'" in preview.job_module_mapping(ROOT)
     statements = []
     monkeypatch.setattr(preview, 'load', lambda repo, path: yaml_load(repo, path))

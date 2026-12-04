@@ -1595,6 +1595,46 @@ def test_preview_claim_rows_satisfy_migration_checks_and_rollback(monkeypatch):
         connection.close()
 
 
+def test_preview_reset_keeps_self_owned_modules(monkeypatch):
+    statements = []
+    monkeypatch.setattr(preview, 'k', lambda namespace, *args, input=None, **kwargs: statements.append(input) or '')
+    preview.reset_preview_runtime()
+    sql = statements[0]
+    assert "CASE WHEN module IN ('packet_analysis','script_runner') THEN module ELSE 'general' END" in sql
+    assert "fallback_enabled=(module NOT IN ('packet_analysis','script_runner'))" in sql
+
+
+def test_preview_claim_assertion_isolates_background_jobs_under_lock(monkeypatch):
+    statements = []
+    monkeypatch.setattr(preview, 'load', local_load)
+    monkeypatch.setattr(preview, 'k', lambda *a, **kw: statements.append(kw['input']) or
+                        ('CLAIM_PASS' if 'DO $$' in kw['input'] else 't'))
+    preview.assert_module_claims(ROOT, preview.worker_templates(ROOT))
+    claims = [sql for sql in statements if 'PREVIEW_CLAIM_DENIED' in sql]
+    assert claims
+    for sql in claims:
+        lock = sql.index('pg_advisory_xact_lock(294611)')
+        requested = sql.index("UPDATE jobs SET state='CANCELLED',outcome='CANCELLED' WHERE state='REQUESTED';")
+        active = sql.index("UPDATE jobs SET state='OUTCOME_UNKNOWN',outcome='OUTCOME_UNKNOWN' "
+                           "WHERE state IN ('CLAIMED','EXECUTING');")
+        lease = sql.index('DELETE FROM runtime_task_lease;')
+        assert lock < requested < active < lease < sql.index('DO $$') < sql.index('INSERT INTO jobs')
+        assert sql.endswith("SELECT 'CLAIM_PASS';ROLLBACK;")
+
+
+def test_preview_claim_owners_include_script_runner_when_deployed(monkeypatch):
+    statements = []
+    monkeypatch.setattr(preview, 'load', local_load)
+    monkeypatch.setattr(preview, 'k', lambda *a, **kw: statements.append(kw['input']) or
+                        ('CLAIM_PASS' if 'DO $$' in kw['input'] else 't'))
+    workers = preview.worker_templates(ROOT)
+    preview.assert_module_claims(ROOT, workers)
+    deployed = any(c.get('args', [])[:2] == ['worker', 'script_runner'] for w in workers
+                   for c in w['deployment']['spec']['template']['spec']['containers'])
+    heartbeat = statements[0]
+    assert ("'script_runner'" in heartbeat) == deployed
+
+
 def test_preview_reset_cancels_copied_pending_jobs_under_claim_lock(monkeypatch):
     """Copied production REQUESTED jobs must never reach preview workers or the claim assertion."""
     statements = []
