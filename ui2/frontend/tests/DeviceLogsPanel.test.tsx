@@ -492,6 +492,7 @@ describe("the unmasked control", () => {
     expect(screen.getByText("0 of 2 loaded lines match")).toBeInTheDocument();
     expect(screen.getByText("2 of 4 lines in the run loaded")).toBeInTheDocument();
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Search the whole run" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Search the whole run" }));
     await waitFor(() => expect(screen.getAllByTestId("log-line")).toHaveLength(1));
     expect(calls).toContain(`${BASE}/chunks/c-2/text?offset=100&unmasked=true`);

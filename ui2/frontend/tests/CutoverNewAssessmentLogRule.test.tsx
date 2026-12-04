@@ -71,6 +71,7 @@ describe("log rule column of the New assessment form", () => {
     await chooseColumn(panel, /Log rule \(old-path firewall\)/, "rule");
     expect(ruleSelect(panel)).toHaveTextContent("rule");
     fireEvent.click(within(panel).getByLabelText(/I confirm the column mappings/));
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Run assessment" })).toBeEnabled());
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     await waitFor(() => expect(runCutoverAssessment).toHaveBeenCalled());
     expect(vi.mocked(runCutoverAssessment).mock.calls[0][1].mappings).toEqual([{ source: "src", destination: "dst", port: "dstport", protocol: "proto", rule: "rule" }]);
@@ -79,6 +80,7 @@ describe("log rule column of the New assessment form", () => {
   it("keeps rule out of the mapping when no column is chosen", async () => {
     const panel = await openPanel();
     fireEvent.click(within(panel).getByLabelText(/I confirm the column mappings/));
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Run assessment" })).toBeEnabled());
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     await waitFor(() => expect(runCutoverAssessment).toHaveBeenCalled());
     const [mapping] = vi.mocked(runCutoverAssessment).mock.calls[0][1].mappings;
@@ -91,6 +93,7 @@ describe("log rule column of the New assessment form", () => {
     await chooseColumn(panel, /Log rule \(old-path firewall\)/, "rule");
     await chooseColumn(panel, /Log rule \(old-path firewall\)/, "Not mapped");
     fireEvent.click(within(panel).getByLabelText(/I confirm the column mappings/));
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Run assessment" })).toBeEnabled());
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     await waitFor(() => expect(runCutoverAssessment).toHaveBeenCalled());
     expect(vi.mocked(runCutoverAssessment).mock.calls[0][1].mappings[0]).not.toHaveProperty("rule");

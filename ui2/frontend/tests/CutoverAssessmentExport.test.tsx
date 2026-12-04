@@ -47,6 +47,7 @@ describe("assessment page: Export CSV", () => {
     vi.mocked(getReportCatalogue).mockResolvedValue(catalogue());
     vi.mocked(generateReport).mockResolvedValue(queued);
     render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
     await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1));
     expect(generateReport).toHaveBeenCalledWith({ template_id: "ACI-01", assessment_id: ASSESSMENT_ID, projection: "MASKED", format: "CSV" });
@@ -58,6 +59,7 @@ describe("assessment page: Export CSV", () => {
     vi.mocked(generateReport).mockResolvedValue(queued);
     render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
     expect(await screen.findByText(/raw \(this session holds report_raw_view\)/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
     await waitFor(() => expect(generateReport).toHaveBeenCalledWith(expect.objectContaining({ projection: "RAW", assessment_id: ASSESSMENT_ID })));
   });
@@ -86,6 +88,7 @@ describe("assessment page: Export CSV", () => {
     vi.mocked(getReportCatalogue).mockResolvedValue(catalogue());
     vi.mocked(generateReport).mockRejectedValue({ status: 404, body: { error: "ASSESSMENT_NOT_FOUND", reason: "No stored assessment has this id" } });
     render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
     expect(await screen.findByText("ASSESSMENT_NOT_FOUND: No stored assessment has this id")).toBeInTheDocument();
     expect(window.location.search).toBe("");

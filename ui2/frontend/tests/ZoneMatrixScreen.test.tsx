@@ -173,6 +173,7 @@ describe("Zone matrix: Zones tab", () => {
     expect(screen.getByRole("button", { name: "Hide blocks" })).toBeInTheDocument();
     expect(screen.getByText("A lookup is recorded in the audit log")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.0.2.7" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look up" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Look up" }));
     expect(await screen.findByTestId("lookup-result")).toHaveTextContent("192.0.2.7 is in Z-APP.");
     expect(screen.getByTestId("lookup-result")).toHaveTextContent("IPv4, version 3");
@@ -195,6 +196,7 @@ describe("Zone matrix: Zones tab", () => {
     expect(within(dialog).getByText(/canonical CIDR form/)).toBeInTheDocument();
     fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Z-PARTNER" } });
     fireEvent.change(within(dialog).getByLabelText("Blocks"), { target: { value: "203.0.113.0/25\n\n 2001:db8:1::/48 \n" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save to draft" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save to draft" }));
     expect(await screen.findByText("Zone Z-PARTNER was saved to the draft. The draft is not published.")).toBeInTheDocument();
     expect(sent.find((s) => s.method === "POST" && s.path === "/api/v2/zone-matrix/draft/zones")?.body)
@@ -210,6 +212,7 @@ describe("Zone matrix: Zones tab", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Z-PARTNER" } });
     fireEvent.change(within(dialog).getByLabelText("Blocks"), { target: { value: "203.0.113.0/25\n192.0.2.7/24" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save to draft" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save to draft" }));
     expect(await within(dialog).findByText("Line 2 (192.0.2.7/24): host bits are set")).toBeInTheDocument();
     expect(within(dialog).getByText("Some blocks are not canonical CIDR blocks.")).toBeInTheDocument();
@@ -226,6 +229,7 @@ describe("Zone matrix: Zones tab", () => {
     const dialog = await screen.findByRole("dialog");
     expect(sent.some((s) => s.path.endsWith("/delete"))).toBe(false);
     const before = gets(sent).length;
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Confirm delete" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm delete" }));
     expect(await screen.findByText("The draft changed since you loaded it. The latest draft is loaded now; check it and try again.")).toBeInTheDocument();
     expect(sent.find((s) => s.path.endsWith("/z3/delete"))?.body).toEqual({ revision: 5 });
@@ -303,6 +307,7 @@ describe("Zone matrix: Versions tab", () => {
     fireEvent.click(publish);
     expect(sent.some((s) => s.path.endsWith("/publish"))).toBe(false);
     expect(screen.getByText(/A published version cannot be changed afterwards/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm publish" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm publish" }));
     expect(await screen.findByText("Published as version 4.")).toBeInTheDocument();
     expect(sent.find((s) => s.path === "/api/v2/zone-matrix/draft/publish")?.body)
@@ -316,7 +321,9 @@ describe("Zone matrix: Versions tab", () => {
     await openVersions();
     fireEvent.change(screen.getByLabelText(/Rationale/), { target: { value: "Synthetic reason" } });
     const before = gets(sent).length;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Publish draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Publish draft" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm publish" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm publish" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("The draft changed since you loaded it. The latest draft is loaded now; check it and try again.");
     await waitFor(() => expect(gets(sent).length).toBeGreaterThan(before));
@@ -348,6 +355,7 @@ describe("Zone matrix: Versions tab", () => {
     await openVersions();
     fireEvent.click(screen.getByRole("button", { name: "Discard draft" }));
     expect(sent.some((s) => s.path.endsWith("/discard"))).toBe(false);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm discard" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm discard" }));
     expect(await screen.findByText("The draft was discarded. The active version is unchanged.")).toBeInTheDocument();
     expect(sent.find((s) => s.path.endsWith("/discard"))?.body).toEqual({ revision: 5 });
@@ -407,6 +415,7 @@ describe("Zone matrix: states and refusals", () => {
     fireEvent.click(screen.getByRole("button", { name: "Active version" }));
     expect(screen.queryByText("203.0.113.0/24")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Add zone" })).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Show blocks of the active version" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Show blocks of the active version" }));
     expect(await screen.findByText("2001:db8::/32")).toBeInTheDocument();
     expect(gets(sent).filter((path) => path.includes("blocks=1"))).toEqual(["/api/v2/zone-matrix/draft?blocks=1", "/api/v2/zone-matrix/versions/v-active?blocks=1"]);
@@ -433,11 +442,13 @@ describe("Zone matrix: states and refusals", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Show blocks" }));
     const row = (await screen.findByText("Z-MGMT")).closest("tr")!;
     await within(row).findByText("203.0.113.0/24");
+    await waitFor(() => expect(within(row).getByRole("button", { name: "Edit" })).toBeEnabled());
     fireEvent.click(within(row).getByRole("button", { name: "Edit" }));
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByLabelText("Blocks")).toHaveValue("203.0.113.0/24");
     fireEvent.change(within(dialog).getByLabelText("Blocks"), { target: { value: "203.0.113.0/24\n198.51.100.0/25" } });
     expect(within(dialog).getByText(/2 blocks\./)).toBeInTheDocument();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save to draft" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save to draft" }));
     expect(await screen.findByText("Zone Z-MGMT was saved to the draft. The draft is not published.")).toBeInTheDocument();
     expect(sent.find((s) => s.method === "PUT")?.body).toEqual({ revision: 5, name: "Z-MGMT", description: null, role: "MANAGEMENT", blocks: ["203.0.113.0/24", "198.51.100.0/25"] });
@@ -452,6 +463,7 @@ describe("Zone matrix: states and refusals", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText(/Name/), { target: { value: "Z-PARTNER" } });
     fireEvent.change(within(dialog).getByLabelText("Blocks"), { target: { value: "192.0.2.0/24" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save to draft" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save to draft" }));
     expect(await within(dialog).findByText("192.0.2.0/24 is in Z-APP and Z-PARTNER.")).toBeInTheDocument();
     expect(within(dialog).getByText("The same block is in two zones.")).toBeInTheDocument();
@@ -463,6 +475,7 @@ describe("Zone matrix: states and refusals", () => {
     render(<ZoneMatrixScreen />);
     await openZones();
     fireEvent.change(await screen.findByLabelText("Address"), { target: { value: "2001:db8:ffff::1" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look up" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Look up" }));
     expect(await screen.findByTestId("lookup-result")).toHaveTextContent("2001:db8:ffff::1 is not in any zone (unassigned).");
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
@@ -474,7 +487,9 @@ describe("Zone matrix: states and refusals", () => {
     render(<ZoneMatrixScreen />);
     await openVersions();
     fireEvent.change(screen.getByLabelText(/Rationale/), { target: { value: "x" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Publish draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Publish draft" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm publish" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm publish" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("This version loosens the segmentation policy; give a rationale.");
   });
@@ -488,7 +503,9 @@ describe("Zone matrix: states and refusals", () => {
     await openVersions();
     expect(screen.queryByLabelText(/Rationale/)).not.toBeInTheDocument();
     expect(screen.queryByText("Loosening change")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Publish draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Publish draft" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm publish" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm publish" }));
     await screen.findByText("Published as version 4.");
     expect(sent.find((s) => s.path.endsWith("/publish"))?.body).toEqual({ revision: 5, content_sha256: HASH_DRAFT, rationale: null });
@@ -499,6 +516,7 @@ describe("Zone matrix: states and refusals", () => {
     render(<ZoneMatrixScreen />);
     await openVersions();
     fireEvent.change(screen.getByLabelText(/Rationale/), { target: { value: "Synthetic reason" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Publish draft" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Publish draft" }));
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     expect(screen.queryByRole("button", { name: "Confirm publish" })).not.toBeInTheDocument();

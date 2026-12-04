@@ -59,6 +59,7 @@ describe("SnmpPollingPanel", () => {
     render(<SnmpPollingPanel />);
     fireEvent.click(await screen.findByLabelText("Poll devices over SNMP"));
     pick("snmp-default-credential", /SNMP pilot user/);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const dialog = screen.getByRole("dialog", { name: "Turn SNMP polling on?" });
     for (const line of SNMP_SWITCH_ON_STARTS) expect(dialog).toHaveTextContent(line);
@@ -86,6 +87,7 @@ describe("SnmpPollingPanel", () => {
     expect(screen.getByTestId("snmp-device-rows")).toHaveTextContent("FW-BRAVO-02");
     fireEvent.mouseDown(within(screen.getByTestId("snmp-device-rows")).getByRole("combobox", { name: "Polling" }));
     fireEvent.click(within(screen.getByRole("listbox")).getByRole("option", { name: "Excluded" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith({
       devices: [{ device_id: "dev-2", in_scope: false, credential_reference_id: null }] }));
@@ -95,6 +97,7 @@ describe("SnmpPollingPanel", () => {
     api.save.mockRejectedValue({ status: 400, body: { code: "SNMP_POLLING_SETTINGS_INVALID", problems: ["interval_s: must be a whole number of seconds between 60 and 3600"] } });
     render(<SnmpPollingPanel />);
     fireEvent.change(await screen.findByLabelText("Interval (seconds)"), { target: { value: "30" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/interval_s: must be a whole number/)).toBeInTheDocument();
     expect(screen.getByLabelText("Interval (seconds)")).toHaveValue(30);

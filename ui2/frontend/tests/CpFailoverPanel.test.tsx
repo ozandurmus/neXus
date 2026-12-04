@@ -252,8 +252,10 @@ it("a stopped run with a confirmed DOWN offers Resume return step on the unit pa
       businessHoursInside: false, businessHours: "08:00–20:00", formerActiveRef: "opaque-1" } }));
   api.resume.mockResolvedValue({ runId: "run-opaque", resumeId: "resume-opaque", state: "QUEUED" });
   setup(); await screen.findByLabelText("Failover detail CLS-ROMEO-01");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Resume return step" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "Resume return step" }));
   fireEvent.change(screen.getByLabelText(/Work log note/), { target: { value: "Return the former active" } });
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Resume return step" }).at(-1)!).toBeEnabled());
   fireEvent.click(screen.getAllByRole("button", { name: "Resume return step" }).at(-1)!);
   await waitFor(() => expect(api.resume).toHaveBeenCalledWith("run-opaque", "run-opaque", "Return the former active", false));
 });
@@ -550,6 +552,7 @@ it("without an incidents prop, releasing from the run view clears the incident l
   expect(within(card).getByRole("button", { name: "Release incident" })).toBeInTheDocument();
   fireEvent.click(runButton);
   fireEvent.change(await screen.findByLabelText(/Reason/), { target: { value: "Verified out of band" } });
+  await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Release" })).toBeEnabled());
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Release" }));
   await waitFor(() => expect(api.release).toHaveBeenCalledWith("run-opaque", "Verified out of band"));
   await waitFor(() => expect(screen.queryByRole("group", { name: "Failover incident run-opaque" })).toBeNull());

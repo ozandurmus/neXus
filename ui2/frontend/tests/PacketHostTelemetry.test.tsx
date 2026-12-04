@@ -82,22 +82,26 @@ describe("Host telemetry panel", () => {
   it("saves the zone, offset and start the user confirmed, and an empty zone goes back to unconfirmed", async () => {
     vi.mocked(api.alignPacketTelemetry).mockResolvedValue({ ...vmstat, time_zone: "Europe/Istanbul", zone_confirmed: true });
     const props = renderPanel();
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Host telemetry" })).getAllByRole("button", { name: "Set clock" })[0]).toBeEnabled());
     fireEvent.click(within(screen.getByRole("table", { name: "Host telemetry" })).getAllByRole("button", { name: "Set clock" })[0]);
     const form = await screen.findByLabelText("Clock alignment form");
     fireEvent.change(within(form).getByLabelText("Time zone"), { target: { value: " Europe/Istanbul " } });
     fireEvent.change(within(form).getByLabelText("Clock offset (s)"), { target: { value: "5" } });
     fireEvent.change(within(form).getByLabelText("First line time"), { target: { value: "2026-10-08 13:00:00" } });
+    await waitFor(() => expect(within(form).getByRole("button", { name: "Save alignment" })).toBeEnabled());
     fireEvent.click(within(form).getByRole("button", { name: "Save alignment" }));
     await waitFor(() => expect(api.alignPacketTelemetry).toHaveBeenCalledWith(T1,
       { time_zone: "Europe/Istanbul", offset_seconds: 5, anchor_local: "2026-10-08 13:00:00" }));
     expect(props.onChanged).toHaveBeenCalled();
     expect(props.onNotice).toHaveBeenLastCalledWith("Clock alignment saved.");
 
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Host telemetry" })).getAllByRole("button", { name: "Set clock" })[1]).toBeEnabled());
     fireEvent.click(within(screen.getByRole("table", { name: "Host telemetry" })).getAllByRole("button", { name: "Set clock" })[1]);
     const second = await screen.findByLabelText("Clock alignment form");
     expect(within(second).getByLabelText("Time zone")).toHaveValue("Europe/Istanbul");
     fireEvent.change(within(second).getByLabelText("Time zone"), { target: { value: "" } });
     fireEvent.change(within(second).getByLabelText("First line time"), { target: { value: "" } });
+    await waitFor(() => expect(within(second).getByRole("button", { name: "Save alignment" })).toBeEnabled());
     fireEvent.click(within(second).getByRole("button", { name: "Save alignment" }));
     await waitFor(() => expect(api.alignPacketTelemetry).toHaveBeenLastCalledWith(T2,
       { time_zone: null, offset_seconds: -3, anchor_local: null }));
@@ -105,10 +109,12 @@ describe("Host telemetry panel", () => {
 
   it("does not send an offset that is not a whole number of seconds within a day", async () => {
     const props = renderPanel();
+    await waitFor(() => expect(within(screen.getByRole("table", { name: "Host telemetry" })).getAllByRole("button", { name: "Set clock" })[0]).toBeEnabled());
     fireEvent.click(within(screen.getByRole("table", { name: "Host telemetry" })).getAllByRole("button", { name: "Set clock" })[0]);
     const form = await screen.findByLabelText("Clock alignment form");
     for (const bad of ["soon", "1.5", "90000"]) {
       fireEvent.change(within(form).getByLabelText("Clock offset (s)"), { target: { value: bad } });
+      await waitFor(() => expect(within(form).getByRole("button", { name: "Save alignment" })).toBeEnabled());
       fireEvent.click(within(form).getByRole("button", { name: "Save alignment" }));
     }
     const messages = props.onError.mock.calls.map(call => call[0]).filter(Boolean);

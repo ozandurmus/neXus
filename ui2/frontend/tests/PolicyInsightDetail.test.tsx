@@ -372,7 +372,9 @@ it("lists the planned changes in plain words, says nothing is sent to the firewa
   expect(items[0]).toHaveTextContent("Remove rule #3 (RULE-ALPHA-03): rule #2 (RULE-ALPHA-02) already decides every packet it matches, with the same action.");
   expect(items[1]).toHaveTextContent("Disable rule #3 (RULE-ALPHA-03) for one observation window with logging on");
   expect(items[1]).toHaveTextContent(gradeWarning("INDICATED"));
+  await waitFor(() => expect(within(panel).getByRole("button", { name: "Export change list (text)" })).toBeEnabled());
   fireEvent.click(within(panel).getByRole("button", { name: "Export change list (text)" }));
+  await waitFor(() => expect(within(panel).getByRole("button", { name: "Export change list (CSV)" })).toBeEnabled());
   fireEvent.click(within(panel).getByRole("button", { name: "Export change list (CSV)" }));
   const calls = vi.mocked(downloadText).mock.calls;
   expect(calls[0][0]).toMatch(/^policy-change-list-.*\.txt$/); expect(calls[0][2]).toBe("text/plain;charset=utf-8");

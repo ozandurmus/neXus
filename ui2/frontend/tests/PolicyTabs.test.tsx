@@ -34,6 +34,7 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   await openPicker();
   await screen.findByRole("button", { name: metadata.sourceName, expanded: true });
   fireEvent.click(screen.getByRole("button", { name: metadata.containerName }));
+  await waitFor(() => expect(screen.getByRole("button", { name: `Policy ${metadata.name}` })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: `Policy ${metadata.name}` }));
   await screen.findByRole("region", { name: "Policy rulebase" });
   expect(screen.getByRole("tab", { name: "Rules & Containers" })).toHaveAttribute("aria-selected", "true");
@@ -68,9 +69,10 @@ it("loads and pages masked objects and sends type, hygiene and search to the ser
   expect(screen.getByRole("status")).toHaveTextContent("Loading objects");
   const table = await screen.findByRole("table", { name: "Policy objects" });
   expect(within(table).getByText("Unused")).toBeInTheDocument(); expect(within(table).getByText("Duplicate set")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toContain("page=1"));
-  fireEvent.mouseDown(screen.getByLabelText("Object type")); fireEvent.click(await screen.findByRole("option", { name: "host" }));
+  fireEvent.mouseDown(screen.getByLabelText("Object type")); fireEvent.click(await screen.findByRole("option", { name: "host" })); // disabled-click-ok: a select option, never disabled
   fireEvent.mouseDown(screen.getByLabelText("Hygiene")); fireEvent.click(await screen.findByRole("option", { name: "Unused" }));
   fireEvent.change(screen.getByLabelText("Search objects"), { target: { value: "ADDR-TANGO" } });
   await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toContain("page=0&q=ADDR-TANGO&type=host&hygiene=unused"));
@@ -86,6 +88,7 @@ it("shows where-used rule locations and group references in a masked, paged draw
   const drawer = await screen.findByRole("dialog", { name: "Object usage" });
   expect(await within(drawer).findByRole("table", { name: "Rules using object" })).toHaveTextContent("LAYER-TANGO-01");
   expect(within(drawer).getByText("7")).toBeInTheDocument(); expect(within(drawer).getByText("GRP-TANGO-01")).toBeInTheDocument();
+  await waitFor(() => expect(within(drawer).getByRole("button", { name: "Next" })).toBeEnabled());
   fireEvent.click(within(drawer).getByRole("button", { name: "Next" }));
   await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toContain("object-usage?source=source-1&page=1&q=&uid=uid-1"));
 });

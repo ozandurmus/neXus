@@ -121,8 +121,10 @@ describe("Reports screen (Reports R1)", () => {
     render(<ReportsScreen />);
     await screen.findByText("Lifecycle and licensing");
     const rpt17Card = document.querySelector("[data-report-card='RPT-17']") as HTMLElement;
+    await waitFor(() => expect(within(rpt17Card).getByRole("button", { name: "Open report" })).toBeEnabled());
     fireEvent.click(within(rpt17Card).getByRole("button", { name: "Open report" }));
     expect(screen.queryByLabelText("Framework")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText("Licences, subscriptions and support contracts")).toBeInTheDocument();
     expect(screen.getByText("Advisory exposure (CISA KEV and critical/high)")).toBeInTheDocument();
@@ -143,11 +145,13 @@ describe("Reports screen (Reports R1)", () => {
     const calls = server();
     render(<ReportsScreen />);
     await screen.findByText("Executive weekly summary");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Run & preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("tab", { name: "Run & preview" }));
     for (const f of ["PDF", "XLSX", "CSV"]) expect(screen.getByRole("button", { name: `Generate ${f}` })).toBeInTheDocument();
     // without report_raw_view the projection is not offered: the server decides, the screen only follows
     expect(screen.queryByLabelText("Projection")).toBeNull();
     expect(screen.getByText("Projection: masked")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText("FW-TANGO-04")).toBeInTheDocument();
     expect(screen.getByText("MASKED")).toBeInTheDocument();
@@ -163,6 +167,7 @@ describe("Reports screen (Reports R1)", () => {
     render(<ReportsScreen />);
     await screen.findByText("Firewall licenses and expirations");
     const card = document.querySelector("[data-report-card='LIC-01']") as HTMLElement;
+    await waitFor(() => expect(within(card).getByRole("button", { name: "Open report" })).toBeEnabled());
     fireEvent.click(within(card).getByRole("button", { name: "Open report" }));
     const select = screen.getByLabelText("License scope");
     expect(select).toHaveTextContent("Expired only");
@@ -182,6 +187,7 @@ describe("Reports screen (Reports R1)", () => {
     await screen.findByText("Executive weekly summary");
     fireEvent.click(screen.getByRole("tab", { name: "Run & preview" }));
     expect(screen.queryByLabelText("License scope")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await screen.findByText("FW-TANGO-04");
     expect((calls.find(c => c.url === "/api/v2/reports/preview")!.body as Record<string, unknown>).license_scope).toBeUndefined();
@@ -205,6 +211,7 @@ describe("Reports screen (Reports R1)", () => {
     await screen.findByText("Zone matrix segmentation evidence");
     const zmCard = document.querySelector("[data-report-card='ZM-01']") as HTMLElement;
     expect(within(zmCard).getByText("On screen · PDF · CSV")).toBeInTheDocument();
+    await waitFor(() => expect(within(zmCard).getByRole("button", { name: "Open report" })).toBeEnabled());
     fireEvent.click(within(zmCard).getByRole("button", { name: "Open report" }));
     expect(screen.getByRole("button", { name: "Generate PDF" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Generate CSV" })).toBeInTheDocument();
@@ -215,6 +222,7 @@ describe("Reports screen (Reports R1)", () => {
     const calls = server();
     render(<ReportsScreen />);
     await screen.findByText("Executive weekly summary");
+    await waitFor(() => expect(screen.getAllByRole("button", { name: "Open report" })[1]).toBeEnabled());
     fireEvent.click(screen.getAllByRole("button", { name: "Open report" })[1]);
     expect(screen.getByLabelText("Framework")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Generate CSV" }));
@@ -228,6 +236,7 @@ describe("Reports screen (Reports R1)", () => {
     server({ rawView: true, masked: false });
     render(<ReportsScreen />);
     await screen.findByText("Executive weekly summary");
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Run & preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("tab", { name: "Run & preview" }));
     expect(screen.getByLabelText("Projection")).toBeInTheDocument();
   });
@@ -236,6 +245,7 @@ describe("Reports screen (Reports R1)", () => {
     server({ runs: [run(), run({ run_id: "22222222-2222-4333-8444-555555555555", downloadable: false }),
       run({ run_id: "33333333-2222-4333-8444-555555555555", state: "FAILED", error_code: "REPORT_TOO_LARGE", downloadable: false, data_as_of: {} })] });
     render(<ReportsScreen />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "History" })).toBeEnabled());
     fireEvent.click(screen.getByRole("tab", { name: "History" }));
     const table = await screen.findByRole("table", { name: "Report history" });
     const links = within(table).getAllByRole("link", { name: "Download" });
@@ -252,6 +262,7 @@ describe("Reports screen (Reports R1)", () => {
     server({ runs: [run({ run_id: "44444444-2222-4333-8444-555555555555", state: "FAILED", error_code: "STORE_QUOTA_EXCEEDED", downloadable: false, data_as_of: {} }),
       run({ run_id: "33333333-2222-4333-8444-555555555555", state: "FAILED", error_code: "REPORT_TOO_LARGE", downloadable: false, data_as_of: {} })] });
     render(<ReportsScreen />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "History" })).toBeEnabled());
     fireEvent.click(screen.getByRole("tab", { name: "History" }));
     const table = await screen.findByRole("table", { name: "Report history" });
     expect(within(table).getByText("STORE_QUOTA_EXCEEDED")).toBeInTheDocument();

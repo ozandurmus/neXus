@@ -322,6 +322,7 @@ describe("Contract 7.1 Versions tab conformance", () => {
     expect(publishBtn).toBeEnabled();
 
     fireEvent.click(publishBtn);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm publish" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm publish" }));
     expect(await screen.findByText("Published as version 4.")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/api/v2/zone-matrix/draft/publish")?.body).toEqual({
@@ -376,6 +377,7 @@ describe("Contract 7.1 Versions tab conformance", () => {
 
     // Proposed cell offers Confirm reference and sends revision + cell_sha256.
     const proposedRow = within(refTable).getByText("ZONE-ALPHA -> ZONE-BRAVO").closest("tr")!;
+    await waitFor(() => expect(within(proposedRow).getByRole("button", { name: "Confirm reference" })).toBeEnabled());
     fireEvent.click(within(proposedRow).getByRole("button", { name: "Confirm reference" }));
     expect(await screen.findByText("Reference confirmed for ZONE-ALPHA -> ZONE-BRAVO.")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/api/v2/zone-matrix/draft/cells/confirm-reference")?.body).toEqual({

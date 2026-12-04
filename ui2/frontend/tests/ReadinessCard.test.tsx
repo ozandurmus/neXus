@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ReadinessCard } from "../src/screens/ReadinessChecksTable";
 import type { ReadinessCheck } from "../src/auth/adminApi";
@@ -17,7 +17,7 @@ const checks: ReadinessCheck[] = [
 const props = { checks, members, cluster: "CLS-ROMEO-01", vendor: "check_point", observedAt: new Date(Date.now() - 120_000).toISOString(), canRun: true, onRun: vi.fn() };
 
 describe("Readiness card", () => {
-  it("shows ready, four counts and one secondary action, with a single row per check", () => {
+  it("shows ready, four counts and one secondary action, with a single row per check", async () => {
     render(<ReadinessCard {...props} status="READY" masked />);
     expect(screen.getByText("Ready")).toBeInTheDocument();
     for (const label of ["Passed: 1", "Blocking: 0", "Warning: 0", "Info: 2"]) expect(screen.getByLabelText(label)).toBeInTheDocument();
@@ -29,6 +29,7 @@ describe("Readiness card", () => {
     expect(screen.getByText("Failover runs re-check everything at start.")).toBeInTheDocument();
     expect(table.textContent).not.toMatch(/[{}]/);
     expect(screen.getAllByRole("button")).toHaveLength(1);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run pre-checks" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Run pre-checks" }));
     expect(props.onRun).toHaveBeenCalledOnce();
   });

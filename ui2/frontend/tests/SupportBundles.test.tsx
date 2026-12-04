@@ -85,6 +85,7 @@ describe("support bundles screen", () => {
     expect(hcp.disabled).toBe(false);
     fireEvent.click(hcp);
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "TAC case preparation" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collect" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Collect" }));
     await waitFor(() => expect(requestSupportBundle).toHaveBeenCalled());
     expect(vi.mocked(requestSupportBundle).mock.calls[0][1]).toMatchObject({ kinds: ["cpdata_collector_present", "cp_hcp_run"] });
@@ -97,6 +98,7 @@ describe("support bundles screen", () => {
     fireEvent.mouseDown(await screen.findByLabelText("Device"));
     fireEvent.click(await screen.findByRole("option", { name: "FW-TANGO-04" }));
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "TAC case preparation" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collect" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Collect" }));
     await waitFor(() => expect(requestSupportBundle).toHaveBeenCalled());
     expect(vi.mocked(requestSupportBundle).mock.calls[0][1]).toMatchObject({
@@ -144,6 +146,7 @@ describe("support bundles screen", () => {
     fireEvent.mouseDown(await screen.findByLabelText("Device"));
     fireEvent.click(await screen.findByRole("option", { name: "FW-TANGO-05" }));
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "TAC case preparation" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collect" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Collect" }));
     await waitFor(() => expect(requestSupportBundle).toHaveBeenCalled());
     expect(vi.mocked(requestSupportBundle).mock.calls[0][0]).toBe(id);
@@ -186,6 +189,7 @@ describe("support bundles screen", () => {
     expect(dialog.getByText(/bank firewall may need an opening/)).toBeTruthy();
     fireEvent.click(dialog.getByLabelText(/I confirm that this bundle may be sent to cxd.cisco.com:443/));
     expect(send.disabled).toBe(false);
+    await waitFor(() => expect(send).toBeEnabled());
     fireEvent.click(send);
     await waitFor(() => expect(startSupportBundleUpload).toHaveBeenCalled());
     expect(vi.mocked(startSupportBundleUpload).mock.calls[0][1]).toMatchObject({
@@ -209,6 +213,7 @@ describe("support bundles screen", () => {
     fireEvent.click(dialog.getByLabelText(/I confirm that this bundle may be sent to sftp.example.com/));
     expect((dialog.getByRole("button", { name: "Send" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(dialog.getByLabelText("Port"), { target: { value: "2022" } });
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Send" })).toBeEnabled());
     fireEvent.click(dialog.getByRole("button", { name: "Send" }));
     await waitFor(() => expect(startSupportBundleUpload).toHaveBeenCalled());
     expect(vi.mocked(startSupportBundleUpload).mock.calls[0][1]).toMatchObject({ destination: "generic_sftp", host: "sftp.example.com", port: 2022, user: "svc" });
@@ -315,6 +320,7 @@ describe("support bundles screen", () => {
 
     // Operator types a fresh reason and clicks Collect
     fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Re-run after night window cleared" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collect" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Collect" }));
     await waitFor(() => expect(requestSupportBundle).toHaveBeenCalled());
     expect(vi.mocked(requestSupportBundle).mock.calls[0][0]).toBe("d-cp");

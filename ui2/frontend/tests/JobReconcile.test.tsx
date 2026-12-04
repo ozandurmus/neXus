@@ -115,6 +115,7 @@ describe("Reconcile gating on the job list", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByLabelText(/It did not work/));
     fireEvent.change(within(dialog).getByLabelText(/Evidence/), { target: { value: "Rule absent on the device" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Confirm" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await waitFor(() => expect(screen.queryByText(RECONCILE_STATUS_WORD)).toBeNull());

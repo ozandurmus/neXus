@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
@@ -283,6 +283,7 @@ describe("Contract 7.1 Zones tab conformance", () => {
     await openZonesTab();
 
     fireEvent.change(screen.getByLabelText("Address"), { target: { value: "198.51.100.42" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look up" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Look up" }));
     expect(await screen.findByTestId("lookup-result")).toHaveTextContent("198.51.100.42 is in ZONE-ALPHA.");
     expect(screen.getByTestId("lookup-result")).toHaveTextContent("IPv4, draft, not published");
@@ -296,6 +297,7 @@ describe("Contract 7.1 Zones tab conformance", () => {
     expect(screen.queryByTestId("lookup-result")).not.toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText("Address"), { target: { value: "192.0.2.9" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Look up" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Look up" }));
     expect(await screen.findByTestId("lookup-result")).toHaveTextContent("family UNKNOWN, version UNKNOWN");
   });

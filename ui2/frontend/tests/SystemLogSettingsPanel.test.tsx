@@ -47,6 +47,7 @@ describe("SystemLogSettingsPanel", () => {
   it("asks a confirm step that says what starts happening before spike data is switched on, then saves only that key", async () => {
     render(<SystemLogSettingsPanel />);
     fireEvent.click(await screen.findByLabelText("Fetch Spike Detective data"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const dialog = screen.getByRole("dialog", { name: "Fetch Spike Detective data from the gateways?" });
     expect(dialog).toHaveTextContent(/next job window \(00:00, 06:00, 12:00 and 18:00 Europe\/Istanbul\)/);
@@ -66,6 +67,7 @@ describe("SystemLogSettingsPanel", () => {
   it("cancel in the confirm step saves nothing, and the management-server switch has its own confirm", async () => {
     render(<SystemLogSettingsPanel />);
     fireEvent.click(await screen.findByLabelText("Collect from management servers"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const dialog = screen.getByRole("dialog", { name: "Include management servers in system-log collection?" });
     expect(dialog).toHaveTextContent(/GATE_NOT_KNOWN/);
@@ -79,12 +81,14 @@ describe("SystemLogSettingsPanel", () => {
     render(<SystemLogSettingsPanel />);
     fireEvent.change(await screen.findByLabelText("Raw log retention (days)"), { target: { value: "45" } });
     fireEvent.change(screen.getByLabelText("Spike Detective storage cap (MiB)"), { target: { value: "1024" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith({ raw_retention_days: 45, spike_data_cap_bytes: 1024 * MIB }));
     expect(screen.queryByRole("dialog")).toBeNull();
 
     api.save.mockRejectedValueOnce({ status: 400, body: { code: "SYSTEM_LOG_SETTINGS_INVALID", problems: ["raw_retention_days: must be between 1 and 3650"] } });
     fireEvent.change(screen.getByLabelText("Raw log retention (days)"), { target: { value: "0" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     const refusal = await screen.findByText("Not saved", { exact: false });
     expect(refusal.closest("[data-state='error']")).toHaveTextContent(/raw_retention_days: must be between 1 and 3650/);
