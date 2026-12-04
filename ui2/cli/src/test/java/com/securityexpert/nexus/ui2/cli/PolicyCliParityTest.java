@@ -34,6 +34,7 @@ class PolicyCliParityTest {
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(\"(" + Pattern.quote(PolicyCli.BASE) + "[^\"]*)\"\\)");
     private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{[A-Za-z]+}");
+    private static final String RULE = "99999999-8888-4777-8666-555555555555";
     private static final String POLICY = "11111111-2222-4333-8444-555555555555";
     private static final String DEVICE = "66666666-7777-4888-9999-aaaaaaaaaaaa";
     private static final String DOMAIN = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
@@ -76,7 +77,9 @@ class PolicyCliParityTest {
         return List.of(new Extra(new String[] {"policy-rule-usage-coverage", POLICY, "K1"}, "RuleUsageCoverageController.java",
             "/api/v2/policy/policies/{id}/rule-usage-coverage"),
             new Extra(new String[] {"policy-rule-usage-ledger-rules", POLICY, "R1"}, "RuleUsageLedgerRulesController.java",
-            "/api/v2/policy/policies/{id}/rule-usage-ledger/rules"));
+            "/api/v2/policy/policies/{id}/rule-usage-ledger/rules"),
+            new Extra(new String[] {"policy-rule-usage-ledger-rule", POLICY, RULE}, "RuleUsageLedgerRuleController.java",
+                "/api/v2/policy/policies/{id}/rule-usage-ledger/rule-detail"));
     }
 
     private static String normalised(String method, String uri) {
@@ -148,7 +151,7 @@ class PolicyCliParityTest {
                 String source = Files.readString(Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api", extra.controller()),
                         StandardCharsets.UTF_8);
                 assertTrue(source.contains("@GetMapping(\"" + extra.route() + "\")"), extra.controller() + " no longer maps " + extra.route());
-                assertEquals("GET " + extra.route().substring(PolicyCli.BASE.length()), one(cli, seen, extra.command()).route(),
+                assertEquals("GET " + PATH_VARIABLE.matcher(extra.route().substring(PolicyCli.BASE.length())).replaceAll("{id}"), one(cli, seen, extra.command()).route(),
                     "the command " + extra.command()[0] + " must send exactly the route of " + extra.controller());
             }
         });
@@ -197,6 +200,9 @@ class PolicyCliParityTest {
             // The ledger rule-table route lives in RuleUsageLedgerRulesController (see extraCommands); the id is the snapshot rule id.
             assertEquals("rule=R1", one(cli, seen, "policy-rule-usage-ledger-rules", POLICY, "R1").query());
             assertEquals("rule=a%26b%3Dc", one(cli, seen, "policy-rule-usage-ledger-rules", POLICY, "a&b=c").query());
+            // The per-object ledger detail of one rule: the rule id travels as the single "rule" query value, URL-encoded.
+            assertEquals("rule=" + RULE, one(cli, seen, "policy-rule-usage-ledger-rule", POLICY, RULE).query());
+            assertEquals("rule=a%2Fb", one(cli, seen, "policy-rule-usage-ledger-rule", POLICY, "a/b").query());
             assertEquals("ruleId=a%26b%3Dc", one(cli, seen, "policy-rule", POLICY, "a&b=c").query());
             assertEquals("ruleId=R1&days=5", one(cli, seen, "policy-rule", POLICY, "R1", "5").query());
             assertEquals("findingClass=SHADOWED&days=9", one(cli, seen, "policy-hygiene-csv", POLICY, "SHADOWED", "-", "9").query());
@@ -246,6 +252,9 @@ class PolicyCliParityTest {
                 new String[] {"policy-rule-usage-coverage", "not-an-id", "K1"},
                 new String[] {"policy-rule-usage-ledger-rules", POLICY},
                 new String[] {"policy-rule-usage-ledger-rules", "not-an-id", "R1"},
+                new String[] {"policy-rule-usage-ledger-rule", POLICY},
+                new String[] {"policy-rule-usage-ledger-rule", "not-an-id", RULE},
+                new String[] {"policy-rule-usage-ledger-rule", POLICY, RULE, "extra"},
                 new String[] {"policy-device"},
                 new String[] {"policy-device", "not-an-id"},
                 new String[] {"policy-object", "not-an-id"},

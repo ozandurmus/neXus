@@ -541,6 +541,7 @@
     "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_delete_day": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l8_rule_detail": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l10_real_env": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l11_counters": "java_feature",

@@ -198,6 +198,16 @@ public final class PolicyPrivacy {
                 || key.equals("attemptedAt") || key.equals("oldestCollectedAt")) return text;
         if (key.equals("status") && Set.of("COLLECTING", "COLLECTED", "REUSED").contains(text)) return text;
         if (key.equals("mode")) return Set.of("ONE_RULE", "WHOLE_POLICY").contains(text) ? text : "UNKNOWN";
+        // Rule object usage ledger detail (RouLedgerRuleDetail, ROU-6): closed words, ledger days and counts pass; names go through the pseudonyms above.
+        if (key.equals("ledgerState")) return RouLedgerRuleDetail.STATES.contains(text) ? text : "UNKNOWN";
+        if (key.equals("ledgerReason")) return RouLedgerRuleDetail.REASONS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("ledgerObservation")) return RouLedgerRuleDetail.OBSERVATIONS.contains(text) ? text : null;
+        if (key.equals("latestCoverageWord")) return RouLedgerRuleDetail.COVERAGE_WORDS.contains(text) ? text : "UNKNOWN";
+        if (key.equals("countedWords")) return Set.of("COVERED", "COUNTER_COVERED").contains(text) ? text : "UNKNOWN";
+        if (Set.of("ledgerFirstSeen", "ledgerLastSeen", "ledgerMemberSince", "ledgerRemovedOn", "lastCoveredDay").contains(key)) {
+            if (!text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) return null;
+            try { return java.time.LocalDate.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
+        }
         if (key.equals("state") && Set.of("USED", "NOT_SEEN", "NOT_AUDITABLE").contains(text)) return text;
         if (key.equals("state")) return Set.of("REQUESTED", "CLAIMED", "EXECUTING", "RECONCILING", "COMPLETED", "FAILED", "REJECTED", "CANCELLED", "OUTCOME_UNKNOWN", "RECONCILED").contains(text) ? text : "UNKNOWN";
         if (key.equals("outcome")) return Set.of("COMPLETED", "PARTIAL", "FAILED", "UNKNOWN").contains(text) ? text : "UNKNOWN";

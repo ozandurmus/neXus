@@ -10,6 +10,7 @@ import { statusWord } from "../shell/presenters";
 import { SortHeaderCell, useServerTableSort, type ServerTableSortState } from "../shell/tableSort";
 import { firewallLabels, firewallSerialTitle, withFirewallNames } from "./policyFirewalls";
 import { COUNTER_HEADER, FIRST_HIT_COUNTER_HEADER, LAST_HIT_COUNTER_HEADER, LEDGER_UNAVAILABLE, SEEN_IN_LOGS_HEADER, ruleLedgerFacts, ruleLedgerWords, type LedgerTone, type RuleLedgerLoad } from "./ruleLedgerWords";
+import { RuleLedgerObjectUsage } from "./RuleLedgerObjectUsage";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -840,6 +841,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
               <TableCell>{member.createdAt ?? "—"}</TableCell><TableCell>{member.modifiedAt ?? "—"}</TableCell><TableCell>{member.collectedAt}</TableCell>
             </TableRow>)}</TableBody></Table>}
           </Box>}
+          <RuleLedgerObjectUsage policyId={metadata.id} ruleId={rule.id} />
           <Box><Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>UUID: {rule.uuid || "—"}</Typography><Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Enabled: {rule.enabled === null ? "UNKNOWN" : String(rule.enabled)}</Typography></Box>
         </Box>}
         {tab === "Rule history" && <RuleHistory policy={metadata.id} rule={rule.id} />}
