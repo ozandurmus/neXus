@@ -250,6 +250,40 @@ export const getPolicyHaPairs = () => call<PolicyHaPairsResponse>("/api/v2/polic
 
 export const getPolicyRule = (id: string, rule: string, days = 90) =>
   call<PolicyRuleDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules?ruleId=${encodeURIComponent(rule)}&days=${days}`, "GET");
+/** The closed states of one ledger entry (ledger amendment section 13); REMOVED_FROM_RULE is history only. */
+export type ObjectLedgerState = "USED" | "NOT_SEEN" | "NOT_AUDITABLE" | "UNKNOWN" | "REMOVED_FROM_RULE";
+/** One object or member of a rule as the ledger judges it. Dates are ledger days (YYYY-MM-DD); every count says what it counts in its name. */
+export interface RuleLedgerMember {
+  dimension: "source" | "destination" | "service" | (string & {});
+  objectId: string; name: string; parentId: string | null; depth: number;
+  ledgerState: ObjectLedgerState;
+  /** Set for UNKNOWN and NOT_AUDITABLE: a closed phrase. */
+  ledgerReason: string | null;
+  /** Only for NOT_SEEN: under observation below 90 covered days, a candidate from there on. */
+  ledgerObservation: "UNDER_OBSERVATION" | "CANDIDATE" | null;
+  /** Covered days since max(last seen day, member since); null unless NOT_SEEN. */
+  notSeenCoveredDays: number | null;
+  ledgerFirstSeen: string | null; ledgerLastSeen: string | null;
+  /** Days on which the ledger saw traffic for the object. */
+  daysSeen: number; flowCount: number;
+  ledgerMemberSince: string | null; ledgerRemovedOn: string | null;
+}
+export interface RuleLedgerDetail {
+  policyId: string; ruleId: string; ruleName: string; vendor: string;
+  ledgerKeyed: boolean; identityFallback: boolean;
+  ledgerState: ObjectLedgerState; ledgerReason: string | null; ledgerObservation: "UNDER_OBSERVATION" | "CANDIDATE" | null; notSeenCoveredDays: number | null;
+  ledgerFirstSeen: string | null; ledgerLastSeen: string | null; daysSeen: number; flowCount: number;
+  /** Days on which every gateway of the rule was uploaded and the rule logs (the counted words are in `countedWords`). */
+  coveredDays: number; calendarSpanDays: number; countedWords: string[];
+  coverageDays: number; lastCoveredDay: string | null; latestCoverageWord: string | null;
+  candidateAfterCoveredDays: number;
+  memberCounts: Record<string, number>; candidateMembers: number;
+  members: RuleLedgerMember[]; membersNotShown: number; membersNotShownIsLowerBound: boolean;
+  removedMembers: RuleLedgerMember[];
+}
+/** Read-only (policy_read): what the uploaded logs say per object of one rule; never the counter "Last hit". */
+export const getRuleLedgerDetail = (policyId: string, ruleId: string) =>
+  call<RuleLedgerDetail>(`/api/v2/policy/policies/${encodeURIComponent(policyId)}/rule-usage-ledger/rule-detail?rule=${encodeURIComponent(ruleId)}`, "GET");
 /**
  * What the rule object usage ledger holds for one rule of a policy (amendment section 13): log evidence only, never merged
  * with the hit counters of the snapshot. Dates, counts and closed words; the server sends no gateway value, device id or digest.

@@ -233,7 +233,7 @@ it("keeps detail nav on the page and exposes object and revision views", async (
   fireEvent.click(screen.getByRole("button", { name: "OBJ-ADDRESS-05" })); expect(openObject).toHaveBeenCalledWith("5");
   fireEvent.click(screen.getByRole("button", { name: "Rule history" }));
   expect(await screen.findByText("No recorded changes.")).toBeInTheDocument();
-  expect(vi.mocked(fetch).mock.calls[0][0]).toContain("rule=rule-1");
+  expect(vi.mocked(fetch).mock.calls.map(call => String(call[0])).find(url => url.includes("/history"))).toContain("rule=rule-1");
 });
 it("renders history added/removed/modified and expandable field changes with name fallback", async () => {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ revisions: ["added", "removed", "modified"].map((changeType, index) => ({ revision: index + 1, ruleId: "rule-1", identityFallback: index === 0, changeType, changedOn: null, changedBy: "OBJ-EDITOR-01", collectedAt: "2026-10-02T00:00:00Z", changes: [{ field: "number", before: 1, after: 2 }, { field: "service", before: { refs: [{ name: "OBJ-SERVICE-01" }] }, after: { refs: [{ name: "OBJ-SERVICE-02" }] } }] })), page: 0 }), { status: 200 })));

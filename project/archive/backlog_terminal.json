@@ -1278,6 +1278,15 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT section 13",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l8_rule_detail",
+      "category": "policy",
+      "title": "ROU ledger L8: rule detail per object from the ledger",
+      "status": "automated_validated",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
+      "note": ""
     }
   ]
 }

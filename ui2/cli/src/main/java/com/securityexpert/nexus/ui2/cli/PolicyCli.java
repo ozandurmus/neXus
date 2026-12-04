@@ -26,20 +26,31 @@ final class PolicyCli {
 
     /**
      * One command. {@code route} is relative to {@link #BASE}; {@code idLabel} is the label of the single path id ({@code null}
-     * when the route has none); the first {@code required} query names are required positional arguments after the id.
+     * when the route has none); {@code subLabel} is the label of a second path id ({@code {sub}} in the route, a required
+     * positional argument right after the first id; {@code null} when the route has none); the first {@code required} query
+     * names are required positional arguments after the ids.
      */
-    private record Command(String name, String route, String idLabel, int required, String[] query, String description) {
+    private record Command(String name, String route, String idLabel, String subLabel, int required, String[] query, String description) {
+        Command(String name, String route, String idLabel, int required, String[] query, String description) {
+            this(name, route, idLabel, null, required, query, description);
+        }
+
+        private int ids() {
+            return (idLabel == null ? 0 : 1) + (subLabel == null ? 0 : 1);
+        }
+
         int maxArgs() {
-            return 1 + (idLabel == null ? 0 : 1) + query.length;
+            return 1 + ids() + query.length;
         }
 
         int minArgs() {
-            return 1 + (idLabel == null ? 0 : 1) + required;
+            return 1 + ids() + required;
         }
 
         String usage() {
             StringBuilder out = new StringBuilder(name);
             if (idLabel != null) out.append(" <").append(idLabel).append('>');
+            if (subLabel != null) out.append(" <").append(subLabel).append('>');
             for (int i = 0; i < query.length; i++) out.append(i < required ? " <" : " [").append(query[i]).append(i < required ? ">" : "]");
             return out.toString();
         }
@@ -57,6 +68,7 @@ final class PolicyCli {
             new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy"),
             new Command("policy-rule-usage-coverage", "/policies/{id}/rule-usage-coverage", "policyId", 1, new String[] {"rule", "since"}, "rule-day coverage words and covered-day count of one rule in the usage ledger (rule = ledger rule key)"),
             new Command("policy-rule-usage-ledger-rules", "/policies/{id}/rule-usage-ledger/rules", "policyId", 1, new String[] {"rule"}, "what the usage ledger holds for one rule of a policy: last seen in logs, covered days, coverage word (rule = rule id of the snapshot; the route takes up to 200 ids, this command sends one)"),
+            new Command("policy-rule-usage-ledger-rule", "/policies/{id}/rule-usage-ledger/rule-detail", "policyId", 1, new String[] {"rule"}, "per-object ledger detail of one rule: state, last seen, days seen, covered days, under observation or candidate (what the uploaded logs say)"),
             new Command("policy-rule", "/policies/{id}/rules", "policyId", 1, new String[] {"ruleId", "days"}, "one rule with its findings and hits"),
             new Command("policy-hygiene-csv", "/policies/{id}/hygiene.csv", "policyId", 0, new String[] {"findingClass", "severity", "days"}, "hygiene findings as CSV (printed as received)"),
             new Command("policy-rules-csv", "/policies/{id}/rules.csv", "policyId", 0, new String[] {"q", "hitFilter", "days", "sort", "order"}, "the rules matching a query as CSV, every page, at most 20000 (printed as received)"),
@@ -92,6 +104,12 @@ final class PolicyCli {
         System.out.println("  (policy-*: read-only; '-' for an optional argument means not given, the server's default applies)");
     }
 
+    /** A rule id as one path segment: opaque text of safe characters, never a path, a query or a separator. */
+    private static String pathSegment(String value) {
+        if (!value.matches("[A-Za-z0-9._:-]{1,200}")) throw new IllegalArgumentException("identifiers are opaque (letters, digits, . _ : - only)");
+        return value;
+    }
+
     /** @return exit code, or -1 when {@code args[0]} is not a policy-screen command */
     int run(String[] args) throws IOException, InterruptedException {
         Command command = COMMANDS.stream().filter(c -> c.name().equals(args[0])).findFirst().orElse(null);
@@ -100,6 +118,7 @@ final class PolicyCli {
         int next = 1;
         String route = command.route();
         if (command.idLabel() != null) route = route.replace("{id}", SanitizerCli.id(args[next++]));
+        if (command.subLabel() != null) route = route.replace("{sub}", pathSegment(args[next++]));
         List<String> query = new ArrayList<>();
         for (int i = 0; i < command.query().length && next < args.length; i++, next++) {
             boolean given = !args[next].equals("-");
