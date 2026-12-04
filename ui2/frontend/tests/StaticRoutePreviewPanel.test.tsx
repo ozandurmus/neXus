@@ -238,6 +238,7 @@ describe("StaticRoutePreviewPanel (Phase R0)", () => {
 
     fireEvent.change(screen.getByLabelText("Destination prefix (CIDR)"), { target: { value: "0.0.0.0/0" } });
     fireEvent.change(screen.getByLabelText("Next-hop IP"), { target: { value: "192.0.2.1" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent("DEFAULT_ROUTE_FORBIDDEN");
@@ -246,6 +247,7 @@ describe("StaticRoutePreviewPanel (Phase R0)", () => {
     ).toBe(false);
 
     fireEvent.change(screen.getByLabelText("Destination prefix (CIDR)"), { target: { value: "192.0.2.128/25" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
 
     await waitFor(() =>

@@ -35,6 +35,7 @@ describe("LocalSignInScopePanel", () => {
     expect(all).toBeChecked();
     const save = screen.getByRole("button", { name: "Save" });
     expect(save).toBeDisabled();
+    await waitFor(() => expect(screen.getByLabelText("Break-glass only: nexusadmin (root identity) and aiview")).toBeEnabled());
     fireEvent.click(screen.getByLabelText("Break-glass only: nexusadmin (root identity) and aiview"));
     expect(save).toBeEnabled();
     fireEvent.click(save);
@@ -47,7 +48,9 @@ describe("LocalSignInScopePanel", () => {
   it("shows the server's lock-out refusal and keeps the saved mode", async () => {
     mockApi({ put: { status: 409, body: { code: "LOCAL_AUTH_MODE_ACTOR_WOULD_LOCK_OUT", message: "BREAK_GLASS_ONLY was not enabled: you are signed in with a local account that this mode refuses." } } });
     render(<LocalSignInScopePanel />);
+    await waitFor(() => expect(screen.getByLabelText("Break-glass only: nexusadmin (root identity) and aiview")).toBeEnabled());
     fireEvent.click(await screen.findByLabelText("Break-glass only: nexusadmin (root identity) and aiview"));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByTestId("local-auth-mode-problem")).toHaveTextContent("this mode refuses");
     expect(screen.queryByTestId("local-auth-mode-saved")).toBeNull();

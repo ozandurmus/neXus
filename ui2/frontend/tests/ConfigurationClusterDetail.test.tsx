@@ -213,6 +213,7 @@ describe("Configuration cluster detail after the Fable review", () => {
     render(withTheme(<ClusterConfigurationDetail clusterRef="CLS-ROMEO-01" members={MEMBERS} />));
     await waitFor(() => expect(screen.getByText("1 difference")).toBeInTheDocument());
     const fetchCalls = (fetch as unknown as { mock: { calls: unknown[] } }).mock.calls.length;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export evidence (CSV)" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Export evidence (CSV)" }));
     expect(createObjectURL).toHaveBeenCalledTimes(1);
     expect(click).toHaveBeenCalledTimes(1);

@@ -47,6 +47,7 @@ it("renders explicit unknown, budget, pagination and empty states", async () => 
   expect(coverage).toHaveAttribute("data-budget-reached", "true");
   expect(within(coverage).getByText("Analysis limit reached", { selector: ".MuiChip-label" })).toBeInTheDocument();
   expect(within(coverage).getByRole("status")).toHaveTextContent("a limit of the analysis, not a finding");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next hygiene page" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Next hygiene page" }));
   expect(await screen.findByText("No hygiene findings match these filters.")).toBeInTheDocument();
 });

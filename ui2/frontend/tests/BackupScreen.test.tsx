@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BackupScreen, toFleetRows } from "../src/screens/BackupScreen";
@@ -82,6 +82,7 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
     await screen.findByText("FW-TANGO-04-M1");
     expect(screen.getByText("02:00 daily")).toBeInTheDocument();
     expect(screen.queryByText("00 / 06 / 12 / 18")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: /Retention/i })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: /Retention/i }));
     expect(await screen.findByText("Fleet backup schedule: daily at 02:00 GMT+3; starts allowed until 02:59.")).toBeInTheDocument();
     expect(screen.getByText(/every backup target runs once a day at 02:00 GMT\+3/)).toBeInTheDocument();

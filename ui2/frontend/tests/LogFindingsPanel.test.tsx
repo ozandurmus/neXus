@@ -186,7 +186,9 @@ describe("LogFindingsPanel", () => {
     view();
     const button = await screen.findByRole("button", { name: /^Acknowledge$/ });
     fireEvent.click(button);
-    fireEvent.click(await screen.findByRole("button", { name: "Confirm acknowledgement" }));
+    const target189 = await screen.findByRole("button", { name: "Confirm acknowledgement" });
+    await waitFor(() => expect(target189).toBeEnabled());
+    fireEvent.click(target189);
     await waitFor(() => expect(ack).toHaveBeenCalled());
     await screen.findByRole("alert");
     expect(screen.getByRole("alert").textContent).toContain("LOG_FINDING_ACK_NOT_PERMITTED");
@@ -217,6 +219,7 @@ describe("LogFindingsPanel", () => {
     view();
     const field = await openDialog();
     fireEvent.change(field, { target: { value: "  DIMM swap ordered, ticket 42  " } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm acknowledgement" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm acknowledgement" }));
     await waitFor(() => expect(ack).toHaveBeenCalledTimes(1));
     expect(JSON.parse(bodies[0])).toEqual({ note: "DIMM swap ordered, ticket 42" });
@@ -224,6 +227,7 @@ describe("LogFindingsPanel", () => {
 
     const second = await openDialog();
     fireEvent.change(second, { target: { value: "   " } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm acknowledgement" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm acknowledgement" }));
     await waitFor(() => expect(ack).toHaveBeenCalledTimes(2));
     expect(JSON.parse(bodies[1])).toEqual({});

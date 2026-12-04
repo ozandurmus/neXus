@@ -197,6 +197,7 @@ describe("ChangeFeedPanel", () => {
     expect(second).toContain("kinds=USER%2CDEVICE_EVENT");
     expect(second).toContain("vendor=palo_alto");
     expect(second).not.toContain("cursor=");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Older changes" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Older changes" }));
     await waitFor(() => expect(calls.filter((u) => u.startsWith("/api/v2/changes/feed")).length).toBe(3));
     const third = calls.filter((u) => u.startsWith("/api/v2/changes/feed"))[2];

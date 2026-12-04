@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
@@ -93,8 +93,10 @@ describe("Administration device registry (UI review 2026-10-18, F-22)", () => {
     await screen.findByText("FW-ALPHA-001");
     expect(within(table()).getAllByRole("row")).toHaveLength(51);
     expect(screen.getByText("1–50 of 130")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(hostnames()[0]).toBe("FW-ALPHA-051");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(hostnames()).toHaveLength(30);
     expect(screen.getByText("101–130 of 130")).toBeInTheDocument();

@@ -63,6 +63,7 @@ it("offers select-to-import and Not an issue with a reason on a gateway not in O
   expect(screen.getByText("Import 1 selected")).toBeTruthy();
   fireEvent.click(screen.getByText("Not an issue"));
   fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "decommissioned branch" } });
+  await waitFor(() => expect(screen.getByText("Save")).toBeEnabled());
   fireEvent.click(screen.getByText("Save"));
   await waitFor(() => expect(calls.some((c) => c.url.endsWith("/acknowledge"))).toBe(true));
   expect(calls.find((c) => c.url.endsWith("/acknowledge"))!.body).toEqual({ token: "tok-FW-KILO-03", acknowledge: true, reason: "decommissioned branch" });

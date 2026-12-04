@@ -115,6 +115,7 @@ describe("Daily uploads panel", () => {
     fireEvent.change(within(group).getByLabelText("Gateway value as the log writes it"), { target: { value: "GW-LOG-2" } });
     fireEvent.mouseDown(within(group).getByLabelText("Enrolled gateway"));
     fireEvent.click(await screen.findByRole("option", { name: "FW-TANGO-04" }));
+    await waitFor(() => expect(within(group).getByRole("button", { name: "Confirm alias" })).toBeEnabled());
     fireEvent.click(within(group).getByRole("button", { name: "Confirm alias" }));
     await waitFor(() => expect(confirmRuleUsageLedgerAlias).toHaveBeenCalledWith("p1", "GW-LOG-2", "device-1"));
   });
@@ -292,6 +293,7 @@ describe("Deleting one uploaded day", () => {
     expect(dialog.textContent).toContain("The other uploads of the day and the older days stay.");
     expect(deleteRuleUsageLedgerUpload).not.toHaveBeenCalled();
     const reads = vi.mocked(getRuleUsageLedger).mock.calls.length;
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Delete upload" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Delete upload" }));
     await waitFor(() => expect(deleteRuleUsageLedgerUpload).toHaveBeenCalledWith("p1", LIVE_ID));
     expect(await screen.findByText(/The upload of 2026-11-20 was deleted/)).toBeTruthy();
@@ -313,7 +315,9 @@ describe("Deleting one uploaded day", () => {
       const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
       await open();
       fireEvent.click(screen.getByRole("button", { name: /Delete this upload of 2026-11-20/ }));
-      fireEvent.click(within(await screen.findByRole("dialog")).getByRole("button", { name: "Delete upload" }));
+      const dialog316 = await screen.findByRole("dialog");
+      await waitFor(() => expect(within(dialog316).getByRole("button", { name: "Delete upload" })).toBeEnabled());
+      fireEvent.click(within(dialog316).getByRole("button", { name: "Delete upload" }));
       expect((await screen.findByRole("alert")).textContent).toMatch(text);
       expect(document.querySelector("[data-ledger-deleted]")).toBeNull();
       unmount();

@@ -75,9 +75,11 @@ it("groups rows by collection, collapses initial captures and toggles them on re
 it("applies combined filters, resets pagination and pins the first page period", async () => {
   const fetcher = vi.fn(async (url: string) => response(url.includes("cursor=synthetic_cursor") ? { ...page, rows: [], nextCursor: "" } : page));
   vi.stubGlobal("fetch", fetcher); mount(); await screen.findByText("Observed at collection");
+  await waitFor(() => expect(screen.getByText("Next changes page")).toBeEnabled());
   fireEvent.click(screen.getByText("Next changes page"));
   expect(await screen.findByText("No rule changes match these filters.")).toBeInTheDocument();
   expect(screen.getByText("Next changes page")).toBeDisabled();
+  await waitFor(() => expect(screen.getByText("Previous changes page")).toBeEnabled());
   fireEvent.click(screen.getByText("Previous changes page")); await screen.findByText("Observed at collection");
   expect(fetcher.mock.calls.at(-1)?.[0]).toContain("from=2026-09-09T12%3A00%3A00Z");
   fireEvent.change(screen.getByLabelText("Actor"), { target: { value: "UNKNOWN" } });

@@ -65,6 +65,7 @@ describe("upload without a policy", () => {
     render(<PolicyOfflineTab policy="" mode="policy" openRule={vi.fn()} policyLabel={(id) => `POLICY-${id.toUpperCase()}`} />);
     await choose(PAN_CSV);
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadBoundOfflineAnalysis).toHaveBeenCalledTimes(1));
     expect(uploadOfflineAnalysis).not.toHaveBeenCalled();
@@ -95,6 +96,7 @@ describe("upload without a policy", () => {
     await choose(CP_CSV);
     expect(within(screen.getByRole("group", { name: "Where the rows go" })).getByRole("button", { name: "Each row to the policy that holds its rule" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadBoundOfflineAnalysis).toHaveBeenCalledTimes(1));
     expect(uploadOfflineAnalysis).not.toHaveBeenCalled();
@@ -105,6 +107,7 @@ describe("upload without a policy", () => {
     await choose(CP_CSV);
     fireEvent.click(screen.getByRole("button", { name: "One policy I choose" }));
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenCalledTimes(1));
     expect(vi.mocked(uploadOfflineAnalysis).mock.calls[0][0]).toBe("p1");
@@ -117,6 +120,7 @@ describe("upload without a policy", () => {
     render(<PolicyOfflineTab policy="" mode="policy" openRule={vi.fn()} />);
     await choose(CP_CSV);
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     const panel = await screen.findByRole("region", { name: "Where the uploaded rows went" });
     expect(panel).toHaveTextContent("no row was attributed to a stored policy");

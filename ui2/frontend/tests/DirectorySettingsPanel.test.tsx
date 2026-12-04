@@ -145,8 +145,11 @@ describe("DirectorySettingsPanel", () => {
     const calls = mockApi();
     render(<DirectorySettingsPanel />);
     const add = await screen.findByRole("button", { name: "Add server" });
+    await waitFor(() => expect(add).toBeEnabled());
     fireEvent.click(add);
+    await waitFor(() => expect(add).toBeEnabled());
     fireEvent.click(add);
+    await waitFor(() => expect(add).toBeEnabled());
     fireEvent.click(add);
     expect(add).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Server 3"), { target: { value: " 192.0.2.11 " } });

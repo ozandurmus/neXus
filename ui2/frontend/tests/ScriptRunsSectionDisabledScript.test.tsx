@@ -114,6 +114,7 @@ describe("ScriptRunsSection: Run now of a disabled script", () => {
       },
     });
     renderSection(SCRIPT);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Run now" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Run now" }));
     const alert = await screen.findByRole("alert");
     expect(alert.textContent).toBe(DISABLED_SENTENCE);

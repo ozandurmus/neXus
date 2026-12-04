@@ -279,6 +279,7 @@ describe("Packet Analysis screen", () => {
     themed();
     fireEvent.change(await screen.findByLabelText("Case title"), { target: { value: "  New synthetic case " } });
     fireEvent.click(screen.getByLabelText(/Payload zeroing/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Create case" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Create case" }));
     await waitFor(() => expect(api.createPacketCase).toHaveBeenCalledWith("New synthetic case", true));
   });
@@ -305,6 +306,7 @@ describe("Packet Analysis screen", () => {
     expect(await screen.findByText("Capture uploaded.")).toBeInTheDocument();
     expect(api.uploadPacketCapture).toHaveBeenCalledWith(CASE, file, expect.any(Function));
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Analyze" }));
     await waitFor(() => expect(api.analyzePacketCase).toHaveBeenCalledWith(CASE));
     fireEvent.click(screen.getByRole("button", { name: "View result" }));
