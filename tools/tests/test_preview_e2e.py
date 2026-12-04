@@ -1538,6 +1538,37 @@ def test_preview_claim_sql_resolves_all_placeholders_with_open_window(monkeypatc
         assert "'system:preview'" in sql
 
 
+def _claim_wait_owners(monkeypatch, workers):
+    statements = []
+    monkeypatch.setattr(preview, 'load', local_load)
+    monkeypatch.setattr(preview, 'k', lambda *a, **kw: statements.append(kw['input']) or
+                        ('CLAIM_PASS' if 'DO $$' in kw['input'] else 't'))
+    preview.assert_module_claims(ROOT, workers)
+    wait = next(sql for sql in statements if sql.startswith('SELECT count(*)='))
+    return re.search(r'module IN \(([^)]*)\)', wait)[1].replace("'", '').split(','), statements
+
+
+def test_preview_claim_wait_covers_script_runner_only_when_deployed(monkeypatch):
+    monkeypatch.setattr(preview, 'load', local_load)
+    workers = preview.worker_templates(ROOT)
+
+    def role(worker):
+        args = worker['deployment']['spec']['template']['spec']['containers'][0].get('args', [])
+        return args[1] if len(args) > 1 else 'general'
+
+    import copy
+    base = next(w for w in workers if role(w) == 'backup')
+    runner = copy.deepcopy(base)
+    runner['deployment']['spec']['template']['spec']['containers'][0]['args'] = ['worker', 'script_runner']
+    owners, statements = _claim_wait_owners(monkeypatch, workers + [runner])
+    assert 'script_runner' in owners
+    assert any("capability TEXT := 'script_run'" in sql for sql in statements)
+
+    owners, statements = _claim_wait_owners(monkeypatch, workers)
+    assert 'script_runner' not in owners
+    assert not any("capability TEXT := 'script_run'" in sql for sql in statements)
+
+
 def test_preview_claim_sql_rejects_new_unresolved_placeholder(monkeypatch):
     statements = []
     read_text = Path.read_text

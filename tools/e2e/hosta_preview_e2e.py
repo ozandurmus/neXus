@@ -1608,7 +1608,9 @@ def assert_module_claims(repo, workers):
              if c.get("args", [])[:1] == ["worker"]}
     if not {"general", "policy"}.issubset(roles):
         raise RuntimeError("Preview lacks a required claim owner pod")
-    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis"} & roles))
+    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis", "script_runner"} & roles))
+    # script_runner is seeded owning itself (V258: effective_owner='script_runner', no fallback), so it needs the
+    # live-heartbeat wait but no handover UPDATE.
     def db(sql):
         return k(NS, "exec", "-i", preview_name("ui2-preview-db"), "--", "sh", "-c",
                  PG_ENV + "exec psql -XqAt --set=ON_ERROR_STOP=1 -d ui2", input=sql)
