@@ -992,6 +992,58 @@ class CpSystemLogCollectJobExecutorTest {
         assertEquals(1, h.discarded.size());
     }
 
+    /**
+     * PO 2026-12-05: an administrator's manual Collect admits a new job every time, so two jobs can run back to back on one
+     * device. The stored cursor is what keeps them from overlapping: the second job stores nothing twice, and a later job
+     * stores only what was appended since.
+     */
+    @Test
+    void backToBackRunsOnTheSameDeviceNeverStoreAChunkOrACrashEntryTwiceAndOnlyNewDataIsAdded(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway");
+        h.config = PlannerConfig.defaults();
+        String first = lines("a", 0, 3);
+        String listing = "/var/log/crash/:\ntotal 0\n\n/var/log/dump/usermode/:\ntotal 400\n"
+                + "-rw-r--r-- 1 120000 1760600000 fwd.1111.core.gz\n";
+        h.device.put(MESSAGES, first, 10);
+        h.device.crashListing = listing;
+        h.run();
+        assertEquals("COMPLETED", h.finalState, h.finalReason);
+        assertEquals(1, h.repo.chunks.size());
+        assertEquals(1, h.repo.crash.size());
+        var cursorAfterFirst = h.repo.cursors.get("cp_messages");
+
+        // A second job right behind it: the device did not change, so nothing is read, stored or alerted a second time.
+        h.run();
+        assertEquals("COMPLETED", h.finalState, h.finalReason);
+        assertEquals(1, h.repo.chunks.size(), "no duplicate chunk");
+        assertEquals(first, messagesOnly(h));
+        assertEquals(cursorAfterFirst.inode(), h.repo.cursors.get("cp_messages").inode());
+        assertEquals(cursorAfterFirst.offsetBytes(), h.repo.cursors.get("cp_messages").offsetBytes());
+        assertEquals(1, h.repo.crash.size(), "no duplicate crash entry");
+        assertTrue(h.repo.alerts.isEmpty(), "the baseline file is not alerted again");
+        assertTrue(h.device.rangeReads.isEmpty(), "a source with nothing new is not read again");
+
+        // Data appended and a new crash file: a third job adds only that.
+        String more = lines("b", 3, 6);
+        h.device.put(MESSAGES, first + more, 10);
+        h.device.crashListing = listing + "-rw-r--r-- 1 230000 1760700100 fwk.4242.core.gz\n";
+        h.run();
+        assertEquals("COMPLETED", h.finalState, h.finalReason);
+        assertEquals(2, h.repo.chunks.size());
+        assertEquals(first.length(), h.repo.chunks.get(1).chunk().startOffset(), "the new chunk starts where the first ended");
+        assertEquals((first + more).length(), h.repo.chunks.get(1).chunk().endOffset());
+        assertEquals(first + more, messagesOnly(h), "every line is stored exactly once, in order");
+        assertEquals(2, h.repo.crash.size());
+        assertEquals(1, h.repo.alerts.size(), "one alert, for the file that is new");
+
+        // And a fourth job with nothing new again adds nothing.
+        h.run();
+        assertEquals(2, h.repo.chunks.size());
+        assertEquals(2, h.repo.crash.size());
+        assertEquals(1, h.repo.alerts.size());
+        h.assertNoDeviceTextInRecords();
+    }
+
     // ================================================================== crash and dump listing
 
     @Test

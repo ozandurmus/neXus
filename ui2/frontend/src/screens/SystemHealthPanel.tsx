@@ -186,7 +186,7 @@ export function describeFleetSystemLogCollectOutcome(outcome: Partial<SystemLogC
   const admitted = outcome.admitted ?? 0;
   const deduplicated = outcome.deduplicated ?? 0;
   const refused = outcome.refused ?? 0;
-  const base = `${targets} supported ${targets === 1 ? "device" : "devices"}: ${admitted} admitted, ${deduplicated} already running (deduplicated), ${refused} refused.`;
+  const base = `${targets} supported ${targets === 1 ? "device" : "devices"}: ${admitted} queued as new collection jobs, ${deduplicated} not started again (existing job reused), ${refused} refused.`;
   const codes = Array.isArray(outcome.refusal_codes) ? outcome.refusal_codes.filter((c): c is string => typeof c === "string") : [];
   const text = codes.length > 0 ? `${base} ${codes.map((c) => explainSystemLogRefusalCode(c)).join(" · ")}` : base;
   const tone: SystemLogCollectMessage["tone"] = admitted > 0 ? "ok" : deduplicated > 0 ? "warn" : "bad";

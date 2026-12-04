@@ -170,6 +170,8 @@ switch, the trusted host key requirement. Readiness ≠ authorization still hold
   "once per device per job window (≤ 4/day)"). Changing that frequency is a network-device command gate change that this
   decision does not make (AGENTS.md, Network action taxonomy). **Open PO question:** should administrators' manual
   system-log starts also bypass the windows (which raises those commands' maximum frequency)?
+  **Answered 2026-12-05 for `syslog-collect-start`:** yes, see `DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md` §3.1;
+  `syslog-measure-start` stays window-gated.
 - **Policy completeness side-readers** (`CpShowChangesReader`, `PanoramaConfigLogReader`, the P-1 NAT hit measurement)
   still run only in a policy job that started inside a window; in an administrator's job outside a window they record
   `UNKNOWN OUTSIDE_JOB_WINDOW` in the transcript and the collection itself completes. Their approved frequency is also

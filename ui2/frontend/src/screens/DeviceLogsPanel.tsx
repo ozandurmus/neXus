@@ -215,6 +215,8 @@ export function explainSystemLogRefusalCode(code: string, nextWindowStart?: stri
       return "Refused: system-log collection is disabled on management servers";
     case "DEVICE_NOT_FOUND":
       return "Refused: device not found";
+    case "BUSINESS_HOURS_CONFIRM_REQUIRED":
+      return "Not started: business hours were not confirmed";
     default:
       return `Refused: ${code}`;
   }
@@ -229,10 +231,10 @@ export function describeSystemLogCollectOutcome(
   outcome: Partial<SystemLogCollectOutcome> & { readonly next_window_start?: string | null },
 ): SystemLogCollectMessage {
   if ((outcome.admitted ?? 0) > 0) {
-    return { tone: "ok", text: "System-log collection admitted." };
+    return { tone: "ok", text: "System-log collection queued as a new job. It starts as soon as a worker is free and reads only data newer than the last stored position." };
   }
   if ((outcome.deduplicated ?? 0) > 0) {
-    return { tone: "warn", text: "System-log collection is already running for this device (deduplicated)." };
+    return { tone: "warn", text: "No new job was created: the request matched a job that already exists. See the job state below." };
   }
   const codes = Array.isArray(outcome.refusal_codes) ? outcome.refusal_codes.filter((c): c is string => typeof c === "string") : [];
   if (codes.length > 0) {

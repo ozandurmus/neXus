@@ -344,6 +344,40 @@ class PanSystemLogCollectJobExecutorTest {
         assertEquals("COMPLETED", h.finalState);
     }
 
+    /**
+     * PO 2026-12-05: a manual Collect admits a new job every time, so two jobs can run back to back on one firewall. The
+     * stored cursor keeps them from overlapping: the entries the device returns again are dropped, only new ones are stored.
+     */
+    @Test
+    void backToBackRunsOnTheSameFirewallStoreEachEntryOnceAndOnlyNewEntriesAreAdded(@TempDir Path dir) throws Exception {
+        var h = new Harness(dir, "gateway", "palo_alto");
+        h.page("system", List.of(entry(ts(1), "101"), entry(ts(2), "102")));
+        h.page("config", List.of());
+        h.run();
+        assertEquals(List.of("101", "102"), h.chunkLines("pan_system").stream().map(l -> l.get("seqno")).toList());
+        PanCursor afterFirst = h.write("pan_system").cursor().orElseThrow();
+
+        // The next job's query starts at the cursor second, so the device returns the boundary entry again plus new ones.
+        h.page("system", List.of(entry(ts(2), "102"), entry(ts(3), "103"), entry(ts(4), "104")));
+        h.page("config", List.of());
+        h.run();
+        assertEquals("COLLECTED", h.write("pan_system").run().outcome());
+        assertEquals(List.of("103", "104"), h.chunkLines("pan_system").stream().map(l -> l.get("seqno")).toList(),
+                "the boundary entry stored by the first job is not stored again");
+        assertEquals(new PanCursor(ts(4), List.of("104")), h.write("pan_system").cursor().orElseThrow());
+        assertNotEquals(afterFirst, h.write("pan_system").cursor().orElseThrow());
+        assertTrue(h.write("pan_system").gaps().isEmpty());
+
+        // A third job with nothing new: only the boundary entry comes back, nothing is stored and the cursor stays.
+        h.page("system", List.of(entry(ts(4), "104")));
+        h.page("config", List.of());
+        h.run();
+        assertEquals("NO_NEW_DATA", h.write("pan_system").run().outcome());
+        assertTrue(h.write("pan_system").chunk().isEmpty());
+        assertEquals(new PanCursor(ts(4), List.of("104")), h.repository.cursors.get("pan_system"));
+        h.assertNoDeviceTextInRecords();
+    }
+
     @Test
     void newEntriesAtTheBoundarySecondGrowTheBoundarySetAndKeepTheCursorTime(@TempDir Path dir) throws Exception {
         var h = new Harness(dir, "gateway", "palo_alto");
