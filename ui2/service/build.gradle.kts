@@ -77,17 +77,6 @@ dependencies {
     // Vendor support bundle upload (SFTP and SCP to a vendor case): the same maintained JSch fork the worker uses.
     implementation(libs.jsch)
 
-    // PO ASSISTANT DECISION 2026-09-14 on packaging / DIR-2: the worker
-    // role's classes reach the boot jar's runtime classpath only -- no
-    // `service` source file imports a `worker` class (Ui2Launcher, in
-    // platform-core, resolves the role's main class by name via
-    // Class.forName against the boot jar's own class loader instead), so
-    // this adds no class-level dependency edge for Ui2ArchitectureTest's
-    // dir2 to catch, and dir2 stays unedited.
-    runtimeOnly(project(":worker"))
-    // cli_parity_for_every_ui_action: the CLI rides in the same boot jar (`cli` launcher role).
-    runtimeOnly(project(":cli"))
-
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.spring.boot.starter.test)
     testImplementation(libs.spring.boot.webmvc.test)
@@ -106,19 +95,14 @@ configurations.named("testFixturesImplementation") {
     extendsFrom(configurations.implementation.get())
 }
 
-// PO ASSISTANT DECISION 2026-09-14 on packaging: the launcher, not
-// Ui2Application, is the boot jar's Start-Class -- args[0] selects the
-// workload role (service/worker) before Spring ever starts.
-springBoot {
-    mainClass.set("com.securityexpert.nexus.ui2.platform.launch.Ui2Launcher")
-}
-
-// Phase 1 step 1 wired the composition root
-// (service/boot/Ui2Application.java), so the module is now a runnable Spring
-// Boot application and bootJar is enabled. The plain jar stays enabled too:
-// integration-tests consumes this module as a library.
+// Module step 2 (docs/design/FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md): the boot jar is assembled by the `app`
+// subproject (runtimeOnly on service, the worker-* modules and cli), so service no longer lists the worker or the cli
+// and a worker change does not make the service module's 5,600 tests depend on it. PO ASSISTANT DECISION 2026-09-14
+// on packaging / DIR-2 still holds: no `service` source file imports a `worker` class; Ui2Launcher (platform-core)
+// resolves each role's main class by name against the boot jar's own class loader. This module stays a library
+// (integration-tests consumes it); the Spring Boot plugin remains applied for its compiler settings (-parameters).
 tasks.named("bootJar") {
-    enabled = true
+    enabled = false
 }
 tasks.named("jar") {
     enabled = true

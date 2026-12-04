@@ -20,6 +20,13 @@ val javaProjects = listOf(
     "ldap-adapter",
     "service",
     "worker",
+    "worker-core",
+    "worker-backup",
+    "worker-configuration",
+    "worker-devices",
+    "worker-policy",
+    "worker-operations",
+    "app",
     "scheduler",
     "cli",
     "architecture-tests",
@@ -111,7 +118,7 @@ subprojects {
 
         // Container dependency layer (ui2/Containerfile, build stage): `./gradlew resolveBuildDependencies` needs only
         // the build scripts, lockfiles and gradle/, no sources, so the image build downloads and verifies what
-        // `:service:bootJar` needs in a layer that changes only when those files change. Resolution goes through the
+        // `:app:bootJar` needs in a layer that changes only when those files change. Resolution goes through the
         // same lockfiles and gradle/verification-metadata.xml as every build; nothing is relaxed. Only external
         // modules are fetched: project dependencies would need their jars built, which is bootJar's job.
         val buildConfigurations = listOf("compileClasspath", "runtimeClasspath", "annotationProcessor",
@@ -178,7 +185,7 @@ project(":architecture-tests").tasks.withType<Test>().configureEach {
     // computed for different file contents.
     inputs.files(fileTree(rootDir) {
         include("frontend/src/**", "frontend/tests/**", "**/Containerfile*", "build.gradle.kts", "settings.gradle.kts",
-            "*/build.gradle.kts", "*/src/test/java/**", "service/src/main/resources/**", "worker/src/main/java/**", "service/src/main/java/**")
+            "*/build.gradle.kts", "*/src/test/java/**", "service/src/main/resources/**", "worker/src/main/java/**", "worker-*/src/main/java/**", "app/src/main/java/**", "service/src/main/java/**")
     }).withPropertyName("repositoryFilesRead").withPathSensitivity(PathSensitivity.RELATIVE)
     // On a 7 GB GitHub runner (`unitTest architectureTest` with `org.gradle.parallel=true` and a 1.5 GB Gradle daemon),
     // keep the 2 GB ArchUnit worker JVM from overlapping parallel unitTest worker JVMs when both are scheduled.

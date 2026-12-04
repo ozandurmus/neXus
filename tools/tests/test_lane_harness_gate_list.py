@@ -97,9 +97,9 @@ def test_every_pretest_item_has_a_harness_step_that_runs_in_the_quick_and_lane_p
     assert set(lh.QUICK_SKIPPED) == {"frontend_build", "integration"}
 
 
-SETTINGS = 'rootProject.name = "ui2"\ninclude(\n    "platform-core",\n    "worker",\n    "service",\n    "architecture-tests",\n    "integration-tests",\n)\n'
-BUILDS = {"platform-core": "", "worker": 'dependencies { implementation(project(":platform-core")) }\n',
-          "service": 'dependencies { implementation(project(":worker")) }\n', "architecture-tests": "", "integration-tests": ""}
+SETTINGS = 'rootProject.name = "ui2"\ninclude(\n    "platform-core",\n    "worker-policy",\n    "app",\n    "service",\n    "architecture-tests",\n    "integration-tests",\n)\n'
+BUILDS = {"platform-core": "", "worker-policy": 'dependencies { implementation(project(":platform-core")) }\n',
+          "app": 'dependencies { implementation(project(":worker-policy")) }\n', "service": "", "architecture-tests": "", "integration-tests": ""}
 
 
 @pytest.fixture
@@ -119,7 +119,7 @@ def gradle_repo(repo, tmp_path):
 
 
 # A worker class in a module package (ui2/MODULE_MAP.yaml: policy); a class outside every package is shared (full).
-WORKER_POLICY_CLASS = "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/policy/W.java"
+WORKER_POLICY_CLASS = "ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/W.java"
 
 
 def test_the_quick_profile_runs_the_pretest_scope_from_pretest_scope_py(gradle_repo, tmp_path):
@@ -128,7 +128,7 @@ def test_the_quick_profile_runs_the_pretest_scope_from_pretest_scope_py(gradle_r
     code, report = run_harness(gradle_repo, tmp_path, PRE + [step("java_scoped")], "--profile", "quick", "--jobs", "1")
     assert code == 0 and statuses(report)["java_scoped"] == "pass"
     called = (gradle_repo / "gradle-calls.txt").read_text()
-    for task in (":worker:test", ":service:test", ":architecture-tests:test"):     # module, its dependent, always
+    for task in (":worker-policy:test", ":app:test", ":architecture-tests:test"):     # module, its dependent, always
         assert task in called
     assert ":platform-core:test" not in called and ":integration-tests:test" not in called
     expected = pretest_scope.gate_list([WORKER_POLICY_CLASS], gradle_repo)

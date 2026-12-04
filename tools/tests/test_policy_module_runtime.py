@@ -184,12 +184,16 @@ def test_claim_sql_constants_match_and_all_device_opens_are_admitted():
     shared = sql("ui2/job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/lease/ClaimStatementText.java")
     assert "job_type = capability_id" in shared and "owner_control AS MATERIALIZED" in shared
     assert "lease_owner_generation" in shared and "admission_not_before" in shared
-    base = ROOT / "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/transport"
+    # Module step 2: the transport lives in worker-core; two classes stay under ui2/worker/src/main at the paths
+    # security/baseline.yaml pins (they are compiled into worker-core).
+    pkg = "src/main/java/com/securityexpert/nexus/ui2/worker/transport"
+    base = ROOT / "ui2/worker-core" / pkg
+    audited = ROOT / "ui2/worker" / pkg
     ssh = (base / "ssh/SshExecTransport.java").read_text()
     assert ssh.index("EndpointRuntime.ssh(") < ssh.index("preSocket.connect(")
     assert "checkAdmission(session)" in ssh
-    assert "EndpointRuntime.http(" in (base / "xmlapi/PanXmlApiTransport.java").read_text()
-    assert "EndpointRuntime.http(" in (base / "https/HttpsDeviceClient.java").read_text()
+    assert "EndpointRuntime.http(" in (audited / "xmlapi/PanXmlApiTransport.java").read_text()
+    assert "EndpointRuntime.http(" in (audited / "https/HttpsDeviceClient.java").read_text()
     migration = (ROOT / "ui2/service/src/main/resources/db/migration/V128__module_endpoint_runtime.sql").read_text()
     for table in ("module_runtime_control", "endpoint_admission", "runtime_task_lease"):
         assert f"GRANT SELECT, INSERT, UPDATE, DELETE ON {table} TO ui2_app;" in migration

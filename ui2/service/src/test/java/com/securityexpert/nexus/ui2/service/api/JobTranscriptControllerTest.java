@@ -77,29 +77,8 @@ class JobTranscriptControllerTest {
         assertThrows(IOException.class, () -> output.write(','));
     }
 
-    @Test
-    void sharedWriterRoundTripsForEveryTranscriptJobType(@TempDir Path root) throws Exception {
-        // The service already includes worker at runtime; keep its production compile boundary intact.
-        Class<?> writer = Class.forName("com.securityexpert.nexus.ui2.worker.transcript.JobTranscript");
-        for (String jobType : List.of("cp_gateway_backup", "cp_gaia_snapshot", "cp_mds_export", "cp_spark_sftp_backup",
-                "pan_device_state_backup", "asa_config_backup", "fgt_config_backup", "https_vendor_backup",
-                "rdw_cc_config_backup", "cp_policy_collect", "pan_policy_collect")) {
-            Object transcript = writer.getConstructor().newInstance();
-            writer.getMethod("add", String.class, String.class, String.class).invoke(transcript, "job", "note", jobType);
-            writer.getMethod("add", String.class, String.class, String.class).invoke(transcript, "job", "verdict", "COMPLETED");
-            var bytes = new ByteArrayOutputStream();
-            writer.getMethod("writeTo", OutputStream.class).invoke(transcript, bytes);
-            var controller = stored(root.resolve(jobType), bytes.toByteArray(), true);
-            var response = controller.transcript(JOB_ID, new MockHttpServletRequest());
-            assertEquals(HttpStatus.OK, response.getStatusCode(), jobType);
-            var entries = JSON.valueToTree(response.getBody());
-            assertEquals(2, entries.size(), jobType);
-            assertEquals(jobType, entries.get(0).get("text").asText());
-            assertEquals("COMPLETED", entries.get(1).get("text").asText());
-            assertEquals(new JobTranscriptController.TranscriptHealth(true, true, 2, "JSON_LINES", null),
-                    controller.health(JOB_ID).getBody());
-        }
-    }
+    // sharedWriterRoundTripsForEveryTranscriptJobType moved to the app module (JobTranscriptWorkerWriterTest): it needs the
+    // worker's JobTranscript writer, and the service module no longer carries the worker at runtime (module step 2).
 
     @Test
     void missingAndCorruptArtefactsReturnStableCodesBefore200(@TempDir Path root) throws Exception {

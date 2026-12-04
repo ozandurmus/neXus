@@ -19,14 +19,14 @@ from tools.tests.test_frontend_fast_path import ship_args, ship_doubles, text  #
 
 MAP = ps.load_module_map(ROOT)
 J = "com/securityexpert/nexus/ui2/"
-WORKER_POLICY = "ui2/worker/src/main/java/" + J + "worker/policy/CheckPointPolicyRuleParser.java"
-WORKER_POLICY_TEST = "ui2/worker/src/test/java/" + J + "worker/policy/CheckPointPolicyRuleParserTest.java"
+WORKER_POLICY = "ui2/worker-policy/src/main/java/" + J + "worker/policy/CheckPointPolicyRuleParser.java"
+WORKER_POLICY_TEST = "ui2/worker-policy/src/test/java/" + J + "worker/policy/CheckPointPolicyRuleParserTest.java"
 SERVICE_POLICY = "ui2/service/src/main/java/" + J + "service/policy/PolicyQueryService.java"
 PERSISTENCE_POLICY = "ui2/persistence/src/main/java/" + J + "persistence/policy/JooqPolicyRepository.java"
 POLICY_UI = "ui2/frontend/src/screens/PolicyScreen.tsx"
-WORKER_CONFIGURATION = "ui2/worker/src/main/java/" + J + "worker/configuration/core/ConfigSection.java"
-WORKER_BACKUP = "ui2/worker/src/main/java/" + J + "worker/backup/BackupResult.java"
-WORKER_SCRIPT = "ui2/worker/src/main/java/" + J + "worker/scriptrunner/Ui2ScriptRunnerMain.java"
+WORKER_CONFIGURATION = "ui2/worker-configuration/src/main/java/" + J + "worker/configuration/core/ConfigSection.java"
+WORKER_BACKUP = "ui2/worker-backup/src/main/java/" + J + "worker/backup/BackupResult.java"
+WORKER_SCRIPT = "ui2/worker-operations/src/main/java/" + J + "worker/scriptrunner/Ui2ScriptRunnerMain.java"
 MIGRATION = "ui2/service/src/main/resources/db/migration/V999__synthetic.sql"
 DIGEST = "sha256:" + "d" * 64
 DIGEST_PA = "sha256:" + "e" * 64
@@ -145,12 +145,14 @@ def test_the_map_lives_under_ui2_and_avoids_the_dir10_words():
     "ui2/persistence/src/main/java/" + J + "persistence/JooqSupport.java",
     "ui2/persistence/src/main/java/" + J + "persistence/artefact/ArtefactStore.java",
     "ui2/persistence/src/main/java/" + J + "persistence/device/JooqDeviceRepository.java",
-    "ui2/worker/src/main/java/" + J + "worker/Ui2WorkerMain.java",
-    "ui2/worker/src/main/java/" + J + "worker/transport/ssh/SshSession.java",
+    "ui2/app/src/main/java/" + J + "worker/Ui2WorkerMain.java",
+    "ui2/worker-core/src/main/java/" + J + "worker/transport/ssh/SshSession.java",
+    "ui2/worker-core/src/main/java/" + J + "worker/inventory/LifecycleReadShape.java",
     "ui2/scheduler/src/main/java/" + J + "scheduler/Scheduler.java",
     MIGRATION,
     "ui2/service/build.gradle.kts",
     "ui2/worker/gradle.lockfile",
+    "ui2/worker-core/gradle.lockfile",
 ])
 def test_a_shared_contract_path_runs_the_full_suite_and_deploys_every_target(path):
     assert ps.scope_for([WORKER_POLICY, path], ROOT)["scope"] == "full"
@@ -171,7 +173,9 @@ def test_an_unmapped_path_runs_the_full_suite_and_deploys_every_target(path):
 def test_a_policy_only_change_selects_policy_tests_and_rolls_policy_only():
     scope = ps.scope_for([WORKER_POLICY, WORKER_POLICY_TEST], ROOT)
     assert scope["scope"] == "scoped" and scope["map_modules"] == ["policy"]
-    assert scope["gradle_tasks"] == [":service:test", ":worker:test", ":architecture-tests:test"]
+    # Module step 2: the service no longer depends on the worker, so a policy worker change selects the policy module and
+    # its dependents (operations, app) and no longer the service suite.
+    assert scope["gradle_tasks"] == [":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     assert scope["frontend"] is False
     plan = sa.deploy_plan([WORKER_POLICY, WORKER_POLICY_TEST, "docs/design/X.md"])
     assert plan == {"all": False, "targets": ("policy",), "modules": ["policy"],
@@ -184,7 +188,7 @@ def test_a_ui_or_service_package_change_adds_the_service():
     assert sa.deploy_plan([WORKER_POLICY, POLICY_UI])["targets"] == ("service", "policy")
     scope = ps.scope_for([WORKER_POLICY, POLICY_UI], ROOT)
     assert scope["frontend"] is True and scope["map_modules"] == ["policy"]
-    assert ps.scope_for([SERVICE_POLICY], ROOT)["gradle_tasks"] == [":service:test", ":architecture-tests:test"]
+    assert ps.scope_for([SERVICE_POLICY], ROOT)["gradle_tasks"] == [":service:test", ":app:test", ":architecture-tests:test"]
 
 
 def test_persistence_code_rolls_its_module_and_the_service():
@@ -232,11 +236,11 @@ def test_a_stale_gradle_tests_declaration_widens_to_the_full_suite(monkeypatch):
 
     def narrowed(repo=ROOT):
         module_map = real(repo)
-        module_map.modules["policy"] = dict(module_map.modules["policy"], gradle_tests=[":worker:test"])
+        module_map.modules["policy"] = dict(module_map.modules["policy"], gradle_tests=[":worker-policy:test"])
         return module_map
     monkeypatch.setattr(ps, "load_module_map", narrowed)
     scope = ps.scope_for([WORKER_POLICY], ROOT)
-    assert scope["scope"] == "full" and ":service:test" in scope["why"]
+    assert scope["scope"] == "full" and ":worker-operations:test" in scope["why"]
 
 
 def test_ci_components_come_from_the_map():

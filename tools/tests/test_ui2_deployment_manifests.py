@@ -1588,7 +1588,7 @@ def test_no_secret_key_ref_reaches_a_script_execution_pod():
     manifest declares a script-run pod, and the broker's own pod carries no secretKeyRef either."""
     for kind, name, doc in _script_runner_documents():
         assert "secretKeyRef" not in json.dumps(doc), name
-    source = (REPO_ROOT / "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/scriptrunner/ScriptRunPodSpec.java"
+    source = (REPO_ROOT / "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/scriptrunner/ScriptRunPodSpec.java"
               ).read_text(encoding="utf-8")
     for key in ('"secretKeyRef"', '"envFrom"', '"valueFrom"', '"configMapKeyRef"'):
         assert key not in source, key

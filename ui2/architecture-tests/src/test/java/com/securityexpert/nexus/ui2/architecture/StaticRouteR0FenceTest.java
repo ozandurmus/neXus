@@ -118,7 +118,7 @@ class StaticRouteR0FenceTest {
     @Test
     void workerExecutorAndMigrationEnforceReadOnlyAndMutationPossibleFalse() throws Exception {
         String executorSource = Files.readString(Path.of(
-                "../worker/src/main/java/com/securityexpert/nexus/ui2/worker/staticroute/StaticRoutePreviewJobExecutor.java"));
+                "../worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/staticroute/StaticRoutePreviewJobExecutor.java"));
 
         // Worker never calls PAN config with action "set", "delete", "edit", or "get", and never calls type "commit"
         assertFalse(executorSource.contains("\"set\""));

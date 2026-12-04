@@ -29,11 +29,11 @@ def test_every_component_prefix_matches_the_working_tree():
 
 
 def test_discovery_inventory_and_privacy_are_separate_components():
-    assert classify(["ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliEnumerationAdapter.java"]) == "discovery"
+    assert classify(["ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliEnumerationAdapter.java"]) == "discovery"
     assert classify(["ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/device/JooqDeviceRepository.java"]) == "inventory"
     assert classify(["ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/privacy/TopologyNamePseudonymizer.java"]) == "privacy"
     assert classify([
-        "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliEnumerationAdapter.java",
+        "ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/cp/MgmtCliEnumerationAdapter.java",
         "ui2/frontend/src/screens/InventoryScreen.tsx",
     ]) == "discovery+inventory"
 

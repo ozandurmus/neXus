@@ -41,7 +41,7 @@ class ScriptRunnerModuleFenceTest {
         assertEquals("script_runner", ScriptExecutionJob.MODULE);
 
         Path workerLoopSource = Paths.get(System.getProperty("user.dir")).getParent()
-                .resolve("worker/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java");
+                .resolve("app/src/main/java/com/securityexpert/nexus/ui2/worker/confirm/WorkerClaimLoop.java");
         String source = Files.readString(workerLoopSource);
         assertFalse(source.contains("script_run") || source.contains("ScriptExecutionJob"),
                 "General WorkerClaimLoop must never claim script_run; only ui2-script-runner owns script_run");
