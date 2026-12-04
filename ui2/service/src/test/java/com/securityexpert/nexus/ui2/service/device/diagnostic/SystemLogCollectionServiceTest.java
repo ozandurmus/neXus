@@ -125,7 +125,7 @@ class SystemLogCollectionServiceTest {
         var one = service.start(Optional.of("fw-1"), "synthetic-admin");
         assertEquals(1, one.admitted());
         verify(admission).submit(eq(PanSystemLogCollect.CAPABILITY), eq("fw-1"),
-                eq("syslog-collect:fw-1:" + java.time.ZonedDateTime.ofInstant(WINDOW_START, JobWindowPolicy.ZONE_ID).toEpochSecond()),
+                matches("syslog-collect-manual:fw-1:[0-9a-f-]{36}"),
                 eq("synthetic-admin"), eq(ActionRegistry.SYSTEM_LOG_COLLECT_START));
         assertEquals(List.of("SYSTEM_LOG_DISABLED_ON_MANAGEMENT"), service.start(Optional.of("pano-1"), "a").refusalCodes());
         assertEquals(1, service.start(Optional.of("cp-1"), "a").admitted());
@@ -143,24 +143,60 @@ class SystemLogCollectionServiceTest {
         assertEquals(3, all.admitted());
     }
 
+    /** PO 2026-12-05: the service itself no longer refuses a manual start for the window; the persistence layer decides by grant. */
     @Test
-    void aManualStartOutsideAJobWindowIsRefusedBeforeAnyAdmission() {
+    void aManualStartOutsideAJobWindowIsAdmittedByTheServiceForTheAdministratorsGrantToDecide() {
         var admission = mock(JobAdmissionService.class);
-        var service = new SystemLogCollectionService(fleet(), admission, window(Instant.parse("2026-10-15T05:10:00Z")));
-        assertThrows(JobWindowPolicy.OutsideWindow.class, () -> service.start(Optional.empty(), "synthetic-admin"));
-        verifyNoInteractions(admission);
-    }
-
-    /** PO 2026-10-20 leaves system-log collection window-bound for every role: its command frequencies are per window. */
-    @Test
-    void anAdministratorsManualStartOutsideAJobWindowIsStillRefused() {
-        var admission = mock(JobAdmissionService.class);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Admitted("job-1"));
         var service = new SystemLogCollectionService(fleet(), admission, window(Instant.parse("2026-10-15T05:10:00Z")));
         var grant = new com.securityexpert.nexus.ui2.platform.ManualAdmission.Grant("synthetic-admin",
                 com.securityexpert.nexus.ui2.platform.ManualAdmission.SECURITY_ADMIN, true);
-        assertThrows(JobWindowPolicy.OutsideWindow.class, () -> com.securityexpert.nexus.ui2.platform.ManualAdmission.under(grant,
-                () -> service.start(Optional.empty(), "synthetic-admin")));
-        verifyNoInteractions(admission);
+        var outcome = com.securityexpert.nexus.ui2.platform.ManualAdmission.under(grant,
+                () -> service.start(Optional.empty(), "synthetic-admin"));
+        assertEquals(2, outcome.admitted(), "08:10 Europe/Istanbul is outside every job window");
+        assertEquals(0, outcome.refused());
+        verify(admission, times(2)).submit(eq(PanSystemLogCollect.CAPABILITY), anyString(), matches("syslog-collect-manual:fw-[12]:[0-9a-f-]{36}"),
+                eq("synthetic-admin"), eq(ActionRegistry.SYSTEM_LOG_COLLECT_START));
+    }
+
+    /** PO 2026-12-05: each click is a new job; an earlier COMPLETED/FAILED/CANCELLED job of the same slot never swallows it. */
+    @Test
+    void everyManualStartAdmitsANewJobUnderItsOwnKeyEvenInTheSlotOfAnEarlierJob() {
+        var devices = fleet();
+        when(devices.find("fw-1")).thenReturn(Optional.of(record("fw-1", "gateway", "palo_alto")));
+        var admission = mock(JobAdmissionService.class);
+        List<String> keys = new ArrayList<>();
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString())).thenAnswer(call -> {
+            String key = call.getArgument(2);
+            boolean seen = keys.contains(key);
+            keys.add(key);
+            return seen ? new AdmissionResult.Deduplicated("old-job") : new AdmissionResult.Admitted("job-" + keys.size());
+        });
+        // The slot key a scheduled run already used (and finished) in this very window.
+        var service = new SystemLogCollectionService(devices, admission, window(WINDOW_START.plusSeconds(600)));
+        keys.add("syslog-collect:fw-1:" + java.time.ZonedDateTime.ofInstant(WINDOW_START, JobWindowPolicy.ZONE_ID).toEpochSecond());
+
+        var first = service.start(Optional.of("fw-1"), "synthetic-admin");
+        var second = service.start(Optional.of("fw-1"), "synthetic-admin");
+        assertEquals(1, first.admitted());
+        assertEquals(1, second.admitted());
+        assertEquals(0, first.deduplicated() + second.deduplicated());
+        assertEquals(3, keys.size());
+        assertEquals(3, new java.util.HashSet<>(keys).size(), "three distinct idempotency keys");
+        assertTrue(keys.subList(1, 3).stream().allMatch(k -> k.startsWith("syslog-collect-manual:fw-1:")));
+    }
+
+    @Test
+    void aScheduledTickKeepsTheSlotKeyAndStillDeduplicatesInsideItsWindow() {
+        var admission = mock(JobAdmissionService.class);
+        when(admission.submit(anyString(), anyString(), anyString(), anyString(), anyString()))
+                .thenReturn(new AdmissionResult.Deduplicated("job"));
+        Instant late = WINDOW_START.plusSeconds(60L * 50);
+        var outcome = new SystemLogCollectionService(fleet(), admission, window(late)).admitDue(late, "system:test");
+        assertEquals(2, outcome.deduplicated());
+        verify(admission, times(2)).submit(eq(PanSystemLogCollect.CAPABILITY), anyString(),
+                matches("syslog-collect:fw-[12]:[0-9]+"), eq("system:test"), anyString());
     }
 
     @Test

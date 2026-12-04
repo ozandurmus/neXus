@@ -285,13 +285,13 @@ describe("DeviceLogsPanel Collect logs now action", () => {
       "202 admitted",
       202,
       { targets: 1, admitted: 1, deduplicated: 0, refused: 0, refusal_codes: [], job_ids: ["job-syslog-1"] },
-      "System-log collection admitted.",
+      "System-log collection queued as a new job. It starts as soon as a worker is free and reads only data newer than the last stored position.",
     ],
     [
-      "202 deduplicated (already running)",
+      "202 deduplicated (existing job reused, never described as running)",
       202,
       { targets: 1, admitted: 0, deduplicated: 1, refused: 0, refusal_codes: [], job_ids: ["job-syslog-1"] },
-      "System-log collection is already running for this device (deduplicated).",
+      "No new job was created: the request matched a job that already exists. See the job state below.",
     ],
     [
       "409 OUTSIDE_JOB_WINDOW with next window time",
@@ -362,6 +362,15 @@ describe("DeviceLogsPanel Collect logs now action", () => {
       expect(sourcesCalls).toBeGreaterThan(initialSourcesCalls);
       expect(jobsCalls).toBeGreaterThan(initialJobsCalls);
     });
+  });
+
+  it("never calls a manual start that was admitted, or an unconfirmed one, by the old window or running words", () => {
+    const admitted = describeSystemLogCollectOutcome({ targets: 1, admitted: 1, deduplicated: 0, refused: 0 });
+    expect(admitted.tone).toBe("ok");
+    expect(admitted.text).not.toMatch(/already running|window/i);
+    expect(
+      describeSystemLogCollectError({ status: 409, body: { code: "BUSINESS_HOURS_CONFIRM_REQUIRED" } }).text,
+    ).toBe("Not started: business hours were not confirmed");
   });
 
   it("explains multiple refusal codes together when returned in one response", () => {
@@ -456,10 +465,10 @@ describe("Fleet Collect logs (all supported devices) action and confirmation dia
 
     await waitFor(() => expect(postBodies).toEqual(["{}"]));
     expect(await within(dialog).findByTestId("fleet-system-log-collect-dialog-outcome")).toHaveTextContent(
-      "4 supported devices: 3 admitted, 1 already running (deduplicated), 0 refused.",
+      "4 supported devices: 3 queued as new collection jobs, 1 not started again (existing job reused), 0 refused.",
     );
     expect(screen.getByTestId("fleet-system-log-collect-outcome")).toHaveTextContent(
-      "4 supported devices: 3 admitted, 1 already running (deduplicated), 0 refused.",
+      "4 supported devices: 3 queued as new collection jobs, 1 not started again (existing job reused), 0 refused.",
     );
   });
 });

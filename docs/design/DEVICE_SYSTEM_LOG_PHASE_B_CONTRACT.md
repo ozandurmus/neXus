@@ -187,7 +187,20 @@ MDS / management servers (`cp_multi_domain_server`) are excluded:
 - Capabilities `cp_system_log_collect` and `pan_system_log_collect`. Module `diagnostics` (or a new `logs` module;
   this needs the `ui2_job_module` mapping in the implementation migration).
 - A scheduled trigger admits one job per enabled target in each 00/06/12/18 window, through `JobWindowPolicy` (the
-  60-minute default). Manual starts obey the same windows.
+  60-minute default). The scheduled trigger keeps its window and its slot idempotency key
+  `syslog-collect:<device>:<slot>`.
+- **Manual starts (PO amendment 2026-12-05, supersedes "Manual starts obey the same windows").** An administrator's
+  (`operation_admin` or `security_admin`) manual Collect runs at any time: it is never refused with
+  `OUTSIDE_JOB_WINDOW` (the same `window_bypass_role` grant as the PO 2026-10-20 manual bypass for inventory,
+  configuration and policy; the business-hours acknowledgement of that decision still applies). It is never
+  deduplicated against an earlier `COMPLETED`, `FAILED` or `CANCELLED` job of the same slot: every click admits a new
+  job under its own idempotency key `syslog-collect-manual:<device>:<random>`. The job claim already runs at most one
+  job per device at a time, so two clicks in a row run one after the other. Overlap with earlier data is handled by
+  the stored per-source cursor (inode, byte offset, anchor; §4), not by admission: a later run reads only what is new
+  past the cursor, stores no chunk twice, and records a crash-file entry once (a chunk or entry already stored is not
+  stored again; only the data that was not stored yet is added). This raises the approved maximum frequency of the
+  per-window commands (C1, C3, the P3/P4 pages) for manual starts only; the PO accepted that on 2026-12-05. The
+  scheduled trigger and every other role are unchanged.
 - **Staggering.** Each device's start is offset inside the window by `hash(device_id) mod 40` minutes. This spreads
   the load and keeps clear of window-start readiness and policy jobs.
 - **Daily items** (`cp_sar_daily`, `cp_hcp_report`) run only in the 06:00 window run. This is after the device's
@@ -931,7 +944,7 @@ For the PO's acknowledgement (not decided here; each follows from the findings r
 
 | CLI command | API | Action id (new) | Roles |
 |---|---|---|---|
-| `syslog-collect-start [deviceId]` | `POST /api/v2/system-logs/collect` | `system_log_collect_start` | operation_admin, security_admin (window-gated) |
+| `syslog-collect-start [deviceId]` | `POST /api/v2/system-logs/collect` | `system_log_collect_start` | operation_admin, security_admin (any time since PO 2026-12-05; scheduled start stays window-gated) |
 | `syslog-sources <deviceId>` | `GET /api/v2/system-logs/{deviceId}/sources` (cursor state, horizon, `FAST_ROTATING`, last outcome) | `system_log_read` | operator and above; aiview masked |
 | `syslog-chunks <deviceId> [source] [day]` | `GET …/{deviceId}/chunks` | `system_log_read` | same |
 | `syslog-view <chunkId>` | `GET …/chunks/{chunkId}/text` (masked for aiview; unmasked per Q10, audited) | `system_log_read` / `system_log_read_unmasked` | operation_admin, security_admin (unmasked, audited); others and aiview masked (Q10) |

@@ -26,15 +26,20 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * Check Point gateway ({@code cp_system_log_collect}, never a management server) through the shared job windows.
  *
  * <ul>
- *   <li><b>Manual start</b> ({@link #start}): one device or every supported device, only inside a window
- *       ({@code OUTSIDE_JOB_WINDOW} otherwise), with no stagger.</li>
+ *   <li><b>Manual start</b> ({@link #start}): one device or every supported device, at any time and with no stagger.
+ *       PO 2026-12-05: an administrator's click is never refused for the job window (the persistence layer records the
+ *       {@code window_bypass_role} grant, as for inventory, configuration and policy; inside business hours the
+ *       acknowledgement stays required) and is never deduplicated against an earlier job of the same slot: every click
+ *       admits a new job under its own key. Data overlap is handled by the stored per-source cursor, not by admission.</li>
  *   <li><b>Scheduled start</b> ({@link #admitDue}): each device is due {@code hash(device_id) mod 40} minutes into the
  *       window, which spreads the load and keeps clear of window-start readiness and policy jobs.</li>
  * </ul>
  *
- * Both use the idempotency key {@code syslog-collect:<device>:<slot>}, so a window holds at most one collection job per
- * device whichever way it starts (the P3/P4 gate rows allow at most 4 pages per firewall per window; C1 and C3 at most
- * once per device per window).
+ * The scheduled start keeps the idempotency key {@code syslog-collect:<device>:<slot>}, so a window holds at most one
+ * scheduled collection job per device (the P3/P4 gate rows allow at most 4 pages per firewall per window; C1 and C3 at
+ * most once per device per window). A manual start uses {@code syslog-collect-manual:<device>:<random>} instead. The job
+ * claim runs at most one job per device at a time, so two manual starts in a row run one after the other, and the second
+ * reads from the cursor the first one stored.
  */
 @Service
 public final class SystemLogCollectionService {
@@ -84,18 +89,12 @@ public final class SystemLogCollectionService {
     }
 
     /**
-     * Manual start ({@code syslog-collect-start [deviceId]}); throws {@link JobWindowPolicy.OutsideWindow} outside a window.
-     * For every role, administrators included: the phase B contract (section 3.1, "Manual starts obey the same windows")
-     * sets the approved commands' frequency per job window, which the PO decision of 2026-10-20 did not amend. Hence
-     * no administrator grant applies here ({@link ManualAdmission#withoutGrant}).
+     * Manual start ({@code syslog-collect-start [deviceId]}). PO 2026-12-05 (phase B contract sections 3.1 and 14): never
+     * refused for the job window when the request carries an administrator grant ({@link ManualAdmission}, opened by the
+     * request interceptor for {@code security_admin} and {@code operation_admin}), and never deduplicated against an
+     * earlier job. Any other caller still meets the window in the persistence layer ({@code OUTSIDE_JOB_WINDOW}).
      */
     public StartOutcome start(Optional<String> deviceId, String actor) {
-        return ManualAdmission.withoutGrant(() -> startInsideWindow(deviceId, actor));
-    }
-
-    private StartOutcome startInsideWindow(Optional<String> deviceId, String actor) {
-        windows.requireOpen();
-        Instant now = windows.now();
         if (deviceId.isPresent()) {
             String id = deviceId.get();
             Optional<DeviceRecord> device = devices.find(id);
@@ -103,10 +102,10 @@ public final class SystemLogCollectionService {
             if ("management_server".equals(device.get().role())) return refused("SYSTEM_LOG_DISABLED_ON_MANAGEMENT");
             String capability = CAPABILITY_BY_VENDOR.get(device.get().vendorHint());
             if (capability == null || !"gateway".equals(device.get().role())) return refused("SYSTEM_LOG_VENDOR_UNSUPPORTED");
-            return tally(1, List.of(submit(capability, id, now, actor)));
+            return tally(1, List.of(submitManual(capability, id, actor)));
         }
         var targets = targets();
-        return tally(targets.size(), targets.stream().map(d -> submit(CAPABILITY_BY_VENDOR.get(d.vendorHint()), d.deviceId(), now, actor)).toList());
+        return tally(targets.size(), targets.stream().map(d -> submitManual(CAPABILITY_BY_VENDOR.get(d.vendorHint()), d.deviceId(), actor)).toList());
     }
 
     /**
@@ -119,6 +118,12 @@ public final class SystemLogCollectionService {
         var due = targets().stream()
                 .filter(d -> staggerMinute(d.deviceId(), windows.windowMinutes()) <= minutesIn).toList();
         return tally(due.size(), due.stream().map(d -> submit(CAPABILITY_BY_VENDOR.get(d.vendorHint()), d.deviceId(), now, actor)).toList());
+    }
+
+    /** A fresh key per click: an earlier completed, failed or cancelled job of the same slot never swallows a manual start. */
+    private AdmissionResult submitManual(String capability, String deviceId, String actor) {
+        return admission.submit(capability, deviceId, "syslog-collect-manual:" + deviceId + ":" + java.util.UUID.randomUUID(),
+                actor, ActionRegistry.SYSTEM_LOG_COLLECT_START);
     }
 
     private AdmissionResult submit(String capability, String deviceId, Instant now, String actor) {
