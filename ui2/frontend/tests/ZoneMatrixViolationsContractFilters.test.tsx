@@ -440,6 +440,7 @@ describe("Zone matrix Violations tab: contract 7.1 filters", () => {
     expect(screen.getByTestId("pagination-footer")).toHaveTextContent("1–50 of 65 findings");
     expect(within(table).getByText(/RULE-ITEM-1\b/)).toBeInTheDocument();
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(screen.getByTestId("pagination-footer")).toHaveTextContent("51–65 of 65 findings");
     expect(within(table).getByText(/RULE-ITEM-65\b/)).toBeInTheDocument();

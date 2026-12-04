@@ -92,6 +92,7 @@ it("renders only a 200-rule page from a 5000-rule policy and requests the next p
   const table = await screen.findByRole("region", { name: "Policy rulebase" });
   expect(table.querySelectorAll("[data-policy-rule]").length).toBeLessThanOrEqual(24);
   expect(screen.getByText("1–200 of 5,000 rules")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("page=1"))).toBe(true));
 });
@@ -401,6 +402,7 @@ it("backs off polling, suspends while hidden and stops on the precise terminal r
   fireEvent.click(trigger);
   const action = await screen.findByRole("menuitem", { name: "Collect changes" });
   vi.useFakeTimers();
+  expect(action).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
   await act(async () => { fireEvent.click(action); });
   const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
   await advance(4999); expect(polls).toBe(0);
@@ -792,6 +794,7 @@ it("selects containers and policies and exports all masked pages without collect
   fireEvent.click(menu);
   expect(await screen.findByRole("menuitem", { name: "Export selected rules (CSV)" })).toHaveAttribute("aria-disabled", "true");
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` })).toBeEnabled());
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` }));
   expect(screen.getByRole("checkbox", { name: `Select ${metadata.name}` })).toBeChecked();
   await pickItem(menu, "Export selected rules (CSV)");
@@ -803,6 +806,7 @@ it("selects containers and policies and exports all masked pages without collect
   expect(text).toContain("OBJ-POLICY-01");
   expect(click).toHaveBeenCalledOnce();
   expect(fetch.mock.calls.some(([url]) => url.endsWith("/collect"))).toBe(false);
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: `Select ${metadata.name}` })).toBeEnabled());
   fireEvent.click(screen.getByRole("checkbox", { name: `Select ${metadata.name}` }));
   fireEvent.click(menu);
   expect(await screen.findByRole("menuitem", { name: "Export selected rules (CSV)" })).toHaveAttribute("aria-disabled", "true");
@@ -819,6 +823,7 @@ it("deduplicates selected PAN policies into one authorized source collection", a
   fireEvent.click(menu);
   expect(await screen.findByRole("menuitem", { name: "Collect selected" })).toHaveAttribute("aria-disabled", "true");
   fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` })).toBeEnabled());
   fireEvent.click(await screen.findByRole("checkbox", { name: `Select ${metadata.containerName}` }));
   await pickItem(menu, "Collect selected");
   await screen.findByText("Collecting · 0 steps");
@@ -844,11 +849,13 @@ it("collects selected CP domains sequentially and refreshes after each completio
     return new Response(JSON.stringify(body), { status: init?.method === "POST" ? 202 : 200 });
   });
   vi.stubGlobal("fetch", fetch); mount(); await openPicker();
+  await waitFor(() => expect(screen.getByRole("checkbox", { name: `Select ${metadata.containerName}` })).toBeEnabled());
   fireEvent.click(await screen.findByRole("checkbox", { name: `Select ${metadata.containerName}` }));
   fireEvent.click(screen.getByRole("checkbox", { name: "Select DOM-ROMEO-02" }));
   fireEvent.click(screen.getByRole("button", { name: "Selection actions" }));
   const collectSelected = await screen.findByRole("menuitem", { name: "Collect selected" });
   vi.useFakeTimers();
+  expect(collectSelected).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
   await act(async () => { fireEvent.click(collectSelected); });
   expect(posts).toEqual([metadata.containerId]);
   await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
@@ -1037,6 +1044,7 @@ it("sends sort and order to the policy rules API, resets to page 1, and shows no
   const table = await screen.findByRole("table", { name: "Policy rules" });
   expect(screen.queryByText(/not evaluation order/)).toBeNull();
 
+  await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
   await waitFor(() => expect(fetch.mock.calls.some(([url]) => url.includes("page=1"))).toBe(true));
 

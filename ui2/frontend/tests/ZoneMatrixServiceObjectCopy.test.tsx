@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { listPolicies, responsesAreMasked, type PolicyInventoryObject, type PolicyMetadata, type PolicyObject } from "../src/auth/adminApi";
@@ -578,6 +578,7 @@ describe("CellDetailPanel and MatrixTab service-object copy UI", () => {
     );
     expect((screen.getByLabelText("Services") as HTMLTextAreaElement).value).toBe("tcp/5432\ntcp/443\ntcp/8443");
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save cell" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save cell" }));
     await vi.waitFor(() => {
       const saveCall = calls.find((c) => c.method === "POST" && c.path === "/api/v2/zone-matrix/draft/cells");
@@ -623,6 +624,7 @@ describe("CellDetailPanel and MatrixTab service-object copy UI", () => {
     );
 
     fireEvent.change(within(setsSection).getByLabelText("Service set name"), { target: { value: "app-core" } });
+    await waitFor(() => expect(within(setsSection).getByRole("button", { name: "Save service set" })).toBeEnabled());
     fireEvent.click(within(setsSection).getByRole("button", { name: "Save service set" }));
 
     await vi.waitFor(() => {
@@ -823,10 +825,12 @@ describe("service-object copy review regressions", () => {
     openCellPicker();
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not load collected policies");
     expect(screen.queryByText("No collected policies available.")).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry policy load" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Retry policy load" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Could not search service objects");
     expect(screen.queryByText("No matching service objects in this policy domain.")).not.toBeInTheDocument();
     attempts += 1;
+    await waitFor(() => expect(screen.getByRole("button", { name: "Retry search" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Retry search" }));
     expect(await screen.findByText("+208 more (refine the search)")).toBeInTheDocument();
     expect(screen.getByTestId("select-service-object-ref-web")).toBeVisible();

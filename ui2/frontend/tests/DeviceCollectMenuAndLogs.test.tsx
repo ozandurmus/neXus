@@ -228,6 +228,7 @@ describe("Device Collect menu items per role and vendor", () => {
     ));
 
     // Open menu on a Fortinet gateway: System logs is disabled with vendor reason; Configuration and Backup are enabled
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collect" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Collect" }));
     const syslogItem = await screen.findByRole("menuitem", { name: /System logs: reads the device's recent system log lines/ });
     expect(syslogItem).toHaveAttribute("aria-disabled", "true");
@@ -255,6 +256,7 @@ describe("Device Collect menu items per role and vendor", () => {
     }));
 
     const { unmount } = render(withProviders(<DeviceInventoryPanels device={CP_GATEWAY} />, ONBOARDING_ADMIN_PERMS));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Collect" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Collect" }));
     expect(await screen.findByRole("menuitem", { name: /Inventory:/ })).toBeInTheDocument();
     expect(screen.getByRole("menuitem", { name: /Configuration:/ })).toBeInTheDocument();
@@ -350,6 +352,7 @@ describe("DeviceLogsPanel Collect logs now action", () => {
     const initialSourcesCalls = sourcesCalls;
     const initialJobsCalls = jobsCalls;
 
+    await waitFor(() => expect(btn).toBeEnabled());
     fireEvent.click(btn);
 
     const outcome = await screen.findByTestId("system-log-collect-outcome");
@@ -442,11 +445,13 @@ describe("Fleet Collect logs (all supported devices) action and confirmation dia
     // Visible and functional for operation_admin / security_admin
     render(withProviders(<SystemHealthPanel />, SECURITY_ADMIN_PERMS));
     const trigger = await screen.findByRole("button", { name: "Collect logs (all supported devices)" });
+    await waitFor(() => expect(trigger).toBeEnabled());
     fireEvent.click(trigger);
 
     const dialog = await screen.findByRole("dialog");
     expect(within(dialog).getByText(/Start system-log collection across all 4 supported devices\?/)).toBeInTheDocument();
 
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Confirm" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Confirm" }));
 
     await waitFor(() => expect(postBodies).toEqual(["{}"]));

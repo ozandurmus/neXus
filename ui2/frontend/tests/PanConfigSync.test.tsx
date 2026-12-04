@@ -49,6 +49,7 @@ it("confirms with the source (active), the target (passive) and the command, the
     { checkNo: 4, phase: "pre", status: "PASS" }, { checkNo: 4, phase: "pre", status: "PASS" }] });
   const done = vi.fn();
   render(<PanConfigSyncAction unit={unit()} onDone={done} pollMs={0} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sync configuration to passive" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Sync configuration to passive" }));
   const dialog = screen.getByRole("dialog");
   expect(within(dialog).getByText("Source (active): FW-BRAVO-02")).toBeInTheDocument();
@@ -56,6 +57,7 @@ it("confirms with the source (active), the target (passive) and the command, the
   expect(within(dialog).getByText(CONFIG_SYNC_COMMAND)).toBeInTheDocument();
   expect(within(dialog).getByText(/It sends nothing unless FW-BRAVO-02 is still active, FW-TANGO-04 is still passive/)).toBeInTheDocument();
   const confirm = within(dialog).getByRole("button", { name: "Sync configuration" });
+  await waitFor(() => expect(confirm).toBeEnabled());
   fireEvent.click(confirm); fireEvent.click(confirm);
   await waitFor(() => expect(done).toHaveBeenCalled());
   expect(api.request).toHaveBeenCalledTimes(1);
@@ -68,11 +70,14 @@ it("confirms with the source (active), the target (passive) and the command, the
 it("shows a refusal or a stopped job in plain words", async () => {
   api.request.mockRejectedValueOnce({ status: 409, body: { code: "CONFIG_SYNC_ALREADY_ACTIVE" } });
   render(<PanConfigSyncAction unit={unit()} pollMs={0} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sync configuration to passive" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Sync configuration to passive" }));
+  await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" })).toBeEnabled());
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" }));
   expect(await screen.findByText("A configuration sync is already running for this unit.")).toBeInTheDocument();
   api.request.mockResolvedValue(record("QUEUED"));
   api.get.mockResolvedValue(record("STOPPED", { outcome: "ROLES_CHANGED", readinessRunId: null, readinessRefusal: null }));
+  await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" })).toBeEnabled());
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" }));
   expect(await screen.findByText(/Stopped before the write: the members' roles are not the ones shown/)).toBeInTheDocument();
 });
@@ -128,7 +133,9 @@ it("shows the settling message with the request time during the 60 s wait and wh
   });
   const done = vi.fn();
   const { unmount } = render(<PanConfigSyncAction unit={unit({ readinessObservedAt: preSyncAt })} onDone={done} pollMs={0} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sync configuration to passive" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Sync configuration to passive" }));
+  await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" })).toBeEnabled());
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" }));
   await waitFor(() => expect(done).toHaveBeenCalled());
   expect(screen.getByText(expectedSettling)).toBeInTheDocument();
@@ -149,7 +156,9 @@ it("shows the settling message with the request time during the 60 s wait and wh
   });
   const doneFailed = vi.fn();
   const second = render(<PanConfigSyncAction unit={unit({ readinessObservedAt: followUpAt })} onDone={doneFailed} pollMs={0} />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Sync configuration to passive" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Sync configuration to passive" }));
+  await waitFor(() => expect(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" })).toBeEnabled());
   fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Sync configuration" }));
   await waitFor(() => expect(doneFailed).toHaveBeenCalled());
   expect(screen.getByText("Pre-checks finished: Configuration sync still fails.")).toBeInTheDocument();

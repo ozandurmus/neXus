@@ -131,9 +131,11 @@ describe("history, filters, pages and export (PO P0, 2026-09-22)", () => {
     expect(within(footer).getByRole("button", { name: "Go to previous page" })).toBeDisabled();
 
     // 137 rows at 50 per page: the last page is page 3
+    await waitFor(() => expect(within(footer).getByRole("button", { name: "Go to last page" })).toBeEnabled());
     fireEvent.click(within(footer).getByRole("button", { name: "Go to last page" }));
     await waitFor(() => expect(calls.some((c) => c === "/api/v2/jobs?page=3&page_size=50")).toBe(true));
     fireEvent.click(within(footer).getByRole("button", { name: "Go to first page" }));
+    await waitFor(() => expect(within(footer).getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(within(footer).getByRole("button", { name: "Go to next page" }));
     await waitFor(() => expect(calls.some((c) => c === "/api/v2/jobs?page=2&page_size=50")).toBe(true));
 
@@ -158,6 +160,7 @@ describe("history, filters, pages and export (PO P0, 2026-09-22)", () => {
     render(<JobLogsPanel />);
     await waitFor(() => expect(screen.getByLabelText("State")).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText("State"), { target: { value: "FAILED" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
 
     await waitFor(() => expect(calls.some((c) => /^\/api\/v2\/jobs\/export\.csv\?state=FAILED&since=/.test(c))).toBe(true));
@@ -201,6 +204,7 @@ it("cycles server sort asc -> desc -> default on header click and resets to page
   render(<JobLogsPanel />);
   await waitFor(() => expect(screen.getByText("1–50 of 120 jobs")).toBeInTheDocument());
 
+  await waitFor(() => expect(within(screen.getByTestId("pagination-footer")).getByRole("button", { name: "Go to next page" })).toBeEnabled());
   fireEvent.click(within(screen.getByTestId("pagination-footer")).getByRole("button", { name: "Go to next page" }));
   await waitFor(() => expect(calls.some((c) => c === "/api/v2/jobs?page=2&page_size=50")).toBe(true));
 

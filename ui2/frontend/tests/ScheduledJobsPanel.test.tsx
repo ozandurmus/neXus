@@ -186,6 +186,7 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(screen.getByLabelText("Configuration refresh: scheduled jobs on"));
     dialog = screen.getByRole("dialog", { name: "Turn ON Configuration refresh?" });
     fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: "Maintenance finished" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await screen.findByTestId("scheduled-jobs-notice"))
       .toHaveTextContent("Configuration refresh is ON. Configuration refresh jobs start again at the next window: 2026-11-11 00:00 GMT+3.");
@@ -199,6 +200,7 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(await screen.findByLabelText("HA readiness: scheduled jobs on"));
     const dialog = screen.getByRole("dialog", { name: "Turn OFF HA readiness?" });
     fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: "Pause before the change window" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     const refusal = await within(dialog).findByText("Not saved", { exact: false });
     expect(refusal.closest("[data-state='error']")).toHaveTextContent(message);
@@ -222,6 +224,7 @@ describe("ScheduledJobsPanel", () => {
     const dialog = screen.getByRole("dialog", { name: "Turn OFF HA readiness?" });
     expect(dialog).toHaveTextContent("It is business hours (08:00 to 20:00 GMT+3), so you will be asked to confirm once more after Save.");
     fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: "Pause for the audit" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await screen.findByTestId("scheduled-jobs-notice")).toHaveTextContent("HA readiness is OFF. No queued job needed cancelling.");
     expect(ask).toHaveBeenCalledWith(confirmText);
@@ -314,6 +317,7 @@ describe("ScheduledJobsPanel", () => {
     fireEvent.click(await screen.findByLabelText("Discovery refresh: scheduled jobs on"));
     const dialog = screen.getByRole("dialog", { name: "Turn OFF Discovery refresh?" });
     fireEvent.change(within(dialog).getByLabelText(/Reason/), { target: { value: "Vendor maintenance tonight" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
     expect(await within(dialog).findByText("Not saved")).toBeInTheDocument();
     expect(screen.queryByTestId("scheduled-jobs-notice")).toBeNull();

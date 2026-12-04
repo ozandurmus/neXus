@@ -102,6 +102,7 @@ describe("segments", () => {
   it("says before the operator types that blocks are IPv4 only", async () => {
     vi.mocked(listCutoverSegments).mockResolvedValue({ segments: [segment], canManage: true });
     render(<CutoverScreen />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "New segment" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "New segment" }));
     expect(screen.getAllByText(/IPv4 only: IPv6 blocks are not assessed in this step and are refused\./)).toHaveLength(2);
   });
@@ -109,10 +110,12 @@ describe("segments", () => {
   it("sends one block per line and shows the server's refusal as it is", async () => {
     vi.mocked(createCutoverSegment).mockRejectedValueOnce({ status: 400, body: { error: "SEGMENT_BLOCKS: 192.0.2.1/24 is not canonical" } });
     render(<CutoverScreen />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "New segment" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "New segment" }));
     fireEvent.change(screen.getByLabelText(/^Name/), { target: { value: "SEG-BRAVO" } });
     fireEvent.change(screen.getByLabelText(/^Segment blocks/), { target: { value: "192.0.2.1/24\n\n192.0.2.128/25 " } });
     fireEvent.change(screen.getByLabelText(/^Peer blocks/), { target: { value: "198.51.100.0/24" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save segment" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save segment" }));
     expect(await screen.findByText("SEGMENT_BLOCKS: 192.0.2.1/24 is not canonical")).toBeInTheDocument();
     expect(createCutoverSegment).toHaveBeenCalledWith({ name: "SEG-BRAVO", blocks: ["192.0.2.1/24", "192.0.2.128/25"], peerBlocks: ["198.51.100.0/24"] });
@@ -140,6 +143,7 @@ describe("new assessment", () => {
     expect(visibleText()).not.toMatch(FORBIDDEN_PATTERN);
     expect(document.querySelector("[data-pill='ok']")).toBeNull();
     await addFile(panel);
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Run assessment" })).toBeEnabled());
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     await waitFor(() => expect(runCutoverAssessment).toHaveBeenCalled());
     const [segmentId, spec, files] = vi.mocked(runCutoverAssessment).mock.calls[0];
@@ -153,6 +157,7 @@ describe("new assessment", () => {
     vi.mocked(runCutoverAssessment).mockRejectedValueOnce({ status: 409, body: { error: "TOPOLOGY_NOT_BUILT: no topology is held; rebuild it on the Trace screen or name a target override" } });
     const panel = await openSegment();
     await addFile(panel);
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Run assessment" })).toBeEnabled());
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     expect(await within(panel).findByText(/TOPOLOGY_NOT_BUILT/)).toBeInTheDocument();
     expect(within(panel).getByRole("button", { name: "Rebuild topology from the stored inventory" })).toBeInTheDocument();

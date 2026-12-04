@@ -58,6 +58,7 @@ it("edits SNMP metadata and secrets through the existing update route and delete
   vi.mocked(api.replaceCredentialSecret).mockResolvedValue(credential);
   vi.mocked(api.deleteCredential).mockResolvedValue({ credential_id: "synthetic-id", deleted: true });
   render(<CredentialsPanel />);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Edit" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "Edit" }));
   expect(screen.getByLabelText("Authentication secret")).toHaveValue("");
   expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();

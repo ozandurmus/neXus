@@ -67,6 +67,7 @@ async function openCard(id: string) {
   render(<ReportsScreen />);
   await screen.findByText("Executive weekly summary");
   const card = document.querySelector(`[data-report-card='${id}']`) as HTMLElement;
+  await waitFor(() => expect(within(card).getByRole("button", { name: "Open report" })).toBeEnabled());
   fireEvent.click(within(card).getByRole("button", { name: "Open report" }));
 }
 
@@ -93,6 +94,7 @@ describe("ZM-01 report parameters", () => {
     expect(screen.queryByLabelText("Outcome")).toBeNull();
     expect(screen.queryByRole("checkbox", { name: "Blocks appendix" })).toBeNull();
     expect(calls.some(c => c.url === "/api/v2/zone-matrix/policies")).toBe(false);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     const body = lastPreview(calls);
@@ -113,6 +115,7 @@ describe("ZM-01 report parameters", () => {
     const calls = server();
     await openCard("ZM-01");
     await screen.findByLabelText("Policy");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     const body = lastPreview(calls);
@@ -128,6 +131,7 @@ describe("ZM-01 report parameters", () => {
     await waitFor(() => expect(screen.getByLabelText("Policy")).not.toHaveAttribute("aria-disabled", "true"));
     choose("Policy", "POL-BRAVO-02");
     choose("Outcome", "VIOLATION");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     expect(lastPreview(calls)).toMatchObject({ template_id: "ZM-01", policy_id: POLICY_B, outcome: "VIOLATION" });
@@ -144,6 +148,7 @@ describe("ZM-01 report parameters", () => {
     await screen.findByLabelText("Policy");
     expect(screen.getByRole("checkbox", { name: "Blocks appendix" })).toBeDisabled();
     expect(screen.getByText(/needs the RAW projection, which this session does not hold/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     expect(lastPreview(calls)).not.toHaveProperty("include_blocks_appendix");
@@ -160,6 +165,7 @@ describe("ZM-01 report parameters", () => {
     expect(box).toBeEnabled();
     fireEvent.click(box);
     expect(box).toBeChecked();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     expect(lastPreview(calls)).toMatchObject({ projection: "RAW", include_blocks_appendix: true });
@@ -167,6 +173,7 @@ describe("ZM-01 report parameters", () => {
     choose("Projection", "Masked (for sharing)");
     expect(box).toBeDisabled();
     expect(box).not.toBeChecked();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.filter(c => c.url === "/api/v2/reports/preview")).toHaveLength(2));
     expect(lastPreview(calls)).toMatchObject({ projection: "MASKED" });
@@ -178,6 +185,7 @@ describe("ZM-01 report parameters", () => {
     await openCard("ZM-01");
     await screen.findByLabelText("Policy");
     choose("Projection", "RAW (restricted)");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     expect(lastPreview(calls)).toMatchObject({ projection: "RAW" });
@@ -191,6 +199,7 @@ describe("ZM-01 report parameters", () => {
     if (mode === "refused") expect(screen.getByText(/FORBIDDEN: zone_matrix_read is needed to list policies/)).toBeInTheDocument();
     expect(screen.getByLabelText("Policy")).toHaveAttribute("aria-disabled", "true");
     expect(screen.getByLabelText("Policy")).toHaveTextContent("All policies");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     await waitFor(() => expect(calls.some(c => c.url === "/api/v2/reports/preview")).toBe(true));
     expect(lastPreview(calls)).not.toHaveProperty("policy_id");
@@ -204,6 +213,7 @@ describe("ZM-01 report parameters", () => {
     server({ rawView: true, previewRefusal: { status, error, reason } });
     await openCard("ZM-01");
     await screen.findByLabelText("Policy");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByText(`${error}: ${reason}`)).toBeInTheDocument();
     expect(screen.queryByText(/requested; it stays available/)).toBeNull();
@@ -221,6 +231,7 @@ describe("ZM-01 report parameters", () => {
         parameters: { from: "2026-11-22", to: "2026-11-28", framework: "PCI_DSS" } }),
     ] });
     render(<ReportsScreen />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "History" })).toBeEnabled());
     fireEvent.click(screen.getByRole("tab", { name: "History" }));
     const table = await screen.findByRole("table", { name: "Report history" });
     expect(within(table).getByText(new RegExp(`policy ${POLICY_A} · outcome VIOLATION · blocks appendix$`))).toBeInTheDocument();

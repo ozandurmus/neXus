@@ -28,6 +28,7 @@ it("replaces a draft Radware device's login credential and checks it again (PO, 
   const list = await screen.findByRole("listbox");
   expect(within(list).queryByText("Key")).toBeNull(); // an SSH key never logs in to Radware
   fireEvent.click(within(list).getByText("API user"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
 
   await waitFor(() => expect(onChanged).toHaveBeenCalled());
@@ -49,6 +50,7 @@ it("links the backup receiver credential when the server supports it", async () 
   render(<ChangeCredentialsDialog device={device} onClose={() => {}} onChanged={() => {}} />);
   fireEvent.mouseDown(screen.getByLabelText("Backup receiver credential"));
   fireEvent.click(within(await screen.findByRole("listbox")).getByText("SFTP Receiver"));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Save" }));
   await waitFor(() => expect(calls).toContain("POST /devices/d2/secrets/backup_receiver"));
 });

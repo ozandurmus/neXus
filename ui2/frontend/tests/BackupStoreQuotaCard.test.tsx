@@ -62,10 +62,12 @@ describe("Storage quota per store (V225)", () => {
     expect(within(fortinet).getByRole("button", { name: "Remove quota" })).toBeDisabled();
 
     fireEvent.change(within(fortinet).getByLabelText("Quota in GB for fortinet"), { target: { value: "5" } });
+    await waitFor(() => expect(within(fortinet).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(fortinet).getByRole("button", { name: "Save" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(1));
     expect(calls.some((c) => c === `PUT /api/v2/backups/store-quotas/fortinet {"quota_bytes":${5 * GIB}}`)).toBe(true);
 
+    await waitFor(() => expect(within(palo).getByRole("button", { name: "Remove quota" })).toBeEnabled());
     fireEvent.click(within(palo).getByRole("button", { name: "Remove quota" }));
     await waitFor(() => expect(onChanged).toHaveBeenCalledTimes(2));
     expect(calls.some((c) => c === 'PUT /api/v2/backups/store-quotas/palo_alto {"quota_bytes":null}')).toBe(true);
@@ -77,6 +79,7 @@ describe("Storage quota per store (V225)", () => {
     fireEvent.click(screen.getByText("Set quotas →"));
     const fortinet = await screen.findByRole("listitem", { name: "Store fortinet" });
     fireEvent.change(within(fortinet).getByLabelText("Quota in GB for fortinet"), { target: { value: "5" } });
+    await waitFor(() => expect(within(fortinet).getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(within(fortinet).getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent(/backup_admin/);
   });

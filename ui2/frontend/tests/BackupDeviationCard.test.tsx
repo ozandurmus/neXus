@@ -149,6 +149,7 @@ describe("backup size anomalies on the major deviations card (2026-10-30)", () =
     expect(list.textContent).toContain("7 anomalous backups (only the newest kept)");
     expect(list.textContent).not.toContain("Major configuration changes");
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Accept new size" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Accept new size" }));
     const accept = screen.getByRole("button", { name: "Accept" });
     expect(accept).toBeDisabled();

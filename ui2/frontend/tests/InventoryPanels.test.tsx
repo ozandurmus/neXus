@@ -395,6 +395,7 @@ describe("InventoryScreen device selection and panels", () => {
     fireEvent.click(screen.getByText("FW-TANGO-04"));
 
     const collectButton = await screen.findByRole("button", { name: "Collect" });
+    await waitFor(() => expect(collectButton).toBeEnabled());
     fireEvent.click(collectButton);
     const inventoryItem = await screen.findByRole("menuitem", { name: /Inventory:/ });
     fireEvent.click(inventoryItem);
@@ -544,6 +545,7 @@ describe("BackupPanel", () => {
     fireEvent.change(field, { target: { value: "scheduled maintenance window" } });
 
     const button = screen.getByRole("button", { name: "Request backup" });
+    await waitFor(() => expect(button).toBeEnabled());
     fireEvent.click(button);
 
     await waitFor(() =>
@@ -613,6 +615,7 @@ describe("BackupPanel", () => {
 
     const field = screen.getByRole("textbox", { name: /Backup reason/i });
     fireEvent.change(field, { target: { value: "scheduled maintenance" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Request backup" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Request backup" }));
 
     await waitFor(() =>
@@ -664,6 +667,7 @@ describe("BackupPanel", () => {
 
     const field = screen.getByRole("textbox", { name: /Backup reason/i });
     fireEvent.change(field, { target: { value: "post-change verification" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Request backup" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Request backup" }));
 
     await waitFor(() => expect(screen.getByText("newone1")).toBeInTheDocument());

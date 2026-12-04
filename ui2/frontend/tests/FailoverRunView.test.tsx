@@ -198,6 +198,7 @@ it("a refused release shows the server code, keeps the dialog open and does not 
   render(<FailoverRunView unit={unit} run={memberUp()} onChanged={onChanged} />);
   fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
   fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Reviewed" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Release" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("RUN_STILL_OWNED");
   expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -209,6 +210,7 @@ it("uses the screen's shared incidents read when one is handed down", async () =
   render(<FailoverRunView unit={unit} run={verified()} incidents={{ data: { canRelease: true, roleNote: null, incidents: [open] }, reload }} />);
   fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
   fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Verified" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Release" }));
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   expect(api.incidents).not.toHaveBeenCalled();

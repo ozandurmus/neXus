@@ -94,6 +94,7 @@ it("sorts Policy objects and Installation tables on the server with asc -> desc 
   vi.stubGlobal("fetch", vi.fn(async (url: string) => { calls.push(url); return response({ ...page, total: 450 }); }));
   const view = mount();
   await screen.findByRole("table", { name: "Policy objects" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Next" }));
   await waitFor(() => expect(calls.some(u => u.includes("page=1"))).toBe(true));
 

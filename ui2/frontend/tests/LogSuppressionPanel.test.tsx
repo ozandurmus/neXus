@@ -77,12 +77,14 @@ describe("log finding suppression in the findings panel", () => {
     fireEvent.change(screen.getByLabelText("Suppression days"), { target: { value: "14" } });
     expect((screen.getByRole("button", { name: "Review" }) as HTMLButtonElement).disabled).toBe(true); // no reason yet
     fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "known noise on the test pair" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Review" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
     const confirm = screen.getByTestId("suppress-confirm-text").textContent ?? "";
     expect(confirm).toContain("hw.edac.ce");
     expect(confirm).toContain("14 days");
     expect(confirm).toContain("stays created and counted");
     expect(calls.posts).toEqual([]); // nothing sent before the confirmation
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm suppression" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
     await waitFor(() => expect(calls.posts).toHaveLength(1));
     expect(calls.posts[0].url).toBe("/api/v2/log-suppressions");
@@ -106,7 +108,9 @@ describe("log finding suppression in the findings panel", () => {
     view();
     fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
     fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "noise" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Review" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Review" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm suppression" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
     await screen.findByRole("alert");
     expect(screen.getByRole("alert").textContent).toContain("MARKER_NOT_SUPPRESSIBLE");
@@ -157,6 +161,7 @@ describe("log finding suppression in the findings panel", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Revoke suppression" }));
     expect((screen.getByRole("button", { name: "Confirm revoke" }) as HTMLButtonElement).disabled).toBe(true);
     fireEvent.change(screen.getByLabelText("Revoke reason"), { target: { value: "no longer noise" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm revoke" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm revoke" }));
     await waitFor(() => expect(calls.posts).toHaveLength(1));
     expect(calls.posts[0].url).toBe("/api/v2/log-suppressions/00000000-0000-0000-0000-000000000001/revoke");
@@ -194,6 +199,7 @@ describe("log finding suppression in the findings panel", () => {
       expect((screen.getByRole("radio", { name: /These devices/ }) as HTMLInputElement).checked).toBe(true);
       fireEvent.click(choice);
       fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "known noise on every unit" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Review" }));
       const text = screen.getByTestId("suppress-confirm-text").textContent ?? "";
       expect(text).toContain("whole cohort (Check Point, log source cp messages)");
@@ -201,6 +207,7 @@ describe("log finding suppression in the findings panel", () => {
       expect(text).toContain("devices that join it later are covered too");
       expect(text).toContain("stays created and counted");
       expect(calls.posts).toEqual([]);
+      await waitFor(() => expect(screen.getByRole("button", { name: "Confirm suppression" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
       await waitFor(() => expect(calls.posts).toHaveLength(1));
       expect(calls.posts[0].body).toEqual({ rule_key: "hw.edac.ce", scope: "COHORT", vendor: "check_point", source_key: "cp_messages", days: 14, reason: "known noise on every unit" });
@@ -212,8 +219,10 @@ describe("log finding suppression in the findings panel", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Suppress this rule on this device" }));
       await screen.findByRole("radio", { name: /All devices of this vendor/ });
       fireEvent.change(screen.getByLabelText("Suppression reason"), { target: { value: "noise" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Review" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Review" }));
       expect(screen.getByTestId("suppress-confirm-text").textContent).toContain("on this device for 14 days");
+      await waitFor(() => expect(screen.getByRole("button", { name: "Confirm suppression" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Confirm suppression" }));
       await waitFor(() => expect(calls.posts).toHaveLength(1));
       expect(calls.posts[0].body).toEqual({ rule_key: "hw.edac.ce", device_ids: [DEVICE], days: 14, reason: "noise" });

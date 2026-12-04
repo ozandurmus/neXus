@@ -52,6 +52,7 @@ it("runs a gated read, validates parameters, copies output and filters history b
   fireEvent.click(screen.getByRole("button", { name: "Interface details show interface <name>" }));
   fireEvent.change(screen.getByLabelText("Parameter"), { target: { value: "bad;token" } });
   expect(screen.getByRole("button", { name: "Run read" })).toBeDisabled();
+  await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "View" }));
   expect(await screen.findByText("Previous diagnostic output")).toBeInTheDocument();
   expect(within(screen.getByRole("table")).getByText("ACTOR-01")).toBeInTheDocument();
@@ -74,6 +75,7 @@ it("searches masked names and vendors and groups sorted devices with vendor filt
 });
 it("uses inventoried VS identifiers without normalizing them and never shows a free parameter for vsenv", async () => {
   const calls = setup();
+  await waitFor(() => expect(screen.getByRole("button", { name: "FW-BRAVO-02 VS 001" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "FW-BRAVO-02 VS 001" }));
   expect(screen.getByLabelText("Virtual system")).toHaveValue("001");
   expect(screen.queryByLabelText("Parameter")).not.toBeInTheDocument();
@@ -95,6 +97,7 @@ it("honors server canExecute while retaining masked history and has no client ro
   fireEvent.click(await screen.findByRole("button", { name: "FW-TANGO-04" }));
   fireEvent.click(screen.getByRole("button", { name: "System status get system status" }));
   expect(screen.queryByRole("button", { name: "Run read" })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "View" }));
   expect(await screen.findByText("Masked")).toBeInTheDocument();
   const source = readFileSync("src/screens/DiagnosticPanel.tsx", "utf8");

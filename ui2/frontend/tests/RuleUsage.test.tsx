@@ -132,6 +132,7 @@ describe("Rule object usage: mode switch", () => {
     window.history.replaceState(null, "", "/?screen=rule_usage&mode=policy&policy_id=p1");
     render(<RuleUsageScreen />);
     await prepareUpload();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenCalledWith("p1", expect.any(File), { source: "src", destination: "dst", port: "dstport", protocol: "proto" }));
     expect(getPolicy).not.toHaveBeenCalled();
@@ -179,6 +180,7 @@ describe("Rule object usage: the rule of a One rule upload", () => {
     fireEvent.change(screen.getByRole("combobox", { name: /Rule/ }), { target: { value: "  UID-0007  " } });
     expect(document.querySelector("[data-rule-choice]")).toHaveAttribute("data-rule-choice", "pasted");
     expect(document.querySelector("[data-rule-choice]")).toHaveTextContent("must match exactly one rule");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenCalledWith("p1", expect.any(File), expect.objectContaining({ ruleId: "UID-0007" })));
   });
@@ -191,6 +193,7 @@ describe("Rule object usage: the rule of a One rule upload", () => {
     render(<PolicyOfflineTab policy="p1" mode="rule" openRule={vi.fn()} />);
     await prepareUpload();
     fireEvent.change(screen.getByRole("combobox", { name: /Rule/ }), { target: { value: "UID-0007" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     const alert = await screen.findByRole("alert");
     expect(alert).toHaveTextContent(words); expect(alert).toHaveTextContent("Nothing was analysed."); expect(alert).not.toHaveTextContent("Upload rejected");
@@ -389,6 +392,7 @@ describe("Rule object usage: stored analyses of both modes", () => {
     await openStored(/FILE-BRAVO.*One rule/);
     expect(await screen.findByRole("region", { name: "Rule object usage result" })).toBeInTheDocument();
     expect(screen.queryByRole("region", { name: "Whole policy result" })).toBeNull(); expect(screen.queryByRole("note")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Delete stored analysis" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Delete stored analysis" }));
     await waitFor(() => expect(deleteOfflineAnalysis).toHaveBeenCalledWith("a2"));
   });

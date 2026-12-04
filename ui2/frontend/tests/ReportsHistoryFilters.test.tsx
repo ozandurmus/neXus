@@ -55,6 +55,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("Reports history filters", () => {
   async function openHistory() {
     render(<ReportsScreen />);
+    await waitFor(() => expect(screen.getByRole("tab", { name: "History" })).toBeEnabled());
     fireEvent.click(screen.getByRole("tab", { name: "History" }));
     await screen.findByRole("table", { name: "Report history" });
   }

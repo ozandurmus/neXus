@@ -14,6 +14,7 @@ it("shows the warning and masked certificate and accepts the exact observed entr
   render(<HttpsCertificatePanel deviceId="device-1" />);
   expect(await screen.findByText(/Certificate changed/)).toBeInTheDocument();
   expect(screen.getByText("Subject CN: FW-TANGO-04")).toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Accept new certificate" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Accept new certificate" }));
   await waitFor(() => expect(api.acceptHttpsCertificate).toHaveBeenCalledWith("device-1", "pending-1"));
   await waitFor(() => expect(api.getHttpsCertificate).toHaveBeenCalledTimes(2));
