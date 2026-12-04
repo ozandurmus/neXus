@@ -1541,8 +1541,8 @@ UPDATE jobs SET state='CANCELLED',outcome='CANCELLED' WHERE state='REQUESTED';
 DO $$ BEGIN
  IF to_regclass('module_runtime_control') IS NOT NULL THEN
   -- Self-owned modules (V154 packet_analysis) are never handed to the general worker.
-  UPDATE module_runtime_control SET effective_owner=CASE WHEN module='packet_analysis' THEN module ELSE 'general' END,
-   fallback_enabled=(module<>'packet_analysis'),
+  UPDATE module_runtime_control SET effective_owner=CASE WHEN module IN ('packet_analysis','script_runner') THEN module ELSE 'general' END,
+   fallback_enabled=(module NOT IN ('packet_analysis','script_runner')),
    generation=generation+1,owner_instance=NULL,owner_heartbeat_at=NULL,
    drain_requested=FALSE,drain_generation=drain_generation+1,drain_ack_at=NULL,drain_ack_generation=NULL;
   DELETE FROM endpoint_admission;
@@ -1608,7 +1608,7 @@ def assert_module_claims(repo, workers):
              if c.get("args", [])[:1] == ["worker"]}
     if not {"general", "policy"}.issubset(roles):
         raise RuntimeError("Preview lacks a required claim owner pod")
-    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis"} & roles))
+    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis", "script_runner"} & roles))
     def db(sql):
         return k(NS, "exec", "-i", preview_name("ui2-preview-db"), "--", "sh", "-c",
                  PG_ENV + "exec psql -XqAt --set=ON_ERROR_STOP=1 -d ui2", input=sql)
@@ -1661,6 +1661,10 @@ def assert_module_claims(repo, workers):
         result = db("BEGIN;SELECT pg_advisory_xact_lock(294611);"
             "SELECT set_config('app.actor_fingerprint','system:preview',true);"
             "SELECT set_config('app.action_id','preview_claim_assertion',true);"
+            # Isolate from scheduler rows ui2-service enqueued since the reset; all rolled back below.
+            "UPDATE jobs SET state='CANCELLED',outcome='CANCELLED' WHERE state='REQUESTED';"
+            "UPDATE jobs SET state='OUTCOME_UNKNOWN',outcome='OUTCOME_UNKNOWN' WHERE state IN ('CLAIMED','EXECUTING');"
+            "DELETE FROM runtime_task_lease;"
             "DO $$ DECLARE instance TEXT; capability TEXT := '" + capability + "'; claimed TEXT; epoch BIGINT; BEGIN "
             "SELECT r.owner_instance INTO STRICT instance FROM module_runtime_control m "
             "JOIN module_runtime_control r ON r.module=m.effective_owner WHERE m.module=ui2_job_module(capability) "
