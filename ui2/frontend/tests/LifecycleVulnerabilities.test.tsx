@@ -293,6 +293,7 @@ describe("Fleet tab: the Vulnerabilities cell", () => {
     Object.defineProperty(URL, "createObjectURL", { configurable: true, writable: true, value: createUrl });
     Object.defineProperty(URL, "revokeObjectURL", { configurable: true, writable: true, value: revokeUrl });
     const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+    await waitFor(() => expect(screen.getByRole("button", { name: "Export lifecycle CSV" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Export lifecycle CSV" }));
     expect(createUrl).toHaveBeenCalledTimes(1);
     const exportedBlob = (createUrl.mock.calls[0] as unknown as [Blob])[0];
@@ -663,6 +664,7 @@ describe("proposed Check Point fix rules (contract A.9)", () => {
   it("asks before it confirms, sends the identifying values and re-reads", async () => {
     await open([rule()], true);
     vi.mocked(api.decideLifecycleFixRule).mockResolvedValue({ advisory_id: cp.advisory_id, product_key: "checkpoint:gaia-gateway", train: "R81.20", take: 166, state: "CONFIRMED" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Confirm rule" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Confirm rule" }));
     expect(api.decideLifecycleFixRule).not.toHaveBeenCalled();
     expect(screen.getByRole("alert")).toHaveTextContent("Devices of R81.20 below this take will be judged affected");
@@ -674,6 +676,7 @@ describe("proposed Check Point fix rules (contract A.9)", () => {
 
   it("cancel sends nothing; reject asks too", async () => {
     await open([rule()], true);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject rule" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Reject rule" }));
     expect(screen.getByRole("alert")).toHaveTextContent("will then be shown as could not be judged");
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
@@ -684,6 +687,7 @@ describe("proposed Check Point fix rules (contract A.9)", () => {
   it("says a stale refusal in words and re-reads", async () => {
     await open([rule()], true);
     vi.mocked(api.decideLifecycleFixRule).mockRejectedValue({ status: 409, body: { code: "FIX_RULE_STALE", error: "FIX_RULE_STALE" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: "Reject rule" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Reject rule" }));
     fireEvent.click(screen.getByRole("button", { name: "Yes, reject rule" }));
     expect(await screen.findByText(/changed since this list was read/)).toBeInTheDocument();

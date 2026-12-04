@@ -228,6 +228,7 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     stubPolicyInstallFetch();
     render(<PolicyInstallMonitoringPanel />);
     const table = await screen.findByRole("table", { name: "Policy installation status table" });
+    await waitFor(() => expect(within(table).getByText("FW-SIERRA-03 (VS 3)")).toBeEnabled());
     fireEvent.click(within(table).getByText("FW-SIERRA-03 (VS 3)"));
     const drawer = await screen.findByTestId("policy-install-row-drawer");
     expect(within(drawer).getAllByText("UNKNOWN").length).toBeGreaterThan(0);

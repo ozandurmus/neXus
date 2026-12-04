@@ -55,6 +55,7 @@ describe("NotificationSettingsPanel", () => {
     expect(screen.getByRole("radio", { name: "Raw" })).not.toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "Raw" }));
     expect(screen.getByText(/real hostnames leave this appliance/)).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ notification_identity: "raw" })));
     unmount();
@@ -70,6 +71,7 @@ describe("NotificationSettingsPanel", () => {
     const combined = await screen.findByRole("radio", { name: "One combined mail per cycle (recommended)" });
     expect(combined).toBeChecked();
     fireEvent.click(screen.getByRole("radio", { name: "One mail per notification type" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ mail_mode: "per_type" })));
   });
@@ -95,6 +97,7 @@ describe("NotificationSettingsPanel", () => {
       expect(await screen.findByRole("option", { name: /Mail relay login \(ref-mail · relay-user\)/ })).toBeInTheDocument();
       expect(screen.queryByRole("option", { name: /Jump key/ })).toBeNull();
       fireEvent.click(screen.getByRole("option", { name: "None (no login)" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(api.save).toHaveBeenCalled());
       expect(api.save.mock.calls[0][0].smtp_credential_ref ?? null).toBeNull();
@@ -107,6 +110,7 @@ describe("NotificationSettingsPanel", () => {
       fireEvent.mouseDown(await screen.findByLabelText("Relay credential"));
       fireEvent.click(await screen.findByRole("option", { name: /Mail relay login/ }));
       expect(screen.queryByTestId("relay-credential-starttls-warning")).toBeNull();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       await waitFor(() => expect(api.save).toHaveBeenCalledWith(expect.objectContaining({ smtp_credential_ref: "ref-mail" })));
       await screen.findByText("Notification settings saved.");
@@ -121,6 +125,7 @@ describe("NotificationSettingsPanel", () => {
       render(<NotificationSettingsPanel />);
       expect(await screen.findByTestId("relay-credential-starttls-warning")).toHaveTextContent("Relay credential needs STARTTLS");
       expect(screen.getByText(/Mail relay login \(ref-mail/)).toBeInTheDocument();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Save" }));
       expect(await screen.findByText(/relay credential does not exist in the credential store/, { selector: ".MuiFormHelperText-root" })).toBeInTheDocument();
     });

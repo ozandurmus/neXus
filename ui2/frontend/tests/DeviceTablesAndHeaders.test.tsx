@@ -39,20 +39,22 @@ const iface = (name: string, kind = "physical") => ({ name, kind, state: "up", v
 describe("F-15: the routing tab pages at 50", () => {
   const contexts = [{ context: "physical", vs_name: null, ha: null, interfaces: [], routes: Array.from({ length: 371 }, (_, i) => route(i)) }] as unknown as InventoryContext[];
 
-  it("lists 50 of 371 routes with a page counter and reaches every route", () => {
+  it("lists 50 of 371 routes with a page counter and reaches every route", async () => {
     render(as(null, <RoutesPanel contexts={contexts} member={{ device_id: "d1", hostname: "FW-TANGO-01" }} />));
     expect(ROUTES_PAGE_SIZE).toBe(50);
     expect(screen.getByText("Routing table · 371 routes")).toBeInTheDocument();
     expect(screen.getByText("1–50 of 371")).toBeInTheDocument();
     expect(screen.getAllByRole("row").slice(1)).toHaveLength(50);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     for (let page = 2; page <= 8; page++) fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(screen.getByText("351–371 of 371")).toBeInTheDocument();
     expect(screen.getAllByRole("row").slice(1)).toHaveLength(21);
     expect(screen.getByRole("button", { name: "Go to next page" })).toBeDisabled();
   });
 
-  it("filters across every route, not just the page, and starts again at page 1", () => {
+  it("filters across every route, not just the page, and starts again at page 1", async () => {
     render(as(null, <RoutesPanel contexts={contexts} member={{ device_id: "d1", hostname: "FW-TANGO-01" }} />));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(screen.getByText("51–100 of 371")).toBeInTheDocument();
     fireEvent.change(screen.getByPlaceholderText("Filter routes..."), { target: { value: "198.51.100.249" } });
@@ -281,6 +283,7 @@ describe("P0-3B: a selected virtual system scopes the pane", () => {
     expect(screen.getByRole("combobox", { name: "Switch virtual system" })).toBeInTheDocument();
     // moving to a sibling updates the caller's selection and the pane
     fireEvent.mouseDown(screen.getByRole("combobox", { name: "Switch virtual system" }));
+    await waitFor(() => expect(screen.getByRole("option", { name: "VS-ROMEO-01-12" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("option", { name: "VS-ROMEO-01-12" }));
     expect(onSelectVs).toHaveBeenCalledWith("VS-ROMEO-01-12");
     expect(await screen.findByRole("heading", { name: "CLS-ROMEO-01 › VS-ROMEO-01-12" })).toBeInTheDocument();

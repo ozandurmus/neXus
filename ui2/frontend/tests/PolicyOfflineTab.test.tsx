@@ -66,7 +66,9 @@ it("accepts a .csv.gz file, previews its decompressed head and still refuses oth
   fireEvent.change(input, { target: { files: [gzFile()] } });
   await screen.findByRole("table", { name: "CSV preview, first 20 rows" });
   expect(screen.getByText("192.0.2.8")).toBeInTheDocument(); expect(document.querySelector("[data-preview-note]")).toBeNull();
-  fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+  fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
   await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenCalledWith("p1", expect.objectContaining({ name: "log.csv.gz" }), { source: "src", destination: "dst", port: "dstport", protocol: "proto" }));
   for (const name of ["log.txt", "log.csv.gz.exe", "log.gz"]) {
     fireEvent.change(input, { target: { files: [new File(["x"], name)] } });
@@ -91,7 +93,9 @@ it("falls back to typing the column names when the browser cannot preview a comp
     for (const [label, value] of [["Source IP", "src"], ["Destination IP", "dst"], ["Destination port", "dstport"], ["Protocol", "proto"]])
       fireEvent.change(screen.getByRole("textbox", { name: new RegExp(`^${label}`) }), { target: { value } });
     await waitFor(() => expect(screen.getByLabelText(/I confirm the mapping/)).toBeEnabled());
-    fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+    fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadOfflineAnalysis).toHaveBeenLastCalledWith("p1", expect.objectContaining({ name: "LOG.CSV.GZ" }), { source: "src", destination: "dst", port: "dstport", protocol: "proto" }));
   }
 });
@@ -133,11 +137,14 @@ it("admin confirms mapping, sees progress, uploads once and deletes the stored a
   fireEvent.change(await screen.findByLabelText("SIEM CSV file"), { target: { files: [file("src,dst,dstport,proto\n192.0.2.8,198.51.100.8,443,tcp\n")] } });
   await screen.findByRole("table", { name: "CSV preview, first 20 rows" });
   expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeDisabled();
-  fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+  fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
   expect(await screen.findByText(/Processing/)).toBeInTheDocument(); expect(uploadOfflineAnalysis).toHaveBeenCalledTimes(1);
   expect(uploadOfflineAnalysis).toHaveBeenCalledWith("p1", expect.any(File), { source: "src", destination: "dst", port: "dstport", protocol: "proto" });
   resolve({ id: "a1" }); await screen.findByRole("region", { name: "Whole policy result" });
   expect(screen.queryByRole("table", { name: "CSV preview, first 20 rows" })).not.toBeInTheDocument();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Delete stored analysis" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Delete stored analysis" })); await waitFor(() => expect(deleteOfflineAnalysis).toHaveBeenCalledWith("a1"));
   await waitFor(() => expect(screen.queryByRole("region", { name: "Whole policy result" })).not.toBeInTheDocument());
 });
@@ -150,7 +157,9 @@ it("invalid mapping stays disabled and failed uploads never show a fabricated re
   await screen.findByRole("table", { name: "CSV preview, first 20 rows" }); expect(screen.getByLabelText(/I confirm the mapping/)).toBeDisabled();
   fireEvent.change(input, { target: { files: [file("src,dst,dstport,proto\n192.0.2.8,198.51.100.8,443,tcp\n")] } });
   await waitFor(() => expect(screen.getByLabelText(/I confirm the mapping/)).toBeEnabled());
-  fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+  fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("CSV_ROW_LIMIT"); expect(screen.queryByRole("region", { name: "Whole policy result" })).not.toBeInTheDocument();
 });
 it("reads the bulkhead's 503 POLICY_BUSY as a wait on upload and on the stored list, never as a rejected CSV", async () => {
@@ -161,7 +170,9 @@ it("reads the bulkhead's 503 POLICY_BUSY as a wait on upload and on the stored l
   const input = await screen.findByLabelText("SIEM CSV file");
   fireEvent.change(input, { target: { files: [file("src,dst,dstport,proto\n192.0.2.8,198.51.100.8,443,tcp\n")] } });
   await waitFor(() => expect(screen.getByLabelText(/I confirm the mapping/)).toBeEnabled());
-  fireEvent.click(screen.getByLabelText(/I confirm the mapping/)); fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
+  fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
+  fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
   const alert = await screen.findByRole("alert");
   expect(alert).toHaveTextContent("Policy analysis is busy; retry in a few seconds."); expect(alert).not.toHaveTextContent(/rejected/);
   view.unmount();

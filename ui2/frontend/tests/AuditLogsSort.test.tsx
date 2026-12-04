@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -30,6 +30,7 @@ describe("audit logs column sort (Product Owner, 2026-11-04)", () => {
     fireEvent.click(header("Actor"));
     expect(header("Actor").closest("th")).toHaveAttribute("aria-sort", "ascending");
     expect(actors()).toEqual(Array.from({ length: 10 }, (_, i) => `operator-${i + 1}`));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(screen.getByText("11–20 of 25")).toBeInTheDocument();
     expect(actors()).toEqual(Array.from({ length: 10 }, (_, i) => `operator-${i + 11}`));

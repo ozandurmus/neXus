@@ -431,6 +431,7 @@ describe("ScriptExecutionPanel notification option and run history outcome", () 
 
     fireEvent.change(editScheduleInput, { target: { value: "0 0 2 * * *" } });
     expect(saveSettingsBtn).toBeDisabled();
+    await waitFor(() => expect(within(editor).getByRole("button", { name: "Clear schedule" })).toBeEnabled());
     fireEvent.click(within(editor).getByRole("button", { name: "Clear schedule" }));
     expect(within(editor).queryByText(sixFieldError)).not.toBeInTheDocument();
     expect(saveSettingsBtn).not.toBeDisabled();

@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck } from "../src/auth/adminApi";
 import { HaReadinessList, primaryReasonWord } from "../src/screens/HaReadinessList";
@@ -123,15 +123,17 @@ it("a NOT_READY chassis is blocked, is not 'Can fail over' for its READY virtual
   expect(within(row("Virtual System VS-ALPHA-13")).getByRole("button", { name: "Fail over VS Virtual System VS-ALPHA-13" })).toBeInTheDocument();
 });
 
-it("a READY chassis offers Fail over VS0 in either mode and, apart from it, Fail over all VS; VS0 and the sequence are independent (PO 2026-11-23)", () => {
+it("a READY chassis offers Fail over VS0 in either mode and, apart from it, Fail over all VS; VS0 and the sequence are independent (PO 2026-11-23)", async () => {
   const vs = (n: number) => ({ ...summary("CLS-ALPHA-01", "READY"), unitId: `opaque-vs-${n}`, unitKind: "VIRTUAL_SYSTEM" as const, virtual_system: `VS-ALPHA-${n}` });
   const base = { ...summary("CLS-ALPHA-01", "READY"), unitKind: "VSX_CHASSIS" as const, sequenceAction: "FAILOVER_ALL_VIRTUAL_SYSTEMS" as const };
   for (const chassisMode of ["HA", "VSLS"] as const) {
     const { onFailover, unmount } = setup({ rows: { ...rows, "CLS-ALPHA-01": [{ ...base, chassisMode, chassisAction: "FAILOVER" as const }, vs(1), vs(2)] } });
+    await waitFor(() => expect(within(row("CLS-ALPHA-01")).getByRole("button", { name: "Fail over VS0 CLS-ALPHA-01" })).toBeEnabled());
     fireEvent.click(within(row("CLS-ALPHA-01")).getByRole("button", { name: "Fail over VS0 CLS-ALPHA-01" }));
     expect(onFailover).toHaveBeenCalledWith("CLS-ALPHA-01", base.unitId);
     const all = within(row("CLS-ALPHA-01")).getByRole("button", { name: "Fail over all VS (2) CLS-ALPHA-01" });
     expect(all).toHaveAttribute("title", expect.stringContaining("one after another"));
+    await waitFor(() => expect(all).toBeEnabled());
     fireEvent.click(all);
     expect(onFailover).toHaveBeenCalledTimes(2);
     unmount();
@@ -214,10 +216,11 @@ it("an unknown cluster with no unit row says 'Never checked'", () => {
   expect(within(unknown).queryByRole("button", { name: /Run pre-checks/ })).toBeNull();
 });
 
-it("Run pre-checks on an unknown unit calls onRun", () => {
+it("Run pre-checks on an unknown unit calls onRun", async () => {
   const unknown = summary("CLS-CHARLIE-03", null);
   const { onRun } = setup({ rows: { ...rows, "CLS-CHARLIE-03": [unknown] } });
   fireEvent.click(segment("Unknown", 1));
+  await waitFor(() => expect(within(row("CLS-CHARLIE-03")).getByRole("button", { name: "Run pre-checks CLS-CHARLIE-03" })).toBeEnabled());
   fireEvent.click(within(row("CLS-CHARLIE-03")).getByRole("button", { name: "Run pre-checks CLS-CHARLIE-03" }));
   expect(onRun).toHaveBeenCalledWith(unknown);
 });

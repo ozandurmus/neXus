@@ -23,6 +23,7 @@ it("security_admin releases with a mandatory reason and sends nothing else", asy
   api.incidents.mockResolvedValueOnce({ canRelease: true, roleNote: null, incidents: [incident] })
     .mockResolvedValue({ canRelease: true, roleNote: null, incidents: [] });
   view({ onReleased });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release incident" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
   const confirm = screen.getByRole("button", { name: "Release" });
   expect(confirm).toBeDisabled();
@@ -40,8 +41,10 @@ it("a refused release shows the server code and keeps the dialog open", async ()
   api.incidents.mockResolvedValue({ canRelease: true, roleNote: null, incidents: [incident] });
   api.release.mockRejectedValue({ body: { code: "RUN_STILL_OWNED" } });
   view();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release incident" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
   fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Reviewed" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Release" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("RUN_STILL_OWNED");
   expect(screen.getByRole("dialog")).toBeInTheDocument();
@@ -78,8 +81,10 @@ it("a code-less refusal shows the server's error and the HTTP status", async () 
   api.incidents.mockResolvedValue({ canRelease: true, roleNote: null, incidents: [incident] });
   api.release.mockRejectedValue({ status: 403, body: { error: "ACTION_MAPPING_REQUIRED" } });
   view();
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release incident" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
   fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Reviewed" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Release" }));
   expect(await screen.findByRole("alert")).toHaveTextContent("ACTION_MAPPING_REQUIRED (HTTP 403)");
 });
@@ -93,8 +98,10 @@ it("words the opening time in display time and labels the reference as the incid
 it("uses the screen's one read when it is handed in, and asks it to reload after a release", async () => {
   const reload = vi.fn(), onReleased = vi.fn();
   render(<ThemeProvider theme={m3Theme}><FailoverIncidentsPanel onReleased={onReleased} shared={{ data: { canRelease: true, roleNote: null, incidents: [incident] }, reload }} /></ThemeProvider>);
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release incident" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "Release incident" }));
   fireEvent.change(screen.getByLabelText(/Reason/), { target: { value: "Verified out of band" } });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Release" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Release" }));
   await waitFor(() => expect(reload).toHaveBeenCalledTimes(1));
   expect(api.incidents).not.toHaveBeenCalled();

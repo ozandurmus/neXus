@@ -246,6 +246,7 @@ it("exports the whole filtered list as policy-insights.csv for the current type,
   const { fetchMock } = mount();
   await screen.findByLabelText("Package counts");
   const anchorClick = click.mock.contexts;
+  await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
   expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v2/policy/policies/p1/insights.csv?type=&grade=&days=90"), { credentials: "include" });
@@ -257,6 +258,7 @@ it("exports the whole filtered list as policy-insights.csv for the current type,
   fireEvent.click(await screen.findByRole("option", { name: /^PROVEN/ }));
   await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("type=I1&grade=PROVEN&days=90"), expect.anything()));
   await screen.findByRole("button", { name: "Export CSV" });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
   expect(fetchMock).toHaveBeenLastCalledWith("/api/v2/policy/policies/p1/insights.csv?type=I1&grade=PROVEN&days=90", { credentials: "include" });
@@ -273,6 +275,7 @@ it("shows an error line when the export request fails, and keeps the list", asyn
   vi.stubGlobal("fetch", fetchMock);
   render(<ThemeProvider theme={m3Theme}><PolicyInsightsTab policy="p1" openRule={vi.fn()} /></ThemeProvider>);
   await screen.findByLabelText("Package counts");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   const alert = await screen.findByText(/busy|could not be exported/i);
   expect(alert).toBeInTheDocument();

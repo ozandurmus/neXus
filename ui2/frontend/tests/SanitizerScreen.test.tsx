@@ -71,6 +71,7 @@ describe("Data Sanitizer screen", () => {
       file_type: null, created_at: "2026-10-16T08:00:00Z", finished_at: "2026-10-16T08:00:01Z", input_bytes: 10, output_bytes: null,
       counts: {}, failure_reason: "UNSUPPORTED_BINARY", output_state: "NONE" });
     themed();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Revert" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Revert" }));
     fireEvent.change(screen.getByLabelText("Sanitize job id (optional)"), { target: { value: JOB } });
     expect(screen.queryByLabelText("Use every vault, not only my jobs")).not.toBeInTheDocument();
@@ -86,6 +87,7 @@ describe("Data Sanitizer screen", () => {
       file_type: null, created_at: "2026-10-16T08:00:00Z", finished_at: null, input_bytes: 10, output_bytes: null, counts: {},
       failure_reason: null, output_state: "PENDING" });
     themed();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Revert" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Revert" }));
     fireEvent.click(screen.getByLabelText("Use every vault, not only my jobs"));
     drop(screen.getByRole("button", { name: "Drop a file here or choose one" }), new File(["x"], "back.txt"));

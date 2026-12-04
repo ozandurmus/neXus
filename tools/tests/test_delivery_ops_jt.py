@@ -185,6 +185,18 @@ def test_jt_runs_gradle_without_a_daemon_and_fails_a_vitest_crash(ops):
     assert recorded and all(c.startswith("--no-daemon ") for c in recorded), recorded
 
 
+def test_jt_exports_the_test_time_scale_to_every_gradle_call_unless_the_caller_set_one(ops):
+    """Class 12: the Mac pretest path runs Gradle with UI2_TEST_TIME_SCALE=4 (the HOST-A pod already does)."""
+    calls = ops.tmp / "scale.calls"
+    wt = jt_worktree(ops, f'echo "scale=$UI2_TEST_TIME_SCALE" >> "{calls}"; exit 0')
+    scope = json.dumps({"scope": "scoped", "gradle_tasks": [":service:test"], "frontend": False})
+    ops.bash(f'bash "{OPS}/jt.sh" "{wt}" \'{scope}\' ""')       # no base ref: the reader test runs as well
+    assert calls.read_text().split() == ["scale=4", "scale=4"]
+    calls.unlink()
+    ops.bash(f'bash "{OPS}/jt.sh" "{wt}" \'{scope}\' ""', extra_env={"UI2_TEST_TIME_SCALE": "7"})
+    assert set(calls.read_text().split()) == {"scale=7"}
+
+
 def test_jt_skips_the_reader_test_when_the_ref_shows_no_project_change_and_skips_frontend_when_scoped_out(ops):
     calls = ops.tmp / "gradle.calls"
     wt = jt_worktree(ops, f'echo "$@" >> "{calls}"; exit 0')

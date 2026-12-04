@@ -29,6 +29,7 @@ beforeEach(() => { vi.resetAllMocks(); api.resume.mockResolvedValue({ runId: "ru
 
 it("offers the button to an allowed role and confirms with the contract text, reason and incident id", async () => {
   const changed = show(run(eligible));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Resume return step" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Resume return step" }));
   expect(screen.getByText("Resume the return step of this failover run?")).toBeInTheDocument();
   expect(screen.getByText(/Run run-opaque on CLS-ROMEO-01 stopped after clusterXL_admin down \(TRAFFIC_BELOW_TOLERANCE\)\. FW-ROMEO-01 is down by admin and FW-ROMEO-02 carries the traffic\./)).toBeInTheDocument();
@@ -47,6 +48,7 @@ it("offers the button to an allowed role and confirms with the contract text, re
 
 it("inside business hours the request needs its own acknowledgement", async () => {
   show(run({ ...eligible, businessHoursInside: true }));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Resume return step" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Resume return step" }));
   fireEvent.change(screen.getByLabelText(/Work log note/), { target: { value: "Return" } });
   const confirm = screen.getAllByRole("button", { name: "Resume return step" }).at(-1)!;
@@ -73,8 +75,10 @@ it("operator and aiview see state only; a refusal is shown in plain words", () =
 it("a server refusal on confirm is shown in plain words and nothing else is requested", async () => {
   api.resume.mockRejectedValue({ body: { code: "INCIDENT_MISMATCH" } });
   show(run(eligible));
+  await waitFor(() => expect(screen.getByRole("button", { name: "Resume return step" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Resume return step" }));
   fireEvent.change(screen.getByLabelText(/Work log note/), { target: { value: "Return" } });
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Resume return step" }).at(-1)!).toBeEnabled());
   fireEvent.click(screen.getAllByRole("button", { name: "Resume return step" }).at(-1)!);
   expect(await screen.findByText(/the incident changed since this page was loaded/)).toBeInTheDocument();
   expect(api.resume).toHaveBeenCalledTimes(1);
@@ -85,10 +89,12 @@ it("a second administrator approves a pending two-person resume with the same te
   show(run({ ...eligible, eligible: false, canResume: false, refusal: "RESUME_ALREADY_USED", resumeId: "resume-opaque",
     state: "PENDING_APPROVAL", step: "PENDING_APPROVAL", policy: "OPERATION_ADMIN_TWO_PERSON", canApprove: true, businessHoursInside: true }));
   expect(screen.getByRole("status")).toHaveTextContent("Resume awaiting second approval");
+  await waitFor(() => expect(screen.getByRole("button", { name: "Approve resume" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Approve resume" }));
   expect(screen.getByText(/FW-ROMEO-01 is down by admin and FW-ROMEO-02 carries the traffic/)).toBeInTheDocument();
   expect(screen.queryByLabelText(/Work log note/)).toBeNull();
   fireEvent.click(screen.getByRole("checkbox"));
+  await waitFor(() => expect(screen.getAllByRole("button", { name: "Approve resume" }).at(-1)!).toBeEnabled());
   fireEvent.click(screen.getAllByRole("button", { name: "Approve resume" }).at(-1)!);
   await waitFor(() => expect(api.approve).toHaveBeenCalledWith("run-opaque", "resume-opaque", true));
 });

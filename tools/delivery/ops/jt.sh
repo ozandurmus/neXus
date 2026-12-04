@@ -19,6 +19,10 @@
 # which the ship runner's blame reads (lane G1616). Unset: nothing is written.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 JT_TMP=${NEXUS_JT_TMP:-/tmp}
+# Ship failure class 12: every test time bound is multiplied by this factor (ui2/test-support, TestTimeouts.scaled), so a
+# pretest that runs under CPU contention does not fail a bound that only a loaded host exceeds. The HOST-A pod already sets
+# it; the Mac path sets it here so both pretest paths agree. An explicit value in the environment wins.
+export UI2_TEST_TIME_SCALE=${UI2_TEST_TIME_SCALE:-4}
 
 # Class 21 (G1611): a Gradle run on the Mac takes the one Mac Gradle slot (ops_lib.sh) -- jt.sh runs it only when HOST-A
 # could not (carrier=mac-fallback) or for the small ProjectPlanReaderTest of the Mac path; never beside another Gradle.

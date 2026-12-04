@@ -147,6 +147,7 @@ describe("Cutover new assessment on 409 TOPOLOGY_NOT_BUILT", () => {
     fireEvent.change(within(panel).getByLabelText("Traffic-log CSV files"), { target: { files: [file] } });
     await waitFor(() => expect(within(panel).getByLabelText(/I confirm the column mappings/)).toBeEnabled());
     fireEvent.click(within(panel).getByLabelText(/I confirm the column mappings/));
+    await waitFor(() => expect(within(panel).getByRole("button", { name: "Run assessment" })).toBeEnabled());
     fireEvent.click(within(panel).getByRole("button", { name: "Run assessment" }));
     await within(panel).findByText(/TOPOLOGY_NOT_BUILT/);
     return panel;

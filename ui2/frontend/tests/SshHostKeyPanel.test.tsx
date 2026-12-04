@@ -42,6 +42,7 @@ it("requires the exact attestation text before accepting and refreshes the obser
 it("rejects without changing the pin and displays forced refusal", async () => {
   panel(); await screen.findByRole("button", { name: "Reject" });
   api.get.mockResolvedValue({ mode: "WARN", observations: [{ ...observation, status: "REJECTED", strict_refusal: true }] });
+  await waitFor(() => expect(screen.getByRole("button", { name: "Reject" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Reject" }));
   await waitFor(() => expect(api.reject).toHaveBeenCalledWith("observation-fixture"));
   expect(await screen.findByText(/Strict refusal for this device/)).toBeInTheDocument();
@@ -50,6 +51,7 @@ it("saves strict mode and reports update failures", async () => {
   panel(true, true); const mode = await screen.findByRole("combobox", { name: "Trust mode" });
   fireEvent.mouseDown(mode); fireEvent.click(await screen.findByRole("option", { name: "STRICT" }));
   api.mode.mockRejectedValue(new Error());
+  await waitFor(() => expect(screen.getByRole("button", { name: "Save trust mode" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Save trust mode" }));
   await waitFor(() => expect(api.mode).toHaveBeenCalledWith("STRICT"));
   expect(await screen.findByText(/Unable to update SSH trust/)).toBeInTheDocument();

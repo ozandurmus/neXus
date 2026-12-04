@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -125,14 +125,16 @@ describe("data table", () => {
     expect(within(table).getAllByText("Enrolled")).toHaveLength(3);
   });
 
-  it("puts row actions behind a ⋮ menu and pages with 1–50 of N", () => {
+  it("puts row actions behind a ⋮ menu and pages with 1–50 of N", async () => {
     const onPage = vi.fn();
     const onSelect = vi.fn();
     wrap(<DataTable ariaLabel="Devices" columns={columns} rows={rows} rowKey={(r) => r.id}
       actions={(r) => [{ label: `Open ${r.name}`, onSelect }]} page={{ offset: 50, size: 50, total: 131, onPage }} />);
     expect(screen.getByText("51–100 of 131")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     expect(onPage).toHaveBeenCalledWith(100);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to previous page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to previous page" }));
     expect(onPage).toHaveBeenCalledWith(0);
     fireEvent.click(screen.getByRole("button", { name: "Actions for row d0" }));
@@ -157,12 +159,14 @@ describe("data table", () => {
   });
 
   // Post-release review 2026-10-20 (N15): the Jobs history runs to hundreds of pages; first/last join the same footer.
-  it("adds first- and last-page buttons only where the caller asks and the total is known", () => {
+  it("adds first- and last-page buttons only where the caller asks and the total is known", async () => {
     const onPage = vi.fn();
     const { unmount } = wrap(<PaginationFooter offset={100} size={50} total={22_917} noun="jobs" jump onPage={onPage} />);
     expect(screen.getByText("101–150 of 22,917 jobs")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to last page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to last page" }));
     expect(onPage).toHaveBeenLastCalledWith(22_900);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to first page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to first page" }));
     expect(onPage).toHaveBeenLastCalledWith(0);
     unmount();

@@ -166,6 +166,7 @@ describe("AddDeviceDialog", () => {
     await openDialogAndFillAddress("192.0.2.10");
 
     vi.useFakeTimers();
+    expect(screen.getByRole("button", { name: "Enrol" })).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
     fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
     await runPolls();
     expect(screen.getByText("Enrolled")).toBeInTheDocument();
@@ -211,6 +212,7 @@ describe("AddDeviceDialog", () => {
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndFillAddress("192.0.2.10");
     vi.useFakeTimers();
+    expect(screen.getByRole("button", { name: "Enrol" })).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
     fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
     await act(async () => { await Promise.resolve(); });
     await act(async () => { await vi.advanceTimersByTimeAsync(22_000); });
@@ -229,6 +231,7 @@ describe("AddDeviceDialog", () => {
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndFillAddress("not-a-real-host");
 
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enrol" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
 
     await waitFor(() => expect(screen.getByText(/ADDRESS_UNRESOLVABLE/)).toBeInTheDocument());
@@ -253,6 +256,7 @@ describe("AddDeviceDialog", () => {
 
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndFillAddress("192.0.2.11");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enrol" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
 
     expect(await screen.findByText("A device is already registered at this address. Open it in Devices, or delete it first to add it again.")).toBeInTheDocument();
@@ -271,6 +275,7 @@ describe("AddDeviceDialog", () => {
 
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndFillAddress("192.0.2.12");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enrol" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
 
     expect(await screen.findByText("The device capability could not be confirmed.")).toBeInTheDocument();
@@ -341,6 +346,7 @@ describe("AddDeviceDialog", () => {
 
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndFillAddress("192.0.2.20");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Enrol" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Enrol" }));
 
     await waitFor(() => expect(screen.getByText("Identity mismatch open")).toBeInTheDocument());
@@ -514,6 +520,7 @@ describe("AddDeviceDialog discovery mode", () => {
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
     vi.useFakeTimers();
+    expect(screen.getByRole("button", { name: "Start discovery" })).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
     fireEvent.click(screen.getByRole("button", { name: "Start discovery" }));
     await runPolls();
     expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument();
@@ -550,6 +557,7 @@ describe("AddDeviceDialog discovery mode", () => {
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
     vi.useFakeTimers();
+    expect(screen.getByRole("button", { name: "Start discovery" })).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
     fireEvent.click(screen.getByRole("button", { name: "Start discovery" }));
     await runPolls();
     expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument();
@@ -596,6 +604,7 @@ describe("AddDeviceDialog discovery mode", () => {
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
     vi.useFakeTimers();
+    expect(screen.getByRole("button", { name: "Start discovery" })).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
     fireEvent.click(screen.getByRole("button", { name: "Start discovery" }));
     await runPolls();
     expect(screen.getByText("CLS-ROMEO-01")).toBeInTheDocument();
@@ -653,6 +662,7 @@ describe("AddDeviceDialog discovery mode", () => {
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
     vi.useFakeTimers();
+    expect(screen.getByRole("button", { name: "Start discovery" })).toBeEnabled();   // fake timers are active: a synchronous check, waitFor would never poll
     fireEvent.click(screen.getByRole("button", { name: "Start discovery" }));
     await runPolls();
     expect(screen.getByText("FW-DELTA-03")).toBeInTheDocument();
@@ -730,6 +740,7 @@ describe("AddDeviceDialog discovery failure class copy", () => {
     }));
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start discovery" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Start discovery" }));
   }
 
@@ -781,12 +792,14 @@ describe("C10 SSH trust enrollment", () => {
     vi.stubGlobal("fetch", fetchMock);
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
+    await waitFor(() => expect(screen.getByRole("button", { name: "SSH trust authorization" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "SSH trust authorization" }));
     const button = screen.getByRole("button", { name: "Authorize SSH trust" });
     expect(button).toBeDisabled();
     fireEvent.change(screen.getByLabelText("Independently verified SHA-256 key (lowercase hex)"), { target: { value: "0".repeat(64) } });
     fireEvent.change(screen.getByLabelText("Key observed at"), { target: { value: "2026-09-01T10:00" } });
     expect(button).toBeDisabled();
+    await waitFor(() => expect(screen.getByLabelText("I independently verified the observed key")).toBeEnabled());
     fireEvent.click(screen.getByLabelText("I independently verified the observed key"));
     expect(button).not.toBeDisabled();
     fireEvent.click(button);
@@ -814,6 +827,7 @@ describe("C10 SSH trust enrollment", () => {
     }));
     render(withTheme(<AddDeviceDialogTrigger />));
     await openDialogAndSwitchToDiscovery("192.0.2.100");
+    await waitFor(() => expect(screen.getByRole("button", { name: "Start discovery" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Start discovery" }));
     await waitFor(() => expect(screen.getByText(new RegExp(copy))).toBeInTheDocument());
     expect(screen.queryByText("192.0.2.100")).not.toBeInTheDocument();

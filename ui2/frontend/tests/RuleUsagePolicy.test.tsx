@@ -129,7 +129,7 @@ describe("whole-policy result: the rule table", () => {
     expect(document.body).not.toHaveTextContent(/Last hit/i);
   });
 
-  it("pages the rules with traffic, most traffic first, and lists the rules without traffic apart", () => {
+  it("pages the rules with traffic, most traffic first, and lists the rules without traffic apart", async () => {
     show();
     expect(bodyRows("Rules with traffic")).toHaveLength(50);
     expect(bodyRows("Rules with traffic")[0]).toHaveTextContent("RULE-ALPHA");
@@ -140,6 +140,7 @@ describe("whole-policy result: the rule table", () => {
     expect(idle).toHaveTextContent("That does not establish an unused rule");
     expect(bodyRows("Rules with no traffic in this sample").map((r) => r.textContent)).toEqual(["7RULE-CHARLIESECTION-BRAVODrop"]);
     expect(document.querySelector('[data-fact="rule-counts"]')).toHaveTextContent("60 rules carried traffic in this period, 1 of them with objects that were never seen. 1 rule carried none.");
+    await waitFor(() => expect(within(screen.getByTestId("rule-usage-rules")).getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(within(screen.getByTestId("rule-usage-rules")).getByRole("button", { name: "Go to next page" }));
     expect(bodyRows("Rules with traffic")).toHaveLength(10);
   });
@@ -273,7 +274,7 @@ describe("whole-policy result: export and masking", () => {
     expect(lines).toHaveLength(4);
   });
 
-  it("hands the table to the viewer as a CSV file built from what is on screen", () => {
+  it("hands the table to the viewer as a CSV file built from what is on screen", async () => {
     const blobs: Blob[] = [];
     const original = { create: URL.createObjectURL, revoke: URL.revokeObjectURL };
     URL.createObjectURL = (blob: Blob | MediaSource) => { blobs.push(blob as Blob); return "blob:synthetic"; };
@@ -281,6 +282,7 @@ describe("whole-policy result: export and masking", () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
     try {
       show();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Export rule table CSV" })).toBeEnabled());
       fireEvent.click(screen.getByRole("button", { name: "Export rule table CSV" }));
       expect(click).toHaveBeenCalledTimes(1); expect(blobs).toHaveLength(1);
       expect(blobs[0].type).toBe("text/csv;charset=utf-8");
@@ -411,6 +413,7 @@ describe("upload: file, columns, analyze", () => {
     await choose(CP);
     await pick(/Destination port/, "service");
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadBoundOfflineAnalysis).toHaveBeenCalledTimes(1));
     // one entry: a digest of the header line and column positions. No header text, no value, no file name.
@@ -426,6 +429,7 @@ describe("upload: file, columns, analyze", () => {
     expect(document.querySelector("[data-columns-state]")).toHaveAttribute("data-columns-state", "confirmed");
     expect(document.querySelector("[data-columns-state]")).toHaveTextContent("same header as an earlier upload · mapping remembered");
     expect(document.querySelector("[data-mapping-editor]")).toBeNull();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     await waitFor(() => expect(uploadBoundOfflineAnalysis).toHaveBeenCalledTimes(2));
     expect(vi.mocked(uploadBoundOfflineAnalysis).mock.calls[1][1]).toEqual(MAPPED);
@@ -441,6 +445,7 @@ describe("upload: file, columns, analyze", () => {
     await choose(CP);
     expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled();
     // the mapping can still be opened and changed; a changed mapping is confirmed again
+    await waitFor(() => expect(screen.getByRole("button", { name: "Change mapping" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Change mapping" }));
     expect(screen.getByRole("table", { name: "CSV preview, first 20 rows" })).toBeInTheDocument();
     await pick(/Count/, "Not mapped");
@@ -471,6 +476,7 @@ describe("upload: file, columns, analyze", () => {
     await choose(CP);
     await pick(/Destination port/, "service");
     fireEvent.click(screen.getByLabelText(/I confirm the mapping/));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Upload and analyze" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Upload and analyze" }));
     const panel = await screen.findByRole("region", { name: "Where the uploaded rows went" });
     expect(panel).toHaveTextContent("no row was attributed to a stored policy");

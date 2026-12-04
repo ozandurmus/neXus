@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
@@ -330,11 +330,13 @@ describe("Zone matrix step 2: Matrix tab and Versions additions", () => {
     expect(within(detail).getByText("Changing the statement, services, severity or reference resets a confirmed reference to proposed.")).toBeInTheDocument();
 
     fireEvent.change(within(detail).getByLabelText("Services"), { target: { value: "TCP/443\ntcp/443-443" } });
+    await waitFor(() => expect(within(detail).getByRole("button", { name: "Save cell" })).toBeEnabled());
     fireEvent.click(within(detail).getByRole("button", { name: "Save cell" }));
     const alert = await within(detail).findByRole("alert");
     expect(within(alert).getByText("Line 1 (TCP/443): must be lowercase canonical form")).toBeInTheDocument();
     expect(within(alert).getByText("Line 2 (tcp/443-443): single port must not be a range")).toBeInTheDocument();
 
+    await waitFor(() => expect(within(detail).getByRole("button", { name: "Use the version default" })).toBeEnabled());
     fireEvent.click(within(detail).getByRole("button", { name: "Use the version default" }));
     expect(await screen.findByText("Cell Z-APP -> Z-DB now uses the version default.")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/api/v2/zone-matrix/draft/cells/clear")?.body).toEqual({
@@ -361,6 +363,7 @@ describe("Zone matrix step 2: Matrix tab and Versions additions", () => {
     expect(within(listbox).getByRole("option", { name: /Allow listed/i })).toBeInTheDocument();
     expect(within(listbox).queryByRole("option", { name: /Allow any/i })).not.toBeInTheDocument();
     fireEvent.click(within(listbox).getByRole("option", { name: /Deny all/i }));
+    await waitFor(() => expect(within(defaultSection).getByRole("button", { name: "Save default" })).toBeEnabled());
     fireEvent.click(within(defaultSection).getByRole("button", { name: "Save default" }));
     expect(await screen.findByText("Version default saved as Deny all (Medium).")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/api/v2/zone-matrix/draft/default")?.body).toEqual({
@@ -372,6 +375,7 @@ describe("Zone matrix step 2: Matrix tab and Versions additions", () => {
     const setsSection = screen.getByRole("region", { name: "Service sets" });
     fireEvent.change(within(setsSection).getByLabelText("Service set name"), { target: { value: "db-ports" } });
     fireEvent.change(within(setsSection).getByLabelText("Service set entries"), { target: { value: "tcp/5432" } });
+    await waitFor(() => expect(within(setsSection).getByRole("button", { name: "Save service set" })).toBeEnabled());
     fireEvent.click(within(setsSection).getByRole("button", { name: "Save service set" }));
     expect(await screen.findByText("Service set db-ports saved to the draft.")).toBeInTheDocument();
     expect(calls.find((c) => c.path === "/api/v2/zone-matrix/draft/service-sets")?.body).toEqual({
@@ -420,10 +424,12 @@ describe("Zone matrix step 2: Matrix tab and Versions additions", () => {
     );
     expect(within(dialog).getByText("DMZ -> APPLICATION")).toBeInTheDocument();
 
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Import template" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Import template" }));
     expect(await within(dialog).findByText("Replace all 3 cells?")).toBeInTheDocument();
     expect(calls[0]?.body).toEqual({ revision: 5, replace: false });
 
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Replace all cells" })).toBeEnabled());
     fireEvent.click(within(dialog).getByRole("button", { name: "Replace all cells" }));
     expect(await screen.findByText("Segmentation template imported into the draft. Every reference field is empty.")).toBeInTheDocument();
     expect(calls[1]?.body).toEqual({ revision: 5, replace: true });
@@ -441,6 +447,7 @@ describe("Zone matrix step 2: Matrix tab and Versions additions", () => {
     render(<ZoneMatrixScreen />);
     const confirmBox = await screen.findByTestId("confirm-reference-box");
     expect(within(confirmBox).getByText("Confirming makes you an editor of this draft; another person must publish it.")).toBeInTheDocument();
+    await waitFor(() => expect(within(confirmBox).getByRole("button", { name: "Confirm reference" })).toBeEnabled());
     fireEvent.click(within(confirmBox).getByRole("button", { name: "Confirm reference" }));
 
     const detail = screen.getByTestId("cell-detail");

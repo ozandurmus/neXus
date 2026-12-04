@@ -788,6 +788,7 @@ describe("Create script, .ps1 and .bat/.cmd refusals, run_as select, new version
     });
 
     // Upload new version (v2)
+    await waitFor(() => expect(screen.getByRole("button", { name: "New version" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "New version" }));
     const versionDialog = await screen.findByRole("dialog", { name: /Upload new version · nightly-health-export/ });
     expect(within(versionDialog).getByTestId("write-only-version-notice")).toHaveTextContent(/never shown again after save/i);
@@ -1083,6 +1084,7 @@ describe("Run now, run history, audited output download, RBAC gating, and AIView
       expect(within(runsTable).getByText("run-101")).toBeInTheDocument();
 
       // Trigger Run now -> POST /api/v2/scripts/{id}/run, refreshes runs, loads GET /api/v2/scripts/runs/run-202
+      await waitFor(() => expect(within(runHistory).getByRole("button", { name: "Run now" })).toBeEnabled());
       fireEvent.click(within(runHistory).getByRole("button", { name: "Run now" }));
       const runDetail = await within(runHistory).findByTestId("script-run-detail");
       expect(runDetail).toHaveTextContent("Run run-202");

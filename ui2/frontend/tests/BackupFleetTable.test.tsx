@@ -88,6 +88,7 @@ describe("one line per row, every action in the row menu", () => {
     const menu = await screen.findByRole("menu", { name: "Actions for FW-TANGO-001" });
     expect(within(menu).getAllByRole("menuitem").map((item) => item.textContent)).toEqual(["Backup Now", "Snapshot", "History", "Contents", "Compare", "Download"]);
     for (const item of within(menu).getAllByRole("menuitem")) expect(item).not.toHaveAttribute("aria-disabled", "true");
+    await waitFor(() => expect(within(menu).getByRole("menuitem", { name: "History" })).toBeEnabled());
     fireEvent.click(within(menu).getByRole("menuitem", { name: "History" }));
     expect(await screen.findByRole("dialog", { name: /Backup history: FW-TANGO-001/ })).toBeInTheDocument();
   });

@@ -99,6 +99,7 @@ describe("Not decided tab: reasons across the whole assessment", () => {
   it("returns to page 0 when a reason is chosen from a later page", async () => {
     server();
     render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Next" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("button", { name: "Next" }));
     await waitFor(() => expect(getCutoverFlows).toHaveBeenLastCalledWith(ASSESSMENT_ID, "FLOW", "NOT_DECIDED", 1));
     fireEvent.click((await picker()).getByRole("button", { name: `${OTHER} · 20` }));

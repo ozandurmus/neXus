@@ -71,6 +71,7 @@ describe("backup attempt transcript entry points", () => {
     render(<BackupAttempts deviceId="device-synthetic" />);
     // the one pagination footer (post-release review 2026-10-20, N15): the range words and the chevrons
     expect(await screen.findByText("1–25 of 26 attempts")).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Go to next page" })).toBeEnabled());
     fireEvent.click(screen.getByRole("button", { name: "Go to next page" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes("page=2"))).toBe(true));
   });
@@ -87,6 +88,7 @@ describe("backup attempt transcript entry points", () => {
     expect(within(row).queryAllByRole("button", { name: "Download" })).toHaveLength(allowed ? 1 : 0);
     // The row actions live in the row's menu (UI review 2026-10-18, F-4); History is always reachable, even without an archive.
     fireEvent.click(within(row).getByRole("button", { name: "Actions for FW-TANGO-04" }));
+    await waitFor(() => expect(screen.getByRole("menuitem", { name: "History" })).toBeEnabled());
     fireEvent.click(await screen.findByRole("menuitem", { name: "History" }));
     const dialog = await screen.findByRole("dialog");
     await within(dialog).findByText(word);

@@ -295,6 +295,7 @@ describe("InventoryScreen device list", () => {
     expect(screen.getByText("VS-ROMEO-01-02")).toBeInTheDocument();
 
     // Clicking the Virtual System selects the cluster and displays the VS details
+    await waitFor(() => expect(screen.getByText("VS-ROMEO-01-01")).toBeEnabled());
     fireEvent.click(screen.getByText("VS-ROMEO-01-01"));
     // The pane header names the parent and the selected virtual system (UI review 2026-10-18, P0-3B)
     expect(await screen.findByRole("heading", { name: "CLS-ROMEO-01 › VS-ROMEO-01-01" })).toBeInTheDocument();
@@ -380,6 +381,7 @@ describe("InventoryScreen device list", () => {
     expect(screen.queryByText("eth0.100")).toBeNull();
 
     // Selecting the VS from the sidebar filters to that VS's own interface only.
+    await waitFor(() => expect(screen.getByText("VS-ROMEO-01-01")).toBeEnabled());
     fireEvent.click(screen.getByText("VS-ROMEO-01-01"));
     await waitFor(() => expect(screen.queryByText("Mgmt")).toBeNull());
     expect(screen.getByText("eth0.100")).toBeInTheDocument();
@@ -456,6 +458,7 @@ describe("InventoryScreen device list", () => {
     // Selecting the VS from the sidebar switches straight to that VS's own interface.
     expect(screen.queryByText("VS-ROMEO-01-01")).toBeNull();
     fireEvent.click(screen.getByTitle("Expand virtual systems"));
+    await waitFor(() => expect(screen.getByText("VS-ROMEO-01-01")).toBeEnabled());
     fireEvent.click(screen.getByText("VS-ROMEO-01-01"));
     await waitFor(() => expect(screen.getByText("eth0.100")).toBeInTheDocument());
     expect(screen.queryByText("Mgmt")).toBeNull();
@@ -694,6 +697,7 @@ describe("InventoryScreen device list", () => {
 
     // Clicking VS-TANGO-04-02 selects the standalone device and filters to that one VS's own context --
     // no second, redundant place names it now that the old per-VS tab strip is gone.
+    await waitFor(() => expect(screen.getByText("VS-TANGO-04-02 (vsys2)")).toBeEnabled());
     fireEvent.click(screen.getByText("VS-TANGO-04-02 (vsys2)"));
     await waitFor(() => expect(screen.getByText("No interface evidence")).toBeInTheDocument());
     // The old per-VS tab strip stays gone; the pane header now names the device and the virtual system (P0-3B).
