@@ -123,7 +123,7 @@ class SupportBundleVendorGateTest {
     @Test
     void noSupportBundleRowOrSourceSendsTerminalPager() throws IOException {
         for (GateRow r : vendorRows()) assertFalse(r.canonicalCommandKey().contains("pager"), r.gateId());
-        for (String module : List.of("../worker/src/main/java/com/securityexpert/nexus/ui2/worker/supportbundle", "../job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/supportbundle")) {
+        for (String module : List.of("../worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/supportbundle", "../job-engine/src/main/java/com/securityexpert/nexus/ui2/jobs/supportbundle")) {
             try (Stream<Path> files = Files.walk(Path.of(module))) {
                 for (Path file : files.filter(f -> f.toString().endsWith(".java")).toList()) {
                     String text = Files.readString(file);

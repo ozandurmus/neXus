@@ -82,6 +82,13 @@ COPY ui2/job-engine/build.gradle.kts ui2/job-engine/gradle.lockfile /build/job-e
 COPY ui2/ldap-adapter/build.gradle.kts ui2/ldap-adapter/gradle.lockfile /build/ldap-adapter/
 COPY ui2/service/build.gradle.kts ui2/service/gradle.lockfile /build/service/
 COPY ui2/worker/build.gradle.kts ui2/worker/gradle.lockfile /build/worker/
+COPY ui2/worker-core/build.gradle.kts ui2/worker-core/gradle.lockfile /build/worker-core/
+COPY ui2/worker-backup/build.gradle.kts ui2/worker-backup/gradle.lockfile /build/worker-backup/
+COPY ui2/worker-configuration/build.gradle.kts ui2/worker-configuration/gradle.lockfile /build/worker-configuration/
+COPY ui2/worker-devices/build.gradle.kts ui2/worker-devices/gradle.lockfile /build/worker-devices/
+COPY ui2/worker-policy/build.gradle.kts ui2/worker-policy/gradle.lockfile /build/worker-policy/
+COPY ui2/worker-operations/build.gradle.kts ui2/worker-operations/gradle.lockfile /build/worker-operations/
+COPY ui2/app/build.gradle.kts ui2/app/gradle.lockfile /build/app/
 COPY ui2/scheduler/build.gradle.kts ui2/scheduler/gradle.lockfile /build/scheduler/
 COPY ui2/cli/build.gradle.kts ui2/cli/gradle.lockfile /build/cli/
 COPY ui2/architecture-tests/build.gradle.kts ui2/architecture-tests/gradle.lockfile /build/architecture-tests/
@@ -99,8 +106,8 @@ COPY ui2/ /build
 # task `frontendBuild` depends on) resolves only from the committed
 # package-lock.json; no flag here relaxes that.
 COPY --from=frontend /build/frontend/dist /build/frontend/dist
-RUN ./gradlew --no-daemon --console=plain -PfrontendPrebuilt=true :service:bootJar \
- && cp "$(ls /build/service/build/libs/*.jar | grep -v -- '-plain\.jar' | head -1)" \
+RUN ./gradlew --no-daemon --console=plain -PfrontendPrebuilt=true :app:bootJar \
+ && cp "$(ls /build/app/build/libs/*.jar | grep -v -- '-plain\.jar' | head -1)" \
        /build/service-boot.jar
 
 # ---------------------------------------------------------------------------

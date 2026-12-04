@@ -161,14 +161,16 @@ def test_rollback_edges_skips_the_middle_e2e_only_when_asked(monkeypatch):
 
 # ---------------------------------------------------------------------------------------------- pretest scope
 
-WORKER_POLICY = "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/policy/A.java"
+WORKER_POLICY = "ui2/worker-policy/src/main/java/com/securityexpert/nexus/ui2/worker/policy/A.java"
 
 
 def test_scope_leaf_module_and_dependents():
     v = scope.scope_for([WORKER_POLICY])
-    assert v["scope"] == "scoped" and ":worker:test" in v["gradle_tasks"]
+    assert v["scope"] == "scoped" and ":worker-policy:test" in v["gradle_tasks"]
     assert ":architecture-tests:test" in v["gradle_tasks"] and ":platform-core:test" not in v["gradle_tasks"]
-    assert ":service:test" in v["gradle_tasks"]          # service has runtimeOnly(worker)
+    # Module step 2: the app subproject (not the service) carries the worker modules at runtime, so the service suite
+    # is no longer a dependent of a worker change.
+    assert ":app:test" in v["gradle_tasks"] and ":service:test" not in v["gradle_tasks"]
     assert v["frontend"] is False and v["map_modules"] == ["policy"]
 
 

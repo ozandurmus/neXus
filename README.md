@@ -109,13 +109,15 @@ by Java; no long-running Node service is required.
 
 ## Modules
 
-The thirteen Java modules are declared in [settings.gradle.kts](ui2/settings.gradle.kts).
+The Java modules are declared in [settings.gradle.kts](ui2/settings.gradle.kts).
 The frontend is a build-time npm workspace, not a Gradle module.
 
 | Path | Responsibility |
 | --- | --- |
 | [ui2/service](ui2/service/) | Spring API, authentication, RBAC, masking and frontend packaging |
-| [ui2/worker](ui2/worker/) | Vendor collection and controlled job execution |
+| [ui2/worker-core](ui2/worker-core/), [-backup](ui2/worker-backup/), [-configuration](ui2/worker-configuration/), [-devices](ui2/worker-devices/), [-policy](ui2/worker-policy/), [-operations](ui2/worker-operations/) | Vendor collection and controlled job execution, split by module (the former `ui2/worker`) |
+| [ui2/app](ui2/app/) | Assembles the boot jar every role runs (service, worker, CLI, script runner) |
+| [ui2/worker](ui2/worker/) | Compatibility aggregate for `:worker:classes` and `:worker:unitTest`; no sources |
 | [ui2/job-engine](ui2/job-engine/) | Job lifecycle and execution contracts |
 | [ui2/persistence](ui2/persistence/) | PostgreSQL persistence adapters; Flyway SQL lives in [service resources](ui2/service/src/main/resources/db/migration/) |
 | [ui2/scheduler](ui2/scheduler/) | Scheduling support |
@@ -144,7 +146,7 @@ Run Java in the approved build/integration container, from the repository root:
 
 ```sh
 ./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true unitTest architectureTest
-./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true :service:bootJar
+./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true :app:bootJar
 ./ui2/gradlew --no-daemon --console=plain -p ui2 -PfrontendPrebuilt=true :integration-tests:integrationTest
 ```
 

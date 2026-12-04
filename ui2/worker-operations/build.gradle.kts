@@ -1,0 +1,26 @@
+// worker-operations: failover, diagnostic, static route, support bundle, SNMP, path validation, system log, script runner and packet analysis claim loops. Depends on worker-core, -backup, -devices, -policy.
+dependencies {
+    api(project(":worker-core"))
+    api(project(":worker-backup"))
+    api(project(":worker-devices"))
+    api(project(":worker-policy"))
+    implementation(project(":packet-analysis"))
+    implementation(libs.slf4j.api)
+    implementation(libs.jsch)
+    // SNMPv3 device metrics poller (worker/snmp): GET and GETBULK of gated OIDs only, never SET.
+    implementation(libs.snmp4j)
+    implementation(libs.jackson.databind)
+
+    testImplementation(testFixtures(project(":worker-core")))
+    testImplementation(testFixtures(project(":worker-devices")))
+    testImplementation(libs.junit.jupiter)
+    testImplementation(libs.jooq)
+    testImplementation(libs.spring.boot.starter.test)
+    testRuntimeOnly(libs.junit.platform.launcher)
+}
+
+// A synthetic secret-shaped test fixture stays at its audited path under ui2/worker/src/test (.gitleaks.toml and
+// security/baseline.yaml allowlist exact paths); it is compiled into this module's tests.
+tasks.named<JavaCompile>("compileTestJava") {
+    source(fileTree("../worker/src/test/java") { include("**/systemlog/redaction/LogRedactorTest.java") })
+}

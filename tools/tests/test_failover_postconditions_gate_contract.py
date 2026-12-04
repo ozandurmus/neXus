@@ -8,7 +8,7 @@ ROOT = Path(__file__).resolve().parents[2]
 MIGRATION = ROOT / "ui2/service/src/main/resources/db/migration/V139__failover_postconditions.sql"
 FIXTURE = ROOT / "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml"
 MIGRATIONS = ROOT / "ui2/service/src/main/resources/db/migration"
-WORKER = ROOT / "ui2/worker/src/main/java/com/securityexpert/nexus/ui2/worker/failover"
+WORKER = ROOT / "ui2/worker-operations/src/main/java/com/securityexpert/nexus/ui2/worker/failover"
 
 
 def rows():
