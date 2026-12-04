@@ -1608,14 +1608,18 @@ def assert_module_claims(repo, workers):
              if c.get("args", [])[:1] == ["worker"]}
     if not {"general", "policy"}.issubset(roles):
         raise RuntimeError("Preview lacks a required claim owner pod")
-    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis"} & roles))
+    owners = sorted({"general", "policy"} | ({"backup", "packet_analysis", "script_runner"} & roles))
+    # script_runner is seeded owning itself (V258: effective_owner='script_runner', no fallback), so it needs the
+    # live-heartbeat wait but no handover UPDATE.
     def db(sql):
         return k(NS, "exec", "-i", preview_name("ui2-preview-db"), "--", "sh", "-c",
                  PG_ENV + "exec psql -XqAt --set=ON_ERROR_STOP=1 -d ui2", input=sql)
+    # The wait demands a fresher heartbeat (30 s) than the claim lookup tolerates (60 s): a heartbeat that was 59 s old
+    # when the wait passed would otherwise expire before the first claim and fail the STRICT owner lookup.
     deadline = time.monotonic() + 120
     while db("SELECT count(*)=" + str(len(owners)) + " FROM module_runtime_control WHERE module IN ("
              + ",".join("'" + owner + "'" for owner in owners) + ") "
-             "AND owner_instance IS NOT NULL AND owner_heartbeat_at>now()-interval '60 seconds';").strip() != "t":
+             "AND owner_instance IS NOT NULL AND owner_heartbeat_at>now()-interval '30 seconds';").strip() != "t":
         if time.monotonic() >= deadline:
             raise RuntimeError("Preview claim owners lack live heartbeats")
         time.sleep(2)
