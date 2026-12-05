@@ -484,3 +484,129 @@ export function describeKillSwitchBanner(
     detail: "Global, vendor, and enrolled event-source switches permit event-triggered collection.",
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// Receiver card, sources counts and write validation (PO record 2026-12-02 section 2.1). Pure helpers; the server's
+// body is the only source of truth and a missing receiver is UNKNOWN, never "not listening".
+// ---------------------------------------------------------------------------------------------------------------
+
+export const REASON_MIN = 8;
+export const REASON_MAX = 500;
+export const PORT_MIN = 1;
+export const PORT_MAX = 65535;
+export const PRIVILEGED_PORT_LIMIT = 1024;
+export const COUNT_CHIPS_SHOWN = 4;
+
+export interface ReceiverSettingLike {
+  readonly transport: string | null;
+  readonly port: number | null;
+}
+
+export interface ReceiverLike {
+  readonly configured: ReceiverSettingLike;
+  readonly effective: ReceiverSettingLike;
+  readonly listening: boolean;
+  readonly problem: string;
+  readonly warnings: readonly string[];
+  readonly mayWrite: boolean;
+}
+
+export interface ReceiverMeta {
+  readonly pillLabel: "Listening" | "Not listening" | "UNKNOWN";
+  readonly tone: Tone;
+  /** One plain sentence for the problem word; `null` when there is no problem. */
+  readonly sentence: string | null;
+}
+
+const PROBLEM_SENTENCES: Readonly<Record<string, string>> = {
+  NOT_CONFIGURED: "No transport and port are set: nothing listens.",
+  BIND_FAILED: "The port could not be bound: the stored setting is not in effect.",
+  DEDUPE_KEY_MISSING: "No privacy HMAC key is configured: the listener is not started.",
+};
+
+export const RECEIVER_UNREADABLE_SENTENCE = "The receiver state could not be read.";
+export const PRIVILEGED_PORT_WARNING = "Port below 1024 is privileged: the service may lack the right to bind it. Saving is still allowed.";
+
+/** Fails closed: a missing receiver, a non-boolean `listening` or an unrecognised problem word is UNKNOWN. */
+export function describeReceiver(receiver: ReceiverLike | null | undefined): ReceiverMeta {
+  if (!receiver || typeof receiver.listening !== "boolean" || typeof receiver.problem !== "string") {
+    return { pillLabel: "UNKNOWN", tone: "unknown", sentence: RECEIVER_UNREADABLE_SENTENCE };
+  }
+  const problem = receiver.problem;
+  const known = problem === "NONE" || Object.prototype.hasOwnProperty.call(PROBLEM_SENTENCES, problem);
+  if (!known) {
+    return { pillLabel: "UNKNOWN", tone: "unknown", sentence: `The receiver reports a problem this page does not know: ${problem}.` };
+  }
+  const sentence = problem === "NONE" ? null : PROBLEM_SENTENCES[problem];
+  if (receiver.listening) {
+    return { pillLabel: "Listening", tone: problem === "NONE" ? "ok" : "warn", sentence };
+  }
+  return { pillLabel: "Not listening", tone: problem === "NOT_CONFIGURED" || problem === "NONE" ? "neutral" : "bad", sentence };
+}
+
+export function describeReceiverSetting(setting: ReceiverSettingLike | null | undefined): string {
+  if (!setting || (setting.transport == null && setting.port == null)) {
+    return "not set";
+  }
+  const transport = setting.transport ?? "UNKNOWN";
+  return setting.port == null ? transport : `${transport} ${setting.port}`;
+}
+
+export function receiverWarningLines(receiver: ReceiverLike | null | undefined): readonly string[] {
+  const warnings = Array.isArray(receiver?.warnings) ? receiver!.warnings : [];
+  return warnings.map((w) => (w === "PRIVILEGED_PORT" ? PRIVILEGED_PORT_WARNING : `Receiver warning: ${w}`));
+}
+
+/** `null` when the port text is a valid port; otherwise the one reason it cannot be sent. */
+export function portProblem(text: string): string | null {
+  const trimmed = text.trim();
+  if (!/^\d{1,5}$/.test(trimmed) || Number(trimmed) < PORT_MIN || Number(trimmed) > PORT_MAX) {
+    return `Enter a port from ${PORT_MIN} to ${PORT_MAX}.`;
+  }
+  return null;
+}
+
+export function isPrivilegedPortText(text: string): boolean {
+  return portProblem(text) === null && Number(text.trim()) < PRIVILEGED_PORT_LIMIT;
+}
+
+export function reasonProblem(reason: string): string | null {
+  const length = reason.trim().length;
+  if (length < REASON_MIN) return `Enter a reason of at least ${REASON_MIN} characters.`;
+  if (length > REASON_MAX) return `Enter a reason of at most ${REASON_MAX} characters.`;
+  return null;
+}
+
+export interface CountChips {
+  /** `null`: not measured. */
+  readonly chips: readonly string[] | null;
+  readonly more: number;
+}
+
+/** `word: count` chips, highest first; a null or malformed record is "not measured", never zero. */
+export function describeCounts(counts: Readonly<Record<string, number>> | null | undefined): CountChips {
+  if (counts == null || typeof counts !== "object" || Array.isArray(counts)) {
+    return { chips: null, more: 0 };
+  }
+  const entries = Object.entries(counts)
+    .sort(([ka, a], [kb, b]) => (Number.isInteger(b) ? b : -1) - (Number.isInteger(a) ? a : -1) || ka.localeCompare(kb))
+    .map(([word, count]) => (typeof count === "number" && Number.isInteger(count) && count >= 0
+      ? `${word}: ${count.toLocaleString("en-US")}` : `${word}: not measured`));
+  return { chips: entries.slice(0, COUNT_CHIPS_SHOWN), more: Math.max(0, entries.length - COUNT_CHIPS_SHOWN) };
+}
+
+export interface WriteFailure {
+  /** Empty when the server sent a code without a message: the page writes no reason text of its own. */
+  readonly message: string;
+  readonly code: string | null;
+}
+
+/** The server's own `message` and `code` as sent; never a reason text of the page's own. */
+export function describeWriteFailure(err: unknown): WriteFailure {
+  const e = err as { status?: number; body?: { code?: unknown; message?: unknown; error?: unknown } } | null;
+  const body = e?.body;
+  const code = typeof body?.code === "string" ? body.code : typeof body?.error === "string" ? body.error : null;
+  if (typeof body?.message === "string" && body.message) return { message: body.message, code };
+  if (code) return { message: "", code };
+  return { message: typeof e?.status === "number" && e.status > 0 ? `The request failed (HTTP ${e.status}).` : "The request failed.", code: null };
+}

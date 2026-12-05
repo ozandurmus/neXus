@@ -45,7 +45,9 @@ export interface EventTriggerStatusPanelProps {
    * source status) the banner is neutral, never green. Default `CONFIGURED`.
    */
   readonly eventSources?: "CONFIGURED" | "NONE" | "UNKNOWN";
-  /** Rendered directly under the kill-switch banner (the event source list). */
+  /** Rendered directly under the kill-switch banner, before the sources (the kill-switch write controls). */
+  readonly controlsSlot?: ReactNode;
+  /** Rendered after the controls (the receiver card and the event source list). */
   readonly sourcesSlot?: ReactNode;
   /** Rendered after the unit table (counters, the schedule fallback sentence). */
   readonly footerSlot?: ReactNode;
@@ -88,6 +90,7 @@ export function EventTriggerStatusPanel({
   now,
   allowUnmasked = false,
   eventSources = "CONFIGURED",
+  controlsSlot,
   sourcesSlot,
   footerSlot,
 }: EventTriggerStatusPanelProps) {
@@ -123,6 +126,8 @@ export function EventTriggerStatusPanel({
           </Box>
         </Stack>
       </Card>
+
+      {controlsSlot}
 
       {sourcesSlot}
 

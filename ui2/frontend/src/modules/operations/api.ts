@@ -1262,6 +1262,43 @@ export interface EventTriggerStatusSourceRow {
   readonly livenessHealthy: boolean;
   readonly lastEventAt: string | null;
   readonly lastHeartbeatAt: string | null;
+  /** Optional label of the domain the source belongs to; absent on an older server. */
+  readonly domainLabel?: string | null;
+  /** Events counted per word since the service started (in memory, not stored); a null or missing record is not measured, never zero. */
+  readonly countsSinceStart?: Readonly<Record<string, number>> | null;
+  /** Stored event rows of the last 24 hours (durable store); absent = not reported, `null` = the store could not be read (never zero). */
+  readonly eventsStoredTotal24h?: number | null;
+  /** The per-source debounce scope; absent = not reported. `UNKNOWN` carries a `reason` word. */
+  readonly scope?: EventTriggerStatusScope | null;
+}
+
+export interface EventTriggerStatusScope {
+  readonly state: "IDLE" | "DEBOUNCING" | "UNKNOWN";
+  readonly triggerDueAt: string | null;
+  readonly maxDueAt: string | null;
+  /** Always says that this build starts no collection. */
+  readonly note: string;
+  readonly reason: string | null;
+}
+
+export type EventTriggerReceiverTransport = "UDP" | "TCP";
+export type EventTriggerReceiverProblem = "NONE" | "NOT_CONFIGURED" | "BIND_FAILED" | "DEDUPE_KEY_MISSING";
+
+export interface EventTriggerReceiverSetting {
+  readonly transport: EventTriggerReceiverTransport | null;
+  readonly port: number | null;
+}
+
+/** The syslog receiver as the server reports it; a missing or `null` receiver means it could not be read (UNKNOWN). */
+export interface EventTriggerReceiver {
+  readonly configured: EventTriggerReceiverSetting;
+  readonly effective: EventTriggerReceiverSetting;
+  readonly listening: boolean;
+  readonly problem: EventTriggerReceiverProblem;
+  /** Closed words, e.g. `PRIVILEGED_PORT`. */
+  readonly warnings: readonly string[];
+  /** The server's own decision whether this session may change the receiver, the sources and the kill switches. */
+  readonly mayWrite: boolean;
 }
 
 export interface EventTriggerStatusTraffic {
@@ -1301,9 +1338,117 @@ export interface EventTriggerStatus {
   readonly unitsMore: number;
   /** `null`: the counters are not measured (never zero). */
   readonly traffic: EventTriggerStatusTraffic | null;
+  /** Absent (older server) or `null`: the receiver state could not be read, which is UNKNOWN, never "not listening". */
+  readonly receiver?: EventTriggerReceiver | null;
 }
 
 export const getEventTriggerStatus = () => call<EventTriggerStatus>("/api/v2/event-trigger/status", "GET");
+
+// Event trigger settings writes (security_admin; PO record 2026-12-02 section 2.1). Each write is one request, the status
+// is re-read afterwards and is the only source of truth; a refusal is a 4xx `{ code, message }` the screen shows as sent.
+
+export interface EventTriggerReceiverPut {
+  readonly transport: EventTriggerReceiverTransport | "NONE";
+  readonly port: number | null;
+  readonly reason: string;
+}
+
+export interface EventTriggerSourcePost {
+  readonly sourceId: string;
+  readonly sourceAddress: string;
+  readonly domainLabel: string | null;
+  readonly reason: string;
+}
+
+export type EventTriggerKillSwitchLevel = "GLOBAL" | "VENDOR" | "EVENT_SOURCE";
+
+export interface EventTriggerKillSwitchPut {
+  readonly level: EventTriggerKillSwitchLevel;
+  readonly key: string;
+  readonly enabled: boolean;
+  readonly reason: string;
+}
+
+// Pilot measurement (`GET /api/v2/event-trigger/pilot-measurement?days=N`, N 1 to 14) and receiver rate caps
+// (`GET` and `PUT /api/v2/event-trigger/receiver-limits`). Both answer in snake_case. Either route may be absent on an older
+// server: a 404, a missing field or a null reads as "not reported", never as zero, healthy or OK.
+
+export type EventTriggerPilotDayState = "COMPLETE" | "INCOMPLETE" | "NOT_RECORDED";
+
+export interface EventTriggerPilotSourceRow {
+  /** Opaque reference, as the server sends it (a keyed token for aiview). */
+  readonly source_ref: string;
+  readonly frames_by_outcome: Readonly<Record<string, number>> | null;
+}
+
+export interface EventTriggerPilotDay {
+  readonly date: string;
+  readonly partial: boolean;
+  readonly hours_recorded: number;
+  readonly hours_expected: number;
+  readonly hours_missing: number;
+  readonly state: EventTriggerPilotDayState;
+  /** `null` when the day is NOT_RECORDED: unknown, never zero. */
+  readonly frames_by_outcome: Readonly<Record<string, number>> | null;
+  readonly accepted_share_percent?: number | null;
+  readonly source_frames_by_outcome?: readonly EventTriggerPilotSourceRow[] | null;
+  readonly sources_omitted?: number | null;
+  readonly unenrolled_frames_by_outcome?: Readonly<Record<string, number>> | null;
+}
+
+export interface EventTriggerPilotMeasurement {
+  readonly generated_at: string;
+  readonly window_days: number;
+  readonly window_first_date: string;
+  readonly window_last_date: string;
+  readonly time_basis: string;
+  readonly retention_days: number;
+  readonly frames_by_outcome_note: string;
+  readonly days: readonly EventTriggerPilotDay[];
+}
+
+export const getEventTriggerPilotMeasurement = (days: number) =>
+  call<EventTriggerPilotMeasurement | { readonly masked: boolean; readonly body: EventTriggerPilotMeasurement }>(
+    `/api/v2/event-trigger/pilot-measurement?days=${encodeURIComponent(String(days))}`, "GET");
+
+export type EventTriggerLimitKey = "per_source_rate_per_sec" | "per_source_burst" | "global_rate_per_sec" | "global_burst";
+export type EventTriggerLimitsSource = "STORED" | "DEFAULT" | "UNKNOWN";
+
+export interface EventTriggerLimits {
+  readonly source: EventTriggerLimitsSource;
+  readonly per_source_rate_per_sec: number | null;
+  readonly per_source_burst: number | null;
+  readonly global_rate_per_sec: number | null;
+  readonly global_burst: number | null;
+  readonly effective_per_source_rate_per_sec: number | null;
+  readonly effective_per_source_burst: number | null;
+  readonly effective_global_rate_per_sec: number | null;
+  readonly effective_global_burst: number | null;
+  /** The value the receiver ships with: the server refuses anything above it. */
+  readonly ceilings: Readonly<Record<EventTriggerLimitKey, number>>;
+  readonly updated_at: string | null;
+  readonly may_write: boolean;
+  /** Only on a PUT answer. */
+  readonly changed?: boolean;
+  /** Only on a PUT answer after a lowering; never a refusal. */
+  readonly warning?: string | null;
+}
+
+export type EventTriggerLimitsPut = Partial<Record<EventTriggerLimitKey, number>> & { readonly reason: string };
+
+export const getEventTriggerLimits = () =>
+  call<{ readonly limits: EventTriggerLimits }>("/api/v2/event-trigger/receiver-limits", "GET");
+export const putEventTriggerLimits = (body: EventTriggerLimitsPut) =>
+  call<{ readonly limits: EventTriggerLimits }>("/api/v2/event-trigger/receiver-limits", "PUT", body);
+
+export const putEventTriggerReceiver = (body: EventTriggerReceiverPut) =>
+  call<{ readonly receiver: EventTriggerReceiver }>("/api/v2/event-trigger/receiver", "PUT", body);
+export const postEventTriggerSource = (body: EventTriggerSourcePost) =>
+  call<{ readonly source: EventTriggerStatusSourceRow }>("/api/v2/event-trigger/sources", "POST", body);
+export const removeEventTriggerSource = (sourceId: string, reason: string) =>
+  call<{ readonly removed: true }>(`/api/v2/event-trigger/sources/${encodeURIComponent(sourceId)}/remove`, "POST", { reason });
+export const putEventTriggerKillSwitch = (body: EventTriggerKillSwitchPut) =>
+  call<{ readonly killSwitch: EventTriggerStatus["killSwitch"] }>("/api/v2/event-trigger/kill-switch", "PUT", body);
 
 // ---------------------------------------------------------------------------------------------------------------
 // System-log collection settings (contract section 14, `GET/PUT /api/v2/config/system-logs`; Administration › Platform ›

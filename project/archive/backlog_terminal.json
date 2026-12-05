@@ -1386,6 +1386,24 @@
       "priority": "P1",
       "target": "PO priority 3 (time/schedule objects); orchestrator decision 2026-12-01 08:25 item 8 (print 'as of')",
       "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__receiver_settings_screen",
+      "category": "policy",
+      "title": "Event trigger screen: receiver card, enrolled sources, kill-switch controls for security_admin",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md section 2.1 (settings screen)",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__pilot_and_limits_screen",
+      "category": "operations",
+      "title": "Event trigger screen: 14-day pilot measurement table, stored events and debounce scope per source, receiver rate-cap editor",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7 and section 8 step 2; PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md section 2.1",
+      "note": ""
     }
   ]
 }
