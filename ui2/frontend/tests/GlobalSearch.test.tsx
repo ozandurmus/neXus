@@ -1,6 +1,8 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { GlobalSearch } from "../src/shell/GlobalSearch";
+import { NAV_LEAVES } from "../src/shell/navModel";
+import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -93,4 +95,109 @@ it("groups IP matches with counts, route details and policy usage, then pages on
   await waitFor(() => expect(screen.getByRole("option", { name: /Default route fallback/ })).toBeInTheDocument());
   expect(screen.queryByRole("button", { name: "Show more routes" })).toBeNull();
   expect(screen.getByText("Interfaces (1)")).toBeInTheDocument();
+});
+
+// ---- Screens from the nav model (FABLE_SHELL_REDESIGN_2026_12_05 finding 9) ----
+const SEARCH_LABEL = "Search devices, settings and evidence";
+const grants = (over: Partial<SessionInfo> = {}): SessionInfo =>
+  ({ displayName: "aiview", roleTokens: [], permissions: [], canReadAdministration: true, onSignOut: () => {}, ...over });
+
+function searchFor(term: string, session: SessionInfo | null = null) {
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL) => {
+    if (String(input) === "/devices") return new Response(JSON.stringify({ devices: [
+      { device_id: "opaque-001", hostname: "FW-TANGO-04" }, { device_id: "opaque-002", hostname: "FW-JULIET-06" }] }));
+    return new Response(JSON.stringify({ devices: [], settings: [], evidence: [] }));
+  }));
+  render(<SessionContext.Provider value={session}><GlobalSearch /></SessionContext.Provider>);
+  const input = screen.getByRole("textbox", { name: SEARCH_LABEL });
+  fireEvent.focus(input);
+  fireEvent.change(input, { target: { value: term } });
+  return input;
+}
+const option = (name: string | RegExp) => screen.queryByRole("option", { name });
+
+it("finds a menu page by name and opens its nav address", async () => {
+  for (const [term, label, href, sub] of [
+    ["zone", "Zone matrix", "?screen=zone_matrix", "Policy and changes"],
+    ["event", "Event trigger", "?screen=operations&tab=event-trigger", "Operations"],
+    ["audit", "Audit log", "?screen=administration&tab=audit", "Administration"],
+  ]) {
+    searchFor(term);
+    const row = await screen.findByRole("option", { name: new RegExp(label) });
+    expect(row).toHaveAttribute("href", href);
+    expect(row).toHaveTextContent(sub);
+    expect(screen.getByText("Screens")).toBeInTheDocument();
+    cleanup(); vi.unstubAllGlobals();
+  }
+});
+
+it("lists a top-level link with the sub 'Screen'", async () => {
+  searchFor("overview");
+  expect(await screen.findByRole("option", { name: /Overview/ })).toHaveTextContent("Screen");
+});
+
+it("hides a page whose plane the session lacks, keeps pages without a plane, and lists everything without a plane list", async () => {
+  const restricted = grants({ permissions: ["Devices"] });
+  for (const [term, shown, hidden] of [
+    ["policy", ["Policy installation"], [/^Policy(?! installation)/]],
+    ["zone", [], [/Zone matrix/]],
+    ["rule object", [], [/Rule object usage/]],
+    ["cutover", [], [/Cutover impact/]],
+    ["trace", ["Trace"], []],
+    ["changes", ["Changes"], []],
+  ] as const) {
+    searchFor(term, restricted);
+    await screen.findByRole("listbox");
+    await screen.findByText(/FW-|No matches|Screens|Devices/);
+    for (const l of shown) expect(option(new RegExp(l)), l).not.toBeNull();
+    for (const h of hidden) expect(option(h), String(h)).toBeNull();
+    cleanup(); vi.unstubAllGlobals();
+  }
+  for (const session of [null, grants({ permissions: [] })]) {
+    for (const [term, label, href] of [["zone", /Zone matrix/, "?screen=zone_matrix"], ["rule object", /Rule object usage/, "?screen=rule_usage"],
+      ["cutover", /Cutover impact/, "?screen=cutover"], ["policy", /^Policy(?! installation)/, "?screen=policy"]] as const) {
+      searchFor(term, session);
+      expect(await screen.findByRole("option", { name: label })).toHaveAttribute("href", href);
+      cleanup(); vi.unstubAllGlobals();
+    }
+  }
+});
+
+it("marks a locked page, never hides it, and drops the mark with the grant", async () => {
+  searchFor("audit", grants({ canReadAdministration: false }));
+  const locked = await screen.findByRole("option", { name: /Audit log/ });
+  expect(locked).toHaveTextContent("Administration · locked");
+  expect(locked).toHaveAttribute("href", "?screen=administration&tab=audit");
+  cleanup(); vi.unstubAllGlobals();
+  searchFor("audit", grants({ canReadAdministration: true }));
+  const open = await screen.findByRole("option", { name: /Audit log/ });
+  expect(open).toHaveTextContent("Administration");
+  expect(open).not.toHaveTextContent("locked");
+});
+
+it("caps screens at five, says what it hides, and still lists the devices", async () => {
+  const total = NAV_LEAVES.filter(l => l.label.toLowerCase().includes("o")).length;
+  expect(total).toBeGreaterThan(5);
+  searchFor("o");
+  await screen.findByText("Devices");
+  const options = within(screen.getByRole("listbox")).getAllByRole("option");
+  const screens = options.filter(o => (o.getAttribute("href") ?? "").startsWith("?screen=") && !(o.getAttribute("href") ?? "").includes("device_id"));
+  expect(screens).toHaveLength(5);
+  expect(screens.map(o => o.getAttribute("href"))).toEqual(NAV_LEAVES.filter(l => l.label.toLowerCase().includes("o")).slice(0, 5).map(l => l.href));
+  const caption = screen.getByText(`+${total - 5} more screens, refine the search`);
+  expect(caption.closest("[role=option]")).toBeNull();
+  expect(caption.closest("a")).toBeNull();
+  expect(options.some(o => o.getAttribute("href") === "?screen=inventory&device_id=opaque-001")).toBe(true);
+});
+
+it("reaches every menu page by its exact label, first among the screens", async () => {
+  expect(new Set(NAV_LEAVES.map(l => l.href)).size).toBe(NAV_LEAVES.length);
+  for (const leaf of NAV_LEAVES) {
+    searchFor(leaf.label, grants());
+    await screen.findByRole("listbox");
+    const first = within(screen.getByRole("listbox")).getAllByRole("option")
+      .find(o => (o.getAttribute("href") ?? "").startsWith("?screen=") && !(o.getAttribute("href") ?? "").includes("device_id"));
+    expect(first?.getAttribute("href"), leaf.label).toBe(leaf.href);
+    cleanup(); vi.unstubAllGlobals();
+  }
 });

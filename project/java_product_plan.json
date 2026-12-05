@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "ui_shell_search__screens_from_nav_model": "java_feature",
     "system_log_hcp_masked_member_listing": "java_feature",
     "failover_controlled_execution__ha_pair_detail_state": "java_feature",
     "failover_screens__revoke_before_run": "java_feature",

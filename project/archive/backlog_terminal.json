@@ -1413,6 +1413,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 8.5 and 9",
       "note": ""
+    },
+    {
+      "id": "ui_shell_search__screens_from_nav_model",
+      "category": "ui2",
+      "title": "Global search lists every navigation screen from the nav model, plane- and lock-aware, instead of six hand-kept ones",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/FABLE_SHELL_REDESIGN_2026_12_05.md finding 9 (FROZEN, PO approved 2026-12-05)",
+      "note": ""
     }
   ]
 }
