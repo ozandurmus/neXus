@@ -3,7 +3,7 @@ import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
 
 import { NavigationRail } from "./shell/NavigationRail";
-import { TopAppBar } from "./shell/TopAppBar";
+import { WallBar } from "./shell/WallBar";
 import { PreviewBanner } from "./preview/PreviewBanner";
 import { PanelErrorBoundary } from "./shell/PanelErrorBoundary";
 const OverviewScreen = lazyNamed(() => import("./screens/OverviewScreen"), "OverviewScreen");
@@ -286,7 +286,7 @@ function AppViewport({
     >
       {!isDeviceWorkspace && isWall(search) ? null : <NavigationRail active={screen} />}
       <Box sx={{ flex: 1, minWidth: 0, display: "flex", flexDirection: "column" }}>
-        <TopAppBar />
+        {isWall(search) ? <WallBar /> : null}
         {!isDeviceWorkspace && preview && <PreviewBanner />}
         <Box component="main" sx={{ flex: 1, minHeight: 0, display: "flex", flexDirection: "column" }}>
           {isDeviceWorkspace ? (

@@ -3,6 +3,8 @@
 **Status: FROZEN -- PRODUCT OWNER APPROVED, 2026-11-12** (every recommendation, relayed by the PO session; decision record
 [PO_DECISION_RECORD_2026_11_12_NAVIGATION_AND_ADMINISTRATION_REDESIGN.md](PO_DECISION_RECORD_2026_11_12_NAVIGATION_AND_ADMINISTRATION_REDESIGN.md)).
 
+**Amendment 2026-12-05 (PO approved, see [FABLE_SHELL_REDESIGN_2026_12_05.md](FABLE_SHELL_REDESIGN_2026_12_05.md)):** the platform health indicator sits in the sidebar footer. Its states, read, refresh and link rule are unchanged.
+
 Scope: the left navigation (wide sidebar, folded icons, narrow drawer) and the structure of the Administration area.
 Design only. No source file is changed by this document. Regrouping and renaming only: no screen is added, no API,
 schema, permission or device command changes.

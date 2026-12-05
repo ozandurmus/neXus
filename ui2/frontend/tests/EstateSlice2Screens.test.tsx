@@ -676,12 +676,6 @@ describe("Alternative Estate view, slice 2 screens", () => {
     fireEvent.click(within(failover).getByTestId("failover-standard-link"));
     expect(window.location.search).toBe("?screen=operations&standard=1");
     expect(await screen.findByRole("navigation", { name: "Primary" })).toBeInTheDocument();
-
-    // Clicking Estate in View switch strips standard=1 and returns to Estate Failover board
-    const viewSwitch = screen.getByRole("group", { name: "View" });
-    fireEvent.click(within(viewSwitch).getByRole("button", { name: "Estate" }));
-    expect(window.location.search).toBe("?screen=operations");
-    expect(await screen.findByTestId("estate-failover-screen")).toBeInTheDocument();
   });
 
   it("renders the Changes screen with changes per day, grouped by person swimlanes and sections, hatched UNKNOWN actor, and before/after diffs in dark mode", async () => {

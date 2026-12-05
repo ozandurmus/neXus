@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { TopAppBar } from "../src/shell/TopAppBar";
+import { RailFooter } from "../src/shell/RailFooter";
 import {
   PLATFORM_STATUS_HREF, PlatformHealthBadge, canOpenPlatformStatus, cronRunOf, platformHealth, podRoles, type PlatformHealth,
 } from "../src/shell/PlatformHealthIndicator";
@@ -186,7 +186,7 @@ describe("the indicator", () => {
   });
 });
 
-describe("in the top app bar", () => {
+describe("in the rail footer", () => {
   afterEach(() => vi.unstubAllGlobals());
 
   const session: SessionInfo = { displayName: "Synthetic viewer", roleTokens: ["role:viewer"], permissions: ["Devices"], canReadAdministration: false, onSignOut: () => {} };
@@ -200,7 +200,7 @@ describe("in the top app bar", () => {
     return fetch;
   };
   const bar = (withSession: boolean) => render(<ThemeProvider theme={m3Theme}>
-    {withSession ? <SessionContext.Provider value={session}><TopAppBar /></SessionContext.Provider> : <TopAppBar />}
+    {withSession ? <SessionContext.Provider value={session}><RailFooter compact={false} /></SessionContext.Provider> : <RailFooter compact={false} />}
   </ThemeProvider>);
 
   it("shows every signed-in user the state, linked to Platform status", async () => {
@@ -214,6 +214,22 @@ describe("in the top app bar", () => {
     stub({ status: 502, body: {} });
     bar(true);
     expect(await screen.findByRole("link", { name: /^Overwatch status: down\./ })).toHaveTextContent("Overwatch down");
+  });
+
+  it("folded: a glyph only, with the word and the reason kept in the accessible name", async () => {
+    stub({ status: 502, body: {} });
+    render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={session}><RailFooter compact /></SessionContext.Provider></ThemeProvider>);
+    const link = await screen.findByRole("link", { name: /^Overwatch status: down\./ });
+    expect(link).not.toHaveTextContent("Overwatch");
+    expect(link).toHaveAttribute("data-platform-health", "down");
+  });
+
+  it("folded and healthy: a dot, no text", async () => {
+    stub({ status: 200, body: HEALTHY });
+    render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={session}><RailFooter compact /></SessionContext.Provider></ThemeProvider>);
+    const link = await screen.findByRole("link", { name: /^Overwatch status: OK\./ });
+    expect(link).toHaveTextContent("");
+    expect(document.querySelectorAll("[data-platform-health]")).toHaveLength(1);
   });
 
   it("shows nothing when the server refuses the read, and nothing without a session", async () => {
@@ -241,7 +257,7 @@ describe("a page opened in the background", () => {
     const fetch = vi.fn((input: RequestInfo | URL) => Promise.resolve(new Response(JSON.stringify(String(input) === "/api/v2/system/pods" ? HEALTHY : {}), { status: 200 })));
     vi.stubGlobal("fetch", fetch);
     render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={{ displayName: "Synthetic viewer", roleTokens: [], permissions: [], onSignOut: () => {} }}>
-      <TopAppBar /></SessionContext.Provider></ThemeProvider>);
+      <RailFooter compact={false} /></SessionContext.Provider></ThemeProvider>);
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(fetch.mock.calls.some(([url]) => String(url) === "/api/v2/system/pods")).toBe(false);
     visibility.mockReturnValue("visible");
