@@ -7,7 +7,7 @@ import { PRODUCT_NAME } from "../brand/product";
 import { Ts, VendorBadge } from "../shell/States";
 import { Icon } from "../shell/Icon";
 import { LazyTooltip } from "../shell/LazyTooltip";
-import { relativeAge } from "../shell/time";
+import { formatStamp, relativeAge } from "../shell/time";
 import { useServerTableSort } from "../shell/tableSort";
 import { JobTranscriptDrawer } from "./JobTranscriptDrawer";
 import { m3 } from "../theme/m3Theme";
@@ -31,7 +31,13 @@ export function usageRequest(preset: UsagePreset, days: number, query: string): 
   if (preset === "recent30") return { hitFilter: "", days, q: query.trim() ? `(${query.trim()}) AND lasthit.days<30` : "lasthit.days<30" };
   return { hitFilter: "", days, q: query };
 }
+/** The usage request with the Time objects preset ANDed to its query; with "All rules" it is exactly `usageRequest`. */
+const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule: SchedulePreset) => {
+  const request = usageRequest(usage, days, query);
+  return schedule ? { ...request, q: withScheduleClause(request.q, schedule) } : request;
+};
 
+import { SCHEDULE_PRESETS, SCHEDULE_PRESET_LABELS, SCHEDULE_PRESET_SENTENCES, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
 import { PolicyChangesTab } from "./PolicyChangesTab";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
@@ -392,6 +398,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const hitsNotReadName = hitsNotReadVendorName(usageVendor);
   const usage: UsagePreset = hitsNotReadName ? "" : usageChoice;
   useEffect(() => { if (hitsNotReadName && usageChoice) setUsage(""); }, [hitsNotReadName, usageChoice]);
+  // Cisco ASA and FortiGate time objects are not mapped yet: the server answers UNKNOWN for every rule, so no time preset is ever sent for them.
+  const [scheduleChoice, setSchedule] = useState<SchedulePreset>("");
+  const scheduleNotReadName = scheduleNotReadVendorName(usageVendor);
+  const schedule: SchedulePreset = scheduleNotReadName ? "" : scheduleChoice;
+  useEffect(() => { if (scheduleNotReadName && scheduleChoice) setSchedule(""); }, [scheduleNotReadName, scheduleChoice]);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState("");
   const [revision, setRevision] = useState(0);
@@ -455,21 +466,21 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     let active = true;
     policyRequest.current++;
     setScrollTop(0); if (content.current) content.current.scrollTop = 0; setData(null); setDrawer(null); drawerRequest.current++; setError(""); setErrorCode("");
-    const request = usageRequest(usage, hitDays, query);
+    const request = rulesRequest(usage, hitDays, query, schedule);
     if (selected) fetchPolicy(page, request.q, request.hitFilter, request.days).then(result => {
       if (!result?.metadata || !Array.isArray(result.sections)) throw new Error("Empty policy response");
       if (active) setData(result);
     })
       .catch(error => { if (active) { setErrorCode(reportPolicyLoadError("rules", error)); setError(policyFailureText(error, "Policy rules could not be loaded.")); } });
     return () => { active = false; };
-  }, [selected, page, query, revision, usage, hitDays, ruleSortKey, ruleSortOrder]);
+  }, [selected, page, query, revision, usage, schedule, hitDays, ruleSortKey, ruleSortOrder]);
   useEffect(() => () => { drawerRequest.current++; }, []);
   const scheduleMinute = Math.floor(now.getTime() / 60000);
   // Refresh derived schedule status from stored evidence; never triggers collection.
   useEffect(() => {
     if (!selected || !data) return;
     const request = policyRequest.current; let active = true;
-    const usageQuery = usageRequest(usage, hitDays, query);
+    const usageQuery = rulesRequest(usage, hitDays, query, schedule);
     fetchPolicy(page, usageQuery.q, usageQuery.hitFilter, usageQuery.days).then(result => {
       if (active && request === policyRequest.current) setData(result);
     }).catch(() => { /* Retain the last stored projection on a transient read failure. */ });
@@ -495,7 +506,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   }, [hasData, tab]);
 
   const ruleSelectionRequest = useRef(0);
-  useEffect(() => { ruleSelectionRequest.current++; setSelectedRules(new Set()); }, [selected, query, revision, usage, hitDays]);
+  useEffect(() => { ruleSelectionRequest.current++; setSelectedRules(new Set()); }, [selected, query, revision, usage, schedule, hitDays]);
   const selectAllRules = async (value: boolean) => {
     const request = ++ruleSelectionRequest.current;
     if (!value || !data) { setSelectedRules(new Set()); return; }
@@ -503,7 +514,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     try {
       const ids = new Set<string>();
       for (let index = 0; index * data.pageSize < data.total; index++) {
-        const usageQuery = usageRequest(usage, hitDays, query);
+        const usageQuery = rulesRequest(usage, hitDays, query, schedule);
         const result = index === page ? data : await fetchPolicy(index, usageQuery.q, usageQuery.hitFilter, usageQuery.days);
         if (request !== ruleSelectionRequest.current) return;
         result.sections.forEach(section => section.rules.forEach(rule => ids.add(rule.id)));
@@ -614,14 +625,14 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     if (!selected || ruleExport.busy) return;
     setRuleExport({ busy: true, note: "" });
     try {
-      const request = usageRequest(usage, hitDays, query);
+      const request = rulesRequest(usage, hitDays, query, schedule);
       const { blob, capped } = await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder);
       const url = URL.createObjectURL(blob), anchor = document.createElement("a");
       anchor.href = url; anchor.download = "policy-rules.csv"; anchor.click(); URL.revokeObjectURL(url);
       setRuleExport({ busy: false, note: capped ? "The file holds the first 20000 rules; narrow the query" : "" });
     } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules CSV could not be exported.") }); }
   };
-  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, hitDays]);
+  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays]);
   const activeJobs = jobs.filter(isRunning);
   const activeJobIds = activeJobs.map(job => job.jobId).join(",");
   useEffect(() => {
@@ -926,6 +937,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                 {/* The same words as the table cell: zero counted hits say nothing about before the counters' window, so never "never". */}
                 <MenuItem value="never">No hits recorded (0 hits)</MenuItem><MenuItem value="recent30">Hit in last 30 d</MenuItem>
               </TextField>
+              <TextField select label="Time objects" size="small" value={schedule} disabled={!!scheduleNotReadName} sx={{ minWidth: 200, flex: "none" }}
+                helperText={scheduleNotReadName ? scheduleNotReadSentence(scheduleNotReadName) : schedule ? SCHEDULE_PRESET_SENTENCES[schedule] : undefined}
+                onChange={e => { setSchedule(e.target.value as SchedulePreset); setPage(0); }}>
+                {SCHEDULE_PRESETS.map(preset => <MenuItem key={preset || "all"} value={preset}>{SCHEDULE_PRESET_LABELS[preset]}</MenuItem>)}
+              </TextField>
               {usage === "inactive" && <TextField label="Days without hits" type="number" size="small" value={hitDays} inputProps={{ min: 1, max: 36500 }} sx={{ width: 150, flex: "none" }}
                 onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= 36500) { setHitDays(n); setPage(0); } }} />}
               <TextField label="Rule query" size="small" value={search} sx={{ flex: "1 1 320px", minWidth: 0 }}
@@ -935,6 +951,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   <IconButton size="small" edge="end" aria-label="Rule query help"><Box component="span" aria-hidden sx={{ fontSize: 14, fontWeight: 700, lineHeight: 1 }}>?</Box></IconButton>
                 </Tooltip></InputAdornment> }} />
             </Stack>}
+            {selected && schedule && <Typography role="status" variant="caption" aria-label="Time objects filter note" sx={{ display: "block", color: m3.onSurfaceVar }}>
+              Schedules evaluated as of {formatStamp(new Date(scheduleMinute * 60000).toISOString())}. {SCHEDULE_UNKNOWN_SENTENCE}</Typography>}
             {data && <>
               <Stack ref={ruleToolbar} direction="row" flexWrap="wrap" gap={1} alignItems="center"
                 sx={{ position: "sticky", top: -PANE_PADDING, zIndex: 4, bgcolor: m3.scLowest, pt: `${PANE_PADDING}px`, pb: 0.5 }}>
