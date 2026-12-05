@@ -12,6 +12,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.HaPairIdentity;
 import com.securityexpert.nexus.ui2.persistence.device.HaPairIdentityRepository;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.asa.AsaConfigPolicyParser;
 import com.securityexpert.nexus.ui2.policy.asa.AsaPolicyMapper;
@@ -305,10 +306,12 @@ class PolicyHygieneFleetSummaryTest {
             assertEquals(count * 2, ints(divView.get("blockerReasons")).get(reason), "both divergent ASA members contribute to blockerReasons"));
     }
 
+    private LocalFirewallPolicyService lastLocal;
     private final java.util.concurrent.atomic.AtomicReference<HaPolicyPairService> realPairService = new java.util.concurrent.atomic.AtomicReference<>();
 
     private PolicyHygieneFleetSummary samePair(String idA, String idB) {
         var local = mock(LocalFirewallPolicyService.class);
+        lastLocal = local;
         var devices = mock(DeviceReadRepository.class);
         var identities = mock(HaPairIdentityRepository.class);
         when(devices.listAll()).thenReturn(List.of(
@@ -571,5 +574,117 @@ class PolicyHygieneFleetSummaryTest {
         assertFalse(serialised.contains("Withheld"), "the new key is not withheld for aiview");
         assertEquals(Set.of("enrolled", "listed", "noStoredConfiguration", "notReadable"), local.get("cisco_asa").keySet(), "counts only: no id, name or serial");
         assertTrue(local.values().stream().flatMap(m -> m.values().stream()).allMatch(v -> v instanceof Integer));
+    }
+
+    private static final java.time.format.DateTimeFormatter SCHEDULE_END = java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm").withZone(ZoneOffset.UTC);
+    /** A one-time UTC schedule that ends {@code days} from the instant the test runs (negative: already ended), so no calendar date is hard-coded. */
+    private static PolicyObject endingIn(String id, long days) {
+        return new PolicyObject(id, "OBJ-" + id, "schedule", List.of(), List.of(), "RESOLVED",
+            new PolicySchedule("one-time", null, SCHEDULE_END.format(Instant.now().plus(java.time.Duration.ofDays(days))), List.of(), "UTC", true));
+    }
+    private static Rule withSchedule(String id, String scheduleRef) {
+        return PolicyHygieneTest.edit(PolicyHygieneTest.rule(id, "host", "port", "allow", true), PolicyHygieneTest.rule(id, "host", "port", "allow", true).source(), Map.of("schedule", List.of(scheduleRef)));
+    }
+    private static PolicyQueryService.HygieneReport detailReport(int ended, int endingSoon) {
+        Map<String, Integer> classes = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> classes.put(c, 0));
+        classes.put("expired", ended + endingSoon);
+        return new PolicyQueryService.HygieneReport(classes, new TreeMap<>(), new TreeMap<>(), 0, 0, ended, endingSoon, Instant.parse("2026-11-20T09:30:00Z"));
+    }
+    private static Map<String, Object> detail(Object row) {
+        @SuppressWarnings("unchecked") var found = (Map<String, Object>) ((Map<?, ?>) row).get("expiredDetail");
+        return found;
+    }
+
+    @Test void expiredCountSplitsEndedFromEndingSoonAndKeepsItsMeaning() {
+        var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        var objects = PolicyHygieneTest.objects();
+        objects.put("t-ended", endingIn("t-ended", -3)); objects.put("t-soon", endingIn("t-soon", 5)); objects.put("t-far", endingIn("t-far", 40));
+        var rules = List.of(withSchedule("r1", "t-ended"), withSchedule("r2", "t-soon"), withSchedule("r3", "t-far"), withSchedule("r4", "t-missing"));
+        doReturn(List.of(a)).when(query).catalog();
+        doReturn(Optional.of(new PolicySnapshot(a, List.of(new Section("s1", "Pre rules", "Shared", null, rules)), objects))).when(query).find("p1");
+        var summary = new PolicyHygieneFleetSummary(query);
+        var before = Instant.now();
+        assertTrue(summary.refreshNext());
+        var after = Instant.now();
+
+        var view = summary.view();
+        var row = ((List<?>) view.get("containers")).get(0);
+        assertEquals(2, ints(((Map<?, ?>) row).get("counts")).get("expired"), "counts.expired keeps its meaning: ended + ending soon, one rule once");
+        assertEquals(2, ints(view.get("totals")).get("expired"));
+        var detail = detail(row);
+        assertEquals(1, detail.get("ended"));
+        assertEquals(1, detail.get("expiring"), "the rule ending in 40 days and the UNKNOWN-schedule rule are in neither");
+        var asOf = Instant.parse((String) detail.get("asOf"));
+        assertFalse(asOf.isBefore(before) || asOf.isAfter(after), "asOf is the instant the analysis ran");
+        @SuppressWarnings("unchecked") var totals = (Map<String, Object>) view.get("expiredDetailTotals");
+        assertEquals(1, totals.get("ended")); assertEquals(1, totals.get("expiring")); assertEquals(detail.get("asOf"), totals.get("asOf"));
+        assertTrue(ints(((Map<?, ?>) row).get("counts")).get("unknown") >= 1, "the UNKNOWN-schedule rule stays counted by the UNKNOWN logic");
+    }
+
+    @Test void aPendingContainerHasNoExpiredDetailAndNoTotals() {
+        var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        doReturn(List.of(a)).when(query).catalog();
+        doReturn(Optional.empty()).when(query).find("p1");
+        var summary = new PolicyHygieneFleetSummary(query);
+        summary.refreshNext();
+        var view = summary.view();
+        assertFalse(((Map<?, ?>) ((List<?>) view.get("containers")).get(0)).containsKey("expiredDetail"));
+        assertFalse(view.containsKey("expiredDetailTotals"), "nothing analysed: no zeros are claimed");
+    }
+
+    @Test void aReportWithoutAnAnalysisInstantClaimsNoDetail() {
+        var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        doReturn(List.of(a)).when(query).catalog();
+        doReturn(Optional.of(snapshot(a, List.of(PolicyHygieneTest.rule("r1", "host", "port", "allow", true))))).when(query).find("p1");
+        doReturn(report(0, 0, 0, 0, 0)).when(query).hygieneReport(any(), anyInt());
+        var summary = new PolicyHygieneFleetSummary(query);
+        summary.refreshNext();
+        var view = summary.view();
+        assertEquals("READY", ((Map<?, ?>) ((List<?>) view.get("containers")).get(0)).get("state"));
+        assertNull(detail(((List<?>) view.get("containers")).get(0)), "never an invented 0 ended");
+        assertFalse(view.containsKey("expiredDetailTotals"));
+    }
+
+    @Test void sameHaPairCountsExpiredDetailOnceAndDivergentPairPerMember() {
+        var summary = samePair("dev-tango-04", "dev-tango-05");
+        doReturn(detailReport(2, 1)).when(query).hygieneReport(any(), anyInt());
+        while (summary.refreshNext()) { /* bounded */ }
+        var view = summary.view();
+        assertEquals(1, view.get("haPairsCountedOnce"));
+        assertEquals(1, ((List<?>) view.get("containers")).size());
+        assertEquals(2, detail(((List<?>) view.get("containers")).get(0)).get("ended"));
+        assertEquals(1, detail(((List<?>) view.get("containers")).get(0)).get("expiring"));
+        assertEquals(3, ints(view.get("totals")).get("expired"));
+        @SuppressWarnings("unchecked") var same = (Map<String, Object>) view.get("expiredDetailTotals");
+        assertEquals(2, same.get("ended")); assertEquals(1, same.get("expiring"), "a SAME pair is counted once through its representative");
+
+        var b = mappedAsa("dev-tango-05", "FW-TANGO-05", "2026-11-20T11:00:00Z", "access-list ACL-OUT extended permit tcp any host 198.51.100.21 eq 443 inactive\n");
+        var a = mappedAsa("dev-tango-04", "FW-TANGO-04", "2026-11-20T10:00:00Z", "");
+        when(lastLocal.asaSnapshots()).thenReturn(List.of(a, b));
+        doReturn(List.of(a.metadata(), b.metadata())).when(query).catalog();
+        doReturn(Optional.of(b)).when(query).find(b.metadata().id());
+        while (summary.refreshNext()) { /* both members now stand alone */ }
+        var divergent = summary.view();
+        assertEquals(1, divergent.get("haPairsDivergent"));
+        assertEquals(2, ((List<?>) divergent.get("containers")).size());
+        for (var row : (List<?>) divergent.get("containers")) assertEquals(2, detail(row).get("ended"));
+        @SuppressWarnings("unchecked") var both = (Map<String, Object>) divergent.get("expiredDetailTotals");
+        assertEquals(4, both.get("ended")); assertEquals(2, both.get("expiring"), "a divergent pair counts per member");
+        assertEquals(6, ints(divergent.get("totals")).get("expired"), "totals.expired is still ended + expiring");
+    }
+
+    @Test void theAiviewMaskedSummaryCarriesTheExpiredDetailAndNoName() throws Exception {
+        var a = meta("p1", "c1", "2026-11-01T10:00:00Z");
+        doReturn(List.of(a)).when(query).catalog();
+        doReturn(Optional.of(snapshot(a, List.of(PolicyHygieneTest.rule("r1", "host", "port", "allow", true))))).when(query).find("p1");
+        doReturn(detailReport(4, 7)).when(query).hygieneReport(any(), anyInt());
+        var summary = new PolicyHygieneFleetSummary(query);
+        summary.refreshNext();
+        @SuppressWarnings("unchecked")
+        var masked = (Map<String, Object>) PolicyPrivacy.mask(summary.view(), "", new TopologyNamePseudonymizer(new byte[32]), new SubnetPreservingIpMasker(new byte[32]));
+        var rowDetail = detail(((List<?>) masked.get("containers")).get(0));
+        assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z"), rowDetail);
+        assertEquals(Map.of("ended", 4, "expiring", 7, "asOf", "2026-11-20T09:30:00Z"), masked.get("expiredDetailTotals"));
+        assertFalse(new ObjectMapper().writeValueAsString(masked).contains("Withheld"));
     }
 }

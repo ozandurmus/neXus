@@ -7,7 +7,11 @@ import { m3 } from "../theme/m3Theme";
 
 export type HaPairOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN";
 
+/** The "expired" count split in two (one rule once): schedule ended, and schedule ends within 14 days; `asOf` is the instant the analysis ran. */
+export type ExpiredDetail = { readonly ended: number; readonly expiring: number; readonly asOf?: string | null };
+
 export type PolicyHygieneSummaryRowWithHa = PolicyHygieneSummaryRow & {
+  readonly expiredDetail?: ExpiredDetail;
   readonly pairRef?: string;
   readonly haContext?: string;
   readonly haOutcome?: HaPairOutcome;
@@ -19,6 +23,7 @@ export type PolicyHygieneSummaryWithHa = Omit<PolicyHygieneSummary, "containers"
   readonly haPairsCountedOnce?: number;
   readonly haPairsDivergent?: number;
   readonly haPairsUnknown?: number;
+  readonly expiredDetailTotals?: ExpiredDetail;
 };
 
 /** The counted classes in display order; UNKNOWN is its own column and is never folded into a clean count. */
@@ -26,10 +31,33 @@ export const HYGIENE_SUMMARY_COLUMNS: readonly (readonly [string, string])[] = [
   ["shadowed", "Shadowed"], ["conflict", "Conflicting"], ["disabled", "Disabled"], ["unused", "Unused"], ["expired", "Expired or expiring"], ["broad", "Broad"], ["unknown", "UNKNOWN"],
 ];
 
-/** Hover text per class key (kept out of the `[key, label]` tuples): the expired class counts a stored schedule already past its end and one that ends within 14 days; the screen never splits the number. */
+/** Hover text per class key (kept out of the `[key, label]` tuples): the column header names both facts; each cell then splits its number (see `expiredSplit`). */
 export const HYGIENE_SUMMARY_COLUMN_TITLES: Readonly<Record<string, string>> = {
   expired: "Rules whose stored schedule has ended, and rules whose schedule ends within 14 days. A rule counted here may still be active.",
 };
+
+const isCount = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/** "N ended · M ending soon" and its hover text; null when the answer carries no usable split (an older answer): nothing is invented, no "0 ended". */
+export function expiredSplit(detail: ExpiredDetail | undefined): { readonly text: string; readonly title: string } | null {
+  if (!detail || !isCount(detail.ended) || !isCount(detail.expiring)) return null;
+  const asOf = detail.asOf ? `as of ${formatStamp(detail.asOf)}` : "as of UNKNOWN";
+  return {
+    text: `${detail.ended} ended · ${detail.expiring} ending soon`,
+    title: `The first number counts rules whose stored schedule has ended (an UNKNOWN time zone counts as ended only after the 26 hour margin of the schedule evaluation); the second counts rules whose schedule ends within 14 days; ${asOf}. The analysis is reused while the snapshots are unchanged, so it can be older than now.`,
+  };
+}
+
+function ExpiredCell({ count, detail, bold }: { readonly count: number; readonly detail?: ExpiredDetail; readonly bold?: boolean }) {
+  const split = expiredSplit(detail);
+  const cell = { px: 1, py: 0.75, ...(bold ? { fontWeight: 600 } : {}) };
+  return (
+    <TableCell align="right" sx={cell} title={split?.title}>
+      {count}
+      {split && <Typography component="span" variant="caption" sx={{ display: "block", color: "text.secondary", fontWeight: 400, whiteSpace: "nowrap" }}>{split.text}</Typography>}
+    </TableCell>
+  );
+}
 
 function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
   if (row.haOutcome === "SAME") {
@@ -67,7 +95,8 @@ function haPairChip(row: PolicyHygieneSummaryRowWithHa) {
  * Fleet hygiene table (Policy > Hygiene, no container open): one row per stored container with the number of rules carrying
  * a finding of each class, the rule count and the time of the snapshot the counts were read from, and a total row. A container
  * whose analysis has not finished is shown as "not analysed yet", never as zeros. Counts are rules per class (a rule with two
- * findings counts once in each column), so the columns are not additive per rule.
+ * findings counts once in each column), so the columns are not additive per rule. The "Expired or expiring" cell keeps that
+ * number and, when the answer carries the split, says under it how many of those rules have ended and how many only end within 14 days.
  */
 export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary: PolicyHygieneSummaryWithHa; readonly open?: (containerId: string, sourceId: string) => void }) {
   const cell = { px: 1, py: 0.75 } as const;
@@ -92,7 +121,9 @@ export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary:
               {row.state === "READY" && row.counts
                 ? <>
                   <TableCell align="right" sx={cell}>{row.rules ?? 0}</TableCell>
-                  {HYGIENE_SUMMARY_COLUMNS.map(([key]) => <TableCell key={key} align="right" sx={cell}>{row.counts![key] ?? 0}</TableCell>)}
+                  {HYGIENE_SUMMARY_COLUMNS.map(([key]) => key === "expired"
+                    ? <ExpiredCell key={key} count={row.counts![key] ?? 0} detail={row.expiredDetail} />
+                    : <TableCell key={key} align="right" sx={cell}>{row.counts![key] ?? 0}</TableCell>)}
                 </>
                 : <TableCell colSpan={HYGIENE_SUMMARY_COLUMNS.length + 1} sx={{ ...cell, color: "text.secondary" }}>Not analysed yet</TableCell>}
             </TableRow>
@@ -101,7 +132,9 @@ export function PolicyHygieneSummaryTable({ summary, open }: { readonly summary:
             <TableCell sx={{ ...cell, fontWeight: 600 }}>Total · {plural(summary.containers.length - summary.pending, "container")}</TableCell>
             <TableCell sx={cell} />
             <TableCell align="right" sx={{ ...cell, fontWeight: 600 }}>{summary.rules}</TableCell>
-            {HYGIENE_SUMMARY_COLUMNS.map(([key]) => <TableCell key={key} align="right" sx={{ ...cell, fontWeight: 600 }}>{summary.totals[key] ?? 0}</TableCell>)}
+            {HYGIENE_SUMMARY_COLUMNS.map(([key]) => key === "expired"
+              ? <ExpiredCell key={key} count={summary.totals[key] ?? 0} detail={summary.expiredDetailTotals} bold />
+              : <TableCell key={key} align="right" sx={{ ...cell, fontWeight: 600 }}>{summary.totals[key] ?? 0}</TableCell>)}
           </TableRow>
         </TableBody>
       </Table>

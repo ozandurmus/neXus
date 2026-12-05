@@ -659,6 +659,30 @@ export interface ChangeFeedReadBlock {
   readonly rows: readonly ChangeFeedReadRow[];
 }
 
+/** The closed state of one scheduled read family's switch; UNKNOWN when the switch could not be read (never ON). */
+export type AutomaticReadState = "ON" | "OFF" | "LOCKED" | "UNKNOWN";
+/** What the policy read of the next discovery window does (the same rule the worker applies). */
+export type AutomaticReadMode = "FULL" | "CHANGED_ONLY";
+/** One scheduled read family: the configuration refresh, or the discovery refresh after which Check Point and Palo Alto policy is collected. */
+export interface ChangeFeedAutomaticRead {
+  readonly family: string;
+  readonly label: string;
+  readonly feeds: string;
+  readonly state: AutomaticReadState;
+  /** True or false, or null when the switch state is unknown. */
+  readonly will_run: boolean | null;
+  /** ISO instant with offset of the family's next window; null when unknown. Not a promise when the family is off or locked. */
+  readonly next_window_at: string | null;
+  /** Discovery family only: what the next window reads, per vendor; null when unknown. */
+  readonly next_window_reads?: { readonly check_point?: AutomaticReadMode; readonly palo_alto?: AutomaticReadMode } | null;
+}
+export interface ChangeFeedAutomaticReads {
+  /** The instant the server computed the windows for (ISO). */
+  readonly as_of: string;
+  readonly items: readonly ChangeFeedAutomaticRead[];
+  readonly note: string;
+}
+
 export interface ChangeFeedPage {
   readonly events: readonly ChangeFeedEvent[];
   readonly next_cursor: string;
@@ -672,6 +696,8 @@ export interface ChangeFeedPage {
   readonly coverage: readonly ChangeFeedCoverage[];
   /** Absent from an older service, and null when the USER kind is not requested; the panel then shows no per-device block. */
   readonly coverage_by_device?: ChangeFeedReadBlock | null;
+  /** When each kind of change is next read on a schedule and whether that schedule is on; absent from an older service, null without a schedule service. */
+  readonly automatic_reads?: ChangeFeedAutomaticReads | null;
 }
 
 export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; cursor?: string; limit?: number }

@@ -14,6 +14,19 @@ public class PolicyCollectionRepository {
     /** Actor of the 00/06/12/18 discovery refresh; its policy jobs are the scheduled automatic runs. */
     public static final String SCHEDULED_REFRESH_ACTOR = "system:discovery-refresh";
     /**
+     * Mode of the automatic policy job queued after a finished discovery; the one rule the worker's executor applies and
+     * the Changes screen reports. The scheduled refresh reads Palo Alto fully every window. For Check Point it reads fully
+     * in the 00:00 window (hit counts refreshed once a day) and changed-only in the others. Any other discovery
+     * (not requested by the scheduled refresh) queues the throttled CHANGED_ONLY request. {@code started} is the
+     * discovery's start (explicit, never read from a clock here).
+     */
+    public static Mode automaticMode(boolean scheduledRefresh, String vendor, java.time.Instant started,
+            com.securityexpert.nexus.ui2.platform.JobWindowPolicy windows) {
+        if (!scheduledRefresh) return Mode.CHANGED_ONLY;
+        if (!"check_point".equals(vendor)) return Mode.FULL;
+        return windows.slotStart(started).getHour() == 0 ? Mode.FULL : Mode.CHANGED_ONLY;
+    }
+    /**
      * scheduled: an automatic request queued by the scheduled discovery refresh (one per job window). It runs once per
      * window by construction, so the six-hour allowance for other automatic requests does not apply to it.
      */

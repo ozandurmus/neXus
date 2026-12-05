@@ -33,7 +33,7 @@ public class PolicyHygieneFleetSummary {
     public static final List<String> COUNTED = List.of("shadowed", "conflict", "disabled", "unused", "expired", "broad");
 
     record Entry(String fingerprint, Map<String, Integer> counts, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons, int rules, String snapshotAt,
-            int hitUnused, int hitOnlyUnknown) {}
+            int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf) {}
     private final PolicyQueryService policies;
     private volatile HaPolicyPairService haPairs;
     /** The pair index of the last tick that evaluated successfully; view() only reads it, never evaluates pairs itself. */
@@ -202,7 +202,9 @@ public class PolicyHygieneFleetSummary {
             try {
                 Map<String, Integer> total = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> total.put(c, 0));
                 Map<String, Integer> unknownReasons = new HashMap<>(), blockerReasons = new HashMap<>();
-                int rules = 0, hitUnused = 0, hitOnlyUnknown = 0;
+                int rules = 0, hitUnused = 0, hitOnlyUnknown = 0, ended = 0, endingSoon = 0;
+                // The oldest analysis instant of the container's snapshots; null as soon as one report names none (then no detail is claimed).
+                java.time.Instant asOf = null; boolean asOfKnown = true;
                 for (var meta : container.snapshots()) {
                     var snapshot = policies.find(meta.id());
                     if (snapshot.isEmpty()) throw new IllegalStateException("Snapshot is no longer stored");
@@ -211,9 +213,13 @@ public class PolicyHygieneFleetSummary {
                     report.unknownReasons().forEach((r, n) -> unknownReasons.merge(r, n, Integer::sum));
                     report.blockerReasons().forEach((r, n) -> blockerReasons.merge(r, n, Integer::sum));
                     hitUnused += report.hitUnused(); hitOnlyUnknown += report.hitOnlyUnknown();
+                    ended += report.expiredEnded(); endingSoon += report.expiringSoon();
+                    if (report.asOf() == null) asOfKnown = false;
+                    else if (asOf == null || report.asOf().isBefore(asOf)) asOf = report.asOf();
                     rules += snapshot.get().sections().stream().mapToInt(s -> s.rules().size()).sum();
                 }
-                entries.put(container.key(), new Entry(fp, total, unknownReasons, blockerReasons, rules, container.snapshotAt(), hitUnused, hitOnlyUnknown));
+                entries.put(container.key(), new Entry(fp, total, unknownReasons, blockerReasons, rules, container.snapshotAt(), hitUnused, hitOnlyUnknown,
+                    ended, endingSoon, asOfKnown ? asOf : null));
             } catch (RuntimeException failed) {
                 entries.remove(container.key());
                 LOG.log(System.Logger.Level.WARNING, "[HYGIENE_SUMMARY] container skipped: {0}", failed.getClass().getSimpleName());
@@ -233,6 +239,9 @@ public class PolicyHygieneFleetSummary {
         Map<String, Integer> totalUnknownReasons = new HashMap<>(), totalBlockerReasons = new HashMap<>();
         Map<String, Integer> peerTotals = new LinkedHashMap<>(); peerTotals.put("unused", 0); peerTotals.put("unknown", 0);
         int rules = 0, pending = 0;
+        // "Expired" splits into ended and ending soon; the split is claimed only when every READY row carries it (never zeros for a missing one).
+        int ready = 0, detailRows = 0, endedTotal = 0, endingSoonTotal = 0;
+        java.time.Instant oldestAsOf = null;
         Map<PairSlot, Container> bySlot = new HashMap<>();
         for (var c : all) {
             if (HaPolicyPairing.VENDORS.contains(c.vendor()) && c.sourceId() != null && c.containerName() != null) {
@@ -268,6 +277,15 @@ public class PolicyHygieneFleetSummary {
                 counts.put("unknown", entry.counts().getOrDefault("unknown", 0));
                 row.put("counts", counts);
                 counts.forEach((c, n) -> totals.merge(c, n, Integer::sum));
+                ready++;
+                if (entry.asOf() != null) {
+                    // Content class like "expired" itself: a SAME pair is counted once through its representative, so the peer adds nothing here.
+                    Map<String, Object> detail = new LinkedHashMap<>();
+                    detail.put("ended", entry.expiredEnded()); detail.put("expiring", entry.expiringSoon()); detail.put("asOf", entry.asOf().toString());
+                    row.put("expiredDetail", detail);
+                    detailRows++; endedTotal += entry.expiredEnded(); endingSoonTotal += entry.expiringSoon();
+                    if (oldestAsOf == null || entry.asOf().isBefore(oldestAsOf)) oldestAsOf = entry.asOf();
+                }
                 if (peerEntry != null) {
                     // Hit counters are per member: the peer's own hit-derived findings are added, its content findings are not (counted once).
                     Map<String, Integer> peerSpecific = new LinkedHashMap<>();
@@ -288,6 +306,12 @@ public class PolicyHygieneFleetSummary {
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("containers", rows); body.put("totals", totals);
+        if (ready > 0 && detailRows == ready) {
+            // totals.expired = ended + expiring (one rule once); asOf is the oldest analysis instant among the rows.
+            Map<String, Object> detailTotals = new LinkedHashMap<>();
+            detailTotals.put("ended", endedTotal); detailTotals.put("expiring", endingSoonTotal); detailTotals.put("asOf", oldestAsOf.toString());
+            body.put("expiredDetailTotals", detailTotals);
+        }
         // totals = sum of the row counts + these peer-member hit-counter findings (listed per row as peerMemberSpecific).
         body.put("peerMemberSpecificTotals", peerTotals); body.put("rules", rules); body.put("pending", pending);
         body.put("days", DAYS);

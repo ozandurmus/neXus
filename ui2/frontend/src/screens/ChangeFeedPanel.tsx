@@ -5,7 +5,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { getChangeFeed, listDevices, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
+import { getChangeFeed, listDevices, type ChangeFeedAutomaticReads, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
 import { M3Button } from "../shell/M3Widgets";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
@@ -18,7 +18,7 @@ import { RADIUS, ROLE_COLORS, TYPE, type StateRole } from "../theme/tokens";
 import { ChangeDiff } from "./ChangeDiff";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import {
-  CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, READ_ROWS_SHOWN, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
+  CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, automaticReadWords, READ_ROWS_SHOWN, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
 } from "./changeFeedConfigModel";
 
 /**
@@ -217,6 +217,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
       )}
 
       {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />}
+      {data && data.automatic_reads && <NextAutomaticReads block={data.automatic_reads} />}
       {data && data.coverage_by_device && <LastReadPerDevice block={data.coverage_by_device} />}
 
       {data && data.events.length === 0 && (
@@ -322,6 +323,38 @@ function BatchCard({ batch }: { readonly batch: BatchGroup }) {
   );
 }
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/**
+ * When each kind of change is next read on a schedule, and whether that schedule is on. Only the family window is known: a
+ * device read is queued with the job queue, and a manual or event-triggered read is not predicted. A block from an older
+ * server is simply absent, so nothing is drawn for it.
+ */
+function NextAutomaticReads({ block }: { readonly block: ChangeFeedAutomaticReads }) {
+  return (
+    <Box component="section" aria-label="Automatic reads" data-testid="automatic-reads"
+      sx={{ display: "flex", flexDirection: "column", gap: 0.5, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLowest }}>
+      <Typography variant="subtitle2" sx={{ color: m3.onSurface }}>Automatic reads</Typography>
+      <Box component="ul" aria-label="Scheduled reads" sx={{ listStyle: "none", m: 0, p: 0, display: "grid", gap: 0.75 }}>
+        {block.items.map((item) => {
+          const words = automaticReadWords(item);
+          return (
+            <Box component="li" key={item.family} data-family={item.family} data-read-state={words.state.toUpperCase()}
+              sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+              <Box sx={{ display: "flex", flexWrap: "wrap", gap: 1, alignItems: "baseline" }}>
+                <Box component="span" sx={{ fontWeight: 600 }}>{item.label}</Box>
+                <StatusPill tone={words.tone} word={words.state} dense fact={`automatic:${item.family}`} />
+                <Box component="span">{words.text}</Box>
+              </Box>
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{item.feeds}</Typography>
+              {words.reads && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{words.reads}</Typography>}
+            </Box>
+          );
+        })}
+      </Box>
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>as of {formatStamp(block.as_of)}. {block.note}</Typography>
+    </Box>
+  );
+}
+
 /** The newest successful configuration read of every device the filters select; an unread or stale device is named, never "no changes". */
 function LastReadPerDevice({ block }: { readonly block: ChangeFeedReadBlock }) {
   const nowMs = Date.now();

@@ -48,12 +48,9 @@ public final class PolicyCollectionJobExecutor {
      * the throttled CHANGED_ONLY request, as before.
      */
     static PolicyCollectionRepository.Mode automaticMode(DiscoveryRun run, java.time.Instant now) {
-        if (!PolicyCollectionRepository.SCHEDULED_REFRESH_ACTOR.equals(run.requestedByActorFingerprint()))
-            return PolicyCollectionRepository.Mode.CHANGED_ONLY;
-        if (!"check_point".equals(run.vendor())) return PolicyCollectionRepository.Mode.FULL;
-        var started = run.startedAt().orElse(now);
-        return com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM.slotStart(started).getHour() == 0
-            ? PolicyCollectionRepository.Mode.FULL : PolicyCollectionRepository.Mode.CHANGED_ONLY;
+        return PolicyCollectionRepository.automaticMode(
+            PolicyCollectionRepository.SCHEDULED_REFRESH_ACTOR.equals(run.requestedByActorFingerprint()), run.vendor(),
+            run.startedAt().orElse(now), com.securityexpert.nexus.ui2.platform.JobWindowPolicy.SYSTEM);
     }
 
     /** Discovery has already closed its session; this only queues a separate ledgered job. */
