@@ -18,7 +18,9 @@ import org.junit.jupiter.api.Test;
  */
 class CpMdsExportNoLoginShellGateTest {
 
-    private static final String PREFIX = "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ";
+    private static final String PREFIX = CheckPointCommand.PREFIX;
+    /** The phase 1 prefix V206 wrote; V207+ rewrote it to {@link CheckPointCommand#PREFIX} (contract frozen 2026-12-05). */
+    private static final String V206_PREFIX = "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ";
 
     static final Map<String, String> APPROVED = Map.of(
             "mds_backup_start", PREFIX + "cd /var/log && setsid nohup bash --noprofile --norc -c \"$CPMDIR/scripts/mds_backup -b -l -d %1$s"
@@ -55,6 +57,7 @@ class CpMdsExportNoLoginShellGateTest {
     void v206RewritesExactlyTheseThreeRowsToTheSameLiterals() throws Exception {
         String sql = Files.readString(Path.of("../service/src/main/resources/db/migration/V206__cp_mds_export_no_login_shell.sql"));
         APPROVED.forEach((gateId, literal) -> {
+            literal = V206_PREFIX + literal.substring(PREFIX.length());
             assertTrue(sql.contains("'" + literal.replace("'", "''") + "'"), gateId);
             assertTrue(sql.contains("WHERE gate_id = '" + gateId + "';"), gateId);
         });

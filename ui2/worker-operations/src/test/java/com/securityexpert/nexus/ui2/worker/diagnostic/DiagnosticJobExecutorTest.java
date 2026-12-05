@@ -1,4 +1,5 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -17,13 +18,13 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.capability.GateRegistryFixtureLoader;
 class DiagnosticJobExecutorTest {
     @Test void gatewayPlainCommandsAreWrapped() {
-        assertShell("gateway",null,"cp_configuration_show_version_all","clish -c 'show version all'",true,"bash -lc 'clish -c '\"'\"'show version all'\"'\"''");
-        assertShell("gateway",null,"cp_failover_syncstat","cphaprob syncstat",true,"bash -lc 'cphaprob syncstat'");
+        assertShell("gateway",null,"cp_configuration_show_version_all","clish -c 'show version all'",true,CheckPointCommand.PREFIX + "clish -c 'show version all'");
+        assertShell("gateway",null,"cp_failover_syncstat","cphaprob syncstat",true,CheckPointCommand.PREFIX + "cphaprob syncstat");
     }
 
     @Test void alreadyWrappedGatewayCommandIsUntouched() {
-        assertShell("gateway",null,"cp_failover_syncstat_vsid","bash -lc 'vsenv 001 && cphaprob syncstat'",true,
-            "bash -lc 'vsenv 001 && cphaprob syncstat'");
+        assertShell("gateway",null,"cp_failover_syncstat_vsid",CheckPointCommand.PREFIX + "vsenv 001 && cphaprob syncstat",true,
+            CheckPointCommand.PREFIX + "vsenv 001 && cphaprob syncstat");
     }
 
     @Test void managementScopeCommandIsNotWrapped() {

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.backup;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 
 import java.io.IOException;
@@ -434,7 +435,7 @@ public final class BackupCapabilityExecutor {
     }
 
     private static String loginCommand(String command) {
-        return "bash -lc '" + command.replace("'", "'\"'\"'") + "'";
+        return CheckPointCommand.withEnvironment(command);
     }
 
     private ExecOutcome exec(TransportSession session, String command, Duration timeout) {

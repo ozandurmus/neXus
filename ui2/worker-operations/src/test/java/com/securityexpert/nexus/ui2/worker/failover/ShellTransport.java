@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.failover;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -47,8 +48,8 @@ final class ShellTransport implements DeviceTransport {
                 desynced[0] = true;
                 return end + "0__\r\n";
             }
-            // The Script answers by the old literal; the shell itself never sees a bash -lc wrapper.
-            var reply = base.exec(session, new ExecSpec("bash -lc '" + inner + "'", false), timeout);
+            // The Script answers by the old literal; the shell itself never sees the environment prefix.
+            var reply = base.exec(session, new ExecSpec(CheckPointCommand.PREFIX + inner, false), timeout);
             return reply instanceof ExecResult.Completed c ? ScriptedShell.framed(begin, end, c.output(), c.exitStatus()) : null;
         });
         shells.computeIfAbsent(session.sessionId(), k -> new ArrayList<>()).add(shell);

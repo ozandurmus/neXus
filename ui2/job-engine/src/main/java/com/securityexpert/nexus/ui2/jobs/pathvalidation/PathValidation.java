@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.jobs.pathvalidation;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -55,9 +56,9 @@ public final class PathValidation {
     }
 
     public static final Gate CP_ROUTE_GET = new Gate("path_validation_cp_route_get", "check_point", "cp_gaia_gateway",
-            "expert", "SSH_EXEC", "bash -lc 'ip -4 route get <DST>'");
+            "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "ip -4 route get <DST>");
     public static final Gate CP_ROUTE_GET_VSX = new Gate("path_validation_cp_route_get_vsx", "check_point",
-            "cp_gaia_gateway", "expert", "SSH_EXEC", "bash -lc 'vsenv <VSID> && ip -4 route get <DST>'");
+            "cp_gaia_gateway", "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "vsenv <VSID> && ip -4 route get <DST>");
     public static final Gate PAN_FIB_LOOKUP = new Gate("path_validation_pan_fib_lookup", "palo_alto", "pan_firewall",
             "not_applicable", "PAN_XML_API",
             "<test><routing><fib-lookup><virtual-router>VR</virtual-router><ip>DST</ip></fib-lookup></routing></test>");

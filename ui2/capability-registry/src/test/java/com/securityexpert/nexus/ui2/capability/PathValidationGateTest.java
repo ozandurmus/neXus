@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.capability;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -26,9 +27,9 @@ class PathValidationGateTest {
     /** gate id -> (scope, shell, transport, literal, proposal row). */
     static final Map<String, List<String>> APPROVED = Map.of(
             "path_validation_cp_route_get", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC",
-                    "bash -lc 'ip -4 route get <DST>'", "row 2"),
+                    CheckPointCommand.PREFIX + "ip -4 route get <DST>", "row 2"),
             "path_validation_cp_route_get_vsx", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC",
-                    "bash -lc 'vsenv <VSID> && ip -4 route get <DST>'", "row 2"),
+                    CheckPointCommand.PREFIX + "vsenv <VSID> && ip -4 route get <DST>", "row 2"),
             "path_validation_pan_fib_lookup", List.of("palo_alto", "pan_firewall", "not_applicable", "PAN_XML_API",
                     "<test><routing><fib-lookup><virtual-router>VR</virtual-router><ip>DST</ip></fib-lookup></routing></test>",
                     "row 3"),
@@ -92,7 +93,7 @@ class PathValidationGateTest {
                 "panorama", "not_applicable", "PAN_XML_API", APPROVED.get("path_validation_pan_fib_lookup").get(4)),
                 Optional.of(ActionClass.CLASS_0_READ), registry(rows)));
         assertInstanceOf(GateResolution.Unknown.class, GateResolver.resolve(new CanonicalCommandKey("check_point",
-                "cp_gaia_gateway", "expert", "SSH_EXEC", "bash -lc 'ip route get <DST>'"),
+                "cp_gaia_gateway", "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "ip route get <DST>"),
                 Optional.of(ActionClass.CLASS_0_READ), registry(rows)));
     }
 
@@ -103,7 +104,7 @@ class PathValidationGateTest {
         APPROVED.forEach((gateId, spec) -> {
             GateRow row = rows.stream().filter(r -> r.gateId().equals(gateId)).findFirst().orElseThrow();
             assertTrue(sql.contains("('" + gateId + "', '" + spec.get(0) + "', '" + spec.get(1) + "', '" + spec.get(2)
-                    + "', '" + spec.get(3) + "',\n     '" + spec.get(4).replace("'", "''") + "', 'read', 'SIGNED_OFF', 30, 'none',"),
+                    + "', '" + spec.get(3) + "',\n     '" + LegacyCpShellText.loginShell(spec.get(4)).replace("'", "''") + "', 'read', 'SIGNED_OFF', 30, 'none',"),
                     gateId);
             for (String field : List.of(
                     row.maxFrequency().split("; static-route preview")[0],

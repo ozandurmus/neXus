@@ -5,6 +5,10 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+V306_PREFIX = (
+    "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; "
+    "[ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; "
+)
 
 
 class BondMembersGateContractTest(unittest.TestCase):
@@ -28,6 +32,11 @@ class BondMembersGateContractTest(unittest.TestCase):
             fixture_fields = dict(line.strip().split(": ", 1) for line in block.splitlines() if ": " in line)
             for field in columns[1:]:
                 expected = json.loads(fields[field]) if field == "safe_telemetry_fields" else fields[field]
+                if field == "canonical_command_key":
+                    # V306 normalizes the historical V143 literal in the live fixture.
+                    # The plain (non-VSX) read never had a login-shell wrapper and stays unchanged.
+                    if expected.startswith("bash -lc '"):
+                        expected = V306_PREFIX + expected[len("bash -lc '"):-1]
                 self.assertEqual(json.loads(fixture_fields[field]), expected, (gate_id, field))
             command = "cphaprob show_bond <BOND>"
             if gate_id.endswith("_vsid"):

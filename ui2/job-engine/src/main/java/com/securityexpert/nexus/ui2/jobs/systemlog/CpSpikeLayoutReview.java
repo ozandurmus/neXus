@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.jobs.systemlog;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.util.List;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -49,9 +50,9 @@ public final class CpSpikeLayoutReview {
     public static final String LS_SPIKE_DIR_SHELL = "expert";
 
     /** §10.1 C4, byte-identical to the V160 row. */
-    public static final String LS_SPIKE_COMMAND = "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/'";
+    public static final String LS_SPIKE_COMMAND = CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/";
     /** §10.1 C5 as V160 registers it; {@code <dir>} is the only placeholder. */
-    public static final String LS_SPIKE_DIR_TEMPLATE = "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/<dir>/'";
+    public static final String LS_SPIKE_DIR_TEMPLATE = CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/<dir>/";
     public static final String DIR_PLACEHOLDER = "<dir>";
     /** §8.3: the data-directory name pattern is not measured, so only this safe character form is ever listed. */
     public static final Pattern SAFE_DIR_NAME = Pattern.compile("^[A-Za-z0-9._-]{1,128}$");

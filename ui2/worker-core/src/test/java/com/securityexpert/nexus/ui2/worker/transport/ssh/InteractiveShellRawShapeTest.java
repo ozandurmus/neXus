@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.transport.ssh;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -9,7 +10,7 @@ import org.junit.jupiter.api.Test;
 class InteractiveShellRawShapeTest {
     @Test
     void shapesOnlyWhatFollowsTheEchoAndNeverValues() {
-        String cmd = "bash -lc 'cpinfo -y all'";
+        String cmd = CheckPointCommand.PREFIX + "cpinfo -y all";
         String raw = "[Expert@SYNTH-01:0]# " + cmd + "\r\n\u001b[?25lHost SYNTH-01 at 192.0.2.7\b\b-\r";
         String shape = InteractiveShellSession.rawShape(new StringBuilder(raw), cmd, 12, 59_000);
         assertTrue(shape.contains("echoSeen=true"), shape);

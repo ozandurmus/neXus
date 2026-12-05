@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.failover;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,8 +27,8 @@ class CpFailoverOneShellTest {
 
     private static final String CLUSTER = "CLS-TEST-01";
 
-    private static final String EXEC_STAT = "bash -lc 'cphaprob stat'";
-    private static final List<String> WRITES = List.of("bash -lc 'clusterXL_admin down'", "bash -lc 'clusterXL_admin up'");
+    private static final String EXEC_STAT = CheckPointCommand.PREFIX + "cphaprob stat";
+    private static final List<String> WRITES = List.of(CheckPointCommand.PREFIX + "clusterXL_admin down", CheckPointCommand.PREFIX + "clusterXL_admin up");
 
     /** The fixture's framing row (V175 seeds it SIGNED_OFF: the PO confirmed amendment A1 on 2026-10-22). */
     static GateRegistryPort signedOffFraming() {
@@ -148,7 +149,7 @@ class CpFailoverOneShellTest {
         assertEquals(1, run.transport().openAttempts.get("192.0.2.11"));
         assertEquals("cat /proc/net/dev", broken.get(0).inner.get(broken.get(0).inner.size() - 1),
                 "Nothing is sent on the broken shell: " + broken.get(0).inner);
-        assertEquals(List.of("bash -lc 'cat /proc/net/dev'"), run.transport().execLiterals,
+        assertEquals(List.of(CheckPointCommand.PREFIX + "cat /proc/net/dev"), run.transport().execLiterals,
                 "Only the failed member's remaining read (the second traffic sample) used exec");
     }
 
@@ -170,12 +171,12 @@ class CpFailoverOneShellTest {
         assertEquals(1, script.downCount); assertEquals(1, script.upCount);
         assertEquals(1, transport.shells.get("192.0.2.11").size(), "No second shell");
         assertEquals(1, transport.shells.get("192.0.2.11").get(0).interrupts, "Ctrl-C on the timed-out read");
-        assertTrue(transport.execLiterals.contains("bash -lc 'cpstat os -f routing'"),
+        assertTrue(transport.execLiterals.contains(CheckPointCommand.PREFIX + "cpstat os -f routing"),
                 "The member's later reads ran over exec: " + transport.execLiterals);
         int up = transport.execLiterals.indexOf(WRITES.get(1));
-        assertTrue(transport.execLiterals.subList(0, up).stream().noneMatch("bash -lc 'cphaprob show_failover'"::equals),
+        assertTrue(transport.execLiterals.subList(0, up).stream().noneMatch((CheckPointCommand.PREFIX + "cphaprob show_failover")::equals),
                 "The failed post read itself is never retried: " + transport.execLiterals);
-        assertEquals(1, transport.execLiterals.stream().filter("bash -lc 'cphaprob show_failover'"::equals).count(),
+        assertEquals(1, transport.execLiterals.stream().filter((CheckPointCommand.PREFIX + "cphaprob show_failover")::equals).count(),
                 "Only the post_return phase's own read of check 13 runs (over exec)");
     }
 
@@ -242,7 +243,7 @@ class CpFailoverOneShellTest {
                 d -> nanos.addAndGet(d.toNanos()), Duration.ZERO, new FailoverMutationSwitch(false), nanos::get).execute("job-1", 1);
         assertTrue(off.transport().shells.isEmpty());
         assertEquals(script.commands, off.transport().execLiterals);
-        assertTrue(off.transport().execLiterals.stream().allMatch(c -> c.startsWith("bash -lc '")));
+        assertTrue(off.transport().execLiterals.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX)));
         assertEquals(store.checks, off.store().checks);
     }
 
@@ -267,7 +268,7 @@ class CpFailoverOneShellTest {
                             run.transport().execLiterals.stream().filter(l -> !EXEC_STAT.equals(l)).toList(), context);
                 } else {
                     assertTrue(run.transport().execLiterals.size() > 20, context);
-                    assertTrue(run.transport().execLiterals.stream().allMatch(l -> l.startsWith("bash -lc '")), context);
+                    assertTrue(run.transport().execLiterals.stream().allMatch(l -> l.startsWith(CheckPointCommand.PREFIX)), context);
                 }
             }
         }

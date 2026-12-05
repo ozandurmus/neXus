@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
@@ -68,7 +69,7 @@ class CpviewMeasurementTest {
     }
     @Test void timeoutRecordsTimeoutWithoutRetryOrRawStorage() {
         execute(true, new ExecResult.TimedOut(), "physical");
-        verify(transport).exec(any(), eq(new ExecSpec("bash -lc 'cpview -p'", false, 0, 1024 * 1024)), eq(Duration.ofSeconds(30)));
+        verify(transport).exec(any(), eq(new ExecSpec(CheckPointCommand.PREFIX + "cpview -p", false, 0, 1024 * 1024)), eq(Duration.ofSeconds(30)));
         verify(transport, never()).execInteractive(any(), any(), any());
         verify(transport).disconnect(any());
         verify(leases).transitionState("job-1", 1, JobState.EXECUTING, JobState.FAILED,

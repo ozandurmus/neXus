@@ -99,7 +99,10 @@ class FailoverPostconditionsGateContractTest(unittest.TestCase):
             for text in ("two samples 5 s apart", "baseline immediately before DOWN", "post-switch", "post-return"):
                 self.assertIn(text, frequency)
         cpstat = fixture["cp_policy_install_cpstat"]
-        self.assertEqual(cpstat["canonical_command_key"], "'bash -lc ''cpstat -f policy fw'''")
+        self.assertEqual(json.loads(cpstat["canonical_command_key"]),
+                         "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; "
+                         "[ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; "
+                         "unset BASH_ENV ENV; cpstat -f policy fw")
         self.assertIn("gateway Expert login shell", json.loads(cpstat["session_reuse_rule"]))
         self.assertIn("21 polls", json.loads(fixture["cp_inventory_cphaprob_stat"]["max_frequency"]))
         # The VS-context policy read has its own PO approval (2026-11-19, V254); the default key is never broadened.

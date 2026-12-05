@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.backup;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -137,7 +138,7 @@ class BackupEmptyStatusTest {
         var executor = executor(transport, dir, clock);
 
         assertInstanceOf(BackupResult.Completed.class, executor.collect(request(), "device-1", "job-1"));
-        String loginPoll = "bash -lc '" + BackupReadPlan.CP_SHOW_BACKUP_STATUS + "'";
+        String loginPoll = CheckPointCommand.PREFIX + BackupReadPlan.CP_SHOW_BACKUP_STATUS;
         assertEquals(1, transport.commandsIssued.stream().filter(BackupReadPlan.CP_SHOW_BACKUP_STATUS::equals).count());
         assertEquals(2, transport.commandsIssued.stream().filter(loginPoll::equals).count());
         assertEquals(Duration.ofMinutes(1), Duration.between(Instant.parse("2026-01-01T00:00:00Z"), clock.get()));
@@ -154,7 +155,7 @@ class BackupEmptyStatusTest {
     void emptySubmitRetriesOnceAndPollsInLoginShell(@TempDir Path dir) {
         var transport = new ScriptedBackupTransport();
         transport.execOutputs.put(BackupReadPlan.CP_SHOW_DISKSPACE, "1000000\n");
-        String loginSubmit = "bash -lc '" + BackupReadPlan.CP_ADD_BACKUP_LOCAL + "'";
+        String loginSubmit = CheckPointCommand.PREFIX + BackupReadPlan.CP_ADD_BACKUP_LOCAL;
         transport.execOutputs.put(loginSubmit, "Creating backup package...");
         transport.statusSequence.add("failed");
         var clock = new AtomicReference<>(Instant.parse("2026-01-01T00:00:00Z"));
@@ -165,7 +166,7 @@ class BackupEmptyStatusTest {
         assertEquals(1, transport.commandsIssued.stream().filter(BackupReadPlan.CP_ADD_BACKUP_LOCAL::equals).count());
         assertEquals(1, transport.commandsIssued.stream().filter(loginSubmit::equals).count());
         assertFalse(transport.commandsIssued.contains(BackupReadPlan.CP_SHOW_BACKUP_STATUS));
-        assertTrue(transport.commandsIssued.contains("bash -lc '" + BackupReadPlan.CP_SHOW_BACKUP_STATUS + "'"));
+        assertTrue(transport.commandsIssued.contains(CheckPointCommand.PREFIX + BackupReadPlan.CP_SHOW_BACKUP_STATUS));
     }
 
     @Test
@@ -177,7 +178,7 @@ class BackupEmptyStatusTest {
 
         assertInstanceOf(BackupResult.SubmitRefused.class,
                 executor(transport, dir, clock).collect(request(), "device-1", "job-1"));
-        assertFalse(transport.commandsIssued.stream().anyMatch(c -> c.startsWith("bash -lc")));
+        assertFalse(transport.commandsIssued.stream().anyMatch(c -> c.startsWith(CheckPointCommand.PREFIX)));
     }
 
 }

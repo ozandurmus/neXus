@@ -62,7 +62,7 @@ class MdsExportExecutorTest {
     @Test
     void theThreeNormalizedLiteralsAreExactlyThePoApprovedOnes() {
         // CP_REMOTE_SHELL_NORMALIZATION_CONTRACT_2026_11_11.md section 6.1, PO 2026-11-11 ("Üçünü onayla").
-        String prefix = "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ";
+        String prefix = com.securityexpert.nexus.ui2.capability.CheckPointCommand.PREFIX;
         assertEquals(prefix + "cd /var/log && setsid nohup bash --noprofile --norc -c \"$CPMDIR/scripts/mds_backup -b -l -d " + DIR
                 + " > " + DIR + "/mds_backup.log 2>&1; echo \\$? > " + DIR + "/mds_backup.rc\" </dev/null >/dev/null 2>&1 &",
                 MdsExportPlan.with(MdsExportPlan.MDS_BACKUP_START, DIR));

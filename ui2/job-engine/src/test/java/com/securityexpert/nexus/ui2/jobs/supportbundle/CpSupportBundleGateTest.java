@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.jobs.supportbundle;
 
+import com.securityexpert.nexus.ui2.jobs.LegacyCpShellText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -100,7 +101,7 @@ class CpSupportBundleGateTest {
         for (GateRow r : fixture()) {
             if (!r.gateId().startsWith("cp_sb_") || V234_STEMS.stream().anyMatch(stem -> r.gateId().equals("cp_sb_" + stem))) continue;
             assertTrue(sql.contains("('" + r.gateId() + "', '" + r.vendor() + "', '" + r.platformRoleScope() + "', '" + r.shellContext()
-                    + "', '" + r.transportKind() + "',\n     '" + r.canonicalCommandKey().replace("'", "''") + "',"), r.gateId());
+                    + "', '" + r.transportKind() + "',\n     '" + LegacyCpShellText.phase1(r.canonicalCommandKey()).replace("'", "''") + "',"), r.gateId());
         }
         assertEquals(10, fixture().stream().filter(r -> r.gateId().startsWith("cp_sb_")
                 && V234_STEMS.stream().noneMatch(stem -> r.gateId().equals("cp_sb_" + stem))).count());
