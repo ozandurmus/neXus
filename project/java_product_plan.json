@@ -569,6 +569,7 @@
     "change_tracking__config_section_delta_build": "java_feature",
     "policy_collection_gaps__pan_insights_i11_i12": "java_feature",
     "policy_collection_gaps__rule_schedule_filter": "java_feature",
+    "policy_collection_gaps__rule_schedule_presets": "java_feature",
     "rule_object_usage__check_point_splunk_preset": "java_feature",
     "aci_segmentation_step1__step2a_watch_contract": "java_feature",
     "aci_segmentation_step1__step2a_watch_storage": "java_feature",

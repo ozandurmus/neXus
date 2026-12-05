@@ -1314,6 +1314,15 @@
       "priority": "P2",
       "target": "DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT section 12; SystemLogReadService.hcp",
       "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__rule_schedule_presets",
+      "category": "policy",
+      "title": "Policy rules table: one-click time-object filters (time-limited, active now, not yet active, expired, expiring, recurring)",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3; PolicyRuleQuery schedule, time, expired, expiring, recurring fields",
+      "note": ""
     }
   ]
 }
