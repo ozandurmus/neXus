@@ -89,6 +89,14 @@ class LogTemplateControllerMaskingTest {
         assertNotEquals(RAW_NAME, maskedDevices.get(0).get("hostname"));
         assertTrue(String.valueOf(maskedDevices.get(0).get("hostname")).startsWith("FW-"), String.valueOf(maskedDevices.get(0).get("hostname")));
         assertFalse(masked.toString().contains(RAW_NAME), "the raw device name appears nowhere in the masked body");
+        List<Map<String, Object>> examples = (List<Map<String, Object>>) template.get("examples");
+        List<Map<String, Object>> maskedExamples = (List<Map<String, Object>>) maskedTemplate.get("examples");
+        assertEquals(1, examples.size());
+        assertEquals(RAW_NAME, examples.get(0).get("device"));
+        assertNotEquals(RAW_NAME, maskedExamples.get(0).get("device"), "the example's device is a pseudonym for aiview");
+        assertTrue(String.valueOf(maskedExamples.get(0).get("device")).startsWith("FW-"));
+        assertEquals(examples.get(0).get("chunk_id"), maskedExamples.get(0).get("chunk_id"), "the pointer is untouched");
+        assertEquals(template.get("examples_state"), maskedTemplate.get("examples_state"));
         assertEquals(raw.get("state"), masked.get("state"));
         assertEquals(template.get("devices"), maskedTemplate.get("devices"), "counts are untouched");
     }

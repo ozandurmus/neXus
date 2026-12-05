@@ -56,7 +56,11 @@ import java.util.*;
  * and the label {@link #LABEL_INSPECTION_CHANGES}; the label {@link #LABEL_NO_CHANGE} is only ever given to an
  * {@link PolicyReorder#EQUIVALENT} package of SAFE steps (decision record Q2).</li>
  * <li><b>Scope.</b> Only {@code r to just above B} as {@link PolicyReorder} defines it: never across a layer, never across
- * a section ({@link PolicyReorder#CROSSES_SECTION} is refused), never across an anchor (Q3), never a rule of another scope.
+ * a section unless the operator asked for it for this proposal ({@code allowSectionCrossing}, Check Point only, Q9: by default
+ * {@link PolicyReorder#CROSSES_SECTION} is refused; a Palo Alto phase or device group is refused whatever the flag says),
+ * never across an anchor (Q3), never a rule of another scope. A step that crosses a section carries the ids of the section it
+ * leaves and of the one it enters ({@link Step#crossesSection()}); {@link #reordered} then takes r out of its section and
+ * puts it above B in B's, and renumbers the whole moved stretch by position (the layer's numbers stay strictly increasing).
  * A snapshot of another vendor or with collection failures, or one with no subject, gives an empty proposal with
  * {@link Result#emptyReason()}, never an exception.</li>
  * </ul>
@@ -88,7 +92,14 @@ final class PolicyProposal {
      * the accepted move crossed (0 for a refusal). {@code inspectionChanges}: an accepted SAFE_INSPECTION_CHANGES step.
      */
     record Step(String subject, String above, String result, String reason, boolean accepted, String equivalence,
-            int crossedRules, boolean inspectionChanges) {}
+            int crossedRules, boolean inspectionChanges, String fromSection, String intoSection) {
+        Step(String subject, String above, String result, String reason, boolean accepted, String equivalence,
+                int crossedRules, boolean inspectionChanges) {
+            this(subject, above, result, reason, accepted, equivalence, crossedRules, inspectionChanges, null, null);
+        }
+        /** An accepted step the operator's choice allowed to leave its section (the ids of the section it leaves and enters). */
+        boolean crossesSection() { return fromSection != null; }
+    }
     /**
      * The proposal. {@code packageVerdict}/{@code label}: see the class comment. {@code accepted}, {@code refused} (per
      * {@link #REFUSALS} word, every word present) and {@code inspectionChanges} are counts over {@code steps}.
@@ -101,6 +112,13 @@ final class PolicyProposal {
     /** The I7 candidates of the stored order (one per I4 rule, in rule order), offered alone or not, proposed in that order. */
     static Result allOfferedMoves(PolicySnapshot stored) { return allOfferedMoves(stored, TOTAL_WORK, RULE_WORK); }
     static Result allOfferedMoves(PolicySnapshot stored, int workLimit, int ruleLimit) { return propose(stored, null, workLimit, ruleLimit); }
+    /** {@code allowSectionCrossing}: the operator's choice for this proposal (Q9); false is {@link #allOfferedMoves(PolicySnapshot, int, int)}. */
+    static Result allOfferedMoves(PolicySnapshot stored, int workLimit, int ruleLimit, boolean allowSectionCrossing) {
+        return propose(stored, null, workLimit, ruleLimit, true, new Stats(), allowSectionCrossing);
+    }
+    static Result propose(PolicySnapshot stored, List<String> subjects, int workLimit, int ruleLimit, boolean allowSectionCrossing) {
+        return propose(stored, subjects, workLimit, ruleLimit, true, new Stats(), allowSectionCrossing);
+    }
     static Result propose(PolicySnapshot stored, List<String> subjects) { return propose(stored, subjects, TOTAL_WORK, RULE_WORK); }
 
     /**
@@ -121,12 +139,17 @@ final class PolicyProposal {
      * after every accepted move. {@code stats} (never null) records what ran.
      */
     static Result propose(PolicySnapshot stored, List<String> subjects, int workLimit, int ruleLimit, boolean scopeLocal, Stats stats) {
+        return propose(stored, subjects, workLimit, ruleLimit, scopeLocal, stats, false);
+    }
+    /** As above, with the operator's section-crossing choice (false: every other overload, unchanged). */
+    static Result propose(PolicySnapshot stored, List<String> subjects, int workLimit, int ruleLimit, boolean scopeLocal, Stats stats,
+            boolean allowSectionCrossing) {
         var meta = stored.metadata();
         if (!PolicyUnionCover.SUPPORTED_VENDORS.contains(meta.vendor())) return empty(stored, UNSUPPORTED_VENDOR);
         if (!stored.failures().isEmpty()) return empty(stored, INCOMPLETE);
         Budget budget = new Budget(workLimit);
-        Analysis analysis = scopeLocal ? ScopeLocal.of(stored, stats) : null;
-        if (analysis == null) analysis = new WholeSnapshot(stats);
+        Analysis analysis = scopeLocal ? ScopeLocal.of(stored, stats, allowSectionCrossing) : null;
+        if (analysis == null) analysis = new WholeSnapshot(stats, allowSectionCrossing);
         PolicySnapshot current = stored;
         PolicyPartialShadow.Result partial = analysis.candidates(current);
         List<String> order = subjects != null ? List.copyOf(subjects) : candidateIds(partial);
@@ -154,7 +177,7 @@ final class PolicyProposal {
                 continue;
             }
             PolicySnapshot next;
-            try { next = reordered(current, subject, above); }
+            try { next = move.crossesSection() ? reorderedAcross(current, subject, above) : reordered(current, subject, above); }
             catch (IllegalStateException breach) {
                 // An internal-invariant breach must not drop the response: this step is not proven and the run stops.
                 stopped = true; steps.add(unproven(subject, above)); continue;
@@ -162,7 +185,7 @@ final class PolicyProposal {
             current = next; partial = null; reorder = null;
             analysis.accepted(subject);
             steps.add(new Step(subject, above, move.result(), null, true, move.equivalence(), move.crossed().size(),
-                PolicyReorder.SAFE_INSPECTION_CHANGES.equals(move.result())));
+                PolicyReorder.SAFE_INSPECTION_CHANGES.equals(move.result()), move.fromSection(), move.intoSection()));
         }
         return result(steps, stopped, current);
     }
@@ -189,6 +212,67 @@ final class PolicyProposal {
             return new PolicySnapshot(snapshot.metadata(), sections, snapshot.objects(), snapshot.failures());
         }
         throw new IllegalStateException("G6: the rule to promote is not in the snapshot");
+    }
+
+    /**
+     * G6 across sections (the operator's explicit choice, Q9; Check Point only, the engine offers nothing else; {@link #reordered}
+     * stays a one-section move): the subject leaves its section and is inserted just above {@code aboveId}, a rule
+     * of an EARLIER section of the same layer. Only the two sections' rule lists change (the sections between, if any, keep their
+     * rules but may take other slot numbers); the numbers of the whole moved stretch are reassigned by position over the
+     * layer's order, so the layer's numbers stay strictly increasing and its first and last number unchanged. Anything else (the rule above is in no
+     * earlier section, a section of another layer or inline layer inside the stretch) is {@link IllegalStateException}.
+     */
+    static PolicySnapshot reorderedAcross(PolicySnapshot snapshot, String subjectId, String aboveId) {
+        List<Section> sections = new ArrayList<>(snapshot.sections());
+        int subjectSection = -1, at = -1;
+        for (int s = 0; s < sections.size() && subjectSection < 0; s++) {
+            at = indexOf(sections.get(s).rules(), subjectId);
+            if (at >= 0) subjectSection = s;
+        }
+        if (subjectSection < 0) throw new IllegalStateException("G6: the rule to promote is not in the snapshot");
+        int aboveSection = -1, to = -1;
+        for (int s = subjectSection - 1; s >= 0 && aboveSection < 0; s--) {
+            to = indexOf(sections.get(s).rules(), aboveId);
+            if (to >= 0) aboveSection = s;
+        }
+        if (aboveSection < 0) throw new IllegalStateException("G6: the rule to promote above is not an earlier rule of the subject's layer");
+        var meta = snapshot.metadata();
+        String parent = sections.get(aboveSection).parentRuleId();
+        List<Integer> stretchSections = new ArrayList<>();
+        for (int s = aboveSection; s <= subjectSection; s++) {
+            Section each = sections.get(s);
+            if (PolicySnapshot.outsideSecurityEvaluation(meta, each)) continue;
+            if (!Objects.equals(parent, each.parentRuleId())) throw new IllegalStateException("G6: a section of another layer lies inside the moved stretch");
+            stretchSections.add(s);
+        }
+        Section from = sections.get(subjectSection), into = sections.get(aboveSection);
+        Rule moved = from.rules().get(at);
+        // The slots of the stretch, in the stored order: B ... end of its section, the sections between, start of r's section ... r.
+        List<Integer> slots = new ArrayList<>();
+        for (int s : stretchSections) {
+            List<Rule> rules = sections.get(s).rules();
+            int first = s == aboveSection ? to : 0, last = s == subjectSection ? at : rules.size() - 1;
+            for (int i = first; i <= last; i++) slots.add(rules.get(i).number());
+        }
+        List<Rule> intoAfter = new ArrayList<>(into.rules()), fromAfter = new ArrayList<>(from.rules());
+        fromAfter.remove(at);
+        intoAfter.add(to, moved);
+        Map<Integer, List<Rule>> after = new HashMap<>();
+        after.put(aboveSection, intoAfter);
+        after.put(subjectSection, fromAfter);
+        int next = 0;
+        for (int s : stretchSections) {
+            List<Rule> rules = after.containsKey(s) ? after.get(s) : new ArrayList<>(sections.get(s).rules());
+            int first = s == aboveSection ? to : 0, last = s == subjectSection ? at - 1 : rules.size() - 1;
+            for (int i = first; i <= last; i++) rules.set(i, withNumber(rules.get(i), slots.get(next++)));
+            after.put(s, rules);
+        }
+        if (next != slots.size()) throw new IllegalStateException("G6: the moved stretch changed size");
+        for (int s : stretchSections) {
+            Section each = sections.get(s);
+            sections.set(s, new Section(each.id(), each.name(), each.source(), each.parentRuleId(), after.get(s)));
+        }
+        return new PolicySnapshot(meta, sections, snapshot.objects(), snapshot.failures());
     }
 
     private static int indexOf(List<Rule> rules, String id) {
@@ -234,11 +318,12 @@ final class PolicyProposal {
     /** The reference: the three whole-snapshot I3/I4 passes and the whole-snapshot I7 pass at every step. */
     private static final class WholeSnapshot implements Analysis {
         private final Stats stats;
-        WholeSnapshot(Stats stats) { this.stats = stats; }
+        private final boolean crossing;
+        WholeSnapshot(Stats stats, boolean crossing) { this.stats = stats; this.crossing = crossing; }
         @Override public PolicyPartialShadow.Result candidates(PolicySnapshot current) { stats.wholeCandidatePasses++; return PolicyProposal.candidates(current); }
         @Override public PolicyReorder.Result reorder(PolicySnapshot current, PolicyPartialShadow.Result partial, Budget budget, int ruleLimit) {
             stats.wholeReorderPasses++;
-            return PolicyReorder.analyze(current, partial, budget, ruleLimit);
+            return PolicyReorder.analyze(current, partial, budget, ruleLimit, crossing);
         }
         @Override public void accepted(String subjectId) {}
     }
@@ -286,9 +371,10 @@ final class PolicyProposal {
         private final List<Map<String, Selector>> memoAfter = new ArrayList<>();
         private final boolean[] reorderValid;
         private boolean usable = true;
+        private final boolean crossing;
 
-        private ScopeLocal(PolicySnapshot stored, int[][] sections, Stats stats) {
-            this.stored = stored; this.sections = sections; this.stats = stats;
+        private ScopeLocal(PolicySnapshot stored, int[][] sections, Stats stats, boolean crossing) {
+            this.stored = stored; this.sections = sections; this.stats = stats; this.crossing = crossing;
             int n = sections.length;
             pool = PolicyUnionCover.TOTAL_WORK / n;
             partials = new PolicyPartialShadow.Result[n]; moves = new PolicyReorder.Result[n]; charge = new int[n]; reorderValid = new boolean[n];
@@ -300,7 +386,7 @@ final class PolicyProposal {
         }
 
         /** The scope-local passes of {@code stored}, or null where they do not apply (every pass is then whole). */
-        static ScopeLocal of(PolicySnapshot stored, Stats stats) {
+        static ScopeLocal of(PolicySnapshot stored, Stats stats, boolean crossing) {
             if (!shallow(stored.objects())) return null;
             var meta = stored.metadata();
             var states = new EvaluationScope<Object>(meta, Object::new);
@@ -332,7 +418,7 @@ final class PolicyProposal {
                     one = state;
                 }
             }
-            return new ScopeLocal(stored, sections, stats);
+            return new ScopeLocal(stored, sections, stats, crossing);
         }
 
         /** The deepest chain of group members is shallow enough that no memo hit can stand in for the resolver's depth limit. */
@@ -417,7 +503,7 @@ final class PolicyProposal {
 
         private PolicyReorder.Result whole(PolicySnapshot current, PolicyPartialShadow.Result partial, Budget budget, int ruleLimit) {
             stats.wholeReorderPasses++;
-            return PolicyReorder.analyze(current, partial, budget, ruleLimit);
+            return PolicyReorder.analyze(current, partial, budget, ruleLimit, crossing);
         }
 
         /** The I7 pass of scope {@code g} on its own pool, charged as the whole pass charges it; false when a unit was refused. */
@@ -426,7 +512,7 @@ final class PolicyProposal {
             var alone = new Budget(Integer.MAX_VALUE);
             var resolver = Resolver.shadowing(own, alone);
             if (g > 0) resolver.memo.putAll(memoAfter.get(g - 1));
-            var result = PolicyReorder.analyze(own, partials[g], alone, ruleLimit, resolver, true);
+            var result = PolicyReorder.analyze(own, partials[g], alone, ruleLimit, resolver, true, crossing);
             if (alone.refused() || result.notProven() > 0) return false;
             var before = memoAfter.get(g);
             moves[g] = result; charge[g] = Integer.MAX_VALUE - alone.left[0]; reorderValid[g] = true; stats.reorderRuns[g]++;

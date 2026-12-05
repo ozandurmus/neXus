@@ -83,11 +83,16 @@ public final class PolicyController {
     }
     /** Policy Insights phase P2 step c-2c: the read-only reorder-only proposal over stored Check Point management intent. */
     @GetMapping("/api/v2/policy/policies/{id}/proposal")
-    public ResponseEntity<?> proposal(@PathVariable String id, @RequestParam(defaultValue = "90") int days) {
-        if (!validInsight("", "", days)) return error(HttpStatus.BAD_REQUEST);
-        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.proposal(s, days)))
+    public ResponseEntity<?> proposal(@PathVariable String id, @RequestParam(defaultValue = "90") int days,
+            @RequestParam(defaultValue = "false") String acrossSections) {
+        // The operator's explicit choice to include Check Point moves across a section (decision record Q9): closed words only.
+        if (!validInsight("", "", days) || !acrossSections.equals("true") && !acrossSections.equals("false")) return error(HttpStatus.BAD_REQUEST);
+        boolean across = acrossSections.equals("true");
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(across ? policies.proposal(s, days, true) : policies.proposal(s, days)))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
+    /** The default mode of the proposal (no section crossing): the route without its optional parameter. */
+    public ResponseEntity<?> proposal(String id, int days) { return proposal(id, days, "false"); }
     private static boolean validInsight(String type, String grade, int days) {
         return (type.isEmpty() || PolicyInsights.TYPES.contains(type)) && (grade.isEmpty() || PolicyInsights.GRADES.contains(grade)) && days >= 1 && days <= 36500;
     }

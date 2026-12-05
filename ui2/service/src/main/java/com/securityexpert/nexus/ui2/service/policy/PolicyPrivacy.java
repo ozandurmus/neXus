@@ -146,6 +146,8 @@ public final class PolicyPrivacy {
         if (key.equals("refused") || key.equals("refusal")) return PolicyProposal.REFUSALS.contains(text) ? text : "UNKNOWN";
         if (key.equals("notTriedNote")) return text.matches("\\+[0-9]+ more not tried") ? text : "UNKNOWN";
         if (key.equals("ruleName")) return maskRuleName(text, names);
+        // A section title of the proposal (the section a step leaves or enters): a fixed mapper name as it is, else its stable label.
+        if (key.equals("sectionName")) return text.equals("UNKNOWN") || FIXED_SECTION_NAMES.contains(text) ? text : names.maskPolicyName("section", text);
         // Lookup addresses are user-entered or bounded subdivisions in the viewer's address space.
         if (key.equals("querySource") || key.equals("queryDestination")) return text.matches("[0-9./-]{7,35}") ? text : "Withheld in AIView";
         if (key.equals("queryService")) return text.matches("any|(?:tcp|udp)/[0-9]{1,5}") ? text : "UNKNOWN";

@@ -1323,6 +1323,42 @@
       "priority": "P1",
       "target": "PO priority 3; PolicyRuleQuery schedule, time, expired, expiring, recurring fields",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__template_example_lines",
+      "category": "engineering",
+      "title": "Log detection: a template shows up to three masked example lines (design section 9, Show an example)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 8.3 and 9",
+      "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__evidence_viewer_link",
+      "category": "engineering",
+      "title": "Log detection: a finding's evidence line opens the log viewer at its chunk and offset (design section 9)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
+      "note": ""
+    },
+    {
+      "id": "policy_insights_p2__section_crossing_choice",
+      "category": "policy",
+      "title": "Policy Insights: reorder proposal can cross a Check Point section as an explicit operator choice (Q9)",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/PO_DECISION_RECORD_2026_11_24_POLICY_INSIGHTS.md Q9; POLICY_INSIGHTS_DESIGN_2026_11_24.md section 7",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_i13_check_point",
+      "category": "policy",
+      "title": "ROU: Insight I13 (unused member in a used rule) evaluated for Check Point packages from the usage ledger",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 7.1, 12 (I13), ROU-L9",
+      "note": ""
     }
   ]
 }

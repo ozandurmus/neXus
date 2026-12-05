@@ -104,4 +104,42 @@ class LogTemplateCliTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void templateCommandPrintsTheExamplePointersAndTheViewCommandButNeverALine(@TempDir Path home) throws Exception {
+        List<String> calls = new CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        String answer = "{\"state\":\"OK\",\"template\":{\"examples\":["
+                + "{\"device\":\"FW-TANGO-04\",\"source\":\"cp_messages\",\"day\":\"2026-11-18\",\"chunk_id\":\"chunk-a\",\"offset\":100,\"length\":80},"
+                + "{\"device\":\"FW-JULIET-06\",\"source\":\"cp_messages\",\"day\":\"2026-11-17\",\"chunk_id\":\"chunk-b\",\"offset\":2048,\"length\":3000},"
+                + "{\"device\":\"FW-BRAVO-02\",\"source\":\"cp_messages\",\"day\":\"2026-11-16\",\"chunk_id\":\"x; rm\",\"offset\":1,\"length\":2}],"
+                + "\"examples_state\":\"OK\"}}";
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            byte[] out = answer.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            assertEquals(0, cli.run(new String[] {"log-template", "t0123456789abcdef0123456789abcde"}));
+            System.setOut(original);
+            String text = captured.toString(StandardCharsets.UTF_8);
+            assertEquals(List.of("GET /api/v2/log-templates/t0123456789abcdef0123456789abcde"), calls, "one read, no log read");
+            assertTrue(text.contains("examples (OK): 2 pointers"), text);
+            assertTrue(text.contains("1. FW-TANGO-04 2026-11-18 cp_messages chunk=chunk-a offset=100 length=80"), text);
+            assertTrue(text.contains("syslog-view chunk-a offset=100 limit=1024"), text);
+            assertTrue(text.contains("syslog-view chunk-b offset=2048 limit=3072"), text);
+            assertTrue(!text.contains("syslog-view x; rm"), "a chunk id outside the closed character set is not turned into a command: " + text);
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+        }
+    }
 }

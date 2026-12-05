@@ -15,6 +15,7 @@ import {
   getLogRareTemplate, getLogRareTemplates, responsesAreMasked, type LogRareAnswer, type LogRareTemplate, type LogRareTemplateDetail,
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
+import { LogTemplateExamples } from "../../screens/LogTemplateExamples";
 import {
   devicesLine, evidenceAge, firstSeenWord, moreWord, scoreWord, stateTone, stateWord, trendTone, trendWord,
 } from "../../screens/logRareEventsModel";
@@ -60,6 +61,12 @@ function TemplateDetail({ templateId, days }: { readonly templateId: string; rea
             </Typography>
           ))}
         </Stack>
+      </Box>
+      <Box data-testid="rare-example">
+        <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }}>
+          Example lines (up to 3 devices; masked view, first line only; nothing is read until you ask)
+        </Typography>
+        <LogTemplateExamples examples={t.examples} state={t.examples_state} />
       </Box>
       <Box>
         <Typography variant="caption" sx={{ fontWeight: 600, display: "block" }}>

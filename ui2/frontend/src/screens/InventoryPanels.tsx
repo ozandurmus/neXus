@@ -37,6 +37,7 @@ import { BackupAttempts } from "./BackupAttempts";
 import { DeviationChip, ValidationChip, deviationState, isArchiveManifestComplete } from "./backupWords";
 import { DeviceLogsPanel } from "./DeviceLogsPanel";
 import { LogFindingsPanel } from "./LogFindingsPanel";
+import { LogViewerFocusScope } from "./LogViewerFocus";
 import { CpFailoverPanel } from "./CpFailoverPanel";
 import { CertificateStatePill, HttpsCertificateCard } from "./HttpsCertificatePanel";
 import { PLATFORM_IDENTITY_OPEN_KEY, PlatformIdentityPanel, PlatformIdentityPanelContext, identityTiles, platformFactsNote } from "./PlatformIdentity";
@@ -1457,10 +1458,15 @@ export function DeviceInventoryPanels({
           ...((device.vendor_hint === "check_point" || device.vendor_hint === "palo_alto") ? [{
             label: "Logs",
             panel: (
-              <Stack spacing={2}>
-                <LogFindingsPanel key={`findings-${device.device_id}`} deviceId={device.device_id} clusterMember={Boolean(device.cluster_member_ref)} />
-                <DeviceLogsPanel key={device.device_id} deviceId={device.device_id} vendorHint={device.vendor_hint} />
-              </Stack>
+              // One focus scope per device: a finding's "Open in log viewer" moves the viewer of this device only.
+              <LogViewerFocusScope key={`focus-${device.device_id}`}>
+                {({ focus, onFocusHandled }) => (
+                  <Stack spacing={2}>
+                    <LogFindingsPanel key={`findings-${device.device_id}`} deviceId={device.device_id} clusterMember={Boolean(device.cluster_member_ref)} />
+                    <DeviceLogsPanel key={device.device_id} deviceId={device.device_id} vendorHint={device.vendor_hint} focus={focus} onFocusHandled={onFocusHandled} />
+                  </Stack>
+                )}
+              </LogViewerFocusScope>
             ),
           }] : []),
           // The Identity tab is gone (PO 2026-11-06): its three cards are the header's Platform identity panel above.

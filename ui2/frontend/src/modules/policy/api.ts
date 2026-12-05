@@ -172,9 +172,14 @@ export async function downloadPolicyInsights(id: string, type: string, grade: st
 
 export interface ProposalRuleRef { ruleId: string; ruleName: string; ruleNumber: number }
 
+/** A section a step leaves or enters: the opaque section reference and its title (masked for a masked caller). */
+export interface ProposalSectionRef { sectionId: string; sectionName: string }
+
 export interface ProposalStep {
   subject: ProposalRuleRef | null; above: ProposalRuleRef | null; result: string; reason?: string | null; accepted: boolean;
   equivalence?: string | null; crossedRules?: ProposalRuleRef[] | number | null; inspectionChanges?: boolean;
+  /** Present (true) only on a step the operator's choice let leave a Check Point section (decision record Q9). */
+  crossesSection?: boolean; leavesSection?: ProposalSectionRef | null; entersSection?: ProposalSectionRef | null;
 }
 
 export interface ProposalMerge {
@@ -189,6 +194,8 @@ export interface ProposalSectionOrder {
 export interface PolicyProposalResponse {
   vendor: string;
   supported: boolean;
+  /** The mode the answer was computed in (the operator's choice to include Check Point moves across a section). */
+  acrossSections?: boolean;
   days?: number; collectedAt?: string; complete?: boolean;
   packageVerdict?: string; label?: string | null; accepted?: number; refused?: Record<string, number>; inspectionChanges?: number;
   budgetStopped?: boolean; emptyReason?: string | null; maxSubjects?: number; candidatesTotal?: number; tried?: number; notTried?: number;
@@ -198,8 +205,8 @@ export interface PolicyProposalResponse {
 }
 
 /** Read-only and can take seconds on a large package: call it only when the user asks. */
-export const getPolicyProposal = (id: string, days = 90) =>
-  call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposal?${new URLSearchParams({ days: String(days) })}`, "GET");
+export const getPolicyProposal = (id: string, days = 90, acrossSections = false) =>
+  call<PolicyProposalResponse>(`/api/v2/policy/policies/${encodeURIComponent(id)}/proposal?${new URLSearchParams(acrossSections ? { days: String(days), acrossSections: "true" } : { days: String(days) })}`, "GET");
 
 export const getPolicyInsight = (id: string, insightId: string, days = 90) =>
   call<PolicyInsightDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insight?${new URLSearchParams({ insightId, days: String(days) })}`, "GET");

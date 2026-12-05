@@ -23,6 +23,13 @@ import java.util.List;
 final class PolicyCli {
 
     static final String BASE = "/api/v2/policy";
+    /**
+     * The one flag of the CLI: {@code policy-proposal ... --acrossSections} sends {@code acrossSections=true}, the operator's
+     * explicit choice (decision record Q9) to also see the Check Point moves that leave a section. Without it nothing is sent
+     * and the server's default (false) applies; the answer states the mode it was computed in.
+     */
+    static final String ACROSS_SECTIONS_FLAG = "--acrossSections";
+    private static final String PROPOSAL = "policy-proposal";
 
     /**
      * One command. {@code route} is relative to {@link #BASE}; {@code idLabel} is the label of the single path id ({@code null}
@@ -52,6 +59,7 @@ final class PolicyCli {
             if (idLabel != null) out.append(" <").append(idLabel).append('>');
             if (subLabel != null) out.append(" <").append(subLabel).append('>');
             for (int i = 0; i < query.length; i++) out.append(i < required ? " <" : " [").append(query[i]).append(i < required ? ">" : "]");
+            if (name.equals(PROPOSAL)) out.append(" [").append(ACROSS_SECTIONS_FLAG).append(']');
             return out.toString();
         }
     }
@@ -65,7 +73,7 @@ final class PolicyCli {
             new Command("policy-insights", "/policies/{id}/insights", "policyId", 0, new String[] {"page", "type", "grade", "days"}, "package overview and one page of the insight list"),
             new Command("policy-insights-csv", "/policies/{id}/insights.csv", "policyId", 0, new String[] {"type", "grade", "days"}, "the insight list as CSV, all pages (printed as received)"),
             new Command("policy-insight", "/policies/{id}/insight", "policyId", 1, new String[] {"insightId", "days"}, "one insight"),
-            new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy"),
+            new Command("policy-proposal", "/policies/{id}/proposal", "policyId", 0, new String[] {"days"}, "reorder-only proposal of a policy (--acrossSections also shows the Check Point moves that leave a section; the answer states the mode)"),
             new Command("policy-rule-usage-coverage", "/policies/{id}/rule-usage-coverage", "policyId", 1, new String[] {"rule", "since"}, "rule-day coverage words and covered-day count of one rule in the usage ledger (rule = ledger rule key)"),
             new Command("policy-rule-usage-ledger-rules", "/policies/{id}/rule-usage-ledger/rules", "policyId", 1, new String[] {"rule"}, "what the usage ledger holds for one rule of a policy: last seen in logs, covered days, coverage word (rule = rule id of the snapshot; the route takes up to 200 ids, this command sends one)"),
             new Command("policy-rule-usage-ledger-rule", "/policies/{id}/rule-usage-ledger/rule-detail", "policyId", 1, new String[] {"rule"}, "per-object ledger detail of one rule: state, last seen, days seen, covered days, under observation or candidate (what the uploaded logs say)"),
@@ -111,9 +119,19 @@ final class PolicyCli {
     }
 
     /** @return exit code, or -1 when {@code args[0]} is not a policy-screen command */
-    int run(String[] args) throws IOException, InterruptedException {
-        Command command = COMMANDS.stream().filter(c -> c.name().equals(args[0])).findFirst().orElse(null);
+    int run(String[] all) throws IOException, InterruptedException {
+        Command command = COMMANDS.stream().filter(c -> c.name().equals(all[0])).findFirst().orElse(null);
         if (command == null) return -1;
+        boolean acrossSections = false;
+        String[] args = all;
+        if (command.name().equals(PROPOSAL)) {
+            List<String> kept = new ArrayList<>();
+            for (String arg : all) {
+                if (arg.equals(ACROSS_SECTIONS_FLAG)) acrossSections = true;
+                else kept.add(arg);
+            }
+            args = kept.toArray(new String[0]);
+        }
         if (args.length < command.minArgs() || args.length > command.maxArgs()) throw new IllegalArgumentException("usage: " + command.usage());
         int next = 1;
         String route = command.route();
@@ -125,6 +143,7 @@ final class PolicyCli {
             if (!given && i < command.required()) throw new IllegalArgumentException("usage: " + command.usage());
             if (given) query.add(command.query()[i] + "=" + URLEncoder.encode(args[next], StandardCharsets.UTF_8));
         }
+        if (acrossSections) query.add("acrossSections=true");
         return NexusSessionCli.print(cli.call("GET", BASE + route + (query.isEmpty() ? "" : "?" + String.join("&", query)), null));
     }
 }

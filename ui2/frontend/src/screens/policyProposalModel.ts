@@ -1,4 +1,4 @@
-import type { PolicyProposalResponse, ProposalMerge, ProposalRuleRef, ProposalSectionOrder, ProposalStep } from "../auth/adminApi";
+import type { PolicyProposalResponse, ProposalMerge, ProposalRuleRef, ProposalSectionOrder, ProposalSectionRef, ProposalStep } from "../auth/adminApi";
 import { DIFFERING_CELL_WORDS, REORDER_RESULT_WORDS, type ChangeEffect, type ChangeItem } from "./policyInsightActions";
 
 /**
@@ -65,8 +65,22 @@ export const PAN_MERGE_REFUSAL_WORDS: Readonly<Record<string, string>> = {
   ...MERGE_REFUSAL_WORDS,
   DIFFERENT_INSTALL_ON: "the two rules are installed on different targets",
 };
-/** Refusal words for the vendor; any vendor other than Palo Alto gets the Check Point-neutral map. */
-export const refusalWords = (vendor?: string | null): Readonly<Record<string, string>> => vendor === VENDOR_PAN ? PAN_REFUSAL_WORDS : REFUSAL_WORDS;
+/**
+ * The same words when the proposal was computed with moves across sections allowed (decision record Q9): what stays refused
+ * as CROSSES_SECTION then is never a section of one Check Point layer, so the word says so; a Palo Alto phase or device
+ * group is not offered even when sections may be crossed.
+ */
+export const REFUSAL_WORDS_ACROSS: Readonly<Record<string, string>> = {
+  ...REFUSAL_WORDS,
+  CROSSES_SECTION: "would leave its layer (not offered even when sections may be crossed)",
+};
+export const PAN_REFUSAL_WORDS_ACROSS: Readonly<Record<string, string>> = {
+  ...PAN_REFUSAL_WORDS,
+  CROSSES_SECTION: "would leave its phase (pre, local or post) or its device group (not offered even when sections may be crossed)",
+};
+/** Refusal words for the vendor; any vendor other than Palo Alto gets the Check Point-neutral map. `across`: the mode the answer states. */
+export const refusalWords = (vendor?: string | null, across = false): Readonly<Record<string, string>> =>
+  vendor === VENDOR_PAN ? (across ? PAN_REFUSAL_WORDS_ACROSS : PAN_REFUSAL_WORDS) : (across ? REFUSAL_WORDS_ACROSS : REFUSAL_WORDS);
 export const mergeRefusalWords = (vendor?: string | null): Readonly<Record<string, string>> => vendor === VENDOR_PAN ? PAN_MERGE_REFUSAL_WORDS : MERGE_REFUSAL_WORDS;
 /** Why the merge pass produced no row (closed: PolicyPrivacy MERGE_EMPTY_REASONS). */
 export const MERGE_EMPTY_REASON_WORDS: Readonly<Record<string, string>> = {
@@ -78,8 +92,23 @@ export const MERGE_BUDGET_WARNING = "The merge pass stopped at the work budget: 
 export const NO_MERGE_OFFERED = "No adjacent pair of rules is offered as a merge.";
 export const EQUIVALENCE_WORDS: Readonly<Record<string, string>> = { EQUIVALENT: "EQUIVALENT", CHANGES: "CHANGES", NOT_PROVEN: "NOT_PROVEN" };
 export const equivalenceWord = (value: string | null | undefined) => (value && EQUIVALENCE_WORDS[value]) || "UNKNOWN";
-export const resultWord = (value: string | null | undefined, vendor?: string | null) =>
-  (value && (REORDER_RESULT_WORDS[value] ?? refusalWords(vendor)[value] ?? undefined)) || "UNKNOWN";
+export const resultWord = (value: string | null | undefined, vendor?: string | null, across = false) =>
+  (value && (REORDER_RESULT_WORDS[value] ?? refusalWords(vendor, across)[value] ?? undefined)) || "UNKNOWN";
+
+/** The operator's choice to also see the Check Point moves that leave a section (decision record Q9; design section 7). */
+export const ACROSS_LABEL = "Allow moves across sections (Check Point only)";
+export const ACROSS_NOTE = "Sections often mirror team ownership; a move across one is shown with its section and is your choice.";
+/** Shown instead of the checkbox for a package that is not Check Point: why there is no choice to make. */
+export const ACROSS_NOT_OFFERED = "Moves across sections are offered for Check Point only: a Palo Alto phase or device group, and a layer, is not offered even when sections may be crossed.";
+export const CROSSING_HEADING = "Includes moves across sections";
+export const ACROSS_MODE_ON = "Computed with moves across sections allowed; the default proposal keeps every rule in its section.";
+/** True when the answer states it was computed with section crossing allowed; a missing field is the default mode. */
+export const acrossMode = (resp: { acrossSections?: boolean }) => resp.acrossSections === true;
+export const crossesSection = (step: ProposalStep) => step.crossesSection === true;
+/** Accepted steps that leave a section: what makes the heading say "includes moves across sections". */
+export const crossingStepCount = (resp: PolicyProposalResponse) => (resp.steps ?? []).filter(s => s.accepted && crossesSection(s)).length;
+/** A section title as the response gives it (masked for a masked caller); UNKNOWN when it gave none. */
+export const sectionTitle = (ref: ProposalSectionRef | null | undefined) => ref?.sectionName || "UNKNOWN";
 
 /** Result cell of a refused merge row: a merge word, never a move word; a word outside the closed list reads UNKNOWN. */
 export const mergeResultWord = (value: string | null | undefined, vendor?: string | null) => (value && mergeRefusalWords(vendor)[value]) || "UNKNOWN";
@@ -111,8 +140,8 @@ export function proposalCountsLine(resp: PolicyProposalResponse): string {
   return resp.truncated ? `${base} · ${resp.notTriedNote || `+${count(resp.notTried)} more not tried`}` : base;
 }
 /** Refusals by reason word with their counts; a word outside the closed vocabulary reads UNKNOWN. */
-export function refusalItems(refused: Record<string, number> | undefined, vendor?: string | null): { word: string; text: string; count: number }[] {
-  return Object.entries(refused ?? {}).filter(([, c]) => c > 0).map(([word, count]) => ({ word, count, text: refusalWords(vendor)[word] ?? "UNKNOWN" }));
+export function refusalItems(refused: Record<string, number> | undefined, vendor?: string | null, across = false): { word: string; text: string; count: number }[] {
+  return Object.entries(refused ?? {}).filter(([, c]) => c > 0).map(([word, count]) => ({ word, count, text: refusalWords(vendor, across)[word] ?? "UNKNOWN" }));
 }
 
 /** Merge refusals by reason word with their counts (zero dropped); a word outside the closed vocabulary reads UNKNOWN. */
@@ -144,7 +173,9 @@ export const crossedRefs = (step: ProposalStep): ProposalRuleRef[] => Array.isAr
 export const crossedCount = (step: ProposalStep) => Array.isArray(step.crossedRules) ? step.crossedRules.length : typeof step.crossedRules === "number" ? step.crossedRules : 0;
 
 export function stepSentence(step: ProposalStep): string {
-  return `Move ${refText(step.subject)} above ${refText(step.above)}`;
+  const base = `Move ${refText(step.subject)} above ${refText(step.above)}`;
+  // A step that crosses a section says so in its own words, so a change list built from it keeps the section it leaves.
+  return crossesSection(step) ? `${base} (leaves section ${sectionTitle(step.leavesSection)})` : base;
 }
 export function mergeSentence(merge: ProposalMerge): string {
   const cell = merge.differingCell ? DIFFERING_CELL_WORDS[merge.differingCell] ?? "UNKNOWN" : "UNKNOWN";

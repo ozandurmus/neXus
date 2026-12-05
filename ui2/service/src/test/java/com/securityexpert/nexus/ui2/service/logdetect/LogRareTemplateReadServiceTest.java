@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CountRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.ProvisionalTemplate;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateDayRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateExamplePointer;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateIndexState;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
 import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answer;
@@ -436,5 +437,115 @@ class LogRareTemplateReadServiceTest {
         assertTrue(a.isOk());
         assertEquals("P2_OFF", a.body().get("state"));
         assertNull(a.body().get("template"));
+    }
+
+    // ------------------------------------------------------------------ "Show an example" (design sections 8.3 and 9)
+
+    private void pointerCount(String templateId, int device, LocalDate day, int hour, String chunk, long offset) {
+        repo.counts.add(new CountRow("cnt-" + templateId + "-" + device + "-" + day + "-" + hour, chunk, VERSION, dev(device), SRC,
+                templateId, templateId.startsWith("p"), day.atTime(hour, 0), 0.3, null, 2, day.atTime(hour, 0), day.atTime(hour, 5),
+                List.of(new Pointer(chunk, offset, 40), new Pointer(chunk, offset + 100, 41))));
+    }
+
+    @SuppressWarnings("unchecked")
+    private Map<String, Object> detail(String templateId) {
+        Answer a = service.template(templateId, 7);
+        assertTrue(a.isOk(), String.valueOf(a.refusal()));
+        return (Map<String, Object>) a.body().get("template");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void threeDevicesGiveThreeExamplesNewestFirstOneEachAndNoText() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        pointerCount(tid(1), 1, TODAY.minusDays(5), 4, "chunk-a", 10);
+        pointerCount(tid(1), 2, TODAY.minusDays(2), 4, "chunk-b", 20);
+        pointerCount(tid(1), 3, TODAY.minusDays(3), 4, "chunk-c", 30);
+        pointerCount(tid(1), 4, TODAY.minusDays(6), 4, "chunk-d", 40);
+        Map<String, Object> t = detail(tid(1));
+        assertEquals("OK", t.get("examples_state"));
+        List<Map<String, Object>> examples = (List<Map<String, Object>>) t.get("examples");
+        assertEquals(3, examples.size());
+        assertEquals(List.of("chunk-b", "chunk-c", "chunk-a"), examples.stream().map(e -> e.get("chunk_id")).toList());
+        assertEquals(List.of("FW-TANGO-002", "FW-TANGO-003", "FW-TANGO-001"), examples.stream().map(e -> e.get("device")).toList());
+        assertEquals(TODAY.minusDays(2).toString(), examples.get(0).get("day"));
+        assertEquals(SRC, examples.get(0).get("source"));
+        assertEquals(20L, examples.get(0).get("offset"));
+        assertEquals(40, examples.get(0).get("length"));
+        for (Map<String, Object> e : examples) {
+            assertEquals(Set.of("device", "source", "day", "chunk_id", "offset", "length"), e.keySet(), "pointers only, no text field");
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aDeviceWithTwoPointersOnDifferentDaysContributesItsNewestOnly() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        pointerCount(tid(1), 1, TODAY.minusDays(6), 4, "chunk-old", 10);
+        pointerCount(tid(1), 1, TODAY.minusDays(1), 4, "chunk-new", 11);
+        pointerCount(tid(1), 2, TODAY.minusDays(3), 4, "chunk-two", 12);
+        List<Map<String, Object>> examples = (List<Map<String, Object>>) detail(tid(1)).get("examples");
+        assertEquals(List.of("chunk-new", "chunk-two"), examples.stream().map(e -> e.get("chunk_id")).toList());
+        assertEquals(2, examples.stream().map(e -> e.get("device")).distinct().count());
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aCountedTemplateWithoutAStoredPointerIsNoStoredPointerAndNotMeasuredIsNeverAnEmptyList() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        repo.counts.add(new CountRow("cnt-nop", "c-1", VERSION, dev(1), SRC, tid(1), false, TODAY.minusDays(2).atTime(3, 0), 0.3, null, 1,
+                TODAY.minusDays(2).atTime(3, 0), TODAY.minusDays(2).atTime(3, 1), List.of()));
+        Map<String, Object> t = detail(tid(1));
+        assertEquals("NO_STORED_POINTER", t.get("examples_state"));
+        assertEquals(List.of(), t.get("examples"));
+        assertEquals(1, t.get("devices"), "the template is counted");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aFailingPointerReadIsNotMeasuredAndTheRestOfTheAnswerStays() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        pointerCount(tid(1), 1, TODAY.minusDays(2), 4, "chunk-a", 10);
+        InMemoryLogTemplateRepository failing = new InMemoryLogTemplateRepository(p1) {
+            @Override
+            public List<TemplateExamplePointer> templateExamplePointers(String version, String sourceKey, String templateId,
+                    LocalDate from, LocalDate toExclusive, int limit) {
+                throw new IllegalStateException("database unavailable");
+            }
+        };
+        failing.catalogs.putAll(repo.catalogs);
+        failing.templates.putAll(repo.templates);
+        failing.states.putAll(repo.states);
+        failing.counts.addAll(repo.counts);
+        LogRareTemplateReadService broken = new LogRareTemplateReadService(p1, failing, ids -> Map.of(dev(1), "FW-TANGO-001"),
+                Clock.fixed(NOW, ZoneOffset.UTC));
+        Answer a = broken.template(tid(1), 7);
+        assertTrue(a.isOk());
+        Map<String, Object> t = (Map<String, Object>) a.body().get("template");
+        assertEquals("NOT_MEASURED", t.get("examples_state"));
+        assertEquals(List.of(), t.get("examples"));
+        assertEquals(1, t.get("devices"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void examplesAreTakenFromTheWindowOnlyAndTheListRouteCarriesNone() {
+        freeze();
+        indexed(20, 19);
+        catalogTemplate(1, 0.3, "UNCLASSED", null);
+        pointerCount(tid(1), 1, TODAY.minusDays(8), 4, "chunk-outside", 10); // before the 7-day window
+        pointerCount(tid(1), 2, TODAY.minusDays(7), 4, "chunk-edge", 11); // the first day of the window
+        List<Map<String, Object>> examples = (List<Map<String, Object>>) detail(tid(1)).get("examples");
+        assertEquals(List.of("chunk-edge"), examples.stream().map(e -> e.get("chunk_id")).toList());
+        carried(tid(1), 1, 1);
+        assertFalse(rows(service.rare(true, 7, null, null)).stream().anyMatch(r -> r.containsKey("examples") || r.containsKey("examples_state")));
     }
 }

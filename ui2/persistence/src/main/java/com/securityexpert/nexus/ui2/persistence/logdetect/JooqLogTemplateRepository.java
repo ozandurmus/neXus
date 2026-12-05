@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.LayerB;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.PendingChunk;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Pointer;
 
 /**
  * {@link LogTemplateRepository} over V273. Plain, parameterised SQL like {@link JooqLogDetectionRepository}. The catalog
@@ -485,6 +486,25 @@ public final class JooqLogTemplateRepository implements LogTemplateRepository {
             return null;
         });
         return out;
+    }
+
+    @Override
+    public List<TemplateExamplePointer> templateExamplePointers(String catalogVersion, String sourceKey, String templateId,
+            LocalDate from, LocalDate toExclusive, int limit) {
+        if (limit < 1) return List.of();
+        // Newest bucket per device (distinct on), then newest day first; pointer-less rows are never candidates.
+        return transactions.inTransaction(dsl -> dsl.fetch("select device_id, source_key, cast(cast(bucket_start as date) as text) as day, "
+                + "cast(pointers as text) as pointers from (select distinct on (device_id) device_id, source_key, bucket_start, "
+                + "last_line_time, count_id, pointers from log_template_count where catalog_version = {0} and source_key = {1} "
+                + "and template_id = {2} and bucket_start >= cast({3} as date) and bucket_start < cast({4} as date) "
+                + "and jsonb_array_length(pointers) > 0 order by device_id, bucket_start desc, last_line_time desc, count_id) newest "
+                + "order by bucket_start desc, last_line_time desc, device_id limit {5}",
+                catalogVersion, sourceKey, templateId, from.toString(), toExclusive.toString(), limit)
+                .map(r -> {
+                    List<Pointer> pointers = JooqLogDetectionRepository.parsePointers(r.get("pointers", String.class));
+                    return pointers.isEmpty() ? null : new TemplateExamplePointer(r.get("device_id", String.class),
+                            r.get("source_key", String.class), LocalDate.parse(r.get("day", String.class)), pointers.get(0));
+                }).stream().filter(java.util.Objects::nonNull).toList());
     }
 
     @Override

@@ -17,6 +17,7 @@ import {
   type LogTemplateReclassifyRequest,
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
+import { LogCatalogTemplateExample } from "../../screens/LogTemplateExamples";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { StatePanel } from "../../shell/States";
 import { MONO, m3 } from "../../theme/m3Theme";
@@ -261,6 +262,9 @@ export function LogCatalogTemplatesSection({
                 <Typography variant="caption" sx={{ display: "block", fontFamily: MONO, color: m3.onSurfaceVar, mt: 0.5, overflowWrap: "anywhere" }}>
                   {t.template_text}
                 </Typography>
+                <Box data-testid={`template-example-${t.template_id}`} sx={{ mt: 0.5 }}>
+                  <LogCatalogTemplateExample templateId={t.template_id} />
+                </Box>
                 {t.reclassified && t.reclassified_reason && (
                   <Typography variant="caption" sx={{ display: "block", mt: 0.25 }} data-testid={`template-reason-${t.template_id}`}>
                     {`Last reclassification: ${t.reclassified_reason}`}
