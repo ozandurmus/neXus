@@ -1287,6 +1287,15 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md",
       "note": ""
+    },
+    {
+      "id": "aiview_packet_compare_topology_masking_defects",
+      "category": "engineering",
+      "title": "Fix three masking defects pinned in the aiview packet compare and topology sweep: capture file name as an object key, IPv6 address:port flow labels with a five-digit port",
+      "status": "done",
+      "priority": "P2",
+      "target": "8de7abf8 pins them in KNOWN_LEAKS; no production code changed yet",
+      "note": ""
     }
   ]
 }
