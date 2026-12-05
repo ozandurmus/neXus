@@ -61,7 +61,7 @@ class PolicyInsightsQueryTest {
         var mocked = mock(PolicyQueryService.class);
         when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
         when(mocked.insights(snapshot, 0, "I6", "", 90)).thenAnswer(inv -> query.insights(snapshot, 0, "I6", "", 90));
-        var controller = new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked);
+        var controller = new com.securityexpert.nexus.ui2.service.policy.PolicyController(mocked);
         assertEquals(400, controller.insights("p1", 0, "I14", "", 90).getStatusCode().value(), "an unknown type is still refused");
         var ok = controller.insights("p1", 0, "I6", "", 90);
         assertEquals(200, ok.getStatusCode().value());
@@ -105,7 +105,7 @@ class PolicyInsightsQueryTest {
         var mocked = mock(PolicyQueryService.class);
         when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
         when(mocked.proposal(snapshot, 90)).thenAnswer(inv -> query.proposal(snapshot, 90));
-        var controller = new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked);
+        var controller = new com.securityexpert.nexus.ui2.service.policy.PolicyController(mocked);
         assertEquals(400, controller.proposal("p1", 0).getStatusCode().value());
         assertEquals(400, controller.proposal("p1", 36501).getStatusCode().value());
         assertEquals(404, controller.proposal("missing", 90).getStatusCode().value());
@@ -121,7 +121,7 @@ class PolicyInsightsQueryTest {
         // Saturated bulkhead answers 503 POLICY_BUSY.
         var saturated = new PolicyBulkhead(1, 0);
         try (var ignored = saturated.tryEnter()) {
-            assertEquals(503, new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked, saturated).proposal("p1", 90).getStatusCode().value());
+            assertEquals(503, new com.securityexpert.nexus.ui2.service.policy.PolicyController(mocked, saturated).proposal("p1", 90).getStatusCode().value());
         }
     }
     @Test void theAiviewProjectionKeepsGradesAndCountsAndMasksRuleNames() {
@@ -231,7 +231,7 @@ class PolicyInsightsQueryTest {
         var mocked = mock(PolicyQueryService.class);
         when(mocked.find("p1")).thenReturn(Optional.of(snapshot));
         when(mocked.insightsCsv(any(), anyString(), anyString(), anyInt(), anyBoolean())).thenAnswer(inv -> query.insightsCsv(snapshot, inv.getArgument(1), inv.getArgument(2), inv.getArgument(3), inv.getArgument(4)));
-        var controller = new com.securityexpert.nexus.ui2.service.api.PolicyController(mocked);
+        var controller = new com.securityexpert.nexus.ui2.service.policy.PolicyController(mocked);
         var request = mock(jakarta.servlet.http.HttpServletRequest.class);
         assertEquals(400, controller.insightsCsv("p1", "I99", "", 90, request).getStatusCode().value());
         assertEquals(400, controller.insightsCsv("p1", "", "BOGUS", 90, request).getStatusCode().value());

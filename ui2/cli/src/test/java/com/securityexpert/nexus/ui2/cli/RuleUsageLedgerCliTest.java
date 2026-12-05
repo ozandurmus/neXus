@@ -29,7 +29,7 @@ class RuleUsageLedgerCliTest {
 
     private static final String POLICY = "11111111-2222-4333-8444-555555555555";
     private static final String MAPPING_JSON = "{\"rule\":\"rule_uid\",\"device\":\"origin\",\"time\":\"first_time\"}";
-    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
             "RuleUsageLedgerController.java");
     private static final Pattern FILENAME = Pattern.compile("filename=\"([^\"]+)\"");
 

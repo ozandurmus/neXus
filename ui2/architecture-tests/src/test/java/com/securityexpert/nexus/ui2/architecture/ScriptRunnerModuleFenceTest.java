@@ -53,7 +53,7 @@ class ScriptRunnerModuleFenceTest {
                 .should().dependOnClassesThat().resideInAPackage("..worker.scriptrunner..")
                 .check(classes);
         Path serviceController = Paths.get(System.getProperty("user.dir")).getParent()
-                .resolve("service/src/main/java/com/securityexpert/nexus/ui2/service/api/ScriptExecutionController.java");
+                .resolve("service/src/main/java/com/securityexpert/nexus/ui2/service/script/ScriptExecutionController.java");
         assertFalse(Files.readString(serviceController).contains("SCRIPT_BODY"),
                 "ScriptExecutionController must never reference or retrieve SCRIPT_BODY");
     }

@@ -9,7 +9,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
-import com.securityexpert.nexus.ui2.service.api.BackupPolicyController;
+import com.securityexpert.nexus.ui2.service.device.backup.BackupPolicyController;
 
 class BackupSchedulerTest {
 

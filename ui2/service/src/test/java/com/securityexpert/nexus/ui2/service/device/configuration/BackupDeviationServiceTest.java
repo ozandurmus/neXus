@@ -166,7 +166,7 @@ class BackupDeviationServiceTest {
         run("cp-b", "check_point", Duration.ofDays(1), ChangeState.UNCHANGED, Optional.empty());
         run("cp-c", "check_point", Duration.ofDays(1), ChangeState.FIRST_RUN, Optional.empty());
 
-        Map<String, Object> body = com.securityexpert.nexus.ui2.service.api.BackupDeviationController.toBody(evaluate());
+        Map<String, Object> body = com.securityexpert.nexus.ui2.service.device.backup.BackupDeviationController.toBody(evaluate());
 
         assertThat(body).containsEntry("total_deviations_checked", 2).containsEntry("devices_known", 3)
                 .containsEntry("major_devices", 1L).containsEntry("window_days", 7L);

@@ -74,7 +74,7 @@ public final class SecurityWebMvcConfig implements WebMvcConfigurer {
         }
         // Script Execution broker (SCRIPT_EXECUTION_CONTRACT.md Amendment 2026-11-18 (b) item 4): internal port only,
         // authenticated by the broker's own token and the job lease it presents.
-        for (String path : com.securityexpert.nexus.ui2.service.api.ScriptRunnerInternalController.PATHS) {
+        for (String path : com.securityexpert.nexus.ui2.service.script.ScriptRunnerInternalController.PATHS) {
             routes.add("POST " + path);
         }
         return Set.copyOf(routes);

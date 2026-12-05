@@ -14,10 +14,12 @@
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 S=$OPS_STATE/logs; J=$OPS_STATE; REPO=$OPS_REPO
 
-# pretest_decide <worktree> <items-dir>: sets PRETEST_PATH (reused|ran) and PRETEST_WHY; prints the log line.
+# pretest_decide <worktree> <items-dir> [main-ref]: sets PRETEST_PATH (reused|ran) and PRETEST_WHY; prints the log line.
+# With main-ref (the ref the lane was rebased onto) a harness PASS is also reused when main moved without touching the
+# lane (PO 2026-12-05; pretest_reuse.py): the pretest is then the smoke, never a second test pass.
 pretest_decide() {
   local why
-  if [ -n "$2" ] && why=$(python3 "$OPS_DIR/pretest_reuse.py" --worktree "$1" --items "$2" 2>&1); then
+  if [ -n "$2" ] && why=$(python3 "$OPS_DIR/pretest_reuse.py" --worktree "$1" --items "$2" ${3:+--main-ref "$3"} 2>&1); then
     PRETEST_PATH=reused; PRETEST_WHY=$why; echo "PRETEST reused harness report: $why"
   else
     PRETEST_PATH=ran; PRETEST_WHY=${why:-no batch items given}; echo "PRETEST ran: $PRETEST_WHY"
@@ -51,6 +53,16 @@ pretest_execute() {
 }
 # pretest_run_recorded <worktree> <scope> <base-ref> <output>: pretest_execute, then its carrier line into the ship log.
 pretest_run_recorded() { pretest_execute "$@"; local rc=$?; pretest_record "$4" >> "$OUT"; return $rc; }
+# batch_all_hotfix <items-dir>: 0 when the batch has at least one ship entry and every entry carries hotfix=1.
+batch_all_hotfix() {
+  local f n=0
+  [ -n "$1" ] && [ -d "$1" ] || return 1
+  for f in "$1"/*.ship; do
+    [ -e "$f" ] || continue
+    n=$((n + 1)); grep -q '^hotfix=1' "$f" || return 1
+  done
+  [ "$n" -gt 0 ]
+}
 # prev_failed_after_merge <previous-out-file>: 0 when that ship merged (its log, <out>.log beside <out>.out, has the
 # "merged" line) and ended FAILED, not SHIPPED.
 prev_failed_after_merge() {
@@ -140,6 +152,8 @@ export NEXUS_NIGHTLY_E2E_HOLD="$(ops_setting nightly_e2e_hold '01:55-02:20')"
 # lane harness; only that lane may turn it off (security_pregate_premerge=0 in delivery-settings.conf).
 export NEXUS_SECURITY_PREGATE_PREMERGE="$(ops_setting security_pregate_premerge 1)"
 export NEXUS_PRETEST_TIMEOUT_S=9000
+# GitHub's PR checks are tracking only (PO 2026-12-05): 1 = the ship does not wait for them (standalone_orchestrate.py).
+export NEXUS_PR_CHECKS_ADVISORY="$(ops_setting pr_checks_advisory 0)"
 [ -n "$WAIT" ] && until grep -qE "^DONE|^FAILED" "$WAIT" 2>/dev/null; do sleep 60; done
 [ -n "$WAIT" ] && grep -q "^FAILED" "$WAIT" && ! grep -q "^SHIPPED" "$WAIT" && { echo "FAILED $BR: previous ship in the chain failed; stopped" >> $OUT; echo DONE >> $OUT; exit 1; }
 # Wait for another ship/deploy, but never silently for hours (2026-11-04: a leftover process held a chain 01:30-06:50).
@@ -183,7 +197,7 @@ SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --b
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && SCOPE='{"scope": "full"}'
 # NEXUS_PRETEST_FULL=1 asks for the full suite: never reuse then.
 ITEMS=${NEXUS_SHIP_ITEMS-$OPS_STATE/ship-queue/inflight/${LOG#ship-}}; [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && ITEMS=""
-pretest_decide $W "$ITEMS" >> $OUT
+pretest_decide $W "$ITEMS" $M >> $OUT
 ( if pretest_run_recorded $W "$SCOPE" "$M" $S/pretest-$LOG.out; then
     [ -n "$AFTER" ] && until grep -q "^DONE" "$AFTER" 2>/dev/null; do sleep 15; done
     # The ship ahead was rolled back: main still holds its change until the queued revert ships, so do not merge on it.
@@ -204,6 +218,11 @@ if [ "$(ops_setting skip_deploy_security_blocker 1)" = "1" ] && ! printf '%s\n' 
 fi
 if [ "$(ops_setting skip_preview_e2e 1)" = "1" ] && ! printf '%s\n' "$@" | grep -qx -- '--no-preview-e2e'; then
   SKIP_ARGS+=(--no-preview-e2e "PO 2026-12-03: skip live-DB-copy preview until golden snapshot")
+fi
+# A batch whose items all carry hotfix=1 skips the preview e2e (PO 2026-12-05); production e2e and the automatic rollback stay.
+if batch_all_hotfix "$ITEMS" && ! printf '%s\n' "$@" | grep -qx -- '--no-preview-e2e' \
+   && ! printf '%s\n' "${SKIP_ARGS[@]}" | grep -qx -- '--no-preview-e2e'; then
+  SKIP_ARGS+=(--no-preview-e2e "hotfix fast path (PO 2026-12-05)")
 fi
 MODULE_E2E_SETTING="$(ops_setting module_e2e edges)"
 NEXUS_MODULE_E2E=${NEXUS_MODULE_E2E:-$MODULE_E2E_SETTING} python3 scripts/standalone_orchestrate.py ship --branch "$BR" --title "$TITLE" --notes "$NOTES" --await-pretest $VERDICT "${SKIP_ARGS[@]}" "$@" > $S/$LOG.log 2>&1

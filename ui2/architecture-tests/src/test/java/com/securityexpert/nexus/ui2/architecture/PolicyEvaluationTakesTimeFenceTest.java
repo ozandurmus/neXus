@@ -46,7 +46,10 @@ class PolicyEvaluationTakesTimeFenceTest {
             "CutoverAssessment$Run#finish");
 
     private static boolean policyPackage(JavaClass c) {
-        return c.getPackageName().startsWith(SERVICE) && Arrays.asList(c.getPackageName().split("\\.")).contains("policy");
+        // Controllers are request entry points (the request's own time), whichever package they live in; they sat in
+        // service.api, outside this fence, before module step 6 moved them into their module packages.
+        return c.getPackageName().startsWith(SERVICE) && Arrays.asList(c.getPackageName().split("\\.")).contains("policy")
+                && !c.getName().substring(c.getName().lastIndexOf('.') + 1).split("\\$")[0].endsWith("Controller");
     }
 
     private static boolean clockRead(JavaMethodCall call) {

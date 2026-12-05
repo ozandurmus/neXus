@@ -220,6 +220,7 @@ paths:
   - {gradle: service, package: service/policy/, module: policy}
   - {gradle: service, package: service/zonematrix/, module: policy}
   - {gradle: service, package: service/changes/, module: policy}
+  - {gradle: service, package: service/pathanalysis/, module: policy}
   - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyCli.java, module: policy, deploy_targets: [service]}
   - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyOpsCli.java, module: policy, deploy_targets: [service]}
   - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/ZonesMatrixCli.java, module: policy, deploy_targets: [service]}
@@ -303,7 +304,9 @@ paths:
   - {gradle: service, package: service/staticroute/, module: operations}
   - {gradle: service, package: service/supportbundle/, module: operations}
   - {gradle: service, package: service/snmp/, module: operations}
-  - {gradle: service, package: service/pathanalysis/, module: operations}
+  # Step 6 (2026-12-05): the path analysis query, engine and topology sit with policy (their routes are policy's and they
+  # use the policy engine); only the A6 validation planner is operations (its worker is worker/pathvalidation).
+  - {gradle: service, package: service/pathanalysis/validation/, module: operations}
   - {gradle: service, package: service/logdetect/, module: operations}
   - {prefix: ui2/frontend/src/screens/failover/, module: operations}
   - {prefix: ui2/frontend/src/screens/Failover, module: operations}

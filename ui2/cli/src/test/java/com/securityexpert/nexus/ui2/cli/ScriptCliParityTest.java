@@ -37,7 +37,7 @@ import org.junit.jupiter.api.io.TempDir;
 class ScriptCliParityTest {
 
     private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert",
-            "nexus", "ui2", "service", "api", "ScriptExecutionController.java");
+            "nexus", "ui2", "service", "script", "ScriptExecutionController.java");
     private static final Path CLI_PACKAGE_DIR = Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2",
             "cli");
     private static final Pattern MAPPING = Pattern.compile(

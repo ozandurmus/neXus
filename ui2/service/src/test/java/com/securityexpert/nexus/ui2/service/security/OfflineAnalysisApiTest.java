@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-import com.securityexpert.nexus.ui2.service.api.OfflineAnalysisController;
+import com.securityexpert.nexus.ui2.service.policy.OfflineAnalysisController;
 import com.securityexpert.nexus.ui2.service.policy.*;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import com.securityexpert.nexus.ui2.persistence.identity.*;

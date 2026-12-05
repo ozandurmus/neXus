@@ -36,7 +36,7 @@ import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionState;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
-import com.securityexpert.nexus.ui2.service.api.PacketDeviceEventsController;
+import com.securityexpert.nexus.ui2.service.packetanalysis.PacketDeviceEventsController;
 import com.securityexpert.nexus.ui2.service.packetanalysis.PacketDeviceEventsResponse;
 import com.securityexpert.nexus.ui2.service.packetanalysis.PacketDeviceEventsService;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;

@@ -34,7 +34,7 @@ import com.securityexpert.nexus.ui2.persistence.sanitizer.SanitizerRepository.Jo
 import com.securityexpert.nexus.ui2.persistence.sanitizer.SanitizerRepository.RevertRow;
 import com.securityexpert.nexus.ui2.platform.*;
 import com.securityexpert.nexus.ui2.sanitizer.core.KnownNames;
-import com.securityexpert.nexus.ui2.service.api.SanitizerController;
+import com.securityexpert.nexus.ui2.service.sanitizer.SanitizerController;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import com.securityexpert.nexus.ui2.service.sanitizer.SanitizerService;
 import com.securityexpert.nexus.ui2.service.sanitizer.VaultCrypto;

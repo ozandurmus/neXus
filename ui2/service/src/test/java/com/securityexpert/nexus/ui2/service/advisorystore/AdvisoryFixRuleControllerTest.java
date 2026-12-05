@@ -32,7 +32,7 @@ import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.service.advisory.AdvisoryCore;
 import com.securityexpert.nexus.ui2.service.advisory.CheckPointAdvisoryParser;
 import com.securityexpert.nexus.ui2.service.advisory.DefaultAdvisoryCore;
-import com.securityexpert.nexus.ui2.service.api.AdvisoryController;
+import com.securityexpert.nexus.ui2.service.lifecycle.AdvisoryController;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;

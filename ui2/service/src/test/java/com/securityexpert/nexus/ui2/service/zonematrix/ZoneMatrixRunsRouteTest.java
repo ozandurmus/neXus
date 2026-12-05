@@ -6,8 +6,8 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
-import com.securityexpert.nexus.ui2.service.api.ZoneMatrixController;
-import com.securityexpert.nexus.ui2.service.api.ZoneMatrixRequestSizeFilter;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixController;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRequestSizeFilter;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;

@@ -23,7 +23,7 @@ import org.junit.jupiter.api.Test;
 import com.securityexpert.nexus.ui2.persistence.artefact.JooqBackupSizeAnomalyRepository;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
-import com.securityexpert.nexus.ui2.service.api.BackupDeviationController;
+import com.securityexpert.nexus.ui2.service.device.backup.BackupDeviationController;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 

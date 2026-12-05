@@ -1,5 +1,8 @@
 package com.securityexpert.nexus.ui2.service.api;
 
+import com.securityexpert.nexus.ui2.service.device.HttpsCertificateController;
+import com.securityexpert.nexus.ui2.service.failover.FailoverScheduleController;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verifyNoInteractions;

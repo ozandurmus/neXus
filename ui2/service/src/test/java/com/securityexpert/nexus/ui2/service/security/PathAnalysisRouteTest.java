@@ -44,7 +44,7 @@ import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
-import com.securityexpert.nexus.ui2.service.api.PathAnalysisController;
+import com.securityexpert.nexus.ui2.service.pathanalysis.PathAnalysisController;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathEngine;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathGoldenAccess;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathQuery;

@@ -31,7 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class ReportsCliParityTest {
 
-    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "report",
             "ReportsController.java");
     private static final Pattern BASE_CONSTANT = Pattern.compile("private static final String BASE = \"([^\"]+)\";");
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(BASE \\+ \"([^\"]*)\"\\)");

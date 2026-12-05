@@ -41,7 +41,7 @@ import com.securityexpert.nexus.ui2.persistence.script.ScriptVersionRecord;
 import com.securityexpert.nexus.ui2.platform.ArtefactStoreCipher;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.platform.ScriptExecutionJob;
-import com.securityexpert.nexus.ui2.service.api.ScriptExecutionController;
+import com.securityexpert.nexus.ui2.service.script.ScriptExecutionController;
 import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChain;

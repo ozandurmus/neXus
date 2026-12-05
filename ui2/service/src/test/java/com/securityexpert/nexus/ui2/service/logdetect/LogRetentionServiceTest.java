@@ -20,7 +20,7 @@ import org.springframework.http.HttpStatus;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository;
-import com.securityexpert.nexus.ui2.service.api.LogRetentionController;
+import com.securityexpert.nexus.ui2.service.logdetect.LogRetentionController;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;

@@ -99,10 +99,21 @@ gate_run_harness() {
   echo $?
 }
 
+# gate_hotfix_fields <meta> <harness-tag>: a lane meta line hotfix=1 (PO 2026-12-05, fast delivery path) stamps hotfix=1 on
+# the ship entry and, when the harness did not hold the lane (PASS), prio=1 and single=1: the ship runner then selects it
+# first and ships it alone (ship-runner.sh select_batch). A held, failed or errored lane carries only the stamp, so it
+# stays exactly where today's rules put it; the person's approval (allow_paths/approved) is still never copied.
+gate_hotfix_fields() {
+  grep -q '^hotfix=1' "$1" 2>/dev/null || return 0
+  echo "hotfix=1"
+  [ "$2" = PASS ] && { echo "prio=1"; echo "single=1"; }
+  return 0
+}
+
 # gate_ship_entry <name> <meta> <harness-tag> <report> <dir>: the ship entry, bound to the harness report.
 # Class 6 (PO decision record 2026-12-02): allow_paths, approved and prio are never copied from a lane meta into a ship
-# record; only the orchestrator writes them on the record (G1529 shipped on an inherited allow_paths). backlog_id (the
-# ship runner's duplicate check) and the stage timestamps queued_at (the lane ended and its gate started: the outcome
+# record (the hotfix=1 lane flag is the one derived exception, gate_hotfix_fields: PASS only); only the orchestrator
+# writes them on the record (G1529 shipped on an inherited allow_paths). backlog_id (the ship runner's duplicate check) and the stage timestamps queued_at (the lane ended and its gate started: the outcome
 # file archive_lane wrote) and harness_done_at (now) are written here. mainfix (the fix lane ship-runner.sh queues for a
 # red main, e.g. after a deploy-gate failure past the merge) travels with the entry so it may ship while MAIN_RED is set.
 gate_ship_entry() {
@@ -111,6 +122,7 @@ gate_ship_entry() {
   q=$(date -r "$(file_mtime "$Q/done/$n.outcome")" '+%Y-%m-%dT%H:%M:%S%z' 2>/dev/null)
   [ -e "$Q/done/$n.outcome" ] && [ -n "$q" ] || q=$(ops_now)
   { echo "branch=lane/q-$n"; echo "name=$n"; grep -E '^(title|review_returned|backlog_id|mainfix)=' "$meta" 2>/dev/null
+    gate_hotfix_fields "$meta" "$tag"
     echo "harness=$tag"; echo "harness_report=$report"; echo "queued_at=$q"; echo "harness_done_at=$(ops_now)"; } > "$dir/$n.ship"
 }
 

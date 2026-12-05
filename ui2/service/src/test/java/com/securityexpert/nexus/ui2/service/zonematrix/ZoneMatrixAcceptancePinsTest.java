@@ -8,7 +8,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
-import com.securityexpert.nexus.ui2.service.api.ZoneMatrixController;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixController;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvaluator.*;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixFindingLifecycle.Finding;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixFindingLifecycle.Transition;

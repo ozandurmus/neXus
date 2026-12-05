@@ -43,7 +43,7 @@ public class MachinePortConfiguration {
         if (!"POST".equals(method) || uri == null) return false;
         if ("/internal/machine-session".equals(uri)) return true;
         // Script Execution broker (SCRIPT_EXECUTION_CONTRACT.md Amendment 2026-11-18 (b) item 4).
-        if (com.securityexpert.nexus.ui2.service.api.ScriptRunnerInternalController.PATHS.contains(uri)) return true;
+        if (com.securityexpert.nexus.ui2.service.script.ScriptRunnerInternalController.PATHS.contains(uri)) return true;
         String lifecycle = "/internal/lifecycle-sources/";
         if (uri.startsWith(lifecycle)) {
             String rest = uri.substring(lifecycle.length());

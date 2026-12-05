@@ -29,7 +29,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class PolicyCliParityTest {
 
-    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
             "PolicyController.java");
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(\"(" + Pattern.quote(PolicyCli.BASE) + "[^\"]*)\"\\)");
     private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
@@ -148,7 +148,7 @@ class PolicyCliParityTest {
                 assertEquals(row.getKey(), one(cli, seen, row.getValue()).route(), "the command for " + row.getKey() + " must send exactly that route");
             }
             for (Extra extra : extraCommands()) {
-                String source = Files.readString(Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api", extra.controller()),
+                String source = Files.readString(Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy", extra.controller()),
                         StandardCharsets.UTF_8);
                 assertTrue(source.contains("@GetMapping(\"" + extra.route() + "\")"), extra.controller() + " no longer maps " + extra.route());
                 assertEquals("GET " + PATH_VARIABLE.matcher(extra.route().substring(PolicyCli.BASE.length())).replaceAll("{id}"), one(cli, seen, extra.command()).route(),
@@ -157,7 +157,7 @@ class PolicyCliParityTest {
         });
     }
 
-    private static final Path CALENDAR_CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+    private static final Path CALENDAR_CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
             "RuleUsageLedgerCalendarController.java");
 
     @Test

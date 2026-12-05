@@ -46,7 +46,10 @@ OLD_POD_POLL_S = 2
 # service, which every module e2e exercises) and after the LAST step only; the steps between roll out and are checked by
 # rollout status plus the heartbeat/handover checks, and the e2e of the last step covers the finished release. The ship's
 # own production e2e after the deploy is unaffected. Measured 2026-11-17: about 30 s per skipped e2e, four per full ship.
-MODULE_E2E_MODES = ("each", "edges")
+# "off" (PO 2026-12-05, fast delivery): no module e2e after any step of a forward release; the ship's production e2e
+# runs once after the deploy and the automatic rollback stays. A rollback never uses it (ROLLBACK_E2E_MODES).
+MODULE_E2E_MODES = ("each", "edges", "off")
+ROLLBACK_E2E_MODES = ("each", "edges")
 # Deploy-freeze Phase 1 (PO 2026-11-23). Job types whose running jobs yield to a drain within seconds (policy before
 # every command; inventory, configuration and discovery reads at a unit boundary) or are bounded reads. While a drain
 # waits ONLY on these, the wait is capped at YIELD_WAIT_LIMIT_S instead of --wait-limit; one job of any other type in
@@ -967,6 +970,8 @@ def replace_concurrently(group, image_for, snapshot, limit, commit, authorizatio
 
 def e2e_after_step(index, count, mode="each"):
     """Whether the module e2e runs after step `index` (0-based) of `count`. Unknown modes behave like "each"."""
+    if mode == "off":
+        return False
     return mode != "edges" or index == 0 or index == count - 1
 
 
@@ -1062,12 +1067,13 @@ def main():
     parser.add_argument("--rollback", action="store_true")
     # Rollback e2e cadence (PO 2026-11-22: rollback within 5 minutes). "each" (default, unchanged) verifies every restored
     # module; "edges" verifies after the first and the last step only, as a forward release may (about 70 s per e2e).
-    parser.add_argument("--rollback-e2e", choices=MODULE_E2E_MODES, default="each")
+    parser.add_argument("--rollback-e2e", choices=ROLLBACK_E2E_MODES, default="each")
     parser.add_argument("--no-concurrent", dest="concurrent_safe", action="store_false",
                         help="roll the barrier-free modules (configuration, compliance) one after another")
     parser.add_argument("--module-e2e", choices=MODULE_E2E_MODES,
                         default=os.environ.get("NEXUS_MODULE_E2E", "each"),
-                        help="each: a module e2e after every step (default); edges: after the first and the last step only")
+                        help="each: a module e2e after every step (default); edges: after the first and the last step only; "
+                             "off: none (the ship's production e2e after the deploy still runs)")
     parser.add_argument("--allow-newer-schema", action="store_true")
     parser.add_argument("--return-policy-to-general", action="store_true")
     parser.add_argument("--return-backup-to-general", action="store_true")

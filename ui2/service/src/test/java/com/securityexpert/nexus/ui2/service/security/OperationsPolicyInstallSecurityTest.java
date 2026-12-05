@@ -1,7 +1,7 @@
 package com.securityexpert.nexus.ui2.service.security;
 
 import com.securityexpert.nexus.ui2.platform.ActionClass;
-import com.securityexpert.nexus.ui2.service.api.PolicyInstallMonitoringController;
+import com.securityexpert.nexus.ui2.service.policy.PolicyInstallMonitoringController;
 import org.junit.jupiter.api.Test;
 import org.springframework.web.bind.annotation.*;
 

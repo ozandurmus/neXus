@@ -18,7 +18,7 @@ import org.springframework.mock.web.MockHttpServletResponse;
 import com.securityexpert.nexus.ui2.persistence.identity.LocalCredentialsRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.service.advisory.AdvisoryModel.*;
-import com.securityexpert.nexus.ui2.service.api.AdvisoryIngestController;
+import com.securityexpert.nexus.ui2.service.lifecyclesource.AdvisoryIngestController;
 import com.securityexpert.nexus.ui2.service.api.MachineSessionController;
 import com.securityexpert.nexus.ui2.service.api.SessionCookieWriter;
 import com.securityexpert.nexus.ui2.service.security.LocalRoleTokenResolver;

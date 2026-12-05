@@ -131,7 +131,6 @@ class ModuleDatabaseOwnershipArchTest {
         noClasses().that().resideOutsideOfPackages(
                         "..persistence.packetanalysis..",
                         "..service.packetanalysis..",
-                        "..service.api..",
                         "..service.boot..",
                         "..worker.packetanalysis..",
                         "com.securityexpert.nexus.ui2.worker")

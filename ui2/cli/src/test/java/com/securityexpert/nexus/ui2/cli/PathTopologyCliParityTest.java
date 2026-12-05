@@ -31,12 +31,12 @@ import org.junit.jupiter.api.io.TempDir;
 class PathTopologyCliParityTest {
 
     private static final Path API = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2",
-            "service", "api");
+            "service");
     private static final List<String> CONTROLLERS = List.of(
-            "OfflineAnalysisController.java",
-            "PathAnalysisController.java",
-            "PathValidationController.java",
-            "TopologyController.java");
+            "policy/OfflineAnalysisController.java",
+            "pathanalysis/PathAnalysisController.java",
+            "pathanalysis/PathValidationController.java",
+            "policy/TopologyController.java");
     private static final Pattern MAPPING = Pattern.compile(
             "@(Get|Post|Put|Delete|Patch)Mapping\\((?:[^)]*?\\b(?:path|value)\\s*=\\s*)?\"([^\"]+)\"");
     private static final Pattern ID_SEGMENT = Pattern.compile(

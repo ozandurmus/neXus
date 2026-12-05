@@ -8,7 +8,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.identity.*;
 import com.securityexpert.nexus.ui2.platform.*;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
-import com.securityexpert.nexus.ui2.service.api.OfflineAnalysisController;
+import com.securityexpert.nexus.ui2.service.policy.OfflineAnalysisController;
 import com.securityexpert.nexus.ui2.service.policy.*;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import jakarta.servlet.http.Cookie;
