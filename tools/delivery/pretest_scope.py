@@ -55,6 +55,10 @@ PRETEST_TOOL_TESTS = ("tools/tests/test_live_project_governance.py", "tools/test
 PRETEST_TOOL_COMMANDS = (("tools/delivery/build_history_index.py", "--check"), ("tools/delivery/project_queue.py", "check"))
 # A project/ change is read by the Java ProjectPlanReaderTest (2026-11-23: an archive move broke main).
 PROJECT_PLAN_READER_PREFIX = "project/"
+# Gate data (V306, 2026-12-05): a changed gate registry fixture or Flyway migration can break the legacy Python
+# gate-contract assertions, so every tools/tests/test_*gate_contract.py joins the tooling checks.
+GATE_DATA_FIXTURE = "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml"
+GATE_CONTRACT_TEST_GLOB = "tools/tests/test_*gate_contract.py"
 # The module map (path prefix -> module -> gradle_tests, deploy_targets, ui_bundle, shared).
 MODULE_MAP_PATH = "ui2/MODULE_MAP.yaml"
 JAVA_PACKAGE_ROOT = "src/%s/java/com/securityexpert/nexus/ui2/"
@@ -451,11 +455,18 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
                 len(changed), len(tasks), ", frontend tests" if frontend else "")}
 
 
+def is_gate_data(path: str) -> bool:
+    """The gate registry fixture, or any Flyway migration file (`**/db/migration/V*.sql`)."""
+    return path == GATE_DATA_FIXTURE or bool(re.fullmatch(r"(?:.*/)?db/migration/V[^/]*\.sql", path))
+
+
 def gate_list(paths: list[str], repo: Path = REPO) -> dict:
     """The whole pretest test set for these changed paths: scope_for's Java/frontend selection plus the tooling checks
     and the project-plan reader test. Callers that know only the old keys keep working (the keys are added, not changed)."""
     verdict = scope_for(paths, repo)
     verdict["tool_tests"] = list(PRETEST_TOOL_TESTS)
+    if any(is_gate_data(p) for p in paths if p):
+        verdict["tool_tests"] += sorted(p.relative_to(repo).as_posix() for p in repo.glob(GATE_CONTRACT_TEST_GLOB))
     verdict["tool_commands"] = [list(command) for command in PRETEST_TOOL_COMMANDS]
     verdict["project_plan_reader"] = any(p.startswith(PROJECT_PLAN_READER_PREFIX) for p in paths if p)
     return verdict

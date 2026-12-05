@@ -353,3 +353,32 @@ def test_backup_failure_before_handover_never_resets_generation_or_ownership(mon
         deploy.replace('backup', IMAGE, 'synthetic-snapshot', authorization='synthetic-approval')
     assert ('cancel_general_drain',) in events and ('reset_to_general',) not in events
     assert owner == ['general']
+
+
+def _zero_replica_harness(monkeypatch, replicas):
+    calls = []
+    def run(*args, **kwargs):
+        calls.append(args)
+        return replicas if any('jsonpath={.spec.replicas}' == a for a in args) else ''
+    monkeypatch.setattr(deploy, 'run', run)
+    monkeypatch.setattr(deploy, 'query', lambda sql: 'f')
+    monkeypatch.setattr(deploy, 'ensure_script_runner', lambda image: calls.append(('ensure',)) or IMAGE)
+    monkeypatch.setattr(deploy, 'request_drain', lambda *a: calls.append(('request_drain',)) or 5)
+    return calls
+
+
+def test_zero_replica_target_fails_fast_before_any_apply_or_wait(monkeypatch, capsys):
+    calls = _zero_replica_harness(monkeypatch, '0')
+    monkeypatch.setattr(deploy, 'wait_heartbeat', lambda *a: calls.append(('wait_heartbeat',)))
+    with pytest.raises(deploy.Blocked):
+        deploy.replace('script-runner', IMAGE, 'synthetic-snapshot')
+    assert 'MODULE DEPLOY: FAIL target=ui2-script-runner reason=replicas_zero' in capsys.readouterr().out
+    assert ('ensure',) not in calls and ('request_drain',) not in calls and ('wait_heartbeat',) not in calls
+    assert not any('apply' in a or 'patch' in a or 'rollout' in a for call in calls for a in call)
+
+
+def test_unreadable_or_positive_replica_count_keeps_the_existing_path(monkeypatch):
+    for value in ('', '1'):
+        calls = _zero_replica_harness(monkeypatch, value)
+        deploy.fail_fast_on_zero_replicas('script-runner')   # neither raises
+        assert calls and not any(c == ('ensure',) for c in calls)

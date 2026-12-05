@@ -559,3 +559,27 @@ def test_screen_smoke_reports_the_gap_or_runs_the_configured_command(repo, tmp_p
     code, report = run_harness(repo, tmp_path, PRE + [step("screen_smoke")], screen_smoke_cmd=smoke)
     assert code == 0 and statuses(report)["screen_smoke"] == "pass"
     assert (repo / "ui2/frontend/smoke.txt").read_text() == "changes"
+
+
+# Gate data changes pull the legacy Python gate-contract tests into the tooling checks (V306, 2026-12-05)
+
+def _gate_contract_tests():
+    return sorted(p.relative_to(ROOT).as_posix() for p in ROOT.glob("tools/tests/test_*gate_contract.py"))
+
+
+def test_gate_registry_fixture_change_adds_every_gate_contract_test():
+    path = "ui2/capability-registry/src/main/resources/capabilities/gate_registry_fixture.yaml"
+    tests = pretest_scope.gate_list([path], ROOT)["tool_tests"]
+    assert _gate_contract_tests()
+    assert tests == list(pretest_scope.PRETEST_TOOL_TESTS) + _gate_contract_tests()
+
+
+def test_flyway_migration_change_adds_every_gate_contract_test():
+    path = "ui2/persistence/src/main/resources/db/migration/V999__synthetic.sql"
+    tests = pretest_scope.gate_list([path], ROOT)["tool_tests"]
+    assert tests == list(pretest_scope.PRETEST_TOOL_TESTS) + _gate_contract_tests()
+
+
+def test_unrelated_change_does_not_add_gate_contract_tests():
+    for path in ("ui2/frontend/src/a.ts", "project/backlog.json", "ui2/worker/src/main/java/A.java"):
+        assert pretest_scope.gate_list([path], ROOT)["tool_tests"] == list(pretest_scope.PRETEST_TOOL_TESTS)

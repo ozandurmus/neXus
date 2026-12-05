@@ -570,6 +570,20 @@ def live_replicas(target):
     return int(value)
 
 
+def fail_fast_on_zero_replicas(target):
+    """A target scaled to 0 never reports a heartbeat: stop at once instead of waiting out the timeout and rolling back.
+    An unreadable replica count keeps the current behaviour (no new failure mode)."""
+    try:
+        replicas = live_replicas(target)
+    except Blocked:
+        return
+    if replicas == 0:
+        deployment = "ui2-" + target
+        reason = "replicas_zero (scale it up or drop it from the target set)"
+        print("MODULE DEPLOY: FAIL target=%s reason=%s" % (deployment, reason), flush=True)
+        raise Blocked("%s: %s" % (deployment, reason))
+
+
 def mounted_claims(manifest):
     """Every PersistentVolumeClaim name referenced by `claimName:` in a manifest, in order without duplicates."""
     return tuple(dict.fromkeys(re.findall(r"(?m)^\s*claimName:\s*(\S+)\s*$", manifest)))
@@ -780,6 +794,9 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
         raise Blocked("compatible general worker bootstrap required before " + target + " cutover")
     if fallback and (not authorization or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,160}", authorization)):
         raise Blocked(target + " ownership transfer requires an opaque PO authorization reference")
+    # A module on the general fallback legitimately sits at 0 replicas (the ownership transfer scales it up itself).
+    if not rollback and not fallback:
+        fail_fast_on_zero_replicas(target)
     old = (ensure_policy(image) if target == "policy" else ensure_backup(image) if target == "backup"
            else ensure_script_runner(image) if target == "script-runner"
            else ensure_packet_analysis(image, not rollback) if target == "packet-analysis"
