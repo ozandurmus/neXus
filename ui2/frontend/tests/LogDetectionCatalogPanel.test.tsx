@@ -54,6 +54,16 @@ vi.mock("../src/components/settings/logBudgetApi", () => ({
   }),
 }));
 
+vi.mock("../src/components/settings/logRetentionApi", () => ({
+  getLogRetention: vi.fn().mockResolvedValue({
+    time_basis: "DEVICE_LOCAL", kept: "Kept: synthetic retention sentence", pass_runs: true, counts: "rows per table now", state: "READ",
+    tables: [{
+      store: "log_finding", retention: "synthetic retention words", rows: 4, oldest_day: "2026-11-02", last_pass_at: "2026-12-04T03:10:00Z",
+      rows_removed_last_pass: 1, rows_rolled_last_pass: 0, last_pass_outcome: "COMPLETE",
+    }],
+  }),
+}));
+
 const storedSettings: LogDetectionSettings = {
   enabled: true,
   shadow_until: null,
@@ -219,6 +229,9 @@ describe("LogDetectionCatalogPanel", () => {
     expect(within(screen.getByTestId("catalog-row-cat-2")).getByRole("button", { name: "Freeze cat-2" })).toBeInTheDocument();
     expect(within(screen.getByTestId("catalog-row-cat-1")).queryByRole("button", { name: /Freeze/ })).toBeNull();
     expect(screen.getByRole("button", { name: "Save settings" })).toBeDisabled();
+    const retention = await screen.findByTestId("log-retention-row-log_finding");
+    expect(retention).toHaveTextContent("Findings");
+    expect(retention).toHaveTextContent("synthetic retention words");
   });
 
   it("toggles p2_enabled and saves only the changed fields via PUT /api/v2/config/log-detection", async () => {

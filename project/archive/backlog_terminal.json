@@ -1404,6 +1404,15 @@
       "priority": "P1",
       "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7 and section 8 step 2; PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md section 2.1",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__retention_card",
+      "category": "engineering",
+      "title": "Log detection phases screen shows the retention counts per table (rows, oldest day, last pass, removed, rolled up, outcome) with UNKNOWN when unreadable",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 8.5 and 9",
+      "note": ""
     }
   ]
 }
