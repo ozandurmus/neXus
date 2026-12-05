@@ -55,12 +55,12 @@ def test_pr_434_paths_do_not_block():
 
 def test_frontend_shell_paths_do_not_block():
     assert classify([
-        "ui2/frontend/src/shell/TopAppBar.tsx",
+        "ui2/frontend/src/shell/NavigationRail.tsx",
         "ui2/frontend/tests/App.test.tsx",
     ]) == "shell"
     assert classify([
         "ui2/frontend/src/screens/InventoryScreen.tsx",
-        "ui2/frontend/src/shell/TopAppBar.tsx",
+        "ui2/frontend/src/shell/NavigationRail.tsx",
     ]) == "inventory+shell"
 
 

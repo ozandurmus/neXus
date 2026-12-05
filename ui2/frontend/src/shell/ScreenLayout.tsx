@@ -94,7 +94,7 @@ export function ListDetail({ list, detail, collapsed = false, strip }: {
 export function ScreenRoot({ children, screenType, density }: { readonly children: ReactNode; readonly screenType?: ScreenType; readonly density?: Density }) {
   return (
     <DensityScope screenType={screenType ?? "summary"} density={density}>
-      <Box sx={{ p: 4, pt: 1, flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
+      <Box sx={{ p: 4, pt: 2, flex: 1, minWidth: 0, display: "flex", flexDirection: "column", gap: 3 }}>
         {children}
       </Box>
     </DensityScope>
