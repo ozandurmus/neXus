@@ -1,3 +1,4 @@
+import { useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
@@ -9,7 +10,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { getEventTriggerStatus, type EventTriggerStatus, type EventTriggerStatusTraffic } from "../../auth/adminApi";
+import { getEventTriggerStatus, type EventTriggerStatus, type EventTriggerStatusSourceRow, type EventTriggerStatusTraffic } from "../../auth/adminApi";
 import { isRecord, malformedResponse } from "../../shell/malformedResponse";
 import { M3Button } from "../../shell/M3Widgets";
 import { StatePanel, isRestricted } from "../../shell/States";
@@ -18,8 +19,15 @@ import { Timestamp } from "../../shell/Timestamp";
 import { useFetchOnMount } from "../../shell/useFetchOnMount";
 import { m3 } from "../../theme/m3Theme";
 import { DENSITY, LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
+import { EventTriggerKillSwitchControls } from "./EventTriggerKillSwitchControls";
+import { EventTriggerLimitsCard } from "./EventTriggerLimitsCard";
+import { EventTriggerPilotCard } from "./EventTriggerPilotCard";
+import { EventTriggerReceiverCard } from "./EventTriggerReceiverCard";
+import { EnrollSourceDialog, RemoveSourceDialog } from "./EventTriggerSourceDialogs";
 import { EventTriggerStatusPanel } from "./EventTriggerStatusPanel";
+import { describeEventsStored, describeScope, NOT_REPORTED } from "./eventTriggerPilotModel";
 import {
+  describeCounts,
   describeLiveness,
   eventTriggerVendorLabel,
   safeUnitDisplayName,
@@ -28,7 +36,7 @@ import {
 } from "./eventTriggerModel";
 
 /**
- * Operations › Event trigger: the read-only operator view of the policy-change event trigger
+ * Operations › Event trigger: the operator view of the policy-change event trigger
  * (`POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md` §7; PO record 2026-11-26 Q4 and Q6 safeguard 4). It says in words
  * whether the trigger may start a collection, how each event source is alive, what each unit is doing and what traffic
  * was refused; the scheduled collection stays the fallback and is said so. Everything is the server's
@@ -39,7 +47,7 @@ function isCount(value: unknown): value is number {
   return typeof value === "number" && Number.isInteger(value) && value >= 0;
 }
 
-function isEventTriggerStatus(v: unknown): v is EventTriggerStatus {
+export function isEventTriggerStatus(v: unknown): v is EventTriggerStatus {
   if (!isRecord(v) || !isRecord(v.killSwitch) || !isRecord(v.projection)) return false;
   const k = v.killSwitch;
   const p = v.projection;
@@ -49,7 +57,9 @@ function isEventTriggerStatus(v: unknown): v is EventTriggerStatus {
     && typeof k.failClosedUnknown === "boolean" && typeof k.globalEnabled === "boolean"
     && Array.isArray(k.haltedVendors) && Array.isArray(k.haltedSources)
     && Array.isArray(v.sources) && Array.isArray(p.units) && isRecord(p.fleetCoverageByVendor)
-    && typeof p.masked === "boolean";
+    && typeof p.masked === "boolean"
+    // `receiver` is optional: an older server omits it, and a missing or null receiver reads as UNKNOWN.
+    && (v.receiver === undefined || v.receiver === null || isRecord(v.receiver));
 }
 
 async function readEventTriggerStatus(): Promise<EventTriggerStatus> {
@@ -82,7 +92,61 @@ const CARD_SX = {
   borderRadius: `${RADIUS.card}px`,
 } as const;
 
-function SourcesCard({ data, now }: { readonly data: EventTriggerStatus; readonly now?: Date }) {
+function CountsCell({ counts }: { readonly counts: Readonly<Record<string, number>> | null | undefined }) {
+  const { chips, more } = describeCounts(counts);
+  if (chips === null) {
+    return <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-counts-not-measured">not measured</Typography>;
+  }
+  if (chips.length === 0) {
+    return <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-counts-none">none counted</Typography>;
+  }
+  return (
+    <Stack direction="row" useFlexGap flexWrap="wrap" spacing={0.5} data-testid="source-counts">
+      {chips.map((chip) => (
+        <Box key={chip} component="span" sx={{ ...TYPE.label, px: 0.75, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, color: m3.onSurface }}>{chip}</Box>
+      ))}
+      {more > 0 ? <Typography component="span" sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-counts-more">{`+${more} more`}</Typography> : null}
+    </Stack>
+  );
+}
+
+function EventsStoredCell({ value }: { readonly value: unknown }) {
+  const word = describeEventsStored(value);
+  return (
+    <Typography sx={{ ...(word === null ? TYPE.label : TYPE.mono), color: word === null ? m3.onSurfaceVar : m3.onSurface }} data-testid="source-events-stored">
+      {word ?? NOT_REPORTED}
+    </Typography>
+  );
+}
+
+/** The debounce scope of one source: its state word, the due times and the server note (it says that this build starts no collection). */
+function ScopeCell({ scope, now }: { readonly scope: EventTriggerStatusSourceRow["scope"]; readonly now?: Date }) {
+  const meta = describeScope(scope);
+  if (meta === null) {
+    return <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="source-scope-not-reported">{NOT_REPORTED}</Typography>;
+  }
+  return (
+    <Stack spacing={0.5} alignItems="flex-start" data-testid="source-scope" data-scope-state={meta.word}>
+      <StatusPill tone={meta.tone} word={meta.word} dense title={meta.note ?? undefined} />
+      {meta.reason ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{`Reason: ${meta.reason}`}</Typography> : null}
+      {meta.triggerDueAt ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>Due <Timestamp at={meta.triggerDueAt} now={now} /></Typography> : null}
+      {meta.maxDueAt ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>Latest due <Timestamp at={meta.maxDueAt} now={now} /></Typography> : null}
+      {meta.note ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 260 }} data-testid="source-scope-note">{meta.note}</Typography> : null}
+    </Stack>
+  );
+}
+
+function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStatus; readonly now?: Date; readonly onChanged?: () => void }) {
+  const [enrolling, setEnrolling] = useState(false);
+  const [removing, setRemoving] = useState<string | null>(null);
+  const mayWrite = data.receiver?.mayWrite === true;
+  const enrollButton = mayWrite ? <M3Button emphasis="tonal" onClick={() => setEnrolling(true)}>Enroll source</M3Button> : null;
+  const dialogs = (
+    <>
+      {enrolling ? <EnrollSourceDialog onClose={() => setEnrolling(false)} onChanged={() => { setEnrolling(false); onChanged?.(); }} /> : null}
+      {removing !== null ? <RemoveSourceDialog sourceId={removing} onClose={() => setRemoving(null)} onChanged={() => { setRemoving(null); onChanged?.(); }} /> : null}
+    </>
+  );
   if (!data.sourceStatusAvailable) {
     return (
       <StatePanel variant="unknown" title="Event source status unavailable" announce="status"
@@ -91,8 +155,11 @@ function SourcesCard({ data, now }: { readonly data: EventTriggerStatus; readonl
   }
   if (!data.eventSourceConfigured && data.sources.length === 0) {
     return (
-      <StatePanel variant="empty" title="No event source" announce="status" nextStep={null}
-        body={data.emptyStateMessage ?? "No event source is configured; policy is collected on the 6-hourly schedule only"} />
+      <>
+        <StatePanel variant="empty" title="No event source" announce="status" nextStep={null} action={enrollButton}
+          body={data.emptyStateMessage ?? "No event source is configured; policy is collected on the 6-hourly schedule only"} />
+        {dialogs}
+      </>
     );
   }
   const density = DENSITY.compact;
@@ -100,12 +167,15 @@ function SourcesCard({ data, now }: { readonly data: EventTriggerStatus; readonl
   return (
     <Card role="region" aria-label="Event sources" data-testid="event-trigger-sources" sx={CARD_SX}>
       <Stack spacing={1.25}>
-        <Box>
-          <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Event sources ({data.sources.length} shown)</Typography>
-          <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
-            Pipeline liveness of each enrolled event source, with the age of its newest policy-install event and heartbeat.
-          </Typography>
-        </Box>
+        <Stack direction="row" spacing={1} alignItems="flex-start">
+          <Box sx={{ flex: 1 }}>
+            <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Event sources ({data.sources.length} shown)</Typography>
+            <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
+              Pipeline liveness of each enrolled event source, with the age of its newest policy-install event and heartbeat.
+            </Typography>
+          </Box>
+          {enrollButton}
+        </Stack>
         <TableContainer sx={{ overflowX: "auto" }}>
           <Table size="small" aria-label="Event source liveness table"
             sx={{ "& th, & td": { px: `${density.gutter}px`, py: `${density.cellY}px`, borderColor: m3.outlineVar, verticalAlign: "top" } }}>
@@ -116,6 +186,21 @@ function SourcesCard({ data, now }: { readonly data: EventTriggerStatus; readonl
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Pipeline liveness</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Last event</TableCell>
                 <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Last heartbeat</TableCell>
+                <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Domain label</TableCell>
+                <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
+                  Events by word
+                  <Typography component="span" sx={{ ...TYPE.label, display: "block", textTransform: "none", color: m3.onSurfaceVar }}>
+                    since the service started (not stored)
+                  </Typography>
+                </TableCell>
+                <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>
+                  Events stored (24 h)
+                  <Typography component="span" sx={{ ...TYPE.label, display: "block", textTransform: "none", color: m3.onSurfaceVar }}>
+                    rows in the durable store
+                  </Typography>
+                </TableCell>
+                <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Debounce scope</TableCell>
+                {mayWrite ? <TableCell sx={{ ...LABEL_UPPER, color: m3.onSurfaceVar }}>Actions</TableCell> : null}
               </TableRow>
             </TableHead>
             <TableBody>
@@ -140,6 +225,17 @@ function SourcesCard({ data, now }: { readonly data: EventTriggerStatus; readonl
                         ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>No heartbeat configured</Typography>
                         : <Timestamp at={row.lastHeartbeatAt} now={now} />}
                     </TableCell>
+                    <TableCell>
+                      <Typography sx={{ ...TYPE.label, color: m3.onSurface }}>{row.domainLabel ? row.domainLabel : "—"}</Typography>
+                    </TableCell>
+                    <TableCell><CountsCell counts={row.countsSinceStart} /></TableCell>
+                    <TableCell><EventsStoredCell value={row.eventsStoredTotal24h} /></TableCell>
+                    <TableCell><ScopeCell scope={row.scope} now={now} /></TableCell>
+                    {mayWrite ? (
+                      <TableCell>
+                        <M3Button emphasis="text" onClick={() => setRemoving(row.sourceRef)}>{`Remove ${row.sourceRef}`}</M3Button>
+                      </TableCell>
+                    ) : null}
                   </TableRow>
                 );
               })}
@@ -148,6 +244,7 @@ function SourcesCard({ data, now }: { readonly data: EventTriggerStatus; readonl
         </TableContainer>
         {more ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="event-trigger-sources-more">{more}</Typography> : null}
       </Stack>
+      {dialogs}
     </Card>
   );
 }
@@ -190,7 +287,12 @@ function TrafficCard({ traffic, now }: { readonly traffic: EventTriggerStatusTra
   );
 }
 
-export function EventTriggerStatusBody({ data, now }: { readonly data: EventTriggerStatus; readonly now?: Date }) {
+export function EventTriggerStatusBody({ data, now, onChanged }: {
+  readonly data: EventTriggerStatus;
+  readonly now?: Date;
+  /** Re-reads the status after a successful write; the status is the only source of truth. */
+  readonly onChanged?: () => void;
+}) {
   const killSwitch: EventTriggerKillSwitchSummary = data.killSwitch;
   const projection = data.projection as unknown as EventTriggerProjection;
   const unitsMore = moreLine(data.unitsMore, "units");
@@ -201,10 +303,18 @@ export function EventTriggerStatusBody({ data, now }: { readonly data: EventTrig
       now={now}
       allowUnmasked
       eventSources={!data.sourceStatusAvailable ? "UNKNOWN" : data.eventSourceConfigured ? "CONFIGURED" : "NONE"}
-      sourcesSlot={<SourcesCard data={data} now={now} />}
+      controlsSlot={data.receiver?.mayWrite === true ? <EventTriggerKillSwitchControls killSwitch={killSwitch} onChanged={onChanged} /> : null}
+      sourcesSlot={
+        <Stack spacing={2}>
+          <EventTriggerReceiverCard receiver={data.receiver} onChanged={onChanged} />
+          <EventTriggerLimitsCard now={now} />
+          <SourcesCard data={data} now={now} onChanged={onChanged} />
+        </Stack>
+      }
       footerSlot={
         <Stack spacing={2}>
           {unitsMore ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="event-trigger-units-more">{unitsMore}</Typography> : null}
+          <EventTriggerPilotCard now={now} />
           <TrafficCard traffic={data.traffic} now={now} />
           <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="event-trigger-fallback">{data.fallbackMessage}</Typography>
         </Stack>
@@ -227,5 +337,5 @@ export function EventTriggerStatusView({ now }: { readonly now?: Date }) {
       action={<M3Button emphasis="outlined" onClick={refresh}>Retry</M3Button>} />;
   }
   if (!data) return <StatePanel variant="empty" title="Reading event trigger status…" announce="status" />;
-  return <EventTriggerStatusBody data={data} now={now} />;
+  return <EventTriggerStatusBody data={data} now={now} onChanged={refresh} />;
 }
