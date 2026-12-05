@@ -28,7 +28,9 @@ import java.util.regex.Pattern;
 
 import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactRef;
 import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore;
+import com.securityexpert.nexus.ui2.persistence.artefact.BackupArtefactEntryRepository.Entry;
 import com.securityexpert.nexus.ui2.persistence.artefact.BackupArtefactRetrievalRepository;
+import com.securityexpert.nexus.ui2.persistence.artefact.content.TarEntryLister;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogCollectionRepository;
@@ -736,11 +738,30 @@ public final class SystemLogReadService {
 
     // ---------------------------------------------------------------- HCP
 
+    /** At most this many HCP archives are opened (decrypted and listed) by one request; the rest report {@code NOT_LISTED_BOUND}. */
+    static final int HCP_LISTING_ARCHIVE_BOUND = 10;
+    /** At most this many member names of one archive are returned (masked); {@code members_truncated} counts the rest. */
+    static final int HCP_LISTING_MEMBER_CAP = 200;
+    /** A member name longer than this is dropped and counted rather than masked. */
+    private static final int HCP_MEMBER_NAME_MAX = 1024;
+
     /**
-     * The HCP archives collected from one device: metadata only (name time, size, device mtime, integrity status).
-     * TODO(system-log phase B read): the contract also names a masked member listing of each archive. That needs a tar
-     * reader over the decrypted archive and masked member names (the clear name exists only inside the encrypted
-     * artefact); neither exists in the service yet, so the listing is reported as {@code NOT_AVAILABLE}.
+     * The HCP archives collected from one device (name time, size, device mtime, integrity status) and, for each stored
+     * archive, a <b>masked member listing</b> (contract section 12: "aiview sees the masked member listing only"; the
+     * listing is masked for every caller, never raw).
+     *
+     * <p>Per file, {@code member_listing_state} is one of {@code LISTED}, {@code PRUNED}, {@code CORRUPT} (neither is
+     * opened), {@code UNREADABLE} (with a closed {@code member_listing_code}: {@code STORE_UNAVAILABLE},
+     * {@code ARTEFACT_MISSING}, {@code ARTEFACT_UNREADABLE} (the stored artefact could not be opened),
+     * {@code ARCHIVE_UNREADABLE} (opened, but the decrypted bytes are not a readable tar.gz, or failed their integrity
+     * check while streaming), {@code MASKING_UNAVAILABLE}) or {@code NOT_LISTED_BOUND} (more than
+     * {@value #HCP_LISTING_ARCHIVE_BOUND} stored archives in the request). The top-level {@code member_listing} is
+     * {@code LISTED} when every file is LISTED, PRUNED or CORRUPT, {@code PARTIAL} when any file is UNREADABLE or
+     * NOT_LISTED_BOUND, and {@code NOT_AVAILABLE} for the device-gate paths.</p>
+     *
+     * <p>Raw-evidence law: an archive is decrypted and listed in memory; only masked names, types and sizes survive. No
+     * member content and no content digest is returned. A member name that cannot be masked is dropped and counted in
+     * {@code members_dropped}, never returned raw.</p>
      */
     public Read hcp(String deviceId) {
         var gate = deviceGate(deviceId, body -> {
@@ -749,6 +770,10 @@ public final class SystemLogReadService {
         });
         if (gate.isPresent()) return gate.get();
         List<Map<String, Object>> files = new ArrayList<>();
+        boolean partial = false;
+        int opened = 0;
+        LogMasking.Session session = null;
+        boolean maskingFailed = false;
         for (var row : repository.hcpFiles(deviceId, 50)) {
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("file_id", row.fileId());
@@ -762,13 +787,143 @@ public final class SystemLogReadService {
             m.put("expires_at", iso(row.expiresAt()));
             m.put("pruned", row.prunedAt() != null);
             m.put("stored_bytes", row.ciphertextBytes());
+            String state;
+            String code = null;
+            HcpListing listing = null;
+            if (row.prunedAt() != null) {
+                state = "PRUNED";
+            } else if ("CORRUPT".equals(row.status())) {
+                state = "CORRUPT";
+            } else if (opened >= HCP_LISTING_ARCHIVE_BOUND) {
+                state = "NOT_LISTED_BOUND";
+            } else {
+                opened++;
+                if (store == null) {
+                    state = "UNREADABLE";
+                    code = "STORE_UNAVAILABLE";
+                } else {
+                    if (session == null && !maskingFailed) {
+                        try {
+                            session = masking.session();
+                        } catch (LogMasking.MaskingUnavailableException e) {
+                            maskingFailed = true;
+                        }
+                    }
+                    if (maskingFailed) {
+                        state = "UNREADABLE";
+                        code = "MASKING_UNAVAILABLE";
+                    } else {
+                        listing = listHcpArchive(deviceId, row.fileId(), session);
+                        code = listing.code;
+                        state = code == null ? "LISTED" : "UNREADABLE";
+                    }
+                }
+            }
+            m.put("member_listing_state", state);
+            m.put("member_listing_code", code);
+            if (listing != null && code == null) {
+                m.put("member_count", listing.memberCount);
+                m.put("members", listing.members);
+                m.put("members_truncated", listing.truncated);
+                m.put("members_dropped", listing.dropped);
+            } else {
+                m.put("member_count", null);
+                m.put("members", List.of());
+                m.put("members_truncated", 0);
+                m.put("members_dropped", 0);
+            }
+            if ("UNREADABLE".equals(state) || "NOT_LISTED_BOUND".equals(state)) partial = true;
             files.add(m);
         }
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("device_id", deviceId);
-        body.put("member_listing", "NOT_AVAILABLE");
+        body.put("member_listing", partial ? "PARTIAL" : "LISTED");
         body.put("files", files);
         return Read.ok(body);
+    }
+
+    /** The masked members of one archive, or the closed code of why it could not be listed. */
+    private static final class HcpListing {
+        String code;
+        int memberCount;
+        int truncated;
+        int dropped;
+        List<Map<String, Object>> members = List.of();
+    }
+
+    private HcpListing listHcpArchive(String deviceId, String fileId, LogMasking.Session session) {
+        HcpListing result = new HcpListing();
+        Optional<SystemLogReadRepository.FileArtefact> artefact;
+        try {
+            artefact = repository.hcpArtefact(deviceId, fileId);
+        } catch (RuntimeException e) {
+            result.code = "ARTEFACT_UNREADABLE";
+            return result;
+        }
+        if (artefact == null || artefact.isEmpty() || artefact.get().artefactRef() == null
+                || artefact.get().wrappedDataKey() == null) {
+            result.code = "ARTEFACT_MISSING";
+            return result;
+        }
+        // An HCP archive is stored as built (already a .tar.gz): the store decrypts it, the lister reads the gzip.
+        InputStream stream;
+        try {
+            stream = store.retrieve(new ArtefactRef(artefact.get().artefactRef()), artefact.get().wrappedDataKey(), false);
+        } catch (NoSuchFileException e) {
+            result.code = "ARTEFACT_MISSING";
+            return result;
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "hcp archive not opened file={0} cause={1}", fileId, e.getClass().getSimpleName());
+            result.code = "ARTEFACT_UNREADABLE";
+            return result;
+        }
+        List<Entry> entries;
+        try (InputStream in = new BufferedInputStream(stream, 64 * 1024)) {
+            entries = TarEntryLister.list(in);
+        } catch (IOException | RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "hcp archive unreadable file={0} cause={1}", fileId, e.getClass().getSimpleName());
+            result.code = "ARCHIVE_UNREADABLE";
+            return result;
+        }
+        result.memberCount = entries.size();
+        result.truncated = Math.max(0, entries.size() - HCP_LISTING_MEMBER_CAP);
+        List<Map<String, Object>> members = new ArrayList<>();
+        for (Entry entry : entries.subList(0, Math.min(entries.size(), HCP_LISTING_MEMBER_CAP))) {
+            Optional<String> name = maskMemberName(session, entry.path());
+            if (name.isEmpty()) {
+                result.dropped++;
+                continue;
+            }
+            Map<String, Object> member = new LinkedHashMap<>();
+            member.put("name", name.get());
+            member.put("type", entry.type().wire());
+            member.put("size", entry.bytes());
+            members.add(member);
+        }
+        result.members = members;
+        return result;
+    }
+
+    /**
+     * One member path masked segment by segment (each {@code /}-separated name is a file name to the masking rules, so a
+     * host name or address inside one is replaced); empty when the name is too long or the rules fail: such a name is
+     * never returned raw.
+     */
+    private static Optional<String> maskMemberName(LogMasking.Session session, String path) {
+        if (path == null || path.length() > HCP_MEMBER_NAME_MAX) return Optional.empty();
+        try {
+            String[] segments = path.split("/", -1);
+            StringBuilder out = new StringBuilder(path.length() + 16);
+            for (int i = 0; i < segments.length; i++) {
+                String segment = segments[i];
+                if (i > 0) out.append('/');
+                boolean structural = segment.isEmpty() || ".".equals(segment) || "..".equals(segment);
+                out.append(structural ? segment : session.maskFileName(segment));
+            }
+            return Optional.of(out.toString());
+        } catch (RuntimeException e) {
+            return Optional.empty();
+        }
     }
 
     // ---------------------------------------------------------------- Spike Detective data (section 8.3, V167)

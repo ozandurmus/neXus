@@ -250,9 +250,9 @@ describe("assessment page (ACI-1, ACI-6)", () => {
     expect(getCutoverFlows).toHaveBeenCalledWith(ASSESSMENT_ID, "FLOW", "NOT_DECIDED", 0);
   });
 
-  const CODED_REASONS = ["VENDOR_POLICY_NOT_COLLECTED", "VENDOR_POLICY_NOT_EVALUABLE", "ASSESSMENT_TIME_LIMIT", "FGT_VIP_PRIORITY_UNPROVEN", "FGT_MATCH_VIP_UNPROVEN"];
+  const CODED_REASONS = ["VENDOR_POLICY_NOT_COLLECTED", "VENDOR_POLICY_NOT_EVALUABLE", "ASSESSMENT_TIME_LIMIT", "FGT_VIP_PRIORITY_UNPROVEN", "FGT_MATCH_VIP_UNPROVEN", "FGT_VIP_EXTIP_MAPPED_AGREE", "FGT_VIP_EXTIP_MAPPED_UNPROVEN"];
 
-  it("words the five coded reasons, keeps the token, and leaves other reasons verbatim", () => {
+  it("words the coded reasons, keeps the token, and leaves other reasons verbatim", () => {
     for (const code of CODED_REASONS) {
       const words = reasonWords(code);
       expect(words.sentence).toBe(REASON_SENTENCE[code]);

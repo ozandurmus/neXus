@@ -1305,6 +1305,15 @@
       "priority": "P2",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "system_log_hcp_masked_member_listing",
+      "category": "engineering",
+      "title": "System log phase B: HCP archive read answers a masked member listing (contract section 12)",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT section 12; SystemLogReadService.hcp",
+      "note": ""
     }
   ]
 }

@@ -1,6 +1,6 @@
 /**
  * The words of the Policy lookup reasons (ASA_FORTIGATE_POLICY_DESIGN_2026_11_14.md, PO_DECISION_RECORD_2026_11_14_ASA_FORTIGATE_POLICY_MODEL.md:
- * A0-ASA-1..5, A0-FG-3/10/18/20). The engine answers with a closed phrase (`PolicyLookup.REASONS` and the rule-level `Unknown`
+ * A0-ASA-1..5, A0-FG-3/10/18/19/20). The engine answers with a closed phrase (`PolicyLookup.REASONS` and the rule-level `Unknown`
  * texts of `PolicyNormalization`); the screen says it as one sentence: what the engine could not decide, whether it is a
  * collection gap (a refresh may clear it), an engine limit (it will not clear) or a policy fact, and what the operator can do.
  * Nothing here decides anything: wording only. The raw phrase stays visible after the sentence, and a phrase this table does
@@ -10,7 +10,7 @@
  * "same interface; ..." (ASA), "service-wide query requires partitioning", "inline layer evaluation unsupported",
  * "unsupported rulebase", "zone rule type constraint" and the object-value phrases ("unsupported address representation",
  * "missing address values", "ambiguous object values", "unsupported object members", "unsupported service constraint",
- * "missing service values", "unsupported port expression", "invalid port range"). The table is capped at 40 entries.
+ * "missing service values", "unsupported port expression", "invalid port range"). The table is capped at 42 entries.
  */
 export const LOOKUP_REASON_WORDS: Readonly<Record<string, string>> = {
   // PolicyLookup.java:13 (CP_CLEANUP)
@@ -49,6 +49,12 @@ export const LOOKUP_REASON_WORDS: Readonly<Record<string, string>> = {
   // PolicyLookup.java:30 (FGT_MATCH_VIP_UNPROVEN, A0-FG-20); wording kept as shipped
   FGT_MATCH_VIP_UNPROVEN:
     "VIP destination match unproven (FGT_MATCH_VIP_UNPROVEN): a deny rule with match-vip could match the mapped destination",
+  // PolicyLookup.java (FGT_VIP_EXTIP_MAPPED_AGREE, A0-FG-19)
+  FGT_VIP_EXTIP_MAPPED_AGREE:
+    "VIP external and mapped address agree (FGT_VIP_EXTIP_MAPPED_AGREE): the policy list gave the same verdict when a VIP destination was read as its external address and as its mapped address",
+  // PolicyLookup.java (FGT_VIP_EXTIP_MAPPED_UNPROVEN, A0-FG-19)
+  FGT_VIP_EXTIP_MAPPED_UNPROVEN:
+    "VIP external and mapped address differ (FGT_VIP_EXTIP_MAPPED_UNPROVEN): the policy list gave different verdicts when a VIP destination was read as its external address and as its mapped address, so none is proven",
   // PolicyLookup.java:33 (the ordered layers check in PolicyNormalization.java:82-105)
   "multiple ordered layers not evaluated":
     "Engine limit: the policy has several ordered layers whose order the engine cannot prove, so it does not answer; a refresh will not change this.",

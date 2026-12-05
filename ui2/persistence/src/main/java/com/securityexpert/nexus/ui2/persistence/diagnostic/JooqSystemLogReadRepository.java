@@ -208,6 +208,16 @@ public final class JooqSystemLogReadRepository implements SystemLogReadRepositor
     }
 
     @Override
+    public Optional<FileArtefact> hcpArtefact(String deviceId, String fileId) {
+        return transactions.inTransaction(dsl -> dsl.fetchOptional(
+                "select file_id, artefact_ref, wrapped_data_key from system_log_file where device_id = {0} "
+                        + "and file_id = {1} and kind = 'cp_hcp_report' and status = 'STORED' and pruned_at is null",
+                deviceId, fileId)
+                .map(r -> new FileArtefact(r.get("file_id", String.class), r.get("artefact_ref", String.class),
+                        r.get("wrapped_data_key", byte[].class))));
+    }
+
+    @Override
     public List<SpikeDirectoryRow> spikeDirectories(String deviceId, int limit) {
         int bounded = Math.max(1, Math.min(limit, 200));
         return transactions.inTransaction(dsl -> dsl.fetch(

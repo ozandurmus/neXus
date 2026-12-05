@@ -110,6 +110,31 @@ public final class SystemLogReadFixture {
         }
     }
 
+    /**
+     * Stores {@code tarGz} as built (no second gzip, as the collector stores an HCP archive), registers it with the
+     * repository double as the stored, unpruned HCP archive {@code fileId} of {@link #DEVICE}.
+     */
+    public void hcpArchive(String fileId, byte[] tarGz) throws IOException {
+        try (ArtefactStore.ArtefactHandle handle = store.open(DEVICE, "job-1", "check_point", false)) {
+            handle.sink().write(tarGz);
+            var meta = handle.finish();
+            when(repository.hcpArtefact(DEVICE, fileId)).thenReturn(Optional.of(
+                    new SystemLogReadRepository.FileArtefact(fileId, meta.ref().value(), meta.wrappedDataKey())));
+        }
+    }
+
+    /** A gzip-compressed tar of regular files (name to content), built with the product's own {@code TarWriter}. */
+    public static byte[] tarGz(Map<String, String> members) throws IOException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        try (var tar = new com.securityexpert.nexus.ui2.persistence.artefact.content.TarWriter(
+                new java.util.zip.GZIPOutputStream(bytes))) {
+            for (var member : members.entrySet()) {
+                tar.file(member.getKey(), member.getValue().getBytes(StandardCharsets.UTF_8));
+            }
+        }
+        return bytes.toByteArray();
+    }
+
     public static byte[] bytes(String text) {
         return text.getBytes(StandardCharsets.UTF_8);
     }
