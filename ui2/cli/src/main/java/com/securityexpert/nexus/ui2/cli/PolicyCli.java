@@ -66,6 +66,12 @@ final class PolicyCli {
 
     private static final String[] NONE = {};
 
+    /** Query name of the time-object state filter of {@code policy-domain-objects}. */
+    private static final String SCHEDULE_STATE = "scheduleState";
+
+    /** Closed value set of {@link #SCHEDULE_STATE}; the empty word means "no filter". Source: {@code PolicyController.objects}. */
+    private static final List<String> SCHEDULE_STATES = List.of("", "active", "upcoming", "expired", "expiring", "unknown");
+
     private static final List<Command> COMMANDS = List.of(
             new Command("policy-ha-pairs", "/ha-pairs", null, 0, NONE, "HA pair policy comparison: SAME, HA_POLICY_DIVERGENT or UNKNOWN per pair and context"),
             new Command("policy-hygiene-summary", "/hygiene-summary", null, 0, NONE, "the cached fleet hygiene summary"),
@@ -86,7 +92,7 @@ final class PolicyCli {
             new Command("policy-show", "/policies/{id}", "policyId", 0, new String[] {"page", "q", "hitFilter", "days", "sort", "order"}, "one page of rules of a policy"),
             new Command("policy-history", "/policies/{id}/history", "policyId", 0, new String[] {"rule", "page"}, "change history of a policy or one rule"),
             new Command("policy-object", "/objects/{id}", "objectId", 0, new String[] {"device", "policy"}, "one object (device or policy is required by the server)"),
-            new Command("policy-domain-objects", "/domains/{id}/objects", "domainId", 1, new String[] {"source", "page", "q", "type", "hygiene", "sort", "order"}, "objects of a domain"),
+            new Command("policy-domain-objects", "/domains/{id}/objects", "domainId", 1, new String[] {"source", "page", "q", "type", "hygiene", "sort", "order", SCHEDULE_STATE}, "objects of a domain; the last argument filters time objects by state: active, upcoming, expired, expiring or unknown (like the Objects tab)"),
             new Command("policy-domain-object-usage", "/domains/{id}/object-usage", "domainId", 2, new String[] {"source", "uid", "page", "sort", "order"}, "where one object is used"),
             new Command("policy-domain-duplicates", "/domains/{id}/objects/duplicates", "domainId", 1, new String[] {"source", "page", "q"}, "duplicate objects of a domain"),
             new Command("policy-domain-installation", "/domains/{id}/installation", "domainId", 1, new String[] {"source", "page", "q", "policy", "sort", "order"}, "installation targets of a domain"),
@@ -141,6 +147,10 @@ final class PolicyCli {
         for (int i = 0; i < command.query().length && next < args.length; i++, next++) {
             boolean given = !args[next].equals("-");
             if (!given && i < command.required()) throw new IllegalArgumentException("usage: " + command.usage());
+            if (given && command.query()[i].equals(SCHEDULE_STATE) && !SCHEDULE_STATES.contains(args[next])) {
+                throw new IllegalArgumentException("usage: " + SCHEDULE_STATE + " must be one of " + String.join(", ", SCHEDULE_STATES.subList(1, SCHEDULE_STATES.size()))
+                        + " ('-' for none)");
+            }
             if (given) query.add(command.query()[i] + "=" + URLEncoder.encode(args[next], StandardCharsets.UTF_8));
         }
         if (acrossSections) query.add("acrossSections=true");

@@ -40,7 +40,10 @@ import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceConfi
 import com.securityexpert.nexus.ui2.service.changes.ChangeEvent.Kind;
 import com.securityexpert.nexus.ui2.service.changes.ChangeEvent.Links;
 import com.securityexpert.nexus.ui2.service.changes.ChangeEvent.Tone;
+import com.securityexpert.nexus.ui2.persistence.policy.PolicyCollectionRepository;
 import com.securityexpert.nexus.ui2.service.policy.PolicyChangesService;
+import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobFamily;
+import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobSwitches;
 
 /**
  * Operations > Change feed: "who changed what, when" across the estate as one timeline, newest first, from what
@@ -72,6 +75,16 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyChangesService;
  * device filters select, how old its newest primary configuration read is and whether a configuration job failed
  * after it ("never read" and "last read failed" are named, never "no changes"); a read older than
  * {@link #STALE_AFTER} is flagged because changes since then may be missing. Closed words, ages and counts only.</p>
+ *
+ * <p><b>Next automatic reads.</b> {@code automatic_reads} says when the product next reads on a schedule and whether that
+ * schedule is switched on, from the scheduled-job switches (read only; nothing is submitted or changed): the configuration
+ * refresh (daily, every vendor; Cisco ASA and FortiGate policy is derived on read from that stored configuration) and the
+ * discovery refresh, after which the Check Point and Palo Alto policy collection is queued (its mode for the next window is
+ * {@link PolicyCollectionRepository#automaticMode}, the rule the worker applies). Nothing else schedules a policy read.
+ * Each item carries a closed state (ON, OFF, LOCKED, UNKNOWN; a switch that cannot be read is UNKNOWN, never ON), the
+ * window of the family and {@code will_run}; a manual or event-triggered read is not predicted, and a device read waits
+ * for the job queue after its window opens. The block is {@code null} when no schedule service is wired. It holds closed
+ * words, family keys, booleans and instants only.</p>
  *
  * <p><b>Paging.</b> Each source answers {@code [from, upper)} newest first within its own bound; the merge sorts by
  * (time, key) descending. The cursor is the boundary instant plus the keys already shown at exactly that instant;
@@ -152,6 +165,7 @@ public final class ChangeFeedService {
     private final ChunkTextReader chunks;
     private final Supplier<DefaultProjection> plain;
     private final Supplier<DefaultProjection> masked;
+    private ScheduledJobSwitches schedule;
 
     /**
      * @param plain  builds the plain projection for one request
@@ -166,6 +180,12 @@ public final class ChangeFeedService {
         this.chunks = Objects.requireNonNull(chunks, "chunks");
         this.plain = Objects.requireNonNull(plain, "plain");
         this.masked = Objects.requireNonNull(masked, "masked");
+    }
+
+    /** Adds the read-only scheduled-job switches that {@code automatic_reads} is built from; without them it is {@code null}. */
+    public ChangeFeedService withSchedule(ScheduledJobSwitches switches) {
+        this.schedule = switches;
+        return this;
     }
 
     // ---------------------------------------------------------------- request
@@ -276,7 +296,53 @@ public final class ChangeFeedService {
             results.add(guard("device_crash_alert", Kind.DEVICE_EVENT, () -> crashAlerts(w, projection)));
         }
         Map<String, Object> byDevice = w.kinds().contains(Kind.USER) ? coverageByDevice(w, projection, heads, now) : null;
-        return assemble(w, projection, results, byDevice);
+        return assemble(w, projection, results, byDevice, automaticReads(now));
+    }
+
+    static final String AUTOMATIC_NOTE = "A manual read and an event-triggered read are not predicted here; a read starts at the "
+            + "earliest at its window and may wait for the job queue.";
+    static final String FEEDS_CONFIGURATION = "configuration, all vendors; Cisco ASA and FortiGate policy follows it";
+    static final String FEEDS_POLICY = "policy, Check Point and Palo Alto: runs after each scheduled discovery";
+
+    /** The {@code automatic_reads} block at {@code now}, or null when no schedule service is wired. */
+    Map<String, Object> automaticReads(Instant now) {
+        ScheduledJobSwitches switches = schedule;
+        if (switches == null) return null;
+        List<ScheduledJobSwitches.AutomaticRead> reads;
+        try {
+            reads = switches.automaticReads(List.of(ScheduledJobFamily.CONFIGURATION_REFRESH, ScheduledJobFamily.DISCOVERY_REFRESH), now);
+        } catch (RuntimeException e) {
+            reads = List.of();
+        }
+        List<Map<String, Object>> items = new ArrayList<>();
+        for (ScheduledJobFamily f : List.of(ScheduledJobFamily.CONFIGURATION_REFRESH, ScheduledJobFamily.DISCOVERY_REFRESH)) {
+            ScheduledJobSwitches.AutomaticRead read = reads.stream().filter(r -> r.family() == f).findFirst().orElse(null);
+            boolean unknown = read == null || "UNKNOWN".equals(read.state());
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("family", f.key());
+            item.put("label", f.label());
+            item.put("feeds", f == ScheduledJobFamily.CONFIGURATION_REFRESH ? FEEDS_CONFIGURATION : FEEDS_POLICY);
+            item.put("state", unknown ? "UNKNOWN" : read.state());
+            item.put("will_run", unknown ? null : read.willRun());
+            item.put("next_window_at", unknown ? null : read.nextWindow().toOffsetDateTime().toString());
+            if (f == ScheduledJobFamily.DISCOVERY_REFRESH) {
+                Map<String, Object> modes = null;
+                if (!unknown) {
+                    Instant windowStart = read.nextWindow().toInstant();
+                    modes = new LinkedHashMap<>();
+                    for (String vendor : List.of("check_point", "palo_alto")) {
+                        modes.put(vendor, PolicyCollectionRepository.automaticMode(true, vendor, windowStart, switches.windows()).name());
+                    }
+                }
+                item.put("next_window_reads", modes);
+            }
+            items.add(item);
+        }
+        Map<String, Object> block = new LinkedHashMap<>();
+        block.put("as_of", now.toString());
+        block.put("items", items);
+        block.put("note", AUTOMATIC_NOTE);
+        return block;
     }
 
     private static SourceResult guard(String source, Kind kind, Supplier<SourceResult> read) {
@@ -288,7 +354,8 @@ public final class ChangeFeedService {
         }
     }
 
-    ChangeFeedResponse assemble(Window w, DefaultProjection projection, List<SourceResult> results, Map<String, Object> coverageByDevice) {
+    ChangeFeedResponse assemble(Window w, DefaultProjection projection, List<SourceResult> results, Map<String, Object> coverageByDevice,
+            Map<String, Object> automaticReads) {
         List<ChangeEvent> all = new ArrayList<>();
         Instant horizon = null;
         for (SourceResult r : results) {
@@ -355,6 +422,7 @@ public final class ChangeFeedService {
         }
         body.put("coverage", coverage);
         body.put("coverage_by_device", coverageByDevice);
+        body.put("automatic_reads", automaticReads);
         return new ChangeFeedResponse(projection.masked(), body);
     }
 

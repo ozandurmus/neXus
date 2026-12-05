@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from "@testing-library/react";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
@@ -119,4 +119,51 @@ it("prints nothing about missing gateways when the coverage is absent or every c
   section = await screen.findByLabelText("Hygiene fleet summary");
   await waitFor(() => expect(section).toHaveTextContent("rule findings across 1 analysed container"));
   expect(section).not.toHaveTextContent("not in these counts");
+});
+
+const expiredCounts = { ...counts, expired: 12, unknown: 0 };
+const withSplit: PolicyHygieneSummaryWithHa = { ...base, totals: expiredCounts,
+  containers: [{ ...base.containers[0], counts: expiredCounts, expiredDetail: { ended: 7, expiring: 5, asOf: "2026-11-23T07:30:00Z" } }],
+  expiredDetailTotals: { ended: 7, expiring: 5, asOf: "2026-11-23T07:30:00Z" } };
+const expiredCell = (container: HTMLElement) => {
+  const header = within(container).getByRole("columnheader", { name: "Expired or expiring" });
+  const index = within(header.closest("tr") as HTMLElement).getAllByRole("columnheader").indexOf(header);
+  return (tr: HTMLElement) => within(tr).getAllByRole("cell")[index];
+};
+
+it("splits the expired number under the cell and in the total row, and the hover names the 14-day window and the as-of time", async () => {
+  const { container } = mount(withSplit);
+  await screen.findByText("DOM-TANGO-01");
+  const at = expiredCell(container);
+  const row = screen.getByText("DOM-TANGO-01").closest("tr") as HTMLElement;
+  expect(at(row)).toHaveTextContent("12");
+  expect(at(row)).toHaveTextContent("7 ended · 5 ending soon");
+  const total = screen.getByRole("row", { name: /Total/ });
+  expect(at(total)).toHaveTextContent("7 ended · 5 ending soon");
+  for (const cell of [at(row), at(total)]) {
+    const title = cell.getAttribute("title") ?? "";
+    expect(title).toContain("has ended");
+    expect(title).toContain("26 hour margin");
+    expect(title).toContain("within 14 days");
+    expect(title).toContain("as of 2026-11-23");
+  }
+});
+it("shows only the old number when the answer carries no split, never an invented '0 ended'", async () => {
+  const { container } = mount({ ...withSplit, expiredDetailTotals: undefined, containers: [{ ...withSplit.containers[0], expiredDetail: undefined }] });
+  await screen.findByText("DOM-TANGO-01");
+  const at = expiredCell(container);
+  const row = screen.getByText("DOM-TANGO-01").closest("tr") as HTMLElement;
+  expect(at(row)).toHaveTextContent(/^12$/);
+  expect(at(screen.getByRole("row", { name: /Total/ }))).toHaveTextContent(/^12$/);
+  expect(at(row)).not.toHaveAttribute("title");
+  expect(container).not.toHaveTextContent("ended ·");
+});
+it("a genuine zero split is shown as zero, and a PENDING row shows no split", async () => {
+  const pending = { ...base.containers[0], containerId: "c2", containerName: "DOM-TANGO-02", state: "PENDING" as const, counts: undefined, rules: undefined };
+  const { container } = mount({ ...withSplit, pending: 1, containers: [{ ...withSplit.containers[0], counts: { ...expiredCounts, expired: 0 }, expiredDetail: { ended: 0, expiring: 0, asOf: "2026-11-23T07:30:00Z" } }, pending] });
+  await screen.findByText("DOM-TANGO-01");
+  expect((screen.getByText("DOM-TANGO-01").closest("tr") as HTMLElement)).toHaveTextContent("0 ended · 0 ending soon");
+  expect(screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement).toHaveTextContent("Not analysed yet");
+  expect(screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement).not.toHaveTextContent("ended ·");
+  expect(container).toBeTruthy();
 });

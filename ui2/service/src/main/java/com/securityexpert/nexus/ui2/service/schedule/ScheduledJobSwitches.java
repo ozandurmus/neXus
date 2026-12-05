@@ -2,6 +2,7 @@ package com.securityexpert.nexus.ui2.service.schedule;
 
 import java.time.Clock;
 import java.time.Instant;
+import java.time.ZonedDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -98,6 +99,10 @@ public class ScheduledJobSwitches implements FamilySwitch {
         return deployment;
     }
 
+    public JobWindowPolicy windows() {
+        return windows;
+    }
+
     public BusinessHours businessHours() {
         return businessHours;
     }
@@ -129,6 +134,38 @@ public class ScheduledJobSwitches implements FamilySwitch {
         }
         body.put("families", families);
         return body;
+    }
+
+    /** One family's switch as the Changes screen reports it: {@code state} ON, OFF, LOCKED or UNKNOWN. */
+    public record AutomaticRead(ScheduledJobFamily family, String state, Boolean willRun, ZonedDateTime nextWindow) {
+    }
+
+    /**
+     * The state and next window of each given family at {@code now} (explicit; no clock is read here), for read-only
+     * display. A switch that cannot be read is UNKNOWN with no promised time and {@code willRun == null}, never ON. A
+     * missing row is OFF, as {@link #isOn} treats it. A deployment lock is LOCKED whatever the row says.
+     */
+    public List<AutomaticRead> automaticReads(List<ScheduledJobFamily> families, Instant now) {
+        Map<String, Row> rows;
+        try {
+            rows = repository.readAll();
+        } catch (RuntimeException unreadable) {
+            LOG.warning("[SCHEDULED_JOBS] switches unreadable for the Changes screen (" + unreadable.getClass().getSimpleName() + ")");
+            rows = null;
+        }
+        List<AutomaticRead> out = new ArrayList<>();
+        for (ScheduledJobFamily f : families) {
+            if (rows == null) {
+                out.add(new AutomaticRead(f, "UNKNOWN", null, null));
+                continue;
+            }
+            Row row = rows.get(f.key());
+            boolean enabled = row != null && row.enabled();
+            boolean locked = deployment.lockReason(f).isPresent();
+            out.add(new AutomaticRead(f, locked ? "LOCKED" : enabled ? "ON" : "OFF", !locked && enabled,
+                    f.nextWindow(windows, now)));
+        }
+        return out;
     }
 
     /**

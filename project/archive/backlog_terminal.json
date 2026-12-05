@@ -1359,6 +1359,33 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 7.1, 12 (I13), ROU-L9",
       "note": ""
+    },
+    {
+      "id": "change_tracking__next_automatic_reads",
+      "category": "configuration",
+      "title": "Changes: show the next automatic configuration and policy read and whether its schedule is on",
+      "status": "done",
+      "priority": "P2",
+      "target": "ChangeFeedService contract (class comment); PO priority 4",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__objects_cli_schedule_state",
+      "category": "policy",
+      "title": "CLI: policy-domain-objects takes the time-object state filter (active, upcoming, expired, expiring, unknown) like the Objects tab",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 (time/schedule objects); every screen capability has CLI parity",
+      "note": ""
+    },
+    {
+      "id": "policy_collection_gaps__hygiene_ended_vs_expiring_counts",
+      "category": "policy",
+      "title": "Fleet hygiene summary separates rules whose schedule has ended from rules whose schedule ends within 14 days",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 (time/schedule objects); orchestrator decision 2026-12-01 08:25 item 8 (print 'as of')",
+      "note": ""
     }
   ]
 }

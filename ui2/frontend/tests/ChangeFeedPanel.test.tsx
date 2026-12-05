@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { batchCounts, foldBatches, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
+import { automaticReadWords } from "../src/screens/changeFeedConfigModel";
 import { loadErrorText } from "../e2e/safety";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
 
@@ -404,5 +405,98 @@ describe("change feed helpers", () => {
     expect(rangeToQuery("24h", { from: "", to: "" }, now)).toEqual({ from: "2026-10-16T09:00:00.000Z", to: "2026-10-17T09:00:00.000Z" });
     expect(rangeToQuery("7d", { from: "", to: "" }, now)).toEqual({ from: "2026-10-10T09:00:00.000Z", to: "2026-10-17T09:00:00.000Z" });
     expect(rangeToQuery("custom", { from: "2026-10-01T00:00:00.000Z", to: "" }, now)).toEqual({ from: "2026-10-01T00:00:00.000Z", to: undefined });
+  });
+});
+
+describe("ChangeFeedPanel automatic reads", () => {
+  const NOTE = "A manual read and an event-triggered read are not predicted here; a read starts at the earliest at its window and may wait for the job queue.";
+  const CONFIG_FEEDS = "configuration, all vendors; Cisco ASA and FortiGate policy follows it";
+  const POLICY_FEEDS = "policy, Check Point and Palo Alto: runs after each scheduled discovery";
+  const item = (over: Partial<NonNullable<ChangeFeedPage["automatic_reads"]>["items"][number]> & { family: string }) => ({
+    label: over.family === "configuration_refresh" ? "Configuration refresh" : "Discovery refresh",
+    feeds: over.family === "configuration_refresh" ? CONFIG_FEEDS : POLICY_FEEDS,
+    state: "ON" as const, will_run: true as boolean | null,
+    next_window_at: over.family === "configuration_refresh" ? "2026-12-06T00:00+03:00" : "2026-12-05T12:00+03:00",
+    ...(over.family === "discovery_refresh" ? { next_window_reads: { check_point: "CHANGED_ONLY" as const, palo_alto: "FULL" as const } } : {}),
+    ...over,
+  });
+  const withBlock = (items: ReturnType<typeof item>[]): ChangeFeedPage => ({ ...page, automatic_reads: { as_of: "2026-12-05T07:00:00Z", items, note: NOTE } });
+  const family = (block: HTMLElement, key: string) => block.querySelector(`[data-family="${key}"]`) as HTMLElement;
+
+  it("says when each family is next read, what the policy read does and as of when, when both are on", async () => {
+    stub(() => response(withBlock([item({ family: "configuration_refresh" }), item({ family: "discovery_refresh" })])));
+    mount();
+    const block = await screen.findByRole("region", { name: "Automatic reads" });
+    const config = family(block, "configuration_refresh");
+    expect(config).toHaveAttribute("data-read-state", "ON");
+    expect(within(config).getByText("Configuration refresh")).toBeInTheDocument();
+    expect(within(config).getByText("next window 2026-12-06 00:00 GMT+3")).toBeInTheDocument();
+    expect(within(config).getByText(CONFIG_FEEDS)).toBeInTheDocument();
+    const discovery = family(block, "discovery_refresh");
+    expect(within(discovery).getByText("next window 2026-12-05 12:00 GMT+3")).toBeInTheDocument();
+    expect(within(discovery).getByText(POLICY_FEEDS)).toBeInTheDocument();
+    expect(within(discovery).getByText("next window reads: Check Point CHANGED_ONLY, Palo Alto FULL")).toBeInTheDocument();
+    expect(within(block).getByText(`as of 2026-12-05 10:00 GMT+3. ${NOTE}`)).toBeInTheDocument();
+    expect(block.textContent ?? "").not.toMatch(loadErrorText);
+  });
+
+  it("says switched off, with no time and no read mode, for an off family", async () => {
+    stub(() => response(withBlock([item({ family: "configuration_refresh", state: "OFF", will_run: false }), item({ family: "discovery_refresh", state: "OFF", will_run: false })])));
+    mount();
+    const block = await screen.findByRole("region", { name: "Automatic reads" });
+    for (const key of ["configuration_refresh", "discovery_refresh"]) {
+      const row = family(block, key);
+      expect(row).toHaveAttribute("data-read-state", "OFF");
+      expect(within(row).getByText("switched off: nothing is read on a schedule")).toBeInTheDocument();
+      expect(row.textContent ?? "").not.toMatch(/next window/);
+      expect(row.textContent ?? "").not.toMatch(/FULL|CHANGED_ONLY/);
+    }
+  });
+
+  it("says a deployment-locked family reads nothing on a schedule", async () => {
+    stub(() => response(withBlock([item({ family: "configuration_refresh", state: "LOCKED", will_run: false }), item({ family: "discovery_refresh" })])));
+    mount();
+    const block = await screen.findByRole("region", { name: "Automatic reads" });
+    const row = family(block, "configuration_refresh");
+    expect(row).toHaveAttribute("data-read-state", "LOCKED");
+    expect(within(row).getByText("switched off by the deployment: nothing is read on a schedule")).toBeInTheDocument();
+    expect(row.textContent ?? "").not.toMatch(/next window/);
+    expect(family(block, "discovery_refresh")).toHaveAttribute("data-read-state", "ON");
+  });
+
+  it("says the schedule state is unknown when the switch could not be read, never On and never a time", async () => {
+    stub(() => response(withBlock([
+      item({ family: "configuration_refresh", state: "UNKNOWN", will_run: null, next_window_at: null }),
+      item({ family: "discovery_refresh", state: "UNKNOWN", will_run: null, next_window_at: null, next_window_reads: null }),
+    ])));
+    mount();
+    const block = await screen.findByRole("region", { name: "Automatic reads" });
+    for (const key of ["configuration_refresh", "discovery_refresh"]) {
+      const row = family(block, key);
+      expect(row).toHaveAttribute("data-read-state", "UNKNOWN");
+      expect(within(row).getByText("schedule state unknown")).toBeInTheDocument();
+      expect(row.textContent ?? "").not.toMatch(/next window|switched off/);
+    }
+  });
+
+  it("draws nothing when an older service sends no block, or null", async () => {
+    stub(() => response(page));
+    const first = mount();
+    await screen.findByRole("list", { name: "Change timeline" });
+    expect(screen.queryByRole("region", { name: "Automatic reads" })).toBeNull();
+    first.unmount();
+    stub(() => response({ ...page, automatic_reads: null }));
+    mount();
+    await screen.findByRole("list", { name: "Change timeline" });
+    expect(screen.queryByRole("region", { name: "Automatic reads" })).toBeNull();
+  });
+});
+
+describe("automatic read words", () => {
+  it("writes a time only for a family that is on and will run", () => {
+    expect(automaticReadWords({ state: "ON", will_run: true, next_window_at: "2026-12-06T00:00+03:00" }).text).toBe("next window 2026-12-06 00:00 GMT+3");
+    expect(automaticReadWords({ state: "ON", will_run: false, next_window_at: "2026-12-06T00:00+03:00" }).state).toBe("Unknown");
+    expect(automaticReadWords({ state: "ON", will_run: null, next_window_at: null }).text).toBe("schedule state unknown");
+    expect(automaticReadWords({ state: "OFF", will_run: false, next_window_at: "2026-12-06T00:00+03:00" }).reads).toBeNull();
   });
 });

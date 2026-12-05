@@ -223,6 +223,16 @@ class PolicyCliParityTest {
             assertEquals("source=SRC-1", one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1").query());
             assertEquals("source=SRC-1&page=1&q=a&type=host&hygiene=unused&sort=name&order=asc",
                     one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "1", "a", "host", "unused", "name", "asc").query());
+            assertEquals("source=SRC-1&page=1&q=a&type=time&hygiene=unused&sort=name&order=asc&scheduleState=expired",
+                    one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "1", "a", "time", "unused", "name", "asc", "expired").query());
+            assertEquals("source=SRC-1&type=time&scheduleState=expiring",
+                    one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "time", "-", "-", "-", "expiring").query());
+            assertEquals("source=SRC-1", one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "-").query());
+            for (String state : List.of("active", "upcoming", "expired", "expiring", "unknown")) {
+                assertEquals("source=SRC-1&scheduleState=" + state,
+                        one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", state).query());
+            }
+            assertEquals("source=SRC-1&scheduleState=", one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "").query());
             assertEquals("source=SRC-1&uid=" + OBJECT + "&page=2&sort=n&order=desc",
                     one(cli, seen, "policy-domain-object-usage", DOMAIN, "SRC-1", OBJECT, "2", "n", "desc").query());
             assertEquals("source=SRC-1&page=1&q=a", one(cli, seen, "policy-domain-duplicates", DOMAIN, "SRC-1", "1", "a").query());
@@ -232,6 +242,24 @@ class PolicyCliParityTest {
             assertEquals("source=SRC-1&page=4", one(cli, seen, "policy-domain-gateways", DOMAIN, "SRC-1", "4").query());
             assertEquals("source=SRC-1&page=4", one(cli, seen, "policy-domain-hits", DOMAIN, "SRC-1", "4").query());
         });
+    }
+
+    private static final Path OBJECTS_CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
+            "PolicyController.java");
+
+    @Test
+    @DisplayName("policy-domain-objects: its query names are the controller's own parameter names, scheduleState last, and its closed value set is the controller's")
+    void domainObjectsScheduleStateParity() throws Exception {
+        String source = Files.readString(OBJECTS_CONTROLLER, StandardCharsets.UTF_8);
+        int at = source.indexOf("@GetMapping(\"/api/v2/policy/domains/{id}/objects\")");
+        assertTrue(at >= 0, "the controller route moved; extend PolicyCli");
+        String signature = source.substring(at, source.indexOf("HttpServletRequest request", at));
+        Matcher names = Pattern.compile("@RequestParam(?:\\(defaultValue = \"[^\"]*\"\\))? (?:String|int) (\\w+)").matcher(signature);
+        List<String> parameters = new ArrayList<>();
+        while (names.find()) parameters.add(names.group(1));
+        assertEquals(List.of("source", "page", "q", "type", "hygiene", "sort", "order", "scheduleState"), parameters, "the controller's parameter list changed; extend PolicyCli");
+        assertTrue(source.contains("Set.of(\"\", \"active\", \"upcoming\", \"expired\", \"expiring\", \"unknown\").contains(scheduleState)"),
+                "the controller's scheduleState set changed; update PolicyCli.SCHEDULE_STATES");
     }
 
     @Test
@@ -260,6 +288,9 @@ class PolicyCliParityTest {
                 new String[] {"policy-object", "not-an-id"},
                 new String[] {"policy-domain-objects", DOMAIN},
                 new String[] {"policy-domain-objects", DOMAIN, "-"},
+                new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "Expired"},
+                new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "gone"},
+                new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "expired", "extra"},
                 new String[] {"policy-domain-object-usage", DOMAIN, "SRC-1"},
                 new String[] {"policy-domain-hits", "not-an-id", "SRC-1"},
                 new String[] {"policy-domain-hits", DOMAIN, "SRC-1", "1", "extra"});

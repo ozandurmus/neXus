@@ -913,7 +913,11 @@ public final class PolicyQueryService {
      * literals ({@link PolicyHygiene#REASONS}) or {@link #NO_REASON}, never rule, object or address names.
      */
     record HygieneReport(Map<String, Integer> classes, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons,
-            int hitUnused, int hitOnlyUnknown) {
+            int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf) {
+        HygieneReport(Map<String, Integer> classes, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons,
+                int hitUnused, int hitOnlyUnknown) {
+            this(classes, unknownReasons, blockerReasons, hitUnused, hitOnlyUnknown, 0, 0, null);
+        }
         HygieneReport(Map<String, Integer> classes, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons) {
             this(classes, unknownReasons, blockerReasons, 0, 0);
         }
@@ -922,12 +926,17 @@ public final class PolicyQueryService {
     HygieneReport hygieneReport(PolicySnapshot snapshot, int days) {
         hygieneSlots.acquireUninterruptibly();
         PolicyHygiene.Result result;
-        try { result = compute(snapshot, days, java.time.Instant.now()); }
+        // One instant for the whole analysis: the schedules are evaluated at it and the report names it as "as of".
+        var asOf = java.time.Instant.now();
+        try { result = compute(snapshot, days, asOf); }
         finally { hygieneSlots.release(); }
         Map<String, Integer> counts = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> counts.put(c, 0));
         Map<String, Integer> unknown = new TreeMap<>(), blockers = new TreeMap<>();
-        int hitUnused = 0, hitOnlyUnknown = 0;
+        int hitUnused = 0, hitOnlyUnknown = 0, ended = 0, endingSoon = 0;
         for (var a : result.rules().values()) {
+            // The "expired" class mixes two facts; count them apart. A rule whose schedule is UNKNOWN is in neither.
+            if ("expired".equals(a.timeStatus())) ended++;
+            else if (a.expiring()) endingSoon++;
             // Member-specific (hit counter) evidence, kept apart so an HA pair never presents one member's counters as the pair's.
             if (a.findings().stream().anyMatch(f -> "unused".equals(f.findingClass()) && PolicyHygiene.HIT_EVIDENCE.contains(f.evidence()))) hitUnused++;
             // A rule with any hit-counter UNKNOWN finding is member-specific for that evidence, even if it also has a content UNKNOWN.
@@ -940,7 +949,7 @@ public final class PolicyQueryService {
                 blockers.merge(reasonKey(blocker == null ? null : blocker.shadowReason()), 1, Integer::sum);
             }
         }
-        return new HygieneReport(counts, unknown, blockers, hitUnused, hitOnlyUnknown);
+        return new HygieneReport(counts, unknown, blockers, hitUnused, hitOnlyUnknown, ended, endingSoon, asOf);
     }
     private static String reasonKey(String reason) { return reason == null || reason.isBlank() ? NO_REASON : reason; }
     private Map<String, Object> ruleView(Rule r, PolicySnapshot snapshot, PolicyHygiene.Result analysis) {

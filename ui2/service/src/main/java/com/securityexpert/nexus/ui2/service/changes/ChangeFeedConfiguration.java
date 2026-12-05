@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.changes;
 import java.util.List;
 import java.util.function.Supplier;
 
+import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -13,6 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceConfigurationRepository;
 import com.securityexpert.nexus.ui2.service.boot.DeviceCompositionConfiguration.ArtefactStoreAccess;
 import com.securityexpert.nexus.ui2.service.policy.PolicyChangesService;
+import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobSwitches;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
 
@@ -23,10 +25,11 @@ public class ChangeFeedConfiguration {
     @Bean
     public ChangeFeedService changeFeedService(TransactionBoundary transactions, PolicyChangesService policy,
             ArtefactStoreAccess artefacts, DeviceRepository devices, TopologyNamePseudonymizer names, LogMasking masking,
-            DeviceConfigurationRepository configuration) {
+            DeviceConfigurationRepository configuration, ObjectProvider<ScheduledJobSwitches> schedule) {
         ChunkTextReader reader = new ChunkTextReader(artefacts.storeOrNull());
         return new ChangeFeedService(new JooqChangeFeedRepository(transactions), policy, reader,
-                plainProjection(devices, names), maskedProjection(devices, names, masking), configuration);
+                plainProjection(devices, names), maskedProjection(devices, names, masking), configuration)
+                .withSchedule(schedule.getIfAvailable());
     }
 
     /** The plain per-request projection: inventory names as they are. Shared with Packet Analysis > Device events. */
