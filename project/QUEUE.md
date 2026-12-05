@@ -1,5 +1,5 @@
 # Project queue (generated — do not edit; run: py tools/delivery/project_queue.py render)
-Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-04T00:34:20Z
+Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-05T09:51:42Z
 
 ## Now
 - NXS-LOCAL-0427 — Policy Insights for Palo Alto in the read-only list and detail, ASA/FortiGate lookup and hygiene oracle tests, zone matrix evaluator oracle, Reports CLI parity, Script Execution repository PostgreSQL proof, aiview sweeps, log detection root cause G980 (automated_validated)
@@ -61,7 +61,6 @@ Build: NXS-LOCAL-0427 · Track: PCP.x · Generated: 2026-12-04T00:34:20Z
 - P2/in_progress static_route_add_delete
 - P2/in_progress topology_sources_apic_citrix_f5
 - P2/in_progress ui2_database_roles_and_data_ownership
-- P2/planned aiview_packet_compare_topology_masking_defects
 - P2/planned analysis_container
 - P2/planned asa_failover_execution
 - P2/planned asa_fortinet_cluster_view
