@@ -2,13 +2,13 @@
 
 ## Status
 
-DRAFT — DO NOT IMPLEMENT. No literal in this document is approved. Only the **phase 1** literals (the three MDS export
-rows, section 6.1) and the lab read M2 are put to the Product Owner (PO) now, through the PO session, per literal.
-The phase 2 and 3 lists are **withdrawn from approval** until the lab check (section 2) shows where `vsenv` and
-`mdsenv` are defined and each call site's transport is settled (section 3); Appendix 1 is a mechanical candidate kept
-for review, not an approval list. Second review: `docs/design/ARGON_CP_SHELL_NORMALIZATION_REVIEW_2026_11_11.md`
-(verdict REWORK on the full list; its findings are applied below). Trigger:
-`docs/design/INCIDENT_2026_11_11_MDS_FORK_STORM.md`. MDS-specific fixes: `docs/design/MDS_FORK_STORM_FIX_CONTRACT_2026_11_11.md`.
+FROZEN — PO APPROVED (2026-12-05). Section 0 is the frozen rule and governs wherever the older text below disagrees with
+it; sections 1-8 and the appendix are the 2026-11-11 working text and the evidence behind it. History: DRAFT on
+2026-11-11 (phase 1, the three MDS export rows, approved the same day and shipped as V206); frozen on 2026-12-05 after
+live R82 Jumbo Hotfix Take 132 gateway evidence (section 0.1). Second review:
+`docs/design/ARGON_CP_SHELL_NORMALIZATION_REVIEW_2026_11_11.md` (verdict REWORK on the full 2026-11-11 list; its findings
+are applied below). Trigger: `docs/design/INCIDENT_2026_11_11_MDS_FORK_STORM.md`. MDS-specific fixes:
+`docs/design/MDS_FORK_STORM_FIX_CONTRACT_2026_11_11.md`.
 
 PO direction (2026-11-11, verbatim): "bash lc kullanımı bizi çok zora soktu, sokabilme ihtimali de var önümüzdeki
 günlerde. Sonuçta firewalları R82 taşıdğımızda neler olacağını bilmiyoruz bunları normalize etsek ya ? Backbox bash lc
@@ -16,6 +16,67 @@ kullanmıyor backup almak için". On the method (verbatim): "Seçenek 2'ye daha 
 altı üstü ssh atıyorum. Ama buna arka planda çalışalım. Şimdilik R82 upgrade bir süre ertelenecek ama 1-2 gün üzerine
 çalışırsak çözeriz bence." Declined: keeping `bash -lc` with `unset BASH_ENV` inside; any start literal that keeps a
 shell around `mds_backup` in its old form (L1, L1b); the reads L5 and M1. Target release: R82 (upgrade postponed).
+
+## 0. The frozen rule (PO decision 2026-12-05)
+
+### 0.1 Decision and evidence
+
+Evidence (synthetic description; no host names, addresses, serials or user names): on an R82 Jumbo Hotfix Take 132
+gateway the Product Owner measured live (2026-12-05 02:13) that the vendor `/root/.bash_profile` carries
+`BASH_ENV=$HOME/.bashrc` at line 11 and `export USERNAME BASH_ENV PATH` at line 16. The 2026-11-11 storm was first seen
+on the Multi-Domain Server; this shows the same login chain exports `BASH_ENV` on gateways, so every login shell neXus
+started on a Check Point gateway can re-source the Check Point profile in every non-interactive bash it then runs. Production
+workers were scaled to 0 until the login shell was gone from every Check Point SSH command path.
+
+Decision (PO, 2026-12-05 02:15): **freeze this contract and replace every remaining `bash -lc`** across all Check Point
+SSH paths. neXus never invokes a login shell (`bash -lc`, `bash -l`, `bash --login`) on a Check Point device.
+
+### 0.2 The one canonical prefix
+
+```
+unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; <command>
+```
+
+- It is the section 1 prefix plus one step: the `vsenv` definition is sourced when `/etc/profile.d/vsenv.sh` is readable.
+  Output of both profiles is discarded; `BASH_ENV` and `ENV` are cleared before and after, so neither profile nor any bash
+  the command starts can read a start-up file through them.
+- **UNKNOWN, stated plainly:** that `vsenv.sh` exists and defines `vsenv` on every release, and what `CP.sh` and
+  `vsenv.sh` set on a given release, is the Product Owner's direction and is not proven in this repository (the
+  2026-09-14 measurement found `vsenv` undefined after sourcing the profile alone). Where `vsenv` stays undefined,
+  `vsenv <VSID> && <read>` exits 127 and the read fails visibly, never in the wrong context. The inventory reads that
+  keep `vsenv 0 >/dev/null 2>&1 || true; <read>` (C6, C7) keep their existing fail-open shape; making them fail-closed
+  (B6/B7) is not part of this freeze.
+- **One implementation.** `CheckPointCommand` in `ui2/capability-registry` holds `PREFIX` (a compile-time constant),
+  `withEnvironment(command)` and `withVsenv(vsid, command)`. Every Check Point command builder, every gate constant
+  (`GateRow`, `InventoryReadPlan`, `PathValidation`, `CpSystemLogCollect`, `CpSpikeLayoutReview`, `MdsExportPlan`,
+  `CpSupportBundle`, `DeviceCompositionConfiguration`) and the failover gate keys use it. No code builds a login-shell
+  wrapper. The command is appended unchanged: nothing is nested in quotes any more, so the former `'"'"'` quote escape
+  and every `&&`, `||`, `;` and redirection of a command stay exactly as the command had them.
+- The MDS export start keeps its one inner non-login `bash --noprofile --norc -c` (section 1); only its prefix is the
+  shared one.
+
+### 0.3 Scope of this freeze
+
+- **Replaced:** every `bash -lc '<command>'` gate row (80 in the fixture; two more exist only in migrations) and every code
+  site that built one (C3-C9, C11-C14 of section 4.2), including the class-2 failover forms
+  (`vsenv <VSID>` and VS0 `clusterXL_admin down|up`, pinned in `GateRow`). Commands, vendors, scopes, contexts,
+  classes, timeouts and frequencies are unchanged; only the shell framing is.
+- **Converged:** the 42 rows that carried the phase 1 prefix (MDS export, support bundle) take the shared prefix, so one
+  text exists. Migration V306 rewrites the live gate rows (`bash -lc` and the phase 1 prefix); V206 and the earlier
+  migrations stay immutable.
+- **One key collision, resolved by context:** with one prefix the M5 measurement read `cp_syslog_measure_ls_hcp` became
+  byte-identical to the support bundle read `cp_sb_ls_hcp_last`. Two rows with one key is an ambiguous resolution, so the
+  measurement row's key is narrowed with the shell context `expert_measure`, as V160 narrowed the collection reads
+  (`expert_collect`). Its command, class, timeout and frequency are unchanged.
+- **Not changed:** Clish-landing paths (a Clish account never receives the prefix), interactive Expert shell lines,
+  and the bare W2 rows (`mgmt_cli`, `cphaprob`, `fw`, `cpstat` and the others of section 4.1 that never used a login
+  shell), the interactive-session fix S1, B6/B7 and the `mdsenv` rows (B9). They stay open under sections 3 and 6.2.
+  The descriptive gate text of the former login-shell rows (`session_reuse_rule` and similar) still says "login shell"
+  and is a follow-up wording change.
+- **Guards:** `CpNoLoginShellFenceTest` (`ui2/architecture-tests`) fails if any `ui2/*/src/main/java` source spells a login
+  shell; `CpRemoteShellNormalizationGateTest` (`ui2/capability-registry`) pins the fixture and V306. The order-of-rollout
+  statements of section 7 (phases, M2, per-family digest comparison) are superseded by the PO's 2026-12-05 decision: the
+  change ships as one release behind the normal pipeline, and the first inventory run after it is read by the PO.
 
 ## 1. The rule
 
@@ -78,7 +139,7 @@ Considered and rejected:
 
 ## 2. What the SSH exec path does (grounding and UNKNOWNs)
 
-| Point | Status | Source |
+| Point | Status | Source (historical record, not authority) |
 |---|---|---|
 | sshd runs an exec request through the account's shell with its `-c` option | Documented for OpenSSH; Gaia's sshd assumed to be OpenSSH (**UNKNOWN** until M2 shows `$0`) | OpenSSH `sshd(8)`, AUTHENTICATION and LOGIN PROCESS sections |
 | sshd sets a basic environment; `~/.ssh/environment` only if `PermitUserEnvironment` is on (off by default); runs `~/.ssh/rc` or `/etc/ssh/sshrc` if present | Documented (OpenSSH); Gaia's settings **UNKNOWN** | `sshd(8)` |
@@ -222,7 +283,7 @@ None of the three uses `vsenv` or `mdsenv`. The context reads 1.2 and 1.3 are be
 bundle, never a failed export); 1.1 fails cleanly (exit code 127 in the file) if the profile does not load. The
 service-side copy (`DeviceCompositionConfiguration.java:403-406`) changes with them.
 
-### 6.2 Not put to the PO yet
+### 6.2 Not put to the PO yet (historical; section 0 governs for B1-B5 and phase 3, which the 2026-12-05 decision approved)
 
 Phases 2 and 3 (Appendix 1, 137 rows), the code templates below and S1 wait for M2 and the per-site transport
 review (section 3). Templates as they stand, for review only (the prefix shown is the revised one):

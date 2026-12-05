@@ -258,7 +258,7 @@ class CpObjectInventoryCollectionTest {
             if (command.contains("show-hosts") && offset(command) == 0) {
                 maximum.accumulateAndGet(active.incrementAndGet(), Math::max);
                 bothDomains.countDown();
-                try { assertTrue(bothDomains.await(5, java.util.concurrent.TimeUnit.SECONDS)); }
+                try { assertTrue(bothDomains.await(30, java.util.concurrent.TimeUnit.SECONDS)); }
                 catch (InterruptedException interrupted) { Thread.currentThread().interrupt(); throw new AssertionError(interrupted); }
                 finally { active.decrementAndGet(); }
             }

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -18,10 +19,10 @@ import java.util.regex.Pattern;
  * fresh session may land in a non-zero virtual-system context, so no read
  * ever relies on the session's own landing context (CF-2): the physical
  * read set ({@link #CHECK_POINT_PHYSICAL_READS}) is issued through {@link
- * #checkPointPhysicalCommand} -- {@code bash -lc 'vsenv 0 && <read>'} on a
+ * #checkPointPhysicalCommand} -- {@code <prefix>vsenv 0 && <read>} on a
  * VSX host, bare on a non-VSX gateway (where {@code vsenv} does not
  * exist) -- and the per-virtual-system reads are issued through {@link
- * #checkPointVsidSteps} as four {@code bash -lc 'vsenv <VSID> && ...'}
+ * #checkPointVsidSteps} as four {@code <prefix>vsenv <VSID> && ...}
  * calls, the VSID validated as digits before substitution. The
  * sourced-profile form is never used (it does not define {@code vsenv},
  * a shell function of the interactive login profile, not a binary).</p>
@@ -83,7 +84,7 @@ public final class InventoryReadPlan {
     /** Platform identity facts (PLATFORM_IDENTITY_FACTS_CONTRACT §3), bare Expert reads, never vsenv-wrapped. */
     /** A login shell: over the bare exec channel cpinfo is not on PATH (the Check Point environment is sourced by the
      *  login profile) and the command answered exit 0 with no output on every gateway (measured live 2026-09-22). */
-    public static final String CP_CPINFO_HOTFIXES = "bash -lc 'cpinfo -y all'";
+    public static final String CP_CPINFO_HOTFIXES = CheckPointCommand.PREFIX + "cpinfo -y all";
     /** A management server's cpinfo, sent directly in the interactive Expert shell (V195 gate
      *  cp_identity_cpinfo_hotfixes_mds, PO approval 2026-11-07): on the R82 management server the login-shell form
      *  answered nothing within 60 s; the interactive shell already carries the Check Point environment. */
@@ -96,8 +97,8 @@ public final class InventoryReadPlan {
      */
     public static final String CP_CPLIC_PRINT_BARE = "cplic print";
     public static final String CP_CPLP_LIST_BARE = "cplp list";
-    public static final String CP_CPLIC_PRINT = "bash -lc 'cplic print'";
-    public static final String CP_CPLP_LIST = "bash -lc 'cplp list'";
+    public static final String CP_CPLIC_PRINT = CheckPointCommand.PREFIX + CP_CPLIC_PRINT_BARE;
+    public static final String CP_CPLP_LIST = CheckPointCommand.PREFIX + CP_CPLP_LIST_BARE;
     /** Gate cp_lifecycle_cplic_print_mds / cp_lifecycle_cplp_list_mds. */
     public static final String CP_CPLIC_PRINT_MDS = CP_CPLIC_PRINT_BARE;
     public static final String CP_CPLP_LIST_MDS = CP_CPLP_LIST_BARE;
@@ -106,25 +107,25 @@ public final class InventoryReadPlan {
     /** The 60 s every lifecycle read is approved for. */
     public static final java.time.Duration LIFECYCLE_READ_TIMEOUT = java.time.Duration.ofSeconds(60);
 
-    /** {@code bash -lc 'cplic print'}, or on a VSX host {@code bash -lc 'vsenv 0 && cplic print'}. */
+    /** the prefixed {@code cplic print}, or on a VSX host the prefixed {@code vsenv 0 && cplic print}. */
     public static String cplicPrintGateway(boolean vsxHost) {
         return vsxHost ? checkPointPhysicalCommand(CP_CPLIC_PRINT_BARE, true) : CP_CPLIC_PRINT;
     }
 
-    /** {@code bash -lc 'cplp list'}, or on a VSX host {@code bash -lc 'vsenv 0 && cplp list'}. */
+    /** the prefixed {@code cplp list}, or on a VSX host the prefixed {@code vsenv 0 && cplp list}. */
     public static String cplpListGateway(boolean vsxHost) {
         return vsxHost ? checkPointPhysicalCommand(CP_CPLP_LIST_BARE, true) : CP_CPLP_LIST;
     }
 
     public static final String CP_UPTIME = "uptime";
     /** Installed policy name and install time (V60, POLICY_INSTALL_TIME_COMMAND_GATE_ENTRIES.md #1); a login shell like cpinfo. */
-    public static final String CP_CPSTAT_POLICY = "bash -lc 'cpstat -f policy fw'";
+    public static final String CP_CPSTAT_POLICY = CheckPointCommand.PREFIX + "cpstat -f policy fw";
     /** A management server's own HA role (V194 gate cp_identity_mds_ha_status, PO approval 2026-11-07): the Management
      *  API at Multi-Domain Server level, issued in the interactive Expert shell where mgmt_cli has its environment. */
     public static final String CP_MDS_HA_STATUS = "mgmt_cli -r true -f json show-ha-status";
     /** Every inventory run of a Check Point gateway (V246 gate cp_install_history_inventory, PO approval 2026-11-17
      *  "Evet, onaylıyorum"; supersedes the V245 one-off): the base-install and Jumbo-install dates from /opt/CPInstLog.
-     *  Plain expert shell exactly like {@link #CP_UPTIME}; never wrapped in bash -lc, vsenv or any login shell. */
+     *  Plain expert shell exactly like {@link #CP_UPTIME}; never prefixed, vsenv-wrapped or sent through any login shell. */
     public static final String CP_INSTALL_HISTORY = "unset BASH_ENV ENV; cd /opt/CPInstLog 2>/dev/null || exit 0; for f in $(ls -1tr install_fw1_R*.elg install_SecurePlatform_HOTFIX_*JUMBO*.log 2>/dev/null | tail -n 20); do echo \"$(date -r \"$f\" +%Y-%m-%dT%H:%M:%S) $f $(grep -a -o -m1 -E 'Bundle_T[0-9]+' \"$f\" | head -n1)\"; done";
 
     /** One-off (V196 gate cp_identity_mds_ha_status_accept_once, PO approval 2026-11-09 "Yes, send it once"): the same
@@ -147,7 +148,7 @@ public final class InventoryReadPlan {
             CP_FW_GETIFS, CP_IP_ADDR_SHOW_STATE_ONLY, CP_IP_LINK_SHOW, CP_IP_ROUTE_SHOW, CP_CPHAPROB_STAT, CP_CPHAPROB_CLUSTER_IF, CP_VSX_STAT);
 
     /**
-     * CF-2's login-shell wrapper: {@code bash -lc 'vsenv 0 && <read>'} on a
+     * CF-2's environment wrapper: {@code <prefix>vsenv 0 && <read>} on a
      * VSX host, the bare literal on a non-VSX gateway.
      */
     public static String checkPointPhysicalCommand(String read, boolean vsxHost) {
@@ -160,13 +161,13 @@ public final class InventoryReadPlan {
     }
 
     /**
-     * The per-VSID reads, {@code <VSID>} substituted after digit validation -- one {@code bash -lc} call per line, in
+     * The per-VSID reads, {@code <VSID>} substituted after digit validation -- one prefixed call per line, in
      * CF-3's per-virtual-system order: routes, interfaces, cluster VIPs, HA state. Index constants: {@link
      * #VSID_ROUTES}, {@link #VSID_INTERFACES}, {@link #VSID_CLUSTER_INTERFACES}, {@link #VSID_HA_STATE}.
      *
      * <p>Path analysis G6 (PO approval 2026-11-04, {@code PATH_ANALYSIS_A6_COMMAND_PROPOSAL.md} row 1, gate row
-     * {@code cp_inventory_vsid_ip_route_show_table_all}, V187): the route read is the approved literal {@code bash -lc
-     * 'vsenv <VSID> && ip -4 route show table all'} -- every routing table of the virtual system, not only {@code main}.
+     * {@code cp_inventory_vsid_ip_route_show_table_all}, V187): the route read is the approved literal {@code <prefix>vsenv <VSID> &&
+     * ip -4 route show table all} -- every routing table of the virtual system, not only {@code main}.
      * It replaces the {@code fw getifs && ip -4 route show} composite, so the interface read is its own call (gate row
      * {@code cp_inventory_vsid_fw_getifs}, the same read the composite already ran) and the two outputs no longer share
      * a buffer.</p>
@@ -199,7 +200,7 @@ public final class InventoryReadPlan {
     }
 
     private static String vsenvWrap(String vsid, String reads) {
-        return "bash -lc 'vsenv " + vsid + " && " + reads + "'";
+        return CheckPointCommand.withVsenv(vsid, reads);
     }
 
     private static String requireDigitsOnly(String vsid) {

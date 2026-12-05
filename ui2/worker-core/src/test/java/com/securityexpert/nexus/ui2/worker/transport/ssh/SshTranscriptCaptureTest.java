@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.transport.ssh;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -31,7 +32,7 @@ class SshTranscriptCaptureTest {
         var transcript = new JobTranscript();
         try (JobTranscriptScope ignored = JobTranscriptScope.open(transcript)) {
             var result = transport.exec(new SshTransportSession("synthetic", session),
-                    new com.securityexpert.nexus.ui2.jobs.transport.ExecSpec("bash -lc 'cpview -p'", false, 0, limit),
+                    new com.securityexpert.nexus.ui2.jobs.transport.ExecSpec(CheckPointCommand.PREFIX + "cpview -p", false, 0, limit),
                     java.time.Duration.ofSeconds(30));
             if (excess == 0) assertInstanceOf(ExecResult.Completed.class, result);
             else assertEquals(new ExecResult.ChannelFailed("OUTPUT_LIMIT_EXCEEDED"), result);

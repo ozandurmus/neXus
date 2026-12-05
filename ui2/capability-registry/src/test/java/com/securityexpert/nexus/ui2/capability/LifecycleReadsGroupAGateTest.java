@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.capability;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
@@ -24,11 +25,11 @@ class LifecycleReadsGroupAGateTest {
 
     /** gate id -> vendor, scope, shell, transport, literal. */
     static final Map<String, List<String>> APPROVED = Map.ofEntries(
-            Map.entry("cp_lifecycle_cplic_print", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", "bash -lc 'cplic print'")),
-            Map.entry("cp_lifecycle_cplic_print_vsx", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", "bash -lc 'vsenv 0 && cplic print'")),
+            Map.entry("cp_lifecycle_cplic_print", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "cplic print")),
+            Map.entry("cp_lifecycle_cplic_print_vsx", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "vsenv 0 && cplic print")),
             Map.entry("cp_lifecycle_cplic_print_mds", List.of("check_point", "cp_multi_domain_server", "expert", "SSH_EXEC", "cplic print")),
-            Map.entry("cp_lifecycle_cplp_list", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", "bash -lc 'cplp list'")),
-            Map.entry("cp_lifecycle_cplp_list_vsx", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", "bash -lc 'vsenv 0 && cplp list'")),
+            Map.entry("cp_lifecycle_cplp_list", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "cplp list")),
+            Map.entry("cp_lifecycle_cplp_list_vsx", List.of("check_point", "cp_gaia_gateway", "expert", "SSH_EXEC", CheckPointCommand.PREFIX + "vsenv 0 && cplp list")),
             Map.entry("cp_lifecycle_cplp_list_mds", List.of("check_point", "cp_multi_domain_server", "expert", "SSH_EXEC", "cplp list")),
             Map.entry("cp_lifecycle_spark_show_license", List.of("check_point", "gaia_embedded", "clish", "SSH_EXEC", "show license")),
             Map.entry("asa_lifecycle_show_license_all", List.of("cisco_asa", "cisco_asa_firewall", "privileged_exec", "SSH_EXEC", "show license all")),
@@ -80,7 +81,7 @@ class LifecycleReadsGroupAGateTest {
     void neverSendFormsHaveNoGate() {
         // Scoped to this record's rows: the backup path has its own, older gated "cplic print -x" row.
         List<GateRow> rows = fixture().stream().filter(r -> POINTER.equals(r.sourceDocumentPointer())).toList();
-        for (String banned : List.of("cplic print -x", "bash -lc 'cplic print -x'", "cplic print -F", "fetch license", "show sources license-key",
+        for (String banned : List.of("cplic print -x", CheckPointCommand.PREFIX + "cplic print -x", "cplic print -F", "fetch license", "show sources license-key",
                 "licensing update-key", "licensing request-key")) {
             assertTrue(rows.stream().noneMatch(r -> r.canonicalCommandKey().contains(banned)), banned);
         }
@@ -97,7 +98,7 @@ class LifecycleReadsGroupAGateTest {
         APPROVED.forEach((gateId, spec) -> {
             GateRow row = rows.stream().filter(r -> r.gateId().equals(gateId)).findFirst().orElseThrow();
             assertTrue(sql.contains("('" + gateId + "', '" + spec.get(0) + "', '" + spec.get(1) + "', '" + spec.get(2) + "', '"
-                    + spec.get(3) + "',\n     '" + spec.get(4).replace("'", "''") + "',\n     'read', 'SIGNED_OFF', 60, 'none', "), gateId);
+                    + spec.get(3) + "',\n     '" + LegacyCpShellText.loginShell(spec.get(4)).replace("'", "''") + "',\n     'read', 'SIGNED_OFF', 60, 'none', "), gateId);
             for (String field : List.of(row.maxFrequency(), row.sessionReuseRule(), row.unsupportedBehaviorRef(),
                     row.secretOutputRisk(), row.sourceDocumentPointer())) {
                 assertTrue(sql.contains("'" + field.replace("'", "''") + "'"), gateId + ": " + field);

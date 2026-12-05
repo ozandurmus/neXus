@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.jobs.systemlog;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.io.OutputStream;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -65,15 +66,15 @@ public final class CpSystemLogCollect {
     public static final String FETCH_GATE = "cp_syslog_collect_fetch";
 
     /** §10.1 C1, byte-identical to the V160 row. */
-    public static final String STAT_COMMAND = "bash -lc 'date +%s; stat -c \"%n %i %s %Y\" /var/log/messages* "
+    public static final String STAT_COMMAND = CheckPointCommand.PREFIX + ("date +%s; stat -c \"%n %i %s %Y\" /var/log/messages* "
             + "$FWDIR/log/fwd.elg* $CPDIR/log/cpd.elg* $CPDIR/log/cpwd.elg* $FWDIR/log/fwk.elg* $FWDIR/log/mq_mng.elg* "
-            + "/var/log/spike_detective/spike_detective.log* /var/log/spike_detective/spike_detective.csv*'";
+            + "/var/log/spike_detective/spike_detective.log* /var/log/spike_detective/spike_detective.csv*");
     /** §10.1 C3. */
-    public static final String LS_CRASH_COMMAND = "bash -lc 'ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/'";
+    public static final String LS_CRASH_COMMAND = CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/";
     /** §10.1 C6. */
-    public static final String LS_SA_COMMAND = "bash -lc 'ls -lgo --time-style=+%s /var/log/sa/'";
+    public static final String LS_SA_COMMAND = CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/sa/";
     /** §10.1 C7. */
-    public static final String LS_HCP_COMMAND = "bash -lc 'ls -lgo --time-style=+%s /var/log/hcp/last/'";
+    public static final String LS_HCP_COMMAND = CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/hcp/last/";
     /** §10.1 C8 as V160 registers it (SFTP record row; the key is the contract's step description). */
     public static final String FETCH_KEY = "fetch one absolute path printed by C4/C5 (spike data), C6 (`sar<DD>`) or C7 "
             + "(HCP archive) in the same run; no other path";

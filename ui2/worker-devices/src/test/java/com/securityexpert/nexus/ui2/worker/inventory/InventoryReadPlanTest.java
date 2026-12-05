@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -33,13 +34,13 @@ class InventoryReadPlanTest {
     @Test
     void checkPointPhysicalStepsWrapWithVsenvZeroOnAVsxHostCf2() {
         assertEquals(List.of(
-                "bash -lc 'vsenv 0 && fw getifs'",
-                "bash -lc 'vsenv 0 && ip -4 addr show'",
-                "bash -lc 'vsenv 0 && ip -o link show'",
-                "bash -lc 'vsenv 0 && ip -4 route show table all'",
-                "bash -lc 'vsenv 0 && cphaprob stat'",
-                "bash -lc 'vsenv 0 && cphaprob -a if'",
-                "bash -lc 'vsenv 0 && vsx stat -v'"),
+                CheckPointCommand.PREFIX + "vsenv 0 && fw getifs",
+                CheckPointCommand.PREFIX + "vsenv 0 && ip -4 addr show",
+                CheckPointCommand.PREFIX + "vsenv 0 && ip -o link show",
+                CheckPointCommand.PREFIX + "vsenv 0 && ip -4 route show table all",
+                CheckPointCommand.PREFIX + "vsenv 0 && cphaprob stat",
+                CheckPointCommand.PREFIX + "vsenv 0 && cphaprob -a if",
+                CheckPointCommand.PREFIX + "vsenv 0 && vsx stat -v"),
                 InventoryReadPlan.checkPointPhysicalSteps(true));
     }
 
@@ -51,10 +52,10 @@ class InventoryReadPlanTest {
     @Test
     void checkPointVsidStepsEqualCf2Cf3Literally() {
         assertEquals(List.of(
-                "bash -lc 'vsenv 2 && ip -4 route show table all'",
-                "bash -lc 'vsenv 2 && fw getifs'",
-                "bash -lc 'vsenv 2 && cphaprob -a if'",
-                "bash -lc 'vsenv 2 && cphaprob stat'"),
+                CheckPointCommand.PREFIX + "vsenv 2 && ip -4 route show table all",
+                CheckPointCommand.PREFIX + "vsenv 2 && fw getifs",
+                CheckPointCommand.PREFIX + "vsenv 2 && cphaprob -a if",
+                CheckPointCommand.PREFIX + "vsenv 2 && cphaprob stat"),
                 InventoryReadPlan.checkPointVsidSteps("2"));
     }
 
