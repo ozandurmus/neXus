@@ -1296,6 +1296,15 @@
       "priority": "P2",
       "target": "8de7abf8 pins them in KNOWN_LEAKS; no production code changed yet",
       "note": ""
+    },
+    {
+      "id": "hosta_registry_auto_prune",
+      "category": "agent_operations",
+      "title": "HOST-A nightly local registry and containerd auto-prune script with tests",
+      "status": "automated_validated",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

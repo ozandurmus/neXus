@@ -581,11 +581,16 @@ def report_failed_tests(repo, namespace, job):
     The log is read in memory and never printed or kept: only list-reporter failure headers whose spec path, line
     and title match the spec sources of the shipped tree, and the summary counts, survive (e2e_failure_titles).
     A log that cannot be read adds nothing; the FAIL line is the verdict either way."""
+    # The log fetch is a diagnostic side step: k() records step="logs", which would replace the step that really failed
+    # ("wait e2e job") in the manifest. Restore the step whatever the fetch does.
+    saved_step = _where()[1]
     try:
         log = k(namespace, "logs", "-l", "job-name=" + job, "--tail=5000", timeout=60)
         lines = e2e_failure_titles.report_lines(log, repo)
     except (OSError, ValueError, KeyError, TypeError, RuntimeError, subprocess.SubprocessError):
         return
+    finally:
+        _set_step(saved_step)
     for line in lines:
         print(line, flush=True)
         if LOG is not None:

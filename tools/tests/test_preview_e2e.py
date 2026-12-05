@@ -2278,3 +2278,20 @@ def test_the_window_is_computed_in_istanbul_not_in_the_host_clock_zone(monkeypat
             assert allowed
         else:
             raise AssertionError("refresh must not complete")
+
+
+@pytest.mark.parametrize("fetch_fails", [False, True])
+def test_failed_test_report_keeps_the_failing_step(monkeypatch, fetch_fails):
+    monkeypatch.setattr(preview, "STEP", "wait e2e job")
+
+    def fetch_logs(*args, **kwargs):
+        preview._set_step("logs")  # what the kubectl helper records for every call
+        if fetch_fails:
+            raise RuntimeError("log read failed")
+        return ""
+
+    monkeypatch.setattr(preview, "k", fetch_logs)
+    monkeypatch.setattr(preview.e2e_failure_titles, "report_lines", lambda log, repo: [])
+    preview.report_failed_tests(ROOT, "ns", "job")
+    line = preview.failure_line(preview.PreviewFailure("OTHER", "RuntimeError"))
+    assert "step=wait e2e job" in line and "step=logs" not in line

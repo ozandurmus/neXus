@@ -194,6 +194,7 @@
     "reports_r2": "java_feature",
     "masking_residual_gaps_system_log_and_sanitizer": "java_debt",
     "cp_aiview_readiness_script_client_error": "agent_operations",
+    "hosta_registry_auto_prune": "agent_operations",
     "pan_object_precedence_for_permissiveness": "java_feature",
     "spike_data_cap_not_enforced_by_pruner": "java_debt",
     "diagnostic_mask_overreach": "java_debt",
