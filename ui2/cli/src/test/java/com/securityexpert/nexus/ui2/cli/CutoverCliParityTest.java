@@ -38,7 +38,7 @@ import com.sun.net.httpserver.HttpServer;
  */
 class CutoverCliParityTest {
 
-    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
             "CutoverAssessmentController.java");
     private static final String SEGMENT = "11111111-2222-4333-8444-555555555555";
     private static final String ASSESSMENT = "66666666-7777-4888-9999-aaaaaaaaaaaa";

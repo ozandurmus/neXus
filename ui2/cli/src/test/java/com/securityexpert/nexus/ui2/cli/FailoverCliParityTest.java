@@ -31,7 +31,7 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class FailoverCliParityTest {
 
-    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api",
+    private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "failover",
             "CpFailoverController.java");
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post)Mapping\\(\"(/[^\"]*)\"\\)");
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{[A-Za-z]+}");

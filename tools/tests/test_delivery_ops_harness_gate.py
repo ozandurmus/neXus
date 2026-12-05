@@ -623,7 +623,7 @@ def test_ship_runner_hands_the_batch_items_to_shipq3():
     text = (OPS / "ship-runner.sh").read_text()
     assert 'NEXUS_SHIP_ITEMS="$SQ/inflight/$ID"' in text
     shipq3 = (OPS / "shipq3.sh").read_text()
-    assert "pretest_decide $W \"$ITEMS\" >> $OUT" in shipq3 and "NEXUS_PRETEST_FULL" in shipq3
+    assert "pretest_decide $W \"$ITEMS\" $M >> $OUT" in shipq3 and "NEXUS_PRETEST_FULL" in shipq3
 
 
 # ---- class 21/22 (G1611): infrastructure holds and never-reused ERROR reports ----------------------------------------------

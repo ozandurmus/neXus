@@ -17,7 +17,7 @@ import com.securityexpert.nexus.ui2.persistence.credential.CredentialRepository;
 import com.securityexpert.nexus.ui2.persistence.device.CredentialReferenceRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.platform.CredentialStoreCipher;
-import com.securityexpert.nexus.ui2.service.api.ScriptRunnerInternalController;
+import com.securityexpert.nexus.ui2.service.script.ScriptRunnerInternalController;
 import com.securityexpert.nexus.ui2.service.script.ScriptCredentialSource;
 import com.securityexpert.nexus.ui2.service.script.ScriptRunDispatchService;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;

@@ -22,7 +22,7 @@ import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionState;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
-import com.securityexpert.nexus.ui2.service.api.CpFailoverController;
+import com.securityexpert.nexus.ui2.service.failover.CpFailoverController;
 import com.securityexpert.nexus.ui2.service.failover.CpFailoverService;
 
 class CpFailoverSecurityRouteTest {

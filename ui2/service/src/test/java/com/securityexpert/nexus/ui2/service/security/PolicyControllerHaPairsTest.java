@@ -34,7 +34,7 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.PolicyObject;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
-import com.securityexpert.nexus.ui2.service.api.PolicyController;
+import com.securityexpert.nexus.ui2.service.policy.PolicyController;
 import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairService;
 import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairing;
 import com.securityexpert.nexus.ui2.service.policy.LocalFirewallPolicyService;

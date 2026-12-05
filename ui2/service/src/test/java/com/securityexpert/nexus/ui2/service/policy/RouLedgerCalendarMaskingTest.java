@@ -23,7 +23,7 @@ import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Up
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Metadata;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Target;
-import com.securityexpert.nexus.ui2.service.api.RuleUsageLedgerCalendarController;
+import com.securityexpert.nexus.ui2.service.policy.RuleUsageLedgerCalendarController;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;

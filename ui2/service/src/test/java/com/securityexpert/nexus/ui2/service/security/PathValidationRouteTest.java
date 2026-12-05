@@ -35,7 +35,7 @@ import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.api.JobWindowAdvice;
-import com.securityexpert.nexus.ui2.service.api.PathValidationController;
+import com.securityexpert.nexus.ui2.service.pathanalysis.PathValidationController;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathGoldenAccess;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyFixtures;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;

@@ -22,7 +22,7 @@ import org.springframework.http.ResponseEntity;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
-import com.securityexpert.nexus.ui2.service.api.LogFindingController;
+import com.securityexpert.nexus.ui2.service.logdetect.LogFindingController;
 import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answer;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 

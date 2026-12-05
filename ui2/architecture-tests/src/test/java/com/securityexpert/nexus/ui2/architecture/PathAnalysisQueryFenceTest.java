@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 class PathAnalysisQueryFenceTest {
 
     private static final String QUERY = "com.securityexpert.nexus.ui2.service.pathanalysis.query..";
-    private static final String CONTROLLER = "com.securityexpert.nexus.ui2.service.api.PathAnalysisController";
+    private static final String CONTROLLER = "com.securityexpert.nexus.ui2.service.pathanalysis.PathAnalysisController";
 
     private static final JavaClasses classes = Ui2ArchitectureTest.productionClasses();
 

@@ -644,6 +644,10 @@ DOCS_EXCLUDED = ("docs/design/ui2_mockups/", "project/deploy_info.json")
 IMAGE_BAKED_PROJECT_FILES = ("project/roadmap.json", "project/feature_registry.json", "project/backlog.json",
                              "project/build_history.json", "project/java_product_plan.json")
 IMAGE_BAKED_PROJECT_PREFIXES = ("project/archive/",)
+# Paths that reach no runtime workload (PO 2026-12-05, fast delivery): tooling, documentation, project state and relay
+# text, markdown anywhere, and test-only sources are not in any image the ship rolls out. The image-baked project files
+# above and the UI mockups stay baked (checked first). An unknown non-test runtime path still deploys every target.
+NO_RUNTIME_PREFIXES = ("tools/", "docs/", "project/", "relay/")
 FASTPATH_MAX_FILES = 400
 # A full-regression check runs longer than 15 min (PR 705, 2026-11-03); NEXUS_CHECKS_TIMEOUT_S overrides.
 CHECKS_TIMEOUT_S = int(os.environ.get("NEXUS_CHECKS_TIMEOUT_S", str(45 * 60)))
@@ -669,6 +673,19 @@ def is_docs_path(path: str) -> bool:
     for prefix, extensions in DOCS_TREE_EXTENSIONS.items():
         if path.startswith(prefix):
             return path.lower().endswith(extensions)
+    return False
+
+
+def is_no_runtime_path(path: str) -> bool:
+    """True when `path` is in no image the ship rolls out: tools/, docs/, project/, relay/, any *.md, or test-only
+    sources (src/test/, frontend *.test.ts(x), tools/tests/). Callers check the image-baked project files first."""
+    if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
+        return False
+    if path.startswith(NO_RUNTIME_PREFIXES) or path.lower().endswith(".md"):
+        return True
+    if path.startswith("ui2/") and ("/src/test/" in path
+                                    or (path.startswith("ui2/frontend/") and path.endswith((".test.ts", ".test.tsx")))):
+        return True
     return False
 
 
@@ -865,6 +882,37 @@ def _host() -> str | None:
         return None
 
 
+# The tree update ~/run_build.sh does (fetch, checkout main, pull) as the tree owner, without any build or rollout.
+HOST_TREE_REFRESH = r"""set -eu
+REPO=/opt/nexus
+OWNER=nexus
+as_tree_owner() { if [ "$(id -un)" = "$OWNER" ]; then (umask 0022 && "$@"); else (umask 0022 && sudo -n -u "$OWNER" "$@"); fi; }
+cd "$REPO"
+as_tree_owner git fetch -q
+as_tree_owner git checkout -q main
+as_tree_owner git pull -q --ff-only origin main
+git -c safe.directory="$REPO" -C "$REPO" rev-parse HEAD
+"""
+
+
+def _refresh_host_tree(commit: str) -> bool:
+    """Bring HOST-A's deploy tree (/opt/nexus) to `commit` without building or rolling anything.
+
+    A change with no runtime path skips the deploy, but the host runs scripts from that tree (e2e, crontab tools), so it
+    must still reach the merged commit. True only when the tree's HEAD equals `commit`; any failure is False and the
+    caller deploys instead (never toward a stale tree)."""
+    host = _host()
+    if host is None or not re.fullmatch(r"[0-9a-f]{40}", commit or ""):
+        return False
+    try:
+        probe = subprocess.run(["ssh", "-o", "ConnectTimeout=10", "-o", "BatchMode=yes", host, "bash", "-s"],
+                               input=HOST_TREE_REFRESH, capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    lines = probe.stdout.split() if probe.returncode == 0 else []
+    return bool(lines) and lines[-1] == commit
+
+
 def _deployed_state_check(branch: str) -> tuple[bool, str]:
     """Read-only probe of HOST-A (kubectl get/exec of /app/project/deploy_info.json), then evaluate_deployed_modules."""
     host = _host()
@@ -918,8 +966,9 @@ def deploy_plan(paths: list[str], module_map=None) -> dict:
     """The workloads a change reaches, from ui2/MODULE_MAP.yaml alone (no host state).
 
     {"all": bool, "targets": tuple in all_deploy_targets order (may be empty: documentation and test sources reach no
-    workload), "modules": [...], "why": str}. "all" (every target) for an unmapped or shared path, an unusual path, no
-    paths, or an unreadable map: fail closed."""
+    workload), "modules": [...], "why": str, "no_runtime": bool}. "all" (every target) for an unmapped or shared path,
+    an unusual path, no paths, or an unreadable map: fail closed. "no_runtime" is True when every path reaches no
+    runtime workload (is_no_runtime_path; the image-baked project files do reach the service), so nothing is deployed."""
     def everything(why):
         return {"all": True, "targets": tuple(getattr(module_map, "all_targets", ())), "modules": [], "why": why}
     if module_map is None:
@@ -929,16 +978,18 @@ def deploy_plan(paths: list[str], module_map=None) -> dict:
             return everything("module map unreadable: " + str(error)[:160])
     if not paths:
         return everything("no changed paths")
-    targets, modules = set(), set()
+    targets, modules, runtime = set(), set(), 0
     for path in paths:
         if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
             return everything("unusual path: " + path[:80])
         if path in IMAGE_BAKED_PROJECT_FILES or path.startswith(IMAGE_BAKED_PROJECT_PREFIXES) \
                 or path.startswith("docs/design/ui2_mockups/"):
             targets |= set(module_map.ui_targets)        # baked into the image the service serves
+            runtime += 1
             continue
-        if is_docs_path(path):
+        if is_docs_path(path) or is_no_runtime_path(path):
             continue
+        runtime += 1
         rule = module_map.rule_for(path)
         if rule is None:
             return everything("path outside the module map: " + path[:120])
@@ -947,7 +998,7 @@ def deploy_plan(paths: list[str], module_map=None) -> dict:
         modules.add(rule.module)
         targets |= module_map.deploy_targets_of(path, rule)
     ordered = module_map.ordered(targets)
-    return {"all": False, "targets": ordered, "modules": sorted(modules),
+    return {"all": False, "targets": ordered, "modules": sorted(modules), "no_runtime": runtime == 0,
             "why": "modules %s reach %s" % (",".join(sorted(modules)) or "-", ",".join(ordered) or "no workload")}
 
 
@@ -1051,6 +1102,10 @@ def select_deploy_targets(plan: dict, commit: str) -> dict:
     everything = {"all": True, "targets": module_map.all_targets}
     if plan["all"]:
         return dict(everything, why=plan["why"])
+    if plan.get("no_runtime"):
+        # PO 2026-12-05: nothing in the change is in an image, so no module is rolled (and the host is not probed);
+        # a workload that is behind from an earlier ship is caught up by the next runtime deploy (settle_targets).
+        return {"all": False, "targets": (), "none": True, "why": "no runtime path"}
     listing, problem = _module_state()
     if listing is None:
         return dict(everything, why="deployed module state unreadable: " + problem)
@@ -1231,6 +1286,11 @@ def _rerun_pending_checks(url: str, pending: list[str] | tuple[str, ...] = (), s
                 rerun += 1
                 break
     return rerun
+
+
+def _pr_checks_advisory() -> bool:
+    """NEXUS_PR_CHECKS_ADVISORY=1 (shipq3.sh setting pr_checks_advisory): the ship does not wait for GitHub's checks."""
+    return os.environ.get("NEXUS_PR_CHECKS_ADVISORY", "0").strip() == "1"
 
 
 def _wait_for_checks(url: str, timeout: float = CHECKS_TIMEOUT_S, poll: float = CHECKS_POLL_S,
@@ -2143,7 +2203,12 @@ def _ship(args: argparse.Namespace) -> int:
     # ship's preview lock, never the deploy lock that every other ship's merge and deploy queue behind.
     _MISSING_CHECK_PUSH = push_empty_commit     # one ship per process; _wait_for_checks reads it
     if skip_checks is None:
-        _wait_for_checks(url)
+        if _pr_checks_advisory():
+            # PO 2026-12-05: GitHub's checks are tracking only. What proves the code works (harness/pretest, build,
+            # deploy, production e2e with automatic rollback) still gates; a red check is fixed forward.
+            print(json.dumps({"checks": "advisory", "pr": url}), flush=True)
+        else:
+            _wait_for_checks(url)
     # Pipelined ships: wait here (not before the preview) for the ship ahead to finish its deploy.
     if _PREVIEW_LOCK_HANDLE is not None:
         _acquire_deploy_lock(_PREVIEW_LOCK_HANDLE, _SHIP_NAME)
@@ -2177,7 +2242,18 @@ def _ship(args: argparse.Namespace) -> int:
     else:
         # Probed now, under the deploy lock: the fleet state the rollout starts from, not the one before the preview.
         selection = select_deploy_targets(module_plan, ship_commit)
-        if selection["all"]:
+        if selection.get("none"):
+            # PO 2026-12-05: no path of the change is in an image; nothing is rolled. The production e2e below still runs.
+            _log_deploy_targets((), len(ALL_DEPLOY_TARGETS), selection["why"])
+            merged_commit = _git("rev-parse", "HEAD")
+            if _refresh_host_tree(merged_commit):
+                print("DEPLOY: none (no runtime path); host tree refreshed to " + merged_commit[:12], flush=True)
+            else:
+                # Fail toward deploying: the full rollout updates the tree as it always did.
+                print("DEPLOY: host tree refresh failed; full deploy instead", flush=True)
+                _log_deploy_targets(ALL_DEPLOY_TARGETS, len(ALL_DEPLOY_TARGETS), "every target: tree refresh failed")
+                _deploy(skip_security)
+        elif selection["all"]:
             _log_deploy_targets(ALL_DEPLOY_TARGETS, len(ALL_DEPLOY_TARGETS), "every target: " + selection["why"])
             _deploy(skip_security)
         else:

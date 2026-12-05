@@ -28,7 +28,7 @@ import com.securityexpert.nexus.ui2.persistence.device.configuration.StoredAdmin
 import com.securityexpert.nexus.ui2.persistence.identity.AuthzDecisionRepository;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
-import com.securityexpert.nexus.ui2.service.api.ConfigurationController;
+import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationController;
 import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationCollectService;
 import com.securityexpert.nexus.ui2.service.device.configuration.ConfigurationQueryService;
 import com.securityexpert.nexus.ui2.service.device.configuration.FakeDeviceConfigurationRepository;

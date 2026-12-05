@@ -36,7 +36,7 @@ import com.securityexpert.nexus.ui2.persistence.identity.SessionState;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
-import com.securityexpert.nexus.ui2.service.api.TopologyController;
+import com.securityexpert.nexus.ui2.service.policy.TopologyController;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.InMemoryTopologyRepository;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyFixtures;
 import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;

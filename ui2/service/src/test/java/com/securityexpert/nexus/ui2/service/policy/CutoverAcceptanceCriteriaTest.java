@@ -6,7 +6,7 @@ import com.securityexpert.nexus.ui2.persistence.policy.CutoverRepository;
 import com.securityexpert.nexus.ui2.platform.*;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
-import com.securityexpert.nexus.ui2.service.api.CutoverAssessmentController;
+import com.securityexpert.nexus.ui2.service.policy.CutoverAssessmentController;
 import com.securityexpert.nexus.ui2.service.pathanalysis.engine.PathReasons;
 import com.securityexpert.nexus.ui2.service.pathanalysis.query.CutoverPathTargets;
 import com.securityexpert.nexus.ui2.service.privacy.*;

@@ -9,7 +9,7 @@ import java.util.HexFormat;
 import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
-import com.securityexpert.nexus.ui2.service.api.LifecycleSourceIngestController;
+import com.securityexpert.nexus.ui2.service.lifecyclesource.LifecycleSourceIngestController;
 
 /** Contract section 3.1: the fetcher's token, the bulletin address list, the run id, the size cap, code-word answers. */
 class LifecycleSourceIngestControllerTest {

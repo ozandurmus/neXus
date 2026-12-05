@@ -6,7 +6,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
-import com.securityexpert.nexus.ui2.service.api.ZoneMatrixController;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixController;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixEvaluator.*;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService.*;
 import java.io.IOException;

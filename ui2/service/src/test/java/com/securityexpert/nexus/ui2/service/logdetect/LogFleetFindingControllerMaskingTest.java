@@ -27,8 +27,8 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CountRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateIndexState;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
-import com.securityexpert.nexus.ui2.service.api.LogFleetFindingController;
-import com.securityexpert.nexus.ui2.service.api.LogTemplateController;
+import com.securityexpert.nexus.ui2.service.logdetect.LogFleetFindingController;
+import com.securityexpert.nexus.ui2.service.logdetect.LogTemplateController;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;

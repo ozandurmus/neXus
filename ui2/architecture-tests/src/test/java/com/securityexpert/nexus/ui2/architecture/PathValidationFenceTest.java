@@ -32,7 +32,7 @@ import com.securityexpert.nexus.ui2.worker.confirm.WorkerClaimLoop;
 class PathValidationFenceTest {
 
     private static final String VALIDATION = "com.securityexpert.nexus.ui2.service.pathanalysis.validation..";
-    private static final String CONTROLLER = "com.securityexpert.nexus.ui2.service.api.PathValidationController";
+    private static final String CONTROLLER = "com.securityexpert.nexus.ui2.service.pathanalysis.PathValidationController";
     private static final String WORKER = "com.securityexpert.nexus.ui2.worker.pathvalidation..";
     private static final String BUILDERS = "cpRouteGet|panFibLookup|panSecurityPolicyMatch|panNatPolicyMatch";
 
@@ -74,13 +74,13 @@ class PathValidationFenceTest {
     @Test
     void theControllerAcceptsOnlyTheQueryFieldsAndABranchId() throws Exception {
         String source = Files.readString(ui2Root().resolve(
-                "service/src/main/java/com/securityexpert/nexus/ui2/service/api/PathValidationController.java"));
+                "service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/PathValidationController.java"));
         Matcher removed = Pattern.compile("rest\\.remove\\(\"([a-z_]+)\"\\)").matcher(source);
         List<String> own = removed.results().map(m -> m.group(1)).toList();
         assertEquals(List.of("branch_id"), own, "the one field beyond the A5a query");
         assertTrue(source.contains("PathAnalysisController.parse(rest)"), "the rest goes through the A5a strict parser");
         String query = Files.readString(ui2Root().resolve(
-                "service/src/main/java/com/securityexpert/nexus/ui2/service/api/PathAnalysisController.java"));
+                "service/src/main/java/com/securityexpert/nexus/ui2/service/pathanalysis/PathAnalysisController.java"));
         assertTrue(query.contains("private static final Set<String> FIELDS = Set.of(\"src\", \"dst\", \"protocol\", \"port\", "
                 + "\"ingress_node_id\",\n            \"ingress_interface_name\", \"edge_mode\");"), "the A5a field set is unchanged");
     }

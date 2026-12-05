@@ -7,7 +7,7 @@ import com.securityexpert.nexus.ui2.persistence.zonematrix.JooqZoneMatrixReposit
 import com.securityexpert.nexus.ui2.persistence.zonematrix.JooqZoneMatrixRunRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
-import com.securityexpert.nexus.ui2.service.api.ZoneMatrixRequestSizeFilter;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRequestSizeFilter;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairService;
 import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairing;

@@ -4,7 +4,7 @@ import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
-import com.securityexpert.nexus.ui2.service.api.PolicyController;
+import com.securityexpert.nexus.ui2.service.policy.PolicyController;
 import com.securityexpert.nexus.ui2.service.policy.*;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import com.securityexpert.nexus.ui2.persistence.identity.*;
@@ -33,11 +33,11 @@ class PolicyApiTest {
         assertEquals(ActionRegistry.POLICY_COLLECT, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/policy/sources/*/collect"));
         // The request cannot carry a command, endpoint, credential or arbitrary transport parameters.
         assertEquals(List.of("domainRef", "mode"), Arrays.stream(
-                com.securityexpert.nexus.ui2.service.api.PolicyCollectionController.CollectRequest.class.getRecordComponents())
+                com.securityexpert.nexus.ui2.service.policy.PolicyCollectionController.CollectRequest.class.getRecordComponents())
                 .map(java.lang.reflect.RecordComponent::getName).toList());
         var collections = mock(PolicyCollectionService.class);
         var mvc = MockMvcBuilders.standaloneSetup(
-                new com.securityexpert.nexus.ui2.service.api.PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();
+                new com.securityexpert.nexus.ui2.service.policy.PolicyCollectionController(collections, mock(RbacEvaluator.class))).build();
         String path = "/api/v2/policy/sources/source-1/collect";
         for (String body : List.of("{\"domainRef\":\"domain-1\"}",
                 "{\"domainRef\":\"domain-1\",\"mode\":\"CHANGED_ONLY\"}",
@@ -87,7 +87,7 @@ class PolicyApiTest {
         var names = new TopologyNamePseudonymizer(new byte[32]);
         var advice = new PrivacyMaskingResponseBodyAdvice(new SubnetPreservingIpMasker(new byte[32]), names);
         var gate = new GateChain(sessions, new ActionRegistry(), rbac, audit);
-        var mvc = MockMvcBuilders.standaloneSetup(new PolicyController(query), new com.securityexpert.nexus.ui2.service.api.PolicyCollectionController(collections, rbac)).setControllerAdvice(advice)
+        var mvc = MockMvcBuilders.standaloneSetup(new PolicyController(query), new com.securityexpert.nexus.ui2.service.policy.PolicyCollectionController(collections, rbac)).setControllerAdvice(advice)
                 .addInterceptors(new GateChainInterceptor(gate, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE)).build();
         mvc.perform(get("/api/v2/policy/policies/policy-1").servletPath("/api/v2/policy/policies/policy-1")).andExpect(status().isUnauthorized());
         for (String role : List.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER, RoleToken.VIEWER)) {
@@ -194,7 +194,7 @@ class PolicyApiTest {
             when(collections.collect("source-1", "", actor, Mode.CHANGED_ONLY)).thenReturn(Optional.of("job-1"));
             var gate = new GateChain(sessions, new ActionRegistry(), rbac, mock(AuthzDecisionRepository.class));
             var mvc = MockMvcBuilders.standaloneSetup(
-                    new com.securityexpert.nexus.ui2.service.api.PolicyCollectionController(collections, rbac),
+                    new com.securityexpert.nexus.ui2.service.policy.PolicyCollectionController(collections, rbac),
                     new PolicyWriteProbe()).setControllerAdvice(new PrivacyMaskingResponseBodyAdvice(
                         new SubnetPreservingIpMasker(new byte[32]), new TopologyNamePseudonymizer(new byte[32])))
                     .addInterceptors(new GateChainInterceptor(gate, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE)).build();
@@ -248,7 +248,7 @@ class PolicyApiTest {
         var meta = new PolicySnapshot.Metadata("p1", "s1", "MGR-ALPHA", "PAN", "c1", "DOM-ALPHA", "POL-ALPHA", "2026-10-09T12:00:00Z", "a1", List.of());
         when(query.find("p1")).thenReturn(Optional.of(new PolicySnapshot(meta, List.of(), Map.of())));
         var names = new TopologyNamePseudonymizer(new byte[32]); var ips = new SubnetPreservingIpMasker(new byte[32]);
-        var controller = new com.securityexpert.nexus.ui2.service.api.PolicyLookupController(query, audit, names, ips);
+        var controller = new com.securityexpert.nexus.ui2.service.policy.PolicyLookupController(query, audit, names, ips);
         var mvc = MockMvcBuilders.standaloneSetup(controller).setControllerAdvice(new PrivacyMaskingResponseBodyAdvice(ips, names))
             .addInterceptors(new GateChainInterceptor(new GateChain(sessions, new ActionRegistry(), rbac, audit), SecurityWebMvcConfig.ACTION_ID_BY_ROUTE)).build();
         String path = "/api/v2/policy/policies/p1/lookup";

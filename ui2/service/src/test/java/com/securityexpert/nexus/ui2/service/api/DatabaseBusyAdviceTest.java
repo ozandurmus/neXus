@@ -1,5 +1,7 @@
 package com.securityexpert.nexus.ui2.service.api;
 
+import com.securityexpert.nexus.ui2.service.failover.FailoverScheduleController;
+
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;

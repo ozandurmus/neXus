@@ -31,9 +31,9 @@ import org.junit.jupiter.api.io.TempDir;
  */
 class PolicyOpsCliParityTest {
 
-    private static final Path API = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "api");
-    private static final List<String> CONTROLLERS = List.of("PolicyChangesController.java", "PolicyCollectionController.java",
-            "PolicyLookupController.java", "PolicyInstallMonitoringController.java");
+    private static final Path API = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service");
+    private static final List<String> CONTROLLERS = List.of("changes/PolicyChangesController.java", "policy/PolicyCollectionController.java",
+            "policy/PolicyLookupController.java", "policy/PolicyInstallMonitoringController.java");
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(\"([^\"]*)\"\\)");
     private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{[A-Za-z]+}");

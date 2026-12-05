@@ -9,7 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.mock.web.MockHttpServletRequest;
 
 import com.securityexpert.nexus.ui2.persistence.discovery.ManagementEndpointPanCertTrustRepository;
-import com.securityexpert.nexus.ui2.service.api.DiscoveryController;
+import com.securityexpert.nexus.ui2.service.discovery.DiscoveryController;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 
 class ManagementEndpointPanCertTrustDiscoveryTest {

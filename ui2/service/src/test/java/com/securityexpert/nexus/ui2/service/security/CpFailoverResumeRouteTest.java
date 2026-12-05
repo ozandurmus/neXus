@@ -23,7 +23,7 @@ import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionState;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
-import com.securityexpert.nexus.ui2.service.api.CpFailoverController;
+import com.securityexpert.nexus.ui2.service.failover.CpFailoverController;
 import com.securityexpert.nexus.ui2.service.failover.CpFailoverService;
 
 /** CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §5.1 / §6 through the real gate chain: route, role, session actor, body shape, view. */

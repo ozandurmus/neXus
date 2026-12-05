@@ -41,7 +41,7 @@ import com.securityexpert.nexus.ui2.persistence.packetanalysis.PacketAnalysisRep
 import com.securityexpert.nexus.ui2.persistence.packetanalysis.PacketAnalysisRepository.CaseRow;
 import com.securityexpert.nexus.ui2.persistence.packetanalysis.PacketAnalysisRepository.RunRow;
 import com.securityexpert.nexus.ui2.platform.*;
-import com.securityexpert.nexus.ui2.service.api.PacketAnalysisController;
+import com.securityexpert.nexus.ui2.service.packetanalysis.PacketAnalysisController;
 import com.securityexpert.nexus.ui2.service.packetanalysis.PacketCaptureStore;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 

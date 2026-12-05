@@ -6,7 +6,7 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
-import com.securityexpert.nexus.ui2.service.api.PolicyController;
+import com.securityexpert.nexus.ui2.service.policy.PolicyController;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
 import static org.junit.jupiter.api.Assertions.*;

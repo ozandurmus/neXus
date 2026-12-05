@@ -1,6 +1,6 @@
 package com.securityexpert.nexus.ui2.service.security;
 
-import com.securityexpert.nexus.ui2.service.api.PolicyChangesController;
+import com.securityexpert.nexus.ui2.service.changes.PolicyChangesController;
 import com.securityexpert.nexus.ui2.service.policy.*;
 import com.securityexpert.nexus.ui2.service.privacy.*;
 import com.securityexpert.nexus.ui2.persistence.identity.*;

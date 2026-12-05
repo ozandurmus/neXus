@@ -161,7 +161,7 @@ def test_a_shared_contract_path_runs_the_full_suite_and_deploys_every_target(pat
 
 
 @pytest.mark.parametrize("path", ["ui2/MODULE_MAP.yaml", "ui2/Containerfile", "ui2/integration-tests/build.gradle.kts",
-                                  "tools/delivery/module_deploy.py", "deploy/ui2/52-worker-deployment.yaml",
+                                  "deploy/ui2/52-worker-deployment.yaml",
                                   "ui2/frontend/package.json", "ui2/newmodule/src/A.java"])
 def test_an_unmapped_path_runs_the_full_suite_and_deploys_every_target(path):
     assert ps.scope_for([WORKER_POLICY, path], ROOT)["scope"] == "full"
@@ -178,7 +178,7 @@ def test_a_policy_only_change_selects_policy_tests_and_rolls_policy_only():
     assert scope["gradle_tasks"] == [":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     assert scope["frontend"] is False
     plan = sa.deploy_plan([WORKER_POLICY, WORKER_POLICY_TEST, "docs/design/X.md"])
-    assert plan == {"all": False, "targets": ("policy",), "modules": ["policy"],
+    assert plan == {"all": False, "targets": ("policy",), "modules": ["policy"], "no_runtime": False,
                     "why": "modules policy reach policy"}
 
 
@@ -217,10 +217,12 @@ def test_per_rule_targets_script_runner_cli_sanitizer_and_packet_analysis():
 
 
 def test_test_sources_docs_and_baked_project_files():
+    # Test-only paths, docs and tooling are no-runtime (PO 2026-12-05); an e2e spec is mapped with no target, so it
+    # still counts as a runtime path that reaches no workload (the service is rolled alone then).
     assert sa.deploy_plan([WORKER_POLICY_TEST, "ui2/frontend/tests/PolicyScreen.test.tsx",
                            "ui2/frontend/e2e/policy.spec.ts", "CURRENT_STATE.md", "project/QUEUE.md"]) == {
-        "all": False, "targets": (), "modules": ["platform-shared", "policy"],
-        "why": "modules platform-shared,policy reach no workload"}
+        "all": False, "targets": (), "modules": ["platform-shared"], "no_runtime": False,
+        "why": "modules platform-shared reach no workload"}
     assert sa.deploy_plan(["project/backlog.json", "docs/design/X.md"])["targets"] == ("service",)
     assert sa.deploy_plan(["project/archive/build_history_2026.json"])["targets"] == ("service",)
 
@@ -326,8 +328,12 @@ def test_select_deploy_targets_fails_closed(monkeypatch):
     monkeypatch.setattr(sa, "_plan_since", lambda commit, target: nothing_since(commit))
     assert sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY]), NEW) == {
         "all": False, "targets": ("policy",), "why": "modules policy reach policy"}
+    spec_only = sa.select_deploy_targets(sa.deploy_plan(["ui2/frontend/e2e/policy.spec.ts"]), NEW)
+    assert spec_only["targets"] == ("service",) and "no workload reached" in spec_only["why"]
+    # PO 2026-12-05: a change with no runtime path rolls nothing and does not even probe the host.
+    monkeypatch.setattr(sa, "_module_state", lambda: pytest.fail("no probe for a no-runtime plan"))
     tests_only = sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY_TEST]), NEW)
-    assert tests_only["targets"] == ("service",) and "no workload reached" in tests_only["why"]
+    assert tests_only == {"all": False, "targets": (), "none": True, "why": "no runtime path"}
 
 
 # --------------------------------------------------------------------------------------------------- the ship
