@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.capability;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.io.IOException;
@@ -50,11 +51,11 @@ class VsxChassisFailoverGateTest {
         assertFalse(row(GateRow.CP_CHASSIS_DOWN_GATE, GateRow.CP_CHASSIS_DOWN_COMMAND).violatesWriteMarkerDenylist());
         assertFalse(row(GateRow.CP_CHASSIS_UP_GATE, GateRow.CP_CHASSIS_UP_COMMAND).violatesWriteMarkerDenylist());
         assertTrue(row(GateRow.CP_CHASSIS_DOWN_GATE, GateRow.CP_CHASSIS_UP_COMMAND).violatesWriteMarkerDenylist());
-        assertTrue(row(GateRow.CP_CHASSIS_DOWN_GATE, "bash -lc 'vsenv 1 && clusterXL_admin down'").violatesWriteMarkerDenylist());
-        assertTrue(row(GateRow.CP_CHASSIS_DOWN_GATE, "bash -lc 'vsenv 0 && clusterXL_admin down -p'").violatesWriteMarkerDenylist());
+        assertTrue(row(GateRow.CP_CHASSIS_DOWN_GATE, CheckPointCommand.PREFIX + "vsenv 1 && clusterXL_admin down").violatesWriteMarkerDenylist());
+        assertTrue(row(GateRow.CP_CHASSIS_DOWN_GATE, CheckPointCommand.PREFIX + "vsenv 0 && clusterXL_admin down -p").violatesWriteMarkerDenylist());
         assertTrue(row("cp_failover_down_vsenv0_2", GateRow.CP_CHASSIS_DOWN_COMMAND).violatesWriteMarkerDenylist());
         // The bare and the vsenv <VSID> forms do not resolve to a chassis row.
-        assertFalse(resolve(fixture(), "bash -lc 'clusterXL_admin down'") instanceof GateResolution.Known);
+        assertFalse(resolve(fixture(), CheckPointCommand.PREFIX + "clusterXL_admin down") instanceof GateResolution.Known);
     }
 
     @Test
@@ -92,7 +93,7 @@ class VsxChassisFailoverGateTest {
             var row = rows.stream().filter(r -> r.gateId().equals(id)).findFirst().orElseThrow();
             assertEquals(1, row.maxFrequency().split(java.util.regex.Pattern.quote(GateRow.CP_VS0_RUN_READ_PURPOSE), -1).length - 1, id);
             assertFalse(row.maxFrequency().contains("VSX HA-mode chassis"), id);
-            assertTrue(row.canonicalCommandKey().startsWith("bash -lc 'vsenv 0 && "), id);
+            assertTrue(row.canonicalCommandKey().startsWith(CheckPointCommand.PREFIX + "vsenv 0 && "), id);
         }
         for (String id : List.of(GateRow.CP_CHASSIS_DOWN_GATE, GateRow.CP_CHASSIS_UP_GATE))
             assertFalse(rows.stream().filter(r -> r.gateId().equals(id)).findFirst().orElseThrow().maxFrequency()
@@ -119,7 +120,7 @@ class VsxChassisFailoverGateTest {
         for (String id : new java.util.ArrayList<String>() {{ addAll(VS0_RUN_READS);
                 add(GateRow.CP_CHASSIS_DOWN_GATE); add(GateRow.CP_CHASSIS_UP_GATE); }}) {
             String command = rows.stream().filter(r -> r.gateId().equals(id)).findFirst().orElseThrow().canonicalCommandKey();
-            assertTrue(body.contains("'" + command.replace("'", "''") + "'"), id + " matched by its exact command");
+            assertTrue(body.contains("'" + LegacyCpShellText.loginShell(command).replace("'", "''") + "'"), id + " matched by its exact command");
         }
         assertFalse(body.contains("cp_inventory_vsid_cphaprob_stat"), "per-VS rows are untouched");
     }

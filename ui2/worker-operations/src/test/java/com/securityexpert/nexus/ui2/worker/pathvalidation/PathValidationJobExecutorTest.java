@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.pathvalidation;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -174,8 +175,8 @@ class PathValidationJobExecutorTest {
         var h = new Harness(CP, "check_point", "ssh_exec", cpPhysical())
                 .ssh("203.0.113.10 via 192.0.2.2 dev eth2 src 192.0.2.1 uid 0\n    cache\n");
         h.run("dev-t04");
-        assertEquals(List.of("bash -lc 'ip -4 route get 203.0.113.10'"), h.sent);
-        verify(h.ssh).exec(any(), eq(new ExecSpec("bash -lc 'ip -4 route get 203.0.113.10'", true, 0,
+        assertEquals(List.of(CheckPointCommand.PREFIX + "ip -4 route get 203.0.113.10"), h.sent);
+        verify(h.ssh).exec(any(), eq(new ExecSpec(CheckPointCommand.PREFIX + "ip -4 route get 203.0.113.10", true, 0,
                 PathValidation.OUTPUT_LIMIT_BYTES)), any());
         assertEquals(1, h.preContacts.get());
         assertEquals("COMPLETED", h.finalState);
@@ -195,7 +196,7 @@ class PathValidationJobExecutorTest {
         var h = new Harness(vs, "check_point", "ssh_exec", new InventoryContext("2", List.of(), List.of()))
                 .ssh("Context is set to Virtual Device FW-TANGO-04_VS2 (ID 2).\n203.0.113.10 via 192.0.2.6 dev eth2\n");
         h.run("dev-t04");
-        assertEquals(List.of("bash -lc 'vsenv 2 && ip -4 route get 203.0.113.10'"), h.sent);
+        assertEquals(List.of(CheckPointCommand.PREFIX + "vsenv 2 && ip -4 route get 203.0.113.10"), h.sent);
         assertEquals("MISMATCH", h.recorded.get(0)[0]);
         assertEquals("NEXT_HOP_DIFFERS", h.recorded.get(0)[2]);
         h.assertNothingRawStored();

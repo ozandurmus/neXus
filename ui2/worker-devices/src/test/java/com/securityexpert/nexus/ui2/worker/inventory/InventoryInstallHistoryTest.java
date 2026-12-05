@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -68,10 +69,10 @@ class InventoryInstallHistoryTest {
         if (!failHistory) {
             scripted.put(InventoryReadPlan.CP_INSTALL_HISTORY, historyAnswer);
         }
-        scripted.put("bash -lc 'vsenv 0 && " + InventoryReadPlan.CP_FW_GETIFS + "'", "localhost eth0 192.0.2.20 255.255.255.0\n");
-        scripted.put("bash -lc 'vsenv 0 && " + InventoryReadPlan.CP_IP_ROUTE_SHOW + "'", "default via 192.0.2.1 dev eth0 proto 7\n");
-        scripted.put("bash -lc 'vsenv 0 && " + InventoryReadPlan.CP_CPHAPROB_STAT + "'", "Cluster is not enabled\n");
-        scripted.put("bash -lc 'vsenv 0 >/dev/null 2>&1 || true; " + InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF + "'", "");
+        scripted.put(CheckPointCommand.PREFIX + "vsenv 0 && " + InventoryReadPlan.CP_FW_GETIFS, "localhost eth0 192.0.2.20 255.255.255.0\n");
+        scripted.put(CheckPointCommand.PREFIX + "vsenv 0 && " + InventoryReadPlan.CP_IP_ROUTE_SHOW, "default via 192.0.2.1 dev eth0 proto 7\n");
+        scripted.put(CheckPointCommand.PREFIX + "vsenv 0 && " + InventoryReadPlan.CP_CPHAPROB_STAT, "Cluster is not enabled\n");
+        scripted.put(CheckPointCommand.PREFIX + "vsenv 0 >/dev/null 2>&1 || true; " + InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF, "");
         ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(scripted);
         var stored = new java.util.ArrayList<com.securityexpert.nexus.ui2.persistence.device.DeviceInstallEventRepository.Observed>();
         InventoryJobExecutor executor = new InventoryJobExecutor(

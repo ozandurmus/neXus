@@ -36,7 +36,8 @@ class CpSyslogMeasureGatesSchemaTest {
             try (var db = fixture.migrateConnection()) {
                 assertEquals("15", scalar(db, "select count(*) from gate_registry where gate_id like 'cp_syslog_measure_%' "
                         + "and sign_off_state='SIGNED_OFF' and action_class='read' and vendor='check_point' "
-                        + "and platform_role_scope='cp_gaia_gateway' and shell_context='expert' "
+                        + "and platform_role_scope='cp_gaia_gateway' "
+                        + "and shell_context = case when gate_id='cp_syslog_measure_ls_hcp' then 'expert_measure' else 'expert' end "
                         + "and transport_kind='SSH_EXEC' and timeout_s=30 and retry_rule='none' "
                         + "and max_frequency like 'phase A measurement only: at most twice per device, 24 h apart%'"));
                 for (var entry : fixtureRows.entrySet())

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.pathvalidation;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.util.List;
@@ -18,8 +19,8 @@ class PathValidationCommandTest {
 
     @Test
     void theFilledCommandsAreTheApprovedLiteralsWithTheValuesInPlace() {
-        assertEquals("bash -lc 'ip -4 route get 203.0.113.10'", PathValidation.cpRouteGet("203.0.113.10", Optional.empty()));
-        assertEquals("bash -lc 'vsenv 2 && ip -4 route get 203.0.113.10'",
+        assertEquals(CheckPointCommand.PREFIX + "ip -4 route get 203.0.113.10", PathValidation.cpRouteGet("203.0.113.10", Optional.empty()));
+        assertEquals(CheckPointCommand.PREFIX + "vsenv 2 && ip -4 route get 203.0.113.10",
                 PathValidation.cpRouteGet("203.0.113.10", Optional.of("2")));
         assertEquals("<test><routing><fib-lookup><virtual-router>vr-main</virtual-router><ip>203.0.113.10</ip></fib-lookup>"
                 + "</routing></test>", PathValidation.panFibLookup("vr-main", "203.0.113.10"));
@@ -61,7 +62,7 @@ class PathValidationCommandTest {
         for (PathValidation.Gate gate : PathValidation.GATES)
             assertEquals(gate.gateId(), PathValidation.resolve(gate, gates).orElseThrow().gateId());
         var forged = new PathValidation.Gate("path_validation_cp_route_get", "check_point", "cp_gaia_gateway", "expert",
-                "SSH_EXEC", "bash -lc 'ip -4 route show'");
+                "SSH_EXEC", CheckPointCommand.PREFIX + "ip -4 route show");
         assertTrue(PathValidation.resolve(forged, gates).isEmpty());
         assertTrue(PathValidation.resolve(PathValidation.CP_ROUTE_GET, key -> List.of()).isEmpty());
     }

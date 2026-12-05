@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.backup;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
@@ -64,8 +65,8 @@ final class ScriptedBackupTransport implements DeviceTransport {
         com.securityexpert.nexus.ui2.worker.transcript.JobTranscriptScope.add("ssh", "command", spec.command());
         commandsIssued.add(spec.command());
         String command = spec.command();
-        if (command.startsWith("bash -lc '") && command.endsWith("'")) {
-            command = command.substring(10, command.length() - 1).replace("'\"'\"'", "'");
+        if (command.startsWith(CheckPointCommand.PREFIX)) {
+            command = command.substring(CheckPointCommand.PREFIX.length());
         }
         if (BackupReadPlan.CP_SHOW_BACKUP_STATUS.equals(command) && !execOutputs.containsKey(spec.command())) {
             if (statusExecOverride != null) {

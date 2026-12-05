@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.jobs.supportbundle;
 
+import com.securityexpert.nexus.ui2.jobs.LegacyCpShellText;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -155,7 +156,7 @@ class CpSupportBundleHeavyGateTest {
         assertEquals(30, s6.size());
         for (GateRow r : s6) {
             assertTrue(sql.contains("('" + r.gateId() + "', 'check_point', '" + r.platformRoleScope() + "', '" + r.shellContext()
-                    + "', '" + r.transportKind() + "',\n     '" + r.canonicalCommandKey().replace("'", "''") + "',\n     '"
+                    + "', '" + r.transportKind() + "',\n     '" + LegacyCpShellText.phase1(r.canonicalCommandKey()).replace("'", "''") + "',\n     '"
                     + r.actionClass().id() + "', 'SIGNED_OFF', " + r.timeoutS() + ", 'none',"), r.gateId());
         }
         assertEquals(30, sql.split("'SIGNED_OFF'", -1).length - 1);
@@ -179,7 +180,7 @@ class CpSupportBundleHeavyGateTest {
             assertEquals(ActionClass.CLASS_0_READ, r.actionClass());
             assertEquals(30, r.timeoutS());
             assertTrue(sql.contains("('" + id + "', 'check_point', '" + r.platformRoleScope() + "', 'expert', 'SSH_EXEC',\n     '"
-                    + r.canonicalCommandKey() + "',\n     'read', 'SIGNED_OFF', 30, 'none',"), id);
+                    + LegacyCpShellText.phase1(r.canonicalCommandKey()) + "',\n     'read', 'SIGNED_OFF', 30, 'none',"), id);
         }
         // the log tail literal was not approved
         assertFalse(sql.contains("cpsdc.log"));

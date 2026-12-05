@@ -36,8 +36,8 @@ public final class CpSupportBundle {
     public static final String MANAGEMENT_SCOPE = "cp_multi_domain_server";
     public static final String SHELL = "expert";
 
-    /** CP_REMOTE_SHELL_NORMALIZATION_CONTRACT_2026_11_11.md 6.1 (same text as MdsExportPlan.CP_ENV). */
-    public static final String CP_ENV = "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ";
+    /** CP_REMOTE_SHELL_NORMALIZATION_CONTRACT_2026_11_11.md 6.1 (the one shared prefix, CheckPointCommand.PREFIX). */
+    public static final String CP_ENV = com.securityexpert.nexus.ui2.capability.CheckPointCommand.PREFIX;
 
     public static final String HCP_DIRECTORY = "/var/log/hcp/last";
     /** Same name form as the system-log HCP fetch; C7 takes only a name C6 printed in the same run. */

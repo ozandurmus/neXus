@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -222,7 +223,7 @@ class CpSpikeLayoutReviewJobExecutorTest {
     }
 
     private static String c5(String name) {
-        return "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/" + name + "/'";
+        return CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/" + name + "/";
     }
 
     // ------------------------------------------------------------------ tests

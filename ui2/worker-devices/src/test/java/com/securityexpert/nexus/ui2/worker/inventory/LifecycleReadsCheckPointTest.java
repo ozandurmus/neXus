@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -110,16 +111,16 @@ class LifecycleReadsCheckPointTest {
     }
 
     private static Map<String, String> vsxScript() {
-        String z = "bash -lc 'vsenv 0 && ";
+        String z = CheckPointCommand.PREFIX + "vsenv 0 && ";
         Map<String, String> m = new HashMap<>();
         m.put(InventoryReadPlan.CP_VSX_STAT, "ID | Type | Name\n0 | S | VS0\n");
-        m.put(z + InventoryReadPlan.CP_FW_GETIFS + "'", "localhost eth0 192.0.2.10 255.255.255.0\n");
-        m.put(z + InventoryReadPlan.CP_IP_ROUTE_SHOW + "'", "default via 192.0.2.1 dev eth0 proto 7\n");
-        m.put(z + InventoryReadPlan.CP_CPHAPROB_STAT + "'", "Cluster is not enabled\n");
-        m.put("bash -lc 'vsenv 0 >/dev/null 2>&1 || true; " + InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF + "'", "");
-        m.put(z + InventoryReadPlan.CP_IP_ADDR_SHOW_STATE_ONLY + "'",
+        m.put(z + InventoryReadPlan.CP_FW_GETIFS, "localhost eth0 192.0.2.10 255.255.255.0\n");
+        m.put(z + InventoryReadPlan.CP_IP_ROUTE_SHOW, "default via 192.0.2.1 dev eth0 proto 7\n");
+        m.put(z + InventoryReadPlan.CP_CPHAPROB_STAT, "Cluster is not enabled\n");
+        m.put(CheckPointCommand.PREFIX + "vsenv 0 >/dev/null 2>&1 || true; " + InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF, "");
+        m.put(z + InventoryReadPlan.CP_IP_ADDR_SHOW_STATE_ONLY,
                 "1: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 192.0.2.10/24 scope global eth0\n");
-        m.put(z + InventoryReadPlan.CP_IP_LINK_SHOW + "'", "");
+        m.put(z + InventoryReadPlan.CP_IP_LINK_SHOW, "");
         return m;
     }
 
@@ -170,8 +171,8 @@ class LifecycleReadsCheckPointTest {
                 Optional.of("Check Point 1570/1590 Appliances"));
     }
 
-    private static final String CPLIC = "bash -lc 'cplic print'";
-    private static final String CPLP = "bash -lc 'cplp list'";
+    private static final String CPLIC = CheckPointCommand.PREFIX + "cplic print";
+    private static final String CPLP = CheckPointCommand.PREFIX + "cplp list";
 
     private static Map<String, String> with(Map<String, String> base, String... kv) {
         Map<String, String> m = new HashMap<>(base);
@@ -194,7 +195,7 @@ class LifecycleReadsCheckPointTest {
                 Map.entry(gateway(), gatewayScript()), Map.entry(mds(), mdsScript()), Map.entry(spark(), sparkScript()),
                 Map.entry(gateway(), vsxScript()))) {
             Map<String, String> script = with(scenario.getValue(), CPLIC, "x", CPLP, "x", "cplic print", "x", "cplp list", "x",
-                    "show license", "x", "bash -lc 'vsenv 0 && cplic print'", "x", "bash -lc 'vsenv 0 && cplp list'", "x");
+                    "show license", "x", CheckPointCommand.PREFIX + "vsenv 0 && cplic print", "x", CheckPointCommand.PREFIX + "vsenv 0 && cplp list", "x");
             Run unset = run(script, scenario.getKey(), LifecycleReadSwitch.from(k -> null), Set.of(), false);
             Run off = run(script, scenario.getKey(), LifecycleReadSwitch.OFF, Set.of(), false);
             assertEquals(off.sent(), unset.sent());
@@ -243,10 +244,10 @@ class LifecycleReadsCheckPointTest {
 
     @Test
     void aVsxHostSendsTheVsenvZeroForms() {
-        Map<String, String> script = with(vsxScript(), "bash -lc 'vsenv 0 && cplic print'", "Host Expiration\n", "bash -lc 'vsenv 0 && cplp list'", "ID Patch\n");
+        Map<String, String> script = with(vsxScript(), CheckPointCommand.PREFIX + "vsenv 0 && cplic print", "Host Expiration\n", CheckPointCommand.PREFIX + "vsenv 0 && cplp list", "ID Patch\n");
         Run off = run(script, gateway(), LifecycleReadSwitch.OFF, Set.of(), false);
         Run on = run(script, gateway(), all(), Set.of(), false);
-        assertEquals(List.of("bash -lc 'vsenv 0 && cplic print'", "bash -lc 'vsenv 0 && cplp list'"), extra(on, off));
+        assertEquals(List.of(CheckPointCommand.PREFIX + "vsenv 0 && cplic print", CheckPointCommand.PREFIX + "vsenv 0 && cplp list"), extra(on, off));
         assertEquals(off.result(), on.result());
     }
 

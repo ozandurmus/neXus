@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import com.securityexpert.nexus.ui2.platform.OverwatchEnv;
 
 import java.time.Duration;
@@ -418,8 +419,8 @@ public final class InventoryCapabilityExecutor {
                 com.securityexpert.nexus.ui2.worker.transport.EndpointRuntime.yieldAtUnitBoundary();
                 // cp_vsx_interfaces_identical_to_physical: measured live (Product Owner, 2026-09-21) that
                 // chaining multiple "vsenv <vsid> ...; <read>;" segments for different VSIDs inside one
-                // shared bash -lc process (the batch) does not reliably re-scope every later read to its
-                // own VSID. Issuing one standalone "bash -lc 'vsenv <vsid> && ...'" process per VSID (as
+                // shared shell process (the batch) does not reliably re-scope every later read to its
+                // own VSID. Issuing one standalone prefixed "vsenv <vsid> && ..." command per VSID (as
                 // the Product Owner's own manual reproduction does) fixes that, but on a genuine ClusterXL
                 // member "fw getifs"/"ip addr show" itself was then measured, still live by the Product
                 // Owner, to report an internal VSX addressing scheme for a virtual system, not its real
@@ -1151,7 +1152,7 @@ public final class InventoryCapabilityExecutor {
                     "[INVENTORY_FALLBACK] cmd=\"{0}\" clish/empty ({1} chars); running bash fallback...",
                     command, output.length());
             long fbStart = System.currentTimeMillis();
-            ExecResult fallback = transport.exec(session, new ExecSpec("bash -lc '" + command + "'"), READ_TIMEOUT);
+            ExecResult fallback = transport.exec(session, new ExecSpec(CheckPointCommand.withEnvironment(command)), READ_TIMEOUT);
             long fbElapsed = System.currentTimeMillis() - fbStart;
             if (fallback instanceof ExecResult.Completed c && !c.output().isBlank() && !c.output().contains("not found")) {
                 LOG.log(System.Logger.Level.INFO,
@@ -1206,12 +1207,12 @@ public final class InventoryCapabilityExecutor {
     }
 
     private static String faultTolerantVsenv0(String read, boolean vsxHost) {
-        return vsxHost ? "bash -lc 'vsenv 0 >/dev/null 2>&1 || true; " + read + "'" : read;
+        return vsxHost ? CheckPointCommand.withEnvironment("vsenv 0 >/dev/null 2>&1 || true; " + read) : read;
     }
 
     /** cp_cluster_vip_never_observed_in_fleet: identical to {@link #execOutput}, except the exec channel
      * requests a pseudo-terminal -- some vendor report commands (measured: cphaprob's cluster-interface read)
-     * produce nothing at all without one. No bash-lc fallback here: a pty-requiring command that still fails
+     * produce nothing at all without one. No login-shell fallback here: a pty-requiring command that still fails
      * under a pty is not helped by a plain, non-pty bash retry. */
     private String execOutputPty(TransportSession session, String command, boolean preferInteractiveShell) {
         if (preferInteractiveShell) {
@@ -1349,11 +1350,11 @@ public final class InventoryCapabilityExecutor {
 
     /**
      * cp_vsx_interfaces_identical_to_physical: {@code vsenv} is a shell function defined by the Expert
-     * profile, not a binary -- it only exists in a login shell, which is why this whole batch is wrapped
-     * in one {@code bash -lc '...'}. This batch now only carries the physical-context reads: chaining
+     * profile, not a binary -- it exists only once the Check Point profile is sourced, which is why this whole batch
+     * is preceded by {@link CheckPointCommand#PREFIX}. This batch now only carries the physical-context reads: chaining
      * multiple {@code vsenv <vsid>} context switches for DIFFERENT VSIDs inside that same shared shell
      * process was measured live (Product Owner, 2026-09-21) to not reliably re-scope every later read to
-     * its own VSID. Per-VSID reads run instead as their own standalone {@code bash -lc} process each
+     * its own VSID. Per-VSID reads run instead as their own standalone prefixed command each
      * (see {@link InventoryReadPlan#checkPointVsidSteps}), matching the Product Owner's own manual
      * reproduction, which gets correct, distinct output per VSID every time.
      */
@@ -1365,7 +1366,7 @@ public final class InventoryCapabilityExecutor {
         sb.append("echo \"===NEXUS_SECTION:ha===\"; ").append(prefix).append(InventoryReadPlan.CP_CPHAPROB_STAT).append("; ");
         sb.append("echo \"===NEXUS_SECTION:vip===\"; ").append(prefix).append(InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF).append("; ");
         sb.append("echo \"===NEXUS_SECTION:END===\"");
-        return "bash -lc '" + sb + "'";
+        return CheckPointCommand.withEnvironment(sb.toString());
     }
 
     static Map<String, String> parseBatchSections(String output) {

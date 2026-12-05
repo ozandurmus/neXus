@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.time.Duration;
 import java.util.Optional;
 import java.util.UUID;
@@ -99,8 +100,8 @@ public final class DiagnosticJobExecutor {
                 || "gaia_embedded".equals(read.get().platformRoleScope());
             String command=read.get().command();
             if (!interactive && "cp_gaia_gateway".equals(read.get().platformRoleScope())
-                    && !command.startsWith("bash -lc "))
-                command="bash -lc '"+command.replace("'", "'\"'\"'")+"'";
+                    && !CheckPointCommand.isNormalized(command))
+                command=CheckPointCommand.withEnvironment(command);
             var spec=cpview ? new ExecSpec(command,false,0,com.securityexpert.nexus.ui2.platform.CpviewProjection.MAX_BYTES)
                 : new ExecSpec(command,true);
             var result=interactive ? ssh.execInteractive(session,spec,Duration.ofSeconds(read.get().timeoutSeconds()))

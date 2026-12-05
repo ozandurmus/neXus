@@ -451,7 +451,7 @@ public class DeviceCompositionConfiguration {
     }
 
     /** Mirrors {@code worker.backup.BackupCapabilities.checkPointMdsExport} and {@code MdsExportPlan.LITERALS} exactly (V61). */
-    private static final String MDS_CP_ENV = "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ";
+    private static final String MDS_CP_ENV = com.securityexpert.nexus.ui2.capability.CheckPointCommand.PREFIX;
     static final List<String> MDS_EXPORT_LITERALS = List.of("clish -c 'show version all'", "df -P /var/log", "mkdir -p %s",
             MDS_CP_ENV + "mdsstat > %s/mdsstat.txt 2>&1", "clish -c 'show configuration' > %s/gaia_config.txt",
             MDS_CP_ENV + "cplic print -x > %s/cplic.txt 2>&1", "netstat -rn > %s/netstat.txt", "uname -a > %s/uname.txt",

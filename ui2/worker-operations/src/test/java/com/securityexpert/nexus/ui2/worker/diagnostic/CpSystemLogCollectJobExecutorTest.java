@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -155,10 +156,10 @@ class CpSystemLogCollectJobExecutorTest {
                 assertEquals(CpSpikeLayoutReview.LS_SPIKE_MAX_BYTES, spec.outputLimitBytes());
                 return spikeListingResult != null ? spikeListingResult : new ExecResult.Completed(spikeListing, spikeExit);
             }
-            String c5Prefix = "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/";
-            if (spec.command().startsWith(c5Prefix) && spec.command().endsWith("/'") && spikeListing != null) {
+            String c5Prefix = CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/";
+            if (spec.command().startsWith(c5Prefix) && spec.command().endsWith("/") && spikeListing != null) {
                 assertEquals(CpSpikeLayoutReview.LS_SPIKE_DIR_MAX_BYTES, spec.outputLimitBytes());
-                String name = spec.command().substring(c5Prefix.length(), spec.command().length() - 2);
+                String name = spec.command().substring(c5Prefix.length(), spec.command().length() - 1);
                 spikeDirectoriesListed.add(name);
                 String listing = spikeDirectories.get(name);
                 return listing == null ? new ExecResult.Completed("", 2) : new ExecResult.Completed(listing, 0);
@@ -1247,7 +1248,7 @@ class CpSystemLogCollectJobExecutorTest {
     }
 
     private static List<String> c4AndC5(Harness h) {
-        return h.device.commands.stream().filter(c -> c.startsWith("bash -lc 'ls -lgo") && c.contains("spike_detective/")).toList();
+        return h.device.commands.stream().filter(c -> c.startsWith(CheckPointCommand.PREFIX + "ls -lgo") && c.contains("spike_detective/")).toList();
     }
 
     /** The stored archive of one file row, decrypted: tar member name to bytes, in archive order. */
