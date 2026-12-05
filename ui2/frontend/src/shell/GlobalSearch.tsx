@@ -10,6 +10,8 @@ import { MONO, m3 } from "../theme/m3Theme";
 import { Icon } from "./Icon";
 import { StatePanel, isRestricted, VendorBadge } from "./States";
 import { setListSearchTerm, useListSearchState } from "./listSearch";
+import { NAV_LEAVES, groupOfLeaf, leafLocked, leafShown, type NavSessionGrants } from "./navModel";
+import { useSession } from "../auth/SessionContext";
 import { handleInAppLinkClick, navigateTo } from "./urlParams";
 import { globalSearch, listDevices, type DeviceSummary, type GlobalSearchResponse, type IpSearchGroup } from "../auth/adminApi";
 
@@ -17,15 +19,33 @@ import { globalSearch, listDevices, type DeviceSummary, type GlobalSearchRespons
 interface Hit { readonly kind: "device" | "cluster" | "vs" | "screen"; readonly label: string; readonly sub: string; readonly href: string; readonly vendor?: string | null }
 interface DisplayHit { readonly group: "Devices" | "Screens" | "Settings" | "Evidence" | "Interfaces" | "Routes" | "Policy objects"; readonly label: string; readonly sub: string; readonly href: string; readonly vendor?: string | null }
 
-const SCREENS: Hit[] = [
-  ["Overview", "overview"], ["Devices", "inventory"], ["Compliance", "compliance"],
-  ["Backups", "backups"], ["Operations", "operations"], ["Administration", "administration"],
-].map(([label, id]) => ({ kind: "screen" as const, label, sub: "Screen", href: `?screen=${id}` }));
+/** At most this many screens come first; the rest is counted in a caption, never silently dropped. */
+const MAX_SCREEN_HITS = 5;
 
-function hits(devices: readonly DeviceSummary[], term: string): Hit[] {
+/**
+ * Every navigation screen whose label holds the term, in nav order, for the session's planes: the nav model owns what
+ * screens exist and who sees them (planes only, no role token). A locked page is listed and marked, never hidden.
+ */
+function screenHits(term: string, session: NavSessionGrants | null): Hit[] {
+  const out: Hit[] = [];
+  const seen = new Set<string>();
+  for (const leaf of NAV_LEAVES) {
+    if (!leaf.label.toLowerCase().includes(term) || !leafShown(leaf, session?.permissions, "") || seen.has(leaf.href)) continue;
+    seen.add(leaf.href);
+    const where = groupOfLeaf(leaf.id)?.label ?? "Screen";
+    out.push({ kind: "screen", label: leaf.label, sub: leafLocked(leaf, session) ? `${where} · locked` : where, href: leaf.href });
+  }
+  return out;
+}
+
+interface LocalHits { readonly list: Hit[]; readonly moreScreens: number }
+
+function hits(devices: readonly DeviceSummary[], term: string, session: NavSessionGrants | null): LocalHits {
   const t = term.trim().toLowerCase();
-  if (!t) return [];
-  const out: Hit[] = SCREENS.filter((s) => s.label.toLowerCase().includes(t));
+  if (!t) return { list: [], moreScreens: 0 };
+  const screens = screenHits(t, session);
+  const out: Hit[] = screens.slice(0, MAX_SCREEN_HITS);
+  const moreScreens = Math.max(0, screens.length - MAX_SCREEN_HITS);
   const clusters = new Map<string, DeviceSummary>();
   for (const d of devices) {
     const fields = [d.hostname, d.serial_number, d.model, d.software_version, d.management_ip, d.cluster_member_ref, d.platform_family];
@@ -46,7 +66,7 @@ function hits(devices: readonly DeviceSummary[], term: string): Hit[] {
     out.push({ kind: "cluster", label: ref, sub: "Cluster", vendor: d.vendor_hint, href: `?screen=inventory&cluster_ref=${encodeURIComponent(ref)}` });
   }
   const seen = new Set<string>();
-  return out.filter((h) => (seen.has(h.kind + h.label) ? false : (seen.add(h.kind + h.label), true))).slice(0, 10);
+  return { list: out.filter((h) => (seen.has(h.kind + h.label) ? false : (seen.add(h.kind + h.label), true))).slice(0, 10), moreScreens };
 }
 
 /** How many devices in the loaded list match the term, by the same fields the device hits use. */
@@ -124,8 +144,10 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
   }, []);
-  const results = useMemo(() => hits(devices ?? [], term), [devices, term]);
-  const entries = useMemo(() => grouped(results, remote), [results, remote]);
+  const session = useSession();
+  const local = useMemo(() => hits(devices ?? [], term, session), [devices, term, session]);
+  const entries = useMemo(() => grouped(local.list, remote), [local, remote]);
+  const moreScreens = remote?.counts ? 0 : local.moreScreens;
   const deviceTotal = useMemo(() => matchingDeviceCount(devices ?? [], term), [devices, term]);
   useEffect(() => { setSelected(0); }, [term, remote]);
   const showMore = async (group: IpSearchGroup) => {
@@ -206,6 +228,11 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
                 <Typography noWrap variant="caption" sx={{ color: m3.onSurfaceVar, display: "block" }}>{emphasis(h.sub, term)}</Typography>
               </Box>
             </Link>)}
+              {group === "Screens" && moreScreens > 0 && (
+                <Typography data-more-screens variant="caption" sx={{ display: "block", px: 1.5, py: 0.5, color: m3.onSurfaceVar }}>
+                  +{moreScreens} more {moreScreens === 1 ? "screen" : "screens"}, refine the search
+                </Typography>
+              )}
               {group === "Devices" && deviceTotal > 0 && (
                 <Link href={`?screen=inventory&device_search=${encodeURIComponent(term.trim())}`} underline="none" data-see-all-devices
                   onClick={(e) => { if (filtersList) { e.preventDefault(); setOpen(false); } }}
