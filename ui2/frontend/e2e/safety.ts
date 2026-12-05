@@ -79,7 +79,7 @@ export function failingAlerts(alerts: readonly RenderedAlert[]): RenderedAlert[]
   return alerts.filter(alert => isErrorAlert(alert.className) && !isStatedOperationalWarning(alert));
 }
 
-/** The top-bar PlatformHealthIndicator as rendered in the DOM (`[data-platform-health]`). */
+/** The rail-footer PlatformHealthIndicator as rendered in the DOM (`[data-platform-health]`). */
 export type RenderedPlatformHealth = {
   readonly state: string | null;
   readonly ariaLabel: string | null;
@@ -92,7 +92,7 @@ export type RenderedPlatformSummary = {
   readonly text: string;
 };
 
-/** Snapshot of Administration > Platform status and the top-bar health indicator for e2e assertions. */
+/** Snapshot of Administration > Platform status and the rail-footer health indicator for e2e assertions. */
 export type PlatformStatusSnapshot = {
   readonly hasPanel: boolean;
   readonly hasStorageSection: boolean;
@@ -120,7 +120,7 @@ function isReasonStated(reason: string): boolean {
 }
 
 /**
- * Checks the top-bar PlatformHealthIndicator (`[data-platform-health]`).
+ * Checks the rail-footer PlatformHealthIndicator (`[data-platform-health]`).
  * Returns a privacy-safe violation classification (never raw text), or `null` when valid:
  *  - `ok` with a stated non-UNKNOWN reason passes;
  *  - `degraded` (WARN/ATTENTION) with a stated reason passes;
@@ -141,7 +141,7 @@ export function platformHealthIndicatorViolation(indicator: RenderedPlatformHeal
  * Checks Administration > Platform status as a whole. Every violation message is a static classification
  * (no raw page text or identities). Passes when:
  *  - the panel and its Storage and Service pods sections are rendered;
- *  - the top-bar health indicator is present and healthy (`ok`) or WARN/ATTENTION (`degraded`) with a stated reason;
+ *  - the rail-footer health indicator is present and healthy (`ok`) or WARN/ATTENTION (`degraded`) with a stated reason;
  *  - no error-severity, unmarked, or reasonless alert is present;
  *  - an UNKNOWN observation (service pods UNKNOWN, observation time UNKNOWN, or UNKNOWN summary) is never presented as healthy;
  *  - when service pods are available, the inline health summary matches the indicator and states a reason;
@@ -201,7 +201,7 @@ export function platformStatusViolations(snapshot: PlatformStatusSnapshot): stri
           violations.push("Platform status summary reports healthy (OK) alongside UNKNOWN");
         }
         if ((indicatorState === "ok" || indicatorState === "degraded") && summaryState !== indicatorState) {
-          violations.push("Platform status summary disagrees with the top-bar health indicator");
+          violations.push("Platform status summary disagrees with the rail-footer health indicator");
         }
       }
     }

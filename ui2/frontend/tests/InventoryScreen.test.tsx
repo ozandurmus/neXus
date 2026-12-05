@@ -773,7 +773,7 @@ describe("One search box (PO, 2026-09-24)", () => {
     render(withTheme(<><GlobalSearch /><InventoryScreen /></>));
     await waitFor(() => expect(screen.getByText("FW-BRAVO-02")).toBeInTheDocument());
     const input = screen.getByRole("textbox", { name: "Search devices, settings and evidence" });
-    expect(input).toHaveAttribute("placeholder", "Filter this list, or search everything…");
+    expect(input).toHaveAttribute("placeholder", "Filter list or search…");
     fireEvent.change(input, { target: { value: "192.0.2" } });
     expect(screen.queryByText("FW-BRAVO-02")).toBeNull();
     expect(screen.getAllByText("FW-ALPHA-01").length).toBeGreaterThan(0);

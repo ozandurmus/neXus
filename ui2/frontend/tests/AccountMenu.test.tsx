@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { TopAppBar } from "../src/shell/TopAppBar";
+import { RailFooter } from "../src/shell/RailFooter";
 import { SessionContext } from "../src/auth/SessionContext";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -11,7 +11,7 @@ function mountBar(displayName = "aiview") {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url === "/project-plan"
     ? { deployed_commit: "0123456789abcdef", deployed_at: new Date().toISOString() } : url === "/notifications" ? { notifications: [] } : {}), { status: 200 })));
   return render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={{ displayName, roleTokens: ["role:compliance_admin", "role:replay_viewer"],
-    permissions: [], onSignOut: vi.fn() }}><TopAppBar /></SessionContext.Provider></ThemeProvider>);
+    permissions: [], onSignOut: vi.fn() }}><RailFooter compact={false} /></SessionContext.Provider></ThemeProvider>);
 }
 
 it("shows the aiview persona by its own word, not as Compliance Admin (B7)", () => {
@@ -20,7 +20,7 @@ it("shows the aiview persona by its own word, not as Compliance Admin (B7)", () 
   expect(screen.queryByText("Compliance Admin")).toBeNull();
 });
 
-it("keeps the time-zone note and the build stamp out of the bar and in the account menu (B7)", async () => {
+it("keeps the time-zone note and the build stamp out of the footer row and in the account menu (B7)", async () => {
   mountBar();
   expect(screen.queryByText(/Times in GMT\+3/)).toBeNull();
   expect(screen.queryByText(/^Build /)).toBeNull();
@@ -32,18 +32,25 @@ it("keeps the time-zone note and the build stamp out of the bar and in the accou
   expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
 });
 
-it("carries no logo and no SX badge: search and account controls only (brand area 2026-11-13)", () => {
+it("holds the colour mode and the wall display in the account menu (shell redesign 2026-12-05)", async () => {
+  mountBar();
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const menu = await screen.findByRole("menu", { name: "Account" });
+  expect(within(menu).getByRole("menuitem", { name: /Switch to (dark|light) mode/ })).toBeInTheDocument();
+  expect(within(menu).getByRole("menuitem", { name: "Open the wall display" })).toHaveAttribute("href", expect.stringContaining("wall=1"));
+});
+
+it("the footer holds no logo and no SX badge (brand area 2026-11-13)", () => {
   const { container } = mountBar();
   expect(screen.queryByRole("img", { name: "Overwatch" })).toBeNull();
   expect(container.querySelector("[data-brand]")).toBeNull();
   expect(screen.queryByText("SX")).toBeNull();
-  expect(screen.getByRole("textbox", { name: "Search devices, settings and evidence" })).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Account menu" })).toBeInTheDocument();
 });
 
 it("shows a directory user by the account name alone, with initials from that name (never the bind DN)", () => {
   mountBar("jdoe");
-  expect(screen.getByRole("button", { name: "Account menu" })).toHaveTextContent(/^JD$/);
+  expect(screen.getByRole("button", { name: "Account menu" })).toHaveTextContent(/^JDjdoe/);
   expect(screen.getByText("jdoe")).toBeInTheDocument();
   expect(screen.queryByText(/CN=|OU=|DC=/)).toBeNull();
   expect(screen.queryByText("CN")).toBeNull();

@@ -6,6 +6,8 @@ tile stays only on the sign-in screen and the browser tab icon; B3 = both fixed 
 "Read-only evidence · class 0") are removed. Frontend presentation only. Builds on
 [NAVIGATION_REDESIGN_2026_11_12.md](NAVIGATION_REDESIGN_2026_11_12.md).
 
+**Amendment 2026-12-05 (PO approved, see [FABLE_SHELL_REDESIGN_2026_12_05.md](FABLE_SHELL_REDESIGN_2026_12_05.md)):** the top app bar is removed. The sidebar header is 56 px; search sits under the logo in the sidebar and account controls in the sidebar footer. One logo per layout is unchanged; the wall display keeps its own 44 px bar with the wordmark.
+
 The proposal as it was put to the Product Owner follows. The mockup (`brand-area-mockup-1112.html`) was kept in the
 session notes, outside the repository.
 

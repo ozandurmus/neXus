@@ -54,7 +54,7 @@ describe("the UI 2.0 shell navigation", () => {
     const logos = screen.getAllByRole("img", { name: "Overwatch" });
     expect(logos).toHaveLength(1);
     expect(logos[0]).toHaveAttribute("data-brand", "wordmark");
-    expect(screen.getByRole("navigation", { name: "Primary" })).toContainElement(logos[0]);
+    expect(document.querySelector("[data-shell-rail]")).toContainElement(logos[0]);
     expect(container.querySelectorAll("[data-brand]")).toHaveLength(1);
     expect(screen.queryByText("SX")).toBeNull();
     expect(container.querySelector("img")).toBeNull();
@@ -66,6 +66,11 @@ describe("the UI 2.0 shell navigation", () => {
     expect(marks).toHaveLength(1);
     expect(marks[0]).toHaveAttribute("data-brand", "wordmark");
     expect(screen.queryByText("SX")).toBeNull();
+  });
+  it("has no top bar in the standard view: the shell is the rail alone", () => {
+    const { container } = render(<App />);
+    expect(container.querySelector("header")).toBeNull();
+    expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
   });
   it("does not present non-interactive search text in the app bar", () => {
     render(<App />);
@@ -91,7 +96,7 @@ describe("the UI 2.0 shell navigation", () => {
   it("opens the drawer only below the width rule, with every entry of the same model, and closes it again", () => {
     narrow();
     render(<App />);
-    const rail = screen.getByRole("navigation", { name: "Primary" });
+    const rail = document.querySelector<HTMLElement>("[data-shell-rail]")!;
     expect(within(rail).getByRole("img", { name: "Overwatch" })).toHaveAttribute("data-brand", "mark");
     fireEvent.click(within(rail).getByRole("button", { name: "Open navigation" }));
 

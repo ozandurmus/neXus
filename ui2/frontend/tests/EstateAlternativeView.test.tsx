@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
 import { resetSharedApiCache } from "../src/auth/adminApi";
@@ -615,15 +615,15 @@ describe("Alternative Estate view, slice 1", () => {
     stubViewport(1280);
     render(<App />);
 
-    // Standard view by default: left NavigationRail is present, View switch has Standard pressed
+    // Standard view by default: the left rail is present and the shell has no View switch any more (shell redesign 2026-12-05).
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
-    const viewSwitch = screen.getByRole("group", { name: "View" });
-    expect(within(viewSwitch).getByRole("button", { name: "Standard" })).toHaveAttribute("aria-pressed", "true");
-    expect(within(viewSwitch).getByRole("button", { name: "Estate" })).toHaveAttribute("aria-pressed", "false");
+    expect(screen.queryByRole("group", { name: "View" })).toBeNull();
+    expect(window.localStorage.getItem("nx.view")).toBeNull();
+    cleanup();
 
-    // Switch to Estate view
-    fireEvent.click(within(viewSwitch).getByRole("button", { name: "Estate" }));
-    expect(window.localStorage.getItem("nx.view")).toBe("estate");
+    // A viewer whose stored view is Estate still lands in the Estate shell, which has its own switch back.
+    window.localStorage.setItem("nx.view", "estate");
+    render(<App />);
     expect(document.documentElement.dataset.view).toBe("estate");
 
     // Shift brief renders in Estate shell without the standard left rail
@@ -768,16 +768,15 @@ describe("Alternative Estate view, slice 1", () => {
     expect(await within(dossier).findByRole("table", { name: "Cluster failover pre-checks" })).toBeInTheDocument();
   });
 
-  it("opens the Estate Backups lens screen directly when switching View to Estate from ?screen=backups in dark mode", async () => {
+  it("opens the Estate Backups lens screen directly for a stored Estate view from ?screen=backups in dark mode", async () => {
     window.localStorage.setItem("nx.mode", "dark");
     window.history.replaceState(null, "", "/?screen=backups");
     vi.stubGlobal("fetch", stubEstateApiFetch());
     stubViewport(1280);
+    window.localStorage.setItem("nx.view", "estate");
     render(<App />);
 
     expect(document.documentElement.dataset.theme).toBe("dark");
-    const viewSwitch = screen.getByRole("group", { name: "View" });
-    fireEvent.click(within(viewSwitch).getByRole("button", { name: "Estate" }));
 
     expect(window.location.search).toBe("?screen=backups");
     const backupsScreen = await screen.findByTestId("estate-backups-screen");

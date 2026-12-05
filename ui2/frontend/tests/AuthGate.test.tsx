@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSession } from "../src/auth/SessionContext";
 import { AuthGate } from "../src/auth/AuthGate";
 import { listDevices, resetSharedApiCache, responsesAreMasked } from "../src/auth/adminApi";
-import { TopAppBar } from "../src/shell/TopAppBar";
+import { RailFooter } from "../src/shell/RailFooter";
 import { m3Theme } from "../src/theme/m3Theme";
 
 function jsonResponse(status: number, body: unknown, headers?: HeadersInit): Response {
@@ -245,7 +245,7 @@ describe("AuthGate", () => {
     render(
       <AuthGate>
         <ThemeProvider theme={m3Theme}>
-          <TopAppBar />
+          <RailFooter compact={false} />
         </ThemeProvider>
       </AuthGate>,
     );
@@ -253,7 +253,8 @@ describe("AuthGate", () => {
     expect(await screen.findByText("aiview · names masked")).toBeInTheDocument();
     expect(responsesAreMasked()).toBe(true);
 
-    fireEvent.click(screen.getByRole("button", { name: "Sign out" }));
+    fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Sign out" }));
     await screen.findByLabelText("Username");
     expect(responsesAreMasked()).toBe(false);
 

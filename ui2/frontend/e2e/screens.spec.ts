@@ -18,7 +18,8 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
       await settleReads();
       const tree = page.getByRole("navigation", { name: "Management policies" });
       // The tree lives in the scope bar's picker, closed on arrival.
-      const trigger = page.locator('button[aria-haspopup="dialog"]');
+      // The rail's Search button also has aria-haspopup="dialog"; it is not the policy picker.
+      const trigger = page.locator('button[aria-haspopup="dialog"]:not([aria-label="Search"])');
       const openPicker = async () => { if (await tree.count() === 0) { await trigger.click(); await settleReads(); } };
       if (await trigger.count() === 0) {
         await expect(page.getByRole("status", { name: "No policy snapshot" })).toBeVisible();

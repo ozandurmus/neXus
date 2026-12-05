@@ -3,6 +3,7 @@ import Box from "@mui/material/Box";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
 import Menu from "@mui/material/Menu";
+import Popover from "@mui/material/Popover";
 import MenuItem from "@mui/material/MenuItem";
 import Tooltip from "@mui/material/Tooltip";
 import useMediaQuery from "@mui/material/useMediaQuery";
@@ -12,6 +13,9 @@ import type { ScreenId } from "./types";
 import { NexusMark } from "../brand/NexusMark";
 import { NexusWordmark } from "../brand/NexusWordmark";
 import { useSession } from "../auth/SessionContext";
+import { GlobalSearch } from "./GlobalSearch";
+import { RailFooter } from "./RailFooter";
+import { useListSearchState } from "./listSearch";
 import { readPreference, writePreference } from "./preference";
 import { handleInAppLinkClick, useLocationSearch } from "./urlParams";
 import {
@@ -34,7 +38,9 @@ import {
  *   expanded list itself.
  *
  * The logo is shown once, at the top of whichever rendering is in view (brand area 2026-11-13): the wordmark on the
- * expanded sidebar and in the drawer, the X mark alone where only icons fit. The top bar carries none.
+ * expanded sidebar and in the drawer, the X mark alone where only icons fit. There is no top bar any more
+ * (FABLE_SHELL_REDESIGN_2026_12_05.md): the rail has three fixed zones, a header with the logo and the search under it, the
+ * scrolling menu, and a pinned footer (health, notifications, account) rendered once per layout.
  *
  * Exactly one entry is the current page (`aria-current="page"`): the page itself, not its group. Folding changes
  * density only, never the entry set (D-NAV2). What is listed follows the session's plane list (the server decides
@@ -45,8 +51,8 @@ export const EXPANDED_BY_DEFAULT_PX = 1600;
 export const SIDEBAR_PX = 248;
 export const FOLDED_PX = 56;
 
-/** The header band that holds the logo: as tall as the top app bar, so the logo and the search field share a centre line. */
-const BRAND_BAND_PX = 64;
+/** The fixed header that holds the logo (and the fold button). */
+const RAIL_HEADER_PX = 56;
 
 const COLLAPSED_KEY = "nx.rail.collapsed";
 
@@ -145,6 +151,8 @@ export function NavigationRail({ active }: { readonly active: ScreenId }) {
   });
   const collapsed = foldChoice ?? !roomy;
   const setCollapsed = (next: boolean) => { setFoldChoice(next); writePreference(COLLAPSED_KEY, next ? "1" : "0"); };
+  const [searchAnchor, setSearchAnchor] = useState<HTMLElement | null>(null);
+  const { term: searchTerm } = useListSearchState();
   const [menu, setMenu] = useState<{ readonly anchor: HTMLElement; readonly groupId: string } | null>(null);
 
   const session = useSession();
@@ -195,52 +203,75 @@ export function NavigationRail({ active }: { readonly active: ScreenId }) {
   }
 
   const frame = { flex: "none", bgcolor: m3.surface, position: "sticky", top: 0, alignSelf: "flex-start", height: "100vh", boxSizing: "border-box",
-    overflowY: "auto", overflowX: "hidden", display: "flex", flexDirection: "column" } as const;
+    overflow: "visible", display: "flex", flexDirection: "column", borderRight: `1px solid ${m3.outlineVar}` } as const;
+  const menuScroll = { flex: 1, minHeight: 0, overflowY: "auto", overflowX: "hidden" } as const;
 
   return (
     <>
-      {iconsOnly ? (
-        // The sidebar stays in view on a long page (sticky, one viewport tall); a window shorter than the list scrolls it.
-        <Box component="nav" aria-label="Primary" data-nav-layout={wide ? "folded" : "narrow"}
-          onClick={(e) => { handleInAppLinkClick(e); }}
-          sx={{ ...frame, width: FOLDED_PX, pb: 2, alignItems: "center", gap: 0.75 }}>
-          {/* The logo where there is no room for the word: the X alone, on the top bar's centre line. */}
-          <Box data-brand-slot sx={{ height: BRAND_BAND_PX, flex: "none", display: "grid", placeItems: "center", mb: -0.75 }}><NexusMark size={28} /></Box>
-          {wide && (
-            <Tooltip title="Expand menu: show the labels" placement="right">
-              <IconButton aria-label="Expand menu" aria-pressed onClick={() => setCollapsed(false)}
-                sx={{ width: 32, height: 32, borderRadius: "8px", border: `1px solid ${m3.outlineVar}`, color: m3.onSurfaceVar, mb: 0.5 }}>
-                <Icon name="chevron-right" size={18} />
-              </IconButton>
-            </Tooltip>
-          )}
-          {!wide && (
-            <Tooltip title="Open navigation: every screen with its name" placement="right">
-              <IconButton aria-label="Open navigation" onClick={() => setDrawerOpen(true)}
-                sx={{ width: 40, height: 40, borderRadius: "10px", bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, color: m3.primary, mb: 0.5 }}>
-                <Icon name="menu" size={20} />
-              </IconButton>
-            </Tooltip>
-          )}
-          {iconItems}
-        </Box>
-      ) : (
-        <Box component="nav" aria-label="Primary" data-nav-layout="expanded"
-          onClick={(e) => { handleInAppLinkClick(e); }}
-          sx={{ ...frame, width: SIDEBAR_PX, px: 1, pb: 2 }}>
-          {/* The one logo of the shell: the wordmark, its left edge on the entries' icons, on the top bar's centre line. */}
-          <Box data-brand-slot sx={{ display: "flex", alignItems: "center", flex: "none", height: BRAND_BAND_PX, pl: 1.5, pr: 0.5 }}>
-            <NexusWordmark height={22} />
-            <Tooltip title="Collapse menu: icons only" placement="right">
-              <IconButton aria-label="Collapse menu" aria-pressed={false} onClick={() => setCollapsed(true)}
-                sx={{ ml: "auto", width: 32, height: 32, borderRadius: "8px", border: `1px solid ${m3.outlineVar}`, color: m3.onSurfaceVar }}>
-                <Icon name="chevron-left" size={18} />
-              </IconButton>
-            </Tooltip>
-          </Box>
-          <NavList entries={entries} activeId={activeId} session={session} openGroup={openGroup} onToggle={onToggle} />
-        </Box>
-      )}
+      <Box component="aside" data-shell-rail sx={{ ...frame, width: iconsOnly ? FOLDED_PX : SIDEBAR_PX }}>
+        {iconsOnly ? (
+          <>
+            {/* The logo where there is no room for the word: the X alone. */}
+            <Box data-brand-slot sx={{ height: RAIL_HEADER_PX, flex: "none", display: "grid", placeItems: "center" }}><NexusMark size={28} /></Box>
+            <Box sx={{ flex: "none", display: "flex", flexDirection: "column", alignItems: "center", gap: 0.5, pb: 0.75 }}>
+              {wide && (
+                <Tooltip title="Expand menu: show the labels" placement="right">
+                  <IconButton aria-label="Expand menu" aria-pressed onClick={() => setCollapsed(false)}
+                    sx={{ width: 32, height: 32, borderRadius: "8px", border: `1px solid ${m3.outlineVar}`, color: m3.onSurfaceVar }}>
+                    <Icon name="chevron-right" size={18} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              {!wide && (
+                <Tooltip title="Open navigation: every screen with its name" placement="right">
+                  <IconButton aria-label="Open navigation" onClick={() => setDrawerOpen(true)}
+                    sx={{ width: 40, height: 40, borderRadius: "10px", bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, color: m3.primary }}>
+                    <Icon name="menu" size={20} />
+                  </IconButton>
+                </Tooltip>
+              )}
+              <Tooltip title="Search" placement="right">
+                <IconButton aria-label="Search" aria-haspopup="dialog" aria-expanded={Boolean(searchAnchor)}
+                  onClick={(e: MouseEvent<HTMLElement>) => setSearchAnchor(e.currentTarget)}
+                  sx={{ position: "relative", width: 40, height: 32, borderRadius: "16px", color: m3.onSurfaceVar, "&:hover": { bgcolor: m3.sc } }}>
+                  <Icon name="search" size={20} />
+                  {searchTerm.trim() && <Box component="span" aria-hidden data-search-active
+                    sx={{ position: "absolute", top: 4, right: 8, width: 7, height: 7, borderRadius: "50%", bgcolor: m3.primary }} />}
+                </IconButton>
+              </Tooltip>
+            </Box>
+            <Box component="nav" aria-label="Primary" data-nav-layout={wide ? "folded" : "narrow"} onClick={(e) => { handleInAppLinkClick(e); }}
+              sx={{ ...menuScroll, display: "flex", flexDirection: "column", alignItems: "center", gap: 0.75, pb: 1 }}>
+              {iconItems}
+            </Box>
+          </>
+        ) : (
+          <>
+            {/* The one logo of the shell: the wordmark, its left edge on the entries' icons. */}
+            <Box data-brand-slot sx={{ display: "flex", alignItems: "center", flex: "none", height: RAIL_HEADER_PX, pl: 2.5, pr: 1.5 }}>
+              <NexusWordmark height={22} />
+              <Tooltip title="Collapse menu: icons only" placement="right">
+                <IconButton aria-label="Collapse menu" aria-pressed={false} onClick={() => setCollapsed(true)}
+                  sx={{ ml: "auto", width: 32, height: 32, borderRadius: "8px", border: `1px solid ${m3.outlineVar}`, color: m3.onSurfaceVar }}>
+                  <Icon name="chevron-left" size={18} />
+                </IconButton>
+              </Tooltip>
+            </Box>
+            <Box data-search-slot sx={{ flex: "none", px: 1, pb: 1 }}><GlobalSearch /></Box>
+            <Box component="nav" aria-label="Primary" data-nav-layout="expanded" onClick={(e) => { handleInAppLinkClick(e); }}
+              sx={{ ...menuScroll, px: 1, pb: 1 }}>
+              <NavList entries={entries} activeId={activeId} session={session} openGroup={openGroup} onToggle={onToggle} />
+            </Box>
+          </>
+        )}
+        <RailFooter compact={iconsOnly} />
+      </Box>
+
+      <Popover open={Boolean(searchAnchor)} anchorEl={searchAnchor} onClose={() => setSearchAnchor(null)}
+        anchorOrigin={{ vertical: "top", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "left" }}
+        slotProps={{ paper: { sx: { width: 320, p: 1, overflow: "visible", bgcolor: m3.scLowest } } }}>
+        <GlobalSearch autoFocus />
+      </Popover>
 
       <Menu anchorEl={menu?.anchor ?? null} open={Boolean(menu && menuGroup)} onClose={() => setMenu(null)}
         anchorOrigin={{ vertical: "top", horizontal: "right" }} transformOrigin={{ vertical: "top", horizontal: "left" }}

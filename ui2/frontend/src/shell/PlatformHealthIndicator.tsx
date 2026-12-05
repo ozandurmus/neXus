@@ -6,6 +6,7 @@ import { getSystemPods, type PodStatusView, type PodsView } from "../auth/adminA
 import { PRODUCT_NAME, PRODUCT_SHORT } from "../brand/product";
 import { NAV_LEAVES, leafLocked, leafShown, type NavSessionGrants } from "./navModel";
 import { plural } from "./plural";
+import { Icon } from "./Icon";
 
 /**
  * neXus' own health in the top bar (PO 2026-11-13 amendment of navigation decisions F1/F2). Platform status became an
@@ -183,7 +184,7 @@ const WORDS: Record<PlatformHealthState, string> = { ok: "OK", degraded: "degrad
 const REFRESH_MS = 60_000;
 
 /** The presentation alone, so a test can render each state without a server. */
-export function PlatformHealthBadge({ health, linkable }: { readonly health: PlatformHealth; readonly linkable: boolean }) {
+export function PlatformHealthBadge({ health, linkable, compact = false }: { readonly health: PlatformHealth; readonly linkable: boolean; readonly compact?: boolean }) {
   const quiet = health.state === "ok";
   const dot = health.state === "ok" ? m3.success : health.state === "degraded" ? m3.warning : m3.error;
   const ink = quiet ? m3.onSurfaceVar : health.state === "degraded" ? m3.warningInk : m3.criticalInk;
@@ -192,22 +193,24 @@ export function PlatformHealthBadge({ health, linkable }: { readonly health: Pla
   return (
     <Tooltip title={linkable ? `${health.reason} Open Platform status.` : health.reason}>
       <Box {...linkProps} role={linkable ? undefined : "status"} aria-label={label} data-platform-health={health.state}
-        sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, flex: "none", height: 28, px: quiet ? 0.75 : 1.25,
+        sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, flex: "none", height: 28, px: compact ? 0.5 : quiet ? 0.75 : 1.25, minWidth: compact ? 28 : undefined, justifyContent: "center",
               borderRadius: "14px", textDecoration: "none", whiteSpace: "nowrap", fontSize: 12, fontWeight: quiet ? 500 : 600,
               letterSpacing: "0.01em", color: ink,
               bgcolor: quiet ? "transparent" : health.state === "degraded" ? m3.warningContainer : m3.errorContainer,
               cursor: linkable ? "pointer" : "default", outlineOffset: 2,
               "&:hover": linkable ? { bgcolor: quiet ? m3.sc : undefined, textDecoration: "none" } : undefined }}>
-        <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: dot, flex: "none",
-          opacity: quiet ? 0.8 : 1 }} />
-        <span>{quiet ? PRODUCT_SHORT : `${PRODUCT_SHORT} ${WORDS[health.state]}`}</span>
+        {(!compact || quiet) && <Box component="span" aria-hidden sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: dot, flex: "none",
+          opacity: quiet ? 0.8 : 1 }} />}
+        {compact
+          ? (quiet ? null : <Icon name={health.state === "degraded" ? "warning" : "x-circle"} size={16} />)
+          : <span>{quiet ? PRODUCT_SHORT : `${PRODUCT_SHORT} ${WORDS[health.state]}`}</span>}
       </Box>
     </Tooltip>
   );
 }
 
 /** Reads the status on mount, every minute while the page is visible, and when it is shown again; nothing until the first answer. */
-export function PlatformHealthIndicator({ session }: { readonly session: NavSessionGrants }) {
+export function PlatformHealthIndicator({ session, compact = false }: { readonly session: NavSessionGrants; readonly compact?: boolean }) {
   const [health, setHealth] = useState<PlatformHealth | null>(null);
   useEffect(() => {
     let alive = true;
@@ -225,5 +228,5 @@ export function PlatformHealthIndicator({ session }: { readonly session: NavSess
     return () => { alive = false; clearInterval(timer); document.removeEventListener("visibilitychange", onVisible); };
   }, []);
   if (!health) return null;
-  return <PlatformHealthBadge health={health} linkable={canOpenPlatformStatus(session)} />;
+  return <PlatformHealthBadge health={health} linkable={canOpenPlatformStatus(session)} compact={compact} />;
 }
