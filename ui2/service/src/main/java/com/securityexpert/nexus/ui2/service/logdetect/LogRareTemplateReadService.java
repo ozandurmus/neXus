@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.ProvisionalTemplate;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateDayRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateExamplePointer;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateFindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateWindowRow;
@@ -52,6 +53,11 @@ public final class LogRareTemplateReadService {
     public static final int MAX_LIMIT = 200;
     public static final int MAX_DEVICES_SHOWN = 50;
     public static final int MAX_FINDINGS_SHOWN = 50;
+    /** "Show an example" (design section 9): up to three pointers, at most one per device (section 8.3 keeps three per bucket). */
+    public static final int MAX_EXAMPLES = 3;
+    public static final String EXAMPLES_OK = "OK";
+    public static final String EXAMPLES_NO_STORED_POINTER = "NO_STORED_POINTER";
+    public static final String EXAMPLES_NOT_MEASURED = "NOT_MEASURED";
     static final int FINDINGS_FETCH = 500;
     /** Trend: the second half of the window against the first, by this ratio (PROVISIONAL; the design gives no number). */
     static final int TREND_RATIO_NUM = 3;
@@ -450,10 +456,48 @@ public final class LogRareTemplateReadService {
         t.put("findings_total_is_lower_bound", findings.size() >= FINDINGS_FETCH);
         t.put("findings_more", findings.size() - findingList.size());
         t.put("findings_more_text", findings.size() > findingList.size() ? "+" + (findings.size() - findingList.size()) + " more" : null);
+        putExamples(t, version, source, templateId, from, today);
         body.put("template", t);
         body.put("summary", devices == 0 ? "The template was not carried by any device in the window" : devices + " devices over "
                 + cov.indexedDays() + " indexed days");
         return Answer.ok(body);
+    }
+
+    /**
+     * The example pointers of the template: at most {@link #MAX_EXAMPLES}, newest first, one per device. Pointers only; the
+     * line behind one is read by the client through the masked log read path and is never part of this answer. A failed read
+     * is {@code NOT_MEASURED} (UNKNOWN), never an empty list that would read as "no example".
+     */
+    private void putExamples(Map<String, Object> t, String version, String source, String templateId, LocalDate from, LocalDate today) {
+        List<Map<String, Object>> examples = new ArrayList<>();
+        String state;
+        try {
+            List<TemplateExamplePointer> found = templates.templateExamplePointers(version, source, templateId, from, today,
+                    MAX_EXAMPLES);
+            List<TemplateExamplePointer> shown = new ArrayList<>();
+            Set<String> seen = new TreeSet<>();
+            for (TemplateExamplePointer p : found) {
+                if (shown.size() < MAX_EXAMPLES && seen.add(p.deviceId())) shown.add(p);
+            }
+            Map<String, String> names = shown.isEmpty() ? Map.of()
+                    : deviceNames.names(shown.stream().map(TemplateExamplePointer::deviceId).toList());
+            for (TemplateExamplePointer p : shown) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("device", names.get(p.deviceId()));
+                m.put("source", p.sourceKey());
+                m.put("day", p.day().toString());
+                m.put("chunk_id", p.pointer().chunkId());
+                m.put("offset", p.pointer().offset());
+                m.put("length", p.pointer().length());
+                examples.add(m);
+            }
+            state = examples.isEmpty() ? EXAMPLES_NO_STORED_POINTER : EXAMPLES_OK;
+        } catch (RuntimeException e) {
+            examples.clear();
+            state = EXAMPLES_NOT_MEASURED;
+        }
+        t.put("examples", examples);
+        t.put("examples_state", state);
     }
 
     /** A device by its opaque id and its name; the masking layer replaces the name by a pseudonym for aiview. */

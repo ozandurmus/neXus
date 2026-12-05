@@ -273,6 +273,27 @@ class InMemoryLogTemplateRepository implements LogTemplateRepository {
     }
 
     @Override
+    public List<TemplateExamplePointer> templateExamplePointers(String version, String sourceKey, String templateId, LocalDate from,
+            LocalDate toExclusive, int limit) {
+        Map<String, CountRow> newest = new TreeMap<>();
+        Comparator<CountRow> order = Comparator.comparing(CountRow::bucketStart).thenComparing(CountRow::lastLineTime)
+                .thenComparing(CountRow::countId, Comparator.reverseOrder());
+        for (CountRow c : counts) {
+            LocalDate d = c.bucketStart().toLocalDate();
+            if (c.catalogVersion().equals(version) && c.sourceKey().equals(sourceKey) && c.templateId().equals(templateId)
+                    && !d.isBefore(from) && d.isBefore(toExclusive) && !c.pointers().isEmpty()) {
+                newest.merge(c.deviceId(), c, (a, b) -> order.compare(a, b) >= 0 ? a : b);
+            }
+        }
+        return newest.values().stream()
+                .sorted(Comparator.comparing(CountRow::bucketStart).thenComparing(CountRow::lastLineTime).reversed()
+                        .thenComparing(CountRow::deviceId))
+                .limit(limit)
+                .map(c -> new TemplateExamplePointer(c.deviceId(), c.sourceKey(), c.bucketStart().toLocalDate(), c.pointers().get(0)))
+                .toList();
+    }
+
+    @Override
     public List<String> devicesWithCounts(String version, String sourceKey, LocalDate day) {
         return counts.stream().filter(c -> c.catalogVersion().equals(version) && c.sourceKey().equals(sourceKey)
                 && c.bucketStart().toLocalDate().equals(day)).map(CountRow::deviceId).distinct().sorted().toList();

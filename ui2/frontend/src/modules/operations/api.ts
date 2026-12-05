@@ -1101,7 +1101,25 @@ export interface LogRareFinding extends LogRareDevice {
   readonly window_day: string;
 }
 
+/**
+ * One example pointer of a template ("Show an example", design section 9): a masked device name, the source, the device-local day and
+ * the pointer into a stored chunk. Never a line: the line is read through the masked log read path.
+ */
+export interface LogTemplateExample {
+  readonly device: string | null;
+  readonly source: string;
+  readonly day: string;
+  readonly chunk_id: string;
+  readonly offset: number;
+  readonly length: number;
+}
+
+/** OK; NO_STORED_POINTER (counted, no pointer stored); NOT_MEASURED (the read failed: UNKNOWN, never "no example"). */
+export type LogTemplateExamplesState = "OK" | "NO_STORED_POINTER" | "NOT_MEASURED";
+
 export interface LogRareTemplateDetail extends LogRareTemplate {
+  readonly examples: readonly LogTemplateExample[];
+  readonly examples_state: LogTemplateExamplesState;
   readonly rare: boolean | null;
   readonly other_devices: number | null;
   readonly rare_reason: string | null;

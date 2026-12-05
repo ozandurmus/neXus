@@ -10,11 +10,11 @@ import { m3Theme } from "../src/theme/m3Theme";
  * Administration > Notifications and logging > Rare log events (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9).
  * Synthetic data only: opaque template ids, vocabulary forms and FW-TANGO-NN pseudonyms, never a log line.
  */
-const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn() }));
+const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn(), read: vi.fn() }));
 
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
-  return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked };
+  return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked, getSystemLogText: api.read };
 });
 
 const T1 = `t${"1".padStart(31, "0")}`;
@@ -49,8 +49,19 @@ const detail: LogRareDetailAnswer = {
     devices_total: 52, devices_more: 50, devices_more_text: "+50 more",
     findings: [{ finding_id: "f".repeat(32), device_id: "dev-001", hostname: "FW-TANGO-04", severity: "ATTENTION", score: 41.5, review_state: "OPEN", window_day: "2026-11-18" }],
     findings_total: 1, findings_total_is_lower_bound: false, findings_more: 0, findings_more_text: null,
+    examples: [
+      { device: "FW-TANGO-04", source: "cp_messages", day: "2026-11-18", chunk_id: "chunk-a", offset: 100, length: 80 },
+      { device: "FW-JULIET-06", source: "cp_messages", day: "2026-11-17", chunk_id: "chunk-b", offset: 200, length: 80 },
+      { device: "FW-BRAVO-02", source: "cp_messages", day: "2026-11-15", chunk_id: "chunk-c", offset: 300, length: 80 },
+    ],
+    examples_state: "OK",
   },
 };
+
+/** Masked synthetic page (FW-TANGO-04, 192.0.2.x). */
+const page = (text: string, masked = true) => ({
+  text, masked_text: null, masked, source: "cp_messages", offset: 0, next_offset: text.length, eof: true, lines: 1, mask_rules: "logmask-v8",
+});
 
 function mount() {
   return render(<ThemeProvider theme={m3Theme}><LogRareEventsPanel /></ThemeProvider>);
@@ -61,6 +72,7 @@ describe("LogRareEventsPanel", () => {
     api.list.mockReset().mockResolvedValue(okAnswer);
     api.one.mockReset().mockResolvedValue(detail);
     api.masked.mockReset().mockReturnValue(false);
+    api.read.mockReset().mockImplementation(async (chunk: string) => page(`link down on FW-TANGO-04 192.0.2.7 (${chunk})\nnext line\n`));
   });
   afterEach(() => vi.unstubAllGlobals());
 
@@ -98,6 +110,58 @@ describe("LogRareEventsPanel", () => {
     expect(detailBox).toHaveTextContent("Rare: 1 other device(s) of 20 carried it");
     fireEvent.click(screen.getByRole("button", { name: `Hide devices of ${T1}` }));
     expect(screen.queryByTestId(`rare-detail-${T1}`)).toBeNull();
+  });
+
+  const openDetail = async () => {
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: `Show devices of ${T1}` }));
+    await screen.findByTestId(`rare-detail-${T1}`);
+  };
+
+  it("reads no line before the click, then up to three masked first lines labelled with device, day and source", async () => {
+    await openDetail();
+    expect(api.read).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole("button", { name: "Show an example" }));
+    await screen.findByText("link down on FW-TANGO-04 192.0.2.7 (chunk-a)");
+    await screen.findByText("link down on FW-TANGO-04 192.0.2.7 (chunk-b)");
+    await screen.findByText("link down on FW-TANGO-04 192.0.2.7 (chunk-c)");
+    expect(api.read).toHaveBeenCalledTimes(3);
+    expect(api.read).toHaveBeenCalledWith("chunk-a", { offset: 100, limit: 1024, unmasked: false });
+    for (const call of api.read.mock.calls) expect(call[1].unmasked).toBe(false);
+    expect(document.body.textContent).not.toContain("next line");
+    const lines = screen.getAllByTestId("template-example-line");
+    expect(lines).toHaveLength(3);
+    expect(lines[0]).toHaveTextContent("FW-TANGO-04 · 2026-11-18");
+    expect(lines[1]).toHaveTextContent("FW-JULIET-06 · 2026-11-17");
+    expect(lines[0]).toHaveTextContent("syslog-view chunk-a offset=100 limit=1024");
+    expect(within(lines[0]).getByRole("button", { name: "Copy command" })).toBeInTheDocument();
+    expect(screen.getByTestId("template-example-summary")).toHaveTextContent("3 example lines shown of 3 pointers");
+  });
+
+  it("refuses a page the server did not mask and says expired and not-found per example", async () => {
+    api.read.mockImplementation(async (chunk: string) => {
+      if (chunk === "chunk-a") return page("raw-looking line\n", false);
+      if (chunk === "chunk-b") throw { status: 410, body: { error: "SYSTEM_LOG_CHUNK_PRUNED" } };
+      return page("");
+    });
+    await openDetail();
+    fireEvent.click(screen.getByRole("button", { name: "Show an example" }));
+    await screen.findByText("MASKING_NOT_APPLIED: could not be read");
+    await screen.findByText(/evidence expired \(the chunk was removed by retention\); the template keeps its counts/);
+    await screen.findByText("line not found at this offset");
+    expect(document.body.textContent).not.toContain("raw-looking line");
+    expect(screen.getByTestId("template-example-summary")).toHaveTextContent("0 example lines shown of 3 pointers");
+  });
+
+  it.each([
+    ["NO_STORED_POINTER", "no pointer to a line is stored"],
+    ["NOT_MEASURED", "this is not \"no example\""],
+  ] as const)("%s names the reason and offers no button or read", async (state, word) => {
+    api.one.mockResolvedValue({ ...detail, template: { ...detail.template!, examples: [], examples_state: state } });
+    await openDetail();
+    expect(screen.getByTestId("template-example-reason")).toHaveTextContent(word);
+    expect(screen.queryByRole("button", { name: "Show an example" })).toBeNull();
+    expect(api.read).not.toHaveBeenCalled();
   });
 
   it("re-reads the list when the window changes", async () => {

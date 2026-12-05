@@ -26,6 +26,7 @@ import { lineDeviceTime, lineSeverity, windowWords, type LineSeverity } from "./
 import { gapKindLabel, jobStateWord, statusWord } from "../shell/presenters";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
+import type { LogFocusRequest } from "./LogViewerFocus";
 
 /**
  * Device > Logs (DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 14). Everything here is read from the service's
@@ -50,6 +51,11 @@ const SOURCE_LABELS: Record<string, string> = {
   cp_mq_mng_elg: "mq_mng.elg", cp_spike_log: "spike log", cp_spike_csv: "spike csv", pan_system: "system", pan_config: "config",
   cp_sar_daily: "sar (daily)", cp_hcp_report: "HCP report", cp_spike_data: "Spike data", cp_crash_listing: "Crash listing",
 };
+
+/** A chunk id shortened for a sentence; the full id stays in the pointer. */
+function shortChunkId(chunkId: string): string {
+  return chunkId.length > 14 ? `${chunkId.slice(0, 12)}…` : chunkId;
+}
 
 export function sourceLabel(key: string): string {
   return SOURCE_LABELS[key] ?? key;
@@ -300,7 +306,14 @@ function CollectionStateCard({ state, data, latest, onRefresh, collectAction }: 
   );
 }
 
-export function DeviceLogsPanel({ deviceId, vendorHint }: { readonly deviceId: string; readonly vendorHint?: string | null }) {
+export function DeviceLogsPanel({ deviceId, vendorHint, focus, onFocusHandled }: {
+  readonly deviceId: string;
+  readonly vendorHint?: string | null;
+  /** A request to show one line (chunk and offset) of this device, from a finding's evidence line; see `LogViewerFocus.tsx`. */
+  readonly focus?: LogFocusRequest | null;
+  /** Called once the viewer has accepted the request (it keeps it until its chunk list has arrived). */
+  readonly onFocusHandled?: () => void;
+}) {
   const sources = useFetchOnMount<SystemLogSources>(() => getSystemLogSources(deviceId), describe);
   // Wrapped so "no job on record" (null) is told apart from "not read yet" (no data).
   const latestJob = useFetchOnMount<{ readonly job: LatestCollection | null }>(() => latestCollection(deviceId, vendorHint).then((job) => ({ job })), describe);
@@ -391,7 +404,7 @@ export function DeviceLogsPanel({ deviceId, vendorHint }: { readonly deviceId: s
       </Stack>
     );
   }
-  return <LogsBody key={deviceId} deviceId={deviceId} data={sources.data} latest={latest} onRefresh={refreshAll}
+  return <LogsBody key={deviceId} deviceId={deviceId} data={sources.data} latest={latest} onRefresh={refreshAll} focus={focus} onFocusHandled={onFocusHandled}
     collectAction={collectButton} outcomeBanner={outcomeBanner}
     emptyState={sub.kind === "stored" ? undefined : <CollectionStateCard state={sub} data={sources.data} latest={latest} onRefresh={refreshAll} />} />;
 }
@@ -435,8 +448,10 @@ function TextToggle({ pressed, label, onClick, expands = false, children }: {
   );
 }
 
-function LogsBody({ deviceId, data, latest, onRefresh, collectAction, outcomeBanner, emptyState }: {
+function LogsBody({ deviceId, data, latest, onRefresh, collectAction, outcomeBanner, emptyState, focus, onFocusHandled }: {
   readonly deviceId: string; readonly data: SystemLogSources; readonly latest: LatestCollection | null; readonly onRefresh: () => void;
+  readonly focus?: LogFocusRequest | null;
+  readonly onFocusHandled?: () => void;
   readonly collectAction?: React.ReactNode;
   readonly outcomeBanner?: React.ReactNode;
   /** Collected but nothing stored, or every source failed: this card takes the place of the line viewer. */
@@ -448,8 +463,16 @@ function LogsBody({ deviceId, data, latest, onRefresh, collectAction, outcomeBan
   const otherSources = data.sources.filter((s) => !(LINE_SOURCES as readonly string[]).includes(s.source_key));
   const lineSources = data.sources.filter((s) => (LINE_SOURCES as readonly string[]).includes(s.source_key));
   // The viewer's state lives here, above the tabs, so a look at Collection health and back costs no reload and loses no filter.
-  const vm = useLogViewer(deviceId, lineSources);
+  const vm = useLogViewer(deviceId, lineSources, focus ?? null, onFocusHandled);
   const [view, setView] = useState<number>(VIEW.lines);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // A request to show an evidence line brings the viewer's tab and the viewer itself into view (the findings sit above it).
+  useEffect(() => {
+    if (!focus) return;
+    setView(VIEW.lines);
+    rootRef.current?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.token]);
   const [jumpReq, setJumpReq] = useState<{ readonly id: string; readonly seq: number } | null>(null);
   const jump = useCallback((id: string) => {
     setView(VIEW.health);
@@ -465,7 +488,7 @@ function LogsBody({ deviceId, data, latest, onRefresh, collectAction, outcomeBan
     // One layout for Check Point and Palo Alto (the source set is the only difference). The lines are the content
     // (PO 2026-10-20): one summary line, one attention sentence, then the viewer on its own tab with the room; the
     // gaps, crash files, HCP reports and other collection sit on the Collection health tab and never squeeze it.
-    <Stack spacing={1.5} data-testid="device-logs" sx={{ containerType: "inline-size", minWidth: 0, flex: 1, minHeight: 0 }}>
+    <Stack ref={rootRef} spacing={1.5} data-testid="device-logs" sx={{ containerType: "inline-size", minWidth: 0, flex: 1, minHeight: 0 }}>
       {/* UI review 2026-11-05, B5 (R-17): one status line -- the facts, the attention words and the actions -- so the
           viewer below keeps the height; every detail is on hover or on Collection health. */}
       <Box sx={{ display: "flex", alignItems: "center", flexWrap: "wrap", columnGap: 1.5, rowGap: 0.5 }}>
@@ -800,6 +823,8 @@ function RunDetails({ data }: { readonly data: SystemLogSources }) {
 
 interface TextState {
   readonly chunkId: string | null;
+  /** The byte offset the first loaded line starts at: 0 for a page read from the start, the evidence offset for a focused page. */
+  readonly startOffset: number;
   readonly lines: readonly string[];
   /** Parallel to `lines` on an unmasked page: each line's masked projection from the server; empty on a masked page. */
   readonly maskedLines: readonly string[];
@@ -813,7 +838,7 @@ interface TextState {
   readonly capped: boolean;
 }
 
-const EMPTY_TEXT: TextState = { chunkId: null, lines: [], maskedLines: [], nextOffset: 0, eof: false, masked: null, maskRules: null, loading: false, error: null, capped: false };
+const EMPTY_TEXT: TextState = { chunkId: null, startOffset: 0, lines: [], maskedLines: [], nextOffset: 0, eof: false, masked: null, maskRules: null, loading: false, error: null, capped: false };
 
 function splitLines(text: string): string[] {
   if (text === "") return [];
@@ -838,9 +863,20 @@ interface LogViewerModel {
   readonly text: TextState;
   readonly loadPage: (target: SystemLogChunk, offset: number, replace: boolean) => void;
   readonly searchWholeRun: (target: SystemLogChunk) => void;
+  /** The evidence line a finding asked this viewer to show, once its page is loaded; null when none (or after another chunk is chosen). */
+  readonly focusMark: FocusMark | null;
+  /** A request whose chunk is not in the stored list of its source: the viewer says so instead of showing an empty chunk. */
+  readonly focusMiss: FocusMark | null;
+  readonly clearFocusMiss: () => void;
+  readonly clearFocusMark: () => void;
 }
 
-function useLogViewer(deviceId: string, sources: readonly SystemLogSource[]): LogViewerModel {
+/** The place of an evidence line: its chunk, its byte offset and the request token (a new click is a new token). */
+interface FocusMark { readonly chunkId: string; readonly offset: number; readonly token: number }
+
+function useLogViewer(
+  deviceId: string, sources: readonly SystemLogSource[], focus: LogFocusRequest | null = null, onFocusHandled?: () => void,
+): LogViewerModel {
   const [source, setSource] = useState<string | null>(() => (sources.find((s) => s.stored.chunks > 0) ?? sources[0])?.source_key ?? null);
   const [chunks, setChunks] = useState<readonly SystemLogChunk[] | null>(null);
   const [chunksError, setChunksError] = useState<string | null>(null);
@@ -851,18 +887,26 @@ function useLogViewer(deviceId: string, sources: readonly SystemLogSource[]): Lo
   const [unmasked, setUnmasked] = useState(false);
   const [text, setText] = useState<TextState>(EMPTY_TEXT);
   const requestSeq = useRef(0);
+  // The source the held chunk list belongs to: right after a source switch the old list is still held for one render.
+  const [chunksSource, setChunksSource] = useState<string | null>(null);
+  const [pending, setPending] = useState<LogFocusRequest | null>(null);
+  const [focusMark, setFocusMark] = useState<FocusMark | null>(null);
+  const [focusMiss, setFocusMiss] = useState<FocusMark | null>(null);
+  // The focused page to load as soon as its chunk is the selected one (a chunk change loads page 0 otherwise).
+  const focusTarget = useRef<FocusMark | null>(null);
 
   // The chunks of the selected source (newest first from the server); the days and the chunk list derive from them.
   useEffect(() => {
     if (!source) return;
     let cancelled = false;
     setChunks(null);
+    setChunksSource(null);
     setChunksError(null);
     setDay(null);
     setChunkId(null);
     setText(EMPTY_TEXT);
     getSystemLogChunks(deviceId, source)
-      .then((r) => { if (!cancelled) setChunks(r.chunks); })
+      .then((r) => { if (!cancelled) { setChunks(r.chunks); setChunksSource(source); } })
       .catch((err: unknown) => { if (!cancelled) setChunksError(describe(err)); });
     return () => { cancelled = true; };
   }, [deviceId, source]);
@@ -883,7 +927,7 @@ function useLogViewer(deviceId: string, sources: readonly SystemLogSource[]): Lo
 
   const loadPage = useCallback((target: SystemLogChunk, offset: number, replace: boolean) => {
     const seq = ++requestSeq.current;
-    setText((prev) => ({ ...(replace ? EMPTY_TEXT : prev), chunkId: target.chunk_id, loading: true, error: null }));
+    setText((prev) => ({ ...(replace ? { ...EMPTY_TEXT, startOffset: offset } : prev), chunkId: target.chunk_id, loading: true, error: null }));
     getSystemLogText(target.chunk_id, { offset, unmasked })
       .then((page) => {
         if (seq !== requestSeq.current) return;
@@ -894,7 +938,7 @@ function useLogViewer(deviceId: string, sources: readonly SystemLogSource[]): Lo
           const mergedMasked = page.masked ? [] : [...(replace ? [] : prev.maskedLines), ...pageLines.map((_, i) => pageMasked[i] ?? "")];
           const capped = merged.length >= MAX_LOADED_LINES;
           return {
-            chunkId: target.chunk_id, lines: merged, maskedLines: mergedMasked, nextOffset: page.next_offset,
+            chunkId: target.chunk_id, startOffset: replace ? offset : prev.startOffset, lines: merged, maskedLines: mergedMasked, nextOffset: page.next_offset,
             eof: page.eof, masked: page.masked, maskRules: page.mask_rules, loading: false, error: null, capped,
           };
         });
@@ -930,7 +974,7 @@ function useLogViewer(deviceId: string, sources: readonly SystemLogSource[]): Lo
           eof = page.eof || nextOffset <= prevOffset;
           const capped = lines.length >= MAX_LOADED_LINES;
           setText({
-            chunkId: target.chunk_id, lines, maskedLines, nextOffset, eof,
+            chunkId: target.chunk_id, startOffset: sameChunk ? text.startOffset : 0, lines, maskedLines, nextOffset, eof,
             masked: page.masked, maskRules: page.mask_rules, loading: !eof && !capped, error: null, capped,
           });
           if (capped) break;
@@ -947,16 +991,60 @@ function useLogViewer(deviceId: string, sources: readonly SystemLogSource[]): Lo
     })();
   }, [text, unmasked]);
 
-  // First page of the selected chunk, again whenever the chunk or the masked/unmasked choice changes.
+  // First page of the selected chunk, again whenever the chunk or the masked/unmasked choice changes. A chunk chosen for an evidence
+  // line (and the same chunk read again after the masked/unmasked switch) starts at that line instead: the same masked read path.
   useEffect(() => {
-    if (!chunk || chunk.pruned) { setText(EMPTY_TEXT); return; }
+    if (!chunk || chunk.pruned) { setText(EMPTY_TEXT); setFocusMark(null); focusTarget.current = null; return; }
+    const wanted = focusTarget.current ?? (focusMark && focusMark.chunkId === chunk.chunk_id ? focusMark : null);
+    focusTarget.current = null;
+    if (wanted && wanted.chunkId === chunk.chunk_id) {
+      setFocusMark(wanted);
+      loadPage(chunk, wanted.offset, true);
+      return;
+    }
+    setFocusMark(null);
     loadPage(chunk, 0, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [chunk?.chunk_id, chunk?.pruned, loadPage]);
 
+  // A new request is taken over at once (the parent may drop it); it waits here until the chunk list of its source has arrived.
+  useEffect(() => {
+    if (!focus) return;
+    setPending(focus);
+    setFocusMiss(null);
+    if (focus.source && focus.source !== source && sources.some((s) => s.source_key === focus.source)) setSource(focus.source);
+    onFocusHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.token]);
+  useEffect(() => {
+    if (!pending || !chunks || chunksSource !== source) return;
+    const waitingForSource = pending.source !== null && pending.source !== source && sources.some((s) => s.source_key === pending.source);
+    if (waitingForSource) return;
+    setPending(null);
+    const target = chunks.find((c) => c.chunk_id === pending.chunkId);
+    if (!target) {
+      // Pruned and expired chunks are not in the list: say so, never leave an empty viewer that reads as "no lines".
+      focusTarget.current = null;
+      setFocusMark(null);
+      setFocusMiss({ chunkId: pending.chunkId, offset: pending.offset, token: pending.token });
+      return;
+    }
+    const mark = { chunkId: target.chunk_id, offset: pending.offset, token: pending.token };
+    setFocusMiss(null);
+    setDay(target.log_day);
+    setChunkId(target.chunk_id);
+    if (chunk?.chunk_id === target.chunk_id) {
+      // Already the selected chunk: no chunk change will load it, so load the focused page now.
+      if (!target.pruned) { setFocusMark(mark); loadPage(target, mark.offset, true); }
+    } else {
+      focusTarget.current = mark;
+    }
+  }, [pending, chunks, chunksSource, source, sources, chunk, loadPage]);
+
   return {
     source, setSource, chunks, chunksError, day, setDay, days, dayChunks, chunkId, setChunkId, chunk,
     chunkIndex: dayChunks.findIndex((c) => c.chunk_id === chunkId), filter, setFilter, level, setLevel, unmasked, setUnmasked, text, loadPage, searchWholeRun,
+    focusMark, focusMiss, clearFocusMiss: () => setFocusMiss(null), clearFocusMark: () => setFocusMark(null),
   };
 }
 
@@ -1192,7 +1280,16 @@ function highlightRanges(text: string, ranges: readonly (readonly [number, numbe
  * is a word with a colour); a filter match is marked (on the real value when a pseudonym matched in the unmasked view).
  * Neither is ever invented.
  */
-function RawLine({ line, maskedLine, needle, wrap }: { readonly line: string; readonly maskedLine?: string | null; readonly needle: string; readonly wrap: boolean }) {
+function RawLine({ line, maskedLine, needle, wrap, focusToken }: {
+  readonly line: string; readonly maskedLine?: string | null; readonly needle: string; readonly wrap: boolean;
+  /** Set on the evidence line a finding asked for: it is highlighted and scrolled into view (a new token scrolls again). */
+  readonly focusToken?: number;
+}) {
+  const rowRef = useRef<HTMLDivElement>(null);
+  const focused = focusToken !== undefined;
+  useEffect(() => {
+    if (focused) rowRef.current?.scrollIntoView?.({ block: "center" });
+  }, [focused, focusToken]);
   const time = lineDeviceTime(line);
   const severity = lineSeverity(line);
   const ranges = useMemo(() => matchRanges(line, maskedLine, needle), [line, maskedLine, needle]);
@@ -1209,9 +1306,10 @@ function RawLine({ line, maskedLine, needle, wrap }: { readonly line: string; re
     body = highlightRanges(line, ranges, 0, line.length, "l");
   }
   return (
-    <Box data-testid="log-line" data-wrap={wrap ? "on" : "off"}
+    <Box ref={rowRef} data-testid="log-line" data-wrap={wrap ? "on" : "off"} data-focus={focused ? "true" : undefined}
       sx={{ display: "grid", gridTemplateColumns: wrap ? "150px minmax(0, 1fr)" : "150px max-content", columnGap: 1.5, borderRadius: "4px", px: 0.5,
-        width: wrap ? "auto" : "max-content", minWidth: "100%", boxSizing: "border-box", "&:hover": { bgcolor: m3.scHighest } }}>
+        width: wrap ? "auto" : "max-content", minWidth: "100%", boxSizing: "border-box", "&:hover": { bgcolor: m3.scHighest },
+        ...(focused ? { bgcolor: m3.primaryContainer, color: m3.onPrimaryContainer, outline: `2px solid ${m3.primary}`, outlineOffset: -1 } : {}) }}>
       <Box component="span" data-testid="log-line-time" title={time ? "Device time of this line" : "No device time on this line"}
         sx={{ color: m3.onSurfaceVar, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{time ?? ""}</Box>
       <Box component="span" sx={wrap ? { whiteSpace: "pre-wrap", overflowWrap: "anywhere" } : { whiteSpace: "pre" }}>{body}</Box>
@@ -1250,7 +1348,7 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
   readonly gaps: readonly SystemLogGap[];
   readonly onJump: (id: string) => void;
 }) {
-  const { source, setSource, chunks, chunksError, day, setDay, days, dayChunks, chunkId, setChunkId, chunk, chunkIndex, filter, setFilter, level, setLevel, unmasked, setUnmasked, text, loadPage, searchWholeRun } = vm;
+  const { source, setSource, chunks, chunksError, day, setDay, days, dayChunks, chunkId, setChunkId, chunk, chunkIndex, filter, setFilter, level, setLevel, unmasked, setUnmasked, text, loadPage, searchWholeRun, focusMark, focusMiss, clearFocusMiss, clearFocusMark } = vm;
   const [wrap, setWrap] = usePreferenceFlag("nx.logs.wrap", true);
   const [fullscreen, setFullscreen] = useState(false);
   const linesRef = useRef<HTMLDivElement>(null);
@@ -1286,6 +1384,9 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
     }
   }
   const filtered = Boolean(needle) || level !== "all";
+  // The evidence line is the first line of a page read at its offset; any other page (a retry from the start) never carries the mark.
+  const focusedHere = chunk !== null && focusMark !== null && focusMark.chunkId === chunk.chunk_id
+    && text.chunkId === chunk.chunk_id && text.startOffset === focusMark.offset && !text.error;
   const runLines = chunk ? Math.max(chunk.lines, text.lines.length) : text.lines.length;
   const selected = sources.find((s) => s.source_key === source) ?? null;
   // Gaps recorded by the run that stored this chunk, for this source: their place in the stream is known.
@@ -1305,7 +1406,7 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
       {/* The run header (PO 2026-10-20): source, day, run, filter and the masked state on one line that wraps when narrow. */}
       <Box data-testid="run-header" sx={{ display: "flex", gap: 1, flexWrap: "wrap", alignItems: "center" }}>
         <TextField select size="small" label="Source" value={source ?? ""} SelectProps={{ native: true }} sx={{ ...SELECT_SX, minWidth: 170 }}
-          onChange={(e) => setSource(e.target.value)}>
+          onChange={(e) => { clearFocusMiss(); setSource(e.target.value); }}>
           {sources.map((s) => (
             <option key={s.source_key} value={s.source_key}>
               {`${sourceLabel(s.source_key)} · ${sourceStatusWord(s.status)} · ${s.stored.lines.toLocaleString("en-US")} lines`}
@@ -1324,11 +1425,11 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
           </Box>
         )}
         <TextField select size="small" label="Day" value={day ?? ""} SelectProps={{ native: true }} sx={{ ...SELECT_SX, minWidth: 130 }}
-          onChange={(e) => { setDay(e.target.value || null); setChunkId(null); }} disabled={days.length === 0}>
+          onChange={(e) => { clearFocusMiss(); setDay(e.target.value || null); setChunkId(null); }} disabled={days.length === 0}>
           {days.length === 0 ? <option value="">No chunks</option> : days.map((d) => <option key={d} value={d}>{d}</option>)}
         </TextField>
         <TextField select size="small" label="Run" value={chunkId ?? ""} SelectProps={{ native: true }} sx={{ ...SELECT_SX, minWidth: 220 }}
-          onChange={(e) => setChunkId(e.target.value || null)} disabled={dayChunks.length === 0}>
+          onChange={(e) => { clearFocusMiss(); setChunkId(e.target.value || null); }} disabled={dayChunks.length === 0}>
           {dayChunks.length === 0 ? <option value="">No chunks</option> : dayChunks.map((c, i) => (
             <option key={c.chunk_id} value={c.chunk_id}>
               {`${i + 1} of ${dayChunks.length} · ${clock(c.collected_at)} · ${c.lines.toLocaleString("en-US")} lines · ${formatBytes(c.bytes)}${c.outcome ? ` · ${statusWord(c.outcome)}` : ""}${c.pruned ? " · removed" : ""}`}
@@ -1384,6 +1485,13 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
       {chunks && chunks.length === 0 && !chunksError && (
         <StatePanel variant="empty" title="Nothing stored for this source" body="No chunk is stored for this source yet, or retention removed them all." />
       )}
+      {focusMiss && (
+        <Box data-testid="focus-miss">
+          <StatePanel variant="empty" title="Evidence expired"
+            body="The chunk of this evidence line is not among the stored chunks of its source: retention removed it, or it was never stored for this device. The finding keeps its numbers; no line can be shown."
+            code={`chunk ${shortChunkId(focusMiss.chunkId)} · offset ${focusMiss.offset}`} />
+        </Box>
+      )}
       {chunk?.pruned && <StatePanel variant="empty" title="Removed by retention" body="The bytes of this chunk were removed. Its index row is kept as the record." />}
       {text.error && <StatePanel variant="error" title="Lines unavailable" body="The lines of this chunk could not be read." code={text.error}
         action={chunk ? <M3Button emphasis="outlined" onClick={() => loadPage(chunk, text.lines.length === 0 ? 0 : text.nextOffset, text.lines.length === 0)}>Retry</M3Button> : undefined} />}
@@ -1396,9 +1504,18 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
           }}>
             {before.map((g) => <GapMarker key={g.gap_id} gap={g} where="before" onJump={onJump} />)}
             {text.loading && text.lines.length === 0 ? "Loading…" : shown.length === 0 ? (filtered ? "No loaded line matches the filter." : "This chunk holds no lines.") :
-              shown.map((item) => <RawLine key={`${chunk.chunk_id}:${item.index}`} line={item.line} maskedLine={item.maskedLine} needle={needle} wrap={wrap} />)}
+              shown.map((item) => <RawLine key={`${chunk.chunk_id}:${item.index}`} line={item.line} maskedLine={item.maskedLine} needle={needle} wrap={wrap}
+                focusToken={focusedHere && item.index === 0 && focusMark ? focusMark.token : undefined} />)}
             {after.map((g) => <GapMarker key={g.gap_id} gap={g} where="after" onJump={onJump} />)}
           </Box>
+          {focusedHere && focusMark && focusMark.offset > 0 && (
+            <Box data-testid="focus-note" sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap", px: 0.5 }}>
+              <Typography variant="caption" color="text.secondary">
+                {`Showing the evidence line (highlighted) and the lines after it, from byte ${focusMark.offset} of the chunk; the lines before it are not loaded.`}
+              </Typography>
+              <M3Button emphasis="text" disabled={text.loading} onClick={() => { clearFocusMark(); loadPage(chunk, 0, true); }}>Show the chunk from its start</M3Button>
+            </Box>
+          )}
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", px: 0.5 }}>
             <Typography variant="caption" color="text.secondary">
               {filtered ? `${shown.length} of ${text.lines.length} loaded lines match` : `${text.lines.length.toLocaleString("en-US")} of ${runLines.toLocaleString("en-US")} lines in the run loaded`}
@@ -1420,7 +1537,7 @@ function LogViewer({ vm, sources, canViewUnmasked, maxPageBytes, gaps, onJump }:
               </M3Button>
             )}
             {text.eof && chunkIndex >= 0 && chunkIndex < dayChunks.length - 1 && (
-              <M3Button emphasis="text" onClick={() => setChunkId(dayChunks[chunkIndex + 1].chunk_id)}>Next chunk</M3Button>
+              <M3Button emphasis="text" onClick={() => { clearFocusMiss(); setChunkId(dayChunks[chunkIndex + 1].chunk_id); }}>Next chunk</M3Button>
             )}
             {text.eof && <Typography variant="caption" color="text.secondary">End of chunk</Typography>}
             <Typography variant="caption" color="text.secondary">Pages are at most {formatBytes(maxPageBytes)}.</Typography>

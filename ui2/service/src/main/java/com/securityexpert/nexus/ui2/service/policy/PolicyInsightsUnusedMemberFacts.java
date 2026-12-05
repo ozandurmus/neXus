@@ -11,12 +11,11 @@ import com.securityexpert.nexus.ui2.service.policy.PolicyInsightsUnusedMember.Me
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.TreeMap;
 
 /**
@@ -65,23 +64,26 @@ final class PolicyInsightsUnusedMemberFacts {
         }
     }
 
-    /** The ledger rule key of a snapshot rule, or empty when the snapshot does not carry what the key is built from. */
+    /**
+     * The ledger rule key of a snapshot rule, or empty when the snapshot does not carry what the key is built from. The rule's
+     * section is passed because the writer's key function takes it; the lookup stays one call per rule.
+     */
     @FunctionalInterface
     interface RuleKeys {
-        Optional<String> keyOf(PolicySnapshot snapshot, PolicySnapshot.Rule rule);
+        Optional<String> keyOf(PolicySnapshot snapshot, PolicySnapshot.Section section, PolicySnapshot.Rule rule);
     }
 
     /**
-     * The keys the stored snapshot can give (amendment 7.1). Palo Alto: {@code ref("pan", policy id, rule uuid)}; a rule
-     * without a uuid has the name-fallback key, which needs the rulebase phase and is not built here (no key, no I13).
-     * Check Point: {@code ref("cp", policy id, layer uid, rule uid)} needs the layer uid, which a stored snapshot does not
-     * carry (its section id is a one-way hash of it), so no Check Point key is built here; the ledger writer that fixes the
-     * Check Point key supplies its own {@link RuleKeys}. FortiGate and ASA are out of the ledger.
+     * The keys the stored snapshot can give (amendment 7.1): exactly the key {@link RouLedgerRuleKeys#key} returns, the function
+     * that wrote the usage rows ({@link RouLedgerDayIntake}), never rebuilt a second way. Check Point: {@code ref("cp", policy id,
+     * rule uid)} (the layer uid adds nothing a Check Point rule uid does not already prove, and the stored snapshot does not carry
+     * it). Palo Alto: {@code ref("pan", policy id, rule uuid)}; a Palo Alto rule without a uuid has only the name-fallback key,
+     * which is flagged {@code identityFallback} (a rename is a new rule) and is not used for I13, so it has no key here. A rule
+     * without a uid or uuid has no key. FortiGate and ASA are out of Insights ({@link PolicyInsights#VENDORS}).
      */
-    static final RuleKeys SNAPSHOT_KEYS = (snapshot, rule) -> {
-        if ("PAN".equals(snapshot.metadata().vendor()) && rule.uuid() != null && !rule.uuid().isEmpty())
-            return Optional.of(PolicySnapshot.ref("pan", snapshot.metadata().id(), rule.uuid()));
-        return Optional.empty();
+    static final RuleKeys SNAPSHOT_KEYS = (snapshot, section, rule) -> {
+        if (!PolicyInsights.VENDORS.contains(snapshot.metadata().vendor())) return Optional.empty();
+        return RouLedgerRuleKeys.key(snapshot, section, rule).filter(k -> !k.identityFallback()).map(RouLedgerRuleKeys.Keyed::key);
     };
 
     /** One I13 finding with the rule it belongs to and the cell dimension of the member. */
@@ -110,19 +112,26 @@ final class PolicyInsightsUnusedMemberFacts {
             if (usage == null || usage.isEmpty()) return new Result(List.of(), false, LEDGER_EMPTY, null);
             Map<String, List<UsageRow>> byKey = new LinkedHashMap<>();
             for (UsageRow row : usage) byKey.computeIfAbsent(row.ruleKey(), k -> new ArrayList<>()).add(row);
-            Set<String> seenKeys = new HashSet<>();
+            // One pass keys every rule once (the key function runs once per rule); a key two rules of the snapshot share cannot be
+            // told apart, so neither rule gives an I13 (the writer drops such a key from both: RouLedgerRuleKeys.keyedRules).
+            record Keyed(PolicySnapshot.Rule rule, String key) {}
+            List<Keyed> keyed = new ArrayList<>();
+            Map<String, Integer> occurrences = new HashMap<>();
             int evaluableRules = 0, keyless = 0;
             for (var section : snapshot.sections()) {
                 if (PolicySnapshot.outsideSecurityEvaluation(meta, section)) continue;
                 for (var rule : section.rules()) {
+                    var key = keys.keyOf(snapshot, section, rule);
+                    key.ifPresent(k -> occurrences.merge(k, 1, Integer::sum));
                     if (Boolean.FALSE.equals(rule.enabled())) continue;
-                    var key = keys.keyOf(snapshot, rule);
                     evaluableRules++;
                     if (key.isEmpty()) keyless++;
-                    // The same ledger key twice in one snapshot cannot be told apart: neither gives an I13.
-                    if (key.isEmpty() || !seenKeys.add(key.get()) || !byKey.containsKey(key.get())) continue;
-                    ruleItems(meta.id(), meta.vendor(), rule.id(), key.get(), byKey.get(key.get()), ledger, today, items);
+                    else keyed.add(new Keyed(rule, key.get()));
                 }
+            }
+            for (var k : keyed) {
+                if (occurrences.get(k.key()) > 1 || !byKey.containsKey(k.key())) continue;
+                ruleItems(meta.id(), meta.vendor(), k.rule().id(), k.key(), byKey.get(k.key()), ledger, today, items);
             }
             if (keyless == 0) return new Result(items, false);
             return new Result(items, false, RULE_KEY_MISSING, keyless == evaluableRules ? null : keyless);

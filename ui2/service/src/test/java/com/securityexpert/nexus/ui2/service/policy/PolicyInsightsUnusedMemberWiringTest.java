@@ -178,21 +178,21 @@ class PolicyInsightsUnusedMemberWiringTest {
 
     @Test void aRuleWithoutALedgerKeyAndAnUnsupportedVendorGiveNoI13() {
         var ledger = ledgerWith(120);
-        var noKeys = PolicyInsightsUnusedMemberFacts.build(SNAPSHOT, ledger, (s, r) -> java.util.Optional.empty(), TODAY);
+        var noKeys = PolicyInsightsUnusedMemberFacts.build(SNAPSHOT, ledger, (s, sec, r) -> java.util.Optional.empty(), TODAY);
         assertTrue(noKeys.items().isEmpty());
         assertEquals(PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, noKeys.notEvaluable());
         assertNull(noKeys.notEvaluableRules(), "no rule has a key: the whole package");
         for (String vendor : List.of("ASA", "FGT")) {
             var snapshot = PolicyUnionCoverTest.unsupportedVendorSnapshot(vendor);
             assertEquals(PolicyInsightsUnusedMemberFacts.Result.NONE,
-                PolicyInsightsUnusedMemberFacts.build(snapshot, ledger, (s, r) -> java.util.Optional.of(KEY_R1), TODAY), vendor);
+                PolicyInsightsUnusedMemberFacts.build(snapshot, ledger, (s, sec, r) -> java.util.Optional.of(KEY_R1), TODAY), vendor);
         }
         // A Palo Alto rule without a uuid has no ledger key here (the name-fallback key needs the phase).
         var uuidless = new PolicySnapshot.Rule("r9", null, 9, "OBJ-RULE-r9", true, SNAPSHOT.sections().get(0).rules().get(0).source(),
             SNAPSHOT.sections().get(0).rules().get(0).destination(), SNAPSHOT.sections().get(0).rules().get(0).service(),
             SNAPSHOT.sections().get(0).rules().get(0).application(), "allow", "start=no, end=yes", "", Map.of());
-        assertTrue(PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(SNAPSHOT, uuidless).isEmpty());
-        assertTrue(PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(SNAPSHOT, SNAPSHOT.sections().get(0).rules().get(0)).isPresent());
+        assertTrue(PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(SNAPSHOT, SNAPSHOT.sections().get(0), uuidless).isEmpty());
+        assertTrue(PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(SNAPSHOT, SNAPSHOT.sections().get(0), SNAPSHOT.sections().get(0).rules().get(0)).isPresent());
     }
 
     @Test void anUnreadableLedgerIsReportedNotHidden() {
@@ -318,5 +318,131 @@ class PolicyInsightsUnusedMemberWiringTest {
             assertEquals(PolicyInsightsUnusedMemberFacts.LEDGER_EMPTY, n.path("evidence").get(0).asText());
         }
         assertTrue(named, "an empty ledger never reads as 'no I13'");
+    }
+
+    // ---- Check Point: the key is the one the ledger writer used (RouLedgerRuleKeys.key) ----
+
+    static PolicySnapshot cpSnapshot(PolicySnapshot.Rule... rules) {
+        return PolicyHygieneTest.sections("CP", PolicyHygieneTest.cpSection("sec-1", null, rules));
+    }
+    static PolicySnapshot.Rule cpRuleWithUid(String id, String uid) {
+        var r = PolicyHygieneTest.cpRule(id, "Accept");
+        return new PolicySnapshot.Rule(r.id(), uid, r.number(), r.name(), r.enabled(), r.source(), r.destination(), r.service(), r.application(),
+            r.action(), r.log(), r.comment(), r.extras());
+    }
+    static final PolicySnapshot CP = cpSnapshot(cpRuleWithUid("c1", "uid-a"), cpRuleWithUid("c2", "uid-b"));
+    static final String CP_KEY_A = PolicySnapshot.ref("cp", CP.metadata().id(), "uid-a");
+    static final String CP_KEY_B = PolicySnapshot.ref("cp", CP.metadata().id(), "uid-b");
+
+    static Fake cpLedgerWith(String key, int covered) {
+        var ledger = new Fake();
+        ledger.usage.add(rule(key, 40));
+        ledger.usage.add(member(key, Dimension.SOURCE, "obj-echo-07", TODAY.minusDays(covered + 1), SINCE));
+        ledger.coverage.addAll(days(key, CoverageWord.COVERED, covered, TODAY.minusDays(1)));
+        return ledger;
+    }
+    static PolicyInsightsUnusedMemberFacts.Result buildCp(PolicySnapshot snapshot, Fake ledger) {
+        return PolicyInsightsUnusedMemberFacts.build(snapshot, ledger, PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS, TODAY);
+    }
+
+    @Test void aCheckPointRuleWithTrafficAndNinetyCoveredNotSeenDaysGivesI13() {
+        var at90 = buildCp(CP, cpLedgerWith(CP_KEY_A, 90));
+        assertFalse(at90.unreadable());
+        assertNull(at90.notEvaluable(), "both rules have a uid: every rule is evaluated");
+        assertEquals(1, at90.items().size());
+        var item = at90.items().get(0);
+        assertEquals("c1", item.ruleId());
+        assertEquals(Dimension.SOURCE, item.dimension());
+        assertEquals("obj-echo-07", item.finding().objectId());
+        assertEquals(90, item.finding().notSeenCoveredDays());
+        assertTrue(buildCp(CP, cpLedgerWith(CP_KEY_A, 89)).items().isEmpty(), "D1: 89 covered days is under observation");
+        assertEquals("c2", buildCp(CP, cpLedgerWith(CP_KEY_B, 120)).items().get(0).ruleId());
+    }
+
+    @Test void aCheckPointRuleWithoutAUidIsKeylessAndCounted() {
+        var snapshot = cpSnapshot(cpRuleWithUid("c1", "uid-a"), cpRuleWithUid("c2", null), cpRuleWithUid("c3", ""), cpRuleWithUid("c4", "  "));
+        var result = buildCp(snapshot, cpLedgerWith(CP_KEY_A, 120));
+        assertEquals(1, result.items().size(), "the keyed rule is still evaluated");
+        assertEquals("c1", result.items().get(0).ruleId());
+        assertEquals(PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, result.notEvaluable());
+        assertEquals(3, result.notEvaluableRules(), "the keyless rules are counted, never read as 'nothing found'");
+        var none = buildCp(cpSnapshot(cpRuleWithUid("c2", null)), cpLedgerWith(CP_KEY_A, 120));
+        assertTrue(none.items().isEmpty());
+        assertEquals(PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, none.notEvaluable());
+        assertNull(none.notEvaluableRules(), "no rule has a key: the whole package");
+    }
+
+    @Test void twoCheckPointRulesWithOneUidGiveNeither() {
+        var snapshot = cpSnapshot(cpRuleWithUid("c1", "uid-a"), cpRuleWithUid("c2", "uid-a"), cpRuleWithUid("c3", "uid-b"));
+        var ledger = cpLedgerWith(CP_KEY_A, 120);
+        ledger.usage.addAll(cpLedgerWith(CP_KEY_B, 120).usage);
+        ledger.coverage.addAll(cpLedgerWith(CP_KEY_B, 120).coverage);
+        var result = buildCp(snapshot, ledger);
+        assertEquals(List.of("c3"), result.items().stream().map(i -> i.ruleId()).toList(), "the duplicated uid gives neither rule an I13");
+    }
+
+    @Test void aCheckPointRuleThatDoesNotLogGivesNoI13() {
+        for (var word : List.of(CoverageWord.NOT_LOGGED, CoverageWord.LOG_UNKNOWN)) {
+            var ledger = cpLedgerWith(CP_KEY_A, 120);
+            ledger.coverage.add(new CoverageRow(CP_KEY_A, TODAY, word, 0, SnapshotBasis.SNAPSHOT_IN_FORCE));
+            assertTrue(buildCp(CP, ledger).items().isEmpty(), word.name());
+        }
+    }
+
+    @Test void theKeyIsTheKeyTheLedgerWriterAndTheCoverageWriterUse() {
+        var cpSection = CP.sections().get(0);
+        for (var rule : cpSection.rules()) {
+            String written = RouLedgerRuleKeys.key(CP, cpSection, rule).orElseThrow().key();
+            assertEquals(written, PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(CP, cpSection, rule).orElseThrow());
+            assertEquals(written, RouRuleKeys.of(CP, cpSection, rule).orElseThrow(), "usage rows and coverage rows share one key");
+        }
+        assertEquals(CP_KEY_A, PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(CP, cpSection, cpSection.rules().get(0)).orElseThrow());
+        var panSection = SNAPSHOT.sections().get(0);
+        for (var rule : panSection.rules()) {
+            String written = RouLedgerRuleKeys.key(SNAPSHOT, panSection, rule).orElseThrow().key();
+            assertEquals(written, PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(SNAPSHOT, panSection, rule).orElseThrow());
+            assertEquals(written, RouRuleKeys.of(SNAPSHOT, panSection, rule).orElseThrow());
+        }
+        // A Palo Alto rule without a uuid has a name-fallback key in the writer, flagged identityFallback: not used for I13.
+        var named = panSection.rules().get(0);
+        var uuidless = new PolicySnapshot.Rule("r9", null, 9, "OBJ-RULE-r9", true, named.source(), named.destination(), named.service(), named.application(),
+            "allow", "start=no, end=yes", "", Map.of());
+        assertTrue(RouLedgerRuleKeys.key(SNAPSHOT, panSection, uuidless).orElseThrow().identityFallback());
+        assertTrue(PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS.keyOf(SNAPSHOT, panSection, uuidless).isEmpty());
+    }
+
+    @Test void aCheckPointPackageAnswersI13InTheInsightsListAndDetailWithTheProductionKeys() {
+        var query = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips);
+        query.useLedger(repositoryOf(cpLedgerWith(CP_KEY_A, 90)), Clock.fixed(at(TODAY), ZoneOffset.UTC));
+        var all = json(query.insights(CP, 0, "", "", 90).body());
+        assertEquals(1, all.path("byType").path("I13").asInt());
+        for (JsonNode n : all.path("notEvaluable")) assertNotEquals("I13", n.path("insightType").asText(), "I13 is evaluated for this package");
+        var rows = json(query.insights(CP, 0, "I13", "", 90).body());
+        assertEquals(1, rows.path("total").asInt());
+        var row = rows.path("insights").get(0);
+        assertEquals("I13", row.path("insightType").asText());
+        assertEquals("SUPPORTED", row.path("evidenceGrade").asText());
+        assertEquals("c1", row.path("rules").get(0).path("ruleId").asText());
+        assertEquals(90, row.path("counter").path("notSeenCoveredDays").asInt());
+        var detail = json(query.insightDetail(CP, row.path("insightId").asText(), 90).orElseThrow().body());
+        assertEquals("I13", detail.path("insight").path("insightType").asText());
+
+        // The AIView projection of that answer carries masked names only.
+        var masked = json(PolicyPrivacy.mask(mapper.convertValue(rows, Map.class), "", names, ips));
+        var maskedRow = masked.path("insights").get(0);
+        assertEquals("I13", maskedRow.path("insightType").asText());
+        assertEquals(90, maskedRow.path("counter").path("notSeenCoveredDays").asInt());
+        assertFalse(masked.toString().contains("OBJ-RULE-"));
+        assertFalse(masked.toString().contains("uid-a"), "the rule uid never reaches the projection");
+
+        // A Check Point rule without a uid is named as not evaluated on the endpoint.
+        var keyless = cpSnapshot(cpRuleWithUid("c1", null));
+        var body = json(query.insights(keyless, 0, "", "", 90).body());
+        boolean named = false;
+        for (JsonNode n : body.path("notEvaluable")) if ("I13".equals(n.path("insightType").asText())) {
+            named = true;
+            assertEquals(PolicyInsightsUnusedMemberFacts.RULE_KEY_MISSING, n.path("evidence").get(0).asText());
+        }
+        assertTrue(named, "a keyless Check Point rule is never read as 'no I13'");
     }
 }

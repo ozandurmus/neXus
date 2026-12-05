@@ -60,10 +60,16 @@ public final class PolicyProposalView {
     interface Computer {
         Computed compute(PolicySnapshot snapshot);
     }
+    /** The section-crossing mode of the proposal (Q9): the operator's explicit choice; the default compute is {@link Computer}'s. */
+    @FunctionalInterface
+    interface CrossingComputer {
+        Computed compute(PolicySnapshot snapshot, boolean allowSectionCrossing);
+    }
 
     private final Map<String, Cached> cache = new LinkedHashMap<>(8, 0.75f, true);
     private final Semaphore slots;
     private volatile Computer computer = PolicyProposalView::compute;
+    private volatile CrossingComputer crossingComputer = PolicyProposalView::compute;
 
     public PolicyProposalView() {
         this(new Semaphore(2, true));
@@ -77,6 +83,10 @@ public final class PolicyProposalView {
         this.computer = Objects.requireNonNull(computer, "computer");
     }
 
+    void setCrossingComputer(CrossingComputer computer) {
+        this.crossingComputer = Objects.requireNonNull(computer, "computer");
+    }
+
     int cacheSize() {
         synchronized (cache) {
             return cache.size();
@@ -87,15 +97,24 @@ public final class PolicyProposalView {
      * Read-only proposal response for {@code snapshot}. A vendor outside {@link PolicyUnionCover#SUPPORTED_VENDORS}
      * answers {@code supported=false} without running or caching an analysis.
      */
-    public PolicyResponse response(PolicySnapshot snapshot, int days) {
+    public PolicyResponse response(PolicySnapshot snapshot, int days) { return response(snapshot, days, false); }
+
+    /**
+     * {@code acrossSections}: the operator's explicit choice (decision record Q9) to also see the moves that leave a Check
+     * Point section. False (the default) is the proposal as before; the answer states the mode it was computed in, so a stored
+     * screenshot is never ambiguous. The flag changes nothing for another vendor: a Palo Alto phase or device group is never
+     * crossed. Both modes are cached, each per snapshot.
+     */
+    public PolicyResponse response(PolicySnapshot snapshot, int days, boolean acrossSections) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("vendor", snapshot.metadata().vendor());
         if (!supported(snapshot)) {
             body.put("supported", false);
             return new PolicyResponse(body);
         }
-        Computed computed = cached(snapshot);
+        Computed computed = cached(snapshot, acrossSections);
         body.put("supported", true);
+        body.put("acrossSections", acrossSections);
         body.put("days", days);
         body.put("collectedAt", snapshot.metadata().collectedAt());
         body.put("complete", snapshot.failures().isEmpty());
@@ -108,8 +127,9 @@ public final class PolicyProposalView {
         return PolicyUnionCover.SUPPORTED_VENDORS.contains(snapshot.metadata().vendor());
     }
 
-    private Computed cached(PolicySnapshot snapshot) {
-        String id = snapshot.metadata().id();
+    private Computed cached(PolicySnapshot snapshot, boolean acrossSections) {
+        // The default mode keeps the snapshot id as its key; the crossing mode is its own entry, never a shared one.
+        String id = acrossSections ? snapshot.metadata().id() + "#acrossSections" : snapshot.metadata().id();
         Cached entry;
         boolean run = false;
         synchronized (cache) {
@@ -126,7 +146,7 @@ public final class PolicyProposalView {
         if (run) {
             slots.acquireUninterruptibly();
             try {
-                entry.result().complete(computer.compute(snapshot));
+                entry.result().complete(acrossSections ? crossingComputer.compute(snapshot, true) : computer.compute(snapshot));
             } catch (RuntimeException | Error failed) {
                 entry.result().completeExceptionally(failed);
                 synchronized (cache) {
@@ -145,17 +165,28 @@ public final class PolicyProposalView {
         }
     }
 
-    static Computed compute(PolicySnapshot stored) {
-        return compute(stored, MAX_SUBJECTS, MAX_ORDER_RULES, PolicyProposal.TOTAL_WORK, PolicyProposal.RULE_WORK);
+    static Computed compute(PolicySnapshot stored) { return compute(stored, false); }
+
+    static Computed compute(PolicySnapshot stored, boolean allowSectionCrossing) {
+        return compute(stored, MAX_SUBJECTS, MAX_ORDER_RULES, PolicyProposal.TOTAL_WORK, PolicyProposal.RULE_WORK, allowSectionCrossing);
     }
 
     static Computed compute(PolicySnapshot stored, int maxSubjects, int maxOrderRules, int workLimit, int ruleLimit) {
+        return compute(stored, maxSubjects, maxOrderRules, workLimit, ruleLimit, false);
+    }
+
+    static Computed compute(PolicySnapshot stored, int maxSubjects, int maxOrderRules, int workLimit, int ruleLimit, boolean allowSectionCrossing) {
         return compute(stored, maxSubjects, maxOrderRules, workLimit, ruleLimit,
-                PolicyProposalMerges.TOTAL_WORK, PolicyProposalMerges.RULE_WORK);
+                PolicyProposalMerges.TOTAL_WORK, PolicyProposalMerges.RULE_WORK, allowSectionCrossing);
     }
 
     static Computed compute(PolicySnapshot stored, int maxSubjects, int maxOrderRules, int workLimit, int ruleLimit,
             int mergeWorkLimit, int mergeRuleLimit) {
+        return compute(stored, maxSubjects, maxOrderRules, workLimit, ruleLimit, mergeWorkLimit, mergeRuleLimit, false);
+    }
+
+    static Computed compute(PolicySnapshot stored, int maxSubjects, int maxOrderRules, int workLimit, int ruleLimit,
+            int mergeWorkLimit, int mergeRuleLimit, boolean allowSectionCrossing) {
         int cap = Math.max(1, maxSubjects);
         int orderCap = Math.max(1, maxOrderRules);
         List<String> candidates = !supported(stored) || !stored.failures().isEmpty()
@@ -164,11 +195,13 @@ public final class PolicyProposalView {
         int candidatesTotal = candidates.size();
         PolicyProposal.Result result;
         if (candidatesTotal <= cap) {
-            result = workLimit == PolicyProposal.TOTAL_WORK && ruleLimit == PolicyProposal.RULE_WORK
+            result = allowSectionCrossing ? PolicyProposal.allOfferedMoves(stored, workLimit, ruleLimit, true)
+                    : workLimit == PolicyProposal.TOTAL_WORK && ruleLimit == PolicyProposal.RULE_WORK
                     ? PolicyProposal.allOfferedMoves(stored)
                     : PolicyProposal.allOfferedMoves(stored, workLimit, ruleLimit);
         } else {
-            result = PolicyProposal.propose(stored, candidates.subList(0, cap), workLimit, ruleLimit);
+            result = allowSectionCrossing ? PolicyProposal.propose(stored, candidates.subList(0, cap), workLimit, ruleLimit, true)
+                    : PolicyProposal.propose(stored, candidates.subList(0, cap), workLimit, ruleLimit);
         }
         var merges = PolicyProposalMerges.allOfferedMerges(result, mergeWorkLimit, mergeRuleLimit);
         var combined = PolicyProposalMerges.combine(result, merges);
@@ -176,12 +209,14 @@ public final class PolicyProposalView {
         int notTried = Math.max(0, candidatesTotal - tried);
         boolean truncated = notTried > 0;
         Map<String, Rule> byId = new HashMap<>();
+        Map<String, Section> sectionsById = new HashMap<>();
         for (Section section : stored.sections()) {
+            sectionsById.put(section.id(), section);
             for (Rule rule : section.rules()) {
                 byId.put(rule.id(), rule);
             }
         }
-        List<Map<String, Object>> steps = result.steps().stream().map(step -> stepView(step, byId)).toList();
+        List<Map<String, Object>> steps = result.steps().stream().map(step -> stepView(step, byId, sectionsById)).toList();
         var mergeSteps = merges.steps().stream().limit(MAX_MERGE_STEPS).map(step -> mergeView(step, byId)).toList();
         int moreMerges = merges.steps().size() - mergeSteps.size();
         List<Map<String, Object>> order = sectionOrders(stored, combined.snapshot(), orderCap);
@@ -224,7 +259,7 @@ public final class PolicyProposalView {
         return ids;
     }
 
-    private static Map<String, Object> stepView(PolicyProposal.Step step, Map<String, Rule> byId) {
+    private static Map<String, Object> stepView(PolicyProposal.Step step, Map<String, Rule> byId, Map<String, Section> sectionsById) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("subject", ruleRef(step.subject(), byId));
         row.put("above", ruleRef(step.above(), byId));
@@ -234,7 +269,21 @@ public final class PolicyProposalView {
         row.put("equivalence", step.equivalence());
         row.put("crossedRules", step.crossedRules());
         row.put("inspectionChanges", step.inspectionChanges());
+        // Only a step the operator's choice let leave a section carries the marker and the two sections: the default rows are as before.
+        if (step.crossesSection()) {
+            row.put("crossesSection", true);
+            row.put("leavesSection", sectionRef(step.fromSection(), sectionsById));
+            row.put("entersSection", sectionRef(step.intoSection(), sectionsById));
+        }
         return Collections.unmodifiableMap(row);
+    }
+
+    private static Map<String, Object> sectionRef(String sectionId, Map<String, Section> sectionsById) {
+        Section section = sectionsById.get(sectionId);
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("sectionId", sectionId);
+        out.put("sectionName", section != null && section.name() != null ? section.name() : "UNKNOWN");
+        return Collections.unmodifiableMap(out);
     }
 
     private static Map<String, Object> mergeView(PolicyProposalMerges.Step step, Map<String, Rule> byId) {
@@ -286,7 +335,8 @@ public final class PolicyProposalView {
             row.put("offset", offset);
             row.put("totalRules", total);
             row.put("before", List.copyOf(beforeAll.subList(offset, end)));
-            row.put("after", List.copyOf(afterAll.subList(offset, Math.min(end, afterAll.size()))));
+            // A move across sections lengthens this section by one rule: the window follows it, never cuts the new last rule.
+            row.put("after", List.copyOf(afterAll.subList(offset, Math.min(Math.max(end, end + afterAll.size() - total), afterAll.size()))));
             row.put("moreRules", moreRules);
             row.put("more", moreRules > 0 ? "+" + moreRules + " more" : null);
             out.add(Collections.unmodifiableMap(row));

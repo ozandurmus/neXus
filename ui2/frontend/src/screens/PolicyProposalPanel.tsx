@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState } from "react";
-import { Accordion, AccordionDetails, AccordionSummary, Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
+import { Accordion, AccordionDetails, AccordionSummary, Box, Button, Checkbox, Chip, FormControlLabel, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 import { getPolicyProposal, responsesAreMasked, type PolicyProposalResponse, type ProposalSectionOrder } from "../auth/adminApi";
 import { policyFailureText } from "./PolicyRuleViewer";
 import { CHANGE_LIST_NOTICE, CROSSED_REASON_WORDS, INSTALL_CAVEAT, loadChangeList, saveChangeList, withChange, type ChangeItem } from "./policyInsightActions";
-import { ADD_LABEL, INCOMPLETE_TEXT, LOAD_FAILED_TEXT, PAN_CAVEAT, SHOW_LABEL, VENDOR_PAN, crossedCount, crossedRefs, equivalenceWord, hasMergePass, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord, mergeSentence, mergedAwayIds, namesById, MERGE_BUDGET_WARNING, orderRows,
+import { ACROSS_LABEL, ACROSS_MODE_ON, ACROSS_NOT_OFFERED, ACROSS_NOTE, CROSSING_HEADING, VENDOR_CP, acrossMode, crossesSection, crossingStepCount, ADD_LABEL, INCOMPLETE_TEXT, LOAD_FAILED_TEXT, PAN_CAVEAT, SHOW_LABEL, VENDOR_PAN, crossedCount, crossedRefs, equivalenceWord, hasMergePass, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord, mergeSentence, mergedAwayIds, namesById, MERGE_BUDGET_WARNING, orderRows,
   proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord, scopeCaption, scopeHeading, stepSentence, unsupportedText } from "./policyProposalModel";
 import { m3 } from "../theme/m3Theme";
 
@@ -40,11 +40,14 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
     setAdded(true);
   };
   if (!resp.supported) return <Typography role="status" data-proposal-supported="false">{unsupportedText(resp.vendor)}</Typography>;
-  const refusals = refusalItems(resp.refused, resp.vendor);
+  const across = acrossMode(resp), crossing = crossingStepCount(resp);
+  const refusals = refusalItems(resp.refused, resp.vendor, across);
   const mergeRefusals = mergeRefusalItems(resp.mergesRefused, resp.vendor), mergeEmpty = mergeEmptySentence(resp);
   return <Box>
     {resp.complete === false && <Typography role="status" color="warning.main">{INCOMPLETE_TEXT}</Typography>}
     <Typography variant="subtitle2" data-proposal-headline>{proposalHeadline(resp)}</Typography>
+    {crossing > 0 && <Typography variant="subtitle2" component="p" data-proposal-crossing>{CROSSING_HEADING}</Typography>}
+    {across && <Typography variant="caption" display="block" data-proposal-mode sx={{ color: m3.onSurfaceVar }}>{ACROSS_MODE_ON}</Typography>}
     {resp.inspectionChanges ? <Chip size="small" color="warning" label="inspection changes" sx={{ mr: 1 }} /> : null}
     <Typography variant="body2" data-proposal-counts>{proposalCountsLine(resp)}</Typography>
     {refusals.length > 0 && <Box component="ul" aria-label="Refused moves by reason" sx={{ m: 0, pl: 2.5, fontSize: 12 }}>
@@ -53,10 +56,10 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
     {resp.vendor === VENDOR_PAN && <Typography variant="caption" display="block" data-pan-caveat sx={{ color: m3.onSurfaceVar, mb: 1 }}>{PAN_CAVEAT}</Typography>}
     {steps.length > 0 && <Box sx={{ overflowX: "auto" }}><Table size="small" aria-label="Proposed moves">
       <TableHead><TableRow>{["Step", "Change", "Result", "Equivalence", "Crossed rules"].map(t => <TableCell key={t}>{t}</TableCell>)}</TableRow></TableHead>
-      <TableBody>{steps.slice(0, MAX_ROWS).map((s, i) => <TableRow key={i} data-step={i + 1}>
+      <TableBody>{steps.slice(0, MAX_ROWS).map((s, i) => <TableRow key={i} data-step={i + 1} data-crosses-section={crossesSection(s) || undefined}>
         <TableCell>{i + 1}</TableCell>
         <TableCell>{stepSentence(s)}</TableCell>
-        <TableCell>{resultWord(s.result, resp.vendor)}{s.inspectionChanges && <Chip size="small" color="warning" label="inspection changes" sx={{ ml: 1 }} />}</TableCell>
+        <TableCell>{resultWord(s.result, resp.vendor, across)}{s.inspectionChanges && <Chip size="small" color="warning" label="inspection changes" sx={{ ml: 1 }} />}</TableCell>
         <TableCell>{equivalenceWord(s.equivalence)}</TableCell>
         <TableCell>{s.accepted ? <>
           {crossedCount(s)} crossed
@@ -86,26 +89,40 @@ function Result({ resp, policy, masked }: { resp: PolicyProposalResponse; policy
   </Box>;
 }
 
+/** The operator's choice for one proposal (Q9): a checkbox for a Check Point package, one sentence saying why not for another supported vendor. */
+function CrossingChoice({ vendor, checked, disabled, onChange }: { vendor: string; checked: boolean; disabled: boolean; onChange: (next: boolean) => void }) {
+  if (vendor === VENDOR_CP) return <Box data-across-choice sx={{ my: 1 }}>
+    <FormControlLabel control={<Checkbox size="small" checked={checked} disabled={disabled} onChange={e => onChange(e.target.checked)} />} label={ACROSS_LABEL} />
+    <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>{ACROSS_NOTE}</Typography>
+  </Box>;
+  if (vendor === VENDOR_PAN) return <Typography variant="caption" display="block" data-across-not-offered sx={{ color: m3.onSurfaceVar, my: 1 }}>{ACROSS_NOT_OFFERED}</Typography>;
+  return null;
+}
+
 export function PolicyProposalPanel({ policy, days = 90 }: { policy: string; days?: number }) {
   const [state, setState] = useState<{ kind: "idle" } | { kind: "pending" } | { kind: "error"; text: string } | { kind: "done"; resp: PolicyProposalResponse; masked: boolean }>({ kind: "idle" });
+  // The operator's choice, unchecked by default; the vendor is known once an answer came (the first one is always the default mode).
+  const [across, setAcross] = useState(false);
+  const [vendor, setVendor] = useState<string | null>(null);
   const run = useRef(0);
-  useEffect(() => { run.current++; setState({ kind: "idle" }); }, [policy, days]);
-  const load = () => {
+  useEffect(() => { run.current++; setState({ kind: "idle" }); setAcross(false); setVendor(null); }, [policy, days]);
+  const load = (acrossSections = false) => {
     const mine = ++run.current;
     setState({ kind: "pending" });
-    getPolicyProposal(policy, days).then(resp => {
+    getPolicyProposal(policy, days, acrossSections).then(resp => {
       if (typeof resp?.supported !== "boolean") throw new Error("Invalid proposal response");
-      if (mine === run.current) setState({ kind: "done", resp, masked: responsesAreMasked() });
+      if (mine === run.current) { setVendor(resp.vendor ?? null); setState({ kind: "done", resp, masked: responsesAreMasked() }); }
     }).catch(failure => { if (mine === run.current) setState({ kind: "error", text: policyFailureText(failure, LOAD_FAILED_TEXT) }); });
   };
   return <Accordion disableGutters variant="outlined" sx={{ my: 2 }} TransitionProps={{ unmountOnExit: true }}>
     <AccordionSummary aria-label="Reorder proposal"><Typography variant="subtitle2">Reorder proposal</Typography></AccordionSummary>
     <AccordionDetails>
       <Typography variant="caption" display="block" sx={{ mb: 1 }}>Read-only. It can take several seconds on a large package, so it runs only when you ask.</Typography>
-      <Button variant="contained" size="small" onClick={load} disabled={state.kind === "pending"}>{SHOW_LABEL}</Button>
+      <Button variant="contained" size="small" onClick={() => { setAcross(false); load(false); }} disabled={state.kind === "pending"}>{SHOW_LABEL}</Button>
+      {vendor && state.kind !== "idle" && <CrossingChoice vendor={vendor} checked={across} disabled={state.kind === "pending"} onChange={next => { setAcross(next); load(next); }} />}
       {state.kind === "pending" && <Typography role="status">Computing the reorder proposal…</Typography>}
       {state.kind === "error" && <Box role="alert">{state.text}</Box>}
-      {state.kind === "done" && <Result key={state.resp.collectedAt ?? "r"} resp={state.resp} policy={policy} masked={state.masked} />}
+      {state.kind === "done" && <Result key={`${state.resp.collectedAt ?? "r"}:${state.resp.acrossSections === true}`} resp={state.resp} policy={policy} masked={state.masked} />}
     </AccordionDetails>
   </Accordion>;
 }

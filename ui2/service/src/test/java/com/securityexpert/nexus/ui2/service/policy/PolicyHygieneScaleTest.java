@@ -34,7 +34,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * therefore do not depend on the host either.
  */
 class PolicyHygieneScaleTest {
-    static final int SAMPLES = 3;
+    static final int SAMPLES = 5; // min-of-N CPU time; 5 keeps the 4x ratio guard stable when the full suite loads the machine
     static final double MAX_RATIO_FOR_4X_RULES = 35.0;
     @Test void tenThousandRulePoliciesFinishWithinSecondsAndWithoutBudget() {
         for (String vendor : List.of("CP", "PAN")) {

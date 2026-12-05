@@ -2,9 +2,11 @@ package com.securityexpert.nexus.ui2.cli;
 
 import java.io.IOException;
 import java.net.URLEncoder;
+import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
@@ -31,7 +33,7 @@ final class LogTemplateCli {
     static void printUsage() {
         System.out.println("  log-templates [--rare] [days=N] [source=S] [limit=N]   fleet rare log events: templates only a few devices carried in the last N days (default 7), worst score first");
         System.out.println("  log-fleet-findings [source=S] [limit=N]        fleet log findings: the same new template on several devices of one vendor in one window (default limit 50, at most 200)");
-        System.out.println("  log-template <templateId> [days=N]             one template: per-day counts, devices carrying it (capped) and the findings that cite it");
+        System.out.println("  log-template <templateId> [days=N]             one template: per-day counts, devices carrying it (capped), the findings that cite it and up to 3 example pointers with their syslog-view command");
     }
 
     /** @return the exit code, or -1 when {@code args[0]} is not one of these commands */
@@ -49,10 +51,61 @@ final class LogTemplateCli {
                 }
                 List<String> pairs = new ArrayList<>();
                 for (int i = 2; i < args.length; i++) pairs.add(pair(args[i], ONE_USAGE, "days"));
-                yield NexusSessionCli.print(cli.call("GET", BASE_PATH + "/" + args[1] + query(pairs), null));
+                HttpResponse<byte[]> response = cli.call("GET", BASE_PATH + "/" + args[1] + query(pairs), null);
+                int exit = NexusSessionCli.print(response);
+                if (response.statusCode() / 100 == 2) printExamples(new String(response.body(), StandardCharsets.UTF_8));
+                yield exit;
             }
             default -> -1;
         };
+    }
+
+    private static final Pattern EXAMPLES_ARRAY = Pattern.compile("\"examples\"\\s*:\\s*\\[(.*?)\\]", Pattern.DOTALL);
+    private static final Pattern EXAMPLE_OBJECT = Pattern.compile("\\{[^{}]*\\}");
+    private static final Pattern CHUNK_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
+    private static final int PAGE_UNIT = 1024;
+    private static final int PAGE_MAX = 256 * 1024;
+
+    /**
+     * The example pointers of the answer (design section 9, "Show an example"): one row per pointer and the {@code syslog-view}
+     * command that reads its line through the masked path. The line itself is never read or printed here; the answer carries
+     * pointers only. A pointer outside the closed chunk-id character set is skipped rather than turned into a command.
+     */
+    static void printExamples(String body) {
+        Matcher array = EXAMPLES_ARRAY.matcher(body);
+        String state = NexusSessionCli.jsonString(body, "examples_state").orElse("UNKNOWN");
+        if (!array.find()) return;
+        Matcher objects = EXAMPLE_OBJECT.matcher(array.group(1));
+        int n = 0;
+        StringBuilder out = new StringBuilder();
+        while (objects.find()) {
+            String o = objects.group();
+            String chunk = NexusSessionCli.jsonString(o, "chunk_id").orElse("");
+            Long offset = number(o, "offset");
+            Long length = number(o, "length");
+            if (!CHUNK_ID.matcher(chunk).matches() || offset == null || length == null) continue;
+            n++;
+            out.append("  ").append(n).append(". ").append(NexusSessionCli.jsonString(o, "device").orElse("device name unknown"))
+                    .append(" ").append(NexusSessionCli.jsonString(o, "day").orElse("?"))
+                    .append(" ").append(NexusSessionCli.jsonString(o, "source").orElse("?"))
+                    .append(" chunk=").append(chunk).append(" offset=").append(offset).append(" length=").append(length).append('\n')
+                    .append("     syslog-view ").append(chunk).append(" offset=").append(offset).append(" limit=")
+                    .append(pageLimit(length)).append('\n');
+        }
+        System.out.println("examples (" + state + "): " + n + " pointer" + (n == 1 ? "" : "s")
+                + (n > 0 ? "; read a line with the command below it (masked by default)" : ""));
+        System.out.print(out);
+    }
+
+    /** The page size requested for one pointer: its line plus a terminator, at least 1 KiB, in whole KiB (as the web screen does). */
+    static int pageLimit(long length) {
+        long wanted = Math.max(length + 2, PAGE_UNIT);
+        return (int) Math.min(PAGE_MAX, ((wanted + PAGE_UNIT - 1) / PAGE_UNIT) * PAGE_UNIT);
+    }
+
+    private static Long number(String object, String key) {
+        Matcher m = Pattern.compile("\"" + key + "\"\\s*:\\s*(\\d{1,12})").matcher(object);
+        return m.find() ? Long.parseLong(m.group(1)) : null;
     }
 
     private static String listQuery(String[] args) {

@@ -1104,6 +1104,10 @@ public final class PolicyQueryService {
     void useLedger(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository repository, PolicyInsightsUnusedMemberFacts.RuleKeys keys, java.time.Clock clock) {
         this.ledger = repository; this.ledgerRuleKeys = keys; this.ledgerClock = clock;
     }
+    /** The same seam with the production rule keys ({@link PolicyInsightsUnusedMemberFacts#SNAPSHOT_KEYS}, the default): a ledger and a day clock only. */
+    void useLedger(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository repository, java.time.Clock clock) {
+        this.ledger = repository; this.ledgerClock = clock;
+    }
     /** Test seam: the read of a package's Palo Alto I11/I12 answer; production reads the stored inventory ({@link #panObjects}). */
     volatile java.util.function.Function<PolicySnapshot, PanObjectInsights.Result> panObjectsReader = this::panObjects;
     private static final org.slf4j.Logger PAN_LOG = org.slf4j.LoggerFactory.getLogger(PolicyQueryService.class);
@@ -1449,6 +1453,8 @@ public final class PolicyQueryService {
     private final PolicyProposalView proposals = new PolicyProposalView(hygieneSlots);
     /** Policy Insights phase P2 step c-2c: the read-only reorder proposal of one Check Point or Palo Alto package (cached per snapshot). */
     public PolicyResponse proposal(PolicySnapshot snapshot, int days) { return proposals.response(snapshot, days); }
+    /** The same proposal with the operator's choice (decision record Q9) to include the Check Point moves that leave a section. */
+    public PolicyResponse proposal(PolicySnapshot snapshot, int days, boolean acrossSections) { return proposals.response(snapshot, days, acrossSections); }
 
     public PolicyResponse page(PolicySnapshot snapshot, int page, String query, boolean masked) {
         return page(snapshot, page, query, masked, "", 90, "", "");

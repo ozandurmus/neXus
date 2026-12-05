@@ -200,6 +200,22 @@ public interface LogTemplateRepository {
     }
 
     /**
+     * The stored pointer of one count row of a template, for "Show an example" (design section 9): the device, the source,
+     * the device-local day of the bucket and the pointer (chunk id, offset, length). Never a line.
+     */
+    record TemplateExamplePointer(String deviceId, String sourceKey, LocalDate day, Pointer pointer) {
+    }
+
+    /**
+     * The newest stored pointer of each device that has a count row of the template under the catalog version with a
+     * bucket in {@code [from, toExclusive)} (a device with several rows contributes its newest bucket, first stored
+     * pointer), newest day first, then device id, at most {@code limit} rows. Count rows that store no pointer are skipped.
+     * Counts and pointers only; no text is read here.
+     */
+    List<TemplateExamplePointer> templateExamplePointers(String catalogVersion, String sourceKey, String templateId,
+            LocalDate from, LocalDate toExclusive, int limit);
+
+    /**
      * Per template of the source with a count row in {@code [from, toExclusive)} under the catalog version: the fleet
      * figures, restricted to templates carried by at most {@code maxDevices} devices.
      */

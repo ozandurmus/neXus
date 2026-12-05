@@ -16,8 +16,12 @@ import java.util.*;
  * <p>The fixed readings, each from the design or its decision record:
  * <ul>
  * <li><b>Scope (Q9, design 7).</b> B and r share the shadow engine's {@link EvaluationScope} (the I4 pass found B there),
- * so nothing crosses a layer. A move that would leave r's section is not offered in this step ({@link #CROSSES_SECTION},
- * counted): crossing a section is an explicit user choice the design keeps for later. B and r have the same install-on
+ * so nothing crosses a layer. A move that would leave r's section is not offered by default ({@link #CROSSES_SECTION},
+ * counted): crossing a section is an explicit user choice (Q9). Only when the caller passes {@code allowSectionCrossing}
+ * (the operator's choice on one proposal request), and only for Check Point, a move whose B is in another section of the
+ * same layer is evaluated by exactly the proof of a same-section move and, when offered, carries the sections it leaves and
+ * enters ({@link Move#crossesSection()}); a layer, a Palo Alto phase or device group and any other vendor stay refused with
+ * {@link #CROSSES_SECTION} whatever the flag says. B and r have the same install-on
  * ({@link PolicyNormalization#compatible}, as for I4).</li>
  * <li><b>Anchors (Q3).</b> A rule between B and r that the engine cannot read -- a user, application or time constraint,
  * an unresolved object, an auto-generated rule, an opaque selector, anything {@link PolicyNormalization#normalize} leaves
@@ -72,10 +76,18 @@ final class PolicyReorder {
      * One promote of {@code promoted} to just above {@code above}. {@code crossed}: the enabled rules strictly between, in
      * rule order (empty unless offered). {@code deciding}: B and the crossed rules that decide a non-empty part of the
      * promoted rule's match today, which the move hands to it; {@code changedRules}/{@code changedBoxes}: those of them
-     * with another full signature, and the disjoint boxes of their parts.
+     * with another full signature, and the disjoint boxes of their parts. {@code fromSection}/{@code intoSection}: the ids of
+     * the section r leaves and of the one B (so r) is in, set only on an offered move that crosses a section (the explicit
+     * operator choice), else null.
      */
     record Move(String result, String reason, Rule promoted, Crossed above, List<Crossed> crossed, String equivalence,
-            List<Rule> deciding, int changedRules, int changedBoxes) {}
+            List<Rule> deciding, int changedRules, int changedBoxes, String fromSection, String intoSection) {
+        Move(String result, String reason, Rule promoted, Crossed above, List<Crossed> crossed, String equivalence,
+                List<Rule> deciding, int changedRules, int changedBoxes) {
+            this(result, reason, promoted, above, crossed, equivalence, deciding, changedRules, changedBoxes, null, null);
+        }
+        boolean crossesSection() { return fromSection != null; }
+    }
     /**
      * Per I4 rule its move, and the counts (design Q8): moves evaluated (one per I4 rule), safe, safe with inspection
      * changes, unsafe (a different verdict effect in between), anchor blocked, crossing a section, not proven for the
@@ -85,15 +97,21 @@ final class PolicyReorder {
             int anchorBlocked, int crossesSection, int notProven, Map<String, Integer> notEvaluable) {}
 
     /** One enabled rule of a scope: readable (match and box), an anchor, or unread for the budget. */
-    private record Entry(Rule rule, int section, Match match, Box box, boolean anchor) {
+    private record Entry(Rule rule, int section, String sectionId, Match match, Box box, boolean anchor) {
         boolean unread() { return !anchor && match == null; }
     }
     private record Position(List<Entry> scope, int index) {}
 
-    static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial) { return analyze(snapshot, partial, TOTAL_WORK, RULE_WORK); }
+    static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial) { return analyze(snapshot, partial, false); }
+    static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, boolean allowSectionCrossing) {
+        return analyze(snapshot, partial, TOTAL_WORK, RULE_WORK, allowSectionCrossing);
+    }
 
     static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, int workLimit, int ruleLimit) {
-        return analyze(snapshot, partial, new Budget(workLimit), ruleLimit);
+        return analyze(snapshot, partial, workLimit, ruleLimit, false);
+    }
+    static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, int workLimit, int ruleLimit, boolean allowSectionCrossing) {
+        return analyze(snapshot, partial, new Budget(workLimit), ruleLimit, allowSectionCrossing);
     }
 
     /**
@@ -102,7 +120,10 @@ final class PolicyReorder {
      * proposal step to this class.
      */
     static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, Budget budget, int ruleLimit) {
-        return analyze(snapshot, partial, budget, ruleLimit, Resolver.shadowing(snapshot, budget), false);
+        return analyze(snapshot, partial, budget, ruleLimit, false);
+    }
+    static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, Budget budget, int ruleLimit, boolean allowSectionCrossing) {
+        return analyze(snapshot, partial, budget, ruleLimit, Resolver.shadowing(snapshot, budget), false, allowSectionCrossing);
     }
 
     /**
@@ -112,6 +133,14 @@ final class PolicyReorder {
      * charges its rules as the whole-snapshot pass does whenever another scope has one. Not a new rule; only the seam.
      */
     static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, Budget budget, int ruleLimit, Resolver resolver, boolean scopeOfAWhole) {
+        return analyze(snapshot, partial, budget, ruleLimit, resolver, scopeOfAWhole, false);
+    }
+    /**
+     * {@code allowSectionCrossing}: the operator's explicit choice (Q9) to have a Check Point move across a section header of
+     * one layer evaluated and offered; false is the default and the pass of every other overload, unchanged.
+     */
+    static Result analyze(PolicySnapshot snapshot, PolicyPartialShadow.Result partial, Budget budget, int ruleLimit, Resolver resolver, boolean scopeOfAWhole,
+            boolean allowSectionCrossing) {
         var meta = snapshot.metadata();
         Map<String, Move> moves = new LinkedHashMap<>();
         Map<String, Integer> counts = new HashMap<>();
@@ -122,10 +151,15 @@ final class PolicyReorder {
         var scope = new EvaluationScope<List<Entry>>(meta, ArrayList::new);
         Map<String, Position> where = new HashMap<>();
         List<Rule> order = new ArrayList<>();
+        // Per section ordinal (1-based), the parent rule of its layer: a layer or inline-layer change inside a stretch is no section.
+        List<String> parentOf = new ArrayList<>();
+        parentOf.add(null);
+        boolean crossing = allowSectionCrossing && "CP".equals(meta.vendor());
         int ordinal = 0;
         for (Section section : snapshot.sections()) {
             if (PolicySnapshot.outsideSecurityEvaluation(meta, section)) continue;
             ordinal++;
+            parentOf.add(section.parentRuleId());
             List<Entry> entries = scope.advance(section);
             for (Rule rule : section.rules()) {
                 if (Boolean.FALSE.equals(rule.enabled())) continue;
@@ -134,9 +168,9 @@ final class PolicyReorder {
                 try {
                     Match match = normalize(snapshot, section, rule, resolver);
                     Box box = match.problem() == null && !PolicyUnionCover.mixedPanZones(meta, match) ? Box.of(match.selectors()) : null;
-                    entry = box == null || PolicyPartialShadow.isApplyLayer(rule) ? new Entry(rule, ordinal, null, null, true) : new Entry(rule, ordinal, match, box, false);
+                    entry = box == null || PolicyPartialShadow.isApplyLayer(rule) ? new Entry(rule, ordinal, section.id(), null, null, true) : new Entry(rule, ordinal, section.id(), match, box, false);
                 } catch (Unknown limit) {
-                    entry = new Entry(rule, ordinal, null, null, false);
+                    entry = new Entry(rule, ordinal, section.id(), null, null, false);
                 }
                 entries.add(entry);
                 where.put(rule.id(), new Position(entries, entries.size() - 1));
@@ -146,7 +180,7 @@ final class PolicyReorder {
         for (Rule rule : order) {
             Move move;
             try {
-                move = move(snapshot, where.get(rule.id()), where.get(candidates.get(rule.id()).overlapping().get(0).id()), budget, ruleLimit);
+                move = move(snapshot, where.get(rule.id()), where.get(candidates.get(rule.id()).overlapping().get(0).id()), budget, ruleLimit, crossing ? parentOf : null);
             } catch (IllegalStateException breach) {
                 // An internal-invariant breach must not drop the whole insights response: this one move is NOT_PROVEN.
                 move = new Move(NOT_PROVEN, BUDGET, rule, new Crossed(candidates.get(rule.id()).overlapping().get(0), SAME_VERDICT, false), List.of(), NOT_PROVEN, List.of(), 0, 0);
@@ -159,7 +193,8 @@ final class PolicyReorder {
             counts.getOrDefault(NOT_PROVEN, 0), partial.notEvaluable());
     }
 
-    private static Move move(PolicySnapshot snapshot, Position subject, Position broad, Budget budget, int ruleLimit) {
+    /** {@code crossingParents}: non-null only when the operator allowed Check Point section crossing (see {@link #analyze}). */
+    private static Move move(PolicySnapshot snapshot, Position subject, Position broad, Budget budget, int ruleLimit, List<String> crossingParents) {
         // The I4 pass read B from the same evaluation scope, earlier in it: anything else is a defect, never a guess.
         if (broad == null || subject == null || broad.scope() != subject.scope() || broad.index() >= subject.index())
             throw new IllegalStateException("I7: the broad rule is not an earlier rule of the subject's scope");
@@ -167,7 +202,8 @@ final class PolicyReorder {
         Entry r = scope.get(subject.index()), b = scope.get(broad.index());
         var between = scope.subList(broad.index() + 1, subject.index());
         if (between.stream().anyMatch(Entry::anchor)) return refused(ANCHOR_BLOCKED, r, b);
-        if (b.section() != r.section()) return refused(CROSSES_SECTION, r, b);
+        boolean crosses = b.section() != r.section();
+        if (crosses && (crossingParents == null || !sameLayerRun(crossingParents, b.section(), r.section()))) return refused(CROSSES_SECTION, r, b);
         if (r.unread() || b.unread() || between.stream().anyMatch(Entry::unread)) return refused(NOT_PROVEN, r, b);
         String vendor = snapshot.metadata().vendor();
         budget.rule(ruleLimit);
@@ -207,10 +243,20 @@ final class PolicyReorder {
             String equivalence = changedRules == 0 ? EQUIVALENT : CHANGES;
             if (result.equals(SAFE) && !equivalence.equals(EQUIVALENT)) throw new IllegalStateException("I7: a SAFE move must be EQUIVALENT");
             return new Move(result, null, r.rule(), new Crossed(b.rule(), SAME_VERDICT, !PolicyEffectSignature.sameFull(vendor, b.rule(), r.rule())),
-                List.copyOf(crossed), equivalence, List.copyOf(deciding), changedRules, changedBoxes);
+                List.copyOf(crossed), equivalence, List.copyOf(deciding), changedRules, changedBoxes,
+                crosses ? r.sectionId() : null, crosses ? b.sectionId() : null);
         } catch (Unknown limit) {
             return refused(NOT_PROVEN, r, b);
         }
+    }
+
+    /**
+     * Every section from B's to r's (ordinals, inclusive) belongs to one layer run: the same parent rule, so no inline layer
+     * entered from B's layer sits inside the stretch. Else the move leaves a layer and is not offered (Q9).
+     */
+    private static boolean sameLayerRun(List<String> parentOf, int from, int to) {
+        for (int i = from; i <= to; i++) if (!Objects.equals(parentOf.get(from), parentOf.get(i))) return false;
+        return true;
     }
 
     private static Move refused(String result, Entry r, Entry b) {
