@@ -39,6 +39,9 @@ LIMIT_RANGE_FILE = TEST_NS / "20-limit-range.yaml"
 JOB_TEMPLATE = TEST_NS / "40-test-run-job.yaml"
 DURATIONS_FILE = HERE / "test_shard_durations.json"
 INTEGRATION_TASK = ":integration-tests:test"
+# Modules a full run never shards as Java tasks: integration-tests has its own pod, and ui2/worker/build.gradle.kts is
+# only a compatibility aggregate over worker-* and app (its test task re-runs them all on a merged classpath).
+NON_SHARD_MODULES = frozenset({"integration-tests", "worker"})
 VITEST = "vitest"
 # Phases that are not Java: they ride in the vitest pod when the run has one, else in the first Java pod (the quota has
 # no room for a pod of their own). Keys of a scope; the durations file may name them, the default weight otherwise.
@@ -233,7 +236,7 @@ def plan(scope, modules, durations, default_s, shards, quota, pod_max, template,
     own. `modules` lists the candidate's Java modules (for a full run). Returns {"shards": [scope, ...], "java_pods",
     "vitest_pod", "loads": [seconds per shard], "why"}. One shard = the run as it was (nothing is split)."""
     if scope["java"] == "full":
-        tasks = [":%s:test" % m for m in sorted(modules) if m != "integration-tests"]
+        tasks = [":%s:test" % m for m in sorted(modules) if m not in NON_SHARD_MODULES]
         if not tasks:
             raise ValueError("a full run needs the module list")
     else:
