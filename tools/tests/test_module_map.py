@@ -458,3 +458,10 @@ def test_plan_since_deploys_everything_when_the_diff_times_out(monkeypatch):
         raise sa.subprocess.TimeoutExpired(cmd="git diff", timeout=120)
     monkeypatch.setattr(sa.subprocess, "run", slow)
     assert sa._plan_since("a" * 40, "b" * 40) is None
+
+
+def test_a_change_under_the_worker_aggregate_never_selects_its_own_test_task():
+    scope = ps.scope_for(["ui2/worker/build.gradle.kts"], ROOT)
+    if scope["scope"] == "scoped":
+        assert ":worker:test" not in scope["gradle_tasks"]
+    assert ":worker:test" not in ps.scope_for([WORKER_POLICY], ROOT)["gradle_tasks"]

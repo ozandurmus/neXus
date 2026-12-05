@@ -188,11 +188,13 @@ def test_plan_splits_java_and_integration_by_duration_and_gives_vitest_its_own_p
         remote.validate_scope(dict(shard))
 
 
-def test_plan_of_a_full_run_lists_every_module_but_integration_tests():
-    modules = ["service", "worker", "integration-tests", "cli"]
+def test_plan_of_a_full_run_lists_every_module_but_integration_tests_and_the_worker_aggregate():
+    modules = ["service", "worker", "worker-core", "worker-backup", "worker-configuration", "worker-devices",
+               "worker-policy", "worker-operations", "app", "integration-tests", "cli"]
     result = run_plan(scope(java="full", tasks=[]), wanted=2, modules=modules)
     tasks = sorted(t for shard in result["shards"] for t in shard["tasks"])
-    assert tasks == [":cli:test", ":service:test", ":worker:test"]
+    assert ":worker:test" not in tasks
+    assert tasks == sorted(":%s:test" % m for m in modules if m not in ("worker", "integration-tests"))
     assert not any(shard["integration"] for shard in result["shards"])
     with pytest.raises(ValueError):
         run_plan(scope(java="full", tasks=[]), modules=[])

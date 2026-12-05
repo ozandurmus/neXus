@@ -41,6 +41,9 @@ REPO = Path(__file__).resolve().parents[2]
 ALWAYS = ("architecture-tests",)
 # Never run by the pre-ship suite (it needs a database; the ship's integration step covers it).
 NOT_IN_PRESHIP = ("integration-tests",)
+# ui2/worker is a compatibility aggregate over worker-* and app: a change under it still counts as a changed module, but
+# its own test task is never emitted (it re-runs every worker module on a merged classpath).
+AGGREGATE_MODULES = ("worker",)
 FRONTEND_PREFIX = "ui2/frontend/"
 # Under ui2/frontend/ only source, unit tests and e2e specs leave the frontend scope questions to vitest/tsc;
 # build configuration changes how the Java service image is assembled, so they run everything.
@@ -432,7 +435,7 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     selected = dependents_closure(changed, graph) if changed else set()
     if changed or frontend:
         selected |= set(ALWAYS)
-    selected -= set(NOT_IN_PRESHIP)
+    selected -= set(NOT_IN_PRESHIP) | set(AGGREGATE_MODULES)
     if not changed and not frontend:
         # Documentation only: nothing to test beyond the structural architecture tests that read the repository.
         selected = set(ALWAYS)

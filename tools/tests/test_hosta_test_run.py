@@ -558,7 +558,7 @@ def test_a_job_the_quota_refuses_waits_for_room_and_another_refusal_is_an_error(
 def sharded_repo(tmp):
     """A candidate with three Gradle modules, so a full run has something to split."""
     repo, _ = git_repo(tmp)
-    for module in ("service", "worker", "cli"):
+    for module in ("service", "worker-operations", "cli"):
         (repo / "ui2" / module).mkdir(parents=True, exist_ok=True)
         (repo / "ui2" / module / "build.gradle.kts").write_text("// " + module + "\n")
     env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull)
@@ -571,7 +571,7 @@ def sharded_repo(tmp):
 def test_a_sharded_run_creates_one_job_per_shard_merges_their_summaries_and_cleans_everything(host, tmp_path):
     repo, commit = sharded_repo(tmp_path / "sharded")
     durations = tmp_path / "durations.json"
-    durations.write_text(json.dumps({"tasks": {":service:test": 300, ":worker:test": 200, ":cli:test": 50,
+    durations.write_text(json.dumps({"tasks": {":service:test": 300, ":worker-operations:test": 200, ":cli:test": 50,
                                                ":integration-tests:test": 250}}))
     command = [sys.executable, str(ROOT / "tools" / "delivery" / "hosta_test_run.py"), "--repo", str(repo),
                "--java", "full", "--integration", "--vitest"]
@@ -586,7 +586,7 @@ def test_a_sharded_run_creates_one_job_per_shard_merges_their_summaries_and_clea
     assert [s["scope"] for s in result["shards"]] == [
         # longest first onto the lighter pod: service 300 | integration 250, worker 200 -> 450 | cli 50 -> 350
         {"java": "scoped", "tasks": [":cli:test", ":service:test"], "integration": False, "vitest": False},
-        {"java": "scoped", "tasks": [":worker:test"], "integration": True, "vitest": False},
+        {"java": "scoped", "tasks": [":worker-operations:test"], "integration": True, "vitest": False},
         {"java": "none", "tasks": [], "integration": False, "vitest": True}]
     assert result["scope"] == {"java": "full", "tasks": [], "integration": True, "vitest": True}
     jobs = sorted(host["state"].glob("job-ui2-test-run-*.json"))
