@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.failover;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -200,24 +201,24 @@ class CpFailoverJobExecutorTest {
                     if(!method.getName().equals("exec") || !(result instanceof ExecResult.Completed c)) return result;
                     String literal=((ExecSpec)args[1]).command();
                     String output=c.output();
-                    for(var entry:measured.entrySet()) if(literal.endsWith(entry.getKey()+"'")) {
+                    for(var entry:measured.entrySet()) if(literal.endsWith(entry.getKey())) {
                         output=entry.getValue();
                         if(entry.getKey().equals("cphaprob stat") && !((TransportSession)args[0]).sessionId().endsWith("11"))
                             output=output.replace("1 (local)","1        ").replace("2          ","2 (local)  ");
                     }
-                    if(peerBondAbsent && literal.endsWith("cphaprob show_bond'")
+                    if(peerBondAbsent && literal.endsWith("cphaprob show_bond")
                             && !((TransportSession)args[0]).sessionId().endsWith("11"))
                         output="No bond interfaces are configured.\n";
                     if(phase().equals(bondFailurePhase) && literal.contains("show_bond \"")) output="unrecognized";
                     if(measured.containsKey("cphaprob -a if") && !measured.containsKey("cat /proc/net/dev")
-                            && literal.endsWith("cat /proc/net/dev'")) output=output.replace("eth0:","bond1.3843:");
-                    if(peerPolicyTime!=null && literal.endsWith("fw stat'") && !((TransportSession)args[0]).sessionId().endsWith("11"))
+                            && literal.endsWith("cat /proc/net/dev")) output=output.replace("eth0:","bond1.3843:");
+                    if(peerPolicyTime!=null && literal.endsWith("fw stat") && !((TransportSession)args[0]).sessionId().endsWith("11"))
                         output=output.replace("14:01:25",peerPolicyTime);
-                    if(peerPolicyStamp!=null && literal.endsWith("fw stat'") && !((TransportSession)args[0]).sessionId().endsWith("11"))
+                    if(peerPolicyStamp!=null && literal.endsWith("fw stat") && !((TransportSession)args[0]).sessionId().endsWith("11"))
                         output=output.replace("10Sep2018 14:01:25",peerPolicyStamp);
-                    if(reverseActive && literal.endsWith("cphaprob stat'")) output=output
+                    if(reverseActive && literal.endsWith("cphaprob stat")) output=output
                         .replace("% Active","% TEMP").replace("% Standby","% Active").replace("% TEMP","% Standby");
-                    if(literal.endsWith("cphaprob stat'")) {
+                    if(literal.endsWith("cphaprob stat")) {
                         if(reportedMode!=null) output=output.replace("High Availability",reportedMode);
                         if(peerReportedMode!=null && !((TransportSession)args[0]).sessionId().endsWith("11"))
                             output=output.replace("High Availability",peerReportedMode);
@@ -226,7 +227,7 @@ class CpFailoverJobExecutorTest {
                         if(opposedPeer && !((TransportSession)args[0]).sessionId().endsWith("11"))
                             output=output.replace("100% Active","100% Down");
                     }
-                    if(literal.endsWith("cat /proc/net/dev'") && measured.containsKey("cat /proc/net/dev")) {
+                    if(literal.endsWith("cat /proc/net/dev") && measured.containsKey("cat /proc/net/dev")) {
                         boolean first=((TransportSession)args[0]).sessionId().endsWith("11");
                         long offset=(first?samplesA:samplesB)*1000L;
                         var matcher=java.util.regex.Pattern.compile("(?m)^([ \t]*[A-Za-z0-9_.:-]+:[ \t]*)([0-9]+)").matcher(output);
@@ -256,12 +257,12 @@ class CpFailoverJobExecutorTest {
                     String member=((TransportSession)args[0]).sessionId();
                     String literal=((ExecSpec)args[1]).command();
                     commands.add(literal);
-                    var wrapped=java.util.regex.Pattern.compile("bash -lc 'vsenv ([0-9]+) && (.*)'").matcher(literal);
+                    var wrapped=java.util.regex.Pattern.compile(java.util.regex.Pattern.quote(CheckPointCommand.PREFIX) + "vsenv ([0-9]+) && (.*)").matcher(literal);
                     boolean stuck=this.stuck || wrapped.matches() && stuckVs.contains(wrapped.group(1));
                     boolean down=this.down && !(wrapped.matches() && stuckVs.contains(wrapped.group(1)));
                     boolean up=this.up && !(wrapped.matches() && stuckVs.contains(wrapped.group(1)));
                     String cmd=wrapped.matches()?wrapped.group(2)
-                        :literal.startsWith("bash -lc '")?literal.substring("bash -lc '".length(),literal.length()-1):literal;
+                        :literal.startsWith(CheckPointCommand.PREFIX)?literal.substring(CheckPointCommand.PREFIX.length()):literal;
                     if (cmd.equals(failedCommand)) return new ExecResult.Completed("",1);
                     if (cmd.equals(unknownCommand)) return new ExecResult.Completed("unrecognized synthetic output",0);
                     boolean first=member.endsWith("11");
@@ -545,7 +546,7 @@ class CpFailoverJobExecutorTest {
             // V254 (PO 2026-11-19): the per-VS cpstat policy row exists, so a VS failover runs switch and return.
             assertEquals(readiness?"READY":"SUCCEEDED",store.outcome);
             assertEquals(readiness?0:1,script.downCount); assertEquals(readiness?0:1,script.upCount);
-            assertTrue(script.commands.stream().allMatch(c -> c.startsWith("bash -lc 'vsenv 12 && ")));
+            assertTrue(script.commands.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX + "vsenv 12 && ")));
         }
     }
     // ---- VSX chassis step (docs/design/VSX_CHASSIS_FAILOVER_UNIT_2026_10_23.md) ----
@@ -568,7 +569,7 @@ class CpFailoverJobExecutorTest {
         reads.forEach((read,gateId) -> {
             var resolution=com.securityexpert.nexus.ui2.capability.GateResolver.resolve(
                 new com.securityexpert.nexus.ui2.capability.CanonicalCommandKey("check_point","cp_gaia_gateway","expert",
-                    "SSH_EXEC","bash -lc 'vsenv 0 && "+read+"'"),
+                    "SSH_EXEC",CheckPointCommand.PREFIX+"vsenv 0 && "+read),
                 Optional.of(com.securityexpert.nexus.ui2.platform.ActionClass.CLASS_0_READ),gates);
             assertTrue(resolution instanceof com.securityexpert.nexus.ui2.capability.GateResolution.Known known
                 && known.gateId().equals(gateId),read+" -> "+resolution);
@@ -577,7 +578,7 @@ class CpFailoverJobExecutorTest {
         for(String write:List.of("clusterXL_admin down","clusterXL_admin up")) {
             var resolution=com.securityexpert.nexus.ui2.capability.GateResolver.resolve(
                 new com.securityexpert.nexus.ui2.capability.CanonicalCommandKey("check_point","cp_gaia_gateway","expert",
-                    "SSH_EXEC","bash -lc 'vsenv 0 && "+write+"'"),
+                    "SSH_EXEC",CheckPointCommand.PREFIX+"vsenv 0 && "+write),
                 Optional.of(com.securityexpert.nexus.ui2.platform.ActionClass.CLASS_2_OPERATIONAL_STATE_CHANGE),gates);
             assertTrue(resolution instanceof com.securityexpert.nexus.ui2.capability.GateResolution.Known known
                 && known.gateId().equals(CpFailoverJobExecutor.chassisGateId(write)),write+" -> "+resolution);
@@ -608,7 +609,7 @@ class CpFailoverJobExecutorTest {
         Script plain=new Script();
         run(plainStore,plain);
         assertEquals("READY",plainStore.outcome);
-        assertTrue(plain.commands.stream().noneMatch(c -> c.contains("vsenv")),"a plain cluster keeps the bare login-shell form");
+        assertTrue(plain.commands.stream().noneMatch(c -> c.replace(CheckPointCommand.PREFIX,"").contains("vsenv")),"a plain cluster keeps the bare login-shell form");
         Store store=new Store(); store.kind="READINESS";
         Script script=new Script();
         script.measured=Map.of("cphaprob stat",Fixtures.read("cp/failover_stat_vsx_chassis.txt"));
@@ -616,7 +617,7 @@ class CpFailoverJobExecutorTest {
         run(store,script,devices(true,VSX_NAMES),gates());
         assertEquals("READY",store.outcome,store.stopCode);
         assertFalse(script.commands.isEmpty());
-        assertTrue(script.commands.stream().allMatch(c -> c.startsWith("bash -lc 'vsenv 0 && ")),"every chassis read runs in VS0");
+        assertTrue(script.commands.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX + "vsenv 0 && ")),"every chassis read runs in VS0");
         assertTrue(script.commands.stream().noneMatch(c -> c.matches(".*vsenv [1-9][0-9]*.*")),"no per-VS read (CP-08) on the chassis");
         assertTrue(store.checkVsIds.stream().allMatch("null"::equals),"chassis rows are stored under the unit without a VSID");
         // The same battery as a plain ClusterXL unit: the chassis checks, in VS0.
@@ -739,9 +740,9 @@ class CpFailoverJobExecutorTest {
             run(store,script,devices(true,VSX_NAMES),gates());
             assertEquals("DONE",store.state,mode+" "+store.stopCode);
             assertEquals("SUCCEEDED",store.outcome,String.valueOf(mode));
-            assertEquals(List.of("bash -lc 'vsenv 0 && clusterXL_admin down'","bash -lc 'vsenv 0 && clusterXL_admin up'"),
+            assertEquals(List.of(CheckPointCommand.PREFIX + "vsenv 0 && clusterXL_admin down",CheckPointCommand.PREFIX + "vsenv 0 && clusterXL_admin up"),
                 script.commands.stream().filter(c -> c.contains("clusterXL_admin")).toList());
-            assertTrue(script.commands.stream().allMatch(c -> c.startsWith("bash -lc 'vsenv 0 && ")),script.commands.toString());
+            assertTrue(script.commands.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX + "vsenv 0 && ")),script.commands.toString());
             assertTrue(store.checks.stream().noneMatch(c -> c.contains(":16:")),"no 'Virtual systems moved' check");
             assertEquals(1,script.downCount); assertEquals(1,script.upCount);
         }
@@ -786,7 +787,7 @@ class CpFailoverJobExecutorTest {
         script.prefix="Context is set to Virtual Device VS-SYNTHETIC (ID 12).\n";
         run(store,script,devices(true,VSX_NAMES),gates());
         assertEquals("READY",store.outcome);
-        assertTrue(script.commands.stream().allMatch(c -> c.startsWith("bash -lc 'vsenv 12 && ")));
+        assertTrue(script.commands.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX + "vsenv 12 && ")));
         assertTrue(store.checkVsIds.stream().allMatch("12"::equals));
     }
     @Test void localIdsCannotRebindToTheOtherSessionAfterSwitch() {
@@ -969,10 +970,10 @@ class CpFailoverJobExecutorTest {
             assertEquals(2,store.checks.stream().filter((phase+":10:PASS")::equals).count());
         }
         assertEquals(6,script.samplesA); assertEquals(6,script.samplesB);
-        assertEquals(12,script.commands.stream().filter(c -> c.endsWith("cat /proc/net/dev'")).count());
-        int down=script.commands.indexOf("bash -lc 'clusterXL_admin down'");
-        assertTrue(script.commands.get(down-1).endsWith("cat /proc/net/dev'"));
-        assertTrue(script.commands.get(down-2).endsWith("cat /proc/net/dev'"));
+        assertEquals(12,script.commands.stream().filter(c -> c.endsWith("cat /proc/net/dev")).count());
+        int down=script.commands.indexOf(CheckPointCommand.PREFIX + "clusterXL_admin down");
+        assertTrue(script.commands.get(down-1).endsWith("cat /proc/net/dev"));
+        assertTrue(script.commands.get(down-2).endsWith("cat /proc/net/dev"));
         assertEquals(2,store.checks.stream().filter("post_return:9:PASS"::equals).count());
         assertEquals(2,store.checks.stream().filter("post_return:11:PASS"::equals).count());
     }
@@ -1067,8 +1068,8 @@ class CpFailoverJobExecutorTest {
                 } else assertEquals(2,store.checks.stream().filter((script.bondFailurePhase+":8:UNKNOWN")::equals).count());
             }
             for(String command:script.commands) if(command.contains("show_bond \""))
-                assertEquals(vs?"bash -lc 'vsenv 12 && cphaprob show_bond \"bond1\"'"
-                    :"bash -lc 'cphaprob show_bond \"bond1\"'",command);
+                assertEquals(vs?CheckPointCommand.PREFIX + "vsenv 12 && cphaprob show_bond \"bond1\""
+                    :CheckPointCommand.PREFIX + "cphaprob show_bond \"bond1\"",command);
             for(String evidence:store.derivedValues) {
                 assertFalse(evidence.contains("eth7") || evidence.contains("eth8") || evidence.contains(bond));
                 if(evidence.contains("bytesPerSecond")) {
@@ -1329,7 +1330,7 @@ class CpFailoverJobExecutorTest {
         Store store=new Store(); store.vsId="12"; Script script=new Script(); run(store,script);
         // V254 (PO 2026-11-19): the VS cpstat row is approved; every read and write stays in the VS context, never the chassis.
         assertEquals("SUCCEEDED",store.outcome);
-        assertTrue(!script.commands.isEmpty() && script.commands.stream().allMatch(c -> c.startsWith("bash -lc 'vsenv 12 && ")));
+        assertTrue(!script.commands.isEmpty() && script.commands.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX + "vsenv 12 && ")));
         assertTrue(script.commands.stream().noneMatch(c -> c.contains("vsenv 0")));
     }
     @Test void approvedBlockingChecksStopBeforeWrite() {

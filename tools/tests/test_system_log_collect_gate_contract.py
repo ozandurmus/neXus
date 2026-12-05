@@ -68,6 +68,19 @@ def _contract_rows() -> dict[str, dict]:
     return rows
 
 
+V306_PREFIX = (
+    "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; "
+    "[ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; "
+)
+
+
+def _v306(command: str) -> str:
+    """The live fixture carries the V306 non-login form of a historical `bash -lc '...'` literal."""
+    if command.startswith("bash -lc '") and command.endswith("'"):
+        return V306_PREFIX + command[len("bash -lc '"):-1]
+    return command
+
+
 def _fixture_rows() -> list[dict]:
     return yaml.safe_load(FIXTURE.read_text(encoding="utf-8"))["gates"]
 
@@ -89,7 +102,7 @@ def test_fixture_rows_carry_the_contract_command_text_exactly():
     assert set(fixture) == set(contract)
     for gate, expected in contract.items():
         row = fixture[gate]
-        assert row["canonical_command_key"] == expected["command"], gate
+        assert row["canonical_command_key"] == _v306(expected["command"]), gate
         assert row["timeout_s"] == expected["timeout"], gate
         assert row["action_class"] == "read" and row["sign_off_state"] == "SIGNED_OFF" and row["retry_rule"] == "none", gate
         assert row["vendor"] == expected["vendor"], gate
@@ -174,7 +187,7 @@ def test_v173_raises_only_the_c4_output_bound_to_one_mebibyte_and_the_fixture_ag
     fixture = {r["gate_id"]: r for r in _fixture_rows()}
     row = fixture[SPIKE_LISTING_GATE]
     assert row["max_frequency"] == "once per device per job window; max bytes: 1 MiB"
-    assert row["canonical_command_key"] == "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/'"
+    assert row["canonical_command_key"] == V306_PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/"
     assert row["timeout_s"] == 30 and row["retry_rule"] == "none" and row["sign_off_state"] == "SIGNED_OFF"
     assert _sql_literal(row["max_frequency"]) in sql
     assert "max_frequency = 'once per device per job window; max bytes: 256 KiB'" in sql  # only the 256 KiB row is touched

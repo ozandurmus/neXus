@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.failover;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
 
 import java.time.Duration;
@@ -69,7 +70,7 @@ public final class CpFailoverJobExecutor {
     /**
      * This readiness run is the chassis step of a VSX cluster (docs/design/VSX_CHASSIS_FAILOVER_UNIT_2026_10_23.md): the
      * unit has no VSID, but a member carries virtual systems, so every read runs in context VS0 through
-     * {@code bash -lc 'vsenv 0 && <read>'} (CF-2: the landing context of a VSX host is never assumed).
+     * the prefixed {@code vsenv 0 && <read>} (CF-2: the landing context of a VSX host is never assumed).
      */
     private boolean chassis;
     /** Stop code of a chassis read whose VS0 gate row is not signed off: nothing is sent. */
@@ -465,8 +466,8 @@ public final class CpFailoverJobExecutor {
         if (write && !mutationSwitch.enabled()) throw new Stop(FailoverMutationSwitch.DISABLED,0);
         if(!writeAllowed(readiness ? "READINESS" : "FAILOVER", command))
             throw new Stop("READINESS_WRITE_REFUSED",0);
-        String key=chassis?"bash -lc 'vsenv 0 && "+command+"'"
-            :vsId==null?(CPSTAT_POLICY.equals(command)?"bash -lc '"+command+"'":command):"bash -lc 'vsenv <VSID> && "+command+"'";
+        String key=chassis?CheckPointCommand.withVsenv("0",command)
+            :vsId==null?(CPSTAT_POLICY.equals(command)?CheckPointCommand.withEnvironment(command):command):CheckPointCommand.withVsenv("<VSID>",command);
         var resolution=GateResolver.resolve(new CanonicalCommandKey("check_point","cp_gaia_gateway",
             "expert","SSH_EXEC",key),java.util.Optional.of(write
                 ?ActionClass.CLASS_2_OPERATIONAL_STATE_CHANGE:ActionClass.CLASS_0_READ),gates);
@@ -596,7 +597,7 @@ public final class CpFailoverJobExecutor {
                 ?store.prepareResumeDispatch(resume.id(),epoch,commandIndex++,member.id(),g.gateId(),g.actionClass().id())
                 :store.prepareDispatch(runId,epoch,commandIndex++,member.id(),g.gateId(),g.actionClass().id());
             wrote=true;
-            String literal=context()==null?"bash -lc '"+command+"'":"bash -lc 'vsenv "+context()+" && "+command+"'";
+            String literal=context()==null?CheckPointCommand.withEnvironment(command):CheckPointCommand.withVsenv(context(),command);
             java.util.function.Supplier<Boolean> send=() -> {
                 if (!mutationSwitch.enabled()) throw new JooqCpFailoverRepository.NotSent();
                 try {
@@ -615,9 +616,9 @@ public final class CpFailoverJobExecutor {
         if(!attempts.markBoundaryCrossed(attempt,epoch)) throw new Stop("PRE_CONTACT_UNCERTAIN",0);
         if (resume!=null) store.resumeCommand(resume.id(),g.gateId()); else store.command(runId,g.gateId());
         // Measured 2026-09-30: on the fleet's gateways a plain exec of 'cphaprob stat' exits 0 with no output -- the
-        // exec shell lacks the Check Point environment. Inventory already falls back to a login shell; every CP command
-        // here (reads and clusterXL_admin alike) runs in one, as the vsenv-wrapped VS form always did.
-        String literal=context()==null?"bash -lc '"+readCommand+"'":"bash -lc 'vsenv "+context()+" && "+readCommand+"'";
+        // exec shell lacks the Check Point environment. Inventory already falls back to the explicit Check Point environment; every CP command
+        // here (reads and clusterXL_admin alike) runs behind CheckPointCommand.PREFIX, as the vsenv-wrapped VS form always did.
+        String literal=context()==null?CheckPointCommand.withEnvironment(readCommand):CheckPointCommand.withVsenv(context(),readCommand);
         boolean pty=IF.equals(command);
         int sessionCommandIndex=++member.sessionCommandIndex;
         long sessionElapsedMs=(System.nanoTime()-member.openedAtNanos)/1_000_000;

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -60,24 +61,24 @@ class InventoryJobExecutorEndToEndTest {
                         "Virtual cluster interfaces: 1\neth0        192.0.2.1\n"),
                 Map.entry(vsenvZero(InventoryReadPlan.CP_IP_ADDR_SHOW_STATE_ONLY),
                         "1: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 198.51.100.99/24 scope global eth0\n"),
-                Map.entry("bash -lc 'vsenv 2 && ip -4 route show table all'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 2 && ip -4 route show table all",
                         "default via 203.0.113.1 dev eth0 proto 7\n"
                                 + "default via 203.0.113.9 dev eth0 table vs2pbr proto 7\n"
                                 + "local 203.0.113.2 dev eth0 table local proto kernel scope host src 203.0.113.2\n"),
-                Map.entry("bash -lc 'vsenv 2 && cphaprob -a if'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 2 && cphaprob -a if",
                         "Interface Name:  Status:\neth0        UP\n\nVirtual cluster interfaces: 1\neth0        203.0.113.2\n"),
-                Map.entry("bash -lc 'vsenv 2 && ip -4 addr show'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 2 && ip -4 addr show",
                         "1: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 198.51.100.99/24 scope global eth0\n"),
-                Map.entry("bash -lc 'vsenv 2 && cphaprob stat'", "1 (local) 203.0.113.2 100% ACTIVE gw-a\n"),
-                Map.entry("bash -lc 'vsenv 5 && ip -4 route show table all'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 2 && cphaprob stat", "1 (local) 203.0.113.2 100% ACTIVE gw-a\n"),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && ip -4 route show table all",
                         "198.51.100.0/29 dev eth0 proto kernel scope link src 198.51.100.2\n"),
-                Map.entry("bash -lc 'vsenv 5 && cphaprob -a if'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && cphaprob -a if",
                         "Virtual cluster interfaces: 1\neth0        198.51.100.2\n"),
                 // vsid 5's cphaprob -a if carries no "Interface Name: Status:" table at all (unlike
                 // vsid 2's), proving state still comes through via ip -4 addr show alone.
-                Map.entry("bash -lc 'vsenv 5 && ip -4 addr show'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && ip -4 addr show",
                         "1: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 state UP\n    inet 198.51.100.99/24 scope global eth0\n"),
-                Map.entry("bash -lc 'vsenv 5 && cphaprob stat'", "1 (local) 198.51.100.2 100% ACTIVE gw-a\n"));
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 5 && cphaprob stat", "1 (local) 198.51.100.2 100% ACTIVE gw-a\n"));
 
         ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(outputByCommand);
         // cp_cluster_vip_never_observed_in_fleet: the cluster-VIP read ("cphaprob -a if", physical and
@@ -219,7 +220,7 @@ class InventoryJobExecutorEndToEndTest {
         assertTrue(transport.commands.contains("(interactive) " + InventoryReadPlan.CP_MDS_HA_STATUS), transport.commands.toString());
         // V195: the management server's cpinfo goes direct in the interactive shell, never through the login shell.
         assertTrue(transport.commands.contains("(interactive) " + InventoryReadPlan.CP_CPINFO_HOTFIXES_MDS), transport.commands.toString());
-        assertTrue(transport.commands.stream().noneMatch(c -> c.contains("bash -lc 'cpinfo")), transport.commands.toString());
+        assertTrue(transport.commands.stream().noneMatch(c -> c.contains(CheckPointCommand.PREFIX + "cpinfo")), transport.commands.toString());
         assertEquals(java.time.Duration.ofSeconds(60), transport.timeoutByCommand.get(InventoryReadPlan.CP_CPINFO_HOTFIXES_MDS));
         assertEquals(java.time.Duration.ofSeconds(60), transport.timeoutByCommand.get(InventoryReadPlan.CP_MDS_HA_STATUS));
         assertEquals(java.util.List.of("STANDBY"), deviceRepository.observedHaRoles);
@@ -287,10 +288,10 @@ class InventoryJobExecutorEndToEndTest {
                 Map.entry(vsenvZero(InventoryReadPlan.CP_IP_ROUTE_SHOW), "default via 192.0.2.1 dev eth0 proto 7\n"),
                 Map.entry(vsenvZero(InventoryReadPlan.CP_CPHAPROB_STAT), "Cluster is not enabled\n"),
                 Map.entry(vsenvZeroFaultTolerant(InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF), ""),
-                Map.entry("bash -lc 'vsenv 3 && fw getifs'", "localhost eth1 203.0.113.5 255.255.255.0\n"),
-                Map.entry("bash -lc 'vsenv 3 && ip -4 route show table all'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && fw getifs", "localhost eth1 203.0.113.5 255.255.255.0\n"),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && ip -4 route show table all",
                         "default via 203.0.113.1 dev eth1 proto 7\n"),
-                Map.entry("bash -lc 'vsenv 3 && cphaprob stat'", "Cluster is not enabled\n"));
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && cphaprob stat", "Cluster is not enabled\n"));
 
         ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(outputByCommand);
         InventoryJobExecutorFakes.FakeLeaseRepository leaseRepo =
@@ -334,10 +335,10 @@ class InventoryJobExecutorEndToEndTest {
                 Map.entry(vsenvZero(InventoryReadPlan.CP_IP_ROUTE_SHOW), "default via 192.0.2.1 dev eth0 proto 7\n"),
                 Map.entry(vsenvZero(InventoryReadPlan.CP_CPHAPROB_STAT), "Cluster is not enabled\n"),
                 Map.entry(vsenvZeroFaultTolerant(InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF), ""),
-                Map.entry("bash -lc 'vsenv 3 && fw getifs'", "localhost eth1 203.0.113.5 255.255.255.0\n"),
-                Map.entry("bash -lc 'vsenv 3 && ip -4 route show table all'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && fw getifs", "localhost eth1 203.0.113.5 255.255.255.0\n"),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && ip -4 route show table all",
                         "default via 203.0.113.1 dev eth1 proto 7\n"),
-                Map.entry("bash -lc 'vsenv 3 && cphaprob stat'", "Cluster is not enabled\n"));
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && cphaprob stat", "Cluster is not enabled\n"));
 
         ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(outputByCommand);
         transport.rejectExecChannelEntirely();
@@ -381,10 +382,10 @@ class InventoryJobExecutorEndToEndTest {
                 Map.entry(vsenvZero(InventoryReadPlan.CP_IP_ROUTE_SHOW), "default via 192.0.2.1 dev eth0 proto 7\n"),
                 Map.entry(vsenvZero(InventoryReadPlan.CP_CPHAPROB_STAT), "Cluster is not enabled\n"),
                 Map.entry(vsenvZeroFaultTolerant(InventoryReadPlan.CP_CPHAPROB_CLUSTER_IF), ""),
-                Map.entry("bash -lc 'vsenv 3 && fw getifs'", "localhost eth1 203.0.113.5 255.255.255.0\n"),
-                Map.entry("bash -lc 'vsenv 3 && ip -4 route show table all'",
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && fw getifs", "localhost eth1 203.0.113.5 255.255.255.0\n"),
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && ip -4 route show table all",
                         "default via 203.0.113.1 dev eth1 proto 7\n"),
-                Map.entry("bash -lc 'vsenv 3 && cphaprob stat'", "Cluster is not enabled\n"));
+                Map.entry(CheckPointCommand.PREFIX + "vsenv 3 && cphaprob stat", "Cluster is not enabled\n"));
 
         ScriptedCheckPointInventoryTransport transport = new ScriptedCheckPointInventoryTransport(outputByCommand);
         transport.timeOutExecChannelEntirely();
@@ -485,14 +486,14 @@ class InventoryJobExecutorEndToEndTest {
     }
 
     private static String vsenvZero(String read) {
-        return "bash -lc 'vsenv 0 && " + read + "'";
+        return CheckPointCommand.PREFIX + "vsenv 0 && " + read;
     }
 
     /** cp_cluster_vip_never_observed_in_fleet: the cluster-VIP read alone uses the fault-tolerant
      * vsenv shape (vsenv 0 >/dev/null 2>&1 || true; <read>), matching InventoryCapabilityExecutor's own
      * faultTolerantVsenv0 -- a misdetected-VSX device's failing vsenv 0 no longer short-circuits it via &&. */
     private static String vsenvZeroFaultTolerant(String read) {
-        return "bash -lc 'vsenv 0 >/dev/null 2>&1 || true; " + read + "'";
+        return CheckPointCommand.PREFIX + "vsenv 0 >/dev/null 2>&1 || true; " + read;
     }
 
     /**

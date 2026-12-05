@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.backup.cp;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import java.util.List;
 import java.util.regex.Pattern;
 
@@ -14,13 +15,13 @@ public final class MdsExportPlan {
 
     /**
      * Check Point remote shell normalization, phase 1 (CP_REMOTE_SHELL_NORMALIZATION_CONTRACT_2026_11_11.md section 6.1,
-     * PO approved 2026-11-11): the command runs in the shell sshd starts (no {@code bash -lc}), BASH_ENV and ENV are
+     * PO approved 2026-11-11): the command runs in the shell sshd starts (no login shell), BASH_ENV and ENV are
      * cleared, the Check Point environment is loaded explicitly, and both are cleared again. A login shell read the
      * vendor {@code /root/.bash_profile}, which exports {@code BASH_ENV=$HOME/.bashrc}; every non-interactive bash under
      * mds_backup then re-sourced the Check Point profile (the 2026-11-11 fork storm,
      * INCIDENT_2026_11_11_MDS_FORK_STORM.md).
      */
-    public static final String CP_ENV = "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ";
+    public static final String CP_ENV = CheckPointCommand.PREFIX;
 
     public static final String DF_VAR_LOG = "df -P /var/log";
     public static final String SHOW_VERSION_ALL = "clish -c 'show version all'";

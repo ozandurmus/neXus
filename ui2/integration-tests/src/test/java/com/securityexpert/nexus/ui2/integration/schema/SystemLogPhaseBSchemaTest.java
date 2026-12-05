@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.integration.schema;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.charset.StandardCharsets;
@@ -28,13 +29,13 @@ import com.securityexpert.nexus.ui2.persistence.artefact.ArtefactClass;
 class SystemLogPhaseBSchemaTest {
     /** The 13 approved command texts, from DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md §10.1 and §10.2, by gate id. */
     private static final Map<String, String> COMMANDS = Map.ofEntries(
-            Map.entry("cp_syslog_collect_stat", "bash -lc 'date +%s; stat -c \"%n %i %s %Y\" /var/log/messages* $FWDIR/log/fwd.elg* $CPDIR/log/cpd.elg* $CPDIR/log/cpwd.elg* $FWDIR/log/fwk.elg* $FWDIR/log/mq_mng.elg* /var/log/spike_detective/spike_detective.log* /var/log/spike_detective/spike_detective.csv*'"),
+            Map.entry("cp_syslog_collect_stat", CheckPointCommand.PREFIX + "date +%s; stat -c \"%n %i %s %Y\" /var/log/messages* $FWDIR/log/fwd.elg* $CPDIR/log/cpd.elg* $CPDIR/log/cpwd.elg* $FWDIR/log/fwk.elg* $FWDIR/log/mq_mng.elg* /var/log/spike_detective/spike_detective.log* /var/log/spike_detective/spike_detective.csv*"),
             Map.entry("cp_syslog_collect_read", "no shell command. Read-only SFTP open of `<path>`, read `[<pos>, <pos> + <cap>)`, close. `<pos>`, `<cap>` non-negative integers computed by neXus, `<cap> ≤ 8388672`; `<path>` = an absolute path printed by C1 in the same run, basename in the source's family pattern, directory equal to the family base directory"),
-            Map.entry("cp_syslog_collect_ls_crash", "bash -lc 'ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/'"),
-            Map.entry("cp_syslog_collect_ls_spike", "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/'"),
-            Map.entry("cp_syslog_collect_ls_spike_dir", "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/<dir>/'"),
-            Map.entry("cp_syslog_collect_ls_sa", "bash -lc 'ls -lgo --time-style=+%s /var/log/sa/'"),
-            Map.entry("cp_syslog_collect_ls_hcp", "bash -lc 'ls -lgo --time-style=+%s /var/log/hcp/last/'"),
+            Map.entry("cp_syslog_collect_ls_crash", CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/"),
+            Map.entry("cp_syslog_collect_ls_spike", CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/"),
+            Map.entry("cp_syslog_collect_ls_spike_dir", CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/<dir>/"),
+            Map.entry("cp_syslog_collect_ls_sa", CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/sa/"),
+            Map.entry("cp_syslog_collect_ls_hcp", CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/hcp/last/"),
             Map.entry("cp_syslog_collect_fetch", "fetch one absolute path printed by C4/C5 (spike data), C6 (`sar<DD>`) or C7 (HCP archive) in the same run; no other path"),
             Map.entry("pan_syslog_collect_system_seed", "type=log&log-type=system&nlogs=<n>"),
             Map.entry("pan_syslog_collect_config_seed", "type=log&log-type=config&nlogs=<n>"),

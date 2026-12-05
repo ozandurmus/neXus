@@ -1,5 +1,7 @@
 package com.securityexpert.nexus.ui2.jobs.systemlog;
 
+import com.securityexpert.nexus.ui2.jobs.LegacyCpShellText;
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.*;
 
 import java.nio.file.Files;
@@ -57,14 +59,14 @@ class CpSpikeLayoutReviewTest {
                 new String[] {CpSpikeLayoutReview.LS_SPIKE_DIR_GATE, CpSpikeLayoutReview.LS_SPIKE_DIR_TEMPLATE})) {
             String expected = "('" + pair[0] + "', 'check_point', 'cp_gaia_gateway', '"
                     + (pair[0].equals(CpSpikeLayoutReview.LS_SPIKE_GATE) ? "expert_collect" : "expert") + "', 'SSH_EXEC', '"
-                    + pair[1].replace("'", "''") + "', 'read', 'SIGNED_OFF', 30, 'none',";
+                    + LegacyCpShellText.loginShell(pair[1]).replace("'", "''") + "', 'read', 'SIGNED_OFF', 30, 'none',";
             assertTrue(sql.contains(expected), pair[0] + " is seeded in V160 with exactly this command text");
         }
     }
 
     @Test
     void theDirectoryCommandIsTheTemplateWithOneSafeName() {
-        assertEquals(Optional.of("bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/sd_20261019_0800/'"),
+        assertEquals(Optional.of(CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/sd_20261019_0800/"),
                 CpSpikeLayoutReview.directoryCommand("sd_20261019_0800"));
         assertTrue(CpSpikeLayoutReview.directoryCommand("x".repeat(128)).isPresent());
         for (String unsafe : new String[] {null, "", ".", "..", "x".repeat(129), "a/b", "a b", "a'b", "a;b", "a$b", "a\nb",

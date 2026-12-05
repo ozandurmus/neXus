@@ -10,6 +10,19 @@ FIXTURE = ROOT / "ui2/capability-registry/src/main/resources/capabilities/gate_r
 PROPOSAL = ROOT / "docs/design/PATH_ANALYSIS_A6_COMMAND_PROPOSAL.md"
 POLICY_TAIL = ("<source>SRC</source><destination>DST</destination><protocol>6</protocol>"
                "<destination-port>PORT</destination-port>")
+V306_PREFIX = (
+    "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; "
+    "[ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; "
+)
+
+
+def _v306(command):
+    """The live fixture carries the V306 non-login form of the historical V188 `bash -lc '...'` literal."""
+    if command.startswith("bash -lc '") and command.endswith("'"):
+        return V306_PREFIX + command[len("bash -lc '"):-1]
+    return command
+
+
 COMMANDS = {
     "path_validation_cp_route_get": ("check_point", "bash -lc 'ip -4 route get <DST>'", 2),
     "path_validation_cp_route_get_vsx": ("check_point", "bash -lc 'vsenv <VSID> && ip -4 route get <DST>'", 2),
@@ -49,7 +62,7 @@ class PathValidationGateContractTest(unittest.TestCase):
         self.assertEqual(set(rows), set(COMMANDS))
         for gate, fields in rows.items():
             vendor, command, row = COMMANDS[gate]
-            self.assertEqual(json.loads(fields["canonical_command_key"]), command)
+            self.assertEqual(json.loads(fields["canonical_command_key"]), _v306(command))
             self.assertEqual(json.loads(fields["vendor"]), vendor)
             self.assertEqual(json.loads(fields["action_class"]), "read")
             self.assertEqual(json.loads(fields["sign_off_state"]), "SIGNED_OFF")

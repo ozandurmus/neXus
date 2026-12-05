@@ -184,7 +184,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'cpinfo -y all'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpinfo -y all"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 60
@@ -365,7 +365,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && ip -details -4 addr show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && ip -details -4 addr show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -382,7 +382,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && ip -6 addr show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && ip -6 addr show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -399,7 +399,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && ip -4 route show table all'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && ip -4 route show table all"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -416,7 +416,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob stat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob stat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -433,7 +433,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob -a if'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob -a if"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -457,7 +457,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && ip -4 addr show && ip -4 route show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && ip -4 addr show && ip -4 route show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -474,7 +474,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob -a if'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob -a if"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -491,7 +491,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob stat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob stat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -534,7 +534,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && fw getifs'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && fw getifs"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -551,7 +551,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && fw getifs && ip -4 route show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && fw getifs && ip -4 route show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -571,7 +571,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && ip -4 route show table all'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && ip -4 route show table all"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -588,7 +588,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && fw getifs'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && fw getifs"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -627,7 +627,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && ip -4 addr show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && ip -4 addr show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -663,7 +663,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && ip -o link show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && ip -o link show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -680,7 +680,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && ip -4 addr show'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && ip -4 addr show"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -1159,7 +1159,7 @@ gates:
     platform_role_scope: 'cp_gaia_gateway'
     shell_context: 'expert'
     transport_kind: 'SSH_EXEC'
-    canonical_command_key: 'bash -lc ''cpstat -f policy fw'''
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpstat -f policy fw"
     action_class: 'read'
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 30
@@ -1223,7 +1223,7 @@ gates:
     platform_role_scope: 'cp_multi_domain_server'
     shell_context: 'expert'
     transport_kind: 'SSH_EXEC'
-    canonical_command_key: 'unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; mdsstat > %s/mdsstat.txt 2>&1'
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; mdsstat > %s/mdsstat.txt 2>&1"
     action_class: 'read'
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 60
@@ -1255,7 +1255,7 @@ gates:
     platform_role_scope: 'cp_multi_domain_server'
     shell_context: 'expert'
     transport_kind: 'SSH_EXEC'
-    canonical_command_key: 'unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cplic print -x > %s/cplic.txt 2>&1'
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cplic print -x > %s/cplic.txt 2>&1"
     action_class: 'read'
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 60
@@ -1303,7 +1303,7 @@ gates:
     platform_role_scope: 'cp_multi_domain_server'
     shell_context: 'expert'
     transport_kind: 'SSH_EXEC'
-    canonical_command_key: 'unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd /var/log && setsid nohup bash --noprofile --norc -c "$CPMDIR/scripts/mds_backup -b -l -d %1$s > %1$s/mds_backup.log 2>&1; echo \$? > %1$s/mds_backup.rc" </dev/null >/dev/null 2>&1 &'
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd /var/log && setsid nohup bash --noprofile --norc -c \"$CPMDIR/scripts/mds_backup -b -l -d %1$s > %1$s/mds_backup.log 2>&1; echo \\$? > %1$s/mds_backup.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: 'recovery-write'
     sign_off_state: 'SIGNED_OFF'
     timeout_s: 60
@@ -2870,7 +2870,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob tablestat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob tablestat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2887,7 +2887,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && arp -an'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && arp -an"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2904,7 +2904,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && fw tab -t connections -s'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && fw tab -t connections -s"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2921,7 +2921,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cat /proc/net/dev'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cat /proc/net/dev"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2938,7 +2938,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob syncstat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob syncstat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2955,7 +2955,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && fw stat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && fw stat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2972,7 +2972,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && clusterXL_admin down'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && clusterXL_admin down"
     action_class: operational-state-change
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -2989,7 +2989,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && clusterXL_admin up'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && clusterXL_admin up"
     action_class: operational-state-change
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3009,7 +3009,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && clusterXL_admin down'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && clusterXL_admin down"
     action_class: operational-state-change
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3026,7 +3026,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && clusterXL_admin up'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && clusterXL_admin up"
     action_class: operational-state-change
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3128,7 +3128,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob -ia list'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob -ia list"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3162,7 +3162,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob show_bond'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob show_bond"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3196,7 +3196,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob show_bond <BOND>'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob show_bond <BOND>"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -3230,7 +3230,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cphaprob show_failover'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cphaprob show_failover"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3264,7 +3264,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cpstat os -f routing'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cpstat os -f routing"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3284,7 +3284,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob tablestat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob tablestat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3301,7 +3301,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && arp -an'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && arp -an"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3318,7 +3318,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cat /proc/net/dev'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cat /proc/net/dev"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3335,7 +3335,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob syncstat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob syncstat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3352,7 +3352,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && fw stat'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && fw stat"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3369,7 +3369,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob -ia list'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob -ia list"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3386,7 +3386,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob show_bond'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob show_bond"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3403,7 +3403,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob show_bond <BOND>'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob show_bond <BOND>"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3420,7 +3420,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cphaprob show_failover'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cphaprob show_failover"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3437,7 +3437,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cpstat os -f routing'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cpstat os -f routing"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3454,7 +3454,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv 0 && cpstat -f policy fw'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cpstat -f policy fw"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -3473,7 +3473,7 @@ gates:
     platform_role_scope: cp_gaia_gateway
     shell_context: expert
     transport_kind: SSH_EXEC
-    canonical_command_key: "bash -lc 'vsenv <VSID> && cpstat -f policy fw'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && cpstat -f policy fw"
     action_class: read
     sign_off_state: SIGNED_OFF
     timeout_s: 30
@@ -4132,7 +4132,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'stat -c \"%i %s %Y\" /var/log/messages /var/log/messages.1 $FWDIR/log/fwd.elg $CPDIR/log/cpd.elg $CPDIR/log/cpwd.elg'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; stat -c \"%i %s %Y\" /var/log/messages /var/log/messages.1 $FWDIR/log/fwd.elg $CPDIR/log/cpd.elg $CPDIR/log/cpwd.elg"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4150,7 +4150,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 20 /var/log/messages'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 20 /var/log/messages"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4168,7 +4168,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 20 $FWDIR/log/fwd.elg'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 20 $FWDIR/log/fwd.elg"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4186,7 +4186,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 20 $CPDIR/log/cpd.elg'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 20 $CPDIR/log/cpd.elg"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4204,7 +4204,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 20 $CPDIR/log/cpwd.elg'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 20 $CPDIR/log/cpwd.elg"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4222,7 +4222,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'stat -c \"%n %s %Y\" $FWDIR/log/fwk.elg $FWDIR/log/mq_mng.elg /var/log/hcp.elg /var/log/spike_detective/spike_detective.log /var/log/spike_detective/spike_detective.csv'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; stat -c \"%n %s %Y\" $FWDIR/log/fwk.elg $FWDIR/log/mq_mng.elg /var/log/hcp.elg /var/log/spike_detective/spike_detective.log /var/log/spike_detective/spike_detective.csv"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4240,7 +4240,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/sa/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/sa/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4258,7 +4258,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/spike_detective/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4271,12 +4271,14 @@ gates:
     source_document_pointer: "docs/design/DEVICE_SYSTEM_LOG_PROGRAMME_CONTRACT.md §4 (M5); PO chat approval 2026-10-16 for the exact M5 commands on Check Point Gaia gateways"
 
   # M5: HCP last-run directory listing: archive naming, count and sizes (PO 2026-10-16, system-log programme phase A measurement).
+  # CP_REMOTE_SHELL_NORMALIZATION_CONTRACT_2026_11_11.md (FROZEN 2026-12-05): with the one shared prefix this read is byte-identical to
+  # cp_sb_ls_hcp_last, so its key is narrowed with the context expert_measure, as V160 narrowed the collection reads (expert_collect).
   - gate_id: "cp_syslog_measure_ls_hcp"
     vendor: "check_point"
     platform_role_scope: "cp_gaia_gateway"
-    shell_context: "expert"
+    shell_context: "expert_measure"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/hcp/last/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/hcp/last/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4294,7 +4296,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4312,7 +4314,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 20 $FWDIR/log/fwk.elg'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 20 $FWDIR/log/fwk.elg"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4330,7 +4332,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 20 /var/log/spike_detective/spike_detective.log'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 20 /var/log/spike_detective/spike_detective.log"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4348,7 +4350,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'tail -n 5 /var/log/spike_detective/spike_detective.csv'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; tail -n 5 /var/log/spike_detective/spike_detective.csv"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4366,7 +4368,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'head -n 20 /var/log/sa/sar$(date -d yesterday +%d)'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; head -n 20 /var/log/sa/sar$(date -d yesterday +%d)"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4384,7 +4386,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'f=$(ls -t /var/log/hcp/last/*.tar.gz | head -1); tar -tzvf \"$f\" | head -n 50'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; f=$(ls -t /var/log/hcp/last/*.tar.gz | head -1); tar -tzvf \"$f\" | head -n 50"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4457,7 +4459,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'date +%s; stat -c \"%n %i %s %Y\" /var/log/messages* $FWDIR/log/fwd.elg* $CPDIR/log/cpd.elg* $CPDIR/log/cpwd.elg* $FWDIR/log/fwk.elg* $FWDIR/log/mq_mng.elg* /var/log/spike_detective/spike_detective.log* /var/log/spike_detective/spike_detective.csv*'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; date +%s; stat -c \"%n %i %s %Y\" /var/log/messages* $FWDIR/log/fwd.elg* $CPDIR/log/cpd.elg* $CPDIR/log/cpwd.elg* $FWDIR/log/fwk.elg* $FWDIR/log/mq_mng.elg* /var/log/spike_detective/spike_detective.log* /var/log/spike_detective/spike_detective.csv*"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4491,7 +4493,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert_collect"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4508,7 +4510,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert_collect"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/spike_detective/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4525,7 +4527,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/<dir>/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/spike_detective/<dir>/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4542,7 +4544,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert_collect"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/sa/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/sa/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4559,7 +4561,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert_collect"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lgo --time-style=+%s /var/log/hcp/last/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/hcp/last/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4815,7 +4817,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'du -sh $FWDIR/log'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; du -sh $FWDIR/log"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4832,7 +4834,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -la $FWDIR/log | tail -20'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -la $FWDIR/log | tail -20"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4849,7 +4851,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'cpstat fw -f log_connection'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpstat fw -f log_connection"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4866,7 +4868,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'cat /var/CPbackup/schemes/fw1logs.cpbak'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat /var/CPbackup/schemes/fw1logs.cpbak"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4883,7 +4885,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'cphaprob state'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cphaprob state"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4901,7 +4903,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'du -sh $FWDIR/log/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; du -sh $FWDIR/log/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -4918,7 +4920,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -la $FWDIR/log/ | tail -20'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -la $FWDIR/log/ | tail -20"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4936,7 +4938,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'du -s --block-size=1073741824 $FWDIR/log/'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; du -s --block-size=1073741824 $FWDIR/log/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -4953,7 +4955,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ls -lt --time-style=+%Y-%m-%d $FWDIR/log/ | head -20'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lt --time-style=+%Y-%m-%d $FWDIR/log/ | head -20"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4971,7 +4973,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'ip -4 route get <DST>'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ip -4 route get <DST>"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -4988,7 +4990,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'vsenv <VSID> && ip -4 route get <DST>'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv <VSID> && ip -4 route get <DST>"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5093,7 +5095,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'cplic print'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cplic print"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -5110,7 +5112,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'vsenv 0 && cplic print'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cplic print"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -5144,7 +5146,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'cplp list'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cplp list"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -5161,7 +5163,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "bash -lc 'vsenv 0 && cplp list'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; vsenv 0 && cplp list"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -5582,7 +5584,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; command -v cpdata_collector"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; command -v cpdata_collector"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5599,7 +5601,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpstat os -f multi_cpu"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpstat os -f multi_cpu"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5616,7 +5618,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; df -P /var/log"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; df -P /var/log"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5633,7 +5635,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; clish -c 'show asset all'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; clish -c 'show asset all'"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -5650,7 +5652,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; clish -c 'show version all'"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; clish -c 'show version all'"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5667,7 +5669,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cphaprob stat"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cphaprob stat"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5684,7 +5686,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/hcp/last/"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/hcp/last/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -5718,7 +5720,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpdata_collector --list"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpdata_collector --list"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -5735,7 +5737,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"timeout 1800 cpdata_collector --run -p %1$s/cpsdc.tgz -t 3 -m 100 > %1$s/cpsdc.log 2>&1; echo \\$? > %1$s/cpsdc.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"timeout 1800 cpdata_collector --run -p %1$s/cpsdc.tgz -t 3 -m 100 > %1$s/cpsdc.log 2>&1; echo \\$? > %1$s/cpsdc.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6107,7 +6109,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; mkdir -p %s"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; mkdir -p %s"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6124,7 +6126,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"hcp -r all --include-wts yes -s > %1$s/hcp.log 2>&1; echo \\$? > %1$s/hcp.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"hcp -r all --include-wts yes -s > %1$s/hcp.log 2>&1; echo \\$? > %1$s/hcp.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6141,7 +6143,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"hcp -r all --include-wts yes -s -c <VSID> > %1$s/hcp.log 2>&1; echo \\$? > %1$s/hcp.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"hcp -r all --include-wts yes -s -c <VSID> > %1$s/hcp.log 2>&1; echo \\$? > %1$s/hcp.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6158,7 +6160,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cp /var/log/hcp/last/<listed name> %s/"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cp /var/log/hcp/last/<listed name> %s/"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6175,7 +6177,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6192,7 +6194,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -x -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -x -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6209,7 +6211,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"vsenv <VSID> >/dev/null 2>&1 && cpinfo -z -D -d -S -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"vsenv <VSID> >/dev/null 2>&1 && cpinfo -z -D -d -S -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6226,7 +6228,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/<hcp|cpinfo>.rc"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/<hcp|cpinfo>.rc"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6243,7 +6245,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/cpsdc.rc"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/cpsdc.rc"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6260,7 +6262,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -l %s"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -l %s"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6277,7 +6279,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && tar -czf %1$s.tgz ."
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && tar -czf %1$s.tgz ."
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 3600
@@ -6294,7 +6296,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; sha256sum %s.tgz"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; sha256sum %s.tgz"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 600
@@ -6311,7 +6313,7 @@ gates:
     platform_role_scope: "cp_gaia_gateway"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; rm -rf %1$s %1$s.tgz"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; rm -rf %1$s %1$s.tgz"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 120
@@ -6345,7 +6347,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; mkdir -p %s"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; mkdir -p %s"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6362,7 +6364,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"hcp -r all --include-wts yes -s > %1$s/hcp.log 2>&1; echo \\$? > %1$s/hcp.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"hcp -r all --include-wts yes -s > %1$s/hcp.log 2>&1; echo \\$? > %1$s/hcp.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6379,7 +6381,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cp /var/log/hcp/last/<listed name> %s/"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cp /var/log/hcp/last/<listed name> %s/"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6396,7 +6398,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6413,7 +6415,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -x -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"cpinfo -z -D -d -S -x -o %1$s/cpinfo > %1$s/cpinfo.log 2>&1; echo \\$? > %1$s/cpinfo.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6430,7 +6432,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/<hcp|cpinfo>.rc"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/<hcp|cpinfo>.rc"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6447,7 +6449,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/cpsdc.rc"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cat %s/cpsdc.rc"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6464,7 +6466,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -l %s"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -l %s"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6481,7 +6483,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && tar -czf %1$s.tgz ."
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && tar -czf %1$s.tgz ."
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 3600
@@ -6498,7 +6500,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; sha256sum %s.tgz"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; sha256sum %s.tgz"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 600
@@ -6515,7 +6517,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; rm -rf %1$s %1$s.tgz"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; rm -rf %1$s %1$s.tgz"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 120
@@ -6549,7 +6551,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; command -v cpdata_collector"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; command -v cpdata_collector"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6566,7 +6568,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpstat os -f multi_cpu"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpstat os -f multi_cpu"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6583,7 +6585,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; df -P /var/log"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; df -P /var/log"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6600,7 +6602,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/hcp/last/"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; ls -lgo --time-style=+%s /var/log/hcp/last/"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 30
@@ -6617,7 +6619,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpdata_collector --list"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cpdata_collector --list"
     action_class: "read"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60
@@ -6634,7 +6636,7 @@ gates:
     platform_role_scope: "cp_multi_domain_server"
     shell_context: "expert"
     transport_kind: "SSH_EXEC"
-    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"timeout 1800 cpdata_collector --run -p %1$s/cpsdc.tgz -t 3 -m 100 > %1$s/cpsdc.log 2>&1; echo \\$? > %1$s/cpsdc.rc\" </dev/null >/dev/null 2>&1 &"
+    canonical_command_key: "unset BASH_ENV ENV; . /etc/profile.d/CP.sh >/dev/null 2>&1; [ -r /etc/profile.d/vsenv.sh ] && . /etc/profile.d/vsenv.sh >/dev/null 2>&1; unset BASH_ENV ENV; cd %1$s && setsid nohup bash --noprofile --norc -c \"timeout 1800 cpdata_collector --run -p %1$s/cpsdc.tgz -t 3 -m 100 > %1$s/cpsdc.log 2>&1; echo \\$? > %1$s/cpsdc.rc\" </dev/null >/dev/null 2>&1 &"
     action_class: "recovery-write"
     sign_off_state: "SIGNED_OFF"
     timeout_s: 60

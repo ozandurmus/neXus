@@ -1,4 +1,5 @@
 package com.securityexpert.nexus.ui2.jobs.diagnostic;
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 import com.securityexpert.nexus.ui2.capability.*;
@@ -29,21 +30,21 @@ class DiagnosticReadTest {
         var rows=GateRegistryFixtureLoader.loadFromStream(getClass().getClassLoader().getResourceAsStream("capabilities/gate_registry_fixture.yaml"));
         GateRegistryPort gates=key -> rows.stream().filter(r -> r.key().equals(key)).toList();
         var expected=java.util.Map.ofEntries(
-            java.util.Map.entry("cp_syslog_measure_stat","bash -lc 'stat -c \"%i %s %Y\" /var/log/messages /var/log/messages.1 $FWDIR/log/fwd.elg $CPDIR/log/cpd.elg $CPDIR/log/cpwd.elg'"),
-            java.util.Map.entry("cp_syslog_measure_tail_messages","bash -lc 'tail -n 20 /var/log/messages'"),
-            java.util.Map.entry("cp_syslog_measure_tail_fwd","bash -lc 'tail -n 20 $FWDIR/log/fwd.elg'"),
-            java.util.Map.entry("cp_syslog_measure_tail_cpd","bash -lc 'tail -n 20 $CPDIR/log/cpd.elg'"),
-            java.util.Map.entry("cp_syslog_measure_tail_cpwd","bash -lc 'tail -n 20 $CPDIR/log/cpwd.elg'"),
-            java.util.Map.entry("cp_syslog_measure_stat_ext","bash -lc 'stat -c \"%n %s %Y\" $FWDIR/log/fwk.elg $FWDIR/log/mq_mng.elg /var/log/hcp.elg /var/log/spike_detective/spike_detective.log /var/log/spike_detective/spike_detective.csv'"),
-            java.util.Map.entry("cp_syslog_measure_ls_sa","bash -lc 'ls -lgo --time-style=+%s /var/log/sa/'"),
-            java.util.Map.entry("cp_syslog_measure_ls_spike","bash -lc 'ls -lgo --time-style=+%s /var/log/spike_detective/'"),
-            java.util.Map.entry("cp_syslog_measure_ls_hcp","bash -lc 'ls -lgo --time-style=+%s /var/log/hcp/last/'"),
-            java.util.Map.entry("cp_syslog_measure_ls_crash","bash -lc 'ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/'"),
-            java.util.Map.entry("cp_syslog_measure_tail_fwk","bash -lc 'tail -n 20 $FWDIR/log/fwk.elg'"),
-            java.util.Map.entry("cp_syslog_measure_tail_spike","bash -lc 'tail -n 20 /var/log/spike_detective/spike_detective.log'"),
-            java.util.Map.entry("cp_syslog_measure_tail_spike_csv","bash -lc 'tail -n 5 /var/log/spike_detective/spike_detective.csv'"),
-            java.util.Map.entry("cp_syslog_measure_head_sar","bash -lc 'head -n 20 /var/log/sa/sar$(date -d yesterday +%d)'"),
-            java.util.Map.entry("cp_syslog_measure_hcp_listing","bash -lc 'f=$(ls -t /var/log/hcp/last/*.tar.gz | head -1); tar -tzvf \"$f\" | head -n 50'"));
+            java.util.Map.entry("cp_syslog_measure_stat",CheckPointCommand.PREFIX + "stat -c \"%i %s %Y\" /var/log/messages /var/log/messages.1 $FWDIR/log/fwd.elg $CPDIR/log/cpd.elg $CPDIR/log/cpwd.elg"),
+            java.util.Map.entry("cp_syslog_measure_tail_messages",CheckPointCommand.PREFIX + "tail -n 20 /var/log/messages"),
+            java.util.Map.entry("cp_syslog_measure_tail_fwd",CheckPointCommand.PREFIX + "tail -n 20 $FWDIR/log/fwd.elg"),
+            java.util.Map.entry("cp_syslog_measure_tail_cpd",CheckPointCommand.PREFIX + "tail -n 20 $CPDIR/log/cpd.elg"),
+            java.util.Map.entry("cp_syslog_measure_tail_cpwd",CheckPointCommand.PREFIX + "tail -n 20 $CPDIR/log/cpwd.elg"),
+            java.util.Map.entry("cp_syslog_measure_stat_ext",CheckPointCommand.PREFIX + "stat -c \"%n %s %Y\" $FWDIR/log/fwk.elg $FWDIR/log/mq_mng.elg /var/log/hcp.elg /var/log/spike_detective/spike_detective.log /var/log/spike_detective/spike_detective.csv"),
+            java.util.Map.entry("cp_syslog_measure_ls_sa",CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/sa/"),
+            java.util.Map.entry("cp_syslog_measure_ls_spike",CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/spike_detective/"),
+            java.util.Map.entry("cp_syslog_measure_ls_hcp",CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/hcp/last/"),
+            java.util.Map.entry("cp_syslog_measure_ls_crash",CheckPointCommand.PREFIX + "ls -lgo --time-style=+%s /var/log/crash/ /var/log/dump/usermode/"),
+            java.util.Map.entry("cp_syslog_measure_tail_fwk",CheckPointCommand.PREFIX + "tail -n 20 $FWDIR/log/fwk.elg"),
+            java.util.Map.entry("cp_syslog_measure_tail_spike",CheckPointCommand.PREFIX + "tail -n 20 /var/log/spike_detective/spike_detective.log"),
+            java.util.Map.entry("cp_syslog_measure_tail_spike_csv",CheckPointCommand.PREFIX + "tail -n 5 /var/log/spike_detective/spike_detective.csv"),
+            java.util.Map.entry("cp_syslog_measure_head_sar",CheckPointCommand.PREFIX + "head -n 20 /var/log/sa/sar$(date -d yesterday +%d)"),
+            java.util.Map.entry("cp_syslog_measure_hcp_listing",CheckPointCommand.PREFIX + "f=$(ls -t /var/log/hcp/last/*.tar.gz | head -1); tar -tzvf \"$f\" | head -n 50"));
         assertEquals(expected.keySet(),rows.stream().map(GateRow::gateId).filter(id -> id.startsWith("cp_syslog_measure_"))
             .collect(java.util.stream.Collectors.toSet()));
         for (var row: rows) {

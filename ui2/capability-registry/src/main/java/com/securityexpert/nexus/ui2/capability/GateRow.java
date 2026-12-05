@@ -68,9 +68,9 @@ public record GateRow(
                     && (("cp_failover_down".equals(gateId) && "clusterXL_admin down".equals(canonicalCommandKey))
                     || ("cp_failover_up".equals(gateId) && "clusterXL_admin up".equals(canonicalCommandKey))
                     || ("cp_failover_down_vsid".equals(gateId)
-                        && "bash -lc 'vsenv <VSID> && clusterXL_admin down'".equals(canonicalCommandKey))
+                        && CheckPointCommand.withVsenv("<VSID>", "clusterXL_admin down").equals(canonicalCommandKey))
                     || ("cp_failover_up_vsid".equals(gateId)
-                        && "bash -lc 'vsenv <VSID> && clusterXL_admin up'".equals(canonicalCommandKey))
+                        && CheckPointCommand.withVsenv("<VSID>", "clusterXL_admin up").equals(canonicalCommandKey))
                     // PO 2026-11-19 (PO_DECISION_RECORD_2026_11_19_VSX_CHASSIS_FAILOVER.md, RATIFIED): the VS0 forms (VS0 run, PO 2026-11-23).
                     || (CP_CHASSIS_DOWN_GATE.equals(gateId) && CP_CHASSIS_DOWN_COMMAND.equals(canonicalCommandKey))
                     || (CP_CHASSIS_UP_GATE.equals(gateId) && CP_CHASSIS_UP_COMMAND.equals(canonicalCommandKey))))
@@ -91,9 +91,9 @@ public record GateRow(
 
     /** The exact VSX chassis forms (PO_DECISION_RECORD_2026_11_19_VSX_CHASSIS_FAILOVER.md §7, RATIFIED); nothing near them. */
     public static final String CP_CHASSIS_DOWN_GATE = "cp_failover_down_vsenv0";
-    public static final String CP_CHASSIS_DOWN_COMMAND = "bash -lc 'vsenv 0 && clusterXL_admin down'";
+    public static final String CP_CHASSIS_DOWN_COMMAND = CheckPointCommand.PREFIX + "vsenv 0 && clusterXL_admin down";
     public static final String CP_CHASSIS_UP_GATE = "cp_failover_up_vsenv0";
-    public static final String CP_CHASSIS_UP_COMMAND = "bash -lc 'vsenv 0 && clusterXL_admin up'";
+    public static final String CP_CHASSIS_UP_COMMAND = CheckPointCommand.PREFIX + "vsenv 0 && clusterXL_admin up";
     /**
      * PO 2026-11-23 (PO_DECISION_RECORD_2026_11_23_VSX_VS0_INDEPENDENT.md, RATIFIED; V265): VS0 is its own failover unit,
      * independent of every virtual system, in VSX HA and VSLS mode alike. The allowed frequency/context of the two VS0

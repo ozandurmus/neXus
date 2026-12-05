@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.failover;
 
+import com.securityexpert.nexus.ui2.capability.CheckPointCommand;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -35,7 +36,7 @@ import com.securityexpert.nexus.ui2.worker.inventory.Fixtures;
  */
 class CpFailoverResumeExecutorTest {
     private static final String CLUSTER="CLS-TEST-01", A="FW-TEST-01", B="FW-TEST-02";
-    private static final String UP_LITERAL="bash -lc 'clusterXL_admin up'";
+    private static final String UP_LITERAL=CheckPointCommand.PREFIX + "clusterXL_admin up";
     private static final String FW_STAT="HOST POLICY DATE\nlocalhost Sample_Policy 10Sep2018 14:01:25 : [>eth0]\n";
     private static final String CPSTAT="Policy name: Sample_Policy\nInstall time: 2026-10-06 12:00:00\n";
 
@@ -148,8 +149,8 @@ class CpFailoverResumeExecutorTest {
                     String session=((TransportSession)args[0]).sessionId();
                     String literal=((ExecSpec)args[1]).command();
                     commands.add(literal); targets.add(session);
-                    assertTrue(literal.startsWith("bash -lc '") && literal.endsWith("'"),literal);
-                    String cmd=literal.substring("bash -lc '".length(),literal.length()-1).replaceFirst("^vsenv [0-9]+ && ","");
+                    assertTrue(literal.startsWith(CheckPointCommand.PREFIX),literal);
+                    String cmd=literal.substring(CheckPointCommand.PREFIX.length()).replaceFirst("^vsenv [0-9]+ && ","");
                     boolean first=session.endsWith("11");
                     if (cmd.equals("clusterXL_admin up")) {
                         up=true; upCount++;
@@ -252,9 +253,9 @@ class CpFailoverResumeExecutorTest {
             new FailoverMutationSwitch(true),clock::get,new CpFailoverShellMode(true)).execute("job-r",1);
         assertEquals("DONE",store.state,store.checks.toString()); assertEquals("RETURN_VERIFIED",store.message);
         // Review P1-4: the pre-UP fresh state, the UP and its confirmation polls keep their exec evidence.
-        assertEquals(List.of("bash -lc 'cphaprob stat'","bash -lc 'cphaprob stat'",UP_LITERAL),transport.execLiterals.subList(0,3));
+        assertEquals(List.of(CheckPointCommand.PREFIX + "cphaprob stat",CheckPointCommand.PREFIX + "cphaprob stat",UP_LITERAL),transport.execLiterals.subList(0,3));
         assertTrue(transport.execLiterals.subList(3,transport.execLiterals.size()).stream()
-            .allMatch("bash -lc 'cphaprob stat'"::equals),transport.execLiterals.toString());
+            .allMatch((CheckPointCommand.PREFIX + "cphaprob stat")::equals),transport.execLiterals.toString());
         assertEquals(List.of(UP_LITERAL),script.writes());
         assertEquals(2,transport.shells.size());
         transport.shells.values().forEach(list -> assertEquals(1,list.size()));
@@ -281,7 +282,7 @@ class CpFailoverResumeExecutorTest {
         assertEquals("192.0.2.11",script.targets.get(script.firstWrite()));
         assertEquals(1,store.prepared); assertEquals(1,store.replies); assertEquals(1,store.observations);
         // One fresh cphaprob stat per member before UP, and no other command before it.
-        assertEquals(List.of("bash -lc 'cphaprob stat'","bash -lc 'cphaprob stat'"),script.commands.subList(0,script.firstWrite()));
+        assertEquals(List.of(CheckPointCommand.PREFIX + "cphaprob stat",CheckPointCommand.PREFIX + "cphaprob stat"),script.commands.subList(0,script.firstWrite()));
         assertEquals(java.util.Set.of("192.0.2.11","192.0.2.12"),java.util.Set.copyOf(script.targets.subList(0,2)));
         // One new session per member, both closed.
         assertEquals(2,script.connectCount); assertEquals(2,script.disconnectCount);
@@ -422,8 +423,8 @@ class CpFailoverResumeExecutorTest {
         Script script=new Script();
         run(store,script);
         assertEquals("DONE",store.state,store.checks.toString()); assertEquals("RETURN_VERIFIED",store.message);
-        assertEquals(List.of("bash -lc 'vsenv 0 && clusterXL_admin up'"),script.writes());
-        assertTrue(script.commands.stream().allMatch(c -> c.startsWith("bash -lc 'vsenv 0 && ")),script.commands.toString());
+        assertEquals(List.of(CheckPointCommand.PREFIX + "vsenv 0 && clusterXL_admin up"),script.writes());
+        assertTrue(script.commands.stream().allMatch(c -> c.startsWith(CheckPointCommand.PREFIX + "vsenv 0 && ")),script.commands.toString());
         assertTrue(store.checks.stream().noneMatch(c -> c.contains(":16:")),"no 'Virtual systems moved' check on a VS0 run");
     }
 }
