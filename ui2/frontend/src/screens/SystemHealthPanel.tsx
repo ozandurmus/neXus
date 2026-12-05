@@ -4,17 +4,21 @@ import Dialog from "@mui/material/Dialog";
 import DialogActions from "@mui/material/DialogActions";
 import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
+import InputBase from "@mui/material/InputBase";
 import Typography from "@mui/material/Typography";
 
 import {
-  getSystemHealth, requestSystemLogCollect, type ApiError, type HealthState, type SystemHealth, type SystemHealthDevice,
+  getLogFindingChips, getSystemHealth, requestSystemLogCollect, type ApiError, type HealthState, type SystemHealth, type SystemHealthDevice,
   type SystemLogCollectOutcome,
 } from "../auth/adminApi";
+import { useSession } from "../auth/SessionContext";
 import { isRecord, malformedResponse } from "../shell/malformedResponse";
 import { DataTable, type DataColumn } from "../shell/DataTable";
 import { KpiCard, KpiRow } from "../shell/KpiCard";
 import { M3Button } from "../shell/M3Widgets";
-import { PLANE_OPERATIONS, useRoleAllows } from "../shell/actionAccess";
+import { PLANE_OPERATIONS, planeGranted, useRoleAllows } from "../shell/actionAccess";
+import { describeApiError } from "../shell/apiErrorText";
+import { Icon } from "../shell/Icon";
 import { StatePanel, isRestricted } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
 import { Timestamp } from "../shell/Timestamp";
@@ -23,6 +27,12 @@ import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { navigateTo } from "../shell/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { TYPE, type StateRole } from "../theme/tokens";
+import { LogFindingChip } from "./LogFindingChip";
+import { normalizeLogChipsAnswer } from "./logFindingsModel";
+import {
+  EMPTY_HEALTH_FILTER, HEALTH_STATES, applyHealthFilter, countLogChipUnknown, countsByState, describeFilter, isFilterActive,
+  type HealthFilter, type LogChipMap,
+} from "./systemHealthFilter";
 import { describeSystemLogCollectError, explainSystemLogRefusalCode, type SystemLogCollectMessage } from "./DeviceLogsPanel";
 
 /**
@@ -201,6 +211,16 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
   const [fleetMessage, setFleetMessage] = useState<SystemLogCollectMessage | null>(null);
   const [polls, setPolls] = useState(0);
   const [loadTimedOut, setLoadTimedOut] = useState(false);
+  const [filter, setFilter] = useState<HealthFilter>(EMPTY_HEALTH_FILTER);
+  // Log detection chips (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9): one read per panel mount and per own refresh,
+  // only for a session that may read log findings (the Inventory screen's gate). `null` = not read (yet).
+  const session = useSession();
+  const canReadLogFindings = planeGranted(session?.permissions, "PacketAnalysis");
+  const hasRows = (data?.devices.length ?? 0) > 0;
+  const [logChips, setLogChips] = useState<LogChipMap | null>(null);
+  const [logChipsTruncated, setLogChipsTruncated] = useState<string | null>(null);
+  const [logChipsError, setLogChipsError] = useState<string | null>(null);
+  const [chipsEpoch, setChipsEpoch] = useState(0);
 
   const serverComputing = data?.computation.state === "COMPUTING";
   const computationFailed = data?.computation.state === "FAILED";
@@ -237,9 +257,35 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
     return () => window.clearTimeout(handle);
   }, [computing, stillComputing, data, refresh]);
 
+  useEffect(() => {
+    if (!hasRows || !canReadLogFindings) {
+      setLogChips(null);
+      setLogChipsTruncated(null);
+      setLogChipsError(null);
+      return undefined;
+    }
+    let live = true;
+    Promise.resolve(getLogFindingChips())
+      .then((ans) => {
+        if (!live) return;
+        const normalized = normalizeLogChipsAnswer(ans);
+        setLogChips(normalized.chips);
+        setLogChipsTruncated(normalized.truncatedNote);
+        setLogChipsError(null);
+      })
+      .catch((err) => {
+        if (!live) return;
+        setLogChips(new Map());
+        setLogChipsTruncated(null);
+        setLogChipsError(describeApiError(err));
+      });
+    return () => { live = false; };
+  }, [hasRows, canReadLogFindings, chipsEpoch]);
+
   const retry = () => {
     setPolls(0);
     setLoadTimedOut(false);
+    setChipsEpoch((n) => n + 1);
     refresh();
   };
 
@@ -248,6 +294,7 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
     try {
       const outcome = await requestSystemLogCollect();
       setFleetMessage(describeFleetSystemLogCollectOutcome(outcome));
+      setChipsEpoch((n) => n + 1);
       refresh();
     } catch (err) {
       const e = err as Partial<ApiError> | null;
@@ -340,7 +387,29 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
           : <StatusPill tone={collectionTone(d.collection.state)} word={collectionWord(d.collection.state)} dense fact="collection-state"
               title={reasonWords(d.collection.reason) ?? d.collection.reason ?? undefined} age={d.collection.last_job_at} />}
       </Box> },
+    ...(canReadLogFindings ? [{ key: "log_findings", header: "Log findings", width: 150,
+      title: (d: SystemHealthDevice) => logChips?.get(d.device_id)?.text ?? (logChips === null ? "log findings are being read" : "log chip UNKNOWN: not read for this device"),
+      render: (d: SystemHealthDevice) => {
+        const chip = logChipsError === null ? logChips?.get(d.device_id) : undefined;
+        if (chip) return <LogFindingChip chip={chip} />;
+        if (logChips === null) return <Box component="span" sx={{ color: m3.onSurfaceVar }}>Reading…</Box>;
+        return <StatusPill tone="unknown" word="UNKNOWN" dense fact="log-chip"
+          title={logChipsError !== null ? `log detection chips could not be read (${logChipsError})` : "no log chip for this device (log detection off, still in shadow, or not enrolled)"} />;
+      } }] : []),
   ];
+
+  const chipsForFilter = canReadLogFindings && logChipsError === null ? (logChips ?? undefined) : undefined;
+  const shown = applyHealthFilter(data.devices, filter, chipsForFilter);
+  const stateCounts = countsByState(data.devices, filter);
+  const vendors = [...new Set(data.devices.map((d) => d.vendor_hint))].sort((a, b) => vendorLabel(a).localeCompare(vendorLabel(b)));
+  const filterActive = isFilterActive(filter);
+  const chipUnknown = canReadLogFindings && logChips !== null ? countLogChipUnknown(data.devices, chipsForFilter) : 0;
+  const toggleState = (s: HealthState) => setFilter((f) => {
+    const next = new Set(f.states);
+    if (next.has(s)) next.delete(s); else next.add(s);
+    return { ...f, states: next };
+  });
+  const clearFilters = () => setFilter(EMPTY_HEALTH_FILTER);
 
   return (
     <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
@@ -436,9 +505,68 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
         State word, worst fact wins ({data.rules.state_order.join(" › ")}). Critical: {data.rules.critical.join("; ")}. Attention: {data.rules.attention.join("; ")}.
         {" "}Normal: {data.rules.normal}. UNKNOWN: {data.rules.unknown}. p95: {data.rules.p95}. Restart rule {data.rules.restart_rule.id} ({data.rules.restart_rule.status}): {data.rules.restart_rule.text}.
       </Typography>
-      <DataTable ariaLabel="Device health table" columns={columns} rows={data.devices} rowKey={(d) => d.device_id} maxHeight="calc(100vh - 420px)"
-        emptyText={computing ? "No row until the first computation finishes." : notComputedYet ? `Not computed yet (${apiReason ?? "scheduled computation is off"}).` : "No Check Point or Palo Alto gateway is enrolled for system-log collection."}
+      {hasRows ? (
+        <Box role="search" aria-label="Device health filters" sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+          <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap", minWidth: 0 }}>
+            <Box sx={{ flex: "1 1 240px", maxWidth: 360, minWidth: 180, display: "flex", alignItems: "center", gap: 1, px: 1.5, py: 0.5, bgcolor: m3.scLow, border: "1px solid",
+              borderColor: m3.outlineVar, borderRadius: "10px" }}>
+              <Icon name="search" size={18} />
+              <InputBase fullWidth placeholder="Search devices" value={filter.search} onChange={(e) => setFilter((f) => ({ ...f, search: e.target.value }))}
+                inputProps={{ "aria-label": "Search devices" }} sx={{ fontSize: 14, minWidth: 0 }} />
+            </Box>
+            <Box component="select" aria-label="Vendor" value={filter.vendor} onChange={(e: React.ChangeEvent<HTMLSelectElement>) => setFilter((f) => ({ ...f, vendor: e.target.value }))}
+              sx={{ font: "inherit", fontSize: 14, color: "inherit", px: 1.25, py: 0.75, borderRadius: "10px", border: "1px solid", borderColor: m3.outlineVar, bgcolor: m3.scLow }}>
+              <option value="">All vendors</option>
+              {vendors.map((v) => <option key={v} value={v}>{vendorLabel(v)}</option>)}
+            </Box>
+            {filterActive ? <M3Button emphasis="text" onClick={clearFilters}>Clear filters</M3Button> : null}
+          </Box>
+          <Box role="group" aria-label="State and problem filters" sx={{ display: "flex", flexWrap: "wrap", gap: 1 }}>
+            {HEALTH_STATES.map((s) => (
+              <FilterToggle key={s} pressed={filter.states.has(s)} onClick={() => toggleState(s)} label={s === "UNKNOWN" ? "Unknown" : STATE_WORD[s].word} count={stateCounts[s]} />
+            ))}
+            <FilterToggle pressed={filter.collectionNotOk} onClick={() => setFilter((f) => ({ ...f, collectionNotOk: !f.collectionNotOk }))} label="Collection not OK" />
+            {canReadLogFindings ? <FilterToggle pressed={filter.withLogFindings} onClick={() => setFilter((f) => ({ ...f, withLogFindings: !f.withLogFindings }))} label="With log findings" /> : null}
+          </Box>
+          <Typography role="status" data-testid="health-filter-count" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0 }}>
+            Showing {shown.length} of {data.devices.length} monitored devices
+          </Typography>
+          {canReadLogFindings && logChipsError !== null ? (
+            <Typography role="status" data-testid="log-chips-error" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0 }}>
+              Log detection chips could not be read ({logChipsError})
+            </Typography>
+          ) : null}
+          {canReadLogFindings && logChipsError === null && chipUnknown > 0 ? (
+            <Typography data-testid="log-chips-unknown" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0 }}>
+              log chip unknown for {chipUnknown} {chipUnknown === 1 ? "device" : "devices"}
+            </Typography>
+          ) : null}
+          {logChipsTruncated ? (
+            <Typography data-testid="log-chips-truncated" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0 }}>{logChipsTruncated}</Typography>
+          ) : null}
+        </Box>
+      ) : null}
+      <DataTable ariaLabel="Device health table" columns={columns} rows={shown} rowKey={(d) => d.device_id} maxHeight="calc(100vh - 420px)"
+        emptyText={hasRows && filterActive
+          ? <Box component="span" sx={{ display: "inline-flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+              <span>No device matches the filter ({describeFilter(filter)})</span>
+              <M3Button emphasis="text" onClick={clearFilters}>Clear filters</M3Button>
+            </Box>
+          : computing ? "No row until the first computation finishes." : notComputedYet ? `Not computed yet (${apiReason ?? "scheduled computation is off"}).` : "No Check Point or Palo Alto gateway is enrolled for system-log collection."}
         onRowClick={(d) => navigateTo(logsHref(d))} testId="system-health-table" />
+    </Box>
+  );
+}
+
+/** A pressed/unpressed filter chip; the optional count says how many rows the chip's choice would give on its own. */
+function FilterToggle({ pressed, onClick, label, count }: { readonly pressed: boolean; readonly onClick: () => void; readonly label: string; readonly count?: number }) {
+  return (
+    <Box component="button" type="button" aria-pressed={pressed} onClick={onClick}
+      sx={{ display: "inline-flex", alignItems: "center", gap: 1, cursor: "pointer", font: "inherit", color: "inherit", px: 1.25, py: 0.5, borderRadius: "8px",
+        border: "1px solid", borderColor: pressed ? m3.primary : m3.outlineVar, bgcolor: pressed ? m3.secondaryContainer : "transparent",
+        "&:hover": { bgcolor: pressed ? m3.secondaryContainer : m3.scLow } }}>
+      <Typography variant="body2" component="span" sx={{ whiteSpace: "nowrap" }}>{label}</Typography>
+      {count === undefined ? null : <Typography variant="body2" component="span" data-testid="filter-count" sx={{ color: m3.onSurfaceVar }}>{count}</Typography>}
     </Box>
   );
 }

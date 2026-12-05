@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "system_log_device_health__filters_and_log_chip": "java_feature",
     "system_log_hcp_masked_member_listing": "java_feature",
     "failover_controlled_execution__ha_pair_detail_state": "java_feature",
     "failover_screens__revoke_before_run": "java_feature",

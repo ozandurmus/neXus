@@ -83,7 +83,7 @@ export interface DataTableProps<T> {
   readonly actions?: (row: T) => readonly CapabilityMenuItem[];
   readonly page?: DataPage;
   /** The one sentence for no rows (never a dash, never 0 standing in for UNKNOWN). */
-  readonly emptyText?: string;
+  readonly emptyText?: ReactNode;
   readonly onRowClick?: (row: T) => void;
   readonly selectedKey?: string | null;
   /** Keep the first column visible while the table scrolls sideways. */

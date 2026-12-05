@@ -1323,6 +1323,15 @@
       "priority": "P1",
       "target": "PO priority 3; PolicyRuleQuery schedule, time, expired, expiring, recurring fields",
       "note": ""
+    },
+    {
+      "id": "system_log_device_health__filters_and_log_chip",
+      "category": "ui2",
+      "title": "Device health: search, vendor and state filters and the log finding chip per device",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/SYSTEM_HEALTH_SCREEN_2026_10_20.md; docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9 (device chip)",
+      "note": ""
     }
   ]
 }
