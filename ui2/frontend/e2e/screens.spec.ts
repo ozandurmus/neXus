@@ -11,18 +11,22 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
       break;
     case "inventory":
     case "configuration":
-      await expect(page.getByRole("button").filter({ has: page.getByText(/^(?:FW|CLS|MGR|DEV|GRID)-[A-Z]+-\d+(?:-M\d+)?$/) }).first()).toBeVisible();
+      await expect(page.getByRole("main").getByRole("button").filter({ has: page.getByText(/^(?:FW|CLS|MGR|DEV|GRID)-[A-Z]+-\d+(?:-M\d+)?$/) }).first()).toBeVisible();
       break;
     case "policy": {
       // Settle each lazy read before counting children; collection actions are never clicked.
       await settleReads();
       const tree = page.getByRole("navigation", { name: "Management policies" });
       // The tree lives in the scope bar's picker, closed on arrival.
-      // The rail's Search button also has aria-haspopup="dialog"; it is not the policy picker.
-      const trigger = page.locator('button[aria-haspopup="dialog"]:not([aria-label="Search"])');
+      // Scoped to the screen's own scope bar (the shell rail and the gateways chip carry dialog buttons too); the picker is
+      // its first dialog button in document order.
+      const trigger = page.getByRole("main").getByRole("region", { name: "Policy scope", exact: true }).locator('button[aria-haspopup="dialog"]').first();
       const openPicker = async () => { if (await tree.count() === 0) { await trigger.click(); await settleReads(); } };
+      // Wait for the data-ready state instead of counting once: the picker, or the empty-snapshot status.
+      const noSnapshot = page.getByRole("status", { name: "No policy snapshot" });
+      await expect(trigger.or(noSnapshot).first()).toBeVisible();
       if (await trigger.count() === 0) {
-        await expect(page.getByRole("status", { name: "No policy snapshot" })).toBeVisible();
+        await expect(noSnapshot).toBeVisible();
         break;
       }
       await openPicker();
@@ -41,7 +45,7 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
         }
         for (let c = 0; c < await containers.count() && !selected; c++) {
           const container = containers.nth(c);
-          await container.getByRole("button", { expanded: false }).click();
+          await container.getByRole("button", { expanded: false }).first().click();
           await settleReads();
           const policy = container.getByRole("button", { name: /^Policy / }).first();
           if (await policy.count() > 0) {
