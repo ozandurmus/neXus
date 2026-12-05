@@ -28,6 +28,7 @@ import {
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
 import { LogAlertBudgetCard } from "./LogAlertBudgetCard";
+import { LogRetentionCountsCard } from "./LogRetentionCountsCard";
 import { LogCatalogTemplatesSection } from "./LogCatalogTemplatesSection";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { PLANE_ADMIN, planeGranted } from "../../shell/actionAccess";
@@ -430,6 +431,8 @@ export function LogDetectionCatalogPanel() {
       </Card>
 
       <LogAlertBudgetCard />
+
+      <LogRetentionCountsCard />
 
       <Card variant="outlined">
         <CardContent>

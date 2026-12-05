@@ -426,6 +426,7 @@
     "log_detection_engine_design_open_questions__expected_windows_upgrade_install": "java_feature",
     "log_detection_engine_design_open_questions__upgrade_novelty": "java_feature",
     "log_detection_engine_design_open_questions__retention": "java_feature",
+    "log_detection_engine_design_open_questions__retention_card": "java_feature",
     "log_detection_engine_design_open_questions__suppress_cohort_scope": "java_feature",
     "log_detection_engine_design_open_questions__acknowledge_note": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
