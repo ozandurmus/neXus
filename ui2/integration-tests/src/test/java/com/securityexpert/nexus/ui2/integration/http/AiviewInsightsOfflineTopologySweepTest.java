@@ -144,6 +144,8 @@ class AiviewInsightsOfflineTopologySweepTest {
     private static int port;
     private static Path work;
     private static Estate estate;
+    /** The encrypted store the HCP archive of the system-log seed is written to (the same store the service reads). */
+    private static com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore archiveStore;
 
     // ------------------------------------------------------------------ boot (copied from the neighbouring sweeps)
 
@@ -156,6 +158,7 @@ class AiviewInsightsOfflineTopologySweepTest {
         Path storeRoot = Files.createDirectory(work.resolve("artefacts"));
         var store = new FileArtefactStore(storeRoot,
                 ArtefactStoreCipher.fromBase64Key(Base64.getEncoder().encodeToString(storeKey)));
+        archiveStore = store;
         estate = Estate.generate();
         seed(estate);
         context = new SpringApplicationBuilder(Ui2Application.class)
@@ -638,12 +641,18 @@ class AiviewInsightsOfflineTopologySweepTest {
                         UUID.randomUUID().toString(), e.cpA().id(), job, source,
                         JSON.writeValueAsString(Map.of("note", "read from " + e.cpA().hostname())));
             }
+            // The HCP archive is a real encrypted tar.gz whose members are named after the planted host and its address, so
+            // the masked member listing is proven against the raw values the sweep counts (section 12: names never raw).
+            var hcpArchive = hcpArchiveWithPlantedNames(e);
             for (String[] file : new String[][] {{hcpFile, "cp_hcp_report"}, {spikeFile, "cp_spike_data"}}) {
+                boolean hcp = "cp_hcp_report".equals(file[1]);
                 exec(c, "insert into system_log_file(file_id, device_id, kind, job_id, remote_name_hmac, name_time, size, mtime, "
                         + "status, flags, artefact_ref, wrapped_data_key, content_hmac, ciphertext_bytes, expires_at) "
                         + "values (?, ?, ?, ?, ?, now() - interval '1 day', 2048, 1700000000, 'STORED', '{}'::text[], ?, ?, ?, "
                         + "2100, now() + interval '30 days')",
-                        file[0], e.cpA().id(), file[1], job, hex(32), "art-" + e.cpA().hostname(), new byte[60], hex(32));
+                        file[0], e.cpA().id(), file[1], job, hex(32),
+                        hcp ? hcpArchive.ref().value() : "art-" + e.cpA().hostname(),
+                        hcp ? hcpArchive.wrappedDataKey() : new byte[60], hex(32));
             }
             exec(c, "insert into system_log_spike_directory(directory_id, device_id, name_hmac, name_class, mtime, state, "
                     + "member_count, fetched_files, member_bytes, fetched_bytes, members, file_id, job_id) "
@@ -654,6 +663,21 @@ class AiviewInsightsOfflineTopologySweepTest {
                     + "values (?, ?, ?, 'spike_YYYYMMDD', 1700000100, 'TOO_LARGE', 9, 0, 999999, 0, '{}'::jsonb, ?)",
                     "spd-" + UUID.randomUUID(), e.cpA().id(), hex(32), job);
         });
+    }
+
+    /** Stores a gzip tar (as built, as the collector stores an HCP archive) with members that carry the planted host and address. */
+    private static com.securityexpert.nexus.ui2.persistence.artefact.ArtefactStore.ArtefactMetadata hcpArchiveWithPlantedNames(
+            Estate e) throws Exception {
+        var built = new java.io.ByteArrayOutputStream();
+        try (var tar = new com.securityexpert.nexus.ui2.persistence.artefact.content.TarWriter(
+                new java.util.zip.GZIPOutputStream(built))) {
+            tar.file("hcp/" + e.cpA().hostname() + "/report_" + e.cpA().address() + ".txt", new byte[] {'o', 'k'});
+            tar.file("hcp/summary.txt", new byte[] {'o', 'k'});
+        }
+        try (var handle = archiveStore.open(e.cpA().id(), "job-hcp", "check_point", false)) {
+            handle.sink().write(built.toByteArray());
+            return handle.finish();
+        }
     }
 
     /** One sanitizer job and one revert job created by the administrator (V156): state and counts only, no file name. */
@@ -906,7 +930,15 @@ class AiviewInsightsOfflineTopologySweepTest {
         targets.put(HCP, device + "/hcp");
         responses.put(HCP, get(targets.get(HCP), cookie));
         assertEquals(200, responses.get(HCP).status(), HCP);
-        assertEquals(1, tree(responses.get(HCP)).path("files").size(), "HCP report file is present");
+        JsonNode hcpFiles = tree(responses.get(HCP)).path("files");
+        assertEquals(1, hcpFiles.size(), "HCP report file is present");
+        assertEquals("LISTED", tree(responses.get(HCP)).path("member_listing").asText(), "the member listing is served, masked");
+        assertEquals("LISTED", hcpFiles.get(0).path("member_listing_state").asText());
+        assertEquals(2, hcpFiles.get(0).path("members").size(), "both planted members are listed");
+        String listedNames = hcpFiles.get(0).path("members").toString();
+        assertFalse(listedNames.contains(e.cpA().hostname()) || listedNames.contains(e.cpA().address()),
+                "a member name is masked for aiview, never the raw host or address: " + listedNames);
+        assertTrue(listedNames.contains("hcp/summary.txt"), "a name with no identity is listed as it is");
 
         targets.put(SPIKE, device + "/spike-data");
         responses.put(SPIKE, get(targets.get(SPIKE), cookie));

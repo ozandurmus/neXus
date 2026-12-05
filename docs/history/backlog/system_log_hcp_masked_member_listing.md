@@ -1,0 +1,5 @@
+# System log phase B: HCP archive read answers a masked member listing (contract section 12)
+
+status: automated_validated · target: DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT section 12; SystemLogReadService.hcp
+
+Shipped (automated validation only, no real-environment claim: a real HCP archive has not been listed). GET /api/v2/system-logs/{deviceId}/hcp now carries per file member_listing_state (LISTED, PRUNED, CORRUPT, UNREADABLE with a closed member_listing_code, NOT_LISTED_BOUND), member_count, members (masked name, type, size; cap 200, members_truncated, members_dropped) and a top-level member_listing LISTED or PARTIAL; at most 10 stored archives are opened per request. Names are masked segment by segment for every caller, never raw; no content and no digest is returned; nothing is persisted. New repository read SystemLogReadRepository.hcpArtefact (stored, unpruned, non-CORRUPT cp_hcp_report row of one device); no migration, key, grant or deploy change. member_listing stays a string status, members are additive; no frontend edit. Not done: a member name longer than 1024 characters is dropped and counted but has no test (TarWriter writes ustar names only).

@@ -67,17 +67,18 @@ import com.securityexpert.nexus.ui2.service.pathanalysis.topology.TopologyInput;
  * A0-FG-9   Fg9 interfacesAreFromAndToAndAZonePlacementIsNotDecidedByName                        PINNED
  * A0-FG-10  Fg10 zoneIntrazoneDefaultDenyAndIntrazoneAllow                                       PINNED / UNKNOWN-PINNED
  * A0-FG-11  Fg11 sameInterfaceIsAnOrdinaryLookup                                                 PINNED
- * A0-FG-11  Fg11 disagreementBetweenTwoEvaluationsIsUnknown (@Disabled)                          NOT MODELLED
+ * A0-FG-11  Fg11 theDifferingResultClauseNamesNoSecondEvaluation                              PINNED as stated (clause open: no second evaluation named)
  * A0-FG-12  Fg12 usersGroupsAndFssoGroupsLeaveTheRuleUnknown                                     UNKNOWN-PINNED
  * A0-FG-13  Fg13 localInPoliciesAreListedOnlyAndAddNoImplicitDeny                                PINNED
  * A0-FG-14  Fg14 proxyPoliciesAreListedOnlyAndCounted                                            PINNED
  * A0-FG-15  Fg15 policyBasedNgfwVdomIsUnsupportedPerVdom                                         PINNED
  * A0-FG-16  Fg16 ipv6CellsAreKeptButUnresolvedByTheIpv4Engine                                    UNKNOWN-PINNED
  * A0-FG-17  Fg17 vipDnatIsNotEvaluatedAndKeepsTheHopUnknown                                      UNKNOWN-PINNED
- * A0-FG-18  Fg18 vipPolicyBeforeAnOrdinaryPolicyIsUnknown                                        UNKNOWN-PINNED
+ * A0-FG-18  Fg18 vipPolicyBeforeAnOrdinaryPolicyBothReadingsAgree                                PINNED (A0-FG-19 agreement)
  * A0-FG-18  Fg18 earlierOrdinaryAndLaterVipPolicyBothMatchingIsUnknown                         UNKNOWN-PINNED (FGT_VIP_PRIORITY_UNPROVEN)
- * A0-FG-19  Fg19 vipDestinationPolicyStaysUnknownForExtipAndMappedQueries                        UNKNOWN-PINNED
- * A0-FG-19  Fg19 extipAndMappedAddressAreEvaluatedInParallel (@Disabled)                         NOT MODELLED
+ * A0-FG-19  Fg19 vipDestinationPolicyStaysUnknownForExtipAndMappedQueries                        UNKNOWN-PINNED (FGT_VIP_EXTIP_MAPPED_UNPROVEN)
+ * A0-FG-19  Fg19 agreeingReadingsDecide* / differingReadingsAreUnknown* / aThirdAddress*          PINNED (FGT_VIP_EXTIP_MAPPED_AGREE)
+ * A0-FG-19  Fg19 portForwardAndUnparsedVipsStayUnknown / aVipPolicyBehindAnOrdinaryMatchKeepsPriorityUnproven  UNKNOWN-PINNED
  * A0-FG-20  Fg20 matchVipDefaultAndExplicitOptions                                               PINNED / UNKNOWN-PINNED
  * A0-FG-20  Fg20 denyPolicyDefaultMatchVipAlsoMatchesTheMappedAddress                          UNKNOWN-PINNED (FGT_MATCH_VIP_UNPROVEN)
  * A0-FG-21  Fg21 centralNatIsUnsupportedForNat                                                   UNKNOWN-PINNED
@@ -611,8 +612,27 @@ class FortiGateA0ConformanceTest {
             assertEquals(PolicyLookup.FGT_IMPLICIT_DENY, other.get("lookupReason"));
         }
 
-        @org.junit.jupiter.api.Disabled("A0-FG-11: not modelled: the lookup runs once with from = to; no second evaluation exists, so a disagreement that should make it UNKNOWN cannot arise")
-        @Test void disagreementBetweenTwoEvaluationsIsUnknown() {
+        /**
+         * The contract row reads: "evaluated as an ordinary policy lookup with from = to; differing result -> UNKNOWN". The
+         * "differing result" clause names no second evaluation (open for the contract owner), so none is invented here: the
+         * pin is the ordinary lookup with from = to, whose result never depends on a policy that names two different interfaces.
+         */
+        @Test void theDifferingResultClauseNamesNoSecondEvaluation() {
+            // Only a policy placed port1 -> port2 matches the packet's addresses and service: with from = to = port1 it does not apply.
+            var onlyDifferent = snap(cfg("", pol(1, "srcintf \"port1\"", "dstintf \"port2\"", "service \"SSH\"")));
+            var same = look(onlyDifferent, "192.0.2.5", "192.0.2.77", "tcp/22", "port1", "port1");
+            assertEquals("DENIED", same.get("verdict"));
+            assertEquals(PolicyLookup.FGT_IMPLICIT_DENY, same.get("lookupReason"));
+            assertNull(same.get("decidingRule"));
+            // The same packet with the two different interfaces is the policy's own match.
+            assertEquals("ALLOWED", look(onlyDifferent, "192.0.2.5", "192.0.2.77", "tcp/22", "port1", "port2").get("verdict"));
+            // A policy placed port1 -> port1 decides the from = to lookup, and not the port1 -> port2 one.
+            var sameOnly = snap(cfg("", pol(1, "srcintf \"port1\"", "dstintf \"port1\"", "service \"SSH\"")));
+            assertEquals("ALLOWED", look(sameOnly, "192.0.2.5", "192.0.2.77", "tcp/22", "port1", "port1").get("verdict"));
+            assertEquals("DENIED", look(sameOnly, "192.0.2.5", "192.0.2.77", "tcp/22", "port1", "port2").get("verdict"));
+            // No second evaluation exists: repeating the lookup gives the identical result (nothing can differ and turn it UNKNOWN).
+            assertEquals(look(sameOnly, "192.0.2.5", "192.0.2.77", "tcp/22", "port1", "port1"),
+                    look(sameOnly, "192.0.2.5", "192.0.2.77", "tcp/22", "port1", "port1"));
         }
     }
 
@@ -857,13 +877,20 @@ class FortiGateA0ConformanceTest {
 
     @Nested @DisplayName("A0-FG-18")
     class Fg18 {
-        @Test void vipPolicyBeforeAnOrdinaryPolicyIsUnknown() {
+        @Test void vipPolicyBeforeAnOrdinaryPolicyBothReadingsAgree() {
             var s = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"") + pol(2, "dstaddr \"HOST-WEB\"")));
             assertEquals(List.of("VIP-WEB"), rule(s, 0).extras().get("fgt-vip"));
+            // A VIP policy ahead of the ordinary policy wins by list order in any case (VIP priority only moves VIP policies
+            // earlier). Read as the external address the VIP policy accepts, read as the mapped address the ordinary policy
+            // accepts: the two readings agree (A0-FG-19), so the verdict is no longer UNKNOWN.
             var result = https(s);
-            assertEquals("UNKNOWN", result.get("verdict"), "the priority of VIP policies is unproven");
-            assertEquals("earlier rule could match", result.get("lookupReason"));
-            assertEquals(1, undecidable(result).size());
+            assertEquals("ALLOWED", result.get("verdict"));
+            assertEquals("FGT_VIP_EXTIP_MAPPED_AGREE", result.get("lookupReason"));
+            assertEquals(0, undecidable(result).size());
+            // The same two policies with opposite actions: the readings differ, UNKNOWN (A0-FG-19).
+            var differ = https(snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"", "action deny") + pol(2, "dstaddr \"HOST-WEB\""))));
+            assertEquals("UNKNOWN", differ.get("verdict"));
+            assertEquals("FGT_VIP_EXTIP_MAPPED_UNPROVEN", differ.get("lookupReason"));
         }
 
         @Test void earlierOrdinaryAndLaterVipPolicyBothMatchingIsUnknown() {
@@ -920,6 +947,12 @@ class FortiGateA0ConformanceTest {
 
     @Nested @DisplayName("A0-FG-19")
     class Fg19 {
+        private static final String MAPPED_ADDRESS = "192.0.2.10", EXTIP_ADDRESS = "198.51.100.20", THIRD_ADDRESS = "198.51.100.77";
+
+        private Map<String, Object> toward(PolicySnapshot s, String destination) {
+            return look(s, "192.0.2.5", destination, "tcp/443", "port1", "port2");
+        }
+
         @Test void vipDestinationPolicyStaysUnknownForExtipAndMappedQueries() {
             var s = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"")));
             // The address dictionary resolves the VIP object to its external address and keeps the mapped one beside it.
@@ -927,14 +960,129 @@ class FortiGateA0ConformanceTest {
             assertEquals("RESOLVED", vip.status());
             assertTrue(vip.values().contains("ip-netmask: 198.51.100.20/32"));
             assertTrue(vip.values().contains("vip-mapped: 192.0.2.10"));
-            // Pre-DNAT (extip) and post-DNAT (mapped) queries are both undecided; a VIP-destination rule is never
-            // silently allowed or denied.
-            assertEquals("UNKNOWN", https(s).get("verdict"));
-            assertEquals("UNKNOWN", look(s, "192.0.2.5", "192.0.2.10", "tcp/443", "port1", "port2").get("verdict"));
+            // Pre-DNAT (extip) and post-DNAT (mapped) queries: only the VIP policy would allow, read the other way nothing
+            // does (the implicit deny), so the two readings differ and the answer is UNKNOWN, never a silent allow or deny.
+            for (String destination : List.of(EXTIP_ADDRESS, MAPPED_ADDRESS)) {
+                var result = toward(s, destination);
+                assertEquals("UNKNOWN", result.get("verdict"), destination);
+                assertEquals("FGT_VIP_EXTIP_MAPPED_UNPROVEN", result.get("lookupReason"), destination);
+                assertTrue(PolicyLookup.REASONS.contains("FGT_VIP_EXTIP_MAPPED_UNPROVEN"));
+                assertNull(result.get("decidingRule"), destination);
+                assertEquals(1, undecidable(result).size(), destination);
+            }
         }
 
-        @org.junit.jupiter.api.Disabled("A0-FG-19: not modelled: the lookup does not evaluate the VIP cell as extip and as the mapped address in parallel; any VIP-destination rule is simply UNKNOWN (conservative, never differing verdicts)")
-        @Test void extipAndMappedAddressAreEvaluatedInParallel() {
+        @Test void agreeingReadingsDecideAnAllowAndADeny() {
+            // (a) the VIP policy allows the external address, an allow-all policy follows: both readings allow.
+            var allow = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"") + pol(2)));
+            var extip = toward(allow, EXTIP_ADDRESS);
+            assertEquals("ALLOWED", extip.get("verdict"));
+            assertEquals("FGT_VIP_EXTIP_MAPPED_AGREE", extip.get("lookupReason"));
+            assertTrue(PolicyLookup.REASONS.contains("FGT_VIP_EXTIP_MAPPED_AGREE"));
+            assertEquals(0, undecidable(extip).size());
+            // The two readings are decided by different policies, so no single deciding policy is named.
+            assertNull(extip.get("decidingRule"));
+            // (c) symmetric: the query to the mapped address, the VIP policy decides the mapped reading, the allow-all the external one.
+            var mapped = toward(allow, MAPPED_ADDRESS);
+            assertEquals("ALLOWED", mapped.get("verdict"));
+            assertEquals("FGT_VIP_EXTIP_MAPPED_AGREE", mapped.get("lookupReason"));
+            // The same with a deny everywhere.
+            var deny = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"", "action deny") + pol(2, "action deny")));
+            for (String destination : List.of(EXTIP_ADDRESS, MAPPED_ADDRESS)) {
+                var result = toward(deny, destination);
+                assertEquals("DENIED", result.get("verdict"), destination);
+                assertEquals("FGT_VIP_EXTIP_MAPPED_AGREE", result.get("lookupReason"), destination);
+            }
+        }
+
+        @Test void differingReadingsAreUnknown() {
+            // (b) only the VIP policy would allow the external address: read as the mapped address nothing allows it.
+            var onlyVip = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"") + pol(2, "action deny")));
+            var extip = toward(onlyVip, EXTIP_ADDRESS);
+            assertEquals("UNKNOWN", extip.get("verdict"));
+            assertEquals("FGT_VIP_EXTIP_MAPPED_UNPROVEN", extip.get("lookupReason"));
+            // The deciding policy of each reading is listed as undecidable, with the policy's own action.
+            assertEquals(List.of("accept", "deny"), undecidable(extip).stream().map(row -> ((Map<?, ?>) row).get("action")).toList());
+            // (c) the mapped address, symmetric: the external reading is denied, the mapped reading allowed.
+            var mapped = toward(onlyVip, MAPPED_ADDRESS);
+            assertEquals("UNKNOWN", mapped.get("verdict"));
+            assertEquals("FGT_VIP_EXTIP_MAPPED_UNPROVEN", mapped.get("lookupReason"));
+            // A mapped range is read as a whole: an address inside it is the mapped reading, one outside is a third address.
+            String range = VIP_WEB.replace("192.0.2.10\"", "192.0.2.10-192.0.2.12\"");
+            var ranged = snap(cfg(range, pol(1, "dstaddr \"VIP-WEB\"")));
+            assertEquals("UNKNOWN", toward(ranged, "192.0.2.11").get("verdict"));
+            assertEquals("DENIED", toward(ranged, "192.0.2.13").get("verdict"));
+            // A query range spanning the external address and its neighbours is cut at the VIP's addresses: parts that differ
+            // are UNKNOWN, never merged into one verdict.
+            var spanning = look(snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\""))), "192.0.2.5", "198.51.100.16/28", "tcp/443", "port1", "port2");
+            assertEquals("UNKNOWN", spanning.get("verdict"));
+        }
+
+        @Test void aThirdAddressPassesTheVipPolicyOverInBothReadings() {
+            // (d) neither the external nor the mapped address covers the packet: the VIP policy is passed over in both readings,
+            // the rest of the list decides, with the ordinary reason (the readings do not differ).
+            var allow = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"") + pol(2)));
+            var third = toward(allow, THIRD_ADDRESS);
+            assertEquals("ALLOWED", third.get("verdict"));
+            assertEquals("first matching rule", third.get("lookupReason"));
+            assertEquals("accept", ((Map<?, ?>) third.get("decidingRule")).get("action"));
+            assertEquals(2, ((Map<?, ?>) third.get("decidingRule")).get("number"));
+            var none = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"")));
+            var denied = toward(none, THIRD_ADDRESS);
+            assertEquals("DENIED", denied.get("verdict"));
+            assertEquals(PolicyLookup.FGT_IMPLICIT_DENY, denied.get("lookupReason"));
+            // A snapshot without any VIP policy answers exactly as before.
+            assertEquals("ALLOWED", https(snap(cfg(VIP_WEB, pol(1, "dstaddr \"HOST-WEB\"")))).get("verdict"));
+        }
+
+        @Test void portForwardAndUnparsedVipsStayUnknown() {
+            // (e) a port-forward VIP translates the service port too: no reading is evaluated, the VIP policy stays undecidable.
+            String forward = """
+                    config firewall vip
+                        edit "VIP-WEB"
+                            set extip 198.51.100.20
+                            set mappedip "192.0.2.10"
+                            set extintf "port1"
+                            set portforward enable
+                            set extport 443
+                            set mappedport 8443
+                        next
+                    end
+                    """;
+            var port = snap(cfg(forward, pol(1, "dstaddr \"VIP-WEB\"") + pol(2)));
+            assertTrue(object(port, "VIP-WEB").values().contains("vip-mappedport: 8443"));
+            for (String destination : List.of(EXTIP_ADDRESS, MAPPED_ADDRESS, THIRD_ADDRESS)) {
+                var result = toward(port, destination);
+                assertEquals("UNKNOWN", result.get("verdict"), destination);
+                assertEquals("earlier rule could match", result.get("lookupReason"), destination);
+                assertEquals(1, undecidable(result).size(), destination);
+            }
+            // A mapped value that is no address: the external reading parses, the mapped one does not: UNKNOWN as well.
+            String broken = VIP_WEB.replace("192.0.2.10", "not-an-address");
+            var unparsed = snap(cfg(broken, pol(1, "dstaddr \"VIP-WEB\"") + pol(2)));
+            for (String destination : List.of(EXTIP_ADDRESS, MAPPED_ADDRESS, THIRD_ADDRESS)) {
+                var result = toward(unparsed, destination);
+                assertEquals("UNKNOWN", result.get("verdict"), destination);
+                assertEquals("earlier rule could match", result.get("lookupReason"), destination);
+            }
+            // A VIP of another type (here an FQDN VIP) has no address to read at all.
+            String fqdn = "config firewall vip\n    edit \"VIP-WEB\"\n        set type fqdn\n        set extintf \"port1\"\n        set extip 198.51.100.20\n        set mappedip \"192.0.2.10\"\n    next\nend\n";
+            assertEquals("UNKNOWN", toward(snap(cfg(fqdn, pol(1, "dstaddr \"VIP-WEB\"") + pol(2))), EXTIP_ADDRESS).get("verdict"));
+        }
+
+        @Test void aVipPolicyBehindAnOrdinaryMatchKeepsPriorityUnproven() {
+            // (f) A0-FG-18 is unchanged: an earlier ordinary policy and a later VIP policy that may match the packet: UNKNOWN,
+            // in both readings, and the answer is not turned into an agreement.
+            var s = snap(cfg(VIP_WEB, pol(1, "dstaddr \"HOST-WEB\"") + pol(2, "dstaddr \"VIP-WEB\"", "action deny")));
+            for (String destination : List.of(EXTIP_ADDRESS)) {
+                var result = toward(s, destination);
+                assertEquals("UNKNOWN", result.get("verdict"));
+                assertEquals("FGT_VIP_PRIORITY_UNPROVEN", result.get("lookupReason"));
+                assertEquals(1, undecidable(result).size());
+            }
+            // Two VIP policies in a row: the first decides by list order; the later VIP policy is no priority question.
+            var twoVips = snap(cfg(VIP_WEB, pol(1, "dstaddr \"VIP-WEB\"") + pol(2, "dstaddr \"VIP-WEB\"", "action deny") + pol(3)));
+            assertEquals("ALLOWED", toward(twoVips, EXTIP_ADDRESS).get("verdict"));
         }
     }
 

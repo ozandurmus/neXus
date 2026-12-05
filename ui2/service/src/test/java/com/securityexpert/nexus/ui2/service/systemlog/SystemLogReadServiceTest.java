@@ -553,22 +553,154 @@ class SystemLogReadServiceTest {
         }
     }
 
+    private static final Instant HCP_AT = Instant.parse("2026-10-17T03:00:00Z");
+
+    private static SystemLogReadRepository.FileRow hcpRow(String id, String status, Instant prunedAt) {
+        return new SystemLogReadRepository.FileRow(id, "cp_hcp_report", "2026-10-17 03:00:12", 4_956_000, 1_790_000_000L,
+                status, List.of("NAME_SHAPE_UNEXPECTED"), HCP_AT, HCP_AT.plusSeconds(7 * 86400), prunedAt, 4_900_000);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static List<Map<String, Object>> hcpFiles(SystemLogReadService.Read read) {
+        assertTrue(read.isOk(), () -> String.valueOf(read.refusal()));
+        return (List<Map<String, Object>>) read.body().get("files");
+    }
+
     @Test
-    void hcpFilesAreMetadataOnlyAndTheMemberListingIsReportedUnavailable() {
-        var at = Instant.parse("2026-10-17T03:00:00Z");
-        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(new SystemLogReadRepository.FileRow("f-1", "cp_hcp_report",
-                "2026-10-17 03:00:12", 4_956_000, 1_790_000_000L, "STORED", List.of("NAME_SHAPE_UNEXPECTED"), at,
-                at.plusSeconds(7 * 86400), null, 4_900_000)));
+    void hcpFilesCarryTheirMetadataAndAMaskedMemberListingWithoutContentOrDigest() throws Exception {
+        var members = new java.util.LinkedHashMap<String, String>();
+        String content = "secret-looking content that must never be returned";
+        members.put("hcp/edge-fw-01/report_192.0.2.10.txt", content);
+        members.put("hcp/summary.txt", "ok");
+        fx.hcpArchive("f-1", SystemLogReadFixture.tarGz(members));
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(hcpRow("f-1", "STORED", null)));
+
         var read = fx.service().hcp(DEVICE);
-        assertEquals("NOT_AVAILABLE", read.body().get("member_listing"));
-        @SuppressWarnings("unchecked")
-        var file = ((List<Map<String, Object>>) read.body().get("files")).get(0);
+
+        assertEquals("LISTED", read.body().get("member_listing"));
+        var file = hcpFiles(read).get(0);
         assertEquals(4_956_000L, file.get("size"));
         assertEquals("2026-10-17 03:00:12", file.get("name_time"));
         assertEquals("STORED", file.get("status"));
         assertEquals(false, file.get("pruned"));
         assertFalse(file.containsKey("name"));
         assertNotNull(file.get("expires_at"));
+        assertEquals("LISTED", file.get("member_listing_state"));
+        assertNull(file.get("member_listing_code"));
+        assertEquals(2, file.get("member_count"));
+        assertEquals(0, file.get("members_truncated"));
+        assertEquals(0, file.get("members_dropped"));
+        @SuppressWarnings("unchecked")
+        var listed = (List<Map<String, Object>>) file.get("members");
+        assertEquals(2, listed.size());
+        assertEquals(java.util.Set.of("name", "type", "size"), listed.get(0).keySet(), "no content and no digest");
+        assertEquals("file", listed.get(0).get("type"));
+        assertEquals((long) content.length(), listed.get(0).get("size"));
+        String shown = String.valueOf(read.body());
+        assertFalse(shown.contains("edge-fw-01"), shown);
+        assertFalse(shown.contains("192.0.2.10"), shown);
+        assertFalse(shown.contains("secret-looking"), shown);
+        assertTrue(String.valueOf(listed.get(0).get("name")).contains("FW-TANGO-04"), shown);
+        assertEquals("hcp/summary.txt", listed.get(1).get("name"), "a name with no identity is unchanged");
+    }
+
+    @Test
+    void aMemberListingIsCappedAndTheRestIsCounted() throws Exception {
+        var members = new java.util.LinkedHashMap<String, String>();
+        for (int i = 0; i < SystemLogReadService.HCP_LISTING_MEMBER_CAP + 5; i++) members.put("m/file-" + i + ".txt", "x");
+        fx.hcpArchive("f-1", SystemLogReadFixture.tarGz(members));
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(hcpRow("f-1", "STORED", null)));
+
+        var file = hcpFiles(fx.service().hcp(DEVICE)).get(0);
+
+        assertEquals(SystemLogReadService.HCP_LISTING_MEMBER_CAP + 5, file.get("member_count"));
+        assertEquals(SystemLogReadService.HCP_LISTING_MEMBER_CAP, ((List<?>) file.get("members")).size());
+        assertEquals(5, file.get("members_truncated"));
+    }
+
+    @Test
+    void aPrunedOrCorruptArchiveIsNeverOpenedAndTheListingStillCountsAsComplete() {
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(hcpRow("f-1", "STORED", HCP_AT.plusSeconds(60)),
+                hcpRow("f-2", "CORRUPT", null)));
+
+        var read = fx.service().hcp(DEVICE);
+
+        var files = hcpFiles(read);
+        assertEquals("PRUNED", files.get(0).get("member_listing_state"));
+        assertEquals("CORRUPT", files.get(1).get("member_listing_state"));
+        assertEquals(List.of(), files.get(0).get("members"));
+        assertEquals(List.of(), files.get(1).get("members"));
+        assertEquals(0, fx.store.retrievals.get(), "neither archive is decrypted");
+        org.mockito.Mockito.verify(fx.repository, org.mockito.Mockito.never()).hcpArtefact(org.mockito.ArgumentMatchers.anyString(),
+                org.mockito.ArgumentMatchers.anyString());
+        assertEquals("LISTED", read.body().get("member_listing"), "pruned and corrupt are statuses, not gaps in the listing");
+    }
+
+    @Test
+    void aFailingStoreIsUnreadableWithAClosedCodeAndNoRawNameInTheBody() throws Exception {
+        fx.hcpArchive("f-1", SystemLogReadFixture.tarGz(Map.of("hcp/edge-fw-01/report_192.0.2.10.txt", "x")));
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(hcpRow("f-1", "STORED", null)));
+        fx.store.failNext.set(1);
+
+        var read = fx.service().hcp(DEVICE);
+
+        var file = hcpFiles(read).get(0);
+        assertEquals("UNREADABLE", file.get("member_listing_state"));
+        assertEquals("ARTEFACT_UNREADABLE", file.get("member_listing_code"));
+        assertEquals(List.of(), file.get("members"));
+        assertEquals("PARTIAL", read.body().get("member_listing"));
+        String shown = String.valueOf(read.body());
+        assertFalse(shown.contains("edge-fw-01") || shown.contains("192.0.2.10"), shown);
+    }
+
+    @Test
+    void anArchiveThatIsNotATarGzIsUnreadableNotAGuess() throws Exception {
+        fx.hcpArchive("f-1", bytes("this is not a gzip stream"));
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(hcpRow("f-1", "STORED", null)));
+
+        var read = fx.service().hcp(DEVICE);
+
+        var file = hcpFiles(read).get(0);
+        assertEquals("UNREADABLE", file.get("member_listing_state"));
+        assertEquals("ARCHIVE_UNREADABLE", file.get("member_listing_code"));
+        assertEquals("PARTIAL", read.body().get("member_listing"));
+    }
+
+    @Test
+    void aRowWithNoReadableArtefactIsUnreadableAndAServiceWithoutAStoreSaysSo() {
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(List.of(hcpRow("f-1", "STORED", null)));
+
+        assertEquals("ARTEFACT_MISSING", hcpFiles(fx.service().hcp(DEVICE)).get(0).get("member_listing_code"));
+        assertEquals("STORE_UNAVAILABLE", hcpFiles(fx.serviceWithoutStore().hcp(DEVICE)).get(0).get("member_listing_code"));
+    }
+
+    @Test
+    void atMostTenArchivesAreOpenedPerRequestAndTheRestAreReportedNotListed() throws Exception {
+        List<SystemLogReadRepository.FileRow> rows = new java.util.ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            String id = "f-" + i;
+            fx.hcpArchive(id, SystemLogReadFixture.tarGz(Map.of("m/file-" + i + ".txt", "x")));
+            rows.add(hcpRow(id, "STORED", null));
+        }
+        when(fx.repository.hcpFiles(DEVICE, 50)).thenReturn(rows);
+
+        var read = fx.service().hcp(DEVICE);
+
+        var files = hcpFiles(read);
+        assertEquals(SystemLogReadService.HCP_LISTING_ARCHIVE_BOUND, fx.store.retrievals.get());
+        assertEquals("LISTED", files.get(9).get("member_listing_state"));
+        assertEquals("NOT_LISTED_BOUND", files.get(10).get("member_listing_state"));
+        assertEquals("NOT_LISTED_BOUND", files.get(11).get("member_listing_state"));
+        assertEquals(List.of(), files.get(11).get("members"));
+        assertEquals("PARTIAL", read.body().get("member_listing"));
+    }
+
+    @Test
+    void theDeviceGateRefusalPathsKeepTheListingNotAvailable() {
+        fx.device("mgmt-1", "management_server", "check_point");
+        var read = fx.service().hcp("mgmt-1");
+        assertEquals("NOT_AVAILABLE", read.body().get("member_listing"));
+        assertEquals(List.of(), read.body().get("files"));
     }
 
     @Test

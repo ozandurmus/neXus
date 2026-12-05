@@ -117,6 +117,21 @@ class JooqSystemLogReadRepositoryTest {
     }
 
     @Test
+    void theHcpArtefactReadIsOneBoundReadOfStoredUnprunedHcpRowsThatSelectsTheKeyOnlyForTheService() {
+        Capture db = empty();
+        var repository = new JooqSystemLogReadRepository(db);
+
+        assertTrue(repository.hcpArtefact("dev-1", "file-1").isEmpty());
+
+        assertEquals(1, db.statements.size());
+        String sql = db.statements.get(0).toLowerCase();
+        assertTrue(sql.startsWith("select "), sql);
+        assertFalse(sql.contains("dev-1") || sql.contains("file-1"), "device and file are parameters: " + sql);
+        assertTrue(sql.contains("kind = 'cp_hcp_report'") && sql.contains("status = 'stored'") && sql.contains("pruned_at is null"), sql);
+        assertFalse(sql.contains("_hmac"), "no name or content digest column: " + sql);
+    }
+
+    @Test
     void theLimitIsBoundedByTheRepositoryWhateverTheCallerAsks() {
         Capture db = empty();
         var repository = new JooqSystemLogReadRepository(db);

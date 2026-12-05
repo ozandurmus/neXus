@@ -69,6 +69,17 @@ public interface SystemLogReadRepository {
     }
 
     /**
+     * Where the encrypted bytes of one stored HCP archive are: the opaque artefact reference and the wrapped data key.
+     * Server-side only -- never logged and never returned by a route; {@code toString} names neither.
+     */
+    record FileArtefact(String fileId, String artefactRef, byte[] wrappedDataKey) {
+        @Override
+        public String toString() {
+            return "FileArtefact[fileId=" + fileId + "]";
+        }
+    }
+
+    /**
      * One Spike Detective data directory (V167): its name CLASS (never the name), device mtime, state, member counts and
      * bytes, the per-class member summary ({@code membersJson}: class, count, bytes, fetched count; never a member name)
      * and, for a stored archive, its retention facts.
@@ -134,6 +145,13 @@ public interface SystemLogReadRepository {
 
     /** HCP archives of one device, newest first, at most {@code limit} (bounded to 1..200). */
     List<FileRow> hcpFiles(String deviceId, int limit);
+
+    /**
+     * The artefact reference and wrapped data key of one HCP archive of one device, or empty when the row is not an HCP
+     * archive of that device, is pruned or is {@code CORRUPT} (such an archive is never opened). Used only by the masked
+     * member listing; the values never leave the service.
+     */
+    Optional<FileArtefact> hcpArtefact(String deviceId, String fileId);
 
     /**
      * The Spike Detective directories of one device that are not baseline rows, newest recorded first, at most

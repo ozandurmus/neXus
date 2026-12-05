@@ -18,6 +18,8 @@ const COVERED_PHRASES = [
   "no rule matched; zone intrazone setting not evaluated",
   "FGT_VIP_PRIORITY_UNPROVEN",
   "FGT_MATCH_VIP_UNPROVEN",
+  "FGT_VIP_EXTIP_MAPPED_AGREE",
+  "FGT_VIP_EXTIP_MAPPED_UNPROVEN",
   "multiple ordered layers not evaluated",
   "ordered layer results",
   "earlier rule could match",
@@ -57,9 +59,9 @@ const VERDICT_WORD_OK = new Set([
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
 
 describe("Policy lookup reason words", () => {
-  it("caps the table at 40 entries and gives each a non-empty sentence of at least 8 words", () => {
+  it("caps the table at 42 entries and gives each a non-empty sentence of at least 8 words", () => {
     const keys = Object.keys(LOOKUP_REASON_WORDS);
-    expect(keys.length).toBeLessThanOrEqual(40);
+    expect(keys.length).toBeLessThanOrEqual(42);
     for (const key of keys) {
       expect(key.trim(), key).not.toBe("");
       const sentence = LOOKUP_REASON_WORDS[key];
@@ -85,6 +87,11 @@ describe("Policy lookup reason words", () => {
       "VIP priority unproven (FGT_VIP_PRIORITY_UNPROVEN): a later VIP policy may take precedence over an earlier ordinary rule");
     expect(formatLookupReason("FGT_MATCH_VIP_UNPROVEN")).toBe(
       "VIP destination match unproven (FGT_MATCH_VIP_UNPROVEN): a deny rule with match-vip could match the mapped destination");
+  });
+
+  it("words the two A0-FG-19 readings tokens", () => {
+    expect(formatLookupReason("FGT_VIP_EXTIP_MAPPED_AGREE")).toMatch(/^VIP external and mapped address agree \(FGT_VIP_EXTIP_MAPPED_AGREE\):/);
+    expect(formatLookupReason("FGT_VIP_EXTIP_MAPPED_UNPROVEN")).toMatch(/^VIP external and mapped address differ \(FGT_VIP_EXTIP_MAPPED_UNPROVEN\):.*none is proven$/);
   });
 
   it("keeps the raw phrase in parentheses after the sentence", () => {

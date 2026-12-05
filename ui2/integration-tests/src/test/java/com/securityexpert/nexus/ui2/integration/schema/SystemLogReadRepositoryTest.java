@@ -114,6 +114,42 @@ class SystemLogReadRepositoryTest {
         }
     }
 
+    @Test
+    void theHcpArtefactReadAnswersOnlyAStoredUnprunedHcpArchiveOfThatDevice() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("system_log_hcp_artefact")) {
+            fixture.runFlyway();
+            try (var db = fixture.migrateConnection()) {
+                long mtime = 1790000000L;
+                for (String[] row : new String[][] {
+                        {"h-stored", DEV, "cp_hcp_report", "STORED", "null", "art-stored"},
+                        {"h-corrupt", DEV, "cp_hcp_report", "CORRUPT", "null", "art-corrupt"},
+                        {"h-pruned", DEV, "cp_hcp_report", "STORED", "now()", "art-pruned"},
+                        {"h-other-device", "dev-other", "cp_hcp_report", "STORED", "null", "art-other"},
+                        {"h-spike", DEV, "cp_spike_data", "STORED", "null", "art-spike"}}) {
+                    audited(db, "insert into system_log_file(file_id, device_id, kind, job_id, remote_name_hmac, size, mtime, "
+                            + "status, artefact_ref, wrapped_data_key, content_hmac, ciphertext_bytes, expires_at, pruned_at) values ('"
+                            + row[0] + "', '" + row[1] + "', '" + row[2] + "', 'job-1', '" + HEX + "', 100, " + (mtime++) + ", '"
+                            + row[3] + "', '" + row[5] + "', '\\x0a0b0c'::bytea, '" + HEX + "', 90, now() + interval '7 days', "
+                            + row[4] + ")");
+                }
+            }
+            var repository = new JooqSystemLogReadRepository(
+                    new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
+
+            var stored = repository.hcpArtefact(DEV, "h-stored").orElseThrow();
+            assertEquals("h-stored", stored.fileId());
+            assertEquals("art-stored", stored.artefactRef());
+            assertEquals(3, stored.wrappedDataKey().length);
+            assertFalse(stored.toString().contains("art-stored"), "the opaque reference is not printed");
+            assertTrue(repository.hcpArtefact(DEV, "h-corrupt").isEmpty(), "a CORRUPT archive is never opened");
+            assertTrue(repository.hcpArtefact(DEV, "h-pruned").isEmpty(), "a pruned archive has no bytes");
+            assertTrue(repository.hcpArtefact(DEV, "h-other-device").isEmpty(), "another device's archive");
+            assertTrue(repository.hcpArtefact("dev-other", "h-stored").isEmpty(), "the device and file must belong together");
+            assertTrue(repository.hcpArtefact(DEV, "h-spike").isEmpty(), "only the HCP kind");
+            assertTrue(repository.hcpArtefact(DEV, "missing").isEmpty());
+        }
+    }
+
     private static String scalar(Connection db, String sql) throws SQLException {
         try (var statement = db.createStatement(); var result = statement.executeQuery(sql)) {
             assertTrue(result.next());

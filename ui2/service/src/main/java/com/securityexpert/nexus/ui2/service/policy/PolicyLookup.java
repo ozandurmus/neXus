@@ -29,8 +29,13 @@ public final class PolicyLookup {
     static final String FGT_VIP_PRIORITY_UNPROVEN = "FGT_VIP_PRIORITY_UNPROVEN";
     /** A0-FG-20: a deny policy with the default match-vip may also match the packet after the VIP changed its destination. */
     static final String FGT_MATCH_VIP_UNPROVEN = "FGT_MATCH_VIP_UNPROVEN";
+    /** A0-FG-19: the VIP destination read as the external address and read as the mapped address gave the same verdict. */
+    static final String FGT_VIP_EXTIP_MAPPED_AGREE = "FGT_VIP_EXTIP_MAPPED_AGREE";
+    /** A0-FG-19: the VIP destination read as the external address and read as the mapped address gave differing verdicts. */
+    static final String FGT_VIP_EXTIP_MAPPED_UNPROVEN = "FGT_VIP_EXTIP_MAPPED_UNPROVEN";
     public static final Set<String> REASONS = Set.of(ASA_IMPLICIT_DENY, ASA_LEVEL_ALLOW, ASA_LEVEL_UNPROVEN, ASA_SAME_INTER, ASA_SAME_INTRA,
-        ASA_INTERFACE_UNKNOWN, ASA_RESULTS, FGT_IMPLICIT_DENY, FGT_INTRAZONE_UNKNOWN, FGT_VIP_PRIORITY_UNPROVEN, FGT_MATCH_VIP_UNPROVEN, CP_CLEANUP, PAN_INTRAZONE, PAN_INTERZONE,
+        ASA_INTERFACE_UNKNOWN, ASA_RESULTS, FGT_IMPLICIT_DENY, FGT_INTRAZONE_UNKNOWN, FGT_VIP_PRIORITY_UNPROVEN, FGT_MATCH_VIP_UNPROVEN,
+        FGT_VIP_EXTIP_MAPPED_AGREE, FGT_VIP_EXTIP_MAPPED_UNPROVEN, CP_CLEANUP, PAN_INTRAZONE, PAN_INTERZONE,
         "multiple ordered layers not evaluated", "ordered layer results", "all ordered layers allowed", "first matching rule", "earlier rule could match",
         "partial query coverage", "analysis budget", "snapshot collection incomplete", "unsupported evaluation scope",
         "inline layer evaluation unsupported", "zone or target required", "target context unproven", "application constraint",
@@ -61,9 +66,14 @@ public final class PolicyLookup {
     }
     /** At most this many skipped-expired rule rows are listed in a result; the count is always complete. */
     static final int EXPIRED_LISTED = 50;
-    private record Evaluation(List<Entry> entries, List<Integer> layers, Asa asa, Expired expired) {
-        Evaluation(List<Entry> entries, List<Integer> layers) { this(entries, layers, null, Expired.NONE); }
-        Evaluation(List<Entry> entries, List<Integer> layers, Asa asa) { this(entries, layers, asa, Expired.NONE); }
+    /**
+     * {@code mapped}: only a FortiGate list holding a VIP-destination policy (A0-FG-19) carries it: the same entries in the same
+     * order, each VIP policy matched with its VIP cells read as the mapped address(es) instead of the external address (null: none).
+     */
+    private record Evaluation(List<Entry> entries, List<Integer> layers, Asa asa, Expired expired, List<Entry> mapped) {
+        Evaluation(List<Entry> entries, List<Integer> layers) { this(entries, layers, null, Expired.NONE, null); }
+        Evaluation(List<Entry> entries, List<Integer> layers, Asa asa) { this(entries, layers, asa, Expired.NONE, null); }
+        Evaluation(List<Entry> entries, List<Integer> layers, Asa asa, Expired expired) { this(entries, layers, asa, expired, null); }
     }
     /**
      * Normalization work for one ASA access list, spent once per list and prepared lookup. An ASA policy can hold tens of
@@ -170,7 +180,13 @@ public final class PolicyLookup {
             }
             List<Entry> entries = evaluation.entries();
             Range source = address(query.source()), destination = address(query.destination());
-            var sources = partitions(source, entries, 0, budget); var destinations = partitions(destination, entries, 1, budget);
+            // A0-FG-19: a VIP policy is cut at its external ranges (in entries) and at its mapped ranges.
+            List<Entry> cuts = entries;
+            if (evaluation.mapped() != null) {
+                cuts = new ArrayList<>(entries);
+                for (Entry entry : evaluation.mapped()) if (entry.rule().extras().containsKey("fgt-vip")) cuts.add(entry);
+            }
+            var sources = partitions(source, cuts, 0, budget); var destinations = partitions(destination, cuts, 1, budget);
             if ((long) sources.size() * destinations.size() > 128) throw new Unknown("analysis budget");
             List<Map<String, Object>> parts = new ArrayList<>(); List<Decision> decisions = new ArrayList<>();
             for (Range s : sources) for (Range d : destinations) {
@@ -204,6 +220,7 @@ public final class PolicyLookup {
         Map<String, Integer> asaLists = new LinkedHashMap<>();
         Map<Integer, Section> asaSections = new HashMap<>();
         Set<String> unreachableParents = new HashSet<>();
+        VipReadings vipReadings = null; Map<Integer, Match> mappedMatches = new HashMap<>();
         for (Section section : snapshot.sections()) {
             budget.spend();
             if (PolicySnapshot.outsideSecurityEvaluation(snapshot.metadata(), section)) continue;
@@ -247,12 +264,27 @@ public final class PolicyLookup {
                     continue;
                 }
                 if (applyLayer && !reachable) unreachableParents.add(rule.id());
-                entries.add(new Entry(section, rule, normalize(snapshot, section, rule, resolver, true), layer));
+                if (snapshot.metadata().vendor().equals("FGT") && rule.extras().containsKey("fgt-vip")) {
+                    // A0-FG-19: the same policy read twice, its VIP cells as the external address and as the mapped address.
+                    if (vipReadings == null) vipReadings = new VipReadings(snapshot, budget);
+                    Match[] readings = vipReadings.match(snapshot, section, rule);
+                    mappedMatches.put(entries.size(), readings[1]);
+                    entries.add(new Entry(section, rule, readings[0], layer));
+                } else entries.add(new Entry(section, rule, normalize(snapshot, section, rule, resolver, true), layer));
             }
         }
         if (snapshot.metadata().vendor().equals("ASA")) return new Evaluation(entries, List.of(), asaInterfaces(snapshot, asaLists, asaSections), new Expired(List.copyOf(expiredRows), expiredTotal));
         if (sectionIds.isEmpty()) throw new Unknown("unsupported evaluation scope");
-        return new Evaluation(entries, List.copyOf(layers), null, new Expired(List.copyOf(expiredRows), expiredTotal));
+        List<Entry> mapped = null;
+        if (!mappedMatches.isEmpty()) {
+            mapped = new ArrayList<>(entries.size());
+            for (int i = 0; i < entries.size(); i++) {
+                Entry entry = entries.get(i); Match match = mappedMatches.get(i);
+                mapped.add(match == null ? entry : new Entry(entry.section(), entry.rule(), match, entry.layer()));
+            }
+            mapped = List.copyOf(mapped);
+        }
+        return new Evaluation(entries, List.copyOf(layers), null, new Expired(List.copyOf(expiredRows), expiredTotal), mapped);
     }
     private static List<Range> partitions(Range query, List<Entry> entries, int index, Budget budget) {
         TreeSet<Long> cuts = new TreeSet<>(List.of(query.start(), query.end() + 1));
@@ -271,8 +303,11 @@ public final class PolicyLookup {
     }
     private static Decision decide(PolicySnapshot snapshot, Evaluation evaluation, Query query, Range source, Range destination, Budget budget) {
         if (snapshot.metadata().vendor().equals("ASA")) return asa(snapshot, evaluation, query, source, destination, budget);
-        if (!snapshot.metadata().vendor().equals("CP"))
-            return decide(snapshot, evaluation.entries(), query, source, destination, budget, null, -1, 0);
+        if (!snapshot.metadata().vendor().equals("CP")) {
+            Decision external = decide(snapshot, evaluation.entries(), query, source, destination, budget, null, -1, 0);
+            if (evaluation.mapped() == null) return external;
+            return vipReadings(external, decide(snapshot, evaluation.mapped(), query, source, destination, budget, null, -1, 0));
+        }
         if (evaluation.layers().isEmpty()) throw new Unknown("multiple ordered layers not evaluated");
         List<Map<String, Object>> results = new ArrayList<>(), undecidable = new ArrayList<>();
         boolean unknown = false;
@@ -363,8 +398,9 @@ public final class PolicyLookup {
                 if (unknown.size() >= 128) throw new Unknown("analysis budget");
                 var row = new LinkedHashMap<>(rule(entry)); row.put("lookupReason", problem); unknown.add(row); continue;
             }
-            if (fgt && unknown.isEmpty()) {
+            if (fgt && unknown.isEmpty() && !entry.rule().extras().containsKey("fgt-vip")) {
                 // A0-FG-18: a later VIP policy that may match the packet too: which of the two wins is not proven.
+                // (A matched VIP policy itself is first by list order: VIP priority can only move VIP policies earlier.)
                 List<Map<String, Object>> later = laterVipPolicies(snapshot, entries, index, query, source, destination, budget);
                 if (!later.isEmpty()) return new Decision("UNKNOWN", FGT_VIP_PRIORITY_UNPROVEN, rule(entry), List.copyOf(later));
             }
@@ -404,15 +440,94 @@ public final class PolicyLookup {
         return found;
     }
     private static boolean vipPolicyMayMatch(PolicySnapshot snapshot, Entry vip, Query query, Range source, Range destination, Resolver resolver) {
-        var rule = vip.rule(); var extras = new LinkedHashMap<>(rule.extras()); extras.remove("fgt-vip");
-        var stripped = new Rule(rule.id(), rule.uuid(), rule.number(), rule.name(), rule.enabled(), rule.source(), rule.destination(), rule.service(),
-            rule.application(), rule.action(), rule.log(), rule.comment(), extras);
-        Partial prior = partial(snapshot, vip.section(), stripped, resolver);
+        Partial prior = partial(snapshot, vip.section(), withoutVip(vip.rule()), resolver);
         if (prior == null) return true;
         var selectors = new ArrayList<>(prior.selectors()); selectors.set(1, null);
         if (disjoint(new Partial(prior.rule(), selectors, prior.placements()), source, destination, query)) return false;
         Set<String> from = prior.placements().getOrDefault("from", Set.of());
         return from.isEmpty() || from.contains("any") || query.sourceZone().isEmpty() || from.contains(query.sourceZone());
+    }
+    private static Rule withoutVip(Rule rule) {
+        var extras = new LinkedHashMap<>(rule.extras()); extras.remove("fgt-vip");
+        return new Rule(rule.id(), rule.uuid(), rule.number(), rule.name(), rule.enabled(), rule.source(), rule.destination(), rule.service(),
+            rule.application(), rule.action(), rule.log(), rule.comment(), extras);
+    }
+    /**
+     * A0-FG-19 ("A policy whose dstaddr is a VIP matches traffic to the VIP's external address (pre-DNAT)", UNKNOWN: "lookup
+     * evaluates the VIP cell as its extip (pre-DNAT) and the mapped address in parallel; differing verdicts -> UNKNOWN").
+     * The VIP objects of the snapshot read two ways, each by the ordinary resolver so negation, groups and limits behave
+     * as for any address cell: as the external address only, and as the mapped address(es) only. A VIP that is a port
+     * forward (its service port is translated too), whose status is not resolved, or whose external or mapped value did not
+     * parse is left as the mapper stored it, which the resolver refuses: the policy stays an undecidable rule.
+     */
+    private static final class VipReadings {
+        private final Resolver external, mapped;
+        VipReadings(PolicySnapshot snapshot, Budget budget) {
+            Map<String, PolicyObject> ext = new HashMap<>(), map = new HashMap<>();
+            for (var entry : snapshot.objects().entrySet()) {
+                budget.spend(); PolicyObject object = entry.getValue();
+                if (object.values().stream().noneMatch(v -> v.startsWith("vip-mapped: "))) continue;
+                if (!object.status().equals("RESOLVED") || !object.members().isEmpty()
+                        || object.values().stream().anyMatch(v -> v.startsWith("vip-extport: ") || v.startsWith("vip-mappedport: "))) continue;
+                List<String> externalValues = new ArrayList<>(), mappedParts = new ArrayList<>(); boolean parsed = true;
+                for (String value : object.values()) {
+                    try {
+                        if (value.startsWith("vip-mapped: ")) for (String part : value.substring(12).split(",", -1)) { PolicyRuleQuery.interval(part); mappedParts.add(part.trim()); }
+                        else { externalValues.add(value); }
+                    } catch (IllegalArgumentException invalid) { parsed = false; }
+                }
+                if (!parsed || externalValues.isEmpty() || mappedParts.isEmpty()) continue;
+                String id = entry.getKey();
+                ext.put(id, new PolicyObject(id, object.name(), object.type(), List.of(), List.copyOf(externalValues), object.status()));
+                List<String> members = new ArrayList<>();
+                for (int i = 0; i < mappedParts.size(); i++) {
+                    String memberId = id + "#vip-mapped#" + i; members.add(memberId);
+                    map.put(memberId, new PolicyObject(memberId, mappedParts.get(i), "address", List.of(), List.of("ipv4-address: " + mappedParts.get(i)), "RESOLVED"));
+                }
+                map.put(id, new PolicyObject(id, object.name(), "address-group", List.copyOf(members), List.of(), object.status()));
+            }
+            external = new Resolver(overlay(snapshot.objects(), ext), budget); mapped = new Resolver(overlay(snapshot.objects(), map), budget);
+        }
+        /** The VIP policy matched with its VIP cells read as the external address (index 0) and as the mapped address (index 1). */
+        Match[] match(PolicySnapshot snapshot, Section section, Rule rule) {
+            Rule plain = withoutVip(rule);
+            return new Match[] {normalize(snapshot, section, plain, external, true), normalize(snapshot, section, plain, mapped, true)};
+        }
+        private static Map<String, PolicyObject> overlay(Map<String, PolicyObject> base, Map<String, PolicyObject> over) {
+            return new AbstractMap<>() {
+                @Override public Set<Map.Entry<String, PolicyObject>> entrySet() { return base.entrySet(); }
+                @Override public PolicyObject get(Object key) { return over.containsKey(key) ? over.get(key) : base.get(key); }
+                @Override public boolean containsKey(Object key) { return over.containsKey(key) || base.containsKey(key); }
+            };
+        }
+    }
+    private static boolean definite(Decision decision) { return decision.verdict().equals("ALLOWED") || decision.verdict().equals("DENIED"); }
+    /**
+     * A0-FG-19: the answer of the two readings of a list holding VIP policies. Identical decisions: that decision (no VIP policy
+     * made a difference). Two definite and equal verdicts: that verdict, with no deciding rule unless both readings name the
+     * same one. Two definite and differing verdicts: UNKNOWN, the deciding rule of each reading listed as undecidable. An
+     * UNKNOWN in either reading stays UNKNOWN; a definite reading never overrides it.
+     */
+    private static Decision vipReadings(Decision external, Decision mapped) {
+        if (external.equals(mapped)) return external;
+        boolean extDefinite = definite(external), mapDefinite = definite(mapped);
+        if (extDefinite && mapDefinite) {
+            if (external.verdict().equals(mapped.verdict()))
+                return new Decision(external.verdict(), FGT_VIP_EXTIP_MAPPED_AGREE, Objects.equals(external.rule(), mapped.rule()) ? external.rule() : null, List.of());
+            List<Map<String, Object>> rows = new ArrayList<>();
+            for (Decision decision : List.of(external, mapped)) {
+                if (decision.rule() == null) continue;
+                var row = new LinkedHashMap<>(decision.rule()); row.put("lookupReason", FGT_VIP_EXTIP_MAPPED_UNPROVEN);
+                if (!rows.contains(row)) rows.add(row);
+            }
+            return new Decision("UNKNOWN", FGT_VIP_EXTIP_MAPPED_UNPROVEN, null, List.copyOf(rows));
+        }
+        if (extDefinite || mapDefinite) return extDefinite ? mapped : external;
+        List<Map<String, Object>> rows = new ArrayList<>(external.undecidable());
+        for (var row : mapped.undecidable()) if (!rows.contains(row)) rows.add(row);
+        if (rows.size() > 128) throw new Unknown("analysis budget");
+        String reason = external.reason().equals(mapped.reason()) || rows.isEmpty() ? external.reason() : "earlier rule could match";
+        return new Decision("UNKNOWN", reason, Objects.equals(external.rule(), mapped.rule()) ? external.rule() : null, List.copyOf(rows));
     }
     /** A static VIP of the VDOM: the external address range(s) and the mapped range(s); {@code null} where a value did not parse. */
     private record VipTarget(List<long[]> external, List<long[]> mapped, boolean portForward) {}

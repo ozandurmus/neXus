@@ -35,7 +35,7 @@ public final class CutoverImpactWording {
             "POLICY_NOT_FOUND", "a policy this assessment cites is no longer stored",
             "TOPOLOGY_CHANGED", "the topology the paths were computed on is no longer the one held");
 
-    /** The five decision reasons that are bare codes; every other reason is already an English phrase. */
+    /** The decision reasons that are bare codes; every other reason is already an English phrase. */
     static final Map<String, String> REASON_SENTENCE = Map.of(
             "VENDOR_POLICY_NOT_COLLECTED",
             "No evaluable policy is stored for the target firewall (policy not collected for its vendor yet), so this flow cannot be assessed",
@@ -45,7 +45,11 @@ public final class CutoverImpactWording {
             "FGT_VIP_PRIORITY_UNPROVEN",
             "VIP priority unproven: a later VIP policy may take precedence over an earlier ordinary rule",
             "FGT_MATCH_VIP_UNPROVEN",
-            "VIP destination match unproven: a deny rule with match-vip could match the mapped destination");
+            "VIP destination match unproven: a deny rule with match-vip could match the mapped destination",
+            "FGT_VIP_EXTIP_MAPPED_AGREE",
+            "VIP external and mapped address agree: the policy list gave the same verdict when a VIP destination was read as its external address and as its mapped address",
+            "FGT_VIP_EXTIP_MAPPED_UNPROVEN",
+            "VIP external and mapped address differ: the policy list gave different verdicts when a VIP destination was read as its external address and as its mapped address, so none is proven");
 
     /** The fixed limitation sentences printed in every export, in this order ("not proof" wording, ACI-1). */
     public static final List<String> LIMITS = List.of(
