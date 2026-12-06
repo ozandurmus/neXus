@@ -17,13 +17,15 @@ from __future__ import annotations
 
 import json
 import re
+import sys
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "tools" / "delivery"))
 PROJECT = ROOT / "project"
 
 BACKLOG_LIMIT = 40 * 1024
-BACKLOG_TERMINAL_LIMIT = 60 * 1024
+from project_queue import BACKLOG_TERMINAL_LIMIT  # noqa: E402  (single owner)
 ROADMAP_LIMIT = 40 * 1024
 BUILD_HISTORY_LIMIT = 80 * 1024
 FEATURE_REGISTRY_LIMIT = 70 * 1024

@@ -25,6 +25,8 @@ public final class PolicyQueryService {
     private volatile com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository ledger;
     private volatile PolicyInsightsUnusedMemberFacts.RuleKeys ledgerRuleKeys = PolicyInsightsUnusedMemberFacts.SNAPSHOT_KEYS;
     private volatile java.time.Clock ledgerClock = java.time.Clock.systemUTC();
+    /** Stored gateway timezones that Check Point schedules are read in (PO 2026-11-30 B10); absent without a database. */
+    private final DeviceTimezones deviceTimezones;
     private final com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker ips;
     public PolicyQueryService(TransactionBoundary transactions, ObjectMapper mapper, TopologyNamePseudonymizer names) {
         this(transactions, mapper, names, null, new com.securityexpert.nexus.ui2.service.privacy.SubnetPreservingIpMasker(new byte[32]));
@@ -50,6 +52,7 @@ public final class PolicyQueryService {
         this.panInventory = new com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository(transactions);
         this.hydrator = new PanSnapshotHydrator(panInventory);
         this.ledger = transactions == null ? null : new com.securityexpert.nexus.ui2.persistence.rouledger.JooqRouLedgerRepository(transactions);
+        this.deviceTimezones = transactions == null ? null : new DeviceTimezones(transactions);
         this.mapper = mapper;
         this.names = names;
     }
@@ -292,6 +295,26 @@ public final class PolicyQueryService {
     /** {@code scheduleState}: "" or one of active, upcoming, expired, expiring, unknown; it narrows before paging and the total follows. */
     public Optional<PolicyResponse> domainObjects(String source, String domain, int page, String q, String type, String hygiene, boolean masked,
             String sort, String order, String scheduleState) {
+        var selection = selectObjects(source, domain, q, type, hygiene, masked, sort, order, scheduleState);
+        if (selection.isEmpty()) return Optional.empty();
+        var index = selection.get().index();
+        var objects = index.objects;
+        var items = selection.get().items();
+        var scheduleStates = selection.get().scheduleStates();
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("objects", items.stream().skip((long) page * 200).limit(200)
+            .map(i -> withScheduleState(objects.get(i), scheduleStates.get(i))).toList());
+        body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
+        body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
+        var inventory = panInventoryView(index);
+        if (inventory != null) body.put("inventory", inventory);
+        return Optional.of(new PolicyResponse(body));
+    }
+    /** The filtered, ordered object rows of one container (as indexes into {@code index.objects}) and each row's evaluated schedule state. */
+    private record ObjectSelection(PolicyDomainIndex index, List<Integer> items, Map<Integer, Map<String, Object>> scheduleStates) {}
+    /** The filter-and-sort part both the paged object list and the CSV export run, so the file holds exactly the rows the list pages through. */
+    private Optional<ObjectSelection> selectObjects(String source, String domain, String q, String type, String hygiene, boolean masked,
+            String sort, String order, String scheduleState) {
         if (!validObjectSort(sort, order)) throw new IllegalArgumentException("Invalid object sort");
         if (!PolicyScheduleState.validFilter(scheduleState)) throw new IllegalArgumentException("Invalid schedule state");
         var index = domainIndex(source, domain);
@@ -323,14 +346,43 @@ public final class PolicyQueryService {
             }).filter(i -> PolicyScheduleState.matches(scheduleState, scheduleStates.get(i)))
             .filter(i -> needle.isEmpty() || views.text()[i].contains(needle)).boxed()
             .sorted(comparator).toList();
+        return Optional.of(new ObjectSelection(index, items, scheduleStates));
+    }
+    /** The objects export: the file bytes and whether more objects matched than the file holds ({@code X-Rows-Capped}). */
+    public record ObjectsCsv(byte[] body, boolean capped) {}
+    /**
+     * The object list of one container as a CSV file: every object the paged route would list for the same filters and sort,
+     * unpaged, at most {@link PolicyObjectsCsv#MAX_ROWS}. The selection is {@link #selectObjects} (the list's own), each cell is
+     * the list row's own field (usage unknown stays UNKNOWN, a time object carries its evaluated schedule state at one instant),
+     * and a masked caller's body goes through {@link PolicyPrivacy#mask} before a cell is written. Empty for an unknown container;
+     * an invalid sort or schedule state is an {@link IllegalArgumentException}, as for the list.
+     */
+    public Optional<ObjectsCsv> domainObjectsCsv(String source, String domain, String q, String type, String hygiene, boolean masked,
+            String sort, String order, String scheduleState) {
+        var selection = selectObjects(source, domain, q, type, hygiene, masked, sort, order, scheduleState);
+        if (selection.isEmpty()) return Optional.empty();
+        var objects = selection.get().index().objects;
+        var items = selection.get().items();
+        var scheduleStates = selection.get().scheduleStates();
+        List<Map<String, Object>> rows = new ArrayList<>();
+        for (int i : items.subList(0, Math.min(items.size(), PolicyObjectsCsv.MAX_ROWS))) {
+            var object = objects.get(i);
+            var row = new LinkedHashMap<String, Object>();
+            for (String key : List.of("name", "type", "status", "unused", "duplicateId", "ruleCount", "groupCount", "usageComplete", "emptyGroup", "singleMember"))
+                row.put(key, object.get(key));
+            var members = object.get("members") instanceof List<?> list ? list : List.of();
+            if (!members.isEmpty()) row.put("memberCount", members.size());
+            if (scheduleStates.get(i) != null) row.put("scheduleState", scheduleStates.get(i));
+            rows.add(row);
+        }
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("objects", items.stream().skip((long) page * 200).limit(200)
-            .map(i -> withScheduleState(objects.get(i), scheduleStates.get(i))).toList());
-        body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
-        body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
-        var inventory = panInventoryView(index);
-        if (inventory != null) body.put("inventory", inventory);
-        return Optional.of(new PolicyResponse(body));
+        selection.get().index().snapshots.stream().map(s -> s.metadata().containerName()).filter(n -> n != null && !n.isEmpty()).findFirst()
+            .ifPresent(n -> body.put("containerName", n));
+        body.put("objects", rows);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> projected = masked ? (Map<String, Object>) PolicyPrivacy.mask(body, "", names, ips) : body;
+        var csv = PolicyObjectsCsv.render(projected, items.size(), PolicyObjectsCsv.MAX_ROWS);
+        return Optional.of(new ObjectsCsv(csv.body(), csv.capped()));
     }
     /** What the Palo Alto object counts count (contract 4.3: every list states what it counts). */
     static final String PAN_INVENTORY_NOTE = "Objects counted: the definitions this device group can see from Shared, its ancestors and itself, "
@@ -815,10 +867,12 @@ public final class PolicyQueryService {
         try {
             var row = repository.findVersioned(id);
             if (row.isEmpty()) { cache.invalidate(id); mine.complete(null); return Optional.empty(); }
-            var parsed = readSnapshot(row.get().snapshotJson());
+            var read = readSettled(row.get().snapshotJson());
+            var parsed = read.snapshot();
             long weight = parsed.objects().size();
             for (var section : parsed.sections()) weight += section.rules().size();
-            if (!PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.get().version(), parsed, weight);
+            // A snapshot whose timezone lookup ran out of time is returned but not kept: the next request asks again.
+            if (read.settled() && !PanSnapshotHydrator.degraded(parsed)) cache.put(id, row.get().version(), parsed, weight);
             mine.complete(parsed);
             return Optional.of(parsed);
         } catch (RuntimeException | Error failed) {
@@ -826,10 +880,39 @@ public final class PolicyQueryService {
             throw failed;
         } finally { snapshotLoads.remove(id, mine); }
     }
-    private PolicySnapshot readSnapshot(String json) {
+    private PolicySnapshot readSnapshot(String json) { return readSettled(json).snapshot(); }
+    /** A parsed snapshot and whether its schedule zone is final (false: the zone lookup ran out of time, so the schedules are UNKNOWN for now). */
+    private record Loaded(PolicySnapshot snapshot, boolean settled) {}
+    private Loaded readSettled(String json) {
         snapshotParses.incrementAndGet();
         // The one load boundary of a stored snapshot: a Palo Alto device group gets its full object map back here.
-        return hydrator.hydrate(read(json, PolicySnapshot.class)).withPageSplitsMerged().withHitLevels();
+        var parsed = hydrator.hydrate(read(json, PolicySnapshot.class)).withPageSplitsMerged().withHitLevels();
+        // The timezone only decides how a schedule is worded: whatever goes wrong there leaves the schedules UNKNOWN and
+        // never fails the snapshot (PO 2026-11-30 B10, 2026-12-01).
+        try {
+            var zone = zoneRead(parsed);
+            return new Loaded(parsed.withScheduleZone(zone.zone()), zone.settled());
+        } catch (RuntimeException unavailable) { return new Loaded(parsed, true); }
+    }
+    /**
+     * The zone a Check Point policy's schedules are read in: the one timezone every installation target's stored
+     * configuration states, else null (the schedules stay UNKNOWN, expiry needs the 26 h margin). A parsed snapshot keeps
+     * the zone it was read with until the stored snapshot changes or leaves the cache; the zone answers are reused for
+     * {@link DeviceTimezones#TTL}. A lookup that fails or runs out of time is UNKNOWN, never an error.
+     */
+    public java.time.ZoneId scheduleZone(PolicySnapshot snapshot) { return zoneRead(snapshot).zone(); }
+    /** A schedule, a time object, a time-group stub or an unresolved reference (its schedule is joined from the domain inventory later). */
+    private static boolean mayCarrySchedule(PolicyObject o) {
+        return o.schedule() != null || "time".equals(o.type()) || "time-group".equals(o.type()) || "unresolved".equals(o.type()) || "UNRESOLVED".equals(o.status());
+    }
+    private DeviceTimezones.Read zoneRead(PolicySnapshot snapshot) {
+        var zones = deviceTimezones;
+        var none = new DeviceTimezones.Read(null, true);
+        if (zones == null || snapshot == null) return none;
+        // No schedule, no read: a policy without time objects never touches the configuration table.
+        if (snapshot.objects().values().stream().noneMatch(PolicyQueryService::mayCarrySchedule)) return none;
+        try { return zones.read(snapshot); }
+        catch (RuntimeException unavailable) { return none; }
     }
     private <T> T read(String json, Class<T> type) {
         try { return mapper.readValue(json, type); }
@@ -896,7 +979,7 @@ public final class PolicyQueryService {
         }
     }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now) {
-        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot)), zoneUniverse(snapshot, now));
+        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot), scheduleZone(snapshot)), zoneUniverse(snapshot, now));
     }
     /**
      * The per-class rule counts of one snapshot for the fleet summary: the same analysis the hygiene page runs, but computed
@@ -1638,7 +1721,7 @@ public final class PolicyQueryService {
         return object(snapshot, id, inventoryIndex(snapshot));
     }
     PolicyResponse object(PolicySnapshot snapshot, String id, PolicyDomainIndex index) {
-        return new PolicyResponse(Map.of("object", expand(snapshot, index, id, new HashSet<>(), new int[]{500}, 0)));
+        return new PolicyResponse(Map.of("object", expand(snapshot, index, id, new HashSet<>(), new int[]{500}, 0, scheduleZone(snapshot))));
     }
     /**
      * The objects the permissiveness verdict reads. For Check Point, objects the rulebase dictionary left UNRESOLVED (group
@@ -1653,6 +1736,10 @@ public final class PolicyQueryService {
      * protocol class ("protocol: other"), as the package mapper records it.
      */
     static Map<String, PolicyObject> breadthObjects(PolicySnapshot snapshot, PolicyDomainIndex index) {
+        return breadthObjects(snapshot, index, null);
+    }
+    /** As above; a schedule joined from the inventory is read in {@code zone} (the policy's stored gateway timezone), UNKNOWN when null. */
+    static Map<String, PolicyObject> breadthObjects(PolicySnapshot snapshot, PolicyDomainIndex index, java.time.ZoneId zone) {
         if (index == null) return snapshot.objects();
         Map<String, PolicyObject> out = new HashMap<>(snapshot.objects());
         var pending = new ArrayDeque<String>();
@@ -1674,7 +1761,7 @@ public final class PolicyQueryService {
             if (values.isEmpty() && nativeType.startsWith("service-") && !nativeType.equals("service-group"))
                 values = List.of("protocol: " + nativeType.substring("service-".length()));
             var rowSchedule = row.get("schedule") instanceof com.securityexpert.nexus.ui2.policy.PolicySchedule stored
-                && !stored.kind().equals("unknown") ? stored : null;
+                && !stored.kind().equals("unknown") ? stored.withConfiguredZone(zone) : null;
             if (fill && (!com.securityexpert.nexus.ui2.policy.CpObjectTypes.type(nativeType).equals(current.type())
                     || !"RESOLVED".equals(com.securityexpert.nexus.ui2.policy.CpObjectTypes.status(nativeType))
                     || (current.type().equals("time") ? rowSchedule == null : uids.isEmpty() && values.isEmpty()))) continue;
@@ -1715,7 +1802,7 @@ public final class PolicyQueryService {
     }
     /** CP group members missing from the rulebase dictionary are resolved against the same domain's stored inventory. */
     /** The objects a rule's schedules are read from: as the rule viewer reads them (Check Point time stubs joined with the domain inventory). */
-    public Map<String, PolicyObject> scheduleObjects(PolicySnapshot snapshot) { return breadthObjects(snapshot, inventoryIndex(snapshot)); }
+    public Map<String, PolicyObject> scheduleObjects(PolicySnapshot snapshot) { return breadthObjects(snapshot, inventoryIndex(snapshot), scheduleZone(snapshot)); }
     private PolicyDomainIndex inventoryIndex(PolicySnapshot snapshot) {
         // Contract 3.8: a Palo Alto device group's domain index is built from the inventory of its chain scopes (through the
         // snapshot's hydrated object map) plus its snapshot, so object detail and expansion resolve every visible name.
@@ -1728,12 +1815,12 @@ public final class PolicyQueryService {
             return null;
         }
     }
-    private Map<String, Object> expand(PolicySnapshot snapshot, PolicyDomainIndex index, String id, Set<String> path, int[] budget, int depth) {
+    private Map<String, Object> expand(PolicySnapshot snapshot, PolicyDomainIndex index, String id, Set<String> path, int[] budget, int depth, java.time.ZoneId zone) {
         PolicyObject object = snapshot.objects().get(id);
         if ((object == null || "UNRESOLVED".equals(object.status())) && index != null) {
             var row = index.inventoryObject(object == null ? id : object.name());
             if (row == null && object != null) row = index.inventoryObject(id);
-            if (row != null) return expandInventory(index, row, path, budget, depth);
+            if (row != null) return expandInventory(index, row, path, budget, depth, zone);
         }
         if (object == null) return Map.of("id", id, "status", "UNRESOLVED");
         Map<String, Object> out = map(object);
@@ -1747,17 +1834,18 @@ public final class PolicyQueryService {
         List<Map<String, Object>> children = new ArrayList<>();
         for (String member : object.members()) {
             if (budget[0] <= 0) { out.put("status", "LIMIT"); break; }
-            children.add(expand(snapshot, index, member, path, budget, depth + 1));
+            children.add(expand(snapshot, index, member, path, budget, depth + 1, zone));
         }
         path.remove(id);
         out.put("children", children);
         return out;
     }
     /** Expansion of a domain-inventory row; members are vendor uids resolved within the same inventory. */
-    private Map<String, Object> expandInventory(PolicyDomainIndex index, Map<String, Object> row, Set<String> path, int[] budget, int depth) {
+    private Map<String, Object> expandInventory(PolicyDomainIndex index, Map<String, Object> row, Set<String> path, int[] budget, int depth, java.time.ZoneId zone) {
         String id = (String) row.get("id");
         Map<String, Object> out = new LinkedHashMap<>();
         for (String field : List.of("id", "name", "type", "values", "status", "schedule")) if (row.get(field) != null) out.put(field, row.get(field));
+        if (row.get("schedule") instanceof com.securityexpert.nexus.ui2.policy.PolicySchedule stored) out.put("schedule", stored.withConfiguredZone(zone));
         out.put("resolution", "DOMAIN_INVENTORY");
         @SuppressWarnings("unchecked") List<String> members = (List<String>) row.getOrDefault("members", List.of());
         out.put("members", members.size() > 500 ? members.subList(0, 500) : members);
@@ -1769,7 +1857,7 @@ public final class PolicyQueryService {
         for (String member : members) {
             if (budget[0] <= 0) { out.put("status", "LIMIT"); break; }
             var child = index.inventoryObject(member);
-            children.add(child == null ? Map.of("id", member, "status", "UNRESOLVED") : expandInventory(index, child, path, budget, depth + 1));
+            children.add(child == null ? Map.of("id", member, "status", "UNRESOLVED") : expandInventory(index, child, path, budget, depth + 1, zone));
         }
         path.remove(id);
         out.put("children", children);

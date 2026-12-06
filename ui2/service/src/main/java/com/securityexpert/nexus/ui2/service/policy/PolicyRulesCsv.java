@@ -144,7 +144,7 @@ final class PolicyRulesCsv {
     static String scheduleLabel(Map<?, ?> s) {
         String kind = text(s.get("kind")), start = text(s.get("start")), end = text(s.get("end"));
         List<?> windows = s.get("windows") instanceof List<?> l ? l : List.of();
-        String zone = text(s.get("timezone")) + (Boolean.TRUE.equals(s.get("timezoneKnown")) ? "" : " (device timezone unknown)");
+        String zone = Boolean.TRUE.equals(s.get("timezoneKnown")) ? text(s.get("timezone")) : "(device timezone unknown)";
         if (kind.equals("unknown")) return "Unknown schedule · " + zone;
         if (kind.equals("one-time")) {
             if (windows.size() > 1) return windows.stream().map(w -> w instanceof Map<?, ?> m ? date(text(m.get("start"))) + " – " + date(text(m.get("end"))) : "")

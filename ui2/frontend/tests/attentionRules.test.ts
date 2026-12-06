@@ -218,7 +218,7 @@ describe("attention rules: failover, lifecycle and change sources", () => {
       ev(null), ev("UNKNOWN (observed by collection)", "USER", "FW-BRAVO-02", ago(1)), ev("admin-07"), ev(null, "NEXUS_JOB"),
     ] } as unknown as ChangeFeedPage };
     const row = find(buildAttention(inputs(overview([dev(1)]), { changes }), undefined).rows, "change-unknown-actor");
-    expect(row).toMatchObject({ severity: "warning", count: 2, names: ["FW-BRAVO-02", "FW-TANGO-01"], at: ago(1), href: "?screen=changes&view=feed" });
+    expect(row).toMatchObject({ severity: "warning", count: 2, names: ["FW-BRAVO-02", "FW-TANGO-01"], at: ago(1), href: "?screen=changes&view=feed&actor=unknown" });
     expect(actorUnknown("  unknown")).toBe(true);
     expect(actorUnknown("ops-user")).toBe(false);
   });

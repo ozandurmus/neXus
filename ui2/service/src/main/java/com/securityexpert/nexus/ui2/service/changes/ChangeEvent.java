@@ -69,6 +69,23 @@ public record ChangeEvent(String key, Kind kind, String source, Instant time, St
         tone = tone == null ? Tone.NEUTRAL : tone;
     }
 
+    /**
+     * True when no actor could be named: the actor is missing or blank, or its text starts with the word {@code UNKNOWN}
+     * (case-insensitive, then a word boundary). The same rule as {@code actorUnknown} in the frontend's {@code attentionRules.ts}; keep the two
+     * in step. Used only by the feed's actor filter, never to rewrite an event.
+     */
+    public boolean actorUnknown() {
+        return actorUnknown(actor);
+    }
+
+    /** The rule of {@link #actorUnknown()} for a bare actor text. */
+    public static boolean actorUnknown(String actor) {
+        return actor == null || actor.isBlank() || UNKNOWN_PREFIX.matcher(actor).find();
+    }
+
+    private static final java.util.regex.Pattern UNKNOWN_PREFIX = java.util.regex.Pattern.compile("^\\s*UNKNOWN\\b",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
+
     /** The JSON shape of one event (snake_case, like the other v2 routes). */
     public Map<String, Object> toJson() {
         Map<String, Object> m = new LinkedHashMap<>();

@@ -410,6 +410,18 @@ const policyDomainPath = (source: string, domain: string, view: string, page: nu
 export const getPolicyObjects = (source: string, domain: string, page = 0, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = "") =>
   call<PolicyObjectPage>(`${policyDomainPath(source, domain, "objects", page, q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, "GET");
 
+/**
+ * The Objects tab's list for the same search, type, hygiene filter, schedule state and sort, as one CSV file (no paging; the server holds
+ * at most 20000 rows, each with the object's usage and a time object's evaluated schedule state). `capped` is true when the file holds
+ * fewer objects than matched (`X-Rows-Capped`). Read-only, from the stored inventory.
+ */
+export async function downloadPolicyObjects(source: string, domain: string, q = "", type = "", hygiene = "", sort = "", order = "", scheduleState = ""): Promise<{ blob: Blob; capped: boolean }> {
+  const response = await fetch(`/api/v2/policy/domains/${encodeURIComponent(domain)}/objects.csv?source=${encodeURIComponent(source)}&q=${encodeURIComponent(q)}&type=${encodeURIComponent(type)}&hygiene=${encodeURIComponent(hygiene)}${policySortParam(sort, order)}${scheduleState ? `&scheduleState=${encodeURIComponent(scheduleState)}` : ""}`, { credentials: "include" });
+  // The same error shape as `call` (and downloadPolicyRules), so the bulkhead's 503 POLICY_BUSY reads as a wait on the export too.
+  if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Objects export failed" })) } satisfies ApiError;
+  return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true" };
+}
+
 export const getPolicyUsage = (source: string, domain: string, uid: string, page = 0, sort = "", order = "") =>
   call<PolicyUsage>(`${policyDomainPath(source, domain, "object-usage", page)}&uid=${encodeURIComponent(uid)}${policySortParam(sort, order)}`, "GET");
 
@@ -702,6 +714,10 @@ export interface ChangeFeedPage {
   readonly kinds: readonly ChangeKind[];
   readonly vendor: string | null;
   readonly device_id: string | null;
+  /** The actor filter the server applied (`unknown`, `known`), null when none; absent from an older service. */
+  readonly actor?: string | null;
+  /** The sentence that says the list is a filtered view; present only when the actor filter is set. */
+  readonly actor_filter?: string;
   readonly masked: boolean;
   readonly ordering_note: string;
   readonly coverage: readonly ChangeFeedCoverage[];
@@ -711,7 +727,9 @@ export interface ChangeFeedPage {
   readonly automatic_reads?: ChangeFeedAutomaticReads | null;
 }
 
-export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; cursor?: string; limit?: number }
+/** `unknown`: user changes whose actor could not be named; `known`: user changes with a named actor (a server-side filter). */
+export type ChangeFeedActor = "unknown" | "known";
+export interface ChangeFeedQuery { from?: string; to?: string; kinds?: readonly ChangeKind[]; vendor?: string; device?: string; actor?: ChangeFeedActor; cursor?: string; limit?: number }
 
 export const getChangeFeed = (query: ChangeFeedQuery) => {
   const params = new URLSearchParams();
@@ -720,6 +738,7 @@ export const getChangeFeed = (query: ChangeFeedQuery) => {
   if (query.kinds && query.kinds.length > 0) params.set("kinds", query.kinds.join(","));
   if (query.vendor) params.set("vendor", query.vendor);
   if (query.device) params.set("device", query.device);
+  if (query.actor) params.set("actor", query.actor);
   if (query.cursor) params.set("cursor", query.cursor);
   if (query.limit) params.set("limit", String(query.limit));
   const text = params.toString();

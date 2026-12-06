@@ -5,20 +5,44 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import org.w3c.dom.Element;
 
-/** Parsed intent only. Unsupported or incomplete shapes never imply an unrestricted schedule. */
+/**
+ * Parsed intent only. Unsupported or incomplete shapes never imply an unrestricted schedule.
+ *
+ * <p>{@code timezone} is the device's stored configured zone (an IANA region id) when {@code timezoneKnown}; otherwise it is
+ * {@link #UNKNOWN_ZONE} (PO 2026-11-30 B10): an unknown zone is never written as "UTC". The wall-clock times of an unknown-zone
+ * schedule are read at a nominal UTC offset, and expiry is proven only {@link #UNKNOWN_TIMEZONE_EXPIRY_MARGIN} past the end.</p>
+ */
 public record PolicySchedule(String kind, String start, String end, List<Window> windows,
         String timezone, boolean timezoneKnown) {
     /**
      * PO decision 2026-12-01 08:25 (Group B item 8, option A): a one-time end with an unknown device timezone is
-     * expired only once it is this far in the past. Shared by Hygiene ({@link #status}) and Zone Matrix.
+     * expired only once it is this far in the past (26 h: the widest spread of UTC offsets). Shared by Hygiene
+     * ({@link #status}) and Zone Matrix; the only copy of the value.
      */
     public static final Duration UNKNOWN_TIMEZONE_EXPIRY_MARGIN = Duration.ofHours(26);
+    /** The zone text of a schedule whose device timezone is not stored; never an offset guess. */
+    public static final String UNKNOWN_ZONE = "UNKNOWN";
     public record Window(List<Integer> days, List<Integer> monthDays, String start, String end, List<Integer> months) {
         public Window(List<Integer> days, List<Integer> monthDays, String start, String end) { this(days, monthDays, start, end, List.of()); }
         public Window { days = List.copyOf(days); monthDays = List.copyOf(monthDays); months = months == null ? List.of() : List.copyOf(months); }
     }
-    public PolicySchedule { windows = List.copyOf(windows); }
-    public static PolicySchedule unknown() { return new PolicySchedule("unknown", null, null, List.of(), "UTC", false); }
+    public PolicySchedule {
+        windows = List.copyOf(windows);
+        // One canonical form for "no zone": the "UTC" placeholder older stored snapshots carry with timezoneKnown=false reads as
+        // UNKNOWN. A zone claimed as known but unreadable is kept as it is and fails closed (every reading is "unknown").
+        if (!timezoneKnown) timezone = UNKNOWN_ZONE;
+    }
+    public static PolicySchedule unknown() { return new PolicySchedule("unknown", null, null, List.of(), UNKNOWN_ZONE, false); }
+    /**
+     * The same schedule read in the device's stored configured zone; a null zone leaves it as it is. A schedule that did not
+     * parse (kind unknown) carries no times, so it stays unknown whatever the zone.
+     */
+    public PolicySchedule withConfiguredZone(ZoneId zone) {
+        if (zone == null || kind.equals("unknown")) return this;
+        return new PolicySchedule(kind, start, end, windows, zone.getId(), true);
+    }
+    /** The zone the wall-clock times are read in: the configured zone, else a nominal UTC reading bounded by the margin. */
+    private ZoneId zone() { return timezoneKnown ? ZoneId.of(timezone) : ZoneOffset.UTC; }
     public static String date(String value) {
         if (value == null || value.isBlank()) return null;
         // Check Point writes ISO offsets without the colon (+0300); the value is otherwise the same ISO text.
@@ -32,18 +56,18 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
     }
     public static String hour(String value) { return LocalTime.parse(value).toString(); }
     private ZonedDateTime at(String value) {
-        try { return OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.of(timezone)); }
-        catch (RuntimeException ignored) { return LocalDateTime.parse(value).atZone(ZoneId.of(timezone)); }
+        try { return OffsetDateTime.parse(value).atZoneSameInstant(zone()); }
+        catch (RuntimeException ignored) { return LocalDateTime.parse(value).atZone(zone()); }
     }
     public String status(Instant instant) {
         try {
             if (!Set.of("one-time", "recurring").contains(kind)) return "unknown";
-            var now = instant.atZone(ZoneId.of(timezone));
+            var now = instant.atZone(zone());
             if (start != null && end != null && at(start).isAfter(at(end))) return "unknown";
             if (start != null && now.isBefore(at(start))) return "upcoming";
             if (end != null && now.isAfter(at(end))) {
                 // Without a known timezone the end is a wall-clock time of unknown offset (offsets span 26 h): expiry is
-                // proven only UNKNOWN_TIMEZONE_EXPIRY_MARGIN past the end, so no offset can turn a still-open schedule into "expired".
+                // proven only 26 h (the widest offset spread, above the 24 h floor) past the end, so no offset can turn a still-open schedule into "expired".
                 return timezoneKnown || now.toInstant().isAfter(at(end).toInstant().plus(UNKNOWN_TIMEZONE_EXPIRY_MARGIN)) ? "expired" : "unknown";
             }
             if (kind.equals("one-time")) {
@@ -93,14 +117,14 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
                     windows.add(new Window(List.of(), List.of(), from, to));
                 }
                 return new PolicySchedule("one-time", windows.stream().map(Window::start).min(String::compareTo).orElse(null),
-                        windows.stream().map(Window::end).max(String::compareTo).orElse(null), windows, "UTC", false);
+                        windows.stream().map(Window::end).max(String::compareTo).orElse(null), windows, UNKNOWN_ZONE, false);
             }
             for (Element range : PolicyXml.selectRelative(entry, "schedule-type/recurring/daily/member"))
                 windows.add(range(range.getTextContent(), List.of()));
             for (DayOfWeek day : DayOfWeek.values()) for (Element range : PolicyXml.selectRelative(entry,
                     "schedule-type/recurring/weekly/" + day.name().toLowerCase(Locale.ROOT) + "/member"))
                 windows.add(range(range.getTextContent(), List.of(day.getValue())));
-            return windows.isEmpty() ? unknown() : new PolicySchedule("recurring", null, null, windows, "UTC", false);
+            return windows.isEmpty() ? unknown() : new PolicySchedule("recurring", null, null, windows, UNKNOWN_ZONE, false);
         } catch (RuntimeException invalid) { return unknown(); }
     }
     private static Window range(String value, List<Integer> days) {

@@ -5,7 +5,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { getChangeFeed, listDevices, type ChangeFeedAutomaticReads, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
+import { getChangeFeed, listDevices, type ChangeFeedActor, type ChangeFeedAutomaticReads, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
 import { M3Button } from "../shell/M3Widgets";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
@@ -13,6 +13,7 @@ import { PillRow, StatusPill } from "../shell/StatusPill";
 import { Timestamp } from "../shell/Timestamp";
 import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time";
 import { jobTypeLabel, vendorLabel } from "../shell/presenters";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, ROLE_COLORS, TYPE, type StateRole } from "../theme/tokens";
 import { ChangeDiff } from "./ChangeDiff";
@@ -100,11 +101,35 @@ export function rangeToQuery(preset: RangePreset, custom: { readonly from: strin
   return { from: custom.from || undefined, to: custom.to || undefined };
 }
 
-interface Filters { readonly preset: RangePreset; readonly from: string; readonly to: string; readonly kinds: readonly ChangeKind[]; readonly vendor: string; readonly device: string }
-const initialFilters: Filters = { preset: "24h", from: "", to: "", kinds: KINDS.map((k) => k.id), vendor: "", device: "" };
+/** The actor choices: no filter, or the user changes whose actor is unknown or known (the server judges, the same rule as the Overview). */
+const ACTORS = [["", "Any"], ["unknown", "Unknown"], ["known", "Known"]] as const;
+export const ACTOR_KINDS_TITLE = "The actor filter shows user changes only";
+export function actorFromAddress(value: string | null): ChangeFeedActor | "" {
+  return value === "unknown" || value === "known" ? value : "";
+}
 
-export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { readonly initialDevice?: string; readonly initialVendor?: string } = {}) {
-  const [draft, setDraft] = useState<Filters>({ ...initialFilters, device: initialDevice, vendor: initialVendor });
+export interface Filters {
+  readonly preset: RangePreset; readonly from: string; readonly to: string; readonly kinds: readonly ChangeKind[]; readonly vendor: string; readonly device: string;
+  readonly actor: ChangeFeedActor | "";
+  /** The kinds chosen before an actor filter narrowed them to USER; "Any" restores them. */
+  readonly kindsBeforeActor?: readonly ChangeKind[];
+}
+const initialFilters: Filters = { preset: "24h", from: "", to: "", kinds: KINDS.map((k) => k.id), vendor: "", device: "", actor: "" };
+
+/** Sets the actor filter on a filter set: a named actor choice shows user changes only, "Any" gives the previous kinds back. */
+export function withActor(filters: Filters, actor: ChangeFeedActor | ""): Filters {
+  if (actor === filters.actor) return filters;
+  if (actor) return { ...filters, actor, kinds: ["USER"], kindsBeforeActor: filters.actor ? filters.kindsBeforeActor : filters.kinds };
+  return { ...filters, actor: "", kinds: filters.kindsBeforeActor ?? KINDS.map((k) => k.id), kindsBeforeActor: undefined };
+}
+
+export function ChangeFeedPanel({ initialDevice = "", initialVendor = "", initialActor = "" }: { readonly initialDevice?: string; readonly initialVendor?: string; readonly initialActor?: string } = {}) {
+  const [draft, setDraft] = useState<Filters>(() => {
+    const base: Filters = { ...initialFilters, device: initialDevice, vendor: initialVendor };
+    const actor = actorFromAddress(initialActor);
+    // The Overview row counts the last 7 days; the list it opens covers the same window.
+    return actor ? { ...withActor(base, actor), preset: "7d" } : base;
+  });
   const [filters, setFilters] = useState<Filters>(draft);
   const [range, setRange] = useState<{ from?: string; to?: string }>(() => rangeToQuery(draft.preset, draft));
   const [cursors, setCursors] = useState<string[]>([""]);
@@ -134,7 +159,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
       setSlow(false);
       setError({ status: 0, body: { error: "TIMEOUT" } });
     }, LOAD_TIMEOUT_MS);
-    getChangeFeed({ ...range, kinds: filters.kinds, vendor: filters.vendor, device: filters.device, cursor, limit: 50 })
+    getChangeFeed({ ...range, kinds: filters.kinds, vendor: filters.vendor, device: filters.device, actor: filters.actor || undefined, cursor, limit: 50 })
       .then((page) => {
         if (!Array.isArray(page.events) || !Array.isArray(page.coverage)) throw new Error("Invalid change feed response");
         if (active) { setRange({ from: page.range_start, to: page.range_end }); setData(page); }
@@ -150,12 +175,21 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
     const kinds = draft.kinds.length === 0 ? KINDS.map((k) => k.id) : draft.kinds;
     const next = { ...draft, kinds };
     setDraft(next); setFilters(next); setRange(rangeToQuery(next.preset, next)); setCursors([""]);
+    writeUrlParams({ actor: next.actor || null });
   };
+  // A link or the browser's Back changes `actor` in the address: the panel follows it (an actor link means the 7-day window).
+  useUrlParamSync("actor", (value) => {
+    const actor = actorFromAddress(value);
+    if (actor === filters.actor) return;
+    const next = actor ? { ...withActor(filters, actor), preset: "7d" as RangePreset } : withActor(filters, "");
+    setDraft(next); setFilters(next); setRange(rangeToQuery(next.preset, next)); setCursors([""]);
+  });
+  useEffect(() => { if (draft.actor !== "" && urlParam("actor") === null) writeUrlParams({ actor: draft.actor }); }, []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Reads every page of the current filters on its own cursor (the panel's paging is untouched) and hands one CSV over. */
   const exportCsv = async () => {
     setExportNote(null); setExportCount(0);
     try {
-      const { events, envelope } = await collectChangeFeedExport(getChangeFeed, { ...range, kinds: filters.kinds, vendor: filters.vendor, device: filters.device }, setExportCount);
+      const { events, envelope } = await collectChangeFeedExport(getChangeFeed, { ...range, kinds: filters.kinds, vendor: filters.vendor, device: filters.device, actor: filters.actor || undefined }, setExportCount);
       downloadText(changeFeedCsvFileName(envelope), buildChangeFeedCsv(events, envelope));
       if (envelope.incompleteReason) setExportNote(`INCOMPLETE: ${envelope.incompleteReason}`);
     } catch (failure) {
@@ -166,13 +200,15 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
     } finally { setExportCount(null); }
   };
   const exportBlocked = !data ? (failed ? "The change feed did not load; retry it first." : "The change feed is still loading.") : null;
-  const toggleKind = (kind: ChangeKind) => setDraft((d) => ({ ...d, kinds: d.kinds.includes(kind) ? d.kinds.filter((k) => k !== kind) : [...d.kinds, kind] }));
+  // With an actor filter the kinds are fixed at USER (the server judges an actor on user changes only).
+  const toggleKind = (kind: ChangeKind) => setDraft((d) => d.actor !== "" ? d : ({ ...d, kinds: d.kinds.includes(kind) ? d.kinds.filter((k) => k !== kind) : [...d.kinds, kind] }));
 
-  const chip = (pressed: boolean, label: string, onClick: () => void) => (
-    <Box component="button" type="button" aria-pressed={pressed} onClick={onClick}
+  const chip = (pressed: boolean, label: string, onClick: () => void, disabled = false, title?: string) => (
+    <Box component="button" type="button" aria-pressed={pressed} onClick={onClick} disabled={disabled} title={title}
       sx={{ font: "inherit", fontSize: TYPE.label.fontSize, fontWeight: 500, lineHeight: "20px", px: 1.25, py: 0.25, cursor: "pointer",
             borderRadius: `${RADIUS.pill}px`, border: `1px solid ${pressed ? m3.primary : m3.outlineVar}`,
             bgcolor: pressed ? m3.primaryContainer : m3.scLowest, color: pressed ? m3.onPrimaryContainer : m3.onSurface,
+            "&:disabled": { cursor: "not-allowed", opacity: 0.6 },
             "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
       {label}
     </Box>
@@ -206,10 +242,16 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
               value={isoToDisplayInput(draft[field])} onChange={(e) => setDraft((d) => ({ ...d, [field]: displayInputToIso(e.target.value) ?? "" }))} />
           ))}
           <Box role="group" aria-label="Kinds" sx={{ display: "flex", gap: 0.75, alignItems: "center" }}>
-            {KINDS.map((k) => <span key={k.id}>{chip(draft.kinds.includes(k.id), k.label, () => toggleKind(k.id))}</span>)}
+            {KINDS.map((k) => {
+              const locked = draft.actor !== "" && k.id !== "USER";
+              return <span key={k.id} title={locked ? ACTOR_KINDS_TITLE : undefined}>{chip(draft.kinds.includes(k.id), k.label, () => toggleKind(k.id), locked, locked ? ACTOR_KINDS_TITLE : undefined)}</span>;
+            })}
           </Box>
           <TextField select size="small" label="Vendor" value={draft.vendor} sx={{ minWidth: 150 }} onChange={(e) => setDraft((d) => ({ ...d, vendor: e.target.value }))}>
             {VENDORS.map(([id, label]) => <MenuItem key={id || "all"} value={id}>{label}</MenuItem>)}
+          </TextField>
+          <TextField select size="small" label="Actor" value={draft.actor} sx={{ minWidth: 120 }} onChange={(e) => setDraft((d) => withActor(d, actorFromAddress(e.target.value)))}>
+            {ACTORS.map(([id, label]) => <MenuItem key={id || "any"} value={id}>{label}</MenuItem>)}
           </TextField>
           <TextField select size="small" label="Device" value={draft.device} sx={{ minWidth: 180 }} onChange={(e) => setDraft((d) => ({ ...d, device: e.target.value }))}>
             <MenuItem value="">All devices</MenuItem>
@@ -242,7 +284,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
         <Typography role="status" variant="body2">{slow ? "Loading changes… the estate-wide read is still running (given up after 20 s)." : "Loading changes…"}</Typography>
       )}
 
-      {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />}
+      {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} actorNote={data.actor_filter} />}
       {data && data.automatic_reads && <NextAutomaticReads block={data.automatic_reads} />}
       {data && data.coverage_by_device && <LastReadPerDevice block={data.coverage_by_device} />}
 
@@ -271,7 +313,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
 }
 
 /** Each source and its state, as a row of pills with the note on hover; a live region so a change of coverage is announced. */
-function Coverage({ coverage, orderingNote }: { readonly coverage: readonly ChangeFeedCoverage[]; readonly orderingNote: string }) {
+function Coverage({ coverage, orderingNote, actorNote }: { readonly coverage: readonly ChangeFeedCoverage[]; readonly orderingNote: string; readonly actorNote?: string }) {
   return (
     <Box role="status" aria-label="Coverage" sx={{ display: "flex", flexDirection: "column", gap: 0.5 }}>
       <PillRow ariaLabel="Sources">
@@ -281,6 +323,7 @@ function Coverage({ coverage, orderingNote }: { readonly coverage: readonly Chan
         ))}
       </PillRow>
       <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{orderingNote}</Typography>
+      {actorNote && <Typography variant="caption" data-testid="actor-filter-note" sx={{ color: m3.onSurfaceVar }}>{actorNote}</Typography>}
     </Box>
   );
 }

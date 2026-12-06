@@ -271,6 +271,92 @@ class ChangeFeedServiceTest {
         return svc.feed(new ChangeFeedService.Request(FROM.toString(), NOW.toString(), "USER", vendor, "", "", 50), false, all, NOW);
     }
 
+    // ---------------------------------------------------------------- actor filter
+
+    private static ChangeFeedService.Request actorRequest(String actor, String kinds, String cursor, int limit) {
+        return new ChangeFeedService.Request(FROM.toString(), NOW.toString(), kinds, "", "", cursor, limit, actor);
+    }
+
+    /** Three user changes (named, no stored actor, "UNKNOWN (observed by collection)"), a job and a device event. */
+    private void seedActorFeed() {
+        Map<String, Object> noActor = policyRow(2, "2026-10-17T05:30:00Z", "x");
+        noActor.remove("changedBy"); // the service then falls back to PolicyChangesService.UNKNOWN_ACTOR
+        when(policy.recent(any(), any(), anyString(), anyBoolean())).thenReturn(List.of(
+                policyRow(3, "2026-10-17T06:00:00Z", "alice"), noActor,
+                policyRow(1, "2026-10-17T05:00:00Z", "UNKNOWN (observed by collection)")));
+        repository.jobs.add(job("j1", "cp_gateway_backup", FeedFixtures.CP_DEVICE, "COMPLETED", Instant.parse("2026-10-17T04:00:00Z")));
+        repository.alerts.add(new ChangeFeedRepository.CrashAlertRow("a1", FeedFixtures.CP_DEVICE, "fwk", 1, 1760677200L, "j-log",
+                Instant.parse("2026-10-17T06:10:00Z")));
+    }
+
+    private static List<String> keys(ChangeFeedResponse response) {
+        return events(response).stream().map(e -> (String) e.get("key")).toList();
+    }
+
+    @Test
+    void theActorFilterKeepsOnlyUnknownOrOnlyKnownUserChangesAndAnEmptyValueKeepsAll() {
+        seedActorFeed();
+        ChangeFeedResponse unknown = service.feed(actorRequest("unknown", "", "", 50), false, all, NOW);
+        assertEquals(List.of("policy:2", "policy:1"), keys(unknown));
+        assertEquals("unknown", unknown.body().get("actor"));
+        assertEquals(List.of("USER"), unknown.body().get("kinds"));
+        ChangeFeedResponse known = service.feed(actorRequest("known", "", "", 50), false, all, NOW);
+        assertEquals(List.of("policy:3"), keys(known));
+        assertEquals("known", known.body().get("actor"));
+        ChangeFeedResponse any = service.feed(actorRequest("", "", "", 50), false, all, NOW);
+        assertEquals(5, events(any).size());
+        assertNull(any.body().get("actor"));
+        assertFalse(any.body().containsKey("actor_filter"));
+        assertEquals(ChangeFeedService.ACTOR_FILTER_NOTE.formatted("unknown"), unknown.body().get("actor_filter"));
+        // Kinds that include USER are accepted; the other kinds are dropped.
+        ChangeFeedResponse mixed = service.feed(actorRequest("unknown", "USER,NEXUS_JOB", "", 50), false, all, NOW);
+        assertEquals(List.of("policy:2", "policy:1"), keys(mixed));
+        assertEquals(List.of("USER"), mixed.body().get("kinds"));
+    }
+
+    @Test
+    void thePagesOfTheFilteredListCountOnlyMatchingEventsAndWalkEveryOneOnce() {
+        seedActorFeed();
+        List<String> seen = new ArrayList<>();
+        String cursor = "";
+        int pages = 0;
+        do {
+            ChangeFeedResponse page = service.feed(actorRequest("unknown", "", cursor, 1), false, all, NOW);
+            assertTrue(events(page).size() <= 1);
+            seen.addAll(keys(page));
+            cursor = (String) page.body().get("next_cursor");
+            pages++;
+            assertTrue(pages < 10, "paging must end");
+        } while (!cursor.isEmpty());
+        assertEquals(List.of("policy:2", "policy:1"), seen);
+        assertEquals(2, pages);
+    }
+
+    @Test
+    void anActorFilterWithoutTheUserKindOrWithABadValueIsRefused() {
+        assertEquals("ACTOR_INVALID", refusal(actorRequest("nobody", "", "", 10)));
+        assertEquals("ACTOR_NEEDS_USER_KIND", refusal(actorRequest("unknown", "NEXUS_JOB", "", 10)));
+        assertEquals("ACTOR_NEEDS_USER_KIND", refusal(actorRequest("known", "NEXUS_JOB,DEVICE_EVENT", "", 10)));
+    }
+
+    @Test
+    void theActorFilterLeavesTheCoverageBlocksOfTheUserSourcesAsTheyAre() {
+        seedActorFeed();
+        ChangeFeedResponse plain = service.feed(actorRequest("", "USER", "", 50), false, all, NOW);
+        ChangeFeedResponse filtered = service.feed(actorRequest("unknown", "", "", 50), false, all, NOW);
+        assertEquals(plain.body().get("coverage"), filtered.body().get("coverage"));
+        assertEquals(plain.body().get("coverage_by_device"), filtered.body().get("coverage_by_device"));
+        assertEquals(plain.body().get("automatic_reads"), filtered.body().get("automatic_reads"));
+    }
+
+    @Test
+    void theMaskedViewGetsTheSameActorFilter() {
+        seedActorFeed();
+        ChangeFeedResponse masked = service.feed(actorRequest("unknown", "", "", 50), true, all, NOW);
+        assertTrue(masked.masked());
+        assertEquals(List.of("policy:2", "policy:1"), keys(masked));
+    }
+
     @Test
     void policyEventsCarryTheAdditiveAttributionBatchAndTargets() {
         ChangeFeedService svc = vendorService();
