@@ -321,6 +321,7 @@
     "cli_parity_for_every_ui_action": "java_feature",
     "cli_parity_for_every_ui_action__compliance_members_mgmt_job_window": "java_feature",
     "cli_parity_for_every_ui_action__ssh_trust_job_cancel_overview": "java_feature",
+    "cli_parity_for_every_ui_action__jobs_lifecycle_log_pipeline": "java_feature",
     "backup_screen_backbox_model": "java_feature",
     "reports_r1": "java_feature",
     "reports_r1__history_filters": "java_feature",

@@ -201,6 +201,9 @@ final class NexusSessionCli {
         SshTrustCli.printUsage();
         JobCancelCli.printUsage();
         PlatformReadCli.printUsage();
+        JobsCli.printUsage();
+        LifecycleCli.printUsage();
+        LogPipelineCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         LogTemplateCli.printUsage();
@@ -529,6 +532,12 @@ final class NexusSessionCli {
                     if (jobCancel != -1) yield jobCancel;
                     int platformReads = new PlatformReadCli(this).run(args);
                     if (platformReads != -1) yield platformReads;
+                    int jobsCommands = new JobsCli(this).run(args);
+                    if (jobsCommands != -1) yield jobsCommands;
+                    int lifecycle = new LifecycleCli(this).run(args);
+                    if (lifecycle != -1) yield lifecycle;
+                    int logPipeline = new LogPipelineCli(this).run(args);
+                    if (logPipeline != -1) yield logPipeline;
                     int scripts = new ScriptCli(this).run(args);
                     if (scripts != -1) yield scripts;
                     int staticRoute = new StaticRouteCli(this).run(args);

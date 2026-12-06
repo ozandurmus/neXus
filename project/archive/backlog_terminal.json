@@ -261,6 +261,15 @@
       "priority": "P1",
       "target": "PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md; SCRIPT_EXECUTION_CONTRACT.md Amendment 2026-11-18 item 3; OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md S-07",
       "note": ""
+    },
+    {
+      "id": "cli_parity_for_every_ui_action__jobs_lifecycle_log_pipeline",
+      "category": "operations",
+      "title": "CLI commands for job reconcile, job stats and facets, lifecycle sources and vendor-page upload, log detection pipeline status - done when each screen call has a named command and a test",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/NEXUS_CLI.md (FROZEN); backlog cli_parity_for_every_ui_action",
+      "note": ""
     }
   ]
 }
