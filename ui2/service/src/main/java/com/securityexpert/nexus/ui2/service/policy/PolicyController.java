@@ -248,15 +248,44 @@ public final class PolicyController {
             @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String hygiene,
             @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
             @RequestParam(defaultValue = "") String scheduleState, HttpServletRequest request) {
-        if (!validDomain(source, page, q) || !Set.of("", "active", "upcoming", "expired", "expiring", "unknown").contains(scheduleState)
-                || !Set.of("", "host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone").contains(type)
-                || !Set.of("", "unused", "duplicates", "empty", "single").contains(hygiene)
-                || !PolicyQueryService.validObjectSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
+        if (!validObjectsQuery(source, page, q, type, hygiene, sort, order, scheduleState)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         return heavy.run(() -> (scheduleState.isEmpty() && (sort == null || sort.isBlank()) && (order == null || order.isBlank())
                 ? policies.domainObjects(source, id, page, q, type, hygiene, masked)
                 : policies.domainObjects(source, id, page, q, type, hygiene, masked, sort, order, scheduleState))
             .<ResponseEntity<?>>map(PolicyController::ok).orElseGet(() -> error(HttpStatus.NOT_FOUND)));
+    }
+    private static boolean validObjectsQuery(String source, int page, String q, String type, String hygiene, String sort, String order, String scheduleState) {
+        return validDomain(source, page, q) && Set.of("", "active", "upcoming", "expired", "expiring", "unknown").contains(scheduleState)
+                && Set.of("", "host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone").contains(type)
+                && Set.of("", "unused", "duplicates", "empty", "single").contains(hygiene)
+                && PolicyQueryService.validObjectSort(sort, order);
+    }
+    /**
+     * The Objects tab's filtered list as a CSV file: every object the paged route returns for the same q, type, hygiene,
+     * scheduleState, sort and order, unpaged, at most 20000 rows (above it the file ends with a cap line and the response carries
+     * {@code X-Rows-Capped: true}). The same validation (400) and 404 for an unknown container as the paged route, the same read right,
+     * masked for a masked caller exactly as the list is.
+     */
+    @GetMapping("/api/v2/policy/domains/{id}/objects.csv")
+    public ResponseEntity<?> objectsCsv(@PathVariable String id, @RequestParam String source,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String hygiene,
+            @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
+            @RequestParam(defaultValue = "") String scheduleState, HttpServletRequest request) {
+        if (!validObjectsQuery(source, 0, q, type, hygiene, sort, order, scheduleState)) return error(HttpStatus.BAD_REQUEST);
+        boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
+        return heavy.run(() -> {
+            try {
+                return policies.domainObjectsCsv(source, id, q, type, hygiene, masked, sort, order, scheduleState).<ResponseEntity<?>>map(csv -> {
+                    var response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
+                        .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-objects.csv")
+                        .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"));
+                    if (csv.capped()) response.header("X-Rows-Capped", "true");
+                    return response.body(csv.body());
+                }).orElseGet(() -> error(HttpStatus.NOT_FOUND));
+            } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }
+        });
     }
     public ResponseEntity<?> usage(String id, String uid, String source, int page) {
         return usage(id, uid, source, page, "", "");

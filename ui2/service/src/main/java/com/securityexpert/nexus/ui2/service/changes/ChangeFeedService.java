@@ -120,11 +120,19 @@ public final class ChangeFeedService {
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final Set<String> VENDORS = Set.of("check_point", "palo_alto", "cisco_asa", "fortinet");
     private static final DateTimeFormatter STORED_TIME = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
+    static final String ACTOR_FILTER_NOTE = "Filtered to changes whose actor is %s; this is a view of the stored changes, "
+            + "not a count of all changes.";
+    private static final Set<String> ACTORS = Set.of("unknown", "known");
     static final String ORDERING_NOTE = "Device-clock times (DEVICE_LOCAL) are shown as the device wrote them and ordered "
             + "as Europe/Istanbul; no device prints a zone.";
 
     /** The request as the route and the CLI pass it: ISO instants or empty, kinds as a comma list or empty for all. */
-    public record Request(String from, String to, String kinds, String vendor, String device, String cursor, int limit) {
+    public record Request(String from, String to, String kinds, String vendor, String device, String cursor, int limit,
+            String actor) {
+        /** Without an actor filter (every caller before the filter existed). */
+        public Request(String from, String to, String kinds, String vendor, String device, String cursor, int limit) {
+            this(from, to, kinds, vendor, device, cursor, limit, "");
+        }
     }
 
     /** Which sources the caller's role may read; the route decides (system logs need {@code system_log_read}). */
@@ -191,7 +199,7 @@ public final class ChangeFeedService {
     // ---------------------------------------------------------------- request
 
     record Window(Instant from, Instant to, Instant upper, Set<Kind> kinds, Optional<String> vendor, Optional<String> device,
-            Cursor cursor, int limit) {
+            Cursor cursor, int limit, Optional<String> actor) {
     }
 
     Window window(Request request, Instant now) {
@@ -202,6 +210,10 @@ public final class ChangeFeedService {
         if (!from.isBefore(to)) throw new RefusedException(400, "RANGE_INVALID", "from must be before to.");
         if (Duration.between(from, to).compareTo(MAX_RANGE) > 0) {
             throw new RefusedException(400, "RANGE_TOO_LONG", "The range may span at most " + MAX_RANGE.toDays() + " days.");
+        }
+        Optional<String> actor = Optional.ofNullable(request.actor()).map(String::strip).filter(s -> !s.isEmpty());
+        if (actor.isPresent() && !ACTORS.contains(actor.get())) {
+            throw new RefusedException(400, "ACTOR_INVALID", "actor is unknown or known.");
         }
         Set<Kind> kinds = EnumSet.allOf(Kind.class);
         if (request.kinds() != null && !request.kinds().isBlank()) {
@@ -216,6 +228,13 @@ public final class ChangeFeedService {
                 }
             }
             if (kinds.isEmpty()) kinds = EnumSet.allOf(Kind.class);
+        }
+        if (actor.isPresent()) {
+            // An actor is a property of a person's or a device's change: jobs and device events have none to judge.
+            if (!kinds.contains(Kind.USER)) {
+                throw new RefusedException(400, "ACTOR_NEEDS_USER_KIND", "The actor filter judges USER changes; kinds must include USER.");
+            }
+            kinds = EnumSet.of(Kind.USER);
         }
         Optional<String> vendor = Optional.ofNullable(request.vendor()).map(String::strip).filter(s -> !s.isEmpty());
         if (vendor.isPresent() && !VENDORS.contains(vendor.get())) {
@@ -234,7 +253,7 @@ public final class ChangeFeedService {
             upper = cursor.boundary().plusSeconds(1);
             if (upper.isAfter(to)) upper = to;
         }
-        return new Window(from, to, upper, kinds, vendor, device, cursor, limit);
+        return new Window(from, to, upper, kinds, vendor, device, cursor, limit, actor);
     }
 
     private static Optional<Instant> parseInstant(String text, String name) {
@@ -366,6 +385,7 @@ public final class ChangeFeedService {
                 // multi-target event carries no single deviceId, so it must not be re-filtered on that field here.
                 if (w.device().isPresent() && !"policy_rule_history".equals(e.source())
                         && !w.device().get().equals(e.deviceId())) continue;
+                if (w.actor().isPresent() && (e.kind() != Kind.USER || e.actorUnknown() != "unknown".equals(w.actor().get()))) continue;
                 all.add(e);
             }
             if (r.boundHit() && r.oldest() != null && (horizon == null || r.oldest().isAfter(horizon))) horizon = r.oldest();
@@ -408,8 +428,10 @@ public final class ChangeFeedService {
         body.put("kinds", w.kinds().stream().map(Enum::name).toList());
         body.put("vendor", w.vendor().orElse(null));
         body.put("device_id", w.device().orElse(null));
+        body.put("actor", w.actor().orElse(null));
         body.put("masked", projection.masked());
         body.put("ordering_note", ORDERING_NOTE);
+        if (w.actor().isPresent()) body.put("actor_filter", ACTOR_FILTER_NOTE.formatted(w.actor().get()));
         List<Map<String, Object>> coverage = new ArrayList<>();
         for (SourceResult r : results) {
             Map<String, Object> c = new LinkedHashMap<>();

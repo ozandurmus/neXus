@@ -321,4 +321,134 @@ class PolicyDomainQueryTest {
         for (var row : json.path("objects")) if (row.has("scheduleState"))
             assertEquals("2026-12-01T12:00:00Z", row.path("scheduleState").path("asOf").asText());
     }
+
+    // ---- Objects CSV (backlog policy_collection_gaps__policy_objects_csv) ----
+    private static List<String> csvFields(String line) {
+        var out = new ArrayList<String>(); var cell = new StringBuilder(); boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (quoted && c == '"' && i + 1 < line.length() && line.charAt(i + 1) == '"') { cell.append('"'); i++; }
+            else if (c == '"') quoted = !quoted;
+            else if (c == ',' && !quoted) { out.add(cell.toString()); cell.setLength(0); }
+            else cell.append(c);
+        }
+        out.add(cell.toString());
+        return out;
+    }
+    private static String csvText(PolicyQueryService.ObjectsCsv csv) { return new String(csv.body(), java.nio.charset.StandardCharsets.UTF_8); }
+    private static List<List<String>> csvRows(String text) {
+        assertTrue(text.endsWith("\r\n"), "every line ends with CRLF");
+        return Arrays.stream(text.split("\r\n")).map(PolicyDomainQueryTest::csvFields).toList();
+    }
+    private PolicyQueryService.ObjectsCsv csvOf(String q, String type, String hygiene, boolean masked, String sort, String order, String state) {
+        return query().domainObjectsCsv("source-1", "domain-1", q, type, hygiene, masked, sort, order, state).orElseThrow();
+    }
+    private static Map<String, List<String>> byName(List<List<String>> rows) {
+        var out = new LinkedHashMap<String, List<String>>();
+        for (var row : rows.subList(1, rows.size())) out.put(row.get(1), row);
+        return out;
+    }
+    /** Pinned clock 2026-12-01T12:00Z: an ended, an ending-in-3-days, a far-future and an unreadable time object, a group, an unused and an in-use host, a duplicate pair. */
+    private void objectsCsvFixtures() {
+        inventories.add(inventory("times", "RESOLVED",
+            timeItem("t-ended", oneTime("2026-11-01T00:00", "2026-11-28T12:00", "Europe/Berlin", true)),
+            timeItem("t-soon", oneTime("2026-11-01T00:00", "2026-12-04T12:00", "UTC", true)),
+            timeItem("t-far", oneTime("2026-12-10T00:00", "2027-02-20T00:00", "UTC", true)),
+            timeItem("t-bad", PolicySchedule.unknown())));
+        inventories.add(inventory("hosts", "RESOLVED",
+            item("h-unused", "HOST-SYNTH-UNUSED", "host", List.of(), "ipv4-address: 192.0.2.10"),
+            item("h-used", "HOST-SYNTH-USED", "host", List.of(), "ipv4-address: 192.0.2.11"),
+            item("h-dup-a", "HOST-SYNTH-DUP-A", "host", List.of(), "ipv4-address: 198.51.100.7"),
+            item("h-dup-b", "HOST-SYNTH-DUP-B", "host", List.of(), "ipv4-address: 198.51.100.7")));
+        inventories.add(inventory("groups", "RESOLVED", item("group-uid", "GROUP-SYNTH-7", "group", List.of("h-used", "h-dup-a"))));
+        inventories.add(inventory("unused-objects", "RESOLVED", item("h-unused", "HOST-SYNTH-UNUSED", "host", List.of(), "ipv4-address: 192.0.2.10")));
+        snapshots.add(snapshot(List.of()));
+    }
+    @Test void objectsCsvHasTheHeaderCrlfAndEveryColumnForEveryKindOfObject() {
+        objectsCsvFixtures();
+        var csv = csvOf("", "", "", false, "", "", "");
+        assertFalse(csv.capped());
+        var rows = csvRows(csvText(csv));
+        assertEquals(PolicyObjectsCsv.HEADER.trim(), String.join(",", rows.get(0)));
+        assertEquals(18, rows.get(0).size());
+        for (var row : rows) assertEquals(18, row.size());
+        var by = byName(rows);
+        assertEquals(9, by.size());
+        // Container, name, type, status, unused, rules, groups, usage is, empty, single, duplicate, members, schedule, state, expiring, days, tz known, as of
+        assertEquals(List.of("Synthetic domain", "HOST-SYNTH-UNUSED", "host", "RESOLVED", "YES", "0", "0", "COMPLETE", "NO", "NO", "", "", "none", "", "", "", "", ""),
+            by.get("HOST-SYNTH-UNUSED"), "unused by the management's report and no stored reference: the zero is complete");
+        var used = by.get("HOST-SYNTH-USED");
+        assertEquals("NO", used.get(4)); assertEquals("1+", used.get(5)); assertEquals("1+", used.get(6)); assertEquals("LOWER BOUND", used.get(7));
+        var group = by.get("GROUP-SYNTH-7");
+        assertEquals("group", group.get(2)); assertEquals("2", group.get(11)); assertEquals("NO", group.get(8)); assertEquals("none", group.get(12));
+        assertEquals("1+", group.get(5), "one stored rule reference, not proven complete"); assertEquals("0+", group.get(6));
+        assertEquals(by.get("HOST-SYNTH-DUP-A").get(10), by.get("HOST-SYNTH-DUP-B").get(10));
+        assertFalse(by.get("HOST-SYNTH-DUP-A").get(10).isEmpty(), "the duplicate set id as given");
+        assertEquals("", used.get(10));
+        var ended = by.get("TIME-SYNTH-t-ended");
+        assertEquals(List.of("defined", "expired", "NO", "", "YES", "2026-12-01T12:00:00Z"), ended.subList(12, 18));
+        var soon = by.get("TIME-SYNTH-t-soon");
+        assertEquals(List.of("defined", "active", "YES", "3", "YES", "2026-12-01T12:00:00Z"), soon.subList(12, 18));
+        assertEquals(List.of("defined", "upcoming", "NO", "", "YES", "2026-12-01T12:00:00Z"), by.get("TIME-SYNTH-t-far").subList(12, 18));
+        var bad = by.get("TIME-SYNTH-t-bad");
+        assertEquals("unknown", bad.get(13)); assertEquals("NO", bad.get(14)); assertEquals("", bad.get(15)); assertEquals("NO", bad.get(16));
+        for (var row : List.of(used, group)) {
+            assertEquals("none", row.get(12));
+            assertEquals(List.of("", "", "", "", ""), row.subList(13, 18), "no schedule: no schedule-state cells, never expired or unknown");
+        }
+    }
+    @Test void objectsCsvTimeObjectFilterGivesOnlyTheExpiredRowAndMatchesThePagedList() {
+        objectsCsvFixtures();
+        var expired = byName(csvRows(csvText(csvOf("", "time", "", false, "", "", "expired"))));
+        assertEquals(List.of("TIME-SYNTH-t-ended"), List.copyOf(expired.keySet()));
+        assertEquals(List.of("TIME-SYNTH-t-soon"), List.copyOf(byName(csvRows(csvText(csvOf("", "time", "", false, "", "", "expiring")))).keySet()));
+        // The file lists the rows of the paged list for the same filters, in the same order.
+        for (var filter : List.of(new String[] {"", "", "", "", ""}, new String[] {"", "host", "", "name", "desc"}, new String[] {"SYNTH", "", "duplicates", "", ""}, new String[] {"", "", "unused", "type", "asc"})) {
+            @SuppressWarnings("unchecked")
+            var paged = ((List<Map<String, Object>>) query().domainObjects("source-1", "domain-1", 0, filter[0], filter[1], filter[2], false, filter[3], filter[4], "").orElseThrow().body().get("objects"))
+                .stream().map(o -> String.valueOf(o.get("name"))).toList();
+            var file = csvRows(csvText(csvOf(filter[0], filter[1], filter[2], false, filter[3], filter[4], ""))).stream().skip(1).map(r -> r.get(1)).toList();
+            assertEquals(paged, file, String.join("|", filter));
+        }
+        assertThrows(IllegalArgumentException.class, () -> query().domainObjectsCsv("source-1", "domain-1", "", "", "", false, "", "", "always"));
+        assertThrows(IllegalArgumentException.class, () -> query().domainObjectsCsv("source-1", "domain-1", "", "", "", false, "bogus", "asc", ""));
+    }
+    @Test void objectsCsvUsageUnknownIsUnknownNeverNoAndEmptyContainerNameIsUnknown() {
+        inventories.add(inventory("hosts", "RESOLVED", item("h-1", "HOST-SYNTH-1", "host", List.of(), "ipv4-address: 192.0.2.10")));
+        var rows = csvRows(csvText(csvOf("", "", "", false, "", "", "")));
+        var row = rows.get(1);
+        assertEquals("UNKNOWN", row.get(0), "no stored policy names the container");
+        assertEquals("UNKNOWN", row.get(4), "no management unused report: the usage is unknown, never NO");
+        assertEquals("0+", row.get(5)); assertEquals("0+", row.get(6)); assertEquals("LOWER BOUND", row.get(7));
+    }
+    @Test void objectsCsvGuardsAFormulaLeadingNameWithTheListsOwnWriter() {
+        inventories.add(inventory("hosts", "RESOLVED", item("h-1", "=SUM(1+1)", "host", List.of(), "ipv4-address: 192.0.2.10")));
+        String text = csvText(csvOf("", "", "", false, "", "", ""));
+        assertTrue(text.contains("\"'=SUM(1+1)\""));
+        assertEquals("\"'=SUM(1+1)\"", PolicyQueryService.csvCell("=SUM(1+1)"));
+    }
+    @Test void objectsCsvEndsWithTheCapLineAndSaysCappedAboveTwentyThousandObjects() {
+        var hosts = IntStream.range(0, 20_001).mapToObj(i -> item("uid-" + i, String.format("HOST-SYNTH-%05d", i), "host", List.of(), "ipv4-address: 192.0.2.8"))
+            .toArray(CpObjectInventory.Item[]::new);
+        inventories.add(inventory("hosts", "RESOLVED", hosts));
+        var csv = csvOf("", "", "", false, "", "", "");
+        assertTrue(csv.capped());
+        var lines = csvText(csv).split("\r\n");
+        assertEquals(1 + 20_000 + 1, lines.length);
+        assertEquals("\"capped at 20000 objects; narrow the filters\"", lines[lines.length - 1]);
+        assertEquals("HOST-SYNTH-00000", csvFields(lines[1]).get(1));
+        assertFalse(csvText(csvOf("HOST-SYNTH-1999", "", "", false, "", "", "")).contains("capped at"));
+    }
+    @Test void objectsCsvMaskedCallerGetsPseudonymsAndClosedWordsOnly() {
+        objectsCsvFixtures();
+        String raw = csvText(csvOf("", "", "", false, "", "", ""));
+        String masked = csvText(csvOf("", "", "", true, "", "", ""));
+        assertTrue(raw.contains("GROUP-SYNTH-7") && raw.contains("Synthetic domain"));
+        assertFalse(masked.contains("GROUP-SYNTH-7")); assertFalse(masked.contains("HOST-SYNTH")); assertFalse(masked.contains("TIME-SYNTH")); assertFalse(masked.contains("Synthetic domain"));
+        var rows = csvRows(masked);
+        assertEquals(PolicyObjectsCsv.HEADER.trim(), String.join(",", rows.get(0)));
+        assertEquals(10, rows.size());
+        assertEquals(Set.of("expired", "active", "upcoming", "unknown"), rows.stream().skip(1).map(r -> r.get(13)).filter(w -> !w.isEmpty()).collect(java.util.stream.Collectors.toSet()));
+        assertEquals(rows.size(), csvRows(raw).size());
+    }
 }

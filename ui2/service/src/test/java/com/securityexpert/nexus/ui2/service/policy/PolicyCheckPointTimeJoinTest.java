@@ -102,6 +102,29 @@ class PolicyCheckPointTimeJoinTest {
         assertEquals("unknown", analyze(snapshot, index(snapshot, item("t1", "time", List.of(), oneTime("2026-01-01T00:00", "2026-11-28T00:00")))).timeStatus());
     }
 
+    private static PolicyHygiene.Assessment analyze(PolicySnapshot snapshot, PolicyDomainIndex index, java.time.ZoneId zone) {
+        return PolicyHygiene.analyze(snapshot, 90, NOW, 250_000, PolicyQueryService.breadthObjects(snapshot, index, zone)).rules().get("r1");
+    }
+
+    /** PO 2026-11-30 B10: the gateway's stored timezone decides exactly; without it expiry needs 26 h past the end. */
+    @Test void aStoredGatewayZoneReadsTheInventoryScheduleExactlyAndUnknownNeedsTwentySixHours() {
+        var snapshot = snapshot(rule("t1"), stub("t1", "time", "RESOLVED"));
+        var istanbul = java.time.ZoneId.of("Europe/Istanbul");
+        // Wall-clock end 2026-11-28T00:00: UTC+3 means 2026-11-27T21:00Z, already past at NOW (12:00Z).
+        var ended = index(snapshot, item("t1", "time", List.of(), oneTime("2026-01-01T00:00", "2026-11-28T00:00")));
+        assertEquals("unknown", analyze(snapshot, ended).timeStatus(), "no stored zone: 12 h past the end is not proven");
+        assertEquals("unknown", analyze(snapshot, ended, null).timeStatus());
+        assertEquals("expired", analyze(snapshot, ended, istanbul).timeStatus());
+        // Wall-clock end 2026-11-28T20:00 is 17:00Z in Istanbul: still active at NOW.
+        var open = index(snapshot, item("t1", "time", List.of(), oneTime("2026-01-01T00:00", "2026-11-28T20:00")));
+        assertEquals("active", analyze(snapshot, open, istanbul).timeStatus());
+        // Unknown zone: 20 h past the end is not proven expired, 27 h is.
+        var twenty = index(snapshot, item("t1", "time", List.of(), oneTime("2026-01-01T00:00", "2026-11-27T16:00")));
+        var twentySeven = index(snapshot, item("t1", "time", List.of(), oneTime("2026-01-01T00:00", "2026-11-27T09:00")));
+        assertEquals("unknown", analyze(snapshot, twenty, null).timeStatus());
+        assertEquals("expired", analyze(snapshot, twentySeven, null).timeStatus());
+    }
+
     @Test void aSchedulelessRowOfAnotherClassIsNotUsed() {
         // The same uid under a different native type must not lend its (absent or foreign) shape to a time object.
         var snapshot = snapshot(rule("t1"), stub("t1", "time", "RESOLVED"));

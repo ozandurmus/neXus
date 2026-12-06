@@ -39,7 +39,7 @@ export function ChangesScreen() {
         subtitle={`Who changed what, and when: user changes, ${PRODUCT_NAME} jobs and device events in one timeline, and the stored policy rule revisions with their before and after.`} />
       <M3Tabs ariaLabel="Changes views" value={CHANGES_VIEWS.indexOf(view)} onChange={select}
         tabs={[
-          { label: "Timeline", panel: <ChangeFeedPanel initialDevice={urlParam("device_id") ?? ""} initialVendor={urlParam("vendor") ?? ""} /> },
+          { label: "Timeline", panel: <ChangeFeedPanel initialDevice={urlParam("device_id") ?? ""} initialVendor={urlParam("vendor") ?? ""} initialActor={urlParam("actor") ?? ""} /> },
           { label: "Policy rule revisions", panel: <PolicyRevisions /> },
         ]} />
     </ScreenRoot>

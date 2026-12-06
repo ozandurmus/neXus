@@ -25,7 +25,7 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   // status, Audit log and Delivery plan have a single section and no strip.
   { screen: "administration", tabList: "Device registry sections", labels: ["Device management", "Inventory exclusions", "Credentials", "SNMP polling", "SSH trust"],
     query: "screen=administration&tab=registry", heading: "Device registry" },
-  { screen: "administration", tabList: "Access and identity sections", labels: ["Local identities", "Sessions", "Roles and permissions", "LDAP settings", "SAML sign-in", "Local sign-in"],
+  { screen: "administration", tabList: "Access and identity sections", labels: ["Local identities", "Sessions", "Roles and permissions", "LDAP settings", "SAML sign-in", "Local sign-in", "Password policy"],
     query: "screen=administration&tab=access", heading: "Access and identity" },
   { screen: "administration", tabList: "Notifications and logging sections", labels: ["Notifications", "Log collection", "Template catalog", "Log detection pipeline", "Rare log events", "Fleet log findings"],
     query: "screen=administration&tab=platform", heading: "Notifications and logging" },

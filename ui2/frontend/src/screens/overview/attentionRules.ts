@@ -77,7 +77,7 @@ export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
   "read-ageing": { rank: 12, severity: "warning", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "24h_72h" }), linkLabel: "Open Devices" },
   "live-patch-missing": { rank: 13, severity: "warning", plane: PLANE_DEVICES, href: lifecycleHref("live_patch"), linkLabel: "Open Lifecycle" },
   "ha-unknown": { rank: 14, severity: "warning", plane: null, href: q({ screen: "operations", readiness: "UNKNOWN" }), linkLabel: "Open HA readiness" },
-  "change-unknown-actor": { rank: 15, severity: "warning", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes" },
+  "change-unknown-actor": { rank: 15, severity: "warning", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed", actor: "unknown" }), linkLabel: "Open Changes" },
   // Zone matrix (contract 7.2). The severity here is the default; `zoneMatrixRows` sets critical / serious / unknown from the
   // stored headline. The mapping is an engineering default awaiting the Product Owner (design note section 3), never a warning.
   "zone-matrix-violations": { rank: 16, severity: "serious", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix" },
@@ -409,7 +409,10 @@ function lifecycleRows(fleet: LifecycleFleet, enrolled: ReadonlySet<string> | nu
   return out;
 }
 
-/** A user change whose actor the collection could not name (`null`, or the "UNKNOWN (observed by collection)" text). */
+/**
+ * A user change whose actor the collection could not name (`null`, or the "UNKNOWN (observed by collection)" text). The
+ * Change feed's `actor` filter applies the same rule on the server (`ChangeEvent.actorUnknown`); keep the two in step.
+ */
 export function actorUnknown(actor: string | null | undefined): boolean {
   return !actor || /^\s*UNKNOWN\b/i.test(actor);
 }

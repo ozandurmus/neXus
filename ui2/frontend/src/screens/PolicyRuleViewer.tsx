@@ -39,7 +39,7 @@ export function reportPolicyLoadError(scope: "snapshots" | "rules" | "object" | 
 }
 
 export function scheduleLabel(s: PolicySchedule) {
-  const zone = `${s.timezone}${s.timezoneKnown ? "" : " (device timezone unknown)"}`;
+  const zone = s.timezoneKnown ? s.timezone : "(device timezone unknown)";
   if (s.kind === "unknown") return `Unknown schedule · ${zone}`;
   const date = scheduleDate;
   if (s.kind === "one-time") {

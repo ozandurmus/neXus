@@ -42,8 +42,9 @@ public final class ChangeFeedController {
     public ResponseEntity<ChangeFeedResponse> feed(@RequestParam(defaultValue = "") String from, @RequestParam(defaultValue = "") String to,
             @RequestParam(defaultValue = "") String kinds, @RequestParam(defaultValue = "") String vendor,
             @RequestParam(defaultValue = "") String device, @RequestParam(defaultValue = "") String cursor,
-            @RequestParam(defaultValue = "0") int limit, HttpServletRequest request) {
-        var query = new ChangeFeedService.Request(from, to, kinds, vendor, device, cursor, limit);
+            @RequestParam(defaultValue = "0") int limit, @RequestParam(defaultValue = "") String actor,
+            HttpServletRequest request) {
+        var query = new ChangeFeedService.Request(from, to, kinds, vendor, device, cursor, limit, actor);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         var permissions = new ChangeFeedService.Permissions(mayReadSystemLogs(request));
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(feed.feed(query, masked, permissions));
