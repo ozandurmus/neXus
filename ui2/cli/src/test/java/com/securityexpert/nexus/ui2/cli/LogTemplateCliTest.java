@@ -142,4 +142,45 @@ class LogTemplateCliTest {
             server.stop(0);
         }
     }
+
+    @Test
+    void templatesDraftPrintsLinesPerDayChronicShareAndSuppressionsWithNotMeasuredWords(@TempDir Path home) throws Exception {
+        String bg = "t" + "0".repeat(30) + "1";
+        String none = "t" + "0".repeat(30) + "2";
+        String unread = "t" + "0".repeat(30) + "3";
+        // a vocabulary form may hold braces and brackets: rows are cut by template id, never by brace
+        String json = "{\"templates\":["
+                + "{\"template_id\":\"" + bg + "\",\"template_text\":\"kernel: {<*>} [x] link is down\",\"lines_per_day\":34.3,"
+                + "\"lines_per_day_state\":\"OK\",\"stat_devices\":40,\"chronic_devices\":3,\"chronic_share\":0.075,"
+                + "\"chronic_state\":\"OK\",\"active_suppressions\":2,\"suppressions_state\":\"OK\"},"
+                + "{\"template_id\":\"" + none + "\",\"template_text\":\"service <*> restarted\",\"lines_per_day\":null,"
+                + "\"lines_per_day_state\":\"NOT_MEASURED\",\"stat_devices\":0,\"chronic_devices\":0,\"chronic_share\":null,"
+                + "\"chronic_state\":\"NO_BASELINE\",\"active_suppressions\":0,\"suppressions_state\":\"OK\"},"
+                + "{\"template_id\":\"" + unread + "\",\"template_text\":\"sshd: login failed\",\"lines_per_day\":null,"
+                + "\"lines_per_day_state\":\"NOT_MEASURED\",\"stat_devices\":null,\"chronic_devices\":null,\"chronic_share\":null,"
+                + "\"chronic_state\":\"NOT_MEASURED\",\"active_suppressions\":null,\"suppressions_state\":\"NOT_MEASURED\"}]}";
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            byte[] out = json.getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        PrintStream original = System.out;
+        ByteArrayOutputStream captured = new ByteArrayOutputStream();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            System.setOut(new PrintStream(captured, true, StandardCharsets.UTF_8));
+            assertEquals(0, cli.run(new String[] {"log-templates-draft", "cat-2"}));
+        } finally {
+            System.setOut(original);
+            server.stop(0);
+        }
+        String out = captured.toString(StandardCharsets.UTF_8);
+        assertTrue(out.contains(bg + "  lines/day 34.3 | chronic 3 of 40 devices, 8 % | suppressed 2"), out);
+        assertTrue(out.contains(none + "  lines/day not measured | chronic no baseline | suppressed 0"), out);
+        assertTrue(out.contains(unread + "  lines/day not measured | chronic not measured | suppressed not measured"), out);
+    }
 }
