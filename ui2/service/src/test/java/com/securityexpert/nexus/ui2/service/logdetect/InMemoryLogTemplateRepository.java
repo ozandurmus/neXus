@@ -170,6 +170,31 @@ class InMemoryLogTemplateRepository implements LogTemplateRepository {
         return out;
     }
 
+    /** Set to make {@link #templateStatAggregates} fail, as a failing read would. */
+    public boolean failStatAggregates;
+
+    @Override
+    public Map<String, TemplateStatAggregate> templateStatAggregates(String version, int minUsableDays, double chronicPresenceShare) {
+        if (failStatAggregates) throw new IllegalStateException("stat aggregate read failed");
+        Map<String, java.util.Set<String>> devices = new TreeMap<>();
+        Map<String, java.util.Set<String>> chronic = new TreeMap<>();
+        Map<String, long[]> sums = new TreeMap<>();
+        for (DeviceStatRow s : stats.getOrDefault(version, List.of())) {
+            if (!"ALL".equals(s.segment())) continue;
+            devices.computeIfAbsent(s.templateId(), k -> new java.util.TreeSet<>()).add(s.deviceId());
+            if (s.usableDays() >= minUsableDays && s.presenceShare() >= chronicPresenceShare) {
+                chronic.computeIfAbsent(s.templateId(), k -> new java.util.TreeSet<>()).add(s.deviceId());
+            }
+            long[] sum = sums.computeIfAbsent(s.templateId(), k -> new long[2]);
+            sum[0] += s.lineCount();
+            sum[1] += s.usableDays();
+        }
+        Map<String, TemplateStatAggregate> out = new TreeMap<>();
+        devices.forEach((id, d) -> out.put(id, new TemplateStatAggregate(id, d.size(),
+                chronic.getOrDefault(id, java.util.Set.of()).size(), sums.get(id)[0], sums.get(id)[1])));
+        return out;
+    }
+
     @Override
     public List<PendingChunk> pendingChunks(String version, String rules, String normaliser, Collection<String> sources, int limit) {
         onlineCalls++;

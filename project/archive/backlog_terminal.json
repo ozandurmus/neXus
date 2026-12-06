@@ -297,6 +297,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 6.3",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__catalog_template_stats",
+      "category": "engineering",
+      "title": "Log detection: template catalog rows show lines per day, chronic share and active suppressions (design section 9)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
+      "note": ""
     }
   ]
 }
