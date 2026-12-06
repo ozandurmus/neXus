@@ -306,6 +306,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_i13_check_point",
+      "category": "policy",
+      "title": "ROU: Insight I13 (unused member in a used rule) evaluated for Check Point packages from the usage ledger",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 7.1, 12 (I13), ROU-L9",
+      "note": ""
     }
   ]
 }
