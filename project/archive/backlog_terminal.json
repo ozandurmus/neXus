@@ -1467,6 +1467,15 @@
       "priority": "P1",
       "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 13 (FROZEN) rule detail; PO priority 1 (2026-11-30 23:25); L10 firewall-team check",
       "note": ""
+    },
+    {
+      "id": "failover_controlled_execution__history_csv",
+      "category": "ui2",
+      "title": "Failover history: export a unit's runs (kind, state, outcome in words, stop severity, incident, resume) as CSV for every vendor",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 5 (2026-11-30 23:25): failover screens working for every vendor; FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md section 8; CP/PAN contracts run view",
+      "note": ""
     }
   ]
 }
