@@ -25,6 +25,7 @@ final class InMemoryRouLedger implements RouLedgerRepository {
     final Map<String, RuleRecord> rules = new LinkedHashMap<>();
     final Map<MemberFact, Object[]> members = new LinkedHashMap<>(); // {since, removedOn}
     final List<GatewayAlias> aliases = new ArrayList<>();
+    final Map<String, List<CoverageRow>> coverageRows = new LinkedHashMap<>(); // "scope|day" -> the day's rows
     final List<String> actors = new ArrayList<>();
     final List<LocalDate> coverageClearedDays = new ArrayList<>();
     int putCalls;
@@ -149,8 +150,11 @@ final class InMemoryRouLedger implements RouLedgerRepository {
     }
     @Override public List<GatewayAlias> aliases(String scope) { return aliases.stream().filter(a -> a.scope().equals(scope)).toList(); }
 
-    @Override public void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows) { throw new UnsupportedOperationException(); }
-    @Override public List<CoverageRow> coverage(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
+    @Override public void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows) { coverageRows.put(scope + "|" + day, List.copyOf(rows)); }
+    @Override public List<CoverageRow> coverage(String scope, String ruleKey) {
+        return coverageRows.entrySet().stream().filter(e -> e.getKey().startsWith(scope + "|")).flatMap(e -> e.getValue().stream())
+            .filter(r -> r.ruleKey().equals(ruleKey)).sorted(Comparator.comparing(CoverageRow::day)).toList();
+    }
     @Override public List<StoredValueSet> valueSets(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
     @Override public FoldResult fold(String actor, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }
     @Override public RetentionResult retain(String actor, Instant now, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }

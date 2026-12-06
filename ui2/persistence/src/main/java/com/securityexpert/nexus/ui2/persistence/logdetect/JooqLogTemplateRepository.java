@@ -301,6 +301,24 @@ public final class JooqLogTemplateRepository implements LogTemplateRepository {
         return out;
     }
 
+    @Override
+    public Map<String, TemplateStatAggregate> templateStatAggregates(String catalogVersion, int minUsableDays,
+            double chronicPresenceShare) {
+        Map<String, TemplateStatAggregate> out = new TreeMap<>();
+        transactions.inTransaction(dsl -> {
+            dsl.fetch("select template_id, count(distinct device_id) as stat_devices, "
+                    + "count(distinct device_id) filter (where usable_days >= {1} and presence_share >= cast({2} as numeric)) "
+                    + "as chronic_devices, coalesce(sum(line_count), 0) as lines, coalesce(sum(usable_days), 0) as usable "
+                    + "from log_template_device_stat where catalog_version = {0} and segment = 'ALL' group by template_id",
+                    catalogVersion, minUsableDays, Double.toString(chronicPresenceShare))
+                    .forEach(r -> out.put(r.get("template_id", String.class), new TemplateStatAggregate(
+                            r.get("template_id", String.class), r.get("stat_devices", Long.class).intValue(),
+                            r.get("chronic_devices", Long.class).intValue(), r.get("lines", Long.class), r.get("usable", Long.class))));
+            return null;
+        });
+        return out;
+    }
+
     // ------------------------------------------------------------ online
 
     @Override
