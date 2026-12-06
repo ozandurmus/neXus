@@ -160,6 +160,27 @@ export function inferScriptKindFromExtension(fileNameOrName: string): ExtensionK
   return { kind: null, isBatOrCmd: false, isPs1: false, unsupportedExtension: ext };
 }
 
+/** True for the extensions the screens still refuse before the request: .bat, .cmd (contract) and .ps1 (not installed). */
+export function isRefusedExtension(inference: ExtensionKindInference): boolean {
+  return inference.isBatOrCmd || inference.isPs1;
+}
+
+/**
+ * The extension (without the dot) when it is not a script extension and not a refused one; null otherwise. Such a file is
+ * accepted when the operator names the kind (PO 2026-11-18, only a technical impossibility is refused).
+ */
+export function unknownExtensionOf(inference: ExtensionKindInference): string | null {
+  if (isRefusedExtension(inference) || inference.kind) return null;
+  return inference.unsupportedExtension;
+}
+
+/** The caption shown instead of a refusal for an unknown extension; `fixedKind` is set on the new-version form. */
+export function unknownExtensionCaption(extension: string, fixedKind?: string): string {
+  return fixedKind
+    ? `The extension .${extension} is not a script extension: the kind of this script (${fixedKind}) decides how the version runs.`
+    : `The extension .${extension} is not a script extension: the kind you choose decides how the script runs.`;
+}
+
 export function stemFromFileName(fileName: string): string {
   const trimmed = fileName.trim().replace(/\\/g, "/");
   const base = trimmed.includes("/") ? trimmed.slice(trimmed.lastIndexOf("/") + 1) : trimmed;

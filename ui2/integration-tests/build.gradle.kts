@@ -69,6 +69,11 @@ tasks.withType<Test>().configureEach {
     // The HTTP characterization golden records Content-Language: pin the JVM locale so CI (C.UTF-8 -> "en") and
     // workstations ("en-US"/"tr-TR") record the same surface (2026-11-16).
     jvmArgs("-Duser.language=en", "-Duser.country=US", "-Duser.timezone=UTC")
+    // No test here talks to the compliance service. Without this the application resolves its cluster DNS name
+    // (ui2-compliance.ui2.svc.cluster.local) on every compliance health or evaluate call; on a host or pod with a slow
+    // or unreachable resolver each lookup waits, and the aiview sweeps' compliance requests add those waits up (found
+    // while chasing the sweep's 60 s read timeouts, 2026-12-06). A closed loopback port is refused at once everywhere.
+    environment("OVERWATCH_COMPLIANCE_SERVICE_URL", "http://127.0.0.1:9")
     testLogging {
         exceptionFormat = org.gradle.api.tasks.testing.logging.TestExceptionFormat.FULL
         showCauses = true

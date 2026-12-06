@@ -58,6 +58,7 @@ final class ScriptCli {
         System.out.println("             [--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>]");
         System.out.println("             [--run-as <actor>] [--script-id <id>]");
         System.out.println("  script-version-add <scriptId> <file> [--kind <kind>] [--credential-refs <ref1,ref2,...|none>]");
+        System.out.println("             a file with an unknown extension (run.v2, backup.txt) needs --kind on script-add");
         System.out.println("  script-set <scriptId> [--schedule <cron|clear>] [--enabled <true|false|on|off>] [--timeout <seconds>]");
         System.out.println("             [--egress <host:port,...|none>] [--notify <syslog|smtp|both|none>]");
         System.out.println("             [--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>]");

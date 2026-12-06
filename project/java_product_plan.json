@@ -498,6 +498,7 @@
     "policy_collection_gaps__pre12_widen_po": "java_feature",
     "policy_collection_gaps__objects_cli_schedule_state": "java_feature",
     "policy_collection_gaps__lookup_skips_proven_expired": "java_feature",
+    "policy_collection_gaps__schedule_status_unknown_zone": "java_feature",
     "policy_collection_gaps__object_duplicate_sets": "java_feature",
     "verify_first_scheduled_mds_export_and_asa_saved_state__asa_counts_run": "agent_operations",
     "policy_change_event_trigger__fact_check": "java_feature",
@@ -627,7 +628,8 @@
     "policy_change_event_trigger__pilot_and_limits_screen": "java_feature",
     "policy_change_event_trigger__receiver_settings_screen": "java_feature",
     "log_detection__devices_log_filter": "java_feature",
-    "policy_time_objects__fleet_hygiene_csv": "java_feature"
+    "policy_time_objects__fleet_hygiene_csv": "java_feature",
+    "script_execution_module__unknown_extension_explicit_kind": "java_feature"
   },
   "converted_lessons": [
     {

@@ -48,8 +48,10 @@ import org.junit.jupiter.api.Test;
  *
  * <p>Design pinned here (not a defect): an end or window edge is inclusive (an instant exactly at it is still inside), "expired"
  * is strictly after the end; with a known timezone a wall-clock text is read in that zone, a daylight-saving gap reads
- * forward by the gap length and an overlap reads as the earlier instant; a schedule that has no timezone evidence reads its
- * wall-clock texts as UTC, is "expired" only more than 26 hours past the end and "unknown" in between; a recurring window
+ * forward by the gap length and an overlap reads as the earlier instant; a schedule that has no timezone evidence is "expired"
+ * only more than 26 hours past the end and "unknown" in between, and is "active" or "upcoming" only when the same word comes out
+ * for every device offset from UTC-12:00 to UTC+14:00 in 15 minute steps (Q19 option A: otherwise "unknown", the zone is the reason;
+ * an explicit-offset text is an exact instant and never depends on the candidate); a recurring window
  * crossing midnight (from after to) is "unknown"; a window with from after to, an unreadable window or no window of a
  * recurring schedule makes the status inside the stored bounds "unknown" whatever any other window says. Open questions
  * for the Product Owner are the tests named {@code OBSERVED_...}.
@@ -124,7 +126,9 @@ class PolicyScheduleOracleTest {
             int h = Integer.parseInt(t.substring(0, 2)), m = Integer.parseInt(t.substring(3, 5)), s = t.length() > 5 ? Integer.parseInt(t.substring(6, 8)) : 0;
             return h < 24 && m < 60 && s < 60 ? h * 3600 + m * 60 + s : null;
         }
-        static ZoneRules rules(Spec s) { return ZoneId.of(s.zone()).getRules(); }
+        private static final Map<String, ZoneRules> RULES = new java.util.concurrent.ConcurrentHashMap<>();
+        /** The rules of the spec's zone, read once per zone id (the 105 candidate offsets are looked up for every probe). */
+        static ZoneRules rules(Spec s) { return RULES.computeIfAbsent(s.zone(), z -> ZoneId.of(z).getRules()); }
 
         static boolean windowsMalformed(Spec s, ZoneRules r) {
             for (Win w : s.wins()) {
@@ -162,6 +166,22 @@ class PolicyScheduleOracleTest {
                         && (w.monthDays().isEmpty() || w.monthDays().contains(now.getDayOfMonth()))
                         && clock(w.hStart()) <= sod && sod <= clock(w.hEnd())) return "active";
             return "upcoming";
+        }
+
+        /** The 105 device offsets (-12:00 to +14:00, 15 minute steps) a wall-clock text of an unknown zone could stand for. */
+        static List<String> candidateZones() {
+            List<String> out = new ArrayList<>();
+            for (int sec = -12 * 3600; sec <= 14 * 3600; sec += 900) out.add(ZoneOffset.ofTotalSeconds(sec).getId());
+            return out;
+        }
+        /** The answer with no timezone evidence and whether the candidates alone caused an "unknown". */
+        record ZoneAnswer(String word, boolean zoneOnly) {}
+        /** The UTC reading, kept for anything but active/upcoming, else only when all 105 candidates give the same word (otherwise "unknown", zone only). */
+        static ZoneAnswer unknownZone(Spec s, long p) {
+            String base = status(s, p);
+            if (s.known() || !(base.equals("active") || base.equals("upcoming"))) return new ZoneAnswer(base, false);
+            for (String z : candidateZones()) if (!status(new Spec(s.kind(), s.start(), s.end(), s.wins(), z, false), p).equals(base)) return new ZoneAnswer("unknown", true);
+            return new ZoneAnswer(base, false);
         }
 
         static boolean expiring(Spec s, long p) {
@@ -315,6 +335,12 @@ class PolicyScheduleOracleTest {
             }
         }
         for (long e : edges) { out.add(e); out.add(e - 1); out.add(e + 1); }
+        // No timezone evidence: the candidate offsets move every wall-clock edge by up to -14 h / +12 h, so probe both sides of each of those shifts too.
+        if (!s.known()) for (int n = 0; n < 6 && !edges.isEmpty(); n++) {
+            long e = edges.get(rnd.nextInt(edges.size()));
+            long x = new long[] {12 * H, -12 * H, 14 * H, -14 * H}[rnd.nextInt(4)];
+            out.add(e + x); out.add(e + x - 1); out.add(e + x + 1);
+        }
         for (int i = 0; i < 6; i++) out.add(mid + rnd.nextInt(30 * (int) D) - 15 * D);
         out.add(Instant.parse("2020-01-01T00:00:00Z").getEpochSecond()); out.add(Instant.parse("2040-01-01T00:00:00Z").getEpochSecond());
         return out;
@@ -363,7 +389,17 @@ class PolicyScheduleOracleTest {
                 }
                 if (!Ref.shapeSoundBounds(spec)) assertTrue(!status.equals("active") && !status.equals("always") && !status.equals("expired"), "contradictory bounds: " + label);
                 // (3) completeness: exactly the reference (an unknown timezone reads its wall-clock texts as UTC: see the OBSERVED_ tests)
-                assertEquals(Ref.status(spec, p), status, label);
+                var answer = Ref.unknownZone(spec, p);
+                assertEquals(answer.word(), status, label);
+                if (status.equals("unknown") || probesTotal % 6 == 0) assertEquals(answer.zoneOnly(), schedule.zoneOnlyUnknown(now), label);
+                // The candidate rule is sound: a definite active/upcoming of an unknown zone is the word of every known zone it could be (every 7th offset, extremes included).
+                if (!spec.known() && (status.equals("active") || status.equals("upcoming")) && probesTotal % 4 == 0) {
+                    List<String> zones = Ref.candidateZones();
+                    TreeSet<Integer> sample = new TreeSet<>(List.of(zones.size() - 1));
+                    for (int zi = 0; zi < zones.size(); zi += 7) sample.add(zi);
+                    for (int zi : sample)
+                        assertEquals(status, Ref.status(new Spec(spec.kind(), spec.start(), spec.end(), spec.wins(), zones.get(zi), true), p), "wrong in zone " + zones.get(zi) + ": " + label);
+                }
                 // (4) expiring
                 assertEquals(Ref.expiring(spec, p), expiring, label);
                 if (status.equals("expired")) assertFalse(expiring, "expired is never expiring: " + label);
@@ -425,6 +461,7 @@ class PolicyScheduleOracleTest {
                 for (long p : sweep) {
                     String st = schedule.status(Instant.ofEpochSecond(p));
                     int r = switch (st) { case "upcoming" -> 0; case "active" -> 1; case "unknown" -> 2; case "expired" -> 3; default -> -1; };
+                    if (r == 2 && !known) continue;   // an unknown zone leaves a zone-spread "unknown" band around the start and end: only definite words are ordered
                     assertTrue(r >= rank, "went back from rank " + rank + " to " + st + " at " + Instant.ofEpochSecond(p) + " " + s);
                     assertTrue(known ? r != 2 : r >= 0, st + " " + s);
                     rank = r; sawExpired |= r == 3;
@@ -457,7 +494,9 @@ class PolicyScheduleOracleTest {
 
     @Test void anEndOfUnknownTimezoneExpiresOnlyMoreThan26HoursPastIt() {
         var s = oneTime(null, "2026-10-05T12:00", "UTC", false);
-        assertEquals("active", s.status(at("2026-10-05T12:00:00Z")));
+        assertEquals("active", s.status(at("2026-10-04T22:00:00Z")));       // before the end in every zone (UTC+14 reads it as 22:00Z the day before)
+        assertEquals("unknown", s.status(at("2026-10-04T22:00:01Z")));      // a zone ahead of UTC has passed the end, the margin does not yet prove it
+        assertEquals("unknown", s.status(at("2026-10-05T12:00:00Z")));      // formerly "active": the UTC reading of the end
         assertEquals("unknown", s.status(at("2026-10-05T12:00:01Z")));
         assertEquals("unknown", s.status(at("2026-10-06T14:00:00Z")));    // exactly 26 h
         assertEquals("expired", s.status(at("2026-10-06T14:00:01Z")));
@@ -516,6 +555,40 @@ class PolicyScheduleOracleTest {
         }
         assertEquals("unknown", oneTime(null, null, "UTC", true).status(null));
         assertFalse(oneTime(null, "2026-12-02T00:00:00Z", "UTC", true).expiring(null));
+    }
+
+    // ---------------------------------------------------------------- cost of the candidate rule
+
+    private static final java.lang.management.ThreadMXBean CPU = java.lang.management.ManagementFactory.getThreadMXBean();
+
+    /** Minimum thread CPU time (wall clock where the JVM cannot report it) of {@code samples} runs: a busy host can only stretch a sample. */
+    private static long minNanos(int samples, Runnable work) {
+        boolean cpu = CPU.isCurrentThreadCpuTimeSupported();
+        if (cpu && !CPU.isThreadCpuTimeEnabled()) CPU.setThreadCpuTimeEnabled(true);
+        long min = Long.MAX_VALUE;
+        for (int i = 0; i < samples; i++) {
+            long t0 = cpu ? CPU.getCurrentThreadCpuTime() : System.nanoTime();
+            work.run();
+            min = Math.min(min, (cpu ? CPU.getCurrentThreadCpuTime() : System.nanoTime()) - t0);
+        }
+        return min;
+    }
+
+    /** An offset-dependent answer is found on the first two or three evaluations, so 10,000 calls cost a small multiple of the known-zone case (CPU-time ratio, never a wall-clock bound). */
+    @Test void anOffsetDependentRecurringAnswerCostsAFewEvaluationsNotOneHundredAndFive() {
+        var window = List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00"));
+        var unknownZone = new PolicySchedule("recurring", null, null, window, "UTC", false);
+        var knownZone = new PolicySchedule("recurring", null, null, window, "UTC", true);
+        Instant[] probes = new Instant[10_000];
+        for (int i = 0; i < probes.length; i++) probes[i] = Instant.parse("2026-10-02T00:00:00Z").plusSeconds(i * 331L);
+        int[] unknowns = {0};
+        Runnable known = () -> { for (Instant p : probes) knownZone.status(p); };
+        Runnable unknown = () -> { int n = 0; for (Instant p : probes) if (unknownZone.status(p).equals("unknown")) n++; unknowns[0] = n; };
+        known.run(); unknown.run();   // warm-up
+        long knownNanos = minNanos(5, known), unknownNanos = minNanos(5, unknown);
+        assertTrue(unknowns[0] >= probes.length * 9 / 10, "most probes of an 08:00-18:00 window are zone dependent: " + unknowns[0]);
+        double ratio = (double) unknownNanos / Math.max(1, knownNanos);
+        assertTrue(ratio < 15.0, "offset-dependent status cost " + String.format("%.1f", ratio) + "x the known-zone case (105 evaluations would be ~100x)");
     }
 
     // ---------------------------------------------------------------- (6) date
@@ -621,25 +694,87 @@ class PolicyScheduleOracleTest {
 
     // ---------------------------------------------------------------- OBSERVED: open questions for the Product Owner
 
+    // ---------------------------------------------------------------- Q19 option A: no timezone evidence (R-02, R-03)
+
     /**
-     * OBSERVED. A recurring schedule has no timezone evidence (Check Point and Panorama store none): its windows are read as
-     * UTC wall clock, so "active" at 09:00Z is claimed for a 08:00-18:00 window although the device clock may be another
-     * zone. Question for the PO: should an unknown timezone make a recurring status "unknown" inside the stored bounds?
+     * R-02 flipped. A recurring schedule has no timezone evidence (Check Point and Panorama store none): a 08:00-18:00 window is
+     * neither "active" nor "upcoming" at any instant, because some candidate offset disagrees. With a known zone it is exact.
      */
-    @Test void OBSERVED_unknownTimezoneRecurringWindowIsEvaluatedAsUtcWallClock() {
-        var daily = new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00")), "UTC", false);
-        assertEquals("active", daily.status(at("2026-10-02T09:00:00Z")));
-        assertEquals("upcoming", daily.status(at("2026-10-02T19:00:00Z")));
+    @Test void unknownTimezoneRecurringWindowIsUnknownBecauseTheZoneDecidesIt() {
+        var window = List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00"));
+        var daily = new PolicySchedule("recurring", null, null, window, "UTC", false);
+        var known = new PolicySchedule("recurring", null, null, window, "UTC", true);
+        for (String t : new String[] {"2026-10-02T00:00:00Z", "2026-10-02T09:00:00Z", "2026-10-02T12:00:00Z", "2026-10-02T19:00:00Z", "2026-10-02T23:59:59Z"}) {
+            assertEquals("unknown", daily.status(at(t)), t);
+            assertTrue(daily.zoneOnlyUnknown(at(t)), t);
+            assertFalse(known.zoneOnlyUnknown(at(t)), t);
+        }
+        assertEquals("active", known.status(at("2026-10-02T09:00:00Z")));
+        assertEquals("upcoming", known.status(at("2026-10-02T19:00:00Z")));
     }
 
     /**
-     * OBSERVED. With an unknown timezone a wall-clock start is read as UTC, so a one-time schedule is "active" or "upcoming"
-     * by that reading although a zone far from UTC could be on the other side of the start. Only "expired" carries the 26 hour margin.
+     * R-03 flipped. A wall-clock start with an unknown timezone is "upcoming" or "active" only when every offset from UTC-12:00
+     * to UTC+14:00 agrees: the start instants span -12 h to +14 h around the UTC reading, so the answer is "unknown" in between.
      */
-    @Test void OBSERVED_unknownTimezoneWallClockStartIsReadAsUtc() {
+    @Test void unknownTimezoneWallClockStartIsUnknownWithinTheOffsetSpread() {
         var s = oneTime("2026-10-05T00:00", null, "UTC", false);
-        assertEquals("upcoming", s.status(at("2026-10-04T23:59:59Z")));
-        assertEquals("active", s.status(at("2026-10-05T00:00:00Z")));
+        // the start is 2026-10-04T10:00Z in UTC+14 and 2026-10-05T12:00Z in UTC-12
+        assertEquals("upcoming", s.status(at("2026-10-04T09:59:59Z")));
+        assertEquals("unknown", s.status(at("2026-10-04T10:00:00Z")));
+        assertEquals("unknown", s.status(at("2026-10-05T00:00:00Z")));      // formerly "active"
+        assertEquals("unknown", s.status(at("2026-10-05T11:59:59Z")));
+        assertEquals("active", s.status(at("2026-10-05T12:00:00Z")));
+        assertTrue(s.zoneOnlyUnknown(at("2026-10-05T00:00:00Z")));
+        assertFalse(s.zoneOnlyUnknown(at("2026-10-04T09:59:59Z")));
+        assertFalse(s.zoneOnlyUnknown(at("2026-10-05T12:00:00Z")));
+    }
+
+    @Test void aOneTimeStartThreeDaysAwayIsDefiniteEvenWithoutAZone() {
+        var s = oneTime("2026-10-05T00:00", null, "UTC", false);
+        assertEquals("upcoming", s.status(at("2026-10-02T00:00:00Z")));     // 3 days ahead
+        assertEquals("active", s.status(at("2026-10-08T00:00:00Z")));       // 3 days behind
+        assertEquals("unknown", s.status(at("2026-10-04T18:00:00Z")));      // inside the +-26 h spread of the start
+        assertEquals("unknown", s.status(at("2026-10-05T06:00:00Z")));
+        assertEquals("upcoming", s.status(at("2026-10-03T21:59:59Z")));     // before UTC+14's reading of the start (10-04T10:00Z)
+        assertEquals("active", s.status(at("2026-10-06T00:00:00Z")));       // after UTC-12's reading of the start (10-05T12:00Z)
+        assertFalse(s.zoneOnlyUnknown(at("2026-10-02T00:00:00Z")));
+        assertFalse(s.zoneOnlyUnknown(at("2026-10-08T00:00:00Z")));
+        assertTrue(s.zoneOnlyUnknown(at("2026-10-04T18:00:00Z")));
+        var knownZone = oneTime("2026-10-05T00:00", null, "UTC", true);
+        assertEquals("active", knownZone.status(at("2026-10-05T00:00:00Z")));
+        assertFalse(knownZone.zoneOnlyUnknown(at("2026-10-05T00:00:00Z")));
+    }
+
+    @Test void aBoundWithAnExplicitOffsetIsAnExactInstantWithoutAZone() {
+        for (String start : new String[] {"2026-10-05T00:00:00Z", "2026-10-05T03:00:00+03:00"}) {
+            var s = oneTime(start, null, "UTC", false);
+            assertEquals("upcoming", s.status(at("2026-10-04T23:59:59Z")), start);
+            assertEquals("active", s.status(at("2026-10-05T00:00:00Z")), start);
+            assertFalse(s.zoneOnlyUnknown(at("2026-10-05T00:00:00Z")), start);
+        }
+        var bothOffsets = new PolicySchedule("one-time", "2026-10-01T00:00:00Z", "2026-10-05T00:00:00Z",
+                List.of(new PolicySchedule.Window(List.of(), List.of(), "2026-10-02T00:00:00Z", "2026-10-03T00:00:00Z")), "UTC", false);
+        assertEquals("active", bothOffsets.status(at("2026-10-02T12:00:00Z")));
+        assertEquals("upcoming", bothOffsets.status(at("2026-10-03T12:00:00Z")));
+        // an offsetless window next to offset bounds is zone dependent again
+        var mixed = new PolicySchedule("one-time", "2026-10-01T00:00:00Z", "2026-10-05T00:00:00Z",
+                List.of(new PolicySchedule.Window(List.of(), List.of(), "2026-10-02T00:00", "2026-10-03T00:00")), "UTC", false);
+        assertEquals("unknown", mixed.status(at("2026-10-02T12:00:00Z")));
+        assertTrue(mixed.zoneOnlyUnknown(at("2026-10-02T12:00:00Z")));
+        assertEquals("upcoming", mixed.status(at("2026-10-01T05:00:00Z")));  // inside the bounds, before the window in every zone (UTC+14 starts it at 10-01T10:00Z)
+    }
+
+    @Test void aDailyWindowOfTheWholeDayStaysAPinnedCaseAndIsDefiniteInEveryZone() {
+        // R-05 pin: 00:00-23:59 leaves 23:59:01-23:59:59 outside. Offsets are whole quarter hours, so the gap is hit at second :00-:59 of
+        // minutes :59, :14, :29 and :44 of the UTC clock only by some candidates: those instants are unknown, every other one is definite.
+        var daily = new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "00:00", "23:59")), "UTC", false);
+        var known = new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "00:00", "23:59")), "UTC", true);
+        assertEquals("upcoming", known.status(at("2026-10-02T23:59:30Z")));
+        assertEquals("active", daily.status(at("2026-10-02T12:00:00Z")));     // no candidate reads :00 of a quarter hour as the last minute of the day
+        assertEquals("active", known.status(at("2026-10-02T23:59:00Z")));
+        assertEquals("unknown", daily.status(at("2026-10-02T23:59:30Z")));    // offset 0 reads the gap, +15 min reads 00:14:30
+        assertEquals("unknown", daily.status(at("2026-10-02T12:14:30Z")));    // UTC+11:45 reads it as 23:59:30 (inside the gap) while UTC reads 12:14:30
     }
 
     /**
