@@ -15,6 +15,7 @@ import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
 import { Timestamp } from "../../shell/Timestamp";
 import { useFetchOnMount } from "../../shell/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
+import { LogBacktestCard } from "./LogBacktestCard";
 import {
   STATE_WORDS,
   UNKNOWN_WORD,
@@ -158,6 +159,7 @@ export function LogDetectionPipelinePanel() {
           </Typography>
         )}
       </Stack>
+      <LogBacktestCard />
     </Stack>
   );
 }

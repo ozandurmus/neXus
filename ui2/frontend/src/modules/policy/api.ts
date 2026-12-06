@@ -996,3 +996,20 @@ export interface RuleUsageLedgerCalendar {
 export function getRuleUsageLedgerCalendar(policy: string, days: number): Promise<RuleUsageLedgerCalendar> {
   return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/calendar?days=${encodeURIComponent(String(days))}`, "GET");
 }
+
+/**
+ * The evidence readiness of one policy (amendment D1, 6.4, 13): how many rules reached the covered days that unlock removal proposals, how many are
+ * under observation and why the rest cannot count. Counts, one stored date and closed words; an UNKNOWN answer carries its reason and no count.
+ * Only the word COVERED counts as a covered day (`countedWords`).
+ */
+export type RuleUsageLedgerReadinessReason = "SNAPSHOT_UNREADABLE" | "LEDGER_UNREADABLE" | "POLICY_TOO_LARGE";
+export type RuleUsageLedgerNotKeyedWord = "NO_STABLE_KEY" | "SHARED_KEY" | "ASA_NOT_KEYED";
+export interface RuleUsageLedgerReadinessKnown {
+  state: "KNOWN"; rulesInPolicy: number; ready: number; underObservation: number; noCoveredDay: number;
+  noCoveredDayByLatestWord: Record<Exclude<RuleCoverageWord, "COVERED">, number>; noLedgerDays: number; notKeyed: number;
+  notKeyedReasons: Record<RuleUsageLedgerNotKeyedWord, number>; rulesSeenInLogs: number; coveredDayThreshold: number; newestLedgerDay: string | null; countedWords: string[];
+}
+export type RuleUsageLedgerReadiness = RuleUsageLedgerReadinessKnown | { state: "UNKNOWN"; reason: RuleUsageLedgerReadinessReason };
+export function getRuleUsageLedgerReadiness(policy: string): Promise<RuleUsageLedgerReadiness> {
+  return call(`/api/v2/policy/policies/${encodeURIComponent(policy)}/rule-usage-ledger/readiness`, "GET");
+}

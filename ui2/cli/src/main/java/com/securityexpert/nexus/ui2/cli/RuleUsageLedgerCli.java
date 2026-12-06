@@ -16,7 +16,7 @@ import java.util.UUID;
 
 /**
  * CLI parity for the rule object usage ledger screen. Table driven commands (rou-ledger, rou-ledger-aliases, rou-ledger-alias-confirm,
- * rou-ledger-alias-remove, rou-ledger-upload, rou-ledger-upload-delete) mirror every route of {@code RuleUsageLedgerController}; the
+ * rou-ledger-alias-remove, rou-ledger-upload, rou-ledger-upload-delete) mirror every route of {@code RuleUsageLedgerController}, and rou-ledger-readiness the route of {@code RuleUsageLedgerReadinessController}; the
  * day upload below is the multi-file queue.
  *
  * <p>CLI parity for the day upload of the rule object usage ledger ({@code RuleUsageLedgerController}, standing directive
@@ -59,6 +59,8 @@ final class RuleUsageLedgerCli {
 
     private static final List<Command> COMMANDS = List.of(
             new Command("rou-ledger", "GET", BASE, NONE, "the days held (counts, dates, closed words; uploads of each day with their ids) and what you may manage"),
+            new Command("rou-ledger-readiness", "GET", BASE + "/readiness", NONE,
+                    "the evidence readiness of a policy: rules with 90 or more covered days, under observation, with no covered day, with no log day, not tied to the ledger (counts and closed words; UNKNOWN carries a reason only)"),
             new Command("rou-ledger-aliases", "GET", BASE + "/gateway-aliases", NONE, "the confirmed gateway aliases of a policy (aiview gets the count only)"),
             new Command("rou-ledger-alias-confirm", "POST", BASE + "/gateway-aliases", new String[] {"logValue", "deviceId"},
                     "confirm that a log gateway value is an enrolled device of the policy (security_admin)"),

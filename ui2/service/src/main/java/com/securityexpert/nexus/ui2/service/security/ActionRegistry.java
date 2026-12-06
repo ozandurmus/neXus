@@ -84,6 +84,8 @@ public final class ActionRegistry {
     public static final String LOG_DETECTION_SETTINGS_WRITE = "log_detection_settings_write";
     /** Log detection engine P1 (design section 7.3): acknowledges one log finding; operation_admin and security_admin, audited, never aiview. */
     public static final String LOG_FINDING_ACKNOWLEDGE = "log_finding_acknowledge";
+    /** The backtest replay of the log detection engine (design 6.2, 6.3): a heavy read that stores nothing; operation_admin and security_admin, never aiview or viewer. */
+    public static final String LOG_BACKTEST_READ = "log_backtest_read";
     /** Confirm or reject a proposed Check Point fix rule (ADVISORY_MATCHING_CONTRACT.md A.9): security_admin only. */
     public static final String ADVISORY_FIX_RULE_DECIDE = "advisory_fix_rule_decide";
     /** Log detection engine (design section 7.3): suppresses a finding rule on a list of devices with a reason and an expiry of at most 90 days; security_admin, audited, never aiview. */
@@ -475,6 +477,8 @@ public final class ActionRegistry {
         register(new ActionDescriptor(LOG_DETECTION_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_DETECTION_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_ACKNOWLEDGE, true, Optional.of(RoleToken.OPERATION_ADMIN),
+                java.util.Set.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(LOG_BACKTEST_READ, true, Optional.of(RoleToken.OPERATION_ADMIN),
                 java.util.Set.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(ADVISORY_FIX_RULE_DECIDE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_SUPPRESS, true, Optional.of(RoleToken.SECURITY_ADMIN)));

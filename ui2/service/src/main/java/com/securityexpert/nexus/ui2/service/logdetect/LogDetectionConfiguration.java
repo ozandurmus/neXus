@@ -74,13 +74,14 @@ public class LogDetectionConfiguration {
 
     /** The catalog admin; the offline build runs on one daemon thread, one build at a time. */
     @Bean
-    public LogCatalogAdmin logCatalogAdmin(LogCatalogService catalogs, LogTemplateRepository templates) {
+    public LogCatalogAdmin logCatalogAdmin(LogCatalogService catalogs, LogTemplateRepository templates,
+            LogSuppressionRepository suppressions) {
         java.util.concurrent.ExecutorService executor = java.util.concurrent.Executors.newSingleThreadExecutor(r -> {
             Thread t = new Thread(r, "log-catalog-build");
             t.setDaemon(true);
             return t;
         });
-        return new LogCatalogAdmin(catalogs, templates, executor, Clock.systemUTC());
+        return new LogCatalogAdmin(catalogs, templates, suppressions, executor, Clock.systemUTC());
     }
 
     @Bean
@@ -153,6 +154,13 @@ public class LogDetectionConfiguration {
             }
             return facts;
         }, Clock.systemUTC());
+    }
+
+    /** The backtest replay of layer B: a dry run over stored evidence, compared with the stored findings; stores nothing. */
+    @Bean
+    public LogBacktestService logBacktestService(LogDetectionRepository findings, LogTemplateRepository templates,
+            LogDetectionP2Service p2) {
+        return new LogBacktestService(findings, templates, p2, Clock.systemUTC());
     }
 
     /** The pipeline status read (how far the indexer is, what it could not read); counts only. */

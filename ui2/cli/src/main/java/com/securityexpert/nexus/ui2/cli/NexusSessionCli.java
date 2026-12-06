@@ -154,7 +154,7 @@ final class NexusSessionCli {
         LogSuppressionCli.printUsage();
         System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
-        System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, reclassified mark); default 100, at most 500");
+        System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, lines per day, chronic share, active suppressions, reclassified mark); default 100, at most 500");
         System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
@@ -204,6 +204,7 @@ final class NexusSessionCli {
         JobsCli.printUsage();
         LifecycleCli.printUsage();
         LogPipelineCli.printUsage();
+        LogBacktestCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         LogTemplateCli.printUsage();
@@ -417,7 +418,11 @@ final class NexusSessionCli {
                 }
                 case "log-templates-draft" -> {
                     require(args, 2, "log-templates-draft <version> [source] [text-filter] [limit=N]");
-                    yield print(call("GET", LOG_DETECTION_SETTINGS + "/catalogs/" + opaque(args[1]) + "/templates" + draftTemplateQuery(args), null));
+                    HttpResponse<byte[]> response = call("GET", LOG_DETECTION_SETTINGS + "/catalogs/" + opaque(args[1]) + "/templates"
+                            + draftTemplateQuery(args), null);
+                    int exit = print(response);
+                    if (response.statusCode() / 100 == 2) LogTemplateCli.printCatalogStats(new String(response.body(), StandardCharsets.UTF_8));
+                    yield exit;
                 }
                 case "log-template-reclassify" -> {
                     require(args, 4, "log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"");
@@ -538,6 +543,8 @@ final class NexusSessionCli {
                     if (lifecycle != -1) yield lifecycle;
                     int logPipeline = new LogPipelineCli(this).run(args);
                     if (logPipeline != -1) yield logPipeline;
+                    int logBacktest = new LogBacktestCli(this).run(args);
+                    if (logBacktest != -1) yield logBacktest;
                     int scripts = new ScriptCli(this).run(args);
                     if (scripts != -1) yield scripts;
                     int staticRoute = new StaticRouteCli(this).run(args);

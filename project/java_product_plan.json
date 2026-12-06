@@ -558,6 +558,7 @@
     "rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_delete_day": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l8_evidence_readiness": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_coverage_day_strip": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_rule_detail": "java_feature",
@@ -631,7 +632,9 @@
     "policy_change_event_trigger__receiver_settings_screen": "java_feature",
     "log_detection__devices_log_filter": "java_feature",
     "policy_time_objects__fleet_hygiene_csv": "java_feature",
-    "script_execution_module__unknown_extension_explicit_kind": "java_feature"
+    "script_execution_module__unknown_extension_explicit_kind": "java_feature",
+    "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature",
+    "log_detection_p1_shadow_validation__backtest_replay_check": "java_feature"
   },
   "converted_lessons": [
     {
