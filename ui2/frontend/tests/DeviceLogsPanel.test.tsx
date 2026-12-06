@@ -231,7 +231,7 @@ describe("summary strip, source pills and side panel", () => {
     expect(screen.getByText("Unknown process")).toBeInTheDocument();
     expect(await screen.findByText(/2026-10-17 03:00:12 \(device time\)/)).toBeInTheDocument();
     expect(screen.getByText("Unexpected file name")).toBeInTheDocument();
-    expect(screen.getByText(/member listing is not available yet/)).toBeInTheDocument();
+    expect(screen.getByText("The member listing is not available for this device.")).toBeInTheDocument();
   });
 
   it("shows Spike Detective data as name classes, device time and sizes only when the source is collected", async () => {

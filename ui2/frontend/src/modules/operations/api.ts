@@ -368,11 +368,31 @@ export interface SystemLogHcpFile {
   readonly expires_at: string | null;
   readonly pruned: boolean;
   readonly stored_bytes: number;
+  /** LISTED | PRUNED | CORRUPT | UNREADABLE | NOT_LISTED_BOUND; absent on an older answer. */
+  readonly member_listing_state?: string;
+  /** Only for UNREADABLE: STORE_UNAVAILABLE, ARTEFACT_MISSING, ARTEFACT_UNREADABLE, ARCHIVE_UNREADABLE, MASKING_UNAVAILABLE. */
+  readonly member_listing_code?: string | null;
+  /** All members of a LISTED archive; null for every other state. */
+  readonly member_count?: number | null;
+  /** At most 200 members of a LISTED archive; the name is already masked by the server. */
+  readonly members?: readonly SystemLogHcpMember[];
+  /** Members beyond the cap, not returned. */
+  readonly members_truncated?: number;
+  /** Members whose name could not be masked; never returned raw. */
+  readonly members_dropped?: number;
+}
+
+/** One masked member of a stored HCP archive (name, type and size only; never content). */
+export interface SystemLogHcpMember {
+  readonly name: string;
+  /** file | dir | symlink | other */
+  readonly type: string;
+  readonly size: number;
 }
 
 export interface SystemLogHcp {
   readonly device_id: string;
-  /** NOT_AVAILABLE until the service can list archive members behind the masking projection. */
+  /** LISTED, PARTIAL (a file was unreadable or not listed) or NOT_AVAILABLE (the device-gate paths, no files). */
   readonly member_listing: string;
   readonly files: readonly SystemLogHcpFile[];
 }

@@ -1422,6 +1422,15 @@
       "priority": "P2",
       "target": "docs/design/FABLE_SHELL_REDESIGN_2026_12_05.md finding 9 (FROZEN, PO approved 2026-12-05)",
       "note": ""
+    },
+    {
+      "id": "system_log_hcp_masked_member_listing__panel",
+      "category": "engineering",
+      "title": "Device logs panel lists the masked members of each stored HCP archive with every listing state worded",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 12 (aiview sees the masked member listing only)",
+      "note": ""
     }
   ]
 }
