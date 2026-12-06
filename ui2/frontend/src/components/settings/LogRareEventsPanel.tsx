@@ -15,7 +15,9 @@ import {
   getLogRareTemplate, getLogRareTemplates, responsesAreMasked, type LogRareAnswer, type LogRareTemplate, type LogRareTemplateDetail,
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
+import { downloadText } from "../../screens/DeviceShared";
 import { LogTemplateExamples } from "../../screens/LogTemplateExamples";
+import { exportTitle, rareEventsCsv, rareEventsFileName } from "../../screens/logFindingsCsv";
 import {
   devicesLine, evidenceAge, firstSeenWord, moreWord, scoreWord, stateTone, stateWord, trendTone, trendWord,
 } from "../../screens/logRareEventsModel";
@@ -142,6 +144,11 @@ function RareEvents({ days, source, onDays, onSource }: {
 }) {
   const { data, error, rawError, refresh } = useFetchOnMount<LogRareAnswer>(() => getLogRareTemplates(days, source), describeApiError);
   const masked = responsesAreMasked();
+  // The file is built from the answer on screen; a state that cannot judge has no rows and no export (an empty file would read as "nothing found").
+  const exportable = data !== null && data.state === "OK" && data.templates.length > 0;
+  const exportRows = () => {
+    if (data && exportable) downloadText(rareEventsFileName(data, source), rareEventsCsv(data, { masked }));
+  };
   if (rawError && isRestricted(rawError)) {
     return <RestrictedPanel area="Rare log events" role="Operator" nextStep="Reading the log detection answers needs the Operator role or above." />;
   }
@@ -162,6 +169,10 @@ function RareEvents({ days, source, onDays, onSource }: {
           <MenuItem value="pan_system">{sourceLabel("pan_system")}</MenuItem>
         </TextField>
         <M3Button emphasis="outlined" onClick={refresh}>Refresh</M3Button>
+        <Button variant="outlined" size="small" disabled={!exportable} onClick={exportRows} data-testid="rare-export"
+          title={data && exportable ? exportTitle(data) : "Nothing to export: the answer has no rows"} sx={{ textTransform: "none" }}>
+          Export shown rows as CSV
+        </Button>
         {masked && <StatusChip tone="neutral" dense label="Masked view: device names are pseudonyms" />}
       </Stack>
       {error && !data && (

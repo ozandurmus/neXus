@@ -4,6 +4,8 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogRareAnswer, LogRareDetailAnswer, LogRareTemplate } from "../src/auth/adminApi";
 import { LogRareEventsPanel } from "../src/components/settings/LogRareEventsPanel";
+import { sourceLabel } from "../src/screens/DeviceLogsPanel";
+import { downloadText } from "../src/screens/DeviceShared";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -12,6 +14,7 @@ import { m3Theme } from "../src/theme/m3Theme";
  */
 const api = vi.hoisted(() => ({ list: vi.fn(), one: vi.fn(), masked: vi.fn(), read: vi.fn() }));
 
+vi.mock("../src/screens/DeviceShared", async (original) => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
   return { ...actual, getLogRareTemplates: api.list, getLogRareTemplate: api.one, responsesAreMasked: api.masked, getSystemLogText: api.read };
@@ -69,6 +72,7 @@ function mount() {
 
 describe("LogRareEventsPanel", () => {
   beforeEach(() => {
+    vi.mocked(downloadText).mockReset();
     api.list.mockReset().mockResolvedValue(okAnswer);
     api.one.mockReset().mockResolvedValue(detail);
     api.masked.mockReset().mockReturnValue(false);
@@ -211,5 +215,63 @@ describe("LogRareEventsPanel", () => {
     mount();
     expect(await screen.findByText(/Rare log events/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  describe("CSV export of the shown rows", () => {
+    const exportButton = () => screen.getByRole("button", { name: "Export shown rows as CSV" });
+
+    it("is enabled for an OK answer with rows, says in its title that the cut rows are not exported, and downloads the shown rows", async () => {
+      api.masked.mockReturnValue(true);
+      mount();
+      await screen.findByTestId("rare-table");
+      expect(exportButton()).toBeEnabled();
+      expect(exportButton()).toHaveAttribute("title", "Exports the 2 rows shown, not the 5; narrow the window or source to see the rest");
+      fireEvent.click(exportButton());
+      expect(downloadText).toHaveBeenCalledTimes(1);
+      const [name, csv] = vi.mocked(downloadText).mock.calls[0];
+      expect(name).toBe("log-rare-events-2026-11-13_2026-11-19.csv");
+      const lines = String(csv).trim().split("\r\n");
+      expect(lines).toHaveLength(3);
+      expect(lines[0].startsWith("state,window_from,window_to,time_basis,catalog_version,newest_indexed_day,rows_shown,rows_total,view,template_id")).toBe(true);
+      expect(lines[1]).toContain("OK,2026-11-13,2026-11-19,DEVICE_LOCAL,cat-3,2026-11-19,2,5,masked");
+      expect(lines[2]).toContain("UNKNOWN");
+      expect(lines[2]).toContain("no finding");
+    });
+
+    it("puts the source in the file name and says unmasked for a session that is not masked", async () => {
+      mount();
+      await screen.findByTestId("rare-table");
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Source" }));
+      fireEvent.click(await screen.findByRole("option", { name: sourceLabel("cp_messages") }));
+      await waitFor(() => expect(api.list).toHaveBeenLastCalledWith(7, "cp_messages"));
+      await screen.findByTestId("rare-table");
+      fireEvent.click(exportButton());
+      const [name, csv] = vi.mocked(downloadText).mock.calls[0];
+      expect(name).toBe("log-rare-events-2026-11-13_2026-11-19-cp_messages.csv");
+      expect(String(csv)).toContain(",unmasked,");
+    });
+
+    it("is not capped in its title when every row is shown", async () => {
+      api.list.mockResolvedValue({ ...okAnswer, total: 2, shown: 2, more: 0, more_text: null });
+      mount();
+      await screen.findByTestId("rare-table");
+      expect(exportButton().getAttribute("title")).not.toContain("not the");
+    });
+
+    it.each(["P2_OFF", "NO_FROZEN_CATALOG", "NOT_ENOUGH_COVERAGE"] as const)("is disabled in state %s: there are no rows and an empty file would read as nothing found", async (state) => {
+      api.list.mockResolvedValue({ ...okAnswer, state, total: 0, shown: 0, more: 0, more_text: null, templates: [], summary: "Not evaluated" });
+      mount();
+      await screen.findByTestId("rare-state-word");
+      expect(exportButton()).toBeDisabled();
+      fireEvent.click(exportButton());
+      expect(downloadText).not.toHaveBeenCalled();
+    });
+
+    it("is disabled for an OK answer with an empty list", async () => {
+      api.list.mockResolvedValue({ ...okAnswer, total: 0, shown: 0, more: 0, more_text: null, templates: [], summary: "No rare templates" });
+      mount();
+      await screen.findByTestId("rare-summary");
+      expect(exportButton()).toBeDisabled();
+    });
   });
 });
