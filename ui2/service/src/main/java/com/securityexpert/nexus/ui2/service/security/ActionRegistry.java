@@ -72,6 +72,8 @@ public final class ActionRegistry {
     public static final String SYSTEM_LOG_SETTINGS_READ = "system_log_settings_read";
     /** Phase B section 14: writes the settings row ({@code PUT /api/v2/config/system-logs}); security_admin, never aiview. */
     public static final String SYSTEM_LOG_SETTINGS_WRITE = "system_log_settings_write";
+    /** Operations > Change feed: the stale-read window ({@code PUT /api/v2/changes/settings}); security_admin, never aiview. The read is {@code policy_read}, like the feed. */
+    public static final String CHANGE_FEED_SETTINGS_WRITE = "change_feed_settings_write";
     /** Log detection engine P1: the engine's switch row ({@code GET /api/v2/config/log-detection}); security_admin, never aiview. */
     public static final String LOG_DETECTION_SETTINGS_READ = "log_detection_settings_read";
     /** Log detection engine P1: writes the switch row ({@code PUT /api/v2/config/log-detection}); security_admin, never aiview. */
@@ -472,6 +474,7 @@ public final class ActionRegistry {
         register(new ActionDescriptor(ADVISORY_FIX_RULE_DECIDE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_SUPPRESS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_UNSUPPRESS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(CHANGE_FEED_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11): security_admin, like the credentials.

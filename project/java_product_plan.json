@@ -577,6 +577,7 @@
     "policy_collection_gaps__pan_inventory_storage": "java_feature",
     "change_tracking__config_section_delta_design": "java_feature",
     "change_tracking__config_section_delta_build": "java_feature",
+    "change_tracking__stale_after_setting": "java_feature",
     "policy_collection_gaps__pan_insights_i11_i12": "java_feature",
     "policy_collection_gaps__rule_schedule_filter": "java_feature",
     "policy_collection_gaps__rule_schedule_presets": "java_feature",

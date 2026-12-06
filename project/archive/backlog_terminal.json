@@ -1512,6 +1512,15 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 6.4, 13",
       "note": ""
+    },
+    {
+      "id": "change_tracking__stale_after_setting",
+      "category": "ui2",
+      "title": "Change feed: the stale-read window is a security_admin setting (default 48 h) with screen and CLI",
+      "status": "done",
+      "priority": "P2",
+      "target": "PO 2026-12-02 01:00 configurable-not-constant rule; docs/design/CONFIGURATION_CHANGE_TRACKING_CONTRACT_DRAFT_2026_12_01.md (DRAFT, background only)",
+      "note": ""
     }
   ]
 }

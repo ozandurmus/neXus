@@ -388,6 +388,9 @@ class AuditRedactionPolicyTest {
             "lifecycle_catalog_upload.entries_parsed", "lifecycle_catalog_upload.page_form",
             "lifecycle_catalog_upload.rows_skipped", "lifecycle_catalog_upload.upload_id",
             "lifecycle_catalog_upload.uploaded_at", "lifecycle_catalog_upload.vendor",
+            // change_feed_settings (V315): the stale-read window; one integer, a timestamp and the opaque actor fingerprint of the writer
+            "change_feed_settings.settings_id", "change_feed_settings.stale_after_hours", "change_feed_settings.updated_at",
+            "change_feed_settings.updated_by",
             // log_detection_settings (V272): the P1 switch row; a boolean, a shadow-period end, a timestamp and the
             // opaque actor fingerprint of the writer (same classification as system_log_settings.updated_by)
             "log_detection_settings.enabled", "log_detection_settings.settings_id", "log_detection_settings.shadow_until",

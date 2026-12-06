@@ -373,6 +373,8 @@ public final class AuditPresentationAllowlist {
             // V273 (P2): p2_enabled is the second switch (a boolean). The catalog row is a version id, a DRAFT/FROZEN word,
             // a digest, a count and two closed-key JSON objects written by the service (versions, parameters, ids,
             // counts; no log text); its created_by and frozen_by are tier-2 redacted.
+            // V315: the Changes screen's stale-read window, one integer and the writer's opaque fingerprint on a single row.
+            Map.entry("change_feed_settings", Set.of("settings_id", "stale_after_hours", "updated_at", "updated_by")),
             Map.entry("log_detection_settings", Set.of("enabled", "p2_enabled", "settings_id", "shadow_until", "updated_at",
                     "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",

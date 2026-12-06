@@ -74,7 +74,7 @@ import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobSwitches;
  * <p><b>Last successful read per device.</b> {@code coverage_by_device} answers, for every enrolled device the vendor and
  * device filters select, how old its newest primary configuration read is and whether a configuration job failed
  * after it ("never read" and "last read failed" are named, never "no changes"); a read older than
- * {@link #STALE_AFTER} is flagged because changes since then may be missing. Closed words, ages and counts only.</p>
+ * the stale window (a security_admin setting, default 48 h, see {@link StaleWindow}) is flagged because changes since then may be missing. Closed words, ages and counts only.</p>
  *
  * <p><b>Next automatic reads.</b> {@code automatic_reads} says when the product next reads on a schedule and whether that
  * schedule is switched on, from the scheduled-job switches (read only; nothing is submitted or changed): the configuration
@@ -107,8 +107,6 @@ public final class ChangeFeedService {
     static final int CHUNK_CAP = 400;
     static final int JOB_CAP = 5000;
     static final int ROW_CAP = 2000;
-    /** A newest configuration read older than this may hide changes (the daily configuration refresh runs at 00:00). */
-    static final Duration STALE_AFTER = Duration.ofDays(2);
     /** Failed configuration jobs are looked for this far back; older failures are not known to this block. */
     static final Duration FAILURE_LOOKBACK = Duration.ofDays(7);
     /** Devices listed in {@code coverage_by_device}; the rest is "+N more". */
@@ -166,6 +164,8 @@ public final class ChangeFeedService {
     private final Supplier<DefaultProjection> plain;
     private final Supplier<DefaultProjection> masked;
     private ScheduledJobSwitches schedule;
+    /** A newest configuration read older than this may hide changes (the daily configuration refresh runs at 00:00). */
+    private final Supplier<StaleWindow> staleWindow;
 
     /**
      * @param plain  builds the plain projection for one request
@@ -174,6 +174,17 @@ public final class ChangeFeedService {
      */
     public ChangeFeedService(ChangeFeedRepository repository, PolicyChangesService policy, ChunkTextReader chunks,
             Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked, DeviceConfigurationRepository configuration) {
+        this(repository, policy, chunks, plain, masked, configuration, () -> StaleWindow.DEFAULT);
+    }
+
+    /**
+     * @param staleWindow the stale-read window in force, read once per answer (the stored setting in production, the
+     *                    48-hour default in the constructor above)
+     */
+    public ChangeFeedService(ChangeFeedRepository repository, PolicyChangesService policy, ChunkTextReader chunks,
+            Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked, DeviceConfigurationRepository configuration,
+            Supplier<StaleWindow> staleWindow) {
+        this.staleWindow = Objects.requireNonNull(staleWindow, "staleWindow");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.policy = Objects.requireNonNull(policy, "policy");
@@ -824,15 +835,27 @@ public final class ChangeFeedService {
         };
     }
 
+    /** One read per answer, so the hours shown and the verdicts use the same value; a failing supplier gives the default. */
+    private StaleWindow currentStaleWindow() {
+        try {
+            StaleWindow window = staleWindow.get();
+            return window == null ? StaleWindow.DEFAULT : window;
+        } catch (RuntimeException e) {
+            return StaleWindow.DEFAULT;
+        }
+    }
+
     /**
      * The last successful configuration read of every enrolled device the filters select, and whether a configuration
      * job failed after it. Never "no changes": a device never read, or whose last read failed, or whose newest read is
-     * older than {@link #STALE_AFTER} is named. A failing read gives {@code state UNAVAILABLE} with no row.
+     * older than the stale window is named. A failing read gives {@code state UNAVAILABLE} with no row.
      */
     Map<String, Object> coverageByDevice(Window w, DefaultProjection p, Once<List<ConfigurationRunHead>> heads, Instant now) {
         Map<String, Object> block = new LinkedHashMap<>();
         block.put("state", "OK");
-        block.put("stale_after_hours", STALE_AFTER.toHours());
+        StaleWindow window = currentStaleWindow();
+        block.put("stale_after_hours", window.value().toHours());
+        block.put("stale_after_source", window.source());
         block.put("failure_lookback_days", FAILURE_LOOKBACK.toDays());
         block.put("cap", DEVICE_ROW_CAP);
         try {
@@ -883,7 +906,7 @@ public final class ChangeFeedService {
                 Instant at = newest.get(d.deviceId());
                 int fails = failedAfter.getOrDefault(d.deviceId(), 0);
                 String state = at == null ? "NEVER_READ" : fails > 0 ? "LAST_READ_FAILED" : "READ";
-                boolean isStale = at != null && Duration.between(at, now).compareTo(STALE_AFTER) > 0;
+                boolean isStale = at != null && Duration.between(at, now).compareTo(window.value()) > 0;
                 switch (state) {
                     case "NEVER_READ" -> never++;
                     case "LAST_READ_FAILED" -> failed++;
