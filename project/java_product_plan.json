@@ -618,7 +618,9 @@
     "change_tracking__feed_csv_export": "java_feature",
     "policy_change_event_trigger__pilot_and_limits_screen": "java_feature",
     "policy_change_event_trigger__receiver_settings_screen": "java_feature",
-    "log_detection__devices_log_filter": "java_feature"
+    "log_detection__devices_log_filter": "java_feature",
+    "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_rule_key_single_source": "java_feature"
   },
   "converted_lessons": [
     {
