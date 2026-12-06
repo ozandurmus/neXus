@@ -600,6 +600,7 @@
     "policy_collection_gaps__asa_fgt_schedule_build": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_contract": "java_feature",
     "rule_recertification_campaigns__rou_reason_words": "java_feature",
+    "rule_recertification_campaigns__ledger_object_usage_csv": "java_feature",
     "policy_collection_gaps__hygiene_expiring_words": "java_feature",
     "asa_fortigate_policy_model__lookup_reason_words": "java_feature",
     "time_schedule_objects__fortigate_schedule_group": "java_feature",

@@ -4,7 +4,9 @@ import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, Tabl
 import { getRuleLedgerDetail, type RuleLedgerDetail, type RuleLedgerMember } from "../auth/adminApi";
 import { StatusPill } from "../shell/StatusPill";
 import { m3 } from "../theme/m3Theme";
-import { countLabel, dayText, ledgerReasonWords, ledgerStateWords, observationLine } from "./ledgerObjectWords";
+import { downloadText, toCsv } from "./DeviceShared";
+import { countLabel, dayText, dimensionLabel, ledgerReasonWords, ledgerStateWords, observationLine } from "./ledgerObjectWords";
+import { ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "./ledgerObjectUsageCsv";
 
 /**
  * "Seen in logs, per object" in the rule detail (ledger amendment section 13 "Rule detail"; decisions D1 and D14): per object
@@ -50,6 +52,15 @@ export function RuleLedgerObjectUsage({ policyId, ruleId }: { readonly policyId:
   </Box>;
 }
 
+/** The file is built from the answer already on screen (every member the server sent, not only the rows drawn); the instant is read once, here, at click time. */
+function ExportButton({ detail }: { readonly detail: RuleLedgerDetail }) {
+  const onExport = () => {
+    const exportedAt = new Date();
+    downloadText(ledgerObjectUsageFileName(detail, exportedAt), toCsv(ledgerObjectUsageCsv(detail, { policyId: detail.policyId, exportedAt })));
+  };
+  return <Button size="small" variant="outlined" onClick={onExport} aria-label="Export seen in logs per object as CSV" data-ledger-export>Export CSV</Button>;
+}
+
 function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; readonly limit: number; readonly more: () => void }) {
   const rule = ledgerStateWords(detail.ledgerState);
   const ruleWide = detail.ledgerState === "UNKNOWN" || detail.ledgerState === "NOT_AUDITABLE" ? detail.ledgerReason : null;
@@ -59,7 +70,10 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
   const unlisted = detail.membersNotShown ?? 0;
   const history = detail.removedMembers ?? [];
   if (detail.members.length === 0 && history.length === 0 && ruleWide === null) {
-    return <Typography data-ledger-empty>The ledger lists no object for this rule.</Typography>;
+    return <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+      <Typography data-ledger-empty>The ledger lists no object for this rule.</Typography>
+      <ExportButton detail={detail} />
+    </Stack>;
   }
   return <Stack gap={1}>
     <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" data-ledger-summary>
@@ -68,6 +82,7 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
         {countLabel(detail.coveredDays)} covered days (days on which every gateway was uploaded and the rule logs) over a calendar span of {countLabel(detail.calendarSpanDays)} days
         {detail.lastCoveredDay ? ` · last covered day ${dayText(detail.lastCoveredDay)}` : " · no covered day yet"}
       </Typography>
+      <ExportButton detail={detail} />
     </Stack>
     {ruleWide && <Alert severity="info" data-ledger-rule-reason>{ledgerReasonWords(ruleWide)}</Alert>}
     {detail.identityFallback && <Alert severity="warning">This rule is identified by its name: a rename starts a new history.</Alert>}
@@ -105,7 +120,7 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
   </Stack>;
 }
 
-const label = (dimension: string) => dimension === "source" ? "Source" : dimension === "destination" ? "Destination" : dimension === "service" ? "Service" : dimension;
+const label = dimensionLabel;
 
 function MemberRow({ member }: { readonly member: RuleLedgerMember }) {
   const words = ledgerStateWords(member.ledgerState);
