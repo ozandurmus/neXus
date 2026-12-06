@@ -972,6 +972,17 @@ export interface LogCatalogTemplate {
   readonly reclassified: boolean;
   readonly reclassified_reason?: string;
   readonly reclassified_at?: string | null;
+  /** Lines / usable days summed over the devices that have the template (one decimal); null with NOT_MEASURED when unread or nothing to divide. */
+  readonly lines_per_day?: number | null;
+  readonly lines_per_day_state?: "OK" | "NOT_MEASURED";
+  /** Devices with a baseline row of the template, and the chronic ones (present on at least 80 % of at least 7 usable days). */
+  readonly stat_devices?: number | null;
+  readonly chronic_devices?: number | null;
+  readonly chronic_share?: number | null;
+  readonly chronic_state?: "OK" | "NO_BASELINE" | "NOT_MEASURED";
+  /** Active suppressions whose rule is this template or its marker; null with NOT_MEASURED when the read failed. */
+  readonly active_suppressions?: number | null;
+  readonly suppressions_state?: "OK" | "NOT_MEASURED";
 }
 
 export interface LogCatalogTemplatesAnswer {

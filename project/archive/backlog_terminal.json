@@ -1334,6 +1334,15 @@
       "note": ""
     },
     {
+      "id": "log_detection_engine_design_open_questions__catalog_template_stats",
+      "category": "engineering",
+      "title": "Log detection: template catalog rows show lines per day, chronic share and active suppressions (design section 9)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
+      "note": ""
+    },
+    {
       "id": "log_detection_engine_design_open_questions__evidence_viewer_link",
       "category": "engineering",
       "title": "Log detection: a finding's evidence line opens the log viewer at its chunk and offset (design section 9)",
@@ -1421,6 +1430,15 @@
       "status": "done",
       "priority": "P2",
       "target": "docs/design/FABLE_SHELL_REDESIGN_2026_12_05.md finding 9 (FROZEN, PO approved 2026-12-05)",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_rule_key_single_source",
+      "category": "policy",
+      "title": "ROU ledger: one rule key function for the day intake writer and for every reader (FortiGate and name-fallback Palo Alto usage rows join the rule table)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 7.1, ROU-L6",
       "note": ""
     }
   ]

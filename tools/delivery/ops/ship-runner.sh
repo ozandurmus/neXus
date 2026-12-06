@@ -183,6 +183,10 @@ finish_batch() {
   for i in "${!ok[@]}"; do mv "${ok[$i]}" "$SQ/"; ok[$i]="$SQ/$(basename "${ok[$i]}")"; done
   rm -rf "$D"
   why=$(grep -E '^FAILED|not merged|did not pass|could not open the pull request|git push .* failed|HTTP (408|429|5[0-9][0-9])|Too Many Requests|RPC failed|remote end hung up|unexpected disconnect|Could not resolve host' "$OUT" | tail -3 | tr '\n' ' ' | cut -c1-400); log "FAILED batch/$ID: $why"
+  # An environment failure AFTER the merge (PO 2026-12-05; shipq3.sh wrote ENV_FAILURE: the rollback restored the old images
+  # and they fail the same e2e tests): nobody is blamed, no fix lane; the entries are queued once more (the change is on
+  # main, so the next deploy carries it). A second environment failure for the same entry takes the normal path below.
+  if grep -q '^ENV_FAILURE ' "$OUT" 2>/dev/null && ! grep -qs '^env_requeued=1' "${ok[@]}"; then env_failure_requeue; return 0; fi
   # A deploy-gate (security gate) failure AFTER the merge is a code failure, never infrastructure (review 2026-12-02): the
   # change is on main, so a re-queued item would only reach done/ through the "already on main" path, as if it had shipped.
   if deploy_gate_failed_after_merge "$ID" "$why"; then deploy_gate_failure "$ID" "$why"; return 0; fi
@@ -215,6 +219,19 @@ finish_batch() {
   fi
   infra=0
   blame_and_route "$ID"
+}
+# env_failure_requeue: finish_batch's ok[]/names[] (back in the queue) are queued again once, with no culprit and no fix lane.
+# Counts as an infrastructure failure: two in a row pause the runner.
+env_failure_requeue() {
+  local i keep
+  log "BLAME none: environment (old image fails the same tests)"
+  for i in "${!ok[@]}"; do
+    entry_drop_key "${ok[$i]}" group
+    keep=$(mktemp) && touch -r "${ok[$i]}" "$keep" && echo "env_requeued=1" >> "${ok[$i]}" && touch -r "$keep" "${ok[$i]}"; rm -f "$keep"
+    log "REQUEUE ${names[$i]}: environment failure after its merge, not at fault; queued again once"
+  done
+  infra=$((infra + 1))
+  if [ "$infra" -ge 2 ]; then touch "$SQ/PAUSED"; log "PAUSED: two infrastructure failures in a row; items stay queued (rm $SQ/PAUSED to resume)"; fi
 }
 # ---- culprit from the logs, never by re-shipping halves (PO 2026-12-02 10:05, lane G1616) ----------------------------
 # A failed batch is no longer blamed by grepping file names out of the reason and then split into halves that ship again

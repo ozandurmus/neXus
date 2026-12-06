@@ -49,7 +49,7 @@ class LogTemplateReclassifyTest {
     @BeforeEach
     void setUp(@TempDir Path dir) throws Exception {
         rig = new LayerBG1GoldenTest.Rig(dir);
-        admin = new LogCatalogAdmin(rig.catalogs(), rig.repo, Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC));
+        admin = new LogCatalogAdmin(rig.catalogs(), rig.repo, new InMemoryLogSuppressionRepository(), Runnable::run, Clock.fixed(NOW, ZoneOffset.UTC));
         // cat-1 FROZEN (the active version) and cat-2 DRAFT hold the same three templates.
         List<TemplateRow> v1 = List.of(row("cat-1", T1, "kernel: <*> link is down", null, 0.30, "UNCLASSED"),
                 row("cat-1", T2, "sshd: login failed for <*>", null, 0.50, "VENDOR_SEVERITY"),

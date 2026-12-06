@@ -97,6 +97,52 @@ final class LogTemplateCli {
         System.out.print(out);
     }
 
+    private static final Pattern ROW_START = Pattern.compile("\"template_id\"\\s*:\\s*\"(t[0-9a-f]{31})\"");
+
+    /**
+     * The four catalog figures of each template row of a {@code log-templates-draft} answer (design section 9): lines per day,
+     * chronic share with its device counts, and active suppressions. A figure the service could not read prints "not measured"
+     * (a template with no baseline prints "no baseline"); it is never printed as 0. Rows are cut at each template id; the
+     * stored vocabulary form may hold braces, so no object is cut by brace. Counts only, no log text.
+     */
+    static void printCatalogStats(String body) {
+        Matcher rows = ROW_START.matcher(body);
+        List<int[]> spans = new ArrayList<>();
+        List<String> ids = new ArrayList<>();
+        while (rows.find()) {
+            if (!spans.isEmpty()) spans.get(spans.size() - 1)[1] = rows.start();
+            spans.add(new int[] {rows.start(), body.length()});
+            ids.add(rows.group(1));
+        }
+        if (ids.isEmpty()) return;
+        System.out.println("per template: lines/day, chronic, suppressed (lines / usable days over the devices that have it; "
+                + "chronic = present on >=80 % of >=7 usable days; not measured = not read, never zero)");
+        for (int i = 0; i < ids.size(); i++) {
+            String row = body.substring(spans.get(i)[0], spans.get(i)[1]);
+            System.out.println("  " + ids.get(i) + "  lines/day " + linesPerDay(row) + " | chronic " + chronic(row) + " | suppressed "
+                    + suppressed(row));
+        }
+    }
+
+    private static String linesPerDay(String row) {
+        Matcher m = Pattern.compile("\"lines_per_day\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)").matcher(row);
+        return m.find() ? m.group(1) : "not measured";
+    }
+
+    private static String chronic(String row) {
+        String state = NexusSessionCli.jsonString(row, "chronic_state").orElse("NOT_MEASURED");
+        if ("NO_BASELINE".equals(state)) return "no baseline";
+        Long chronic = number(row, "chronic_devices");
+        Long total = number(row, "stat_devices");
+        if (!"OK".equals(state) || chronic == null || total == null || total <= 0) return "not measured";
+        return chronic + " of " + total + " devices, " + Math.round(100.0 * chronic / total) + " %";
+    }
+
+    private static String suppressed(String row) {
+        Long n = number(row, "active_suppressions");
+        return n == null ? "not measured" : Long.toString(n);
+    }
+
     /** The page size requested for one pointer: its line plus a terminator, at least 1 KiB, in whole KiB (as the web screen does). */
     static int pageLimit(long length) {
         long wanted = Math.max(length + 2, PAGE_UNIT);

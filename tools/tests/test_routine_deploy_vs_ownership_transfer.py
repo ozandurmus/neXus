@@ -256,3 +256,85 @@ def test_a_fallback_module_is_never_transferred_without_the_flag(monkeypatch):
     with pytest.raises(deploy.Blocked, match='--ownership-transfer'):
         deploy.replace('backup', IMAGE, 'synthetic-snapshot', 20, authorization='synthetic-approval',
                        allow_transfer=False)
+
+
+# ---- rollback skips a target that does not exist (PO 2026-12-05) ---------------------------------------------------
+
+def _snapshot(*workloads):
+    images = [{"kind": "Deployment", "workload": "ui2-" + w, "container": deploy.TARGETS[w], "image": IMAGE}
+              for w in workloads]
+    return {"runtime": {"compatible_runtime": True}, "images": {"ui2": images}}
+
+
+def _live(monkeypatch, live):
+    """live: {target: desired replicas}; a target missing from it has no Deployment in ui2."""
+    def run(*args, **kwargs):
+        name = next((a for a in args if a.startswith("ui2-")), "")
+        return "%s|present" % live[name[4:]] if name[4:] in live else ""
+    monkeypatch.setattr(deploy, "run", run)
+
+
+def test_a_rollback_skips_an_absent_target_and_keeps_the_rest(monkeypatch, capsys):
+    _live(monkeypatch, {"service": 1, "worker": 1})
+    kept = deploy.rollback_targets(_snapshot("service", "worker"), ["service", "worker", "script-runner"])
+    assert kept == ["service", "worker"]
+    assert "ROLLBACK: skip script-runner (not in snapshot, no live deployment)" in capsys.readouterr().out
+
+
+def test_a_target_with_zero_replicas_and_no_snapshot_digest_is_skipped(monkeypatch, capsys):
+    _live(monkeypatch, {"packet-analysis": 0})
+    assert deploy.rollback_targets(_snapshot("service"), ["packet-analysis"]) == []
+    assert "ROLLBACK: skip packet-analysis" in capsys.readouterr().out
+
+
+def test_a_live_target_without_a_snapshot_digest_and_an_ambiguous_digest_stay_blocked(monkeypatch):
+    _live(monkeypatch, {"script-runner": 1})
+    manifest = _snapshot("service")
+    with pytest.raises(deploy.Blocked, match="digest absent or ambiguous"):
+        deploy.rollback_image(manifest, "script-runner")
+    assert deploy.rollback_targets(manifest, ["script-runner"]) == ["script-runner"]   # not skipped: replace() decides
+    twice = _snapshot("service", "service")
+    assert deploy.rollback_targets(twice, ["service"]) == ["service"]
+    with pytest.raises(deploy.Blocked, match="digest absent or ambiguous"):
+        deploy.rollback_image(twice, "service")
+
+
+def test_an_unreadable_cluster_is_never_taken_for_an_absent_target(monkeypatch):
+    monkeypatch.setattr(deploy, "run", lambda *a, **k: (_ for _ in ()).throw(deploy.Blocked("kubectl down")))
+    with pytest.raises(deploy.Blocked, match="kubectl down"):
+        deploy.rollback_targets(_snapshot("service"), ["script-runner"])
+
+
+def _rollback_main(monkeypatch, tmp_path, targets, snapshot, live, fail=()):
+    import release_snapshot
+    monkeypatch.setattr(release_snapshot, "load_snapshot", lambda directory: snapshot)
+    _live(monkeypatch, live)
+    done = []
+
+    def replace(target, image, *args, **kwargs):
+        if target in fail:
+            raise deploy.Blocked("synthetic failure")
+        done.append(target)
+    monkeypatch.setattr(deploy, "replace", replace)
+    monkeypatch.setattr(deploy, "ownership_preflight", lambda t, *a: t)
+    monkeypatch.setattr(sys, "argv", ["module_deploy.py", "--rollback", "--targets", targets,
+                                      "--snapshot", str(tmp_path / "20261205T000000Z_abc")])
+    return done
+
+
+def test_the_rollback_goes_on_past_an_absent_target_and_reports_the_counts(monkeypatch, tmp_path, capsys):
+    done = _rollback_main(monkeypatch, tmp_path, "service worker script-runner packet-analysis",
+                          _snapshot("service", "worker", "packet-analysis"), {"service": 1, "worker": 1, "packet-analysis": 1})
+    deploy.main()
+    assert done == ["service", "worker", "packet-analysis"]      # script-runner is skipped, packet-analysis still restored
+    out = capsys.readouterr().out
+    assert "ROLLBACK: skip script-runner (not in snapshot, no live deployment)" in out
+    assert "ROLLBACK: complete (3 restored, 1 skipped)" in out
+
+
+def test_a_failing_restore_is_not_reported_complete(monkeypatch, tmp_path, capsys):
+    _rollback_main(monkeypatch, tmp_path, "service worker", _snapshot("service", "worker"),
+                   {"service": 1, "worker": 1}, fail=("worker",))
+    with pytest.raises(SystemExit) as raised:
+        deploy.main()
+    assert raised.value.code == 5 and "ROLLBACK: complete" not in capsys.readouterr().out

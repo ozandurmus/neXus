@@ -1,6 +1,7 @@
 package com.securityexpert.nexus.ui2.service.logdetect;
 
 import java.time.Clock;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.time.format.DateTimeParseException;
 import java.util.LinkedHashMap;
@@ -15,11 +16,14 @@ import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository.SuppressionRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CatalogRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.Reclassification;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.ReclassifyOutcome;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateRow;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.TemplateStatAggregate;
 import com.securityexpert.nexus.ui2.service.logdetect.LogFindingReadService.Answer;
 
 /**
@@ -38,14 +42,17 @@ public final class LogCatalogAdmin {
 
     private final LogCatalogService catalogs;
     private final LogTemplateRepository repository;
+    private final LogSuppressionRepository suppressions;
     private final Executor executor;
     private final Clock clock;
     private final AtomicBoolean building = new AtomicBoolean();
     private final AtomicReference<Map<String, Object>> lastBuild = new AtomicReference<>(Map.of("state", "IDLE"));
 
-    public LogCatalogAdmin(LogCatalogService catalogs, LogTemplateRepository repository, Executor executor, Clock clock) {
+    public LogCatalogAdmin(LogCatalogService catalogs, LogTemplateRepository repository,
+            LogSuppressionRepository suppressions, Executor executor, Clock clock) {
         this.catalogs = Objects.requireNonNull(catalogs, "catalogs");
         this.repository = Objects.requireNonNull(repository, "repository");
+        this.suppressions = Objects.requireNonNull(suppressions, "suppressions");
         this.executor = Objects.requireNonNull(executor, "executor");
         this.clock = Objects.requireNonNull(clock, "clock");
     }
@@ -188,6 +195,13 @@ public final class LogCatalogAdmin {
      * fragment, at most {@code limit} (default 100, at most 500) in source and id order, with the count of the rest. Vocabulary
      * form only (the miner already masked and placeholder-typed it); a template an operator reclassified carries
      * {@code reclassified: true} and the reason of the last record.
+     *
+     * <p>Each row also carries what an administrator needs to tell a background template from a rare one (design section 9):
+     * {@code lines_per_day} (lines divided by usable days, summed over the devices that have the template, one decimal),
+     * {@code stat_devices} and {@code chronic_devices} with {@code chronic_share}, and {@code active_suppressions} (the
+     * suppressions active now whose rule key is the template id or its marker id). A figure that could not be read, or has
+     * nothing to divide, is {@code null} with a {@code *_state} of {@code NOT_MEASURED} (or {@code NO_BASELINE}): never 0.
+     * Counts only; no log text.</p>
      */
     public Answer templates(String version, String source, String text, Integer limit) {
         if (version == null || !VERSION.matcher(version).matches()) {
@@ -205,6 +219,8 @@ public final class LogCatalogAdmin {
         String needle = text == null || text.isBlank() ? null : text.strip().toLowerCase(java.util.Locale.ROOT);
         Map<String, Reclassification> last = new java.util.HashMap<>();
         for (Reclassification r : repository.reclassifications(version)) last.put(r.templateId(), r);
+        Map<String, TemplateStatAggregate> stats = readStats(version);
+        Map<String, Integer> active = readActiveSuppressions();
         List<Map<String, Object>> shown = new java.util.ArrayList<>();
         int matching = 0;
         for (TemplateRow t : repository.templates(version)) {
@@ -224,6 +240,8 @@ public final class LogCatalogAdmin {
             m.put("prevalence_devices", t.prevalenceDevices());
             m.put("cohort_devices", t.cohortDevices());
             m.put("line_count", t.lineCount());
+            putStats(m, stats == null ? null : stats.get(t.templateId()), stats == null);
+            putSuppressions(m, active, t);
             Reclassification r = last.get(t.templateId());
             m.put("reclassified", r != null);
             if (r != null) {
@@ -240,7 +258,81 @@ public final class LogCatalogAdmin {
         body.put("more", matching - shown.size());
         body.put("limit", page);
         body.put("templates", shown);
+        body.put("note", "lines per day = lines / usable days, both summed over the devices that have the template "
+                + "(device-days of the catalog's training window); chronic = present on at least "
+                + Math.round(LogSeverity.CHRONIC_PRESENCE_SHARE * 100) + " % of at least " + LogSeverity.MIN_BASELINE_DAYS
+                + " usable days; suppressions = active ones whose rule is this template or its marker; NOT_MEASURED = not read, "
+                + "never zero");
         return Answer.ok(body);
+    }
+
+    /** The per-template baseline aggregates of the version, or {@code null} when the read failed (UNKNOWN, never empty). */
+    private Map<String, TemplateStatAggregate> readStats(String version) {
+        try {
+            return repository.templateStatAggregates(version, LogSeverity.MIN_BASELINE_DAYS, LogSeverity.CHRONIC_PRESENCE_SHARE);
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void putStats(Map<String, Object> m, TemplateStatAggregate a, boolean readFailed) {
+        if (readFailed) {
+            m.put("lines_per_day", null);
+            m.put("lines_per_day_state", "NOT_MEASURED");
+            m.put("stat_devices", null);
+            m.put("chronic_devices", null);
+            m.put("chronic_share", null);
+            m.put("chronic_state", "NOT_MEASURED");
+            return;
+        }
+        if (a == null || a.statDevices() == 0) {
+            m.put("lines_per_day", null);
+            m.put("lines_per_day_state", "NOT_MEASURED");
+            m.put("stat_devices", 0);
+            m.put("chronic_devices", 0);
+            m.put("chronic_share", null);
+            m.put("chronic_state", "NO_BASELINE");
+            return;
+        }
+        if (a.usableDays() <= 0) {
+            m.put("lines_per_day", null);
+            m.put("lines_per_day_state", "NOT_MEASURED");
+        } else {
+            m.put("lines_per_day", new java.math.BigDecimal(a.lineCount())
+                    .divide(new java.math.BigDecimal(a.usableDays()), 1, java.math.RoundingMode.HALF_UP).doubleValue());
+            m.put("lines_per_day_state", "OK");
+        }
+        m.put("stat_devices", a.statDevices());
+        m.put("chronic_devices", a.chronicDevices());
+        m.put("chronic_share", (double) a.chronicDevices() / a.statDevices());
+        m.put("chronic_state", "OK");
+    }
+
+    /** Active suppressions by rule kind and key at the injected clock; {@code null} when the read failed. */
+    private Map<String, Integer> readActiveSuppressions() {
+        try {
+            Instant now = clock.instant();
+            Map<String, Integer> out = new java.util.HashMap<>();
+            for (SuppressionRow s : suppressions.list(false, now)) {
+                if (!"ACTIVE".equals(s.state(now))) continue;
+                out.merge(s.ruleKind() + "|" + s.ruleKey(), 1, Integer::sum);
+            }
+            return out;
+        } catch (RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void putSuppressions(Map<String, Object> m, Map<String, Integer> active, TemplateRow t) {
+        if (active == null) {
+            m.put("active_suppressions", null);
+            m.put("suppressions_state", "NOT_MEASURED");
+            return;
+        }
+        int n = active.getOrDefault(LogSuppressionRepository.RULE_KIND_TEMPLATE + "|" + t.templateId(), 0);
+        if (t.markerId() != null) n += active.getOrDefault(LogSuppressionRepository.RULE_KIND_MARKER + "|" + t.markerId(), 0);
+        m.put("active_suppressions", n);
+        m.put("suppressions_state", "OK");
     }
 
     /**

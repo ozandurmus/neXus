@@ -1,7 +1,5 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
-import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.ref;
-
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -18,20 +16,12 @@ import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Rule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot.Section;
 
 /**
- * The ledger's rule key and member set (amendment sections 7.1, 7.2; ROU-L6). A key is an opaque value built with
- * {@link PolicySnapshot#ref} from the vendor's stable rule identity, never parsed or normalized and never derived from a name when
- * the vendor gives a stable identity: a re-created rule has a new uid, uuid or policy id and so a new key and an empty history.
+ * The ledger's rule set and member set (amendment sections 7.1, 7.2; ROU-L6). The rule key itself is built in one place only,
+ * {@link RouRuleKeys} (shapes per vendor are listed there): this class asks it for every key, so the usage rows written by the day
+ * intake, the coverage rows and the readers (rule table, rule drawer) share one key per rule and never re-derive it.
  *
- * <ul>
- * <li>Check Point: {@code ref("cp", policy, rule uid)}. The amendment also names the layer uid; a Check Point uid is unique in the
- * management database and the stored rule does not carry its layer, so the layer adds nothing a uid does not already prove.</li>
- * <li>Palo Alto: {@code ref("pan", policy, rule uuid)}; a rule without a uuid gets {@code ref("pan-name", policy, section id, name)}
- * and is flagged {@code identityFallback} (a rename is then a new rule).</li>
- * <li>FortiGate: {@code ref("fgt", policy, rule id, uuid)}: the stored rule id is the vendor's device, vdom and policy id; the same
- * policy id with another uuid is another rule.</li>
- * <li>Cisco ASA, and any vendor not listed: no key. The ASA rule id is a line number (R9); the ledger leaves ASA out until the
- * amendment's question Q3a is decided ({@code NOT_EVALUABLE}).</li>
- * </ul>
+ * <p>Cisco ASA, and any vendor not listed there, has no key: the ASA rule id is a line number (R9); the ledger leaves ASA out until
+ * the amendment's question Q3a is decided ({@code NOT_EVALUABLE}).
  */
 final class RouLedgerRuleKeys {
     /** Members of one rule listed per cell at most this many (the object limit of the one-rule usage list). */
@@ -51,18 +41,9 @@ final class RouLedgerRuleKeys {
         return "CP".equals(vendor) || "PAN".equals(vendor) || "FGT".equals(vendor);
     }
 
+    /** The ledger key of a rule, as {@link RouRuleKeys} builds it, and whether it is a name-fallback key. */
     static Optional<Keyed> key(PolicySnapshot snapshot, Section section, Rule rule) {
-        String policy = snapshot.metadata().id();
-        String vendor = snapshot.metadata().vendor();
-        boolean uuid = rule.uuid() != null && !rule.uuid().isBlank();
-        if ("CP".equals(vendor)) return uuid ? Optional.of(new Keyed(ref("cp", policy, rule.uuid()), false)) : Optional.empty();
-        if ("PAN".equals(vendor)) {
-            if (uuid) return Optional.of(new Keyed(ref("pan", policy, rule.uuid()), false));
-            if (rule.name() == null || rule.name().isBlank()) return Optional.empty();
-            return Optional.of(new Keyed(ref("pan-name", policy, section.id(), rule.name()), true));
-        }
-        if ("FGT".equals(vendor)) return Optional.of(new Keyed(ref("fgt", policy, rule.id(), uuid ? rule.uuid() : ""), false));
-        return Optional.empty();
+        return RouRuleKeys.of(snapshot, section, rule).map(key -> new Keyed(key, RouRuleKeys.identityFallback(snapshot, rule)));
     }
 
     /** Every rule of the snapshot's security rulebases that has a key, by key. A duplicate key (two rules of one identity) is dropped from both: it cannot be told apart. */

@@ -594,6 +594,7 @@
     "log_detection_engine_design_open_questions__cli_fleet_findings": "java_feature",
     "log_detection_engine_design_open_questions__template_example_lines": "java_feature",
     "log_detection_engine_design_open_questions__evidence_viewer_link": "java_feature",
+    "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_build": "java_feature",
     "policy_collection_gaps__asa_fgt_schedule_contract": "java_feature",
     "rule_recertification_campaigns__rou_reason_words": "java_feature",
@@ -610,7 +611,8 @@
     "change_tracking__feed_config_deviation_source": "java_feature",
     "change_tracking__next_automatic_reads": "java_feature",
     "policy_change_event_trigger__pilot_and_limits_screen": "java_feature",
-    "policy_change_event_trigger__receiver_settings_screen": "java_feature"
+    "policy_change_event_trigger__receiver_settings_screen": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_rule_key_single_source": "java_feature"
   },
   "converted_lessons": [
     {

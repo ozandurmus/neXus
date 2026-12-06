@@ -53,6 +53,35 @@ export function prevalenceText(t: Pick<LogCatalogTemplate, "prevalence_devices" 
   return `${t.prevalence_devices} of ${t.cohort_devices} devices`;
 }
 
+const NOT_MEASURED = "not measured";
+
+/** Lines per day of the training window, or "not measured": a missing figure is never shown as 0 or as a dash. */
+export function linesPerDayText(t: Pick<LogCatalogTemplate, "lines_per_day" | "lines_per_day_state">): string {
+  return t.lines_per_day_state === "OK" && typeof t.lines_per_day === "number" ? String(t.lines_per_day) : NOT_MEASURED;
+}
+
+/** "3 of 40 devices, 8 %", "no baseline" (no device holds the template in its baselines) or "not measured" (the read failed). */
+export function chronicText(t: Pick<LogCatalogTemplate, "chronic_devices" | "stat_devices" | "chronic_state">): string {
+  if (t.chronic_state === "NO_BASELINE") return "no baseline";
+  const { chronic_devices: c, stat_devices: n } = t;
+  if (t.chronic_state !== "OK" || typeof c !== "number" || typeof n !== "number" || n <= 0) return NOT_MEASURED;
+  return `${c} of ${n} devices, ${Math.round((100 * c) / n)} %`;
+}
+
+/** The count of active suppressions on the template (0 is a measured zero), or "not measured". */
+export function suppressedText(t: Pick<LogCatalogTemplate, "active_suppressions" | "suppressions_state">): string {
+  return t.suppressions_state === "OK" && typeof t.active_suppressions === "number" ? String(t.active_suppressions) : NOT_MEASURED;
+}
+
+function Figure({ label, id, value }: { readonly label: string; readonly id: string; readonly value: string }) {
+  return (
+    <Box data-testid={id} sx={{ minWidth: 120 }}>
+      <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>{label}</Typography>
+      <Typography variant="body2" sx={{ fontWeight: 600 }}>{value}</Typography>
+    </Box>
+  );
+}
+
 function ReclassifyForm({
   version,
   template,
@@ -209,6 +238,11 @@ export function LogCatalogTemplatesSection({
             ? "Vocabulary form only. Reclassify lowers or raises one template's S weight or class in this DRAFT; the change is recorded with your reason and takes effect when the version is frozen."
             : "Vocabulary form only. A frozen version is read-only; the reason of the last reclassification is shown on the template."}
         </Typography>
+        <Typography variant="caption" color="text.secondary" data-testid="templates-figures-note">
+          Lines / day = lines divided by usable days, both summed over the devices that have the template (device-days of the
+          catalog's training window). Chronic = present on at least 80 % of at least 7 usable days, counted over those devices.
+          Suppressed = active suppressions on the template or its marker. "not measured" means it could not be read, never zero.
+        </Typography>
         <Stack
           component="form"
           direction="row"
@@ -262,6 +296,18 @@ export function LogCatalogTemplatesSection({
                 <Typography variant="caption" sx={{ display: "block", fontFamily: MONO, color: m3.onSurfaceVar, mt: 0.5, overflowWrap: "anywhere" }}>
                   {t.template_text}
                 </Typography>
+                <Stack direction="row" spacing={2} alignItems="flex-start" flexWrap="wrap" useFlexGap sx={{ mt: 0.5 }}>
+                  <Figure label="Lines / day" id={`template-lines-per-day-${t.template_id}`} value={linesPerDayText(t)} />
+                  <Figure label="Chronic" id={`template-chronic-${t.template_id}`} value={chronicText(t)} />
+                  <Box data-testid={`template-suppressed-${t.template_id}`}>
+                    <Typography variant="caption" color="text.secondary" sx={{ display: "block" }}>Suppressed</Typography>
+                    <StatusChip
+                      tone={t.suppressions_state === "OK" && (t.active_suppressions ?? 0) > 0 ? "warn" : "neutral"}
+                      dense
+                      label={t.suppressions_state === "OK" ? `${suppressedText(t)} active` : NOT_MEASURED}
+                    />
+                  </Box>
+                </Stack>
                 <Box data-testid={`template-example-${t.template_id}`} sx={{ mt: 0.5 }}>
                   <LogCatalogTemplateExample templateId={t.template_id} />
                 </Box>
