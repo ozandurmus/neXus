@@ -4,11 +4,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CutoverScreen } from "../src/screens/CutoverScreen";
 import { FORBIDDEN_PATTERN } from "../src/screens/cutover/cutoverWording";
 import { formatStamp } from "../src/shell/time";
-import { listCutoverSegments, type CutoverAssessmentHead, type CutoverSegment } from "../src/auth/adminApi";
+import { getCutoverSettings, listCutoverSegments, type CutoverAssessmentHead, type CutoverSegment } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
   ...(await original<typeof import("../src/auth/adminApi")>()),
   listCutoverSegments: vi.fn(),
+  getCutoverSettings: vi.fn(),
 }));
 
 /** The segment list shows each segment's newest assessment (brief deviation 2). Documentation ranges and masked names only. */
@@ -25,7 +26,13 @@ const ID_C = "cccccccc-cccc-4ccc-8ccc-cccccccccccc", ID_D = "dddddddd-dddd-4ddd-
 
 const row = (id: string) => document.querySelector(`[data-segment="${id}"]`) as HTMLElement;
 
-beforeEach(() => vi.mocked(listCutoverSegments).mockReset());
+beforeEach(() => {
+  vi.mocked(listCutoverSegments).mockReset();
+  vi.mocked(getCutoverSettings).mockReset().mockResolvedValue({
+    flow_retention_days: 90, default_flow_retention_days: 90, min_flow_retention_days: 7, max_flow_retention_days: 1825,
+    retention_enabled: true, deployment_enabled: true, source: "DEFAULT", updated_at: null, can_write: false,
+  });
+});
 
 describe("segment list: newest assessment", () => {
   it("shows the verdict chip, the assessment's own stamp and the server's headline", async () => {

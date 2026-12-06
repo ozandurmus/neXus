@@ -10,6 +10,8 @@ import java.util.*;
  */
 public final class CutoverRepository {
     public static final String ACTION = "cutover_assessment_write";
+    /** The audited settings write (security_admin only); the audit rows carry the stored values, never an actor name. */
+    public static final String SETTINGS_ACTION = "cutover_settings_write";
     public static final int FLOW_PAGE = 100;
     private static final int INSERT_BATCH = 500;
     private final TransactionBoundary transactions;
@@ -152,6 +154,42 @@ public final class CutoverRepository {
         return transactions.inTransaction(db -> db.fetch("select reason, n from (select " + REASON_EXPRESSION + " as reason, count(*) as n from cutover_assessment_flow "
             + "where assessment_id = {0} and kind = 'FLOW' and decision = {1} group by 1) counted order by n desc, reason collate \"C\"", id, decision)
             .map(row -> new ReasonCount(row.get("reason", String.class), row.get("n", Long.class))));
+    }
+
+    // ---- runtime settings (V_CUTOVER_SETTINGS: the singleton cutover_settings row; PO 2026-12-02 configurable-not-constant rule) ----
+
+    /** The stored settings row: how long assessment flow rows are kept, whether the hourly pass runs, and who changed it last. */
+    public record Settings(int flowRetentionDays, boolean retentionEnabled, java.time.Instant updatedAt, String updatedBy) {}
+
+    /** The stored settings row, or empty when the row is missing (the caller then uses the contract defaults). */
+    public Optional<Settings> settings() {
+        return transactions.inTransaction(CutoverRepository::selectSettings);
+    }
+
+    private static Optional<Settings> selectSettings(org.jooq.DSLContext db) {
+        return db.fetch("select flow_retention_days, retention_enabled, updated_at, updated_by from cutover_settings where settings_id = 'default'")
+            .stream().findFirst().map(row -> new Settings(row.get("flow_retention_days", Integer.class),
+                Boolean.TRUE.equals(row.get("retention_enabled", Boolean.class)),
+                row.get("updated_at", java.time.OffsetDateTime.class) == null ? null : row.get("updated_at", java.time.OffsetDateTime.class).toInstant(),
+                row.get("updated_by", String.class)));
+    }
+
+    /**
+     * Writes the given keys (null = keep the stored value) in one audited statement on the one row. Equal values are a
+     * no-op: nothing is written, no audit row is produced and {@code updated_at} stays. The range is the database CHECK;
+     * the caller validates first so a refusal never reaches here.
+     *
+     * @return the stored row after the call
+     */
+    public Settings writeSettings(Integer flowRetentionDays, Boolean retentionEnabled, String actor) {
+        return new AuditedTransactionBoundary(transactions).inTransaction(actor, SETTINGS_ACTION, db -> {
+            db.execute("insert into cutover_settings(settings_id) values ('default') on conflict (settings_id) do nothing");
+            db.execute("update cutover_settings set flow_retention_days = coalesce({0}::integer, flow_retention_days), "
+                + "retention_enabled = coalesce({1}::boolean, retention_enabled), updated_at = now(), updated_by = {2} "
+                + "where settings_id = 'default' and (({0}::integer is not null and {0}::integer <> flow_retention_days) "
+                + "or ({1}::boolean is not null and {1}::boolean <> retention_enabled))", flowRetentionDays, retentionEnabled, actor);
+            return selectSettings(db).orElseThrow();
+        });
     }
 
     // ---- flow retention (PO decision record 2026-11-14, Q7: 90 days for flows; verdicts kept with their segment) ----

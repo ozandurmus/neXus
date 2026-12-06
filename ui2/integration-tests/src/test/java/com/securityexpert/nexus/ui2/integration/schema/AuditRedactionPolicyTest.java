@@ -392,6 +392,10 @@ class AuditRedactionPolicyTest {
             // opaque actor fingerprint of the writer (same classification as system_log_settings.updated_by)
             "log_detection_settings.enabled", "log_detection_settings.settings_id", "log_detection_settings.shadow_until",
             "log_detection_settings.updated_at", "log_detection_settings.updated_by",
+            // cutover_settings (V313): flow retention days (an integer), the stored pass switch (a boolean), a timestamp and the
+            // opaque actor fingerprint of the writer (same classification as log_detection_settings.updated_by)
+            "cutover_settings.flow_retention_days", "cutover_settings.retention_enabled", "cutover_settings.settings_id",
+            "cutover_settings.updated_at", "cutover_settings.updated_by",
             // log_detection_settings (V273): the P2 switch, a boolean on the same row
             "log_detection_settings.p2_enabled",
             // log_template_catalog (V273): catalog versions; manifest and diff hold closed keys, versions, ids and counts,

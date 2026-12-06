@@ -7,7 +7,7 @@ import { CutoverAssessmentPage } from "../src/screens/cutover/CutoverAssessmentP
 import { FORBIDDEN_PATTERN, READINESS, REASON_SENTENCE, coverageText, reasonWords } from "../src/screens/cutover/cutoverWording";
 import { activeLeafId, groupOfLeaf } from "../src/shell/navModel";
 import {
-  createCutoverSegment, getCutoverAssessment, getCutoverFlows, getCutoverSegment, listCutoverSegments, listDevices, listPolicies, runCutoverAssessment,
+  createCutoverSegment, getCutoverAssessment, getCutoverSettings, getCutoverFlows, getCutoverSegment, listCutoverSegments, listDevices, listPolicies, runCutoverAssessment,
   type CutoverAssessmentView, type CutoverFlowItem,
 } from "../src/auth/adminApi";
 
@@ -16,6 +16,7 @@ vi.mock("../src/auth/adminApi", async (original) => ({
   listCutoverSegments: vi.fn(), getCutoverSegment: vi.fn(), createCutoverSegment: vi.fn(), updateCutoverSegment: vi.fn(), deleteCutoverSegment: vi.fn(),
   runCutoverAssessment: vi.fn(), getCutoverAssessment: vi.fn(), getCutoverFlows: vi.fn(), deleteCutoverAssessment: vi.fn(),
   listDevices: vi.fn(), listPolicies: vi.fn(),
+  getCutoverSettings: vi.fn(), putCutoverSettings: vi.fn(),
 }));
 
 /** Pre-cutover impact analysis screen (CUTOVER_IMPACT_UI_BRIEF_2026_11_14.md). Documentation ranges and masked names only. */
@@ -61,6 +62,10 @@ function csvFile(name = "synthetic.csv") {
 const visibleText = () => document.body.textContent ?? "";
 
 beforeEach(() => {
+  vi.mocked(getCutoverSettings).mockResolvedValue({
+    flow_retention_days: 90, default_flow_retention_days: 90, min_flow_retention_days: 7, max_flow_retention_days: 1825,
+    retention_enabled: true, deployment_enabled: true, source: "DEFAULT", updated_at: null, can_write: false,
+  });
   vi.mocked(listCutoverSegments).mockResolvedValue({ segments: [segment], canManage: true });
   vi.mocked(getCutoverSegment).mockResolvedValue({ ...segment, assessments: [view()], canManage: true });
   vi.mocked(listDevices).mockResolvedValue({ devices } as never);

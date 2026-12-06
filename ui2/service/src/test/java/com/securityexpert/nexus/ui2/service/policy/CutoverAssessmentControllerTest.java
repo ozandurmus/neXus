@@ -28,7 +28,7 @@ class CutoverAssessmentControllerTest {
     final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker("01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8));
     final CutoverAssessmentController controller = new CutoverAssessmentController(
         new CutoverAssessmentService(repository, policies, new ObjectMapper()), paths, rbac, names, ips, new PolicyBulkhead(),
-        new CutoverFlowRetention(repository, true));
+        new CutoverFlowRetention(repository, true, com.securityexpert.nexus.ui2.platform.Clock.system()));
     static final String SPEC = "{\"targetOverride\":{\"deviceId\":\"device-synthetic-01\",\"policyId\":\"p1\",\"segmentZone\":\"Z-SEG\",\"peerZone\":\"Z-PEER\"},"
         + "\"mappings\":[{\"source\":\"src\",\"destination\":\"dst\",\"port\":\"port\",\"protocol\":\"proto\"}]}";
     static final String DATA = "src,dst,port,proto,ignored\r\n192.0.2.8,198.51.100.8,443,tcp,synthetic-raw-marker\r\n";
@@ -112,13 +112,13 @@ class CutoverAssessmentControllerTest {
         when(repository.findAssessment(id)).thenReturn(Optional.of("{\"assessmentId\":\"" + id + "\"}"));
         when(repository.flowCount(id, "FLOW", "WOULD_DROP", null)).thenReturn(0L);
         when(repository.flows(id, "FLOW", "WOULD_DROP", null, 0)).thenReturn(List.of());
-        when(repository.flowsExpired(id, CutoverFlowRetention.RETENTION_DAYS)).thenReturn(true);
+        when(repository.flowsExpired(id, CutoverFlowRetention.DEFAULT_RETENTION_DAYS)).thenReturn(true);
         for (boolean masked : new boolean[] {false, true}) {
             var body = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", masked)).getBody()).body();
             assertEquals(true, body.get("flowsExpired")); assertEquals(90, body.get("retentionDays")); assertEquals(0L, body.get("total"));
         }
         // A young assessment with no row in this decision keeps the plain empty answer.
-        when(repository.flowsExpired(id, CutoverFlowRetention.RETENTION_DAYS)).thenReturn(false);
+        when(repository.flowsExpired(id, CutoverFlowRetention.DEFAULT_RETENTION_DAYS)).thenReturn(false);
         var young = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false)).getBody()).body();
         assertFalse(young.containsKey("flowsExpired")); assertFalse(young.containsKey("retentionDays"));
         // A page that has rows never asks the retention read.
@@ -127,6 +127,18 @@ class CutoverAssessmentControllerTest {
         when(repository.flows(id, "FLOW", null, null, 0)).thenReturn(List.of("{\"flowSource\":\"192.0.2.9\"}"));
         controller.flows(id, "FLOW", null, null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false));
         verify(repository, never()).flowsExpired(anyString(), anyInt());
+    }
+
+    @Test void theRetentionDaysWordFollowsTheStoredValue() {
+        String id = "00000000-0000-4000-8000-0000000000b2";
+        when(repository.settings()).thenReturn(Optional.of(new CutoverRepository.Settings(30, true, java.time.Instant.parse("2026-12-01T08:00:00Z"), "synthetic-actor")));
+        when(repository.findAssessment(id)).thenReturn(Optional.of("{\"assessmentId\":\"" + id + "\"}"));
+        when(repository.flowCount(id, "FLOW", "WOULD_DROP", null)).thenReturn(0L);
+        when(repository.flows(id, "FLOW", "WOULD_DROP", null, 0)).thenReturn(List.of());
+        when(repository.flowsExpired(id, 30)).thenReturn(true);
+        var body = ((CutoverResponse) controller.flows(id, "FLOW", "WOULD_DROP", null, 0, request("GET", "/api/v2/cutover/assessments/" + id + "/flows", false)).getBody()).body();
+        assertEquals(true, body.get("flowsExpired")); assertEquals(30, body.get("retentionDays"));
+        verify(repository, never()).flowsExpired(id, 90);
     }
 
     static final String REASON_ASSESSMENT = "00000000-0000-4000-8000-0000000000c1";
@@ -219,7 +231,7 @@ class CutoverAssessmentControllerTest {
         var id = REASON_ASSESSMENT;
         when(repository.findAssessment(id)).thenReturn(Optional.of("{}"));
         when(repository.flowCount(id, "FLOW", "NOT_DECIDED", null)).thenReturn(0L);
-        when(repository.flowsExpired(id, CutoverFlowRetention.RETENTION_DAYS)).thenReturn(true);
+        when(repository.flowsExpired(id, CutoverFlowRetention.DEFAULT_RETENTION_DAYS)).thenReturn(true);
         for (boolean masked : new boolean[] {false, true}) {
             var body = flowsBody("NOT_DECIDED", "FLOW", null, masked);
             assertEquals(true, body.get("flowsExpired")); assertEquals(90, body.get("retentionDays")); assertEquals(0L, body.get("total"));
