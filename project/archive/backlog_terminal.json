@@ -1512,6 +1512,24 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 6.4, 13",
       "note": ""
+    },
+    {
+      "id": "cli_parity_for_every_ui_action__compliance_members_mgmt_job_window",
+      "category": "operations",
+      "title": "CLI commands for compliance, cluster member differences, management tree and job window - done when each screen call has a named command and a test",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/NEXUS_CLI.md (FROZEN); backlog cli_parity_for_every_ui_action",
+      "note": ""
+    },
+    {
+      "id": "policy_time_objects__rules_table_time_column_sort",
+      "category": "ui2",
+      "title": "Policy rules table: Time column (state and end of the time window) sortable by window end",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 (2026-11-30 23:25): time / schedule objects correct and visible; PolicySchedule evaluation unchanged",
+      "note": ""
     }
   ]
 }

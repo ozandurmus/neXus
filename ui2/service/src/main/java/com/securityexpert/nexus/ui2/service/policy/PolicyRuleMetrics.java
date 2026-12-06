@@ -34,6 +34,22 @@ final class PolicyRuleMetrics {
         boolean expiring = known && !schedules.isEmpty() && schedules.stream().allMatch(s -> s.expiring(now) || s.status(now).equals("expired")) && !status.equals("expired");
         return new Time(status, schedules, expiring);
     }
+    /**
+     * The instant a rule's time restriction finally closes: the latest stored end among its schedule alternatives (the rule is
+     * open while any alternative is), and only for a rule whose evaluated status is active, upcoming or expired and whose every
+     * alternative has a finite end. {@code null} otherwise (always, unknown, unresolved, no schedule, an alternative without an
+     * end, a recurring window with no end date): "no provable end" is never a far-future instant.
+     */
+    static Instant windowCloses(Time time) {
+        if (!Set.of("active", "upcoming", "expired").contains(time.status()) || time.schedules().isEmpty()) return null;
+        Instant latest = null;
+        for (PolicySchedule schedule : time.schedules()) {
+            Instant end = schedule.endInstant();
+            if (end == null) return null;
+            if (latest == null || end.isAfter(latest)) latest = end;
+        }
+        return latest;
+    }
     private static boolean schedules(String id, Map<String, PolicyObject> objects, List<PolicySchedule> out, Set<String> path, int[] budget) {
         var o = objects.get(id);
         if (--budget[0] < 0 || o == null || !o.status().equals("RESOLVED") || !path.add(id) || path.size() > 32) return false;

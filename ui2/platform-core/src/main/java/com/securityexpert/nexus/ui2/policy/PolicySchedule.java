@@ -35,6 +35,16 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
         try { return OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.of(timezone)); }
         catch (RuntimeException ignored) { return LocalDateTime.parse(value).atZone(ZoneId.of(timezone)); }
     }
+    /**
+     * The stored end as an instant, read exactly as {@link #status} and {@link #expiring} read it (an offset text is that
+     * instant, a zone-local text is read in the schedule's zone, UTC when none is known); {@code null} when there is no end or
+     * it does not read. Pure: no clock, and it says nothing about the schedule's state.
+     */
+    public Instant endInstant() {
+        if (end == null) return null;
+        try { return at(end).toInstant(); }
+        catch (RuntimeException unreadable) { return null; }
+    }
     public String status(Instant instant) {
         try {
             if (!Set.of("one-time", "recurring").contains(kind)) return "unknown";
