@@ -233,9 +233,31 @@ wait $PRETEST_PID; git -C "$REPO" worktree remove --force $W >/dev/null 2>&1
 if grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log && ! grep -q '"deployed": false' $S/$LOG.log \
    && grep -qE '"e2e": "FAIL"|"module": "|deploy failed' $S/$LOG.log; then
   why=$(grep -E '"e2e": "FAIL"|deploy failed' $S/$LOG.log | tail -1 | cut -c1-160)
-  if bash "$J/rollback-now.sh" --auto "$BR: $why" >> $S/$LOG.log 2>&1; then
+  RBMARK=$S/$LOG.rollback-mark; touch "$RBMARK"
+  bash "$J/rollback-now.sh" --auto "$BR: $why" >> $S/$LOG.log 2>&1; rb=$?
+  # Environment or lane (PO 2026-12-05): a production e2e that failed on named tests, and the OLD images fail the same
+  # tests (the rollback's own module e2e, else one re-run of the same e2e once the old images are back) -> the lane is
+  # not at fault: no fix lane, no revert; ship-runner.sh re-queues the entry once (ENV_FAILURE line).
+  env_failure=0
+  if grep -q '"e2e": "FAIL"' $S/$LOG.log && grep -q '^E2E FAILED TEST: ' $S/$LOG.log; then
+    ENVOUT=$S/$LOG.rollback-e2e.out; : > "$ENVOUT"
+    find "$S" -maxdepth 1 -name 'rollback-*.log' -newer "$RBMARK" 2>/dev/null | sort | tail -1 | xargs -I{} cat {} >> "$ENVOUT" 2>/dev/null
+    if [ $rb -eq 0 ]; then
+      E2E_MODE=--quick; printf '%s\n' "$@" | grep -qx -- '--full' && E2E_MODE=--full
+      ( cd "$REPO" && bash tools/e2e/hosta_e2e.sh $E2E_MODE ) >> "$ENVOUT" 2>&1
+    fi
+    if python3 "$OPS_DIR/env_blame.py" classify --ship-log $S/$LOG.log --after "$ENVOUT" >> $S/$LOG.log 2>&1; then env_failure=1; fi
+  fi
+  rm -f "$RBMARK"
+  if [ $rb -eq 0 ]; then
     echo "ROLLED BACK $BR $(TZ=Europe/Istanbul date +%H:%M): $why" >> $OUT
     sha=$(grep -oE '"merged": "[0-9a-f]+"' $S/$LOG.log | tail -1 | grep -oE '[0-9a-f]{7,}')
+    if [ $env_failure = 1 ]; then
+      # The old images fail the same tests: reverting the merge would not help. The runner resumes; two environment
+      # failures in a row pause it again (ship-runner.sh).
+      echo "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" >> $OUT
+      rm -f $OPS_STATE/ship-queue/PAUSED
+    else
     RW=$S/revert-wt-$LOG; fetchm && git -C "$REPO" worktree add -q --detach $RW $M \
       && (cd $RW && export GIT_AUTHOR_NAME="$(git -C "$REPO" config user.name)" GIT_AUTHOR_EMAIL="$(git -C "$REPO" config user.email)" \
           && export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME" GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL" \
@@ -247,8 +269,10 @@ if grep -q '"merged": "' $S/$LOG.log && ! grep -q '"e2e": "pass"' $S/$LOG.log &&
       && rm -f $OPS_STATE/ship-queue/PAUSED && echo "REVERT queued for $sha" >> $OUT \
       || echo "REVERT could not be prepared for $sha; runner stays PAUSED" >> $OUT
     git -C "$REPO" worktree remove --force $RW >/dev/null 2>&1
+    fi
   else
     echo "ROLLBACK FAILED $BR: runner stays PAUSED; see logs/rollback-*.log" >> $OUT
+    [ $env_failure = 1 ] && echo "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" >> $OUT
   fi
 fi
 { grep -q '"e2e": "pass"' $S/$LOG.log || { grep -q '"fast_path": "docs_only", "deployed": false' $S/$LOG.log && grep -q '"merged": "' $S/$LOG.log; }; } && echo "SHIPPED $BR $(TZ=Europe/Istanbul date +%H:%M)" >> $OUT || echo "FAILED $BR: $(grep -vE '^TIMING' $S/$LOG.log | tail -2 | cut -c1-240)" >> $OUT
