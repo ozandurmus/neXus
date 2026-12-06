@@ -775,3 +775,89 @@ def test_the_merge_base_cache_answers_without_calling_git(ops):
     r = ops.source("ship-runner.sh", f'git() {{ echo GIT-CALLED; return 2; }}\n'
                    f'is_ancestor_cached {a} {b} && echo YES; is_ancestor_cached {b} {a} || echo NO')
     assert "YES" in r.stdout and "NO" in r.stdout and "GIT-CALLED" not in r.stdout
+
+
+# ---- environment or lane after a post-merge e2e failure (PO 2026-12-05) ---------------------------------------------
+
+sys.path.insert(0, str(OPS))
+import env_blame  # noqa: E402
+
+SHIP_LOG = "\n".join(['{"merged": "abc1234"}', '{"e2e": "FAIL", "summary": ["4 failed"]}',
+                      "E2E FAILED TEST: key-views.spec.ts:57", "E2E FAILED TEST: key-views.spec.ts:80"])
+
+
+def test_old_images_failing_the_same_tests_is_an_environment_failure():
+    rollback = "PREVIEW E2E FAILED TEST: e2e/key-views.spec.ts:57 Compliance shows a card\n" \
+               "PREVIEW E2E FAILED TEST: e2e/key-views.spec.ts:80 Policy shows a card\nPREVIEW E2E COUNTS: failed=2 passed=9 flaky=0"
+    assert env_blame.classify(SHIP_LOG, rollback) == (True, "ENV_FAILURE 2 shared test(s)")
+    rerun = "  ✘  1 [chromium] › e2e/key-views.spec.ts:57:3 › Compliance (3s)\n  ✘  2 [chromium] › e2e/key-views.spec.ts:80:3 › Policy\n" \
+            "  ✘  3 [chromium] › e2e/other.spec.ts:9:3 › More\nE2E: FAIL"
+    assert env_blame.classify(SHIP_LOG, rerun)[0] is True
+
+
+@pytest.mark.parametrize("after", [
+    "E2E: PASS\n10 passed",                                                     # the old images pass: the lane did it
+    "PREVIEW E2E FAILED TEST: e2e/key-views.spec.ts:57 Compliance shows a card",  # only one of the two fails there
+    "PREVIEW E2E FAILED TEST: e2e/other.spec.ts:9 Another",                      # a different test
+    "",
+])
+def test_anything_less_than_the_same_failures_stays_the_lanes_blame(after):
+    environment, message = env_blame.classify(SHIP_LOG, after)
+    assert environment is False and message.startswith("LANE ")
+
+
+def test_a_failure_that_names_no_test_is_not_classified():
+    assert env_blame.classify('{"e2e": "FAIL"}', "PREVIEW E2E FAILED TEST: e2e/a.spec.ts:1 t")[0] is False
+
+
+def test_env_blame_cli_exit_codes(tmp_path):
+    ship, after = tmp_path / "ship.log", tmp_path / "after.out"
+    ship.write_text(SHIP_LOG)
+    after.write_text("PREVIEW E2E FAILED TEST: e2e/key-views.spec.ts:57 t\nPREVIEW E2E FAILED TEST: e2e/key-views.spec.ts:80 t\n")
+    base = [sys.executable, str(OPS / "env_blame.py"), "classify", "--ship-log", str(ship), "--after", str(after)]
+    import subprocess
+    done = subprocess.run(base, capture_output=True, text=True)
+    assert done.returncode == 0 and done.stdout.startswith("ENV_FAILURE")
+    after.write_text("E2E: PASS\n")
+    assert subprocess.run(base, capture_output=True, text=True).returncode == 1
+
+
+def test_an_environment_failure_after_the_merge_blames_nobody_and_requeues_the_entry_once(ops):
+    inflight(ops, "E1", [LANE], ["ROLLED BACK batch/E1 12:00: e2e FAIL",
+                                  "ENV_FAILURE batch/E1: BLAME none: environment (old image fails the same tests)",
+                                  "FAILED batch/E1: E2E: FAIL"])
+    out = run_finish(ops, "E1")
+    assert "BLAME none: environment (old image fails the same tests)" in out
+    entry = ops.sq / f"{LANE}.ship"
+    assert entry.exists() and "env_requeued=1" in entry.read_text()
+    assert list(ops.lq.glob("*-fix-*.brief")) == [] and not (ops.sq / "failed" / f"{LANE}.ship").exists()
+
+
+def test_a_second_environment_failure_for_the_same_entry_takes_the_normal_blame_path(ops):
+    inflight(ops, "E2", [LANE], ["ENV_FAILURE batch/E2: BLAME none: environment (old image fails the same tests)",
+                                  "FAILED batch/E2: unit tests did not pass (FAIL FooTest.bar)"], extra="env_requeued=1\n")
+    out = run_finish(ops, "E2")
+    assert "BLAME none" not in out
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists() and len(list(ops.lq.glob("*-fix-*.brief"))) == 1
+
+
+def test_a_lane_caused_post_merge_failure_is_unchanged(ops):
+    inflight(ops, "E3", [LANE], ["ROLLED BACK batch/E3 12:00: e2e FAIL", "FAILED batch/E3: unit tests did not pass (FAIL FooTest.bar)"])
+    out = run_finish(ops, "E3")
+    assert "BLAME none" not in out
+    assert (ops.sq / "failed" / f"{LANE}.ship").exists() and len(list(ops.lq.glob("*-fix-*.brief"))) == 1
+
+
+def test_two_environment_failures_in_a_row_pause_the_runner(ops):
+    for batch, name in (("E4", LANE + "-a"), ("E5", LANE + "-b")):
+        inflight(ops, batch, [name], [f"ENV_FAILURE batch/{batch}: BLAME none: environment (old image fails the same tests)",
+                                      f"FAILED batch/{batch}: E2E: FAIL"])
+    out = ops.source("ship-runner.sh", "finish_batch E4; finish_batch E5").stdout
+    assert (ops.sq / "PAUSED").exists() and "PAUSED: two infrastructure failures" in out
+
+
+def test_shipq3_classifies_before_it_queues_a_revert():
+    text = (OPS / "shipq3.sh").read_text()
+    classify, revert = text.index('env_blame.py" classify'), text.index("git revert --no-edit")
+    assert classify < revert and 'if [ $env_failure = 1 ]; then' in text
+    assert "ENV_FAILURE $BR: BLAME none: environment (old image fails the same tests)" in text

@@ -310,6 +310,39 @@ def test_a_policy_or_backup_target_on_the_general_fallback_adds_the_worker():
     assert targets == ("worker", "backup") and "fallback state unreadable" in notes[-1]
 
 
+def test_a_workload_with_no_deployment_is_skipped_not_added_as_unreadable(monkeypatch, capsys):
+    # 2026-12-05: production has no ui2-script-runner (its broker secrets do not exist); it used to be added every ship
+    # as "image unreadable" and its rollback then stopped the whole rollback.
+    absent = listing(script_runner=("-", "-")) + "absent script-runner\n"
+    assert sa.absent_workloads(absent) == {"script-runner"}
+    targets, notes = sa.settle_targets(("policy",), absent, nothing_since, MAP)
+    assert targets == ("policy",) and not any("script-runner" in n for n in notes)
+    # An unreadable workload (the probe could not tell) is still added, as before.
+    targets, notes = sa.settle_targets(("policy",), listing(script_runner=("-", "-")), nothing_since, MAP)
+    assert "script-runner" in targets and "script-runner: image unreadable" in notes
+    # A change that reaches the workload keeps it in the plan, absent or not.
+    assert "script-runner" in sa.settle_targets(("script-runner",), absent, nothing_since, MAP)[0]
+    monkeypatch.setattr(sa, "_module_state", lambda: (absent, ""))
+    monkeypatch.setattr(sa, "_plan_since", lambda commit, target: nothing_since(commit))
+    chosen = sa.select_deploy_targets(sa.deploy_plan([WORKER_POLICY]), NEW)
+    assert chosen["targets"] == ("policy",)
+    assert "DEPLOY: skip script-runner (no live deployment)" in capsys.readouterr().out.splitlines()
+
+
+def test_the_probe_names_a_missing_deployment_only_when_kubectl_answered():
+    probe = sa.MODULE_STATE_PROBE
+    assert 'have=$(kubectl -n ui2 get deploy ui2-$d --ignore-not-found -o name 2>/dev/null) && [ -z "$have" ] && echo "absent $d"' in probe
+    assert sa.parse_module_state("absent script-runner\n") == ({}, {})
+
+
+def test_failed_e2e_specs_keep_only_spec_and_line():
+    out = "\n".join(["  ✘  1 [chromium] › e2e/key-views.spec.ts:57:3 › Compliance shows 192.0.2.7 (3.1s)",
+                     "  ✘  2 [chromium] › e2e/key-views.spec.ts:57:3 › Compliance shows 192.0.2.7 (retry #1)",
+                     "  ✘  3 [chromium] › e2e/screens.spec.ts:113:3 › Estate", "  ✓  4 [chromium] › e2e/a.spec.ts:1:1 › ok",
+                     "    Error: expected 198.51.100.4", "2 failed"])
+    assert sa.failed_e2e_specs(out) == ["key-views.spec.ts:57", "screens.spec.ts:113"]
+
+
 def test_the_probe_is_read_only():
     probe = sa.MODULE_STATE_PROBE
     for verb in ("apply", "set", "scale", "delete", "patch", "edit", "rollout", "annotate", "label"):
@@ -348,6 +381,24 @@ def test_a_policy_only_ship_rolls_policy_only_and_logs_the_targets(monkeypatch, 
     out = capsys.readouterr().out
     assert "DEPLOY_TARGETS 1/8 policy | modules policy reach policy" in out.splitlines()
     assert '"deploy_plan": ["policy"]' in out
+
+
+def test_a_failed_production_e2e_names_the_failed_specs_in_the_ship_log(monkeypatch, capsys):
+    events, deploys = [], []
+    ship_doubles(monkeypatch, text(WORKER_POLICY, WORKER_POLICY_TEST), events, deploys=deploys)
+    monkeypatch.setattr(sa, "_module_state", lambda: (listing(), ""))
+    monkeypatch.setattr(sa, "_plan_since", lambda commit, target: nothing_since(commit))
+    real = sa.subprocess.run
+
+    def run(args, **kwargs):
+        if "tools/e2e/hosta_e2e.sh" in args:
+            out = "  ✘  1 [chromium] › e2e/key-views.spec.ts:57:3 › Compliance shows 192.0.2.7\n1 failed\nE2E: FAIL"
+            return sa.subprocess.CompletedProcess(args, 1, out, "")
+        return real(args, **kwargs)
+    monkeypatch.setattr(sa.subprocess, "run", run)
+    assert sa._ship(ship_args()) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert "E2E FAILED TEST: key-views.spec.ts:57" in out and not any("192.0.2.7" in l for l in out if l.startswith("E2E"))
 
 
 def test_a_shared_ship_rolls_every_target_with_the_unchanged_deploy_call(monkeypatch, capsys):
