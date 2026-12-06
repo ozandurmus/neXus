@@ -155,6 +155,13 @@ public class LogDetectionConfiguration {
         }, Clock.systemUTC());
     }
 
+    /** The backtest replay of layer B: a dry run over stored evidence, compared with the stored findings; stores nothing. */
+    @Bean
+    public LogBacktestService logBacktestService(LogDetectionRepository findings, LogTemplateRepository templates,
+            LogDetectionP2Service p2) {
+        return new LogBacktestService(findings, templates, p2, Clock.systemUTC());
+    }
+
     /** The pipeline status read (how far the indexer is, what it could not read); counts only. */
     @Bean
     public LogPipelineStatusService logPipelineStatusService(LogDetectionRepository repository) {

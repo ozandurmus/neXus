@@ -279,6 +279,24 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 7.2",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l8_evidence_readiness",
+      "category": "policy",
+      "title": "ROU ledger screen: evidence readiness roll-up per policy - done when the card and its route report rules by covered-day band and by reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md D1, 6.4, 13",
+      "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__backtest_replay_check",
+      "category": "engineering",
+      "title": "Log detection: dry replay of layer B over the last days, compared with the stored findings, distribution against the alert budget (design 6.2 items 1-3, 6.3)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 6.3",
+      "note": ""
     }
   ]
 }

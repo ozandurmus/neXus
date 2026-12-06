@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { RuleUsageLedgerPanel } from "../src/screens/RuleUsageLedgerPanel";
 import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/screens/ruleUsageLedgerWords";
-import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
+import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerReadiness, type RuleUsageLedgerReadinessKnown, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
   ...(await original<typeof import("../src/auth/adminApi")>()),
-  getRuleUsageLedger: vi.fn(), uploadRuleUsageLedgerDay: vi.fn(), listRuleUsageLedgerAliases: vi.fn(), confirmRuleUsageLedgerAlias: vi.fn(), removeRuleUsageLedgerAlias: vi.fn(), deleteRuleUsageLedgerUpload: vi.fn(),
+  getRuleUsageLedger: vi.fn(), getRuleUsageLedgerReadiness: vi.fn(), uploadRuleUsageLedgerDay: vi.fn(), listRuleUsageLedgerAliases: vi.fn(), confirmRuleUsageLedgerAlias: vi.fn(), removeRuleUsageLedgerAlias: vi.fn(), deleteRuleUsageLedgerUpload: vi.fn(),
 }));
 
 /** The "Daily uploads" panel of the rule object usage screen (ledger amendment step L5). Synthetic values only. */
@@ -25,7 +25,11 @@ function csvFile(text: string, name = "synthetic-day.csv") {
   const f = new File([text], name, { type: "text/csv" });
   vi.spyOn(f, "slice").mockReturnValue({ size: f.size, text: async () => text } as Blob); return f;
 }
+const readiness = (over: Partial<RuleUsageLedgerReadinessKnown> = {}): RuleUsageLedgerReadinessKnown => ({ state: "KNOWN", rulesInPolicy: 1240, ready: 310, underObservation: 420, noCoveredDay: 380,
+  noCoveredDayByLatestWord: { PARTIAL_GATEWAYS: 200, NOT_LOGGED: 100, LOG_UNKNOWN: 30, RULE_CHANGED: 20, LOG_COUNTER_MISMATCH: 0, DEGRADED: 10, COUNTER_COVERED: 20 }, noLedgerDays: 90, notKeyed: 40,
+  notKeyedReasons: { NO_STABLE_KEY: 25, SHARED_KEY: 15, ASA_NOT_KEYED: 0 }, rulesSeenInLogs: 700, coveredDayThreshold: 90, newestLedgerDay: "2026-11-30", countedWords: ["COVERED"], ...over });
 beforeEach(() => {
+  vi.mocked(getRuleUsageLedgerReadiness).mockResolvedValue(readiness());
   vi.mocked(getRuleUsageLedger).mockResolvedValue(summary());
   vi.mocked(listRuleUsageLedgerAliases).mockResolvedValue({ aliasCount: 1, aliases: [{ aliasId: "alias-0001", logValue: "GW-LOG-1", deviceId: "device-1", confirmedAt: "2026-11-25T10:00:00Z" }], canConfirmAliases: true });
   vi.mocked(uploadRuleUsageLedgerDay).mockResolvedValue(outcome("ACCEPTED"));
@@ -334,5 +338,63 @@ describe("Deleting one uploaded day", () => {
     const alert = (await screen.findByText("DAY_OVERLAP")).closest("[data-ledger-outcome]")!;
     expect(alert.textContent).toContain("Delete the old upload first");
     expect(alert.textContent).toContain("or upload the union of the gateways");
+  });
+});
+
+describe("Evidence readiness card", () => {
+  it("says in one sentence what each count counts, why the rest does not count, the rules seen, the newest day and what a covered day is", async () => {
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const card = await screen.findByRole("region", { name: "Evidence readiness" });
+    const headline = await within(card).findByText(/Of 1,240 rules in this policy/);
+    expect(headline.textContent).toBe("Of 1,240 rules in this policy: 310 have 90 or more covered days, 420 are under observation, 380 have days on record but none counted, 90 have no log day yet, 40 cannot be tied to the ledger");
+    const why = card.querySelector("[data-ledger-readiness-why]")!.textContent!;
+    for (const part of ["200 (a gateway of the rule was not uploaded)", "100 (the rule does not log)", "30 (its log setting is unknown)", "20 (the rule changed that day)", "10 (too many rows could not be attributed)",
+      "25 (no stable rule identity)", "15 (an identity shared by two rules)"]) expect(why).toContain(part);
+    expect(why).not.toContain("ASA");
+    expect(card.querySelector("[data-ledger-readiness-seen]")!.textContent).toBe("700 rules were seen in the uploaded logs at least once.");
+    expect(card.querySelector("[data-ledger-readiness-newest]")!.textContent).toContain("2026-11-30");
+    expect(card.querySelector("[data-ledger-readiness-note]")!.textContent).toBe("A covered day is a day on which every gateway of the rule was uploaded and the rule logs; 90 covered days are needed before a removal is proposed.");
+    expect(vi.mocked(getRuleUsageLedgerReadiness)).toHaveBeenCalledWith("p1");
+  });
+
+  it("uses the singular for one rule and says so for a policy with no rule", async () => {
+    vi.mocked(getRuleUsageLedgerReadiness).mockResolvedValue(readiness({ rulesInPolicy: 1, ready: 1, underObservation: 0, noCoveredDay: 0, noLedgerDays: 0, notKeyed: 0, rulesSeenInLogs: 1,
+      noCoveredDayByLatestWord: { PARTIAL_GATEWAYS: 0, NOT_LOGGED: 0, LOG_UNKNOWN: 0, RULE_CHANGED: 0, LOG_COUNTER_MISMATCH: 0, DEGRADED: 0, COUNTER_COVERED: 0 }, notKeyedReasons: { NO_STABLE_KEY: 0, SHARED_KEY: 0, ASA_NOT_KEYED: 0 } }));
+    const { unmount } = render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const card = await screen.findByRole("region", { name: "Evidence readiness" });
+    expect((await within(card).findByText(/Of 1 rule in this policy/)).textContent).toContain("1 has 90 or more covered days, 0 are under observation");
+    expect(card.querySelector("[data-ledger-readiness-why]")).toBeNull();
+    expect(card.querySelector("[data-ledger-readiness-seen]")!.textContent).toBe("1 rule was seen in the uploaded logs at least once.");
+    unmount();
+    vi.mocked(getRuleUsageLedgerReadiness).mockResolvedValue(readiness({ rulesInPolicy: 0, ready: 0, underObservation: 0, noCoveredDay: 0, noLedgerDays: 0, notKeyed: 0, rulesSeenInLogs: 0, newestLedgerDay: null }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    expect(await screen.findByText("This policy has no rules.")).toBeTruthy();
+    expect(screen.getByText(/No ledger day with a coverage word is on record/)).toBeTruthy();
+  });
+
+  it("prints the reason of an UNKNOWN answer in words, with no number and no covered-day sentence", async () => {
+    const unknown: RuleUsageLedgerReadiness = { state: "UNKNOWN", reason: "LEDGER_UNREADABLE" };
+    vi.mocked(getRuleUsageLedgerReadiness).mockResolvedValue(unknown);
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const card = await screen.findByRole("region", { name: "Evidence readiness" });
+    const alert = await within(card).findByText(/ledger could not be read/);
+    expect(alert.closest("[data-ledger-readiness-unknown]")!.getAttribute("data-ledger-readiness-unknown")).toBe("LEDGER_UNREADABLE");
+    expect(card.textContent).toContain("UNKNOWN");
+    expect(card.textContent).toContain("This is not the same as no evidence");
+    expect(card.textContent).not.toMatch(/\d/);
+    expect(card.querySelector("[data-ledger-readiness-headline]")).toBeNull();
+    expect(card.querySelector("[data-ledger-readiness-note]")).toBeNull();
+  });
+
+  it("a failed request is a warning inside the card only: the rest of the ledger panel stays usable", async () => {
+    vi.mocked(getRuleUsageLedgerReadiness).mockRejectedValue(Object.assign(new Error("boom"), { status: 500 }));
+    render(<RuleUsageLedgerPanel policy="p1" targets={targets} />);
+    const card = await screen.findByRole("region", { name: "Evidence readiness" });
+    await waitFor(() => expect(card.querySelector("[data-ledger-readiness-failure]")).not.toBeNull());
+    expect(card.querySelector("[data-ledger-readiness-headline]")).toBeNull();
+    const region = screen.getByRole("region", { name: "Daily uploads" });
+    expect(await within(region).findByText(/2 days held for this policy/)).toBeTruthy();
+    expect(within(region).getByLabelText("Daily CSV files")).toBeTruthy();
+    expect(region.querySelectorAll('[data-ledger-readiness-failure]').length).toBe(1);
   });
 });
