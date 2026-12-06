@@ -8,6 +8,8 @@ import { m3 } from "../../theme/m3Theme";
 import { formatStamp } from "../../shell/time";
 import { FailoverRunView } from "./FailoverRunView";
 import { resumeHistoryShort } from "./resumeHistoryLine";
+import { failoverHistoryCsv } from "./failoverHistoryCsv";
+import { downloadText, toCsv } from "../DeviceShared";
 
 const PAGE = 10;
 /** The run's end in words: the outcome when the server recorded one, else its state; a stop code is shown as its label. */
@@ -71,8 +73,16 @@ export function FailoverHistory({ runs, unit }: { runs: readonly CpFailoverRun[]
     try { setOpened({ runId, detail: await getCpFailoverRun(runId, unit.vendor) }); }
     catch (e) { setOpened({ runId, error: requestFailure(e as Parameters<typeof requestFailure>[0]) }); }
   };
+  // The file holds every run the unit has, both kinds: the filter, the page and the pre-check toggle are view choices only.
+  const exportCsv = () => {
+    const file = failoverHistoryCsv(runs, unit, new Date(), { outcome: runOutcomeWord, stop: run => runStopSeverity(run)?.text ?? null, resume: resumeHistoryShort });
+    downloadText(file.fileName, toCsv(file.rows));
+  };
   return <Box component="section" aria-label="History" data-failover-history>
-    <Typography variant="subtitle2">History</Typography>
+    <Box sx={{ display: "flex", gap: 1, alignItems: "center" }}>
+      <Typography variant="subtitle2">History</Typography>
+      {runs.length > 0 && <Button size="small" aria-label="Export failover history as CSV" onClick={exportCsv} sx={{ textTransform: "none", ml: "auto" }}>Export CSV</Button>}
+    </Box>
     {listed.length === 0 && <Typography variant="body2" data-history-empty sx={{ color: m3.onSurfaceVar }}>{failoverRuns.length === 0 && preCheckRuns > 0
       ? `No failover runs of this unit. ${preCheckRuns} pre-check run${preCheckRuns === 1 ? " is" : "s are"} hidden - show them with the button below.`
       : "No earlier failover runs of this unit."}</Typography>}

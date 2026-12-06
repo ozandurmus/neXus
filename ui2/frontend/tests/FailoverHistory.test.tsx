@@ -4,12 +4,14 @@ import type { CpFailoverRun, CpFailoverUnit } from "../src/auth/adminApi";
 
 const api = vi.hoisted(() => ({ detail: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ getCpFailoverRun: api.detail, resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn() }));
+const csv = vi.hoisted(() => ({ download: vi.fn() }));
+vi.mock("../src/screens/DeviceShared", async importOriginal => ({ ...(await importOriginal<typeof import("../src/screens/DeviceShared")>()), downloadText: csv.download }));
 const { FailoverHistory, runOutcomeWord, runOutcomeFilterValue, UNRECOGNISED_OUTCOME } = await import("../src/screens/failover/FailoverHistory");
 
 const unit = { clusterId: "c", unitId: "c", cluster_member_ref: "CLS-ROMEO-01", vendor: "check_point", canApprove: true, canStart: true, canSchedule: false, masked: false, members: [] } as unknown as CpFailoverUnit;
 const run = (n: number, over: Partial<CpFailoverRun> = {}): CpFailoverRun => ({ runId: `run-${n}`, approvalId: "a", scheduledFor: `2026-11-${String(10 + n).padStart(2, "0")}T09:00:00Z`,
   state: "DONE", step: "DONE", outcome: "SUCCESS", failedCheck: null, message: null, steps: [], kind: "FAILOVER", ...over });
-beforeEach(() => { api.detail.mockReset(); });
+beforeEach(() => { api.detail.mockReset(); csv.download.mockReset(); });
 afterEach(cleanup);
 
 it("lists failover runs newest first as given, ten rows, then Show all", () => {
@@ -136,4 +138,35 @@ it("counts the pre-check runs only when the toggle shows them, and a filter that
   fireEvent.click(screen.getByRole("button", { name: "Hide pre-check runs" }));
   expect(listedRuns()).toEqual(["run-1"]);
   expect(screen.getByRole("button", { name: "All outcomes (1)" })).toHaveAttribute("aria-pressed", "true");
+});
+
+it("offers Export CSV only when the unit has runs", () => {
+  const { unmount } = render(<FailoverHistory runs={[]} unit={unit} />);
+  expect(screen.queryByRole("button", { name: "Export failover history as CSV" })).toBeNull();
+  unmount();
+  render(<FailoverHistory runs={[run(1)]} unit={unit} />);
+  expect(screen.getByRole("button", { name: "Export failover history as CSV" })).toHaveTextContent("Export CSV");
+});
+
+it("Export CSV downloads every run once, past the ten-row page and the pre-check toggle, and changes nothing on screen", () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T10:30:00Z"));
+  try {
+    const runs = [...Array.from({ length: 11 }, (_, i) => run(i + 1)), run(12, { kind: "READINESS" })];
+    render(<FailoverHistory runs={runs} unit={unit} />);
+    const before = document.body.innerHTML;
+    expect(document.querySelectorAll("[data-history-run]")).toHaveLength(10);
+    fireEvent.click(screen.getByRole("button", { name: "Export failover history as CSV" }));
+    expect(csv.download).toHaveBeenCalledTimes(1);
+    const [fileName, body] = csv.download.mock.calls[0] as [string, string];
+    expect(fileName).toBe("failover-history-check_point-CLS-ROMEO-01-2026-12-05.csv");
+    const lines = body.trimEnd().split("\r\n");
+    expect(lines).toHaveLength(13);
+    expect(lines.filter(line => line.includes(",Pre-check,"))).toHaveLength(1);
+    expect(lines[1]).toContain("2026-12-05T10:30:00.000Z");
+    expect(document.body.innerHTML).toBe(before);
+    expect(document.querySelectorAll("[data-history-run]")).toHaveLength(10);
+    expect(screen.getByRole("button", { name: "Show pre-check runs (1)" })).toHaveAttribute("aria-pressed", "false");
+    expect(api.detail).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
 });

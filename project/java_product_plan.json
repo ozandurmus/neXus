@@ -177,6 +177,7 @@
     "system_log_hcp_masked_member_listing": "java_feature",
     "system_log_hcp_masked_member_listing__panel": "java_feature",
     "failover_controlled_execution__ha_pair_detail_state": "java_feature",
+    "failover_controlled_execution__history_csv": "java_feature",
     "failover_screens__revoke_before_run": "java_feature",
     "policy_schedule_expiry_margin__zone_matrix": "java_feature",
     "schedule_objects__trace_skip_proven_expired": "java_feature",
