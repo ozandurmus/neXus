@@ -95,7 +95,7 @@ class PolicyPrivacyTreeOracleTest {
             "insightScope", "insightRole", "reasonClass", "findingClass", "severity", "hitSource", "counterWindow",
             "evidence", "status", "mode", "state", "outcome", "haOutcome", "haReason", "part", "reasonCode", "natUidProbe",
             "reason", "firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime",
-            "hitsCollectedAt", "rangeStart", "rangeEnd", "changedOn", "start", "end", "timezone", "kind", "timeStatus",
+            "hitsCollectedAt", "rangeStart", "rangeEnd", "changedOn", "start", "end", "timezone", "kind", "timeStatus", "timeStatusReason",
             "changeType", "ruleType", "level", "type", "vendor", "action", "syncStatus", "policyKind", "log",
             "unitFailureCodes", "scopeKind", "attemptStatus", "inventoryStatus", "inventoryReason", "inventoryNote");
 
@@ -898,6 +898,7 @@ class PolicyPrivacyTreeOracleTest {
         c.put("unitFailureCodes", s -> s.matches("[A-Z][A-Z0-9_]{2,60}") || s.startsWith("COLLECTION_FAILED"));
         c.put("kind", in(Set.of("one-time", "recurring", "unknown")));
         c.put("timeStatus", in(Set.of("always", "active", "expired", "upcoming", "unknown")));
+        c.put("timeStatusReason", in(Set.of("TIMEZONE_UNKNOWN"), "UNKNOWN"));
         c.put("changeType", in(Set.of("added", "removed", "modified"), "UNKNOWN"));
         c.put("ruleType", in(Set.of("universal", "interzone", "intrazone"), "UNKNOWN"));
         c.put("level", in(Set.of("zero", "low", "medium", "high"), "UNKNOWN"));

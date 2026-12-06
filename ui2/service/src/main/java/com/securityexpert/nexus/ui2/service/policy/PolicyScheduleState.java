@@ -21,7 +21,10 @@ final class PolicyScheduleState {
 
     static boolean validFilter(String filter) { return filter != null && FILTERS.contains(filter); }
 
-    /** {status, expiring, daysLeft, timezoneKnown, asOf}; null for an object that carries no schedule. */
+    /** The one closed reason word of {@code statusBasis}: the status is unknown only because the device time zone is not stored. */
+    static final String ZONE_UNKNOWN = "ZONE_UNKNOWN";
+
+    /** {status, statusBasis, expiring, daysLeft, timezoneKnown, asOf}; null for an object that carries no schedule. */
     static Map<String, Object> of(Object schedule, Instant now) {
         if (!(schedule instanceof PolicySchedule s)) return null;
         String status = s.status(now);
@@ -30,6 +33,7 @@ final class PolicyScheduleState {
         boolean expiring = s.expiring(now) && !status.equals("expired") && !status.equals("unknown");
         var state = new LinkedHashMap<String, Object>();
         state.put("status", status);
+        state.put("statusBasis", status.equals("unknown") && s.zoneOnlyUnknown(now) ? ZONE_UNKNOWN : null);
         state.put("expiring", expiring);
         state.put("daysLeft", expiring ? daysLeft(s, now) : null);
         state.put("timezoneKnown", s.timezoneKnown());
@@ -56,11 +60,12 @@ final class PolicyScheduleState {
         return filter.equals("expiring") ? Boolean.TRUE.equals(state.get("expiring")) : filter.equals(state.get("status"));
     }
 
-    /** The AIView projection: only the closed status word, two booleans, a day count and the instant pass. */
+    /** The AIView projection: only the closed status word and basis word, two booleans, a day count and the instant pass. */
     static Map<String, Object> mask(Object value) {
         var out = new LinkedHashMap<String, Object>();
         if (!(value instanceof Map<?, ?> state)) return out;
         out.put("status", state.get("status") instanceof String word && STATUSES.contains(word) ? word : "unknown");
+        out.put("statusBasis", ZONE_UNKNOWN.equals(state.get("statusBasis")) ? ZONE_UNKNOWN : null);
         out.put("expiring", Boolean.TRUE.equals(state.get("expiring")));
         out.put("daysLeft", state.get("daysLeft") instanceof Number n ? n.longValue() : null);
         out.put("timezoneKnown", Boolean.TRUE.equals(state.get("timezoneKnown")));

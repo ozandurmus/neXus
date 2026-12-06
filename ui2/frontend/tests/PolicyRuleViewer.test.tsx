@@ -244,6 +244,21 @@ it("renders history added/removed/modified and expandable field changes with nam
   expect(screen.getAllByText("Moved position")).toHaveLength(3);
   expect(screen.getAllByText(/OBJ-SERVICE-01.*OBJ-SERVICE-02/)).toHaveLength(3);
 });
+it("says the time zone is why a readable schedule has an unknown status, and only then", () => {
+  vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-12-06T10:00:00Z"));
+  try {
+    const recurring: PolicySchedule = { kind: "recurring", start: null, end: null, windows: [{ days: [], monthDays: [], start: "08:00", end: "18:00" }], timezone: "UTC", timezoneKnown: false };
+    const zoneOnly: PolicyRule = { ...rule, timeStatus: "unknown", timeStatusReason: "TIMEZONE_UNKNOWN", schedules: [recurring] };
+    const { unmount } = mount(<RuleMetrics rule={zoneOnly} />);
+    expect(screen.getByText("The device's time zone is not stored, so whether this schedule is active now depends on the zone. The schedule itself was read.")).toBeTruthy();
+    expect(document.querySelector("[data-time-status-reason='TIMEZONE_UNKNOWN']")).toBeTruthy();
+    unmount();
+    // Without the reason (an unreadable or uncollected schedule) the card keeps the generic words and never the zone sentence.
+    mount(<RuleMetrics rule={{ ...zoneOnly, timeStatusReason: undefined, schedules: [] }} />);
+    expect(screen.queryByText(/time zone is not stored/)).toBeNull();
+    expect(screen.getByText("Schedule not collected")).toBeTruthy();
+  } finally { vi.useRealTimers(); }
+});
 it("uses vendor container terminology and labels timezone uncertainty", () => {
   expect(containerLabel(metadata, { ...section, parentRuleId: "parent-1" }, rule)).toBe("Inline layer: OBJ-LAYER-01");
   expect(containerLabel({ ...metadata, vendor: "PAN" }, { ...section, source: "Shared", name: "Pre rules" }, rule)).toBe("Shared (Pre)");

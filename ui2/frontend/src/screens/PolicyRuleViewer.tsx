@@ -12,6 +12,7 @@ import { firewallLabels, firewallSerialTitle, withFirewallNames } from "./policy
 import { COUNTER_HEADER, FIRST_HIT_COUNTER_HEADER, LAST_HIT_COUNTER_HEADER, LEDGER_UNAVAILABLE, SEEN_IN_LOGS_HEADER, ruleLedgerFacts, ruleLedgerWords, type LedgerTone, type RuleLedgerLoad } from "./ruleLedgerWords";
 import { RuleLedgerObjectUsage } from "./RuleLedgerObjectUsage";
 import { ruleTimeWords, scheduleDate } from "./policyRuleTime";
+import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -447,6 +448,7 @@ function LedgerCard({ rule, ledger, cardSx, cardTitle, big }: { rule: PolicyRule
 export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), vendor, ledger = LEDGER_UNAVAILABLE }: { rule: PolicyRule; openRuleId?: (id: string) => void; openHygiene?: (findingClass: string) => void; now?: Date; vendor?: string; ledger?: RuleLedgerLoad }) {
   const usage = usageWords(rule, now, 90, vendor), permissive = permissivenessWords(rule);
   const status = rule.timeStatus ?? "unknown";
+  const zoneUnknown = status === "unknown" && rule.timeStatusReason === "TIMEZONE_UNKNOWN";
   const findings = rule.hygiene?.findings ?? [];
   const violations = findings.filter(f => f.findingClass !== "unknown");
   const big = { fontWeight: 700, fontSize: 15, lineHeight: 1.2, overflowWrap: "anywhere" } as const;
@@ -489,10 +491,11 @@ export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), v
       {!rule.hygiene && <Typography variant="caption" display="block" sx={{ mt: 0.5 }}>Stored hygiene findings; UNKNOWN entries are evidence gaps</Typography>}
       {openHygiene && <Button size="small" sx={{ mt: 0.5, p: 0, minWidth: 0 }} onClick={() => openHygiene(violations[0]?.findingClass ?? "")}>Open in Hygiene</Button>}
     </Box></Tooltip>
-    <Tooltip title={(rule.schedules ?? []).map(scheduleLabel).join("; ") || (status === "always" ? "Unbounded schedule" : "schedule not collected")}><Box sx={cardSx}>
+    <Tooltip title={zoneUnknown ? ZONE_UNKNOWN_STATUS_SENTENCE : (rule.schedules ?? []).map(scheduleLabel).join("; ") || (status === "always" ? "Unbounded schedule" : "schedule not collected")}><Box sx={cardSx} data-time-status-reason={zoneUnknown ? "TIMEZONE_UNKNOWN" : undefined}>
       <Typography component="span" sx={cardTitle}>Time / schedule</Typography>
       <Typography sx={{ ...big, color: status === "expired" ? m3.error : status === "unknown" ? m3.neutralInk : undefined }}>{status === "unknown" ? "UNKNOWN" : status}{rule.expiring && status !== "expired" ? " · expiring" : ""}</Typography>
       <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>{(rule.schedules ?? []).map(scheduleLabel).join("; ") || (status === "always" ? "Unbounded schedule" : "Schedule not collected")}</Typography>
+      {zoneUnknown && <Typography variant="caption" display="block" data-field="time-zone-unknown" sx={{ color: m3.onSurfaceVar }}>{ZONE_UNKNOWN_STATUS_SENTENCE}</Typography>}
       <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>Last modified: {rule.extras["last-modified"]?.[0] ?? "not recorded"}{rule.extras["last-modifier"]?.[0] ? ` · by ${rule.extras["last-modifier"][0]}` : ""}</Typography>
     </Box></Tooltip>
   </Box>;

@@ -951,9 +951,13 @@ public final class ScriptExecutionService {
             return new Outcome.Refused(400, "UNSUPPORTED_SCRIPT_KIND",
                     "Unsupported script kind '" + explicitKind + "'; supported kinds: " + SUPPORTED_KINDS);
         }
-        if (fileName != null && !fileName.isBlank() && hasExtension(fileName) && fromFile.isEmpty()) {
+        if (fileName != null && !fileName.isBlank() && hasExtension(fileName) && fromFile.isEmpty()
+                && fromExplicit.isEmpty()) {
+            // An unfamiliar extension is only a technical impossibility when no kind can be resolved
+            // another way (PO 2026-11-18, no refusals): an explicit kind or a name suffix decides.
             return new Outcome.Refused(400, "UNSUPPORTED_SCRIPT_KIND",
-                    "Unsupported script file extension in '" + fileName + "'");
+                    "Unknown file extension '" + extensionOf(fileName) + "'; choose a script kind (supported: "
+                            + String.join(", ", new java.util.TreeSet<>(RUNNABLE_KINDS)) + ")");
         }
         if (fromFile.isPresent() && fromExplicit.isPresent() && !fromFile.get().equals(fromExplicit.get())) {
             return new Outcome.Refused(400, "KIND_EXTENSION_MISMATCH",
@@ -1008,6 +1012,11 @@ public final class ScriptExecutionService {
         String base = simpleFileName(fileName);
         int dot = base.lastIndexOf('.');
         return dot > 0 && dot < base.length() - 1;
+    }
+
+    private static String extensionOf(String fileName) {
+        String base = simpleFileName(fileName);
+        return base.substring(base.lastIndexOf('.'));
     }
 
     private static Optional<String> extensionKind(String fileName) {

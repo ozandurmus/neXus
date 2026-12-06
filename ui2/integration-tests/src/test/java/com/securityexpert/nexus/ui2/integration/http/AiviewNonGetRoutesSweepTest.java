@@ -512,7 +512,7 @@ class AiviewNonGetRoutesSweepTest {
             Resp resp;
             JsonNode body;
             do {
-                resp = send(Req.bare("GET", "/api/v2/topology"), sessionCookie, sessionCsrf);
+                resp = send("GET /api/v2/topology", Req.bare("GET", "/api/v2/topology"), sessionCookie, sessionCsrf);
                 body = JSON.readTree(resp.body());
                 if (resp.status() == 200 && "BUILT".equals(body.path("status").asText())) break;
                 Thread.sleep(500);
@@ -702,7 +702,7 @@ class AiviewNonGetRoutesSweepTest {
     }
 
     /** One request on its own connection: the cookie, the CSRF token and the same-origin Origin a browser sends. */
-    private static Resp send(Req req, String cookie, String csrf) throws Exception {
+    private static Resp send(String route, Req req, String cookie, String csrf) throws Exception {
         String origin = "http://127.0.0.1:" + port;
         Map<String, String> headers = new LinkedHashMap<>();
         headers.put("Cookie", "ui2_session=" + cookie);
@@ -713,10 +713,30 @@ class AiviewNonGetRoutesSweepTest {
         }
         if (req.contentType() != null) headers.put("Content-Type", req.contentType());
         headers.putAll(req.headers());
-        try (KeepAliveHttp http = new KeepAliveHttp(port, 60_000)) {
-            KeepAliveHttp.Response response = http.exchange(req.method(), req.target(), headers, req.body());
+        long started = System.nanoTime();
+        try {
+            KeepAliveHttp.Response response = KeepAliveHttp.exchangeRetryingReadTimeout(port, READ_TIMEOUT_MS, req.method(),
+                    req.target(), headers, req.body());
+            lastElapsedMillis = (System.nanoTime() - started) / 1_000_000;
             return new Resp(response.status(), new String(response.body(), StandardCharsets.UTF_8));
+        } catch (KeepAliveHttp.Unfinished e) {
+            // the route template of the row (never the request target, which can carry a seeded value) and the reason
+            throw new AssertionError("aiview non-GET sweep: " + route + " did not finish: " + e.reason() + " ("
+                    + reasonText(e.reason()) + "); " + e.getMessage().split("; received so far", 2)[0], e);
         }
+    }
+
+    private static final int READ_TIMEOUT_MS = 60_000;
+    /** How long the last answered request took (printed per request, so a slow route shows before it ever times out). */
+    private static long lastElapsedMillis;
+
+    private static String reasonText(KeepAliveHttp.Reason reason) {
+        return switch (reason) {
+            case READ_TIMEOUT -> "did not finish within " + READ_TIMEOUT_MS + " ms, twice";
+            case UNFRAMED -> "without Content-Length or chunked framing";
+            case CLOSED_EARLY -> "closed before the end of the response";
+            case NOT_A_STATUS_LINE -> "the answer was not an HTTP status line";
+        };
     }
 
     private static String csrfToken(String cookie) throws Exception {
@@ -750,7 +770,7 @@ class AiviewNonGetRoutesSweepTest {
 
     /** A supporting request of a row: counted like any other, its status is not asserted. */
     private static Resp setupCall(String label, Req req) throws Exception {
-        Resp resp = send(req, sessionCookie, sessionCsrf);
+        Resp resp = send(label, req, sessionCookie, sessionCsrf);
         record(label, resp);
         return resp;
     }
@@ -799,7 +819,7 @@ class AiviewNonGetRoutesSweepTest {
                 ctx.state.put("caseIdToDelete", String.valueOf(field(made.body(), "case_id")));
             }
             for (Req req : row.requests().apply(ctx)) {
-                Resp resp = send(req, sessionCookie, sessionCsrf);
+                Resp resp = send(key + (req.variant() == null ? "" : " (" + req.variant() + ")"), req, sessionCookie, sessionCsrf);
                 Set<Integer> allowed = req.expected() == null ? row.statuses() : Set.of(req.expected());
                 if (!allowed.contains(resp.status())) {
                     wrongStatus.add(key + " answered " + resp.status() + ", expected " + allowed);
@@ -854,8 +874,8 @@ class AiviewNonGetRoutesSweepTest {
             b.forEach((k, v) -> merged.merge(k, v, Integer::sum));
             return merged;
         });
-        REPORT.add(String.format(Locale.ROOT, "AIVIEW_NONGET FIRE  %3d %-70s raw=%s%s", resp.status(), label,
-                found.isEmpty() ? "0" : found.toString(), found.isEmpty() ? "" : " at=" + fieldsHolding(resp.body(), raw)));
+        REPORT.add(String.format(Locale.ROOT, "AIVIEW_NONGET FIRE  %3d %-70s ms=%d raw=%s%s", resp.status(), label,
+                lastElapsedMillis, found.isEmpty() ? "0" : found.toString(), found.isEmpty() ? "" : " at=" + fieldsHolding(resp.body(), raw)));
     }
 
     /**

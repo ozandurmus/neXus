@@ -40,17 +40,35 @@ public final class KeepAliveHttp implements AutoCloseable {
         }
     }
 
+    /** Why a response did not end: only {@link #READ_TIMEOUT} is a wait that may be retried; the others are the defect. */
+    public enum Reason {
+        /** No byte arrived inside the read timeout. */
+        READ_TIMEOUT,
+        /** A response on a keep-alive connection with neither Content-Length nor chunked framing. */
+        UNFRAMED,
+        /** The server closed the connection before the response ended. */
+        CLOSED_EARLY,
+        /** The first line was not an HTTP status line. */
+        NOT_A_STATUS_LINE
+    }
+
     /** The response did not end inside the read timeout; {@code received} is what came before the wait. */
     public static final class Unfinished extends IOException {
         private final String received;
+        private final Reason reason;
 
-        Unfinished(String what, byte[] received) {
+        Unfinished(Reason reason, String what, byte[] received) {
             super(what + "; received so far: " + printable(received));
+            this.reason = reason;
             this.received = printable(received);
         }
 
         public String received() {
             return received;
+        }
+
+        public Reason reason() {
+            return reason;
         }
     }
 
@@ -100,11 +118,35 @@ public final class KeepAliveHttp implements AutoCloseable {
         return read("HEAD".equals(method));
     }
 
+    /**
+     * One request on its own connection; a read timeout (and only that) is retried once on a fresh connection, because a
+     * loaded host can stall one answer without the service being wrong. A second timeout throws, saying so. An unframed
+     * response or a connection closed early is never retried: that is the defect the probes guard. Note for callers: the
+     * retry sends the request again, so use it for requests whose repetition is harmless to the check.
+     */
+    public static Response exchangeRetryingReadTimeout(int port, int readTimeoutMillis, String method, String target,
+            Map<String, String> headers, byte[] body) throws IOException {
+        try (KeepAliveHttp http = new KeepAliveHttp(port, readTimeoutMillis)) {
+            return http.exchange(method, target, headers, body);
+        } catch (Unfinished first) {
+            if (first.reason() != Reason.READ_TIMEOUT) throw first;
+        }
+        try (KeepAliveHttp http = new KeepAliveHttp(port, readTimeoutMillis)) {
+            return http.exchange(method, target, headers, body);
+        } catch (Unfinished second) {
+            if (second.reason() != Reason.READ_TIMEOUT) throw second;
+            Unfinished again = new Unfinished(Reason.READ_TIMEOUT, "read timeout twice (" + readTimeoutMillis
+                    + " ms each, second on a fresh connection): " + second.getMessage().split("; received so far", 2)[0],
+                    new byte[0]);
+            throw again;
+        }
+    }
+
     private Response read(boolean head) throws IOException {
         ByteArrayOutputStream seen = new ByteArrayOutputStream();
         String statusLine = line(seen);
         String[] parts = statusLine.split(" ");
-        if (parts.length < 2 || !parts[0].startsWith("HTTP/1.")) throw new Unfinished("not a status line", seen.toByteArray());
+        if (parts.length < 2 || !parts[0].startsWith("HTTP/1.")) throw new Unfinished(Reason.NOT_A_STATUS_LINE, "not a status line", seen.toByteArray());
         int status = Integer.parseInt(parts[1]);
         Map<String, List<String>> headers = new TreeMap<>();
         for (String line = line(seen); !line.isEmpty(); line = line(seen)) {
@@ -135,7 +177,7 @@ public final class KeepAliveHttp implements AutoCloseable {
             payload.write(bytes(Integer.parseInt(length), seen));
         } else {
             // Neither framing on a keep-alive connection: the body would end only at close, which a browser waits for.
-            throw new Unfinished("HTTP " + status + " response without Content-Length or chunked framing", seen.toByteArray());
+            throw new Unfinished(Reason.UNFRAMED, "HTTP " + status + " response without Content-Length or chunked framing", seen.toByteArray());
         }
         return new Response(status, headers, payload.toByteArray());
     }
@@ -165,9 +207,9 @@ public final class KeepAliveHttp implements AutoCloseable {
         try {
             b = in.read();
         } catch (SocketTimeoutException timeout) {
-            throw new Unfinished("response did not finish within " + socket.getSoTimeout() + " ms", seen.toByteArray());
+            throw new Unfinished(Reason.READ_TIMEOUT, "response did not finish within " + socket.getSoTimeout() + " ms", seen.toByteArray());
         }
-        if (b < 0) throw new Unfinished("connection closed before the response ended", seen.toByteArray());
+        if (b < 0) throw new Unfinished(Reason.CLOSED_EARLY, "connection closed before the response ended", seen.toByteArray());
         seen.write(b);
         return b;
     }

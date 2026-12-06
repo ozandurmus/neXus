@@ -142,6 +142,53 @@ class ScriptCliTest {
         }
     }
 
+    /** An unknown extension (run.v2, v2.txt) is sent as it is with the operator's kind; the CLI checks no extension itself. */
+    @Test
+    void unknownExtensionIsSentWithTheExplicitKindAndTheServerAnswerIsPrintedWithoutIt(@TempDir Path home) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = serve(seen, 200, "{\"ok\":true}".getBytes(StandardCharsets.UTF_8));
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "c", "t"));
+            Path v2 = home.resolve("run.v2");
+            Files.writeString(v2, "echo ok\n");
+            Path txt = home.resolve("v2.txt");
+            Files.writeString(txt, "echo two\n");
+
+            assertEquals(0, cli.run(new String[] {"script-add", v2.toString(), "--kind", "sh"}));
+            assertEquals(0, cli.run(new String[] {"script-version-add", SCRIPT_ID, txt.toString()}));
+            assertEquals(2, seen.size());
+            assertEquals("POST /api/v2/scripts", seen.get(0).method() + " " + seen.get(0).path());
+            assertTrue(seen.get(0).body().contains("\"file_name\":\"run.v2\""), seen.get(0).body());
+            assertTrue(seen.get(0).body().contains("\"kind\":\"sh\""), seen.get(0).body());
+            assertEquals("POST /api/v2/scripts/" + SCRIPT_ID + "/versions", seen.get(1).method() + " " + seen.get(1).path());
+            assertTrue(seen.get(1).body().contains("\"file_name\":\"v2.txt\""), seen.get(1).body());
+            assertTrue(!seen.get(1).body().contains("\"kind\""), seen.get(1).body());
+        } finally {
+            server.stop(0);
+        }
+
+        List<Seen> refusedSeen = new ArrayList<>();
+        String message = "{\"code\":\"UNSUPPORTED_SCRIPT_KIND\",\"message\":\"Unknown file extension '.v2'; choose a script kind\"}";
+        HttpServer refusing = serve(refusedSeen, 400, message.getBytes(StandardCharsets.UTF_8));
+        java.io.PrintStream err = System.err;
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + refusing.getAddress().getPort(), "c", "t"));
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+            int code = cli.run(new String[] {"script-add", home.resolve("run.v2").toString()});
+            System.setErr(err);
+            assertEquals(1, code);
+            assertEquals(1, refusedSeen.size());
+            assertTrue(!refusedSeen.get(0).body().contains("\"kind\""), refusedSeen.get(0).body());
+            assertTrue(stderr.toString(StandardCharsets.UTF_8).contains("Unknown file extension '.v2'; choose a script kind"));
+        } finally {
+            System.setErr(err);
+            refusing.stop(0);
+        }
+    }
+
     private static final String RUN_ID = "66666666-7777-4888-9999-000000000000";
 
     /** Runs {@code script-run-show} against a server answering {@code answer}; returns what the command printed. */

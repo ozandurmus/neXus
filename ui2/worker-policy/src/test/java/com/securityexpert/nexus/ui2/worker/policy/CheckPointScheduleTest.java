@@ -19,8 +19,10 @@ class CheckPointScheduleTest {
             recurrence.putArray("weekdays").add("Fri"); recurrence.putArray("days").add("2-3");
             fixture.putArray("hours-ranges").addObject().put("enabled", true).put("from", "08:00").put("to", "18:00");
             var schedule = CheckPointSchedule.parse(fixture);
-            assertEquals("active", schedule.status(Instant.parse("2026-10-02T12:00:00Z")), pattern);
-            assertEquals("upcoming", schedule.status(Instant.parse("2026-10-02T20:00:00Z")), pattern);
+            // Check Point stores no device time zone: a wall-clock window is neither active nor outside at these instants because some zone disagrees (Q19 option A; was "active" / "upcoming" read as UTC).
+            assertEquals("unknown", schedule.status(Instant.parse("2026-10-02T12:00:00Z")), pattern);
+            assertEquals("unknown", schedule.status(Instant.parse("2026-10-02T20:00:00Z")), pattern);
+            assertTrue(schedule.zoneOnlyUnknown(Instant.parse("2026-10-02T12:00:00Z")), pattern);
             if (pattern.equals("Monthly")) {
                 recurrence.put("month", "11");
                 assertEquals("upcoming", CheckPointSchedule.parse(fixture).status(Instant.parse("2026-10-02T12:00:00Z")));
@@ -77,8 +79,9 @@ class CheckPointScheduleTest {
             + "\"hours-ranges\":[{\"enabled\":true,\"from\":\"08:00\",\"to\":\"18:00\"},{\"enabled\":false,\"from\":\"00:00\",\"to\":\"23:59\"}]}");
         var schedule = CheckPointSchedule.parse(node);
         assertEquals("expired", schedule.status(Instant.parse("2026-10-20T12:00:00Z")));
-        assertEquals("active", schedule.status(Instant.parse("2026-10-02T12:00:00Z")));
-        assertEquals("upcoming", schedule.status(Instant.parse("2026-10-02T20:00:00Z"))); // outside the hours: not "expired"
+        // Without a stored zone the hours window decides nothing at these instants (was "active" / "upcoming" read as UTC); it is still never "expired" inside the bounds.
+        assertEquals("unknown", schedule.status(Instant.parse("2026-10-02T12:00:00Z")));
+        assertEquals("unknown", schedule.status(Instant.parse("2026-10-02T20:00:00Z")));
         assertEquals("upcoming", schedule.status(Instant.parse("2026-09-20T12:00:00Z")));
         // An unparseable hour keeps the whole schedule unknown.
         assertEquals("unknown", CheckPointSchedule.parse(json.readTree("{\"start-now\":true,\"end\":{\"iso-8601\":\"2026-10-05T00:00:00\"},\"hours-ranges\":[{\"enabled\":true,\"from\":\"x\",\"to\":\"18:00\"}]}")).kind());

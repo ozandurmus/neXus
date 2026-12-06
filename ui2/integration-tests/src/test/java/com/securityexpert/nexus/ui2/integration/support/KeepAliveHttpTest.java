@@ -61,6 +61,84 @@ class KeepAliveHttpTest {
         }
     }
 
+    @Test
+    void theReasonTellsATimeoutFromAnUnframedAnswerAndAnEarlyClose() throws Exception {
+        try (ServerSocket server = serve("HTTP/1.1 403 \r\n\r\n{}"); KeepAliveHttp http = new KeepAliveHttp(server.getLocalPort(), 500)) {
+            var e = assertThrows(KeepAliveHttp.Unfinished.class, () -> http.exchange("GET", "/a", Map.of(), null));
+            assertEquals(KeepAliveHttp.Reason.UNFRAMED, e.reason());
+        }
+        try (ServerSocket server = serve("HTTP/1.1 403 \r\nContent-Length: 10\r\n\r\n{}");
+                KeepAliveHttp http = new KeepAliveHttp(server.getLocalPort(), 300)) {
+            var e = assertThrows(KeepAliveHttp.Unfinished.class, () -> http.exchange("GET", "/a", Map.of(), null));
+            assertEquals(KeepAliveHttp.Reason.READ_TIMEOUT, e.reason());
+            assertTrue(e.getMessage().contains("did not finish within 300 ms"), e.getMessage());
+        }
+    }
+
+    @Test
+    void aReadTimeoutIsRetriedOnceOnAFreshConnection() throws Exception {
+        // first connection: never answers; second connection: answers
+        try (ServerSocket server = serveConnections(null, COMPLETE)) {
+            KeepAliveHttp.Response response = KeepAliveHttp.exchangeRetryingReadTimeout(server.getLocalPort(), 300, "GET", "/a",
+                    Map.of(), null);
+            assertEquals(403, response.status());
+        }
+    }
+
+    @Test
+    void aSecondReadTimeoutFailsAndSaysSo() throws Exception {
+        try (ServerSocket server = serveConnections(null, null)) {
+            var e = assertThrows(KeepAliveHttp.Unfinished.class,
+                    () -> KeepAliveHttp.exchangeRetryingReadTimeout(server.getLocalPort(), 300, "GET", "/a", Map.of(), null));
+            assertEquals(KeepAliveHttp.Reason.READ_TIMEOUT, e.reason());
+            assertTrue(e.getMessage().contains("read timeout twice"), e.getMessage());
+        }
+    }
+
+    @Test
+    void anUnframedAnswerIsNeverRetried() throws Exception {
+        // a second connection would answer completely; the unframed first answer must still fail
+        try (ServerSocket server = serveConnections("HTTP/1.1 403 \r\n\r\n{}", COMPLETE)) {
+            var e = assertThrows(KeepAliveHttp.Unfinished.class,
+                    () -> KeepAliveHttp.exchangeRetryingReadTimeout(server.getLocalPort(), 300, "GET", "/a", Map.of(), null));
+            assertEquals(KeepAliveHttp.Reason.UNFRAMED, e.reason());
+        }
+    }
+
+    /** Accepts one connection per entry, in order; a null entry reads the request and never answers. */
+    private static ServerSocket serveConnections(String... answers) throws IOException {
+        ServerSocket server = new ServerSocket(0, 5, InetAddress.getLoopbackAddress());
+        Thread thread = new Thread(() -> {
+            try {
+                for (String answer : answers) {
+                    Socket socket = server.accept();
+                    Thread handler = new Thread(() -> {
+                        try (socket) {
+                            InputStream in = socket.getInputStream();
+                            readRequestHead(in);
+                            if (answer != null) {
+                                socket.getOutputStream().write(answer.getBytes(StandardCharsets.ISO_8859_1));
+                                socket.getOutputStream().flush();
+                            }
+                            while (in.read() >= 0) {
+                                // hold the connection open until the client closes it
+                            }
+                        } catch (IOException ignored) {
+                            // the client closed
+                        }
+                    });
+                    handler.setDaemon(true);
+                    handler.start();
+                }
+            } catch (IOException ignored) {
+                // the test closed the server
+            }
+        });
+        thread.setDaemon(true);
+        thread.start();
+        return server;
+    }
+
     /** Accepts one connection and answers its requests, in order, with {@code answers}; then holds the connection open. */
     private static ServerSocket serve(String... answers) throws IOException {
         ServerSocket server = new ServerSocket(0, 1, InetAddress.getLoopbackAddress());

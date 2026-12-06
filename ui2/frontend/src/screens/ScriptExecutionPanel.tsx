@@ -54,7 +54,7 @@ import {
 } from "./ScriptSchedulePreview";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
-import { CreateScriptDialog, CredentialRefsPicker, KindRefusalAlert } from "./ScriptCreateDialog";
+import { CreateScriptDialog, CredentialRefsPicker, KindRefusalAlert, UnknownExtensionCaption } from "./ScriptCreateDialog";
 import {
   BINARY_SCRIPT_KINDS,
   DEFAULT_RUN_AS_OPTIONS,
@@ -66,6 +66,7 @@ import {
   extractAliasWarnings,
   formatRunAs,
   inferScriptKindFromExtension,
+  isRefusedExtension,
   notifySendsMail,
   parseEgressInput,
   readFileAsBase64,
@@ -260,8 +261,7 @@ function UploadVersionDialog({
   const effectiveFileName = sourceMode === "upload" ? uploadedFileName : fileName;
   const extInference = useMemo(() => inferScriptKindFromExtension(effectiveFileName), [effectiveFileName]);
   const kindMismatch = Boolean(extInference.kind && extInference.kind !== script.kind);
-  const extensionRefused =
-    extInference.isBatOrCmd || extInference.isPs1 || Boolean(extInference.unsupportedExtension);
+  const extensionRefused = isRefusedExtension(extInference);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -270,7 +270,7 @@ function UploadVersionDialog({
     setUploadedFileName(file.name);
     setUploadedSize(file.size);
     const inf = inferScriptKindFromExtension(file.name);
-    if (inf.isBatOrCmd || inf.isPs1 || inf.unsupportedExtension) {
+    if (isRefusedExtension(inf)) {
       setUploadedBase64(null);
       return;
     }
@@ -355,7 +355,9 @@ function UploadVersionDialog({
             <Alert severity="error">
               Selected file extension kind (<code>{extInference.kind}</code>) does not match script kind (<code>{script.kind}</code>).
             </Alert>
-          ) : null}
+          ) : (
+            <UnknownExtensionCaption inference={extInference} fixedKind={script.kind} />
+          )}
 
           {sourceMode === "upload" ? (
             <Box
