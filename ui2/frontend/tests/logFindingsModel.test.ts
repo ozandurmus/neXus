@@ -4,6 +4,7 @@ import type { LogFinding, LogFindingChipData, LogFindingChipsAnswer } from "../s
 import {
   chipLabel, chipTone, clusterLogChip, countedFindings, coverageEvaluated, coverageLine, coverageWord, expectedWindowReason, findingCounts, findingTitle, labelWord,
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
+  LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
 } from "../src/screens/logFindingsModel";
 
@@ -301,5 +302,75 @@ describe("log finding suppression model", () => {
     expect(parts.suppressed).toHaveLength(1);
     expect(suppressedCountLine(1, 7)).toContain("1 suppressed finding in the last 7 days: still created and counted");
     expect(suppressedCountLine(3, 7)).toContain("3 suppressed findings");
+  });
+});
+
+describe("Devices log filter", () => {
+  const f = (over: Partial<LogFindingChipData>) => chip(over);
+  const critical = f({ state: "FINDINGS", severity: "CRITICAL" });
+  const attention = f({ state: "FINDINGS", severity: "ATTENTION" });
+  const info = f({ state: "FINDINGS", severity: "INFO" });
+  const none = f({ state: "NO_FINDINGS", severity: null, count: 0 });
+  const unknown = f({ state: "UNKNOWN", severity: null, count: 0 });
+
+  it("matches each state and severity to exactly the filters that name it", () => {
+    const table: Array<[LogFindingChipData, Record<string, boolean>]> = [
+      [critical, { critical: true, attention: false, unknown: false, findings: true }],
+      [attention, { critical: false, attention: true, unknown: false, findings: true }],
+      [info, { critical: false, attention: false, unknown: false, findings: true }],
+      [none, { critical: false, attention: false, unknown: false, findings: false }],
+      [unknown, { critical: false, attention: false, unknown: true, findings: false }],
+    ];
+    for (const [c, expected] of table) {
+      for (const [filter, want] of Object.entries(expected)) expect(matchesLogFilter(c, filter as LogFilter)).toBe(want);
+      expect(matchesLogFilter(c, "")).toBe(true);
+    }
+  });
+
+  it("a device without a chip is UNKNOWN only when the engine analyses it and the chips could not be fully read", () => {
+    expect(matchesLogFilter(undefined, "unknown", { analysed: true, readProblem: true })).toBe(true);
+    expect(matchesLogFilter(undefined, "unknown", { analysed: true, readProblem: false })).toBe(false);
+    expect(matchesLogFilter(undefined, "unknown", { analysed: false, readProblem: true })).toBe(false);
+    expect(matchesLogFilter(undefined, "unknown")).toBe(false);
+    for (const filter of ["critical", "attention", "findings"] as const) {
+      expect(matchesLogFilter(undefined, filter, { analysed: true, readProblem: true })).toBe(false);
+    }
+  });
+
+  it("follows the truncation downgrade: a NO_FINDINGS device of a truncated answer is UNKNOWN, never clean", () => {
+    const res = normalizeLogChipsAnswer({
+      enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL", window_days: 7,
+      counts: "open findings", truncated: true, chips: [f({ device_id: "a", state: "NO_FINDINGS", severity: null, count: 0 })],
+    } as LogFindingChipsAnswer);
+    expect(matchesLogFilter(res.chips.get("a"), "unknown")).toBe(true);
+  });
+
+  it("counts devices once each, per filter, and turns unread analysed devices into UNKNOWN", () => {
+    const devices = [
+      { device_id: "a", vendor_hint: "check_point" }, { device_id: "b", vendor_hint: "check_point" }, { device_id: "c", vendor_hint: "palo_alto" },
+      { device_id: "d", vendor_hint: "palo_alto" }, { device_id: "e", vendor_hint: "cisco_asa" },
+    ];
+    const chips = new Map([["a", critical], ["b", attention], ["c", unknown], ["d", none]]);
+    expect(logFilterCounts(devices, chips, false)).toEqual({ critical: 1, attention: 1, unknown: 1, findings: 2 });
+    expect(logFilterCounts(devices, new Map(), true)).toEqual({ critical: 0, attention: 0, unknown: 4, findings: 0 });
+    expect(logFilterCounts(devices, new Map(), false)).toEqual({ critical: 0, attention: 0, unknown: 0, findings: 0 });
+  });
+
+  it("reads ?log= strictly and words the row without ever saying healthy", () => {
+    expect(logFilterFromUrl("critical")).toBe("critical");
+    expect(logFilterFromUrl("Critical")).toBe("");
+    expect(logFilterFromUrl(null)).toBe("");
+    expect(LOG_FILTER_ROW_LABEL).toBe("Log detection");
+    for (const w of Object.values(LOG_FILTER_WORDS)) expect(`${w.label} ${w.title}`).not.toMatch(/healthy|\bok\b|clean/i);
+    expect(LOG_FILTER_WORDS.unknown.title).toContain("this is not health");
+  });
+
+  it("writes the CSV cells: empty for an unanalysed vendor, UNKNOWN for unread facts, the server text as sent", () => {
+    const cells = logCsvCells({ device_id: "a", vendor_hint: "check_point" }, new Map([["a", f({ severity: "CRITICAL", count: 3, text: "CRITICAL 3", coverage: summary(4, 3) })]]));
+    expect(cells).toEqual(["FINDINGS", "CRITICAL", "3", "3", "4", "CRITICAL 3"]);
+    expect(logCsvCells({ device_id: "x", vendor_hint: "cisco_asa" }, new Map())).toEqual(["", "", "", "", "", ""]);
+    expect(logCsvCells({ device_id: "x", vendor_hint: "palo_alto" }, new Map())).toEqual(["UNKNOWN", "", "UNKNOWN", "UNKNOWN", "UNKNOWN", ""]);
+    expect(logCsvCells({ device_id: "u" }, new Map([["u", unknown]]))[2]).toBe("UNKNOWN");
+    expect(LOG_CSV_HEADERS).toHaveLength(6);
   });
 });
