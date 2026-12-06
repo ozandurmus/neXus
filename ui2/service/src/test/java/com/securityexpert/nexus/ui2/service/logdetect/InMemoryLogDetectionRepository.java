@@ -411,6 +411,47 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
         return out;
     }
 
+    /** The vendor_hint the fake devices table holds per device id; a device that is not here has no devices row. */
+    final Map<String, String> vendors = new TreeMap<>();
+
+    @Override
+    public Breakdown attentionBreakdown(LocalDate sinceDay) {
+        Map<String, Integer> totals = new TreeMap<>();
+        Map<String, Integer> kinds = new TreeMap<>();
+        for (FindingRow f : findings.values()) {
+            if (f.windowDay().isBefore(sinceDay) || LogSeverity.rank(f.severity()) < 2) continue;
+            if (suppressions != null && suppressions.holds(f)) continue;
+            String vendor = vendors.getOrDefault(f.deviceId(), "");
+            if (vendor.isBlank()) vendor = "UNKNOWN";
+            String layer = f.layerB() == null ? "A" : "B";
+            String head = f.deviceId() + "|" + f.windowDay() + "|" + vendor + "|" + layer + "|";
+            totals.merge(head + f.severity(), 1, Integer::sum);
+            List<String> own = f.layerB() != null && !f.layerB().kinds().isEmpty() ? f.layerB().kinds() : List.of(f.kind());
+            for (String kind : new java.util.LinkedHashSet<>(own)) kinds.merge(head + kind + "|" + f.severity(), 1, Integer::sum);
+        }
+        List<BreakdownTotal> t = new ArrayList<>();
+        totals.forEach((k, v) -> {
+            String[] p = k.split("\\|");
+            t.add(new BreakdownTotal(p[0], LocalDate.parse(p[1]), p[2], p[3], p[4], v));
+        });
+        List<BreakdownKind> kk = new ArrayList<>();
+        kinds.forEach((k, v) -> {
+            String[] p = k.split("\\|");
+            kk.add(new BreakdownKind(p[0], LocalDate.parse(p[1]), p[2], p[3], p[4], p[5], v));
+        });
+        return new Breakdown(t, kk);
+    }
+
+    @Override
+    public Map<String, String> deviceVendors(java.util.Collection<String> deviceIds) {
+        Map<String, String> out = new TreeMap<>();
+        for (String d : deviceIds) {
+            String v = vendors.get(d);
+            if (v != null && !v.isBlank()) out.put(d, v);
+        }
+        return out;
+    }
+
     @Override
     public Optional<FindingRow> acknowledge(String actor, String findingId, String note) {
         FindingRow f = findings.get(findingId);

@@ -69,8 +69,8 @@ public final class LogFindingController {
     }
 
     @GetMapping("/api/v2/log-findings/budget")
-    public ResponseEntity<Map<String, Object>> budget() {
-        return json(service.budget());
+    public ResponseEntity<Map<String, Object>> budget(@RequestParam(name = "window_days", required = false) String windowDays) {
+        return json(service.budget(windowDays));
     }
 
     @GetMapping("/api/v2/log-findings/{findingId}")

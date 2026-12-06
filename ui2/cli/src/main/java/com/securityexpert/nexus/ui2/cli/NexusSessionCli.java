@@ -148,7 +148,7 @@ final class NexusSessionCli {
         System.out.println("  syslog-settings                                collection settings: retention, caps, the management-server and spike-data switches");
         System.out.println("  syslog-settings-set <key>=<value> ...          security_admin; e.g. spike_data_enabled=true raw_retention_days=45 (audited)");
         System.out.println("  log-findings [deviceId] [severity=..] [state=..] [days=..] [limit=..]   log detection findings (layer A), worst first; counts and pointers only");
-        System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget   one finding (on a cluster member it carries the peer member's own count, never corroboration); coverage per source and window; the devices-list chip data; the alert-budget counters");
+        System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget [days=7|14|28]   one finding (on a cluster member it carries the peer member's own count, never corroboration); coverage per source and window; the devices-list chip data; the alert-budget counters and, over the days asked (default 28), the findings per vendor, layer, kind and severity and the days over budget");
         System.out.println("  log-retention                                  what the log detection keeps: per table the rows, the oldest day, the last retention pass and the rows it removed (counts only)");
         System.out.println("  log-finding-ack <id> [note]                    operation_admin and above: acknowledge a finding (audited; raised again on a rise or later evidence)");
         LogSuppressionCli.printUsage();
@@ -393,7 +393,7 @@ final class NexusSessionCli {
                     yield print(call("GET", LOG_FINDINGS + "/coverage?device_id=" + java.net.URLEncoder.encode(opaque(args[1]), StandardCharsets.UTF_8), null));
                 }
                 case "log-chips" -> print(call("GET", LOG_FINDINGS + "/chips", null));
-                case "log-budget" -> print(call("GET", LOG_FINDINGS + "/budget", null));
+                case "log-budget" -> print(call("GET", LOG_FINDINGS + "/budget" + budgetWindow(args), null));
                 case "log-retention" -> print(call("GET", LOG_FINDINGS + "/retention", null));
                 case "log-templates", "log-template", "log-fleet-findings" -> new LogTemplateCli(this).run(args);
                 case "log-detection" -> print(call("GET", LOG_DETECTION_SETTINGS, null));
@@ -1287,6 +1287,17 @@ final class NexusSessionCli {
             }
         }
         return filters.toArray(new String[0]);
+    }
+
+    /** {@code log-budget [days=7|14|28]}: the breakdown window; the server refuses any other value, the CLI says so first. */
+    static String budgetWindow(String[] args) {
+        if (args.length > 2) throw new UsageException("log-budget [days=7|14|28]");
+        if (args.length == 1) return "";
+        String a = args[1];
+        if (!a.startsWith("days=") || !(a.equals("days=7") || a.equals("days=14") || a.equals("days=28"))) {
+            throw new UsageException("log-budget [days=7|14|28], got: " + a);
+        }
+        return "?window_days=" + a.substring("days=".length());
     }
 
     static String queryString(String[] args, int from) {

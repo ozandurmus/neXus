@@ -437,6 +437,7 @@
     "log_detection_engine_design_open_questions__suppress_cohort_scope": "java_feature",
     "log_detection_engine_design_open_questions__acknowledge_note": "java_feature",
     "log_detection_p1_shadow_validation": "java_feature",
+    "log_detection_p1_shadow_validation__budget_breakdown": "java_feature",
     "log_detection_p1_shadow_validation__budget_panel": "java_feature",
     "log_detection_p1_shadow_validation__finding_time_lines": "java_feature",
     "log_detection_p1_shadow_validation__pipeline_status": "java_feature",

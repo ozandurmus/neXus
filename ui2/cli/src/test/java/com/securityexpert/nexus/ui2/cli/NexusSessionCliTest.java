@@ -303,6 +303,8 @@ class NexusSessionCliTest {
             assertEquals(0, cli.run(new String[] {"log-coverage", "dev-1"}));
             assertEquals(0, cli.run(new String[] {"log-chips"}));
             assertEquals(0, cli.run(new String[] {"log-budget"}));
+            assertEquals(0, cli.run(new String[] {"log-budget", "days=7"}));
+            assertEquals(0, cli.run(new String[] {"log-budget", "days=28"}));
             assertEquals(0, cli.run(new String[] {"log-retention"}));
             assertEquals(0, cli.run(new String[] {"log-detection"}));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "enabled=true", "shadow_days=14"}));
@@ -310,7 +312,8 @@ class NexusSessionCliTest {
                     "GET /api/v2/log-findings", "GET /api/v2/log-findings?device_id=dev-1&severity=ATTENTION&days=3",
                     "GET /api/v2/log-findings/" + id, "POST /api/v2/log-findings/" + id + "/acknowledge",
                     "GET /api/v2/log-findings/coverage?device_id=dev-1", "GET /api/v2/log-findings/chips",
-                    "GET /api/v2/log-findings/budget", "GET /api/v2/log-findings/retention", "GET /api/v2/config/log-detection",
+                    "GET /api/v2/log-findings/budget", "GET /api/v2/log-findings/budget?window_days=7",
+                    "GET /api/v2/log-findings/budget?window_days=28", "GET /api/v2/log-findings/retention", "GET /api/v2/config/log-detection",
                     "PUT /api/v2/config/log-detection"), calls);
             assertEquals("{\"note\":\"known DIMM\"}", bodies.get(3));
             assertEquals("{\"enabled\":true,\"shadow_days\":14}", bodies.get(bodies.size() - 1));
@@ -319,6 +322,9 @@ class NexusSessionCliTest {
             assertEquals(2, cli.run(new String[] {"log-coverage"}));
             assertEquals(2, cli.run(new String[] {"log-findings", "dev-1", "dev-2"}));
             assertEquals(2, cli.run(new String[] {"log-detection-set"}));
+            assertEquals(2, cli.run(new String[] {"log-budget", "days=5"}));
+            assertEquals(2, cli.run(new String[] {"log-budget", "7"}));
+            assertEquals(2, cli.run(new String[] {"log-budget", "days=7", "days=14"}));
             assertEquals(2, cli.run(new String[] {"log-catalog-freeze", "../cat-1"}));
             assertTrue(calls.isEmpty(), calls.toString());
             // P2: the template catalog and the P2 switch
