@@ -261,6 +261,15 @@
       "priority": "P1",
       "target": "PO_DECISION_RECORD_2026_11_18_SCRIPT_EXECUTION_NO_REFUSALS.md; SCRIPT_EXECUTION_CONTRACT.md Amendment 2026-11-18 item 3; OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md S-07",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_i13_check_point",
+      "category": "policy",
+      "title": "ROU: Insight I13 (unused member in a used rule) evaluated for Check Point packages from the usage ledger",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 7.1, 12 (I13), ROU-L9",
+      "note": ""
     }
   ]
 }
