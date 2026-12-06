@@ -14,6 +14,8 @@ import Typography from "@mui/material/Typography";
 import { responsesAreMasked } from "../../auth/adminApi";
 import { getLogFleetFindings, type LogFleetFinding, type LogFleetFindingsAnswer } from "../../auth/logFleetFindingsApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
+import { downloadText } from "../../screens/DeviceShared";
+import { exportTitle, fleetFindingsCsv, fleetFindingsFileName } from "../../screens/logFindingsCsv";
 import { evidenceAge, scoreWord, stateTone, stateWord } from "../../screens/logRareEventsModel";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { describeApiError } from "../../shell/apiErrorText";
@@ -105,6 +107,11 @@ export function LogFleetFindingsPanel() {
 function FleetFindings({ source, onSource }: { readonly source: string; readonly onSource: (s: string) => void }) {
   const { data, error, rawError, refresh } = useFetchOnMount<LogFleetFindingsAnswer>(() => getLogFleetFindings(source), describeApiError);
   const masked = responsesAreMasked();
+  // The file is built from the answer on screen; a state that cannot judge has no rows and no export (an empty file would read as "no finding").
+  const exportable = data !== null && data.state === "OK" && data.fleet_findings.length > 0;
+  const exportRows = () => {
+    if (data && exportable) downloadText(fleetFindingsFileName(new Date(), source), fleetFindingsCsv(data, { masked }));
+  };
   if (rawError && isRestricted(rawError)) {
     return <RestrictedPanel area="Fleet log findings" role="Operator" nextStep="Reading the log detection answers needs the Operator role or above." />;
   }
@@ -121,6 +128,10 @@ function FleetFindings({ source, onSource }: { readonly source: string; readonly
           <MenuItem value="pan_system">{sourceLabel("pan_system")}</MenuItem>
         </TextField>
         <M3Button emphasis="outlined" onClick={refresh}>Refresh</M3Button>
+        <Button variant="outlined" size="small" disabled={!exportable} onClick={exportRows} data-testid="fleet-export"
+          title={data && exportable ? exportTitle(data) : "Nothing to export: the answer has no rows"} sx={{ textTransform: "none" }}>
+          Export shown rows as CSV
+        </Button>
         {masked && <StatusChip tone="neutral" dense label="Masked view: device names are pseudonyms" />}
       </Stack>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap data-testid="fleet-threshold">

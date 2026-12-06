@@ -5,6 +5,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import type { LogFleetFinding, LogFleetFindingsAnswer } from "../src/auth/logFleetFindingsApi";
 import { sourceLabel } from "../src/screens/DeviceLogsPanel";
 import { LogFleetFindingsPanel } from "../src/components/settings/LogFleetFindingsPanel";
+import { downloadText } from "../src/screens/DeviceShared";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -17,6 +18,7 @@ vi.mock("../src/auth/logFleetFindingsApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/logFleetFindingsApi")>();
   return { ...actual, getLogFleetFindings: api.list };
 });
+vi.mock("../src/screens/DeviceShared", async (original) => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
   return { ...actual, responsesAreMasked: api.masked };
@@ -60,10 +62,11 @@ function mount() {
 
 describe("LogFleetFindingsPanel", () => {
   beforeEach(() => {
+    vi.mocked(downloadText).mockReset();
     api.list.mockReset().mockResolvedValue(okAnswer);
     api.masked.mockReset().mockReturnValue(false);
   });
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
 
   it("says it is loading, and carries the PROVISIONAL label and the window sentence from the first paint", () => {
     api.list.mockReturnValue(new Promise(() => undefined));
@@ -181,5 +184,58 @@ describe("LogFleetFindingsPanel", () => {
     mount();
     expect(await screen.findByText(/Fleet log findings/)).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  describe("CSV export of the shown rows", () => {
+    const exportButton = () => screen.getByRole("button", { name: "Export shown rows as CSV" });
+
+    it("is enabled for an OK answer with rows, names the cut in its title and downloads a file named by the UTC export day", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-05T23:30:00Z"));
+      api.masked.mockReturnValue(true);
+      mount();
+      await screen.findByTestId("fleet-table");
+      expect(exportButton()).toBeEnabled();
+      expect(exportButton()).toHaveAttribute("title", "Exports the 1 rows shown, not the 5; narrow the window or source to see the rest");
+      fireEvent.click(exportButton());
+      expect(downloadText).toHaveBeenCalledTimes(1);
+      const [name, csv] = vi.mocked(downloadText).mock.calls[0];
+      expect(name).toBe("log-fleet-findings-2026-12-05.csv");
+      const lines = String(csv).trim().split("\r\n");
+      expect(lines).toHaveLength(2);
+      expect(lines[1]).toContain("OK,2026-11-18,2026-11-19,DEVICE_LOCAL,cat-3,2026-11-19,1,5,masked");
+      expect(lines[1]).toContain("update service <*> failed");
+      expect(lines[1].endsWith("PROVISIONAL,3,24")).toBe(true);
+    });
+
+    it("puts the source in the file name", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
+      mount();
+      await screen.findByTestId("fleet-table");
+      fireEvent.mouseDown(screen.getByRole("combobox", { name: "Source" }));
+      fireEvent.click(await screen.findByRole("option", { name: sourceLabel("pan_system") }));
+      await waitFor(() => expect(api.list).toHaveBeenLastCalledWith("pan_system"));
+      await screen.findByTestId("fleet-table");
+      fireEvent.click(exportButton());
+      expect(vi.mocked(downloadText).mock.calls[0][0]).toBe("log-fleet-findings-2026-12-05-pan_system.csv");
+      expect(String(vi.mocked(downloadText).mock.calls[0][1])).toContain(",unmasked,");
+    });
+
+    it.each(["P2_OFF", "NO_FROZEN_CATALOG", "NOT_ENOUGH_COVERAGE"] as const)("is disabled in state %s: there are no rows and an empty file would read as no finding", async (state) => {
+      api.list.mockResolvedValue({ ...okAnswer, state, total: 0, shown: 0, more: 0, more_text: null, fleet_findings: [], summary: "Not evaluated: reason" });
+      mount();
+      await screen.findByTestId("fleet-state-word");
+      expect(exportButton()).toBeDisabled();
+      fireEvent.click(exportButton());
+      expect(downloadText).not.toHaveBeenCalled();
+    });
+
+    it("is disabled for an OK answer with an empty list", async () => {
+      api.list.mockResolvedValue({ ...okAnswer, total: 0, shown: 0, more: 0, more_text: null, fleet_findings: [], summary: "No template meets the provisional fleet threshold" });
+      mount();
+      await screen.findByTestId("fleet-summary");
+      expect(exportButton()).toBeDisabled();
+    });
   });
 });

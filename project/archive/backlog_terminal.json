@@ -1431,6 +1431,15 @@
       "priority": "P1",
       "target": "docs/design/DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 12 (aiview sees the masked member listing only)",
       "note": ""
+    },
+    {
+      "id": "log_detection_engine_design_open_questions__findings_csv_export",
+      "category": "engineering",
+      "title": "Rare log events and Fleet log findings export the shown rows as CSV with state, window, evidence age and the shown-of-total counts - done when both panels offer the export",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 9 and 10",
+      "note": ""
     }
   ]
 }
