@@ -1,5 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
+import { downloadText } from "../src/screens/DeviceShared";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { LEDGER_ROW_STEP, RuleLedgerObjectUsage } from "../src/screens/RuleLedgerObjectUsage";
@@ -26,9 +27,10 @@ const detail = (over: Partial<RuleLedgerDetail> = {}): RuleLedgerDetail => ({
   ],
   membersNotShown: 0, membersNotShownIsLowerBound: false, removedMembers: [], ...over,
 });
+vi.mock("../src/screens/DeviceShared", async importOriginal => ({ ...(await importOriginal<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
 function mount(element: React.ReactNode) { return render(<ThemeProvider theme={m3Theme}>{element}</ThemeProvider>); }
 const answer = (body: unknown, status = 200) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
-afterEach(() => { vi.unstubAllGlobals(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.mocked(downloadText).mockClear(); });
 
 it("shows loading, then the per-object rows with the closed words, days and the two D1 lines", async () => {
   answer(detail());
@@ -139,4 +141,50 @@ it("is mounted in the rule detail under its own heading, apart from the counter 
   expect(String(vi.mocked(fetch).mock.calls.find(call => String(call[0]).includes("rule-usage-ledger"))![0])).toContain("/policies/policy-1/rule-usage-ledger/rule-detail?rule=rule-1");
   // The counter keeps its own labels; the ledger section never reuses them as a heading.
   expect(screen.queryByRole("heading", { name: /Last hit/ })).toBeNull();
+});
+
+const EXPORT = { name: "Export seen in logs per object as CSV" };
+
+it("offers Export CSV only once the detail is loaded, not while loading or on error", async () => {
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "NOT_FOUND" }), { status: 404 })));
+  const failed = mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  expect(screen.queryByRole("button", EXPORT)).toBeNull();
+  await screen.findByRole("alert");
+  expect(screen.queryByRole("button", EXPORT)).toBeNull();
+  failed.unmount();
+  answer(detail());
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  expect(screen.queryByRole("button", EXPORT)).toBeNull();
+  expect(await screen.findByRole("button", EXPORT)).toHaveTextContent("Export CSV");
+  expect(downloadText).not.toHaveBeenCalled();
+});
+
+it("downloads one file with every member the server sent, not only the rows drawn, and does not refetch", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T09:30:00Z"));
+  const many = Array.from({ length: LEDGER_ROW_STEP + 25 }, (_, i) => member({ objectId: `bulk-${i}`, name: `OBJ-BULK-${i}` }));
+  answer(detail({ members: many, membersNotShown: 7, membersNotShownIsLowerBound: true, memberCounts: { USED: many.length } }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  const button = await screen.findByRole("button", EXPORT);
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(LEDGER_ROW_STEP);
+  const fetches = vi.mocked(fetch).mock.calls.length;
+  fireEvent.click(button);
+  expect(downloadText).toHaveBeenCalledTimes(1);
+  const [fileName, body] = vi.mocked(downloadText).mock.calls[0] as [string, string];
+  expect(fileName).toBe("rule-usage-rule-1-2026-12-05.csv");
+  expect(body.startsWith("Row type,Policy id,Rule id,Rule name,Object kind,Object,")).toBe(true);
+  expect(body).toContain(`OBJ-BULK-${LEDGER_ROW_STEP + 24}`);
+  expect(body.split("\r\n").filter(line => line.startsWith("OBJECT,"))).toHaveLength(LEDGER_ROW_STEP + 25);
+  expect(body).toContain("7 or more more objects were not listed by the server");
+  expect(document.querySelectorAll("tbody tr")).toHaveLength(LEDGER_ROW_STEP);
+  expect(vi.mocked(fetch).mock.calls.length).toBe(fetches);
+});
+
+it("offers the export for a rule with no listed object, and it carries the note", async () => {
+  answer(detail({ members: [], removedMembers: [], memberCounts: {}, candidateMembers: 0 }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  fireEvent.click(await screen.findByRole("button", EXPORT));
+  const body = vi.mocked(downloadText).mock.calls[0][1] as string;
+  expect(body.split("\r\n").filter(Boolean)).toHaveLength(2);
+  expect(body).toContain("NOTE,policy-1,rule-1,OBJ-RULE-01");
 });

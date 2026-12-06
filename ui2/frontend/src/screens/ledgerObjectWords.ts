@@ -57,3 +57,6 @@ export function observationLine(member: Pick<RuleLedgerMember, "ledgerState" | "
 /** A ledger day as written; a missing day is "—". */
 export const dayText = (day: string | null | undefined) => day && /^\d{4}-\d{2}-\d{2}$/.test(day) ? day : "—";
 export const countLabel = (value: number | null | undefined) => typeof value === "number" && Number.isFinite(value) ? value.toLocaleString("en-US") : "UNKNOWN";
+
+/** The kind of an object as the rule detail words it; a dimension this table does not know is shown as received. */
+export const dimensionLabel = (dimension: string) => dimension === "source" ? "Source" : dimension === "destination" ? "Destination" : dimension === "service" ? "Service" : dimension;
