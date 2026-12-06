@@ -192,6 +192,35 @@ export interface TopologyAttachmentView {
   readonly source?: string;
   readonly evidence_grade?: string | null;
 }
+/** Counts of one built topology (header and body use the same keys); every key is optional so an unknown shape stays UNKNOWN. */
+export interface TopologyCountsView {
+  readonly devices?: number;
+  readonly nodes?: number;
+  readonly segments?: number;
+  readonly attachments?: number;
+  readonly conflicts?: number;
+  readonly overrides_applied?: number;
+  readonly overrides_unmatched?: number;
+}
+/** The header of one stored build (`latest_snapshot`): what the newest stored topology was built from, not the held one. */
+export interface TopologySnapshotHeaderView {
+  readonly snapshot_id?: string;
+  readonly built_at?: string;
+  readonly counts?: TopologyCountsView;
+  readonly conflicts_stored?: number;
+}
+/** One conflict the builder refused to guess (TOPOLOGY_CONFLICTS_GUIDE section 3): `resolution` is `OPEN` or `OVERRIDDEN`. */
+export interface TopologyConflictView {
+  readonly conflict_id: string;
+  readonly conflict_kind: string;
+  readonly resolution: "OPEN" | "OVERRIDDEN" | string;
+  readonly device_id?: string | null;
+  readonly peer_device_id?: string | null;
+  readonly context?: string | null;
+  readonly network?: string | null;
+  readonly override_id?: string | null;
+  readonly node_ids?: readonly string[];
+}
 export interface TopologySnapshotView {
   readonly status: "BUILT" | "NOT_BUILT" | string;
   readonly snapshot_id?: string;
@@ -199,10 +228,54 @@ export interface TopologySnapshotView {
   readonly nodes: readonly TopologyNodeView[];
   readonly segments: readonly TopologySegmentView[];
   readonly attachments: readonly TopologyAttachmentView[];
+  readonly counts?: TopologyCountsView;
+  readonly conflicts?: readonly TopologyConflictView[];
+  readonly latest_snapshot?: TopologySnapshotHeaderView | null;
+  readonly held_is_latest?: boolean;
 }
 
 /** Reads the held topology (`GET /api/v2/topology`, masked for aiview) to resolve neighbour segments attached to path nodes. */
 export const getTopology = () => call<TopologySnapshotView>("/api/v2/topology", "GET");
+
+export interface TopologyOverrideEnd {
+  readonly device_id?: string | null;
+  readonly context?: string | null;
+  readonly interface_name?: string | null;
+}
+/**
+ * One operator link override (`GET /api/v2/topology/overrides`). `override_status` is `APPLIED`, `NO_EFFECT` or `NO_MATCH`
+ * from the held graph, else `REVOKED` or `PENDING_REBUILD`. `override_note` and `created_by` are sent only to an
+ * unmasked caller.
+ */
+export interface TopologyOverrideView {
+  readonly override_id: string;
+  readonly override_action: string;
+  readonly link_kind?: string | null;
+  readonly a?: TopologyOverrideEnd | null;
+  readonly b?: TopologyOverrideEnd | null;
+  readonly assumed_subnet?: string | null;
+  readonly reason_code?: string | null;
+  readonly created_at?: string | null;
+  readonly revoked_at?: string | null;
+  readonly orphaned?: boolean;
+  readonly override_status: "APPLIED" | "NO_EFFECT" | "NO_MATCH" | "REVOKED" | "PENDING_REBUILD" | string;
+  readonly no_match_reason?: string | null;
+  readonly override_note?: string | null;
+  readonly created_by?: string | null;
+}
+export interface TopologyOverridesResponse { readonly overrides: readonly TopologyOverrideView[] }
+
+/** Reads every stored link override with its status against the held topology (`GET /api/v2/topology/overrides`). */
+export const getTopologyOverrides = () => call<TopologyOverridesResponse>("/api/v2/topology/overrides", "GET");
+
+/**
+ * Revokes one override (`POST /api/v2/topology/overrides/{id}/revoke`, no body; Security Administrator only). The held
+ * topology changes only at the next rebuild. Refusals keep `call`'s error shape: 401 `UNAUTHENTICATED`, 403 `WRONG_ROLE`,
+ * 404 `OVERRIDE_NOT_FOUND`, 409 `OVERRIDE_ALREADY_REVOKED`.
+ */
+export const revokeTopologyOverride = (overrideId: string) =>
+  call<{ readonly override_id: string; readonly override_status: string }>(
+    `/api/v2/topology/overrides/${encodeURIComponent(overrideId)}/revoke`, "POST");
 
 // ---- Path analysis stage A6: real-environment validation of a computed result ---------------------------------------
 

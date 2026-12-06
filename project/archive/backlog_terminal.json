@@ -1440,6 +1440,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 9 and 10",
       "note": ""
+    },
+    {
+      "id": "path_analysis_topology__conflicts_overrides_panel",
+      "category": "policy",
+      "title": "Trace screen: topology conflicts and link overrides panel with revoke - done when the panel lists conflicts and overrides and revoke works with a vitest",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/design/TOPOLOGY_CONFLICTS_GUIDE_2026_11_05.md",
+      "note": ""
     }
   ]
 }
