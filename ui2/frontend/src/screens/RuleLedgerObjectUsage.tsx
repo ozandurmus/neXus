@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 
 import { getRuleLedgerDetail, type RuleLedgerDetail, type RuleLedgerMember } from "../auth/adminApi";
+import { RuleCoverageDays } from "./RuleCoverageDays";
 import { StatusPill } from "../shell/StatusPill";
 import { m3 } from "../theme/m3Theme";
 import { downloadText, toCsv } from "./DeviceShared";
@@ -84,6 +85,7 @@ function Ready({ detail, limit, more }: { readonly detail: RuleLedgerDetail; rea
       </Typography>
       <ExportButton detail={detail} />
     </Stack>
+    <RuleCoverageDays detail={detail} />
     {ruleWide && <Alert severity="info" data-ledger-rule-reason>{ledgerReasonWords(ruleWide)}</Alert>}
     {detail.identityFallback && <Alert severity="warning">This rule is identified by its name: a rename starts a new history.</Alert>}
     {detail.members.length > 0 && <Typography variant="body2" data-ledger-counts>

@@ -190,4 +190,41 @@ class RuleUsageLedgerRuleControllerTest {
         assertEquals(null, masked.get("ledgerLastSeen"));
         assertTrue(masked.toString().indexOf(RAW_OBJECT) < 0 && masked.toString().indexOf(RAW_GATEWAY) < 0);
     }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void coverageDaysReachAiviewAsDatesClosedWordsAndCountsOnly() {
+        Map<String, Object> bad = new java.util.LinkedHashMap<>();
+        bad.put("day", RAW_GATEWAY);
+        bad.put("word", RAW_GATEWAY);
+        bad.put("missingGateways", -4);
+        bad.put("basis", RAW_OBJECT);
+        bad.put("gateway", RAW_GATEWAY);
+        Map<String, Object> good = new java.util.LinkedHashMap<>();
+        good.put("day", "2026-11-30");
+        good.put("word", "PARTIAL_GATEWAYS");
+        good.put("missingGateways", 2);
+        good.put("basis", "SNAPSHOT_NEAREST");
+        Map<String, Object> counts = new java.util.LinkedHashMap<>();
+        counts.put("COVERED", 3);
+        counts.put(RAW_GATEWAY, 9);
+        Map<String, Object> hostile = new java.util.LinkedHashMap<>();
+        hostile.put("coverageDayList", List.of(good, bad));
+        hostile.put("coverageDayListNotShown", 7);
+        hostile.put("coverageWordCounts", counts);
+        MockHttpServletRequest request = new MockHttpServletRequest();
+        request.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
+        Map<String, Object> masked = (Map<String, Object>) advice().beforeBodyWrite(new PolicyResponse(hostile), null, null, null,
+            new ServletServerHttpRequest(request), null);
+        List<Map<String, Object>> list = (List<Map<String, Object>>) masked.get("coverageDayList");
+        assertEquals(good, list.get(0));
+        assertEquals(null, list.get(1).get("day"));
+        assertEquals("UNKNOWN", list.get(1).get("word"));
+        assertEquals(0, list.get(1).get("missingGateways"));
+        assertEquals("UNKNOWN", list.get(1).get("basis"));
+        assertEquals(java.util.Set.of("day", "word", "missingGateways", "basis"), list.get(1).keySet());
+        assertEquals(7, masked.get("coverageDayListNotShown"));
+        assertEquals(Map.of("COVERED", 3), masked.get("coverageWordCounts"));
+        assertTrue(masked.toString().indexOf(RAW_GATEWAY) < 0 && masked.toString().indexOf(RAW_OBJECT) < 0);
+    }
 }

@@ -188,3 +188,72 @@ it("offers the export for a rule with no listed object, and it carries the note"
   expect(body.split("\r\n").filter(Boolean)).toHaveLength(2);
   expect(body).toContain("NOTE,policy-1,rule-1,OBJ-RULE-01");
 });
+
+const coverageDetail = () => detail({
+  coverageDayList: [
+    { day: "2026-11-30", word: "COVERED", missingGateways: 0, basis: "SNAPSHOT_IN_FORCE" },
+    { day: "2026-11-29", word: "PARTIAL_GATEWAYS", missingGateways: 2, basis: "SNAPSHOT_IN_FORCE" },
+    { day: "2026-11-28", word: "COUNTER_COVERED", missingGateways: 0, basis: "SNAPSHOT_NEAREST" },
+    { day: "2026-11-27", word: "NOT_LOGGED", missingGateways: 0, basis: "SNAPSHOT_IN_FORCE" },
+  ],
+  coverageDayListNotShown: 10,
+  coverageWordCounts: { COVERED: 62, PARTIAL_GATEWAYS: 9, NOT_LOGGED: 3, COUNTER_COVERED: 1 },
+});
+
+it("says what the coverage histogram counts, with every word in plain language", async () => {
+  answer(coverageDetail());
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  const text = document.querySelector("[data-coverage-counts]")!.textContent!;
+  expect(text).toContain("Days on record (days the ledger holds a coverage word for this rule): 62 covered · 1 covered by counters (covered by a hit counter, not counted as a covered day yet) · 9 partial gateways (not every gateway of the rule was uploaded) · 3 rule not logging (the rule does not log)");
+});
+
+it("draws one cell per day, oldest left, with the word as text in aria-label and title; only COVERED looks counted", async () => {
+  answer(coverageDetail());
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  const cells = Array.from(document.querySelectorAll("[data-coverage-days] [data-day]")) as HTMLElement[];
+  expect(cells.map(cell => cell.dataset.day)).toEqual(["2026-11-27", "2026-11-28", "2026-11-29", "2026-11-30"]);
+  expect(screen.getByLabelText("2026-11-30: covered")).toHaveAttribute("data-counted", "true");
+  const partial = screen.getByLabelText("2026-11-29: partial gateways, 2 gateways missing");
+  expect(partial).toHaveAttribute("title", "2026-11-29: partial gateways, 2 gateways missing");
+  expect(partial).toHaveAttribute("data-counted", "false");
+  expect(screen.getByLabelText("2026-11-27: rule not logging")).toHaveAttribute("data-counted", "false");
+  expect(cells.filter(cell => cell.dataset.counted === "true")).toHaveLength(1);
+});
+
+it("never draws a counter-covered day as covered and marks a nearest-snapshot day", async () => {
+  answer(coverageDetail());
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  const counter = screen.getByLabelText("2026-11-28: covered by counters, attributed to the nearest earlier snapshot");
+  expect(counter).toHaveAttribute("data-counted", "false");
+  expect(counter).toHaveAttribute("data-basis", "SNAPSHOT_NEAREST");
+  expect(screen.getByLabelText("2026-11-30: covered")).toHaveAttribute("data-basis", "SNAPSHOT_IN_FORCE");
+});
+
+it("prints +N older days and an unknown word is never drawn as counted", async () => {
+  answer({ ...coverageDetail(), coverageDayList: [{ day: "2026-11-30", word: "SURPRISE", missingGateways: 0, basis: null }], coverageWordCounts: { SURPRISE: 1 } });
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  expect(document.querySelector("[data-coverage-older]")).toHaveTextContent("+10 older days");
+  expect(screen.getByLabelText("2026-11-30: unknown word SURPRISE")).toHaveAttribute("data-counted", "false");
+});
+
+it("prints that no coverage day is recorded for an empty list", async () => {
+  answer(detail({ coverageDayList: [], coverageDayListNotShown: 0, coverageWordCounts: {} }));
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  expect(document.querySelector("[data-coverage-empty]")).toHaveTextContent("No coverage day is recorded for this rule.");
+  expect(document.querySelector("[data-coverage-days]")).toBeNull();
+});
+
+it("draws no strip and no error for an answer from a server without the coverage keys", async () => {
+  answer(detail());
+  mount(<RuleLedgerObjectUsage policyId="policy-1" ruleId="rule-1" />);
+  await screen.findByRole("heading", { name: "Seen in logs, per object" });
+  expect(document.querySelector("[data-coverage-days]")).toBeNull();
+  expect(document.querySelector("[data-coverage-empty]")).toBeNull();
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(document.querySelector("[data-ledger-summary]")).not.toBeNull();
+});

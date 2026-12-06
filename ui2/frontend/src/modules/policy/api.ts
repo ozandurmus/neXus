@@ -275,6 +275,12 @@ export interface RuleLedgerMember {
   daysSeen: number; flowCount: number;
   ledgerMemberSince: string | null; ledgerRemovedOn: string | null;
 }
+/** The snapshot a coverage day was attributed against (D11): the one in force, or the nearest earlier one for a backfilled day. */
+export type RuleCoverageBasis = "SNAPSHOT_IN_FORCE" | "SNAPSHOT_NEAREST";
+/** One listed coverage day of the rule: a ledger day, a closed word, how many gateways were missing and the snapshot basis. */
+export interface RuleCoverageDayEntry { day: string; word: string; missingGateways: number; basis: string | null }
+/** The closed word -> day count histogram over every stored coverage day of the rule (only words that occur). */
+export type RuleCoverageWordCounts = Record<string, number>;
 export interface RuleLedgerDetail {
   policyId: string; ruleId: string; ruleName: string; vendor: string;
   ledgerKeyed: boolean; identityFallback: boolean;
@@ -287,6 +293,11 @@ export interface RuleLedgerDetail {
   memberCounts: Record<string, number>; candidateMembers: number;
   members: RuleLedgerMember[]; membersNotShown: number; membersNotShownIsLowerBound: boolean;
   removedMembers: RuleLedgerMember[];
+  /** The newest coverage days of the rule, newest first (absent in an answer from an older server). */
+  coverageDayList?: RuleCoverageDayEntry[];
+  /** How many older coverage days exist beyond `coverageDayList`. */
+  coverageDayListNotShown?: number;
+  coverageWordCounts?: RuleCoverageWordCounts;
 }
 /** Read-only (policy_read): what the uploaded logs say per object of one rule; never the counter "Last hit". */
 export const getRuleLedgerDetail = (policyId: string, ruleId: string) =>
