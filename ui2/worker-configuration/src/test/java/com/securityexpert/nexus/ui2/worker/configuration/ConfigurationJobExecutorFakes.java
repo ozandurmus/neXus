@@ -263,5 +263,10 @@ final class ConfigurationJobExecutorFakes {
                 int limit) {
             throw new UnsupportedOperationException("not used by this test");
         }
+
+        @Override
+        public MarkReadResult markRead(List<String> ids, boolean all, String actorFingerprint, String actionId) {
+            throw new UnsupportedOperationException("not used by this test");
+        }
     }
 }

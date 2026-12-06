@@ -91,7 +91,9 @@ class EventTriggerStatusControllerTest {
         service = new EventTriggerStatusService(
                 () -> snapshot, source, names, Clock.fixed(NOW, ZoneOffset.UTC));
         ObjectMapper mapper = new ObjectMapper().registerModule(new JavaTimeModule());
-        mvc = MockMvcBuilders.standaloneSetup(new EventTriggerStatusController(service))
+        mvc = MockMvcBuilders.standaloneSetup(new EventTriggerStatusController(service,
+                        new EventTriggerWriteGuard(new com.securityexpert.nexus.ui2.service.security.ActionRegistry(),
+                                org.mockito.Mockito.mock(com.securityexpert.nexus.ui2.service.security.RbacEvaluator.class), Clock.fixed(NOW, ZoneOffset.UTC))))
                 .setMessageConverters(new MappingJackson2HttpMessageConverter(mapper)).build();
     }
 

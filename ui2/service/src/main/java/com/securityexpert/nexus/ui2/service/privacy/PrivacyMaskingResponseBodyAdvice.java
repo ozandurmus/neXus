@@ -98,6 +98,15 @@ public class PrivacyMaskingResponseBodyAdvice implements ResponseBodyAdvice<Obje
             }
             return eventTrigger;
         }
+        if (body instanceof com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakePilotResponse pilot) {
+            // The pilot measurement projects its source references (EVSRC-* tokens) once inside the service; a second pass
+            // would alter them, and an unmasked body never reaches aiview.
+            if (Boolean.TRUE.equals(isReplayViewer)) {
+                if (!pilot.masked()) throw new IllegalStateException("event intake pilot projection required");
+                if (response != null) response.getHeaders().set(MASKED_HEADER, "true");
+            }
+            return pilot.body();
+        }
         if (body instanceof com.securityexpert.nexus.ui2.service.packetanalysis.PacketDeviceEventsResponse deviceEvents) {
             // Packet Analysis > Device events masks itself the same way (device pseudonyms, label pseudonyms, log masking
             // rules on cpwd text); the body passes through and an unmasked body never reaches aiview.

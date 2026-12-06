@@ -74,6 +74,8 @@ server session and deletes the file.
 | `policy-sources`, `policy-collection <jobId>`, `policy-collect <sourceId> [CHANGED_ONLY\|FULL] [domainRef]` | Policy: collection sources; status of a collection job; the Collect button (`POST .../sources/{id}/collect`, same role gates) |
 | `policy-lookup <policyId> <source> <destination> <service> [sourceZone] [destinationZone] [target] [context]` | Policy: lookup (read-only; `service` is `any`, `tcp/<port>` or `udp/<port>`; `-` leaves an optional field out) |
 | `policy-install-status [vendor] [state] [q] [page]` | Operations: Policy installation, read-only monitoring |
+| `notification-feed [--unread]` | Rail footer bell: the newest 50 notifications (`GET /notifications`, open to every signed-in role; masked for aiview); `--unread` keeps the rows whose `read_at` is null, filtered here, and says how many of the newest 50 |
+| `notification-read <id>... --yes`, `notification-read --all --yes` | Rail footer bell: Mark read / Mark all read (`POST /notifications/read`, `notifications_mark_read`: operation_admin or security_admin, never aiview; the read state is one per installation, so it applies to everyone; without `--yes` it prints what it would do and sends nothing) |
 | `log-fleet-findings [source=S] [limit=N]` | Administration > Notifications and logging > Fleet log findings: `GET /api/v2/log-templates/fleet-findings` (`system_log_read`, read-only; `source` an analysed source key, `limit` 1 to 200, default 50; the AIView session sees the server's masked answer) |
 | `api GET\|POST\|PUT <path> [json\|@file]` | anything else |
 

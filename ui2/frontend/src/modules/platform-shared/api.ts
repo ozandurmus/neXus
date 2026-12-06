@@ -4,7 +4,7 @@
  * Split out of adminApi.ts unchanged; adminApi.ts re-exports this file, so existing importers keep working.
  */
 import {
-  JOB_WINDOW_STALE_MS, NOTIFICATIONS_STALE_MS, SYSTEM_PODS_STALE_MS, call, readSharedCache, type ApiError
+  JOB_WINDOW_STALE_MS, NOTIFICATIONS_STALE_MS, SYSTEM_PODS_STALE_MS, call, invalidateNotificationsCache, readSharedCache, type ApiError
 } from "../../auth/apiClient";
 
 export interface LocalIdentityView {
@@ -351,6 +351,22 @@ export interface ConfigurationNotificationView {
 
 export function listNotifications(): Promise<{ notifications: ConfigurationNotificationView[] }> {
   return readSharedCache("notifications", NOTIFICATIONS_STALE_MS, () => call("/notifications", "GET"));
+}
+
+/**
+ * Mark notifications read (`POST /notifications/read`, `notifications_mark_read`: the two administrators, never aiview):
+ * the listed ids, or every unread row. The read state is one per installation. The shared notifications cache is dropped
+ * before and after the call, so the badge and the list read the server's state next.
+ */
+export async function markNotificationsRead(
+  request: { readonly notification_ids: readonly string[] } | { readonly all: true },
+): Promise<{ marked: number; already_read: number; unknown: number }> {
+  invalidateNotificationsCache();
+  try {
+    return await call("/notifications/read", "POST", request);
+  } finally {
+    invalidateNotificationsCache();
+  }
 }
 
 /**

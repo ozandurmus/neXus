@@ -1,4 +1,4 @@
-# route authorization decision table, module platform-shared; kinds=18 routes=140 rows=2520
+# route authorization decision table, module platform-shared; kinds=18 routes=141 rows=2538
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /roles/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /roles/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -1908,6 +1908,24 @@ machine-replay-viewer | POST /login/saml2/sso/adfs | REFUSE 403 application/json
 viewer-no-csrf | POST /login/saml2/sso/adfs | PERMIT actor=- session=- replay-viewer=-
 viewer-no-origin | POST /login/saml2/sso/adfs | PERMIT actor=- session=- replay-viewer=-
 must-change | POST /login/saml2/sso/adfs | PERMIT actor=- session=- replay-viewer=-
+anonymous | POST /notifications/read | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
+unknown-cookie | POST /notifications/read | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
+expired | POST /notifications/read | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
+revoked | POST /notifications/read | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
+no-role | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+role-viewer | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+role-operator | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+role-onboarding_admin | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+role-backup_admin | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+role-compliance_admin | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+role-security_admin | POST /notifications/read | PERMIT actor=match session=match replay-viewer=- | authz=[notifications_mark_read:PERMITTED]
+role-operation_admin | POST /notifications/read | PERMIT actor=match session=match replay-viewer=- | authz=[notifications_mark_read:PERMITTED]
+role-replay_viewer | POST /notifications/read | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"notifications_mark_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[notifications_mark_read:DENIED]
+root | POST /notifications/read | PERMIT actor=match session=match replay-viewer=- | authz=[notifications_mark_read:PERMITTED]
+machine-replay-viewer | POST /notifications/read | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
+viewer-no-csrf | POST /notifications/read | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
+viewer-no-origin | POST /notifications/read | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
+must-change | POST /notifications/read | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | POST /role-bindings | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /role-bindings | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /role-bindings | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}

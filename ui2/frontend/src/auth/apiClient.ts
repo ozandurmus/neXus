@@ -72,6 +72,10 @@ export function invalidateDevicesCache(): void {
   sharedCache.delete("devices");
 }
 
+export function invalidateNotificationsCache(): void {
+  sharedCache.delete("notifications");
+}
+
 export function invalidateSessionStatusCache(): void {
   sharedCache.delete("session-status");
 }

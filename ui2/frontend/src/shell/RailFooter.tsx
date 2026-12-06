@@ -13,37 +13,19 @@ import { M3Button, StatusChip } from "./M3Widgets";
 import { useSession } from "../auth/SessionContext";
 import { PRODUCT_NAME } from "../brand/product";
 import { useFetchOnMount } from "./useFetchOnMount";
-import { listNotifications, getProjectPlan, responsesAreMasked } from "../auth/adminApi";
+import { getProjectPlan, responsesAreMasked } from "../auth/adminApi";
+import { NotificationFeed } from "./NotificationFeed";
 import { primaryRoleLabel, roleTokenLabel } from "./roleLabel";
 import { PlatformHealthIndicator } from "./PlatformHealthIndicator";
 import { useLocationSearch } from "./urlParams";
 
 /**
  * The rail footer (FABLE_SHELL_REDESIGN_2026_12_05.md): everything the top app bar used to carry, pinned under the menu.
- * Mask chip, platform health, notification count (only when unread) and the account row. Session-only parts render only
+ * Mask chip, platform health, the notification bell (NotificationFeed: a button that opens the list, with the unread count
+ * as a badge) and the account row. Session-only parts render only
  * with a session, as before. This component computes no visibility decision from a role token's value
  * (NoRoleConditionalRenderingInFrontendTest, AG-J3): the role ordering is display only.
  */
-/**
- * The minimal notification badge NXS-LOCAL-0165 adds (WORKER.md
- * "Configuration collection": "no functional notification surface exists;
- * add ... a shell badge, and say so") -- an unread count next to the bell
- * glyph, from {@code GET /notifications}. Not a full notification center
- * (no dropdown, no per-item read/dismiss action); those are a later
- * movement's own build.
- */
-function NotificationBadge() {
-  const { data } = useFetchOnMount(
-    () => listNotifications().then((result) => result.notifications ?? []),
-    () => "",
-  );
-  const unread = (data ?? []).filter((n) => n.read_at === null).length;
-  if (unread === 0) {
-    return null;
-  }
-  return <StatusChip tone="warn" label={String(unread)} dense />;
-}
-
 function relativeTimeFromNow(iso: string): string {
   const then = new Date(iso).getTime();
   if (Number.isNaN(then)) return iso;
@@ -201,7 +183,7 @@ export function RailFooter({ compact }: { readonly compact: boolean }) {
       <Box sx={{ minHeight: 28, display: "flex", alignItems: "center", px: compact ? 0 : 0.5, "&:empty": { display: "none" } }}><MaskChip compact={compact} /></Box>
       <Box sx={{ minHeight: 32, display: "flex", flexDirection: compact ? "column" : "row", alignItems: "center", gap: 0.5, px: compact ? 0 : 0.5 }}>
         {session ? <PlatformHealthIndicator session={session} compact={compact} /> : null}
-        {session ? <Box sx={{ ml: compact ? 0 : "auto", display: "inline-flex" }}><NotificationBadge /></Box> : null}
+        {session ? <Box sx={{ ml: compact ? 0 : "auto", display: "inline-flex" }}><NotificationFeed /></Box> : null}
         {!session ? (
           <Tooltip title={mode === "dark" ? "Light mode" : "Dark mode"}>
             <IconButton aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"} size="small"
