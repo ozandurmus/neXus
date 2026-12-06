@@ -30,13 +30,13 @@ public final class RouRuleKeys {
     public static Optional<String> of(PolicySnapshot snapshot, Section section, Rule rule) {
         String vendor = snapshot.metadata().vendor();
         String policyId = snapshot.metadata().id();
-        String uuid = rule.uuid() == null ? "" : rule.uuid();
+        String uuid = rule.uuid() == null || rule.uuid().isBlank() ? "" : rule.uuid(); // a blank uid is no uid; a present one is used verbatim
         if (policyId == null) return Optional.empty();
         return switch (vendor == null ? "" : vendor) {
             case "CP" -> uuid.isEmpty() ? Optional.empty() : Optional.of(PolicySnapshot.ref("cp", policyId, uuid));
             case "PAN" -> {
                 if (!uuid.isEmpty()) yield Optional.of(PolicySnapshot.ref("pan", policyId, uuid));
-                if (rule.name() == null || rule.name().isEmpty() || section.source() == null) yield Optional.empty();
+                if (rule.name() == null || rule.name().isBlank() || section.source() == null) yield Optional.empty();
                 yield Optional.of(PolicySnapshot.ref("pan-name", policyId, section.source(), rule.name()));
             }
             case "FGT" -> uuid.isEmpty() || rule.id() == null ? Optional.empty() : Optional.of(PolicySnapshot.ref("fgt", rule.id(), uuid));
@@ -46,6 +46,6 @@ public final class RouRuleKeys {
 
     /** True when the key is a name fallback (a rename is then a new rule, section 7.1). */
     public static boolean identityFallback(PolicySnapshot snapshot, Rule rule) {
-        return "PAN".equals(snapshot.metadata().vendor()) && (rule.uuid() == null || rule.uuid().isEmpty());
+        return "PAN".equals(snapshot.metadata().vendor()) && (rule.uuid() == null || rule.uuid().isBlank());
     }
 }

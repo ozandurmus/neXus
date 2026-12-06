@@ -362,6 +362,53 @@ class RouLedgerDayIntakeTest {
         assertTrue(RouLedgerRuleKeys.keyedRules(snapshot("CP", List.of(rule("r1", "", "RULE-SYNTH-1", "pair")), objects(true))).isEmpty(), "a Check Point rule without a uid has no key");
     }
 
+    // ---- ROU-L6: one key for the writer and for every reader (the day upload shows up in the rule table and the drawer)
+
+    static Rule fgtRule(String id, String uuid, String name) { return rule(id, uuid, name, "pair"); }
+
+    /** Runs one day for {@code snapshot}'s vendor, then reads the rule through the rule table and the drawer on the same ledger. */
+    void roundTrip(String rulesValue, String ruleId, boolean fallbackKey) throws Exception {
+        var coverage = new RouCoverageService(ledger, policies::find, (id, from, to) -> List.of(), new RouLogSettingTable(), 0.0);
+        intake.setCoverageRecompute(coverage::recomputeDay);
+        var result = ingest(row("192.0.2.8", rulesValue, "GW-LOG-1", 5, t(D1, "01:00:00"), t(D1, "02:00:00"))
+            + row("192.0.2.10", rulesValue, "GW-LOG-1", 3, t(D1, "03:00:00"), t(D1, "04:00:00")));
+        assertEquals(Outcome.ACCEPTED, result.outcome()); assertEquals(2, result.attributedRows());
+        String key = ruleKey();
+        assertEquals(RouRuleKeys.of(snapshot, snapshot.sections().get(0), snapshot.sections().get(0).rules().get(0)).orElseThrow(), key);
+        assertFalse(ledger.usage(POLICY, key).isEmpty(), "usage rows are stored under the key the readers ask for");
+        assertFalse(ledger.coverage(POLICY, key).isEmpty(), "coverage rows are stored under the same key");
+        var view = new RouRuleLedgerView(ledger, coverage, id -> Optional.of(snapshot));
+        var seen = view.rules(POLICY, List.of(ruleId)).get(0);
+        assertEquals(RouRuleLedgerView.State.SEEN, seen.state());
+        assertEquals(8, seen.flowCount()); assertEquals(1, seen.daysSeen());
+        assertEquals(Instant.parse(t(D1, "04:00:00")), seen.lastSeen());
+        assertEquals(fallbackKey, seen.identityFallback());
+        var drawer = new RouLedgerRuleDetail(ledger, coverage).detail(snapshot, ruleId).orElseThrow();
+        assertEquals(fallbackKey, drawer.get("identityFallback"));
+        @SuppressWarnings("unchecked") var members = (List<Map<String, Object>>) drawer.get("members");
+        var hostA = members.stream().filter(m -> m.get("dimension").equals("source") && m.get("objectId").equals("hostA")).findFirst().orElseThrow();
+        assertEquals("USED", hostA.get("ledgerState"), "the drawer finds the member rows of the rule");
+    }
+
+    @Test void aFortiGateDayUploadShowsInTheRuleTableAndTheDrawer() throws Exception {
+        snapshot = snapshot("FGT", List.of(fgtRule("fgt-ref-d1-root-7", "uuid-a", "RULE-SYNTH-1")), objects(true));
+        roundTrip("fgt-ref-d1-root-7", "fgt-ref-d1-root-7", false);
+    }
+
+    @Test void aPaloAltoNameFallbackDayUploadShowsInTheRuleTableAndTheDrawer() throws Exception {
+        // The section id differs from its source (the rulebase phase): the writer once keyed on the id, the readers on the source.
+        snapshot = snapshot("PAN", List.of(rule("r9", "", "RULE-SYNTH-9", "pair")), objects(true));
+        roundTrip("RULE-SYNTH-9", "r9", true);
+    }
+
+    @Test void aFortiGateRuleWithoutAUuidOrAnIdHasNoKeyAndItsRowsAreUnattributable() throws Exception {
+        snapshot = snapshot("FGT", List.of(fgtRule("fgt-ref-d1-root-7", "", "RULE-SYNTH-1")), objects(true));
+        assertTrue(RouLedgerRuleKeys.keyedRules(snapshot).isEmpty());
+        var result = ingest(row("192.0.2.8", "fgt-ref-d1-root-7", "GW-LOG-1", 5, t(D1, "01:00:00"), t(D1, "02:00:00")));
+        assertEquals(Outcome.ACCEPTED, result.outcome());
+        assertEquals(0, result.attributedRows()); assertEquals(1, result.unattributableRows());
+    }
+
     // ---- ROU-L7: a removed member keeps its history; a re-added member restarts memberSince
 
     @Test void aRemovedMemberKeepsItsHistoryAndAReAddedMemberRestartsMemberSince() throws Exception {
