@@ -111,6 +111,22 @@ public interface LogTemplateRepository {
 
     Optional<DeviceWindowRow> deviceWindow(String catalogVersion, String deviceId, String sourceKey);
 
+    /**
+     * What the baselines of one template add up to over the devices that hold it (design section 9, "lines per day, chronic
+     * share"): {@code statDevices} devices with a stat row, {@code chronicDevices} of them present on at least the given share
+     * of at least the given number of usable days, the sum of {@code line_count} and the sum of {@code usable_days}
+     * (device-days of the training window). Counts only; a template without a stat row is absent from the map.
+     */
+    record TemplateStatAggregate(String templateId, int statDevices, int chronicDevices, long lineCount, long usableDays) {
+    }
+
+    /**
+     * One grouped read per catalog version (segment {@code ALL}, the whole-device baseline): per template id its
+     * {@link TemplateStatAggregate}. A device is chronic for a template when {@code usable_days >= minUsableDays} and
+     * {@code presence_share >= chronicPresenceShare}; the caller passes the engine's constants, nothing is copied here.
+     */
+    Map<String, TemplateStatAggregate> templateStatAggregates(String catalogVersion, int minUsableDays, double chronicPresenceShare);
+
     /** Devices of the catalog version that hold the template in their training stats. */
     Map<String, Integer> catalogPrevalence(String catalogVersion, String sourceKey, Collection<String> templateIds);
 
