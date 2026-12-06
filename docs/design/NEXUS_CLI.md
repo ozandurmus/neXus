@@ -43,6 +43,11 @@ server session and deletes the file.
 | `backup-target <deviceId> on\|off` | Backup targets switch |
 | `policy`, `policy-set <on\|off> <cron> <days> <depth>` | Retention & Policies |
 | `jobs [k=v …]`, `jobs-export <dest.csv> [k=v …]` | Jobs screen filters, pages, Export CSV |
+| `jobs-stats`, `jobs-facets` | Jobs screen: header counts; state, type and device filter facets |
+| `job-reconcile <jobId> <success\|failure\|still-unknown> <evidence> --yes` | Jobs > job detail > Reconcile (`job_reconcile_record`, security_admin): closes an OUTCOME_UNKNOWN job with the verified outcome and an evidence line; the evidence is required and sent as typed; without `--yes` it prints what it would send and sends nothing (exit 2) |
+| `log-pipeline` | Log findings > Log detection pipeline panel (`system_log_read`; counts only) |
+| `lifecycle-sources`, `lifecycle-advisory-sources` | Lifecycle sources panels: catalog sources (the `page_form` values an upload accepts, last uploads, entries needing review); advisory sources |
+| `lifecycle-vendor-page <page_form> <file> --yes` | Lifecycle > Catalog sources > Upload vendor page (`lifecycle_catalog_write`; refused for aiview): UTF-8 file of 1 byte to 2 MiB, checked before any call; prints `upload_id`, `parsed`, `needs_review`, `skipped` or the server's `error` and `reason`; without `--yes` nothing is sent (exit 2) |
 | `inventory-collect <deviceId>`, `configuration-collect <deviceId>` | Collect now |
 | `zone-matrix-versions`, `zone-matrix-version <versionId> [blocks]` | Zone matrix: published versions; one version (blocks needs `zone_matrix_zones_read`) |
 | `zone-matrix-draft [blocks]`, `zone-matrix-template`, `zone-matrix-policies` | Zone matrix: draft with diff and publish check; template; policies |

@@ -80,6 +80,11 @@ public class RouLedgerRuleDetail {
         COVERAGE_WORDS = Set.copyOf(words);
     }
 
+    /** The most coverage days listed (newest first); the older ones are counted in {@code coverageDayListNotShown}. */
+    static final int MAX_COVERAGE_DAYS = 120;
+    /** The snapshot bases a listed coverage day may carry. */
+    public static final Set<String> COVERAGE_BASES = Set.of("SNAPSHOT_IN_FORCE", "SNAPSHOT_NEAREST");
+
     /** The most member entries listed; the rest are counted in {@code membersNotShown}. */
     static final int MAX_MEMBERS = 2000;
     /** The most nodes one walk visits (counting the ones not listed); beyond it the count is a lower bound. */
@@ -188,6 +193,7 @@ public class RouLedgerRuleDetail {
         out.put("coverageDays", days.rows().size());
         out.put("lastCoveredDay", days.lastCovered() == null ? null : days.lastCovered().toString());
         out.put("latestCoverageWord", days.latest() == null ? null : days.latest().name());
+        putCoverageDays(out, days.rows());
         out.put("candidateAfterCoveredDays", CANDIDATE_COVERED_DAYS);
         Map<String, Integer> counts = new LinkedHashMap<>();
         for (String state : List.of(USED, NOT_SEEN, NOT_AUDITABLE, UNKNOWN)) counts.put(state, 0);
@@ -203,6 +209,30 @@ public class RouLedgerRuleDetail {
         out.put("membersNotShownIsLowerBound", walk.truncated);
         out.put("removedMembers", gate == null ? removed(snapshot, usage, walk.current, days) : List.of());
         return Optional.of(out);
+    }
+
+    /** The newest {@link #MAX_COVERAGE_DAYS} coverage days with their words, and a word histogram over every stored day (the rows already read). */
+    private static void putCoverageDays(Map<String, Object> out, List<CoverageRow> rows) {
+        List<CoverageRow> newestFirst = new ArrayList<>(rows);
+        newestFirst.sort(Comparator.comparing(CoverageRow::day).reversed());
+        Map<String, Integer> histogram = new LinkedHashMap<>();
+        for (CoverageWord word : CoverageWord.values()) {
+            int n = 0;
+            for (CoverageRow row : newestFirst) if (row.word() == word) n++;
+            if (n > 0) histogram.put(word.name(), n);
+        }
+        List<Map<String, Object>> listed = new ArrayList<>();
+        for (CoverageRow row : newestFirst.subList(0, Math.min(MAX_COVERAGE_DAYS, newestFirst.size()))) {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            entry.put("day", row.day().toString());
+            entry.put("word", row.word().name());
+            entry.put("missingGateways", row.missingGateways());
+            entry.put("basis", row.basis() == null ? null : row.basis().name());
+            listed.add(entry);
+        }
+        out.put("coverageDayList", listed);
+        out.put("coverageDayListNotShown", newestFirst.size() - listed.size());
+        out.put("coverageWordCounts", histogram);
     }
 
     private Days days(String scope, String key) {

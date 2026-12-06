@@ -34,6 +34,8 @@ public final class PolicyPrivacy {
     public static Object mask(Object value, String key, TopologyNamePseudonymizer names, SubnetPreservingIpMasker ips) {
         if (key.equals("merges")) return value instanceof List<?> steps ? maskMerges(steps, names) : List.of();
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
+        if (key.equals("coverageDayList")) return maskCoverageDays(value);
+        if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
         if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
         if (key.equals("mergesAccepted")) return value instanceof Number ? value : null;
         if (key.equals("mergesBudgetStopped")) return value instanceof Boolean ? value : null;
@@ -272,6 +274,39 @@ public final class PolicyPrivacy {
             return ips.maskText(text);
         return names.maskPolicyName(key, text);
     }
+    /** Rule detail coverage days (RouLedgerRuleDetail): a date, a closed word, a clamped count and a closed basis; nothing else survives. */
+    private static List<Map<String, Object>> maskCoverageDays(Object value) {
+        List<Map<String, Object>> out = new ArrayList<>();
+        if (!(value instanceof List<?> items)) return out;
+        for (Object item : items) {
+            if (!(item instanceof Map<?, ?> row)) continue;
+            Map<String, Object> entry = new LinkedHashMap<>();
+            Object day = row.get("day");
+            String date = null;
+            if (day instanceof String text && text.matches("[0-9]{4}-[0-9]{2}-[0-9]{2}")) {
+                try { date = java.time.LocalDate.parse(text).toString(); } catch (RuntimeException invalid) { date = null; }
+            }
+            entry.put("day", date);
+            entry.put("word", closedWord(row.get("word"), RouLedgerRuleDetail.COVERAGE_WORDS));
+            entry.put("missingGateways", row.get("missingGateways") instanceof Number n ? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())) : 0);
+            entry.put("basis", closedWord(row.get("basis"), RouLedgerRuleDetail.COVERAGE_BASES));
+            out.add(entry);
+        }
+        return out;
+    }
+
+    /** Rule detail word histogram: only the closed words are keys, each count clamped to a non-negative int. */
+    private static Map<String, Object> maskCoverageWordCounts(Object value) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> counts)) return out;
+        counts.forEach((k, v) -> {
+            String word = String.valueOf(k);
+            if (!RouLedgerRuleDetail.COVERAGE_WORDS.contains(word)) return;
+            out.put(word, v instanceof Number n ? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())) : 0);
+        });
+        return out;
+    }
+
     private static Map<String, Object> maskMergesRefused(Map<?, ?> refused) {
         Map<String, Object> out = new LinkedHashMap<>();
         for (String word : PolicyProposalMerges.REFUSALS) {
