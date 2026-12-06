@@ -75,6 +75,13 @@ server session and deletes the file.
 | `policy-lookup <policyId> <source> <destination> <service> [sourceZone] [destinationZone] [target] [context]` | Policy: lookup (read-only; `service` is `any`, `tcp/<port>` or `udp/<port>`; `-` leaves an optional field out) |
 | `policy-install-status [vendor] [state] [q] [page]` | Operations: Policy installation, read-only monitoring |
 | `log-fleet-findings [source=S] [limit=N]` | Administration > Notifications and logging > Fleet log findings: `GET /api/v2/log-templates/fleet-findings` (`system_log_read`, read-only; `source` an analysed source key, `limit` 1 to 200, default 50; the AIView session sees the server's masked answer) |
+| `compliance`, `compliance-firewalls`, `compliance-controls` | Compliance: fleet overview, per-firewall results, control catalogue (`GET /compliance/overview`, `GET /api/v2/compliance/firewalls`, `GET /compliance/controls`; the server's body, printed unchanged) |
+| `compliance-control <controlId>`, `compliance-device <deviceId>` | Compliance: one control (`GET /api/v2/compliance/controls/{controlId}`; a 404 is the server's answer), one device's result (`GET /devices/{deviceId}/compliance`) |
+| `compliance-evaluate [deviceId]` | Compliance: Evaluate now (`POST /compliance/evaluate`, body `{}` or `{"device_id"}`); evaluates stored configuration and refreshes in the background, contacts no device, so no `--yes` |
+| `cluster-member-diff <clusterMemberRef>` | Cluster member differences panel (`GET /clusters/{clusterMemberRef}/member-diff`); MEMBER_SPECIFIC differences are a review signal, not a fault: the server's answer is printed unchanged, with no verdict of the CLI's own |
+| `management-tree <deviceId>` | Management server tree (`GET /devices/{deviceId}/management-tree`; a 404 `NOT_A_MANAGEMENT_SERVER` is printed as it comes) |
+| `management-tree-ack <deviceId> <token> <yes\|no> <reason> --yes` | Management server tree: acknowledge (`yes`) or un-acknowledge (`no`) one item (`POST /devices/{deviceId}/management-tree/acknowledge`, body `token`, `acknowledge`, `reason`); the reason is required; without `--yes` it prints what it would send and sends nothing (exit 2) |
+| `job-window` | Job window (`GET /api/v2/job-window`); the server's body, the CLI never computes whether a window is open |
 | `api GET\|POST\|PUT <path> [json\|@file]` | anything else |
 
 Exit codes: 0 success, 1 the service refused or failed, 2 usage / not logged

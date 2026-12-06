@@ -217,6 +217,9 @@ class PolicyCliParityTest {
             assertEquals("policy=" + POLICY + "&page=1&q=fw+one", one(cli, seen, "policy-device", DEVICE, POLICY, "1", "fw one").query());
             assertEquals("page=3&q=x&hitFilter=never&days=60&sort=name&order=desc",
                     one(cli, seen, "policy-show", POLICY, "3", "x", "never", "60", "name", "desc").query());
+            // The Time column's sort key travels unchanged on both rule-list commands.
+            assertEquals("sort=time&order=asc", one(cli, seen, "policy-show", POLICY, "-", "-", "-", "-", "time", "asc").query());
+            assertEquals("sort=time&order=desc", one(cli, seen, "policy-rules-csv", POLICY, "-", "-", "-", "time", "desc").query());
             assertEquals("rule=R1&page=2", one(cli, seen, "policy-history", POLICY, "R1", "2").query());
             assertEquals("device=" + DEVICE, one(cli, seen, "policy-object", OBJECT, DEVICE).query());
             assertEquals("policy=" + POLICY, one(cli, seen, "policy-object", OBJECT, "-", POLICY).query());

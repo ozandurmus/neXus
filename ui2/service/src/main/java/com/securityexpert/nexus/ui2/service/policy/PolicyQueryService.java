@@ -248,7 +248,7 @@ public final class PolicyQueryService {
             "collectedAt", i.collectedAt(), "objects", index.objectCounts.getOrDefault(i.type(), 0))).toList();
     }
     static final Set<String> RULE_SORT_COLUMNS = Set.of("number", "name", "rule", "source", "destination", "service",
-            "application", "action", "usage", "hits", "last_hit", "lastHit", "permissiveness", "hygiene", "flags");
+            "application", "action", "usage", "hits", "last_hit", "lastHit", "permissiveness", "hygiene", "flags", "time");
     static final Set<String> OBJECT_SORT_COLUMNS = Set.of("name", "type", "value", "values", "members", "hygiene",
             "where_used", "whereUsed", "usage");
     static final Set<String> INSTALLATION_SORT_COLUMNS = Set.of("policy", "policyName", "name", "gateway", "targeted", "installed");
@@ -1407,7 +1407,8 @@ public final class PolicyQueryService {
         var hygiene = analysis(snapshot, days);
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), java.time.Instant.now(), snapshot.metadata().vendor());
+        var now = java.time.Instant.now();
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), now, snapshot.metadata().vendor());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
@@ -1418,13 +1419,13 @@ public final class PolicyQueryService {
         if (!sortKey.isEmpty()) {
             Map<String, Rule> searchableRules = new HashMap<>();
             for (Section s : searchable.sections()) for (Rule r : s.rules()) searchableRules.put(r.id(), r);
-            matching = matching.stream().sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order)).toList();
+            matching = matching.stream().sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order,
+                    now, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), snapshot.metadata().vendor())).toList();
         }
         List<Rule> written = matching.size() > cap ? matching.subList(0, cap) : matching;
         // Consecutive rules of one section share a section entry, as the sorted list does.
         List<Map<String, Object>> sections = new ArrayList<>();
         Section current = null; List<Map<String, Object>> currentRules = null;
-        var now = java.time.Instant.now();
         for (Rule rule : written) {
             Section section = ruleSections.get(rule.id());
             if (current == null || current != section) {
@@ -1477,7 +1478,8 @@ public final class PolicyQueryService {
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names,
                 ips), PolicySnapshot.class);
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), java.time.Instant.now(), snapshot.metadata().vendor());
+        var now = java.time.Instant.now();
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), now, snapshot.metadata().vendor());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
@@ -1502,7 +1504,8 @@ public final class PolicyQueryService {
             Map<String, Section> ruleSections = new HashMap<>();
             for (Section s : snapshot.sections()) for (Rule r : s.rules()) ruleSections.put(r.id(), s);
             List<Rule> sortedPage = matching.stream()
-                .sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order))
+                .sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order,
+                        now, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), snapshot.metadata().vendor()))
                 .skip((long) page * 200).limit(200).toList();
             collectRuleObjectIds(sortedPage, objectIds);
             if (sortedPage.isEmpty()) {
@@ -1555,9 +1558,16 @@ public final class PolicyQueryService {
         view.put("total", section.rules().size());
         return view;
     }
+    /**
+     * {@code now} is the request's single instant (the one the query predicate was compiled at); {@code timeObjects} are the
+     * unmasked objects the schedules resolve through (masking renames, it never changes a schedule).
+     */
     private static Comparator<Rule> ruleComparator(Map<String, Rule> searchableRules, Map<String, PolicyObject> objects,
-            PolicyHygiene.Result hygiene, String sort, String order) {
+            PolicyHygiene.Result hygiene, String sort, String order, java.time.Instant now,
+            Map<String, PolicyObject> timeObjects, String vendor) {
         Comparator<Rule> tiebreak = Comparator.comparing(Rule::id);
+        // One evaluation per rule, not per comparison.
+        Map<String, Optional<java.time.Instant>> closes = new HashMap<>();
         return switch (sort) {
             case "number" -> sortComparator(r -> r.number() <= 0 ? null : r.number(), Integer::compareTo, order, tiebreak);
             case "name", "rule" -> sortComparator(r -> blankToNull(searchableRules.getOrDefault(r.id(), r).name()), STRING_ORDER, order, tiebreak);
@@ -1577,6 +1587,9 @@ public final class PolicyQueryService {
                 return score == null ? null : score.intValue();
             }, Integer::compareTo, order, tiebreak);
             case "hygiene", "flags" -> sortComparator(r -> ruleFlagsSortKey(r, hygiene.rules().get(r.id())), STRING_ORDER, order, tiebreak);
+            case "time" -> sortComparator(r -> closes.computeIfAbsent(r.id(),
+                    id -> Optional.ofNullable(PolicyRuleMetrics.windowCloses(PolicyRuleMetrics.time(r, timeObjects, now, vendor)))).orElse(null),
+                    java.time.Instant::compareTo, order, tiebreak);
             default -> throw new IllegalArgumentException("Unknown rule sort: " + sort);
         };
     }

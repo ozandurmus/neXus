@@ -836,3 +836,43 @@ def test_build_add_enforces_record_contract_summary_and_status(queue_env):
     ])
     assert rc_status != 0
     assert queue_env["build_history"].read_text(encoding="utf-8") == original
+
+
+# --- automatic rotation of the hot reserve (80 % -> 50 % of the limit) ---
+
+def _big_terminal_row(n: int, size: int) -> dict:
+    return {"id": f"item_big_{n:03d}", "category": "Cat A", "title": f"Big {n}",
+            "status": "done", "priority": "P2", "target": "t", "note": "x" * size}
+
+
+def test_status_write_rotates_a_full_hot_reserve_into_the_current_month_shard(queue_env, monkeypatch):
+    monkeypatch.setattr(pq, "BACKLOG_TERMINAL_LIMIT", 10_000)
+    monkeypatch.setattr(pq, "_auto_rotate_label", lambda: "2026_12")
+    doc = json.loads(queue_env["backlog_terminal"].read_text(encoding="utf-8"))
+    doc["items"] = [_big_terminal_row(n, 600) for n in range(12)]
+    queue_env["backlog_terminal"].write_text(pq.canonical_dump(doc), encoding="utf-8")
+    before = {i["id"] for i in doc["items"]}
+
+    assert pq.main(["status", "--id", "item_open_p0", "--set", "done"]) == 0
+
+    hot_path = queue_env["backlog_terminal"]
+    shard = hot_path.parent / "backlog_terminal_2026_12.json"
+    assert shard.exists()
+    assert len(hot_path.read_bytes()) < 10_000 * 0.5
+    shard_ids = _ids(shard)
+    assert shard_ids == [f"item_big_{n:03d}" for n in range(len(shard_ids))]  # oldest first
+    assert "item_open_p0" in _ids(hot_path)
+    _, terminal = pq.load_backlog_both()
+    assert {i["id"] for i in terminal["items"]} == before | {"item_open_p0"}
+
+
+def test_status_write_below_the_high_water_mark_does_not_rotate(queue_env, monkeypatch):
+    monkeypatch.setattr(pq, "_auto_rotate_label", lambda: "2026_12")
+    assert pq.main(["status", "--id", "item_open_p0", "--set", "done"]) == 0
+    assert not (queue_env["backlog_terminal"].parent / "backlog_terminal_2026_12.json").exists()
+
+
+def test_budget_test_and_tool_share_one_limit():
+    import test_project_files_budget as budget
+    assert budget.BACKLOG_TERMINAL_LIMIT is pq.BACKLOG_TERMINAL_LIMIT or \
+        budget.BACKLOG_TERMINAL_LIMIT == pq.BACKLOG_TERMINAL_LIMIT

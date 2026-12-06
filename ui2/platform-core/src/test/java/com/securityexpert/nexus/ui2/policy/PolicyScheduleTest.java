@@ -36,4 +36,15 @@ class PolicyScheduleTest {
         assertEquals(1, PolicyXml.selectRelative(parsed.getDocumentElement(), "shared/schedule/entry").size());
         assertTrue(PolicyXml.selectRelative(parsed.getDocumentElement(), "shared/unrelated").isEmpty());
     }
+    @Test void endInstantReadsTheStoredEndExactlyAsStatusAndExpiringReadIt() {
+        // An offset text is that instant whatever the zone; a zone-local text is read in the schedule's zone, UTC when none is known.
+        assertEquals(Instant.parse("2026-12-01T07:00:00Z"), new PolicySchedule("one-time", null, "2026-12-01T10:00+03:00", List.of(), "UTC", false).endInstant());
+        assertEquals(Instant.parse("2026-12-01T10:00:00Z"), new PolicySchedule("one-time", null, "2026-12-01T10:00:00Z", List.of(), "Europe/Istanbul", true).endInstant());
+        assertEquals(Instant.parse("2026-12-01T07:00:00Z"), new PolicySchedule("one-time", null, "2026-12-01T10:00", List.of(), "Europe/Istanbul", true).endInstant());
+        assertEquals(Instant.parse("2026-12-01T10:00:00Z"), new PolicySchedule("one-time", null, "2026-12-01T10:00", List.of(), "UTC", false).endInstant());
+        assertNull(new PolicySchedule("one-time", "2026-12-01T10:00", null, List.of(), "UTC", true).endInstant());
+        assertNull(new PolicySchedule("recurring", null, null, List.of(new PolicySchedule.Window(List.of(), List.of(), "08:00", "18:00")), "UTC", true).endInstant());
+        assertNull(new PolicySchedule("one-time", null, "not a date", List.of(), "UTC", true).endInstant());
+        assertNull(PolicySchedule.unknown().endInstant());
+    }
 }

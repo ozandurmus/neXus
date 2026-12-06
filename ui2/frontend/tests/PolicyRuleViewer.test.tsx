@@ -200,7 +200,7 @@ it("badges hygiene only from stored findings and rule state, and says UNKNOWN wh
 it("shows the application column only for vendors or pages that carry applications", () => {
   const { unmount } = mount(ruleTable());
   expect(screen.queryByRole("columnheader", { name: "Application" })).toBeNull();
-  expect(screen.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["", "#", "Rule", "Source", "Destination", "Service", "Action", "Hits (counter)", "Seen in logs", "Permissive", "Flags"]);
+  expect(screen.getAllByRole("columnheader").map(h => h.textContent)).toEqual(["", "#", "Rule", "Source", "Destination", "Service", "Action", "Hits (counter)", "Seen in logs", "Permissive", "Flags", "Time"]);
   // The short header word keeps the full word as the column's accessible name and on hover (post-release review 2026-10-20, N4).
   expect(screen.getByRole("columnheader", { name: "Permissiveness" })).toHaveAttribute("title", "Permissiveness");
   unmount();

@@ -320,7 +320,38 @@ def load_backlog_both() -> tuple[dict, dict]:
     return load_json(BACKLOG), load_backlog_terminal()
 
 
-def write_backlog_both(active: dict, terminal: dict) -> None:
+#: The hot reserve's byte budget (GOV.ORCH.9). The single owner: the budget
+#: test imports it. A write that leaves the reserve above 80 % of it rotates
+#: the oldest rows into the current month's cold shard until under 50 %.
+BACKLOG_TERMINAL_LIMIT = 60 * 1024
+_ROTATE_HIGH = 0.80
+_ROTATE_LOW = 0.50
+
+
+def _auto_rotate_label() -> str:
+    now = datetime.now(timezone.utc)
+    return f"{now.year:04d}_{now.month:02d}"
+
+
+def _auto_rotate_hot(hot: list[dict], terminal: dict, shards: dict[Path, list[dict]]) -> list[dict]:
+    """Move the oldest hot rows into the current month's shard when the hot
+    reserve is above 80 % of the limit, until it is under 50 %. Rows move
+    unchanged; returns the remaining hot rows."""
+    def size(rows: list[dict]) -> int:
+        return len(canonical_dump({**terminal, "items": rows}).encode("utf-8"))
+
+    if size(hot) <= BACKLOG_TERMINAL_LIMIT * _ROTATE_HIGH:
+        return hot
+    shard = ARCHIVE_BACKLOG_TERMINAL.parent / f"{ARCHIVE_BACKLOG_TERMINAL.stem}_{_auto_rotate_label()}.json"
+    moved = shards.setdefault(shard, [])
+    while hot and size(hot) >= BACKLOG_TERMINAL_LIMIT * _ROTATE_LOW:
+        item = hot.pop(0)
+        moved.append(item)
+        _COLD_ORIGIN[item.get("id")] = shard
+    return hot
+
+
+def write_backlog_both(active: dict, terminal: dict, auto_rotate: bool = True) -> None:
     write_json(BACKLOG, active)
     ARCHIVE_BACKLOG_TERMINAL.parent.mkdir(parents=True, exist_ok=True)
     shards: dict[Path, list[dict]] = {path: [] for path in set(_COLD_ORIGIN.values())}
@@ -328,6 +359,8 @@ def write_backlog_both(active: dict, terminal: dict) -> None:
     for item in terminal.get("items") or []:
         path = _COLD_ORIGIN.get(item.get("id"))
         (shards[path] if path is not None else hot).append(item)
+    if auto_rotate:
+        hot = _auto_rotate_hot(hot, terminal, shards)
     schema = terminal.get("schema_version", "1.0")
     write_json(ARCHIVE_BACKLOG_TERMINAL, {**terminal, "items": hot})
     for path, items in sorted(shards.items()):
@@ -647,7 +680,7 @@ def cmd_rotate_backlog_terminal(args: argparse.Namespace) -> int:
     if json.dumps(all_backlog_items(backlog, backlog_terminal), sort_keys=True) != before:
         raise QueueToolError("rotate-backlog-terminal: the item set changed; nothing written")
     validate_backlog_split(backlog, backlog_terminal)
-    write_backlog_both(backlog, backlog_terminal)
+    write_backlog_both(backlog, backlog_terminal, auto_rotate=False)
     print(f"rotated {len(moving)} terminal item(s) into {_display_path(shard)}; "
           f"{len(hot) - len(moving)} stay in {_display_path(ARCHIVE_BACKLOG_TERMINAL)}")
     return 0
