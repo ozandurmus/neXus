@@ -1512,6 +1512,78 @@
       "priority": "P1",
       "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 6.4, 13",
       "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l8_evidence_readiness",
+      "category": "policy",
+      "title": "ROU ledger screen: evidence readiness roll-up per policy - done when the card and its route report rules by covered-day band and by reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md D1, 6.4, 13",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__receiver_settings_backend",
+      "category": "policy",
+      "title": "Event trigger: stored receiver setting, enrolled sources, kill-switch write route, live listener and source status",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md sections 2 and 2.1",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__durable_intake_scope",
+      "category": "policy",
+      "title": "Event trigger: accepted Check Point events and the per-source debounce scope are stored durably (no job submission)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md; docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md sections 4.1, 4.7, 6.3",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__event_retention_setting",
+      "category": "operations",
+      "title": "Event trigger: how long durable syslog events and idle scopes are kept is a security_admin setting with route and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 4.1 (90 days ceiling); PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__intake_counters",
+      "category": "policy",
+      "title": "Event trigger: the receiver's hourly accept and drop counts are stored and read as the pilot measurement table",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md sections 4.6 and 8 step 2; docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__receiver_rate_limit_settings",
+      "category": "policy",
+      "title": "Event trigger: receiver rate caps (per-source and global rate and burst) are security_admin settings with route and CLI, tighten-only",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md section 2 control 4 and 2.1; PO rule 2026-12-02 01:00 configurable-not-constant",
+      "note": ""
+    },
+    {
+      "id": "policy_change_event_trigger__counter_retention_setting",
+      "category": "operations",
+      "title": "Event trigger: how long the hourly receiver counters are kept is a security_admin setting (14 to 90 days) with route and CLI",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 8 step 2 (14-day pilot record); PO 2026-12-02 01:00 configurable-not-constant rule",
+      "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings",
+      "category": "policy",
+      "title": "Zone matrix evidence report: rows that tie on every sort key follow a fixed last key, and an open finding that carries a resolved-at date is listed UNDECIDABLE - done when oracle pins Z-18 and Z-19 are flipped and the notice counts them",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT.md 7.3, ZM-28; OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md Z-18, Z-19",
+      "note": ""
     }
   ]
 }

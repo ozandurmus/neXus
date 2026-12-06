@@ -27,7 +27,8 @@ final class InMemoryRouLedger implements RouLedgerRepository {
     final List<GatewayAlias> aliases = new ArrayList<>();
     final List<String> actors = new ArrayList<>();
     final List<LocalDate> coverageClearedDays = new ArrayList<>();
-    int putCalls;
+    int putCalls, coverageSummaryCalls, usageCalls;
+    boolean unreadable;
 
     @Override public UploadResult putUpload(String actor, Upload upload, List<String> coveredGateways, List<DailyRow> daily, List<ValueSetRow> valueSets, LocalDate today) {
         putCalls++;
@@ -113,7 +114,11 @@ final class InMemoryRouLedger implements RouLedgerRepository {
         if (old != null && old[1] == null) old[1] = removedOn;
     }
 
+    /** Usage rows a test seeds directly (appended to the ones derived from the uploads). */
+    final List<UsageRow> seededUsage = new ArrayList<>();
     @Override public List<UsageRow> usage(String scope, String ruleKey) {
+        usageCalls++;
+        if (unreadable) throw new IllegalStateException("synthetic ledger outage");
         Map<MemberFact, long[]> flows = new LinkedHashMap<>();
         Map<MemberFact, Instant[]> span = new HashMap<>();
         Map<MemberFact, java.util.Set<LocalDate>> days = new HashMap<>();
@@ -139,6 +144,7 @@ final class InMemoryRouLedger implements RouLedgerRepository {
                 days.containsKey(key) ? days.get(key).size() : 0, member == null ? null : (LocalDate) member[0], member == null ? null : (LocalDate) member[1],
                 member != null && member[1] != null));
         }
+        for (UsageRow row : seededUsage) if (ruleKey == null || ruleKey.equals(row.ruleKey())) out.add(row);
         return out;
     }
 
@@ -151,6 +157,23 @@ final class InMemoryRouLedger implements RouLedgerRepository {
 
     @Override public void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows) { throw new UnsupportedOperationException(); }
     @Override public List<CoverageRow> coverage(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
+    /** Coverage seeded by a test, per scope; the summary folds it the way the database read does. */
+    final Map<String, List<CoverageRow>> seededCoverage = new LinkedHashMap<>();
+    @Override public List<CoverageSummaryRow> coverageSummary(String scope) {
+        coverageSummaryCalls++;
+        if (unreadable) throw new IllegalStateException("synthetic ledger outage");
+        Map<String, List<CoverageRow>> byKey = new TreeMap<>();
+        for (CoverageRow row : seededCoverage.getOrDefault(scope, List.of())) byKey.computeIfAbsent(row.ruleKey(), k -> new ArrayList<>()).add(row);
+        List<CoverageSummaryRow> out = new ArrayList<>();
+        for (var entry : byKey.entrySet()) {
+            List<CoverageRow> rows = entry.getValue();
+            CoverageRow latest = rows.stream().max(Comparator.comparing(CoverageRow::day)).orElseThrow();
+            int covered = (int) rows.stream().filter(r -> r.word() == CoverageWord.COVERED).map(CoverageRow::day).distinct().count();
+            out.add(new CoverageSummaryRow(entry.getKey(), covered, rows.stream().map(CoverageRow::day).min(Comparator.naturalOrder()).orElseThrow(),
+                latest.day(), latest.word()));
+        }
+        return out;
+    }
     @Override public List<StoredValueSet> valueSets(String scope, String ruleKey) { throw new UnsupportedOperationException(); }
     @Override public FoldResult fold(String actor, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }
     @Override public RetentionResult retain(String actor, Instant now, LocalDate today, String onlyScope) { throw new UnsupportedOperationException(); }

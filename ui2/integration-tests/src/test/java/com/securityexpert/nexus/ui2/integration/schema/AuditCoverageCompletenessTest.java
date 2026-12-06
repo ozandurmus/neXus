@@ -80,7 +80,16 @@ class AuditCoverageCompletenessTest {
             // V283: operator reclassification of a template in a DRAFT catalog version (insert-only record)
             Map.entry("log_template_reclassification", Set.of("tr_audit_log_template_reclassification")),
             // event trigger claim column and settings: the kill-switch rows, changed only through the audited security_admin path
-            Map.entry("event_trigger_settings", Set.of("tr_audit_event_trigger_settings")));
+            Map.entry("event_trigger_settings", Set.of("tr_audit_event_trigger_settings")),
+            // V307 direct syslog receiver: the stored listener setting and the enrolled sources, changed only through the audited security_admin path
+            Map.entry("event_intake_listener_setting", Set.of("tr_audit_event_intake_listener_setting")),
+            Map.entry("event_intake_source", Set.of("tr_audit_event_intake_source")),
+            // V325: how many days the durable syslog events and idle scopes are kept, changed only through the audited security_admin path
+            Map.entry("event_intake_retention_setting", Set.of("tr_audit_event_intake_retention_setting")),
+            // V324 direct syslog receiver: the stored rate caps, tighten-only, changed only through the audited security_admin path
+            Map.entry("event_intake_limit_setting", Set.of("tr_audit_event_intake_limit_setting")),
+            // V327: how many days the hourly receiver counters are kept, changed only through the audited security_admin path
+            Map.entry("event_intake_counter_setting", Set.of("tr_audit_event_intake_counter_setting")));
 
     /**
      * Tables that are not operator- or configuration-mutation-bearing, each
@@ -185,6 +194,10 @@ class AuditCoverageCompletenessTest {
             Map.entry("log_retention_state", "V300: one counter row per table the log detection retention pass manages (last pass "
                     + "time, rows removed and rolled up, outcome); written by the pass as a system job, no operator input; the removal "
                     + "of audited action rows is itself recorded by trg_audit_log_finding_action with the system actor"),
+            Map.entry("event_intake_counter_hour", "V322: hourly counters of the direct syslog receiver (frames per UTC hour, opaque "
+                    + "source id and closed outcome word, plus a flush heartbeat), written by the flush pass in the service as a system "
+                    + "job; it counts what the receiver saw and records no operator action, so an audit row per upsert would only copy "
+                    + "counters; retained 90 days"),
             Map.entry("log_coverage", "V272: coverage state per device, source and collection window, derived by the service as a "
                     + "system job from the run, gap and index rows and recomputable"),
             Map.entry("log_finding", "V272: derived layer-A findings written by the service as a system job; recomputable from "
@@ -214,7 +227,15 @@ class AuditCoverageCompletenessTest {
             Map.entry("device_metric_sample", "V268: high-volume per-poll SNMP metric telemetry written only by the worker; "
                     + "no device name, address or raw answer"),
             Map.entry("device_metric_hourly", "V268: derived hourly p95 and maximum rollup of device_metric_sample written "
-                    + "only by the worker; no identity or secret"));
+                    + "only by the worker; no identity or secret"),
+            Map.entry("policy_change_event", "V323: accepted direct-syslog events (closed words, opaque source id, keyed dedupe hash, "
+                    + "receive time), written once per event by the receiver path as a system actor and removed after 90 days; no "
+                    + "tier-1 or tier-2 text column exists (no address, label, host name or line), and an audit row per event would "
+                    + "only copy what the table already holds"),
+            Map.entry("event_trigger_scope", "V323: per-source debounce scope (dirty flag, due times, last event id), moved only by the "
+                    + "pure scope state machine under a row lock in the transaction that stores the event; derived evidence written as "
+                    + "a system actor, no operator input and no text column; the enrolment and the kill switch it follows are audited "
+                    + "on event_intake_source and event_trigger_settings"));
 
     static final Set<String> AUDIT_TRIGGER_EXCLUSIONS = union(CONTRACT_EXCLUSIONS,
             AUDITED_BY_NAMED_TRIGGER.keySet(), NOT_MUTATION_BEARING.keySet());

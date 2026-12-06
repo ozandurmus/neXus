@@ -1,16 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
-  confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
-  type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary, type RuleUsageLedgerUpload,
+  confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
+  type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerReadiness, type RuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary, type RuleUsageLedgerUpload,
 } from "../auth/adminApi";
 import { ROLE_LOCK_LABEL } from "../shell/actionAccess";
 import { plural } from "../shell/plural";
 import { m3 } from "../theme/m3Theme";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, gzipPreviewText, isCsvName, isGzipName, parsePreview } from "./offlineCsv";
 import {
-  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, SUPERSEDE_NOTE, elapsedWords, ledgerMappingValid, ledgerRowReason, previewGateways,
-  sharedGatewayNotes, suggestLedgerMapping, type LedgerField, type LedgerQueueState,
+  LEDGER_DELETE_WORDS, LEDGER_FIELDS, LEDGER_LABELS, LEDGER_OUTCOME_WORDS, LEDGER_QUEUE_WORDS, LEDGER_REQUIRED, READINESS_COVERED_DAY_NOTE, READINESS_UNKNOWN_WORDS, SUPERSEDE_NOTE, elapsedWords, ledgerMappingValid, ledgerRowReason, previewGateways,
+  readinessHeadline, readinessWhyNot, sharedGatewayNotes, suggestLedgerMapping, type LedgerField, type LedgerQueueState,
 } from "./ruleUsageLedgerWords";
 import { policyFailureText } from "./PolicyRuleViewer";
 
@@ -49,6 +49,37 @@ function UploadList({ day, canManage, busy, onDelete }: { day: RuleUsageLedgerDa
           onClick={() => onDelete(upload)}>Delete this upload</Button>}
       </Stack>
     </Box>)}
+  </Box>;
+}
+
+/**
+ * "Evidence readiness": how many rules of the policy reached the covered days that unlock removal proposals (D1), how many are under observation
+ * and why the rest cannot count. It loads on its own: a failed read is a warning inside the card and the rest of the screen is unaffected. An
+ * UNKNOWN answer prints its reason in words and no number, and is never drawn like zero. The date is the newest ledger day on record, not an age.
+ */
+function ReadinessCard({ policy, refresh }: { policy: string; refresh: number }) {
+  const [answer, setAnswer] = useState<RuleUsageLedgerReadiness | null>(null), [failure, setFailure] = useState("");
+  useEffect(() => {
+    let active = true; setAnswer(null); setFailure("");
+    if (!policy) return;
+    getRuleUsageLedgerReadiness(policy).then(data => { if (active) setAnswer(data); })
+      .catch(reason => { if (active) setFailure(policyFailureText(reason, "The evidence readiness could not be read.")); });
+    return () => { active = false; };
+  }, [policy, refresh]);
+  const known = answer?.state === "KNOWN" ? answer : null, why = known ? readinessWhyNot(known) : "";
+  return <Box role="region" aria-label="Evidence readiness" data-ledger-readiness sx={{ mt: 2, p: 1.5, border: `1px solid ${m3.outlineVar}`, borderRadius: 2 }}>
+    <Typography variant="subtitle1">Evidence readiness</Typography>
+    {failure && <Alert severity="warning" sx={{ mt: 0.5 }} data-ledger-readiness-failure>{failure}</Alert>}
+    {!answer && !failure && <Typography role="status" variant="body2">Reading the evidence readiness…</Typography>}
+    {answer?.state === "UNKNOWN" && <Alert severity="warning" sx={{ mt: 0.5 }} data-ledger-readiness-unknown={answer.reason}>
+      <strong>UNKNOWN</strong> · {READINESS_UNKNOWN_WORDS[answer.reason] ?? "The server gave a reason this screen does not know."}</Alert>}
+    {known && <>
+      <Typography sx={{ mt: 0.5 }} data-ledger-readiness-headline>{readinessHeadline(known)}</Typography>
+      {why && <Typography variant="body2" data-ledger-readiness-why>{why}</Typography>}
+      <Typography variant="body2" data-ledger-readiness-seen>{plural(known.rulesSeenInLogs, "rule was", "rules were")} seen in the uploaded logs at least once.</Typography>
+      <Typography variant="body2" data-ledger-readiness-newest>{known.newestLedgerDay ? `Newest ledger day with a coverage word: ${known.newestLedgerDay}.` : "No ledger day with a coverage word is on record."}</Typography>
+    </>}
+    {known && <Typography variant="caption" display="block" sx={{ mt: 0.5 }} data-ledger-readiness-note>{READINESS_COVERED_DAY_NOTE(known.coveredDayThreshold)}</Typography>}
   </Box>;
 }
 
@@ -195,6 +226,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
   return <Box role="region" aria-label="Daily uploads" data-ledger-panel sx={{ my: 3, p: 2, border: `1px solid ${m3.outlineVar}`, borderRadius: 2 }}>
     <Typography variant="h6">Daily uploads</Typography>
     <Typography variant="body2">One day of a log export that the log platform already counted per rule, gateway, source, destination and service. The ledger keeps counts and times per rule and object; the file and its rows are never saved, and nothing is sent to a device.</Typography>
+    <ReadinessCard policy={policy} refresh={refresh} />
     {failure && <Alert severity="error" sx={{ mt: 1 }}>{failure}</Alert>}
     {!summary && !failure && <Typography role="status" sx={{ mt: 1 }}>Reading the daily uploads…</Typography>}
     {summary && <>

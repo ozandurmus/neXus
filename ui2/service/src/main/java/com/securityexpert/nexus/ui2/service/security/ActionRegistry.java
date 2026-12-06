@@ -84,6 +84,20 @@ public final class ActionRegistry {
     public static final String LOG_FINDING_SUPPRESS = "log_finding_suppress";
     /** Log detection engine (design section 7.3): revokes a suppression with a reason; security_admin, audited, never aiview. */
     public static final String LOG_FINDING_UNSUPPRESS = "log_finding_unsuppress";
+    /** Event trigger (PO 2026-12-02 section 2.1): sets the direct syslog receiver's transport and port ({@code PUT /api/v2/event-trigger/receiver}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_RECEIVER_SET = "event_trigger_receiver_set";
+    /** Event trigger: enrolls a Check Point source by its sender address ({@code POST /api/v2/event-trigger/sources}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_SOURCE_ADD = "event_trigger_source_add";
+    /** Event trigger: removes an enrolled source ({@code POST /api/v2/event-trigger/sources/{id}/remove}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_SOURCE_REMOVE = "event_trigger_source_remove";
+    /** Event trigger: switches the kill switch of one level ({@code PUT /api/v2/event-trigger/kill-switch}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_KILL_SWITCH_SET = "event_trigger_kill_switch_set";
+    /** Event trigger (PO rule 2026-12-02): sets how many days the durable syslog events and idle scopes are kept ({@code PUT /api/v2/event-trigger/event-retention}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_RETENTION_SET = "event_trigger_retention_set";
+    /** Event trigger: tightens the receiver's rate caps, never above the shipped values ({@code PUT /api/v2/event-trigger/receiver-limits}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_RECEIVER_LIMITS_SET = "event_trigger_receiver_limits_set";
+    /** Event trigger (PO rule 2026-12-02 01:00): sets how many days the hourly receiver counters are kept, 14 to 90 ({@code PUT /api/v2/event-trigger/counter-retention}); security_admin, audited, never aiview. */
+    public static final String EVENT_TRIGGER_COUNTER_RETENTION_SET = "event_trigger_counter_retention_set";
     /** Administration > SNMP polling ({@code GET /api/v2/config/snmp-polling}); security_admin; aiview masked read-only via UI2_AIVIEW_READONLY_ADMIN. */
     public static final String SNMP_POLLING_SETTINGS_READ = "snmp_polling_settings_read";
     /** Writes SNMP polling settings ({@code PUT /api/v2/config/snmp-polling}); security_admin, never aiview. */
@@ -472,6 +486,13 @@ public final class ActionRegistry {
         register(new ActionDescriptor(ADVISORY_FIX_RULE_DECIDE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_SUPPRESS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LOG_FINDING_UNSUPPRESS, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_RECEIVER_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_RETENTION_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_SOURCE_ADD, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_SOURCE_REMOVE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_KILL_SWITCH_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_RECEIVER_LIMITS_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(EVENT_TRIGGER_COUNTER_RETENTION_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11): security_admin, like the credentials.

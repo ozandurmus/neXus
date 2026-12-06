@@ -550,6 +550,7 @@
     "rule_recertification_campaigns__rou_ledger_l5_s2_collapse_values": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_delete_day": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l8_evidence_readiness": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_coverage_day_strip": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_rule_detail": "java_feature",
@@ -612,6 +613,7 @@
     "failover_controlled_execution__fortigate_execution": "java_feature",
     "failover_controlled_execution__readiness_csv": "java_feature",
     "zone_matrix_delivery__first_observed_future_filter": "java_feature",
+    "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings": "java_feature",
     "policy_insights_p2__i4_overlap_dimensions": "java_feature",
     "notification__combined_alert_digest": "java_feature",
     "change_tracking__feed_config_deviation_source": "java_feature",
@@ -620,7 +622,13 @@
     "policy_change_event_trigger__pilot_and_limits_screen": "java_feature",
     "policy_change_event_trigger__receiver_settings_screen": "java_feature",
     "log_detection__devices_log_filter": "java_feature",
-    "policy_time_objects__fleet_hygiene_csv": "java_feature"
+    "policy_time_objects__fleet_hygiene_csv": "java_feature",
+    "policy_change_event_trigger__receiver_settings_backend": "java_feature",
+    "policy_change_event_trigger__event_retention_setting": "java_feature",
+    "policy_change_event_trigger__durable_intake_scope": "java_feature",
+    "policy_change_event_trigger__intake_counters": "java_feature",
+    "policy_change_event_trigger__receiver_rate_limit_settings": "java_feature",
+    "policy_change_event_trigger__counter_retention_setting": "java_feature"
   },
   "converted_lessons": [
     {

@@ -124,6 +124,25 @@ public final class OperationsRoutes {
             // Operations > Event trigger (POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7): the read-only status of the
             // policy-change event trigger (kill switch, pipeline liveness, per-unit state); the existing read action, aiview masked.
             Map.entry("GET /api/v2/event-trigger/status", ActionRegistry.SYSTEM_LOG_READ),
+            // The 14-day pilot measurement of the receiver's hourly counts (same read action; aiview masked).
+            Map.entry("GET /api/v2/event-trigger/pilot-measurement", ActionRegistry.SYSTEM_LOG_READ),
+            // How long the hourly receiver counters are kept (PO rule 2026-12-02 01:00): the read is the status route's read action (aiview masked); the write is security_admin only.
+            Map.entry("GET /api/v2/event-trigger/counter-retention", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/counter-retention", ActionRegistry.EVENT_TRIGGER_COUNTER_RETENTION_SET),
+            // Event trigger writes (PO 2026-12-02 sections 2 and 2.1): the receiver's transport and port, the enrolled sources and the
+            // kill switch; security_admin only, audited, never aiview and never a machine session.
+            Map.entry("PUT /api/v2/event-trigger/receiver", ActionRegistry.EVENT_TRIGGER_RECEIVER_SET),
+            Map.entry("POST /api/v2/event-trigger/sources", ActionRegistry.EVENT_TRIGGER_SOURCE_ADD),
+            Map.entry("POST /api/v2/event-trigger/sources/*/remove", ActionRegistry.EVENT_TRIGGER_SOURCE_REMOVE),
+            Map.entry("PUT /api/v2/event-trigger/kill-switch", ActionRegistry.EVENT_TRIGGER_KILL_SWITCH_SET),
+            // How long the durable syslog events and idle scopes are kept (PO rule 2026-12-02): the read is the status route's action
+            // (aiview masked); the write is security_admin only, audited, never aiview.
+            Map.entry("GET /api/v2/event-trigger/event-retention", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/event-retention", ActionRegistry.EVENT_TRIGGER_RETENTION_SET),
+            // The receiver's rate caps (PO 2026-12-02 section 2 control 4): the read is the status route's read action (aiview masked);
+            // the write only tightens, is security_admin only and audited.
+            Map.entry("GET /api/v2/event-trigger/receiver-limits", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/receiver-limits", ActionRegistry.EVENT_TRIGGER_RECEIVER_LIMITS_SET),
             // Log detection engine P2, the fleet rare-events view (design section 9): two reads of system_log_read, no write.
             Map.entry("GET /api/v2/log-templates", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-templates/*", ActionRegistry.SYSTEM_LOG_READ),

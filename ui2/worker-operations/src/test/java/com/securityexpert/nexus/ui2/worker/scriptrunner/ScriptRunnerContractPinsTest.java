@@ -643,11 +643,13 @@ class ScriptRunnerContractPinsTest {
             @Override
             public boolean heartbeat(String jobId, long leaseEpoch, Duration leaseDuration) {
                 boolean renewed = super.heartbeat(jobId, leaseEpoch, leaseDuration);
-                twoHeartbeats.countDown();
                 if (this.heartbeats.get() >= 2) {
                     // Simulate rollout drain signal arriving mid-run while the job is executing.
                     draining.set(true);
                 }
+                // Release the waiting run only after the drain signal is set, so the loop's next iteration can never
+                // observe the finished run with the drain signal still unset (a race under load on a shared host).
+                twoHeartbeats.countDown();
                 return renewed;
             }
         };

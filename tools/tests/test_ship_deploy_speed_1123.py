@@ -201,3 +201,15 @@ def test_module_rollout_stays_one_module_per_step():
                  "tools/delivery/hosta_deploy.sh"):
         text = (ROOT / path).read_text()
         assert "NEXUS_PARALLEL_MODULES" not in text and "parallel-modules" not in text, path
+
+
+# ------------------------------------------------------------------------------------------------- module e2e parity
+
+def test_hosta_deploy_accepts_every_module_e2e_mode():
+    """hosta_deploy.sh validates NEXUS_MODULE_E2E before touching anything (exit 64); a mode module_deploy.py knows but
+    the script refuses stopped a deploy on 2026-12-06 (module_e2e=off)."""
+    text = (ROOT / "tools" / "delivery" / "hosta_deploy.sh").read_text()
+    match = re.search(r'case "\$MODULE_E2E" in ([a-z|]+\)) ;;', text)
+    assert match, "MODULE_E2E case line not found"
+    accepted = set(match.group(1).rstrip(")").split("|"))
+    assert accepted == set(deploy.MODULE_E2E_MODES)

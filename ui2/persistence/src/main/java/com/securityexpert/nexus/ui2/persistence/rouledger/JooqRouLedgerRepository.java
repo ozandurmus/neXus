@@ -314,6 +314,15 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
                 r.get("missing_gateways", Integer.class), SnapshotBasis.valueOf(r.get("snapshot_basis", String.class)))));
     }
 
+    @Override
+    public List<CoverageSummaryRow> coverageSummary(String scope) {
+        return transactions.inTransaction(dsl -> dsl.fetch("select rule_key, count(*) filter (where coverage_word = 'COVERED') as covered_days, "
+                + "min(day) as first_day, max(day) as last_day, (array_agg(coverage_word order by day desc))[1] as latest_word "
+                + "from rou_ledger_coverage where scope = {0} group by rule_key order by rule_key", scope).map(r -> new CoverageSummaryRow(
+                r.get("rule_key", String.class), r.get("covered_days", Long.class).intValue(), r.get("first_day", LocalDate.class),
+                r.get("last_day", LocalDate.class), CoverageWord.valueOf(r.get("latest_word", String.class)))));
+    }
+
     // ------------------------------------------------------------------------------------------------ reads
 
     @Override

@@ -81,6 +81,12 @@ public interface RouLedgerRepository {
     /** One rule-day coverage word. */
     record CoverageRow(String ruleKey, LocalDate day, CoverageWord word, int missingGateways, SnapshotBasis basis) {}
 
+    /**
+     * The coverage of one rule key over every stored day, folded in the database: {@code coveredDays} = distinct days with word
+     * {@code COVERED} (the only word that counts, 6.8), the first and last day with any coverage row, and the word of the latest day.
+     */
+    record CoverageSummaryRow(String ruleKey, int coveredDays, LocalDate firstDay, LocalDate lastDay, CoverageWord latestWord) {}
+
     /** A stored value set row (ciphertext); opened only by {@link ObservedValueSetSealer}. */
     record StoredValueSet(String uploadId, String ruleKey, Cell cell, int entryCount, boolean tooDiverse,
             ObservedValueSetSealer.Sealed sealed, Instant createdAt) {}
@@ -188,6 +194,9 @@ public interface RouLedgerRepository {
     void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows);
 
     List<CoverageRow> coverage(String scope, String ruleKey);
+
+    /** One row per rule key of the scope that has any coverage row, from one grouped read (the readiness roll-up); a key with no coverage row is absent. */
+    List<CoverageSummaryRow> coverageSummary(String scope);
 
     // ---- reads
 

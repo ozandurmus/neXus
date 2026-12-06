@@ -4,6 +4,7 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitchS
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorProjection.Projection;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Body of {@code GET /api/v2/event-trigger/status}: the read-only operator view of the policy-change event trigger
@@ -17,6 +18,7 @@ import java.util.List;
  * @param projection            unit rows (capped) with per-vendor coverage counted over all units; {@code unitsMore}
  *                              rows are left out
  * @param traffic               {@code null} = traffic counters are not measured
+ * @param receiver              the direct syslog receiver; {@code null} = the server cannot read it (UNKNOWN, never "not listening")
  */
 public record EventTriggerStatusResponse(
         boolean masked,
@@ -30,7 +32,8 @@ public record EventTriggerStatusResponse(
         int sourcesMore,
         Projection projection,
         int unitsMore,
-        Traffic traffic) {
+        Traffic traffic,
+        Receiver receiver) {
 
     public EventTriggerStatusResponse {
         sources = sources == null ? List.of() : List.copyOf(sources);
@@ -44,7 +47,54 @@ public record EventTriggerStatusResponse(
             String livenessState,
             boolean livenessHealthy,
             Instant lastEventAt,
-            Instant lastHeartbeatAt) {
+            Instant lastHeartbeatAt,
+            String domainLabel,
+            Map<String, Long> countsSinceStart,
+            Long eventsStoredTotal24h,
+            Scope scope) {
+
+        /** A source row without durable evidence (no durable store behind the status). */
+        public SourceRow(
+                String sourceRef,
+                String vendor,
+                String transport,
+                String livenessState,
+                boolean livenessHealthy,
+                Instant lastEventAt,
+                Instant lastHeartbeatAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart) {
+            this(sourceRef, vendor, transport, livenessState, livenessHealthy, lastEventAt, lastHeartbeatAt, domainLabel,
+                    countsSinceStart, null, null);
+        }
+    }
+
+    /**
+     * The per-source debounce scope read from the durable store. {@code state} is IDLE, DEBOUNCING or UNKNOWN; {@code reason} is a
+     * closed word set only with UNKNOWN (the store could not be read). {@code note} always says that this build starts no collection.
+     */
+    public record Scope(String state, Instant triggerDueAt, Instant maxDueAt, String note, String reason) {
+    }
+
+    /** A listener setting: {@code transport} is UDP, TCP or null (not set); a null transport has a null port. */
+    public record ListenerSetting(String transport, Integer port) {
+    }
+
+    /**
+     * The direct syslog receiver. {@code problem} is NONE, NOT_CONFIGURED, BIND_FAILED or DEDUPE_KEY_MISSING; {@code warnings}
+     * holds PRIVILEGED_PORT for a configured port below 1024 (a warning, never a refusal); {@code mayWrite} is decided by the same
+     * check the write routes make, so a client never reads a role token.
+     */
+    public record Receiver(
+            ListenerSetting configured,
+            ListenerSetting effective,
+            boolean listening,
+            String problem,
+            List<String> warnings,
+            boolean mayWrite) {
+        public Receiver {
+            warnings = warnings == null ? List.of() : List.copyOf(warnings);
+        }
     }
 
     /** Counters of traffic that did not become an event, since {@code countedSince} (in memory, restarts with the pod). */
