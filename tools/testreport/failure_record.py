@@ -240,8 +240,6 @@ def screen_table(tree):
         target = imports.get(match.group(2))
         if target:
             table[match.group(1)] = resolve_module(tree, f"{FRONTEND}/src/{target}") or f"{FRONTEND}/src/{target}.tsx"
-    if "/estate" in app or tree.read(f"{FRONTEND}/src/estate/EstateApp.tsx"):
-        table.setdefault("estate", f"{FRONTEND}/src/estate/EstateApp.tsx")
     return table
 
 
@@ -276,8 +274,6 @@ def e2e_screen(record, tree):
     goto = GOTO_RE.search(body)
     if goto:
         route = goto.group(1)
-        if route.startswith("/estate"):
-            screen = screen or "estate"
     if screen is None:
         title = _norm(record.get("title"))
         for sid in sorted(table, key=len, reverse=True):
@@ -287,7 +283,7 @@ def e2e_screen(record, tree):
                 break
     if screen:
         record["screen"] = screen
-        record["route"] = route or ("/?screen=" + screen if screen != "estate" else "/estate")
+        record["route"] = route or ("/?screen=" + screen)
         record["screen_code"] = table.get(screen)
     elif route:
         record["route"] = route

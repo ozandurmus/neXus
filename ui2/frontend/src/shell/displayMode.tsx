@@ -17,19 +17,15 @@ import { readPreference, writePreference } from "./preference";
  * -- comfortable for summary, object and tool pages, compact for list screens -- and the context only reports which
  * mode the current scope is in.
  */
-export type ViewMode = "standard" | "estate";
-
 export interface DisplayMode {
   readonly mode: ColorMode;
   readonly density: Density;
   readonly wall: boolean;
-  readonly view: ViewMode;
   readonly setMode: (m: ColorMode) => void;
-  readonly setView: (v: ViewMode) => void;
 }
 
 const DisplayModeContext = createContext<DisplayMode>({
-  mode: "light", density: "comfortable", wall: false, view: "standard", setMode: () => {}, setView: () => {},
+  mode: "light", density: "comfortable", wall: false, setMode: () => {},
 });
 
 export const useDisplayMode = () => useContext(DisplayModeContext);
@@ -41,21 +37,19 @@ export function isWall(search: string): boolean {
 export function DisplayModeProvider({ search, children }: { readonly search: string; readonly children: ReactNode }) {
   const wall = isWall(search);
   const [mode, setModeState] = useState<ColorMode>(() => (readPreference("nx.mode") === "dark" ? "dark" : "light"));
-  const [view, setViewState] = useState<ViewMode>(() => (readPreference("nx.view") === "estate" ? "estate" : "standard"));
   const effectiveMode: ColorMode = wall ? "dark" : mode;
-  const effectiveView: ViewMode = wall ? "standard" : view;
   const setMode = useCallback((m: ColorMode) => { setModeState(m); writePreference("nx.mode", m); }, []);
-  const setView = useCallback((v: ViewMode) => { setViewState(v); writePreference("nx.view", v); }, []);
+  // The retired Estate view mode (PO 2026-12-03): a stored value is dropped and never read, so such a browser opens the standard shell.
+  useEffect(() => { try { window.localStorage.removeItem("nx.view"); window.sessionStorage.removeItem("nx.view"); } catch { /* preference only */ } }, []);
   useEffect(() => {
     if (typeof document !== "undefined") {
       document.documentElement.dataset.theme = effectiveMode;
-      document.documentElement.dataset.view = effectiveView;
     }
-  }, [effectiveMode, effectiveView]);
+  }, [effectiveMode]);
   const theme = useMemo(() => m3ThemeFor(effectiveMode, "comfortable"), [effectiveMode]);
   const value = useMemo(
-    () => ({ mode: effectiveMode, density: "comfortable" as const, wall, view: effectiveView, setMode, setView }),
-    [effectiveMode, wall, effectiveView, setMode, setView],
+    () => ({ mode: effectiveMode, density: "comfortable" as const, wall, setMode }),
+    [effectiveMode, wall, setMode],
   );
   return (
     <DisplayModeContext.Provider value={value}>

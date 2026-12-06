@@ -309,7 +309,7 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
     @Override
     public List<CoverageRow> coverage(String scope, String ruleKey) {
         return transactions.inTransaction(dsl -> dsl.fetch("select rule_key, day, coverage_word, missing_gateways, snapshot_basis "
-                + "from rou_ledger_coverage where scope = {0} and rule_key = {1} order by day", scope, ruleKey).map(r -> new CoverageRow(
+                + "from rou_ledger_coverage where scope = {0} and (cast({1} as text) is null or rule_key = {1}) order by rule_key, day", scope, ruleKey).map(r -> new CoverageRow(
                 r.get("rule_key", String.class), r.get("day", LocalDate.class), CoverageWord.valueOf(r.get("coverage_word", String.class)),
                 r.get("missing_gateways", Integer.class), SnapshotBasis.valueOf(r.get("snapshot_basis", String.class)))));
     }

@@ -14,15 +14,21 @@ public final class PolicyController {
     private final PolicyBulkhead heavy;
     private final PolicyHygieneFleetSummary fleetSummary;
     private final HaPolicyPairService haPairs;
+    /** The usage ledger's per-rule evidence for rules.csv; null only where a test builds the controller without it (the file then holds the counter columns only). */
+    private final RouRuleLedgerView ledger;
     public PolicyController(PolicyQueryService policies) { this(policies, new PolicyBulkhead()); }
     public PolicyController(PolicyQueryService policies, PolicyBulkhead heavy) { this(policies, heavy, new PolicyHygieneFleetSummary(policies)); }
     public PolicyController(PolicyQueryService policies, PolicyBulkhead heavy, PolicyHygieneFleetSummary fleetSummary) {
         this(policies, heavy, fleetSummary, null);
     }
-    @org.springframework.beans.factory.annotation.Autowired
     public PolicyController(PolicyQueryService policies, PolicyBulkhead heavy, PolicyHygieneFleetSummary fleetSummary,
             HaPolicyPairService haPairs) {
-        this.policies = policies; this.heavy = heavy; this.fleetSummary = fleetSummary; this.haPairs = haPairs;
+        this(policies, heavy, fleetSummary, haPairs, null);
+    }
+    @org.springframework.beans.factory.annotation.Autowired
+    public PolicyController(PolicyQueryService policies, PolicyBulkhead heavy, PolicyHygieneFleetSummary fleetSummary,
+            HaPolicyPairService haPairs, RouRuleLedgerView ledger) {
+        this.policies = policies; this.heavy = heavy; this.fleetSummary = fleetSummary; this.haPairs = haPairs; this.ledger = ledger;
     }
 
     /**
@@ -117,17 +123,23 @@ public final class PolicyController {
      * 20000 rows (above it the file ends with a cap line and the response carries {@code X-Rows-Capped: true}). The same validation, 400
      * for an invalid query and 404 for an unknown policy as the list; masked for a masked caller exactly as the list is.
      */
+    public ResponseEntity<?> rulesCsv(String id, String q, String hitFilter, int days, String sort, String order, HttpServletRequest request) {
+        return rulesCsv(id, q, hitFilter, days, sort, order, "", request);
+    }
+    /** The optional {@code logState} narrows the file to the rules the usage ledger gives that state (400 for any other word). */
     @GetMapping("/api/v2/policy/policies/{id}/rules.csv")
     public ResponseEntity<?> rulesCsv(@PathVariable String id, @RequestParam(defaultValue = "") String q,
             @RequestParam(defaultValue = "") String hitFilter, @RequestParam(defaultValue = "90") int days,
-            @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order, HttpServletRequest request) {
+            @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
+            @RequestParam(defaultValue = "") String logState, HttpServletRequest request) {
         if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500 || q.length() > 1000
-                || !PolicyQueryService.validRuleSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
+                || !PolicyQueryService.validRuleSort(sort, order) || !PolicyQueryService.validLogState(logState)) return error(HttpStatus.BAD_REQUEST);
         boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
         return heavy.run(() -> {
             try {
                 return policies.find(id).<ResponseEntity<?>>map(s -> {
-                    var csv = policies.rulesCsv(s, q, masked, hitFilter, days, sort, order);
+                    var csv = ledger == null ? policies.rulesCsv(s, q, masked, hitFilter, days, sort, order, null, logState)
+                        : policies.rulesCsv(s, q, masked, hitFilter, days, sort, order, ids -> ledger.rulesForPolicy(id, ids), logState);
                     var response = ResponseEntity.ok().cacheControl(CacheControl.noStore())
                         .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename=policy-rules.csv")
                         .contentType(MediaType.parseMediaType("text/csv;charset=UTF-8"));
@@ -172,22 +184,31 @@ public final class PolicyController {
     public ResponseEntity<?> filteredPage(String id, int page, String q, String hitFilter, int days, HttpServletRequest request) {
         return filteredPage(id, page, q, hitFilter, days, "", "", request);
     }
-    /** Management policies remain navigable before any target has been assigned. */
+    public ResponseEntity<?> filteredPage(String id, int page, String q, String hitFilter, int days, String sort, String order, HttpServletRequest request) {
+        return filteredPage(id, page, q, hitFilter, days, sort, order, "", request);
+    }
+    /**
+     * Management policies remain navigable before any target has been assigned. The optional {@code logState} narrows the rules to
+     * those the usage ledger gives that state (400 for any other word); the answer then carries {@code logFilter}.
+     */
     @GetMapping("/api/v2/policy/policies/{id}")
     public ResponseEntity<?> filteredPage(@PathVariable String id, @RequestParam(defaultValue = "0") int page,
             @RequestParam(defaultValue = "") String q, @RequestParam(defaultValue = "") String hitFilter,
             @RequestParam(defaultValue = "90") int days, @RequestParam(defaultValue = "") String sort,
-            @RequestParam(defaultValue = "") String order, HttpServletRequest request) {
+            @RequestParam(defaultValue = "") String order, @RequestParam(defaultValue = "") String logState, HttpServletRequest request) {
         if (!Set.of("", "never", "inactive").contains(hitFilter) || days < 1 || days > 36500
-                || !PolicyQueryService.validRuleSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
-        return heavy.run(() -> page(id, page, q, request, hitFilter, days, sort, order));
+                || !PolicyQueryService.validRuleSort(sort, order) || !PolicyQueryService.validLogState(logState)) return error(HttpStatus.BAD_REQUEST);
+        return heavy.run(() -> page(id, page, q, request, hitFilter, days, sort, order, logState));
     }
-    public ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request) { return page(id, page, q, request, "", 90, "", ""); }
-    private ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request, String hitFilter, int days, String sort, String order) {
+    public ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request) { return page(id, page, q, request, "", 90, "", "", ""); }
+    private ResponseEntity<?> page(String id, int page, String q, HttpServletRequest request, String hitFilter, int days, String sort, String order,
+            String logState) {
         if (page < 0 || q.length() > 1000 || !PolicyQueryService.validRuleSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
         try {
             boolean masked = PrivacyMaskingResponseBodyAdvice.isReplayViewer(request);
-            return policies.find(id).<ResponseEntity<?>>map(snapshot -> ok((sort == null || sort.isBlank()) && (order == null || order.isBlank())
+            return policies.find(id).<ResponseEntity<?>>map(snapshot -> ok(!logState.isEmpty()
+                    ? policies.page(snapshot, page, q, masked, hitFilter, days, sort, order, logState, ledger == null ? null : ids -> ledger.rulesForPolicy(id, ids))
+                    : (sort == null || sort.isBlank()) && (order == null || order.isBlank())
                     ? (hitFilter.isEmpty() ? policies.page(snapshot, page, q, masked) : policies.page(snapshot, page, q, masked, hitFilter, days))
                     : policies.page(snapshot, page, q, masked, hitFilter, days, sort, order))).orElseGet(() -> error(HttpStatus.NOT_FOUND));
         } catch (IllegalArgumentException invalid) { return error(HttpStatus.BAD_REQUEST); }

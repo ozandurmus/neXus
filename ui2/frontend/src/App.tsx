@@ -39,9 +39,7 @@ const BackupPreview = lazyNamed(() => import("./preview/BackupPreview"), "Backup
 const OperationsPreview = lazyNamed(() => import("./preview/OperationsPreview"), "OperationsPreview");
 const AdministrationPreview = lazyNamed(() => import("./preview/AdministrationPreview"), "AdministrationPreview");
 const PathAnalysisPreview = lazyNamed(() => import("./preview/PathAnalysisPreview"), "PathAnalysisPreview");
-const EstateApp = lazyNamed(() => import("./estate/EstateApp"), "EstateApp");
-import { resolveEstateRoute } from "./estate/estateRouting";
-import { DisplayModeProvider, isWall, useDisplayMode } from "./shell/displayMode";
+import { DisplayModeProvider, isWall } from "./shell/displayMode";
 import { isScreenId, type ScreenId } from "./shell/types";
 import { rewriteLegacyRoute } from "./shell/legacyRoutes";
 import { reloadOnceForStaleChunk } from "./shell/chunkReload";
@@ -252,31 +250,6 @@ function AppViewport({
   readonly Product: ComponentType;
   readonly Preview: ComponentType;
 }) {
-  const { view } = useDisplayMode();
-  const estateRoute = view === "estate" && !preview && !isWall(search)
-    ? resolveEstateRoute(screen, pathname, search)
-    : null;
-
-  if (estateRoute !== null) {
-    return (
-      <Box
-        sx={{ display: "flex", minHeight: "100vh" }}
-        onClick={(e) => {
-          handleInAppLinkClick(e);
-        }}
-      >
-        <PanelErrorBoundary
-          label={`estate ${estateRoute.kind}`}
-          resetKey={estateRoute.kind === "dossier" ? `dossier:${estateRoute.deviceId}` : estateRoute.kind}
-        >
-          <Suspense fallback={<ScreenFallback />}>
-            <EstateApp route={estateRoute} />
-          </Suspense>
-        </PanelErrorBoundary>
-      </Box>
-    );
-  }
-
   return (
     <Box
       sx={{ display: "flex", minHeight: "100vh" }}

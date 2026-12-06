@@ -198,6 +198,9 @@ final class NexusSessionCli {
         CutoverCli.printUsage();
         SupportBundleCli.printUsage();
         AdvisoryCli.printUsage();
+        SshTrustCli.printUsage();
+        JobCancelCli.printUsage();
+        PlatformReadCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         LogTemplateCli.printUsage();
@@ -520,6 +523,12 @@ final class NexusSessionCli {
                     if (bundles != -1) yield bundles;
                     int advisories = new AdvisoryCli(this).run(args);
                     if (advisories != -1) yield advisories;
+                    int sshTrust = new SshTrustCli(this).run(args);
+                    if (sshTrust != -1) yield sshTrust;
+                    int jobCancel = new JobCancelCli(this).run(args);
+                    if (jobCancel != -1) yield jobCancel;
+                    int platformReads = new PlatformReadCli(this).run(args);
+                    if (platformReads != -1) yield platformReads;
                     int scripts = new ScriptCli(this).run(args);
                     if (scripts != -1) yield scripts;
                     int staticRoute = new StaticRouteCli(this).run(args);

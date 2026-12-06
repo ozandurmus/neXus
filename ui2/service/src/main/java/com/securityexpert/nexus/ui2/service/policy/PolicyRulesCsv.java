@@ -13,13 +13,26 @@ import java.util.stream.Collectors;
  * {@link PolicyPrivacy#mask}), so a cell never says something different from the screen: address and service cells print the
  * object names, a missing hit count is UNKNOWN (never 0), a masked caller gets pseudonyms. Cells are written by
  * {@link PolicyQueryService#csvCell} (the hygiene and insight exports' writer, with the formula guard); there is no second escaper.
+ *
+ * <p>The route's file ends with eleven "Seen in logs" columns (the usage ledger's evidence of the rule, {@link #LEDGER_HEADER}),
+ * a second kind of evidence beside the firewall's counters and never merged with them. This class takes the ledger entries as a
+ * plain map and reads no repository; a rule without an entry is UNKNOWN / LEDGER_UNREADABLE, and numbers are empty (never 0) for
+ * NO_LEDGER_DAYS and UNKNOWN.</p>
  */
 final class PolicyRulesCsv {
     private PolicyRulesCsv() {}
     /** A technical bound on the file, not a policy refusal: above it the file ends with {@link #cappedLine} and the response says so. */
     static final int MAX_ROWS = 20_000;
     static final String HEADER = "Policy,Rule number,Section,Rule name,Enabled,Action,Sources,Destinations,Services,Applications,Users,"
-        + "Zones from,Zones to,Log / track,Schedule,Schedule status,Install on / targets,Comment,Hit count,Last hit,Hit counts collected at,Evidence collected at\r\n";
+        + "Zones from,Zones to,Log / track,Schedule,Schedule status,Install on / targets,Comment,Hit count,Last hit,Hit counts collected at,Evidence collected at";
+    /**
+     * The usage ledger's "Seen in logs" evidence (amendment 13), appended after the counters so no existing column moves. It is a
+     * second kind of evidence and is never merged with the hit counters: only closed words, UTC calendar days and counts.
+     */
+    static final String LEDGER_HEADER = ",Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,Log flows counted,"
+        + "Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only";
+    /** The columns the 22-column file had, for the overload that carries no ledger. */
+    static final String COUNTER_HEADER = HEADER + "\r\n";
     private static final String SEP = " | ";
     private static final String UNRESOLVED = "Unresolved object";
     private static final String[] MONTHS = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
@@ -37,17 +50,25 @@ final class PolicyRulesCsv {
      * @param matched how many rules matched the query (the rows written never exceed {@code cap})
      */
     static Result render(Map<String, Object> body, int matched, int cap) {
+        return render(body, matched, cap, null);
+    }
+
+    /**
+     * @param ledger the ledger entry of each written rule by rule id; {@code null} writes the 22 counter columns only. A rule with
+     *               no entry here reads UNKNOWN / LEDGER_UNREADABLE (a missing answer is never "no traffic").
+     */
+    static Result render(Map<String, Object> body, int matched, int cap, Map<String, RouRuleLedgerView.RuleLedger> ledger) {
         Map<?, ?> metadata = body.get("metadata") instanceof Map<?, ?> m ? m : Map.of();
         String policy = text(metadata.get("name")), collectedAt = text(metadata.get("collectedAt"));
         Map<String, Map<?, ?>> objects = new HashMap<>();
         if (body.get("objects") instanceof List<?> list) for (Object o : list) if (o instanceof Map<?, ?> m && m.get("id") != null) objects.put(String.valueOf(m.get("id")), m);
-        StringBuilder csv = new StringBuilder(HEADER);
+        StringBuilder csv = new StringBuilder(ledger == null ? COUNTER_HEADER : HEADER + LEDGER_HEADER + "\r\n");
         if (body.get("sections") instanceof List<?> sections) for (Object s : sections) {
             if (!(s instanceof Map<?, ?> section) || !(section.get("rules") instanceof List<?> rules)) continue;
             String sectionName = text(section.get("name"));
             for (Object r : rules) {
                 if (!(r instanceof Map<?, ?> rule)) continue;
-                row(csv, policy, sectionName, rule, objects, collectedAt);
+                row(csv, policy, sectionName, rule, objects, collectedAt, ledger);
             }
         }
         boolean capped = matched > cap;
@@ -55,17 +76,47 @@ final class PolicyRulesCsv {
         return new Result(csv.toString().getBytes(StandardCharsets.UTF_8), capped);
     }
 
-    private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt) {
+    private static void row(StringBuilder csv, String policy, String section, Map<?, ?> rule, Map<String, Map<?, ?>> objects, String collectedAt,
+            Map<String, RouRuleLedgerView.RuleLedger> ledger) {
         Map<?, ?> extras = rule.get("extras") instanceof Map<?, ?> m ? m : Map.of();
         var hits = hits(rule.get("hitCounts"));
-        var fields = Arrays.asList(policy, rule.get("number"), section, ruleName(rule), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
+        List<Object> fields = Arrays.asList(policy, rule.get("number"), section, ruleName(rule), enabled(rule.get("enabled")), actionWord(text(rule.get("action"))),
             cell(rule.get("source"), objects), cell(rule.get("destination"), objects), cell(rule.get("service"), objects), cell(rule.get("application"), objects),
             join(extra(extras, "source-user", objects), extra(extras, "user", objects)),
             join(extra(extras, "from", objects)), join(extra(extras, "to", objects)),
             text(rule.get("log")), schedules(rule.get("schedules")), scheduleStatus(rule),
             join(extra(extras, "install-on", objects), targets(extras, rule.get("targetDevices"))),
             text(rule.get("comment")), hits[0], hits[1], hits[2], collectedAt);
+        if (ledger != null) {
+            fields = new ArrayList<>(fields);
+            fields.addAll(Arrays.asList(ledgerCells(ledger.get(text(rule.get("id"))))));
+        }
         csv.append(fields.stream().map(PolicyQueryService::csvCell).collect(Collectors.joining(","))).append("\r\n");
+    }
+
+    /**
+     * The eleven ledger cells of one rule. Dates are UTC calendar days (never "N days ago"). Numbers and dates print for SEEN,
+     * NOT_SEEN_IN_COVERED_PERIOD and NOT_EVALUABLE; for NO_LEDGER_DAYS and UNKNOWN they are empty, never 0 ("nothing uploaded" and
+     * "could not read" must not read as "no traffic"). A missing entry is UNKNOWN / LEDGER_UNREADABLE.
+     */
+    static String[] ledgerCells(RouRuleLedgerView.RuleLedger entry) {
+        if (entry == null) return new String[] {"UNKNOWN", "", "", "", "", "", "", "", "", RouRuleLedgerView.Reason.LEDGER_UNREADABLE.name(), ""};
+        var state = entry.state();
+        boolean figures = state == RouRuleLedgerView.State.SEEN || state == RouRuleLedgerView.State.NOT_SEEN_IN_COVERED_PERIOD
+            || state == RouRuleLedgerView.State.NOT_EVALUABLE;
+        boolean identityKnown = !(state == RouRuleLedgerView.State.UNKNOWN && (entry.reason() == RouRuleLedgerView.Reason.LEDGER_UNREADABLE
+            || entry.reason() == RouRuleLedgerView.Reason.SNAPSHOT_UNREADABLE || entry.reason() == RouRuleLedgerView.Reason.RULE_NOT_IN_SNAPSHOT));
+        return new String[] {state.name(),
+            figures ? day(entry.lastSeen()) : "", figures ? day(entry.firstSeen()) : "",
+            figures ? String.valueOf(entry.daysSeen()) : "", figures ? String.valueOf(entry.flowCount()) : "",
+            figures ? String.valueOf(entry.coveredDays()) : "", figures ? String.valueOf(entry.calendarSpanDays()) : "",
+            figures && entry.latestCoverageWord() != null ? entry.latestCoverageWord().name() : "",
+            figures && entry.latestCoverageDay() != null ? entry.latestCoverageDay().toString() : "",
+            state == RouRuleLedgerView.State.UNKNOWN && entry.reason() != null ? entry.reason().name() : "",
+            identityKnown ? (entry.identityFallback() ? "yes" : "no") : ""};
+    }
+    private static String day(java.time.Instant instant) {
+        return instant == null ? "" : instant.atOffset(java.time.ZoneOffset.UTC).toLocalDate().toString();
     }
 
     /** The name the table prints: the rule's name, else the first eight characters of its UID, else "Unnamed rule". */

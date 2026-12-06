@@ -14,6 +14,7 @@ import { m3 } from "../theme/m3Theme";
 import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../auth/adminApi";
 
 import { useRuleLedger } from "./useRuleLedger";
+import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, hasRuleLedger, logFilterSentence, logStateRequest, type LogStateChoice } from "./ruleLedgerWords";
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
@@ -403,6 +404,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const scheduleNotReadName = scheduleNotReadVendorName(usageVendor);
   const schedule: SchedulePreset = scheduleNotReadName ? "" : scheduleChoice;
   useEffect(() => { if (scheduleNotReadName && scheduleChoice) setSchedule(""); }, [scheduleNotReadName, scheduleChoice]);
+  // The "Seen in logs" filter (usage ledger state): only for the vendors whose rules carry a ledger identity; ANDed to the other filters on the server.
+  const [logChoice, setLogChoice] = useState<LogStateChoice>("");
+  const ledgerVendor = hasRuleLedger(usageVendor);
+  const logState = ledgerVendor ? logStateRequest(logChoice) : "";
+  useEffect(() => { if (!ledgerVendor && logChoice) setLogChoice(""); }, [ledgerVendor, logChoice]);
   const [error, setError] = useState("");
   const [errorCode, setErrorCode] = useState("");
   const [revision, setRevision] = useState(0);
@@ -461,7 +467,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   }, [search]);
   const visible = useMemo(() => (catalog ?? []).filter(p => !device || p.targets.some(t => t.deviceId === device)), [catalog, device]);
   const fetchPolicy = (p: number, q: string, hitFilter: string, days: number) =>
-    ruleSortKey ? getPolicy(selected, p, q, hitFilter, days, ruleSortKey, ruleSortOrder) : getPolicy(selected, p, q, hitFilter, days);
+    logState ? getPolicy(selected, p, q, hitFilter, days, ruleSortKey, ruleSortOrder, logState)
+      : ruleSortKey ? getPolicy(selected, p, q, hitFilter, days, ruleSortKey, ruleSortOrder) : getPolicy(selected, p, q, hitFilter, days);
   useEffect(() => {
     let active = true;
     policyRequest.current++;
@@ -473,7 +480,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     })
       .catch(error => { if (active) { setErrorCode(reportPolicyLoadError("rules", error)); setError(policyFailureText(error, "Policy rules could not be loaded.")); } });
     return () => { active = false; };
-  }, [selected, page, query, revision, usage, schedule, hitDays, ruleSortKey, ruleSortOrder]);
+  }, [selected, page, query, revision, usage, schedule, hitDays, ruleSortKey, ruleSortOrder, logState]);
   useEffect(() => () => { drawerRequest.current++; }, []);
   const scheduleMinute = Math.floor(now.getTime() / 60000);
   // Refresh derived schedule status from stored evidence; never triggers collection.
@@ -506,7 +513,7 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   }, [hasData, tab]);
 
   const ruleSelectionRequest = useRef(0);
-  useEffect(() => { ruleSelectionRequest.current++; setSelectedRules(new Set()); }, [selected, query, revision, usage, schedule, hitDays]);
+  useEffect(() => { ruleSelectionRequest.current++; setSelectedRules(new Set()); }, [selected, query, revision, usage, schedule, hitDays, logState]);
   const selectAllRules = async (value: boolean) => {
     const request = ++ruleSelectionRequest.current;
     if (!value || !data) { setSelectedRules(new Set()); return; }
@@ -626,13 +633,15 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
     setRuleExport({ busy: true, note: "" });
     try {
       const request = rulesRequest(usage, hitDays, query, schedule);
-      const { blob, capped } = await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder);
+      const { blob, capped } = logState
+        ? await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder, logState)
+        : await downloadPolicyRules(selected, request.q, request.hitFilter, request.days, ruleSortKey, ruleSortOrder);
       const url = URL.createObjectURL(blob), anchor = document.createElement("a");
       anchor.href = url; anchor.download = "policy-rules.csv"; anchor.click(); URL.revokeObjectURL(url);
       setRuleExport({ busy: false, note: capped ? "The file holds the first 20000 rules; narrow the query" : "" });
     } catch (failure) { setRuleExport({ busy: false, note: policyFailureText(failure, "Rules CSV could not be exported.") }); }
   };
-  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays]);
+  useEffect(() => { setRuleExport({ busy: false, note: "" }); }, [selected, query, usage, schedule, hitDays, logState]);
   const activeJobs = jobs.filter(isRunning);
   const activeJobIds = activeJobs.map(job => job.jobId).join(",");
   useEffect(() => {
@@ -942,6 +951,11 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                 onChange={e => { setSchedule(e.target.value as SchedulePreset); setPage(0); }}>
                 {SCHEDULE_PRESETS.map(preset => <MenuItem key={preset || "all"} value={preset}>{SCHEDULE_PRESET_LABELS[preset]}</MenuItem>)}
               </TextField>
+              {ledgerVendor && <TextField select label={LOG_STATE_LABEL} size="small" value={logChoice} sx={{ minWidth: 220, flex: "none" }}
+                helperText={logChoice === "NOT_SEEN_IN_COVERED_PERIOD" ? "From the uploaded logs; not proof that the rule is unused" : undefined}
+                onChange={e => { setLogChoice(e.target.value as LogStateChoice); setPage(0); }}>
+                {LOG_STATE_CHOICES.map(option => <MenuItem key={option.value || "any"} value={option.value}>{option.label}</MenuItem>)}
+              </TextField>}
               {usage === "inactive" && <TextField label="Days without hits" type="number" size="small" value={hitDays} inputProps={{ min: 1, max: 36500 }} sx={{ width: 150, flex: "none" }}
                 onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= 36500) { setHitDays(n); setPage(0); } }} />}
               <TextField label="Rule query" size="small" value={search} sx={{ flex: "1 1 320px", minWidth: 0 }}
@@ -977,6 +991,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                     indeterminate={selectedRules.size > 0 && selectedRules.size < data.total} disabled={selectingRules || !data.total}
                     onChange={(_, value) => { void selectAllRules(value); }} />} />
                 {data.total === 0 && <Typography sx={{ p: 2 }}>No matching rules.</Typography>}
+                {logState && data.logFilter && <Typography role={data.logFilter.unreadable ? "alert" : "status"} variant="body2" aria-label="Seen in logs filter note"
+                  sx={{ px: 1, py: 0.5, color: data.logFilter.unreadable ? m3.warningInk : m3.onSurfaceVar, fontWeight: data.logFilter.unreadable ? 600 : 400 }}>
+                  {data.logFilter.unreadable ? `${LOG_FILTER_UNAVAILABLE_SENTENCE}. The table shows every rule, not narrowed by the logs.` : logFilterSentence(data.logFilter)}</Typography>}
               </Box>
             </>}
         </Box>
