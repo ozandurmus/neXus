@@ -172,6 +172,56 @@ class RouLedgerRuleDetailTest {
         assertEquals("UNDER_OBSERVATION", member(body, "source", "host-1").get("ledgerObservation"));
     }
 
+    // ---------------------------------------------------------------------------------------------- coverage day strip
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theCoverageDayListHoldsTheNewest120DaysNewestFirstAndCountsEveryStoredDay() {
+        var ledger = new Ledger();
+        ledger.days(KEY, FIRST, 70, CoverageWord.COVERED);
+        ledger.days(KEY, FIRST.plusDays(70), 40, CoverageWord.PARTIAL_GATEWAYS);
+        ledger.days(KEY, FIRST.plusDays(110), 20, CoverageWord.NOT_LOGGED);
+        var body = run(ledger);
+        var list = (List<Map<String, Object>>) body.get("coverageDayList");
+        assertEquals(120, list.size());
+        assertEquals(FIRST.plusDays(129).toString(), list.get(0).get("day"));
+        assertEquals("NOT_LOGGED", list.get(0).get("word"));
+        assertEquals(FIRST.plusDays(10).toString(), list.get(119).get("day"));
+        assertEquals("COVERED", list.get(119).get("word"));
+        assertEquals(0, list.get(0).get("missingGateways"));
+        assertEquals("SNAPSHOT_IN_FORCE", list.get(0).get("basis"));
+        assertEquals(10, body.get("coverageDayListNotShown"));
+        var counts = (Map<String, Integer>) body.get("coverageWordCounts");
+        assertEquals(Map.of("COVERED", 70, "PARTIAL_GATEWAYS", 40, "NOT_LOGGED", 20), counts);
+        // the aggregates keep their meaning for the same fixture
+        assertEquals(70, body.get("coveredDays"));
+        assertEquals(130, body.get("coverageDays"));
+        assertEquals("NOT_LOGGED", body.get("latestCoverageWord"));
+        assertEquals(FIRST.plusDays(69).toString(), body.get("lastCoveredDay"));
+        assertEquals(List.of("COVERED"), body.get("countedWords"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aRuleWithNoCoverageRowsHasAnEmptyDayListAndHistogram() {
+        var ledger = new Ledger();
+        ledger.member(KEY, Dimension.SOURCE, "host-1", FIRST);
+        var body = run(ledger);
+        assertEquals(List.of(), body.get("coverageDayList"));
+        assertEquals(0, body.get("coverageDayListNotShown"));
+        assertEquals(Map.of(), body.get("coverageWordCounts"));
+        assertEquals(0, body.get("coverageDays"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void aListedDayCarriesItsMissingGatewaysAndNearestSnapshotBasis() {
+        var ledger = new Ledger();
+        ledger.coverage.add(new CoverageRow(KEY, FIRST, CoverageWord.PARTIAL_GATEWAYS, 2, SnapshotBasis.SNAPSHOT_NEAREST));
+        var list = (List<Map<String, Object>>) run(ledger).get("coverageDayList");
+        assertEquals(Map.of("day", FIRST.toString(), "word", "PARTIAL_GATEWAYS", "missingGateways", 2, "basis", "SNAPSHOT_NEAREST"), list.get(0));
+    }
+
     // ---------------------------------------------------------------------------------------------- numbers equal rows
 
     @Test

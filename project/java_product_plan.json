@@ -551,6 +551,7 @@
     "rule_recertification_campaigns__rou_ledger_l7_l8_ui": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_delete_day": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_gateway_calendar": "java_feature",
+    "rule_recertification_campaigns__rou_ledger_l8_coverage_day_strip": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l8_rule_detail": "java_feature",
     "rule_recertification_campaigns__rou_ledger_l9_insights": "java_feature",
     "rule_recertification_campaigns__rou_i13_check_point": "java_feature",
@@ -618,7 +619,8 @@
     "change_tracking__feed_csv_export": "java_feature",
     "policy_change_event_trigger__pilot_and_limits_screen": "java_feature",
     "policy_change_event_trigger__receiver_settings_screen": "java_feature",
-    "log_detection__devices_log_filter": "java_feature"
+    "log_detection__devices_log_filter": "java_feature",
+    "policy_time_objects__fleet_hygiene_csv": "java_feature"
   },
   "converted_lessons": [
     {

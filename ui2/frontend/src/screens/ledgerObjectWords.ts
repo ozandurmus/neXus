@@ -60,3 +60,21 @@ export const countLabel = (value: number | null | undefined) => typeof value ===
 
 /** The kind of an object as the rule detail words it; a dimension this table does not know is shown as received. */
 export const dimensionLabel = (dimension: string) => dimension === "source" ? "Source" : dimension === "destination" ? "Destination" : dimension === "service" ? "Service" : dimension;
+
+/**
+ * The closed coverage words of a rule-day, said plainly (ledger amendment section 6.4). Only COVERED counts toward the covered days;
+ * a word this table does not know is shown as received and never looks counted.
+ */
+export const COVERAGE_DAY_WORDS: Readonly<Record<string, { readonly short: string; readonly explain: string; readonly counted: boolean }>> = {
+  COVERED: { short: "covered", explain: "counted", counted: true },
+  COUNTER_COVERED: { short: "covered by counters", explain: "covered by a hit counter, not counted as a covered day yet", counted: false },
+  PARTIAL_GATEWAYS: { short: "partial gateways", explain: "not every gateway of the rule was uploaded", counted: false },
+  NOT_LOGGED: { short: "rule not logging", explain: "the rule does not log", counted: false },
+  LOG_UNKNOWN: { short: "log setting unknown", explain: "whether the rule logs is not known", counted: false },
+  RULE_CHANGED: { short: "rule changed", explain: "the rule changed that day", counted: false },
+  LOG_COUNTER_MISMATCH: { short: "logs and counters disagree", explain: "the logs and the hit counters of the rule disagree for that day", counted: false },
+  DEGRADED: { short: "degraded", explain: "too many log rows could not be attributed", counted: false },
+};
+export const COVERAGE_WORD_ORDER = Object.keys(COVERAGE_DAY_WORDS);
+export const coverageDayWord = (word: string | null | undefined) =>
+  (word && COVERAGE_DAY_WORDS[word]) || { short: word ? `unknown word ${word}` : "unknown", explain: "the server sent a word this screen does not know; it is not counted", counted: false };

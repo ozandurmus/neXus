@@ -1494,6 +1494,24 @@
       "priority": "P1",
       "target": "PO priority 5 (2026-11-30 23:25); readiness words as on the Operations failover list",
       "note": ""
+    },
+    {
+      "id": "policy_time_objects__fleet_hygiene_csv",
+      "category": "ui2",
+      "title": "Fleet hygiene summary: export one row per container with class counts and the ended / ending-soon split",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 (2026-11-30 23:25): time / schedule objects visible and usable; GET hygiene summary unchanged",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rou_ledger_l8_coverage_day_strip",
+      "category": "policy",
+      "title": "ROU rule detail: day-by-day coverage words of one rule - done when the rule detail lists the covered and uncovered days with their reason",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 6.4, 13",
+      "note": ""
     }
   ]
 }

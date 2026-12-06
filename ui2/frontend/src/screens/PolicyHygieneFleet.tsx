@@ -4,11 +4,14 @@ import { Box, Typography } from "@mui/material";
 import { getPolicyHygieneSummary, type PolicyHygieneSummary } from "../auth/adminApi";
 import { PolicyHaPairsList } from "./PolicyHaPairsList";
 import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "./PolicyHygieneSummaryTable";
+import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "./policyHygieneFleetCsv";
+import { downloadText } from "./DeviceShared";
 
 import { KpiCard, KpiRow } from "../shell/KpiCard";
 import { plural } from "../shell/plural";
 import { relativeAge } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
+import { M3Button } from "../shell/M3Widgets";
 import type { ContainerSummary } from "./PolicyScreen";
 import { snapshotFreshness } from "./PolicyRuleViewer";
 
@@ -88,6 +91,11 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
   const stale = rows.filter((row) => { const state = snapshotFreshness(row.collectedAt, now).state; return state === "stale" || state === "old"; });
   const unknownAge = rows.filter((row) => snapshotFreshness(row.collectedAt, now).state === "unknown").length;
   const unassigned = rows.filter((row) => row.gateways.length === 0).length;
+  // The summary on screen, handed over as it is (no request); the instant is the one this screen already reads time from.
+  const exportCsv = (shown: PolicyHygieneSummaryWithHa) => {
+    const at = now.toISOString();
+    downloadText(hygieneFleetCsvFileName(shown, at), buildHygieneFleetCsv(shown, at));
+  };
   const oldest = rows.map((row) => Date.parse(row.collectedAt)).filter(Number.isFinite).sort((a, b) => a - b)[0];
   return (
     <Box component="section" aria-label="Hygiene fleet summary" sx={{ display: "flex", flexDirection: "column", gap: 2, mb: 2 }}>
@@ -118,6 +126,12 @@ export function PolicyHygieneFleet({ rows, now, open }: { readonly rows: readonl
       <Typography variant="body2" sx={{ color: "text.secondary", maxWidth: 820 }}>
         Counts are rules carrying a finding of each class, read from each container's stored snapshot (time shown); a finding the stored evidence cannot decide is counted as UNKNOWN, never as clean.{haPairsCountedOnce > 0 ? ` Identical HA pairs (${plural(haPairsCountedOnce, "pair")}) are counted once for policy-content findings; unused and hit-counter UNKNOWN findings are member-specific and counted per member wherever hit counters are read (Cisco ASA and FortiGate hit counters are not read in this phase).` : ""} Open a container below for the rules behind the numbers.
       </Typography>
+      {summary && summary.containers.length > 0 && (
+        <Box sx={{ display: "flex", alignItems: "center", gap: 1.5, flexWrap: "wrap" }}>
+          <M3Button emphasis="tonal" onClick={() => exportCsv(summary)}>Export CSV</M3Button>
+          <Typography variant="caption" sx={{ color: "text.secondary" }}>One row per container, counts of rules per class as shown; containers still being analysed are marked, not zero.</Typography>
+        </Box>
+      )}
       {summary && <PolicyHygieneSummaryTable summary={summary} open={open} />}
     </Box>
   );

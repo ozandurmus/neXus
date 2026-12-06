@@ -65,11 +65,16 @@ class PolicyHygieneScaleTest {
      */
     @Test void tenThousandPanRulesOverManyZoneKeysFinishWithoutBudget() {
         var snapshot = manyZoneKeys(10_000); var small = manyZoneKeys(2_500);
-        PolicyHygiene.analyze(snapshot, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK);
-        PolicyHygiene.analyze(small, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK);
+        for (int i = 0; i < 2; i++) { // warm both sizes so the JIT state is the same for the small and the big run
+            PolicyHygiene.analyze(snapshot, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK);
+            PolicyHygiene.analyze(small, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK);
+        }
         var last = new AtomicReference<PolicyHygiene.Result>();
-        long nanos = CpuTimeGuard.minNanos(SAMPLES, () -> last.set(PolicyHygiene.analyze(snapshot, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK)));
-        long smallNanos = CpuTimeGuard.minNanos(SAMPLES, () -> PolicyHygiene.analyze(small, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK));
+        long nanos = Long.MAX_VALUE, smallNanos = Long.MAX_VALUE;
+        for (int i = 0; i < SAMPLES; i++) { // interleaved: a load or GC burst hits both sizes alike; min of each
+            nanos = Math.min(nanos, CpuTimeGuard.minNanos(1, () -> last.set(PolicyHygiene.analyze(snapshot, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK))));
+            smallNanos = Math.min(smallNanos, CpuTimeGuard.minNanos(1, () -> PolicyHygiene.analyze(small, 90, PolicyHygieneTest.NOW, PolicyHygiene.TOTAL_WORK)));
+        }
         var result = last.get();
         long millis = CpuTimeGuard.millis(nanos);
         Map<String, Long> verdicts = new TreeMap<>();
