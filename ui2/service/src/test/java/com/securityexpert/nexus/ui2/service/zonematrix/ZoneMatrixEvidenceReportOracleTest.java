@@ -1375,34 +1375,101 @@ class ZoneMatrixEvidenceReportOracleTest {
     }
 
     /**
-     * The findings sort has no tie-break after outcome, severity, policy, rule and violated cells; rows that tie on all
-     * five follow the order the caller supplied (a stable sort). Rows of one run have distinct rule identities, so the
-     * tie needs two rules with the same name in one policy and the same cells. Pinned: supplying the rows in another
-     * order then changes the printed order. Open question for the PO: add the finding identity as a last key?
+     * Z-18 (ZM-28): the findings sort ends in detail, reason, the sorted flags, the finding identity and the printed row
+     * text, so the order is total: rows that tie on outcome, severity, policy, rule and cells print in one fixed order for
+     * any input order (a report that prints the same data in another order is another file, with another hash).
      */
     @Test
-    void OBSERVED_rowsThatTieOnEverySortKeyFollowTheSuppliedOrder() {
+    void rowsThatTieOnEverySortKeyPrintInOneFixedOrderForAnyInputOrder() {
         FindingRow a = new FindingRow("FW-TANGO-04", "same-name", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "r",
                 List.of(), "detail A", null);
         FindingRow b = new FindingRow("FW-TANGO-04", "same-name", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "r",
                 List.of(), "detail B", null);
         assertEquals(List.of("detail A", "detail B"),
                 column(table(ZoneMatrixEvidenceReport.build(emptyInput(null, null, null, List.of(a, b)), NOW), "findings"), "detail"));
-        assertEquals(List.of("detail B", "detail A"),
+        assertEquals(List.of("detail A", "detail B"),
                 column(table(ZoneMatrixEvidenceReport.build(emptyInput(null, null, null, List.of(b, a)), NOW), "findings"), "detail"));
+
+        // each final key decides when everything before it ties
+        FindingRow reasonA = new FindingRow("FW-TANGO-04", "n", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "reason A",
+                List.of(), "d", null);
+        FindingRow reasonB = new FindingRow("FW-TANGO-04", "n", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "reason B",
+                List.of(), "d", null);
+        assertEquals(List.of("reason A", "reason B"), column(table(ZoneMatrixEvidenceReport.build(
+                emptyInput(null, null, null, List.of(reasonB, reasonA)), NOW), "findings"), "reason"));
+        FindingRow flagA = new FindingRow("FW-TANGO-04", "n", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "r",
+                List.of("a_flag"), "d", null);
+        FindingRow flagB = new FindingRow("FW-TANGO-04", "n", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "r",
+                List.of("b_flag"), "d", null);
+        assertEquals(List.of("a_flag", "b_flag"), column(table(ZoneMatrixEvidenceReport.build(
+                emptyInput(null, null, null, List.of(flagB, flagA)), NOW), "findings"), "flags"));
+        // the identity decides between two rows that print alike except for it
+        FindingRow idHigh = new FindingRow("FW-TANGO-04", "n", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "r",
+                List.of(), "d", lifecycleObject(7, lc(false, tick(1), null), new Random(1)));
+        FindingRow idLow = new FindingRow("FW-TANGO-04", "n", List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", "VIOLATION", "r",
+                List.of(), "d", lifecycleObject(3, lc(false, tick(2), null), new Random(1)));
+        assertEquals(tableText(ZoneMatrixEvidenceReport.build(emptyInput(null, null, null, List.of(idLow, idHigh)), NOW)),
+                tableText(ZoneMatrixEvidenceReport.build(emptyInput(null, null, null, List.of(idHigh, idLow)), NOW)));
+    }
+
+    @Test
+    void theFindingsTableIsIdenticalForTwentySeededShufflesOfTwoHundredRowsWithDuplicatedSortKeys() {
+        List<FindingRow> rows = new ArrayList<>();
+        Random gen = new Random(20261206L);
+        for (int i = 0; i < 200; i++) {
+            // few distinct sort-key values so that many rows tie on the first five keys
+            String rule = "rule-" + gen.nextInt(3);
+            String outcome = gen.nextBoolean() ? "VIOLATION" : "UNKNOWN";
+            List<String> flags = switch (gen.nextInt(4)) {
+                case 0 -> List.of();
+                case 1 -> List.of("a_flag");
+                case 2 -> List.of("a_flag", "b_flag");
+                default -> List.of("b_flag", "a_flag");
+            };
+            Finding lc = gen.nextInt(3) == 0 ? null : lifecycleObject(gen.nextInt(40), lc(false, tick(gen.nextInt(5)), null), gen);
+            rows.add(new FindingRow("FW-TANGO-04", rule, List.of("ZONE-ALPHA -> ZONE-BRAVO"), "HIGH", outcome,
+                    gen.nextBoolean() ? "reason 1" : null, flags, gen.nextBoolean() ? "detail 1" : "detail " + gen.nextInt(3), lc));
+        }
+        String expected = tableText(ZoneMatrixEvidenceReport.build(emptyInput(null, null, null, rows), NOW));
+        Random shuffler = new Random(77L);
+        for (int n = 0; n < 20; n++) {
+            List<FindingRow> shuffled = new ArrayList<>(rows);
+            java.util.Collections.shuffle(shuffled, shuffler);
+            assertEquals(expected, tableText(ZoneMatrixEvidenceReport.build(emptyInput(null, null, null, shuffled), NOW)),
+                    "shuffle " + n);
+        }
+    }
+
+    private static String tableText(Built built) {
+        StringBuilder sb = new StringBuilder();
+        for (List<Cell> row : table(built, "findings").rows()) {
+            for (Cell c : row) {
+                sb.append(c.text()).append('\u0001');
+            }
+            sb.append('\n');
+        }
+        return sb.toString();
     }
 
     /**
-     * A finding whose status is not RESOLVED but which carries a {@code resolvedAt} is inconsistent data. Today a
-     * {@code resolvedAt} inside the period makes it a member (as "resolved within"), and one before the period does not
-     * exclude it (it is judged as open). Pinned, not endorsed.
+     * Z-19 (7.3 "the finding is kept and labelled"): a finding that is not RESOLVED but carries a {@code resolvedAt}
+     * contradicts itself, so neither date is trusted: it is UNDECIDABLE for a resolution date inside, before and after
+     * the period alike; with no period at all it is still IN_PERIOD, and the notice counts it.
      */
     @Test
-    void OBSERVED_anOpenFindingCarryingResolvedAtIsJudgedOnItsFirstObservedDateUnlessResolvedAtIsInsideThePeriod() {
+    void anOpenFindingCarryingResolvedAtIsUndecidable() {
         Finding open = lifecycleObject(0, new Lc(true, false, tick(1), tick(1), tick(2), tick(3), null), new Random(1));
-        assertEquals(Inclusion.IN_PERIOD, ZoneMatrixEvidenceReport.inclusion(open, tick(2), tick(6)), "resolvedAt inside the period");
-        assertEquals(Inclusion.IN_PERIOD, ZoneMatrixEvidenceReport.inclusion(open, tick(4), tick(6)), "resolvedAt before the period");
-        assertEquals(Inclusion.OUTSIDE_PERIOD, ZoneMatrixEvidenceReport.inclusion(open, tick(-5), tick(0)), "first observed after the period");
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(open, tick(2), tick(6)), "resolvedAt inside the period");
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(open, tick(4), tick(6)), "resolvedAt before the period");
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(open, tick(-5), tick(0)), "resolvedAt after the period");
+        assertEquals(Inclusion.UNDECIDABLE, ZoneMatrixEvidenceReport.inclusion(open, tick(2), null), "open lower bound only");
+        assertEquals(Inclusion.IN_PERIOD, ZoneMatrixEvidenceReport.inclusion(open, null, null), "no period at all");
+
+        Built built = ZoneMatrixEvidenceReport.build(emptyInput(tick(4), tick(6), null, List.of(rowOf("R-open", "VIOLATION", open))), NOW);
+        assertTrue(column(table(built, "findings"), "period").get(0).startsWith("KEPT"), column(table(built, "findings"), "period").toString());
+        String notice = built.notices().stream().filter(n -> n.startsWith("Period filter")).findFirst().orElse("");
+        assertTrue(notice.contains("1 of the listed rows are kept because their dates cannot decide membership (a finding that is "
+                + "open but carries a resolution date, a resolved finding without one, or dates in the wrong order)."), notice);
     }
 
     /**

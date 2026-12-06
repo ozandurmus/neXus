@@ -207,6 +207,15 @@
       "priority": "P1",
       "target": "docs/design/ACI_SEGMENTATION_SUPPORT_DESIGN_2026_11_13.md sections 0 and 4.8 (Q7, per bank decision); PO 2026-12-02 01:00 configurable-not-constant rule",
       "note": ""
+    },
+    {
+      "id": "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings",
+      "category": "policy",
+      "title": "Zone matrix evidence report: rows that tie on every sort key follow a fixed last key, and an open finding that carries a resolved-at date is listed UNDECIDABLE - done when oracle pins Z-18 and Z-19 are flipped and the notice counts them",
+      "status": "done",
+      "priority": "P1",
+      "target": "ZONE_MATRIX_CONTRACT.md 7.3, ZM-28; OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md Z-18, Z-19",
+      "note": ""
     }
   ]
 }
