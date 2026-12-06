@@ -31,6 +31,7 @@ class RuleUsageLedgerCliParityTest {
     private static final Path CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
             "RuleUsageLedgerController.java");
     private static final Pattern MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\((?:path = )?BASE(?: \\+ \"([^\"]*)\")?");
+    private static final Pattern MAPPING_OF_PATH = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(\"([^\"]*)\"\\)");
     private static final Pattern UUID = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
     private static final String BASE = "/api/v2/policy/policies/{id}/rule-usage-ledger";
     private static final String POLICY = "11111111-2222-4333-8444-555555555555";
@@ -135,6 +136,7 @@ class RuleUsageLedgerCliParityTest {
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name");
         List<String> routed = new ArrayList<>();
         for (String[] line : commands(csv(home)).values()) routed.add(line[0]);
+        routed.add("rou-ledger-readiness"); // its route is the one of RuleUsageLedgerReadinessController (see readinessCommandReachesItsOwnControllerRoute)
         assertEquals(new TreeSet<>(routed), new TreeSet<>(names), "a command has no route in the table, or a table row has no command");
         for (String name : names) assertTrue(usage.contains("  " + name + " "), "the usage text does not list " + name);
         Path sources = Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli");
@@ -167,6 +169,30 @@ class RuleUsageLedgerCliParityTest {
     }
 
     @Test
+    @DisplayName("rou-ledger-readiness sends GET to the route of the readiness controller and prints the body as it came")
+    void readinessCommandReachesItsOwnControllerRoute(@TempDir Path home) throws Exception {
+        Path controller = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy", "RuleUsageLedgerReadinessController.java");
+        String source = Files.readString(controller, StandardCharsets.UTF_8);
+        Matcher mapping = MAPPING_OF_PATH.matcher(source);
+        List<String> routes = new ArrayList<>();
+        while (mapping.find()) routes.add(mapping.group(1).toUpperCase() + " " + mapping.group(2));
+        assertEquals(List.of("GET " + BASE + "/readiness"), routes, "the readiness controller's mappings changed; extend RuleUsageLedgerCli");
+        PrintStream out = System.out;
+        ByteArrayOutputStream stdout = new ByteArrayOutputStream();
+        withServer(home, "{\"state\":\"UNKNOWN\",\"reason\":\"LEDGER_UNREADABLE\"}", (cli, seen) -> {
+            try {
+                System.setOut(new PrintStream(stdout, true, StandardCharsets.UTF_8));
+                Seen request = one(cli, seen, "rou-ledger-readiness", POLICY);
+                assertEquals(routes.get(0), request.route());
+                assertEquals("", request.body());
+            } finally {
+                System.setOut(out);
+            }
+        });
+        assertTrue(stdout.toString(StandardCharsets.UTF_8).contains("\"reason\":\"LEDGER_UNREADABLE\""), "the body is printed as it came");
+    }
+
+    @Test
     @DisplayName("usage errors exit 2 and send nothing")
     void usageErrorsSendNothing(@TempDir Path home) throws Exception {
         Path csv = csv(home);
@@ -177,6 +203,9 @@ class RuleUsageLedgerCliParityTest {
                 new String[] {"rou-ledger", "not-an-id"},
                 new String[] {"rou-ledger", POLICY, "extra"},
                 new String[] {"rou-ledger-aliases"},
+                new String[] {"rou-ledger-readiness"},
+                new String[] {"rou-ledger-readiness", "not-an-id"},
+                new String[] {"rou-ledger-readiness", POLICY, "extra"},
                 new String[] {"rou-ledger-alias-confirm", POLICY, "GW-LOG-1"},
                 new String[] {"rou-ledger-alias-remove", POLICY},
                 new String[] {"rou-ledger-alias-remove", POLICY, "not-an-id"},

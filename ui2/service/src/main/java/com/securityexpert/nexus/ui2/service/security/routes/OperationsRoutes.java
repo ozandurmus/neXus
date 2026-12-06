@@ -119,6 +119,7 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/log-findings/budget", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/retention", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/pipeline", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("GET /api/v2/log-findings/backtest", ActionRegistry.LOG_BACKTEST_READ),
             Map.entry("GET /api/v2/log-findings/*", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("POST /api/v2/log-findings/*/acknowledge", ActionRegistry.LOG_FINDING_ACKNOWLEDGE),
             // Operations > Event trigger (POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7): the read-only status of the

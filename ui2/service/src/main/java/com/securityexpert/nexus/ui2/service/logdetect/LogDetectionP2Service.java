@@ -322,8 +322,7 @@ public final class LogDetectionP2Service {
      * order. {@code dryRun} with the marker list switched off is the information run of design section 4.5.
      */
     List<FindingRow> evaluate(LogTemplateMatcher m, String deviceId, String source, LocalDate day, boolean markersOff) {
-        LayerBEvaluator.DayInput input = input(m, deviceId, source, day, markersOff);
-        List<FindingRow> rows = LayerBEvaluator.evaluate(input);
+        List<FindingRow> rows = compute(m, deviceId, source, day, markersOff);
         if (markersOff) return rows;
         for (FindingRow f : rows) {
             Optional<FindingRow> existing = findings.findingStored(f.findingId());
@@ -335,6 +334,33 @@ public final class LogDetectionP2Service {
         }
         repository.deleteStaleLayerBFindings(deviceId, source, day, rows.stream().map(FindingRow::findingId).toList());
         return rows;
+    }
+
+    /**
+     * The pure compute step both the live evaluation and the dry replay share: the device-day's layer-B findings in score
+     * order. It reads the stored evidence and writes nothing.
+     */
+    List<FindingRow> compute(LogTemplateMatcher m, String deviceId, String source, LocalDate day, boolean markersOff) {
+        return LayerBEvaluator.evaluate(input(m, deviceId, source, day, markersOff));
+    }
+
+    /**
+     * The dry replay (design 6.2 and 6.3): the layer-B findings of the device-day under the active catalog, computed exactly
+     * as {@link #evaluate} computes them for a live pass (marker list on), and neither stored nor reopened nor deleted; no
+     * audit row. Empty when no catalog is frozen. Every read of {@link #input} is bounded by {@code day} (counts, first-seen
+     * maps, usable days, fleet prevalence and cohort end on {@code day}); the inputs read from the frozen catalog itself (its
+     * training-window baselines, prevalence and first-seen days) are the version's, not the day's, and are used only as the
+     * live path uses them.
+     */
+    public List<FindingRow> replayDay(String deviceId, String source, LocalDate day) {
+        Optional<CatalogRow> active = repository.activeCatalog();
+        if (active.isEmpty()) return List.of();
+        return replayDay(active.get().catalogVersion(), deviceId, source, day);
+    }
+
+    /** {@link #replayDay(String, String, LocalDate)} under a named catalog version, so one long replay never mixes versions. */
+    public List<FindingRow> replayDay(String catalogVersion, String deviceId, String source, LocalDate day) {
+        return compute(matcherFor(catalogVersion), deviceId, source, day, false);
     }
 
     /**

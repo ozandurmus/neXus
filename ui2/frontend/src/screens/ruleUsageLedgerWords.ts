@@ -1,3 +1,4 @@
+import type { RuleUsageLedgerReadinessKnown, RuleUsageLedgerReadinessReason } from "../modules/policy/api";
 import type { RuleUsageLedgerOutcomeWord } from "../auth/adminApi";
 
 /**
@@ -117,3 +118,37 @@ export const LEDGER_DELETE_WORDS: Readonly<Record<number, string>> = {
   404: "This upload is no longer held for this policy (it may already have been deleted or replaced). Nothing was changed; the list is refreshed.",
   409: "This day is sealed: it is older than the 35-day correction window and its counts are folded into the ledger, so the upload cannot be deleted.",
 };
+
+/** Evidence readiness card: what an UNKNOWN answer says, in words and with no number. */
+export const READINESS_UNKNOWN_WORDS: Readonly<Record<RuleUsageLedgerReadinessReason, string>> = {
+  SNAPSHOT_UNREADABLE: "The stored policy could not be read, so no rule can be counted.",
+  LEDGER_UNREADABLE: "The ledger could not be read, so the readiness of this policy is not known. This is not the same as no evidence.",
+  POLICY_TOO_LARGE: "This policy has more rules than the roll-up counts in one pass, so the readiness is not known. No partial count is shown.",
+};
+export const READINESS_COVERED_DAY_NOTE = (threshold: number) =>
+  `A covered day is a day on which every gateway of the rule was uploaded and the rule logs; ${threshold} covered days are needed before a removal is proposed.`;
+const count = (n: number) => n.toLocaleString("en-US");
+/** One headline sentence that says what each number counts; the buckets are exclusive and sum to the rules of the policy. */
+export function readinessHeadline(r: RuleUsageLedgerReadinessKnown): string {
+  if (r.rulesInPolicy === 0) return "This policy has no rules.";
+  return `Of ${count(r.rulesInPolicy)} ${r.rulesInPolicy === 1 ? "rule" : "rules"} in this policy: ${count(r.ready)} ${r.ready === 1 ? "has" : "have"} ${r.coveredDayThreshold} or more covered days, `
+    + `${count(r.underObservation)} ${r.underObservation === 1 ? "is" : "are"} under observation, ${count(r.noCoveredDay)} ${r.noCoveredDay === 1 ? "has" : "have"} days on record but none counted, `
+    + `${count(r.noLedgerDays)} ${r.noLedgerDays === 1 ? "has" : "have"} no log day yet, ${count(r.notKeyed)} cannot be tied to the ledger`;
+}
+const WHY_WORDS: readonly [keyof RuleUsageLedgerReadinessKnown["noCoveredDayByLatestWord"], string][] = [
+  ["PARTIAL_GATEWAYS", "a gateway of the rule was not uploaded"], ["NOT_LOGGED", "the rule does not log"], ["LOG_UNKNOWN", "its log setting is unknown"],
+  ["RULE_CHANGED", "the rule changed that day"], ["DEGRADED", "too many rows could not be attributed"], ["LOG_COUNTER_MISMATCH", "the logs and the hit counters disagree"],
+  ["COUNTER_COVERED", "only hit counters cover the day, which is not log evidence"],
+];
+const NOT_KEYED_WORDS: readonly [keyof RuleUsageLedgerReadinessKnown["notKeyedReasons"], string][] = [
+  ["NO_STABLE_KEY", "no stable rule identity"], ["SHARED_KEY", "an identity shared by two rules"], ["ASA_NOT_KEYED", "Cisco ASA rules are not in the ledger"],
+];
+/** The "why not counted" line: for the rules with days on record but none counted, the word of their latest day; for the rest, why they have no key. Empty when nothing needs saying. */
+export function readinessWhyNot(r: RuleUsageLedgerReadinessKnown): string {
+  const parts: string[] = [];
+  const latest = WHY_WORDS.filter(([word]) => r.noCoveredDayByLatestWord[word] > 0).map(([word, why]) => `${count(r.noCoveredDayByLatestWord[word])} (${why})`);
+  if (latest.length) parts.push(`Days on record but none counted, by the latest day: ${latest.join("; ")}.`);
+  const keys = NOT_KEYED_WORDS.filter(([word]) => r.notKeyedReasons[word] > 0).map(([word, why]) => `${count(r.notKeyedReasons[word])} (${why})`);
+  if (keys.length) parts.push(`Not tied to the ledger: ${keys.join("; ")}.`);
+  return parts.join(" ");
+}
