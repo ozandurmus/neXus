@@ -47,8 +47,13 @@ public final class CutoverImpactReportBuilder implements ReportBuilder {
     public static final String PLANE_ASSESSMENT = "stored cutover assessment";
     public static final String PLANE_TARGET_POLICY = "target policy snapshot";
     public static final String PLANE_OLD_POLICY = "old-path policy snapshot";
-    /** The text of a block whose stored rows were removed by the 90-day retention (the screen's own sentence). */
-    public static final String EXPIRED_NOTE = "Flow rows were removed after 90 days (retention); the verdict and counts are kept.";
+    /** The text of a block whose stored rows were removed by the retention at the default days (the screen's own sentence). */
+    public static final String EXPIRED_NOTE = expiredNote(CutoverFlowRetention.DEFAULT_RETENTION_DAYS);
+
+    /** The same sentence for the stored retention days. */
+    public static String expiredNote(int days) {
+        return "Flow rows were removed after " + days + " days (retention); the verdict and counts are kept.";
+    }
     private static final String WITHHELD = CutoverPrivacy.WITHHELD;
 
     /** The stored rows of one block and how many rows the store holds for it. */
@@ -74,6 +79,9 @@ public final class CutoverImpactReportBuilder implements ReportBuilder {
 
         /** True when the assessment is past retention and its flow rows were removed. */
         boolean flowsExpired(String assessmentId);
+
+        /** The stored retention days (the number the expired-rows note names). */
+        default int retentionDays() { return CutoverFlowRetention.DEFAULT_RETENTION_DAYS; }
 
         /** The screen route's projection for a masked view ({@link CutoverPrivacy}). */
         Map<String, Object> masked(Map<String, Object> body);
@@ -119,6 +127,11 @@ public final class CutoverImpactReportBuilder implements ReportBuilder {
                 @Override
                 public boolean flowsExpired(String assessmentId) {
                     return retention.flowsExpired(assessmentId);
+                }
+
+                @Override
+                public int retentionDays() {
+                    return retention.retentionDays();
                 }
 
                 @Override
@@ -334,7 +347,7 @@ public final class CutoverImpactReportBuilder implements ReportBuilder {
         long listed = rows.size();
         long expected = expectedValue instanceof Number n ? n.longValue() : Math.max(found.total(), listed);
         boolean expired = listed == 0 && expected > 0 && source.flowsExpired(id);
-        if (expired) notes.add(EXPIRED_NOTE);
+        if (expired) notes.add(expiredNote(source.retentionDays()));
         // Labelled, so the line never starts with "+" (the CSV guard would prefix a quote to such a cell).
         if (expected > listed) notes.add(block.label() + ": +" + (expected - listed) + " more not stored");
         String empty = block.decision() == null ? "No missing-rule group in this assessment."

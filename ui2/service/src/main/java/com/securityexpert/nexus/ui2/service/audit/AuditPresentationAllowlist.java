@@ -375,6 +375,9 @@ public final class AuditPresentationAllowlist {
             // counts; no log text); its created_by and frozen_by are tier-2 redacted.
             Map.entry("log_detection_settings", Set.of("enabled", "p2_enabled", "settings_id", "shadow_until", "updated_at",
                     "updated_by")),
+            // V313: the cutover runtime settings row (flow retention days and its switch); numbers and a switch, no identity.
+            Map.entry("cutover_settings", Set.of("flow_retention_days", "retention_enabled", "settings_id", "updated_at",
+                    "updated_by")),
             Map.entry("log_template_catalog", Set.of("catalog_version", "created_at", "diff", "digest", "frozen_at", "manifest",
                     "previous_version", "state", "template_count")),
             Map.entry("log_finding_action", Set.of("action", "action_id", "created_at", "finding_id")),

@@ -14,6 +14,7 @@ import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { CutoverAssessmentPage } from "./cutover/CutoverAssessmentPage";
 import { CutoverNewAssessment } from "./cutover/CutoverNewAssessment";
+import { CutoverRetentionCard } from "./cutover/CutoverRetentionCard";
 import { cutoverFailureText } from "./cutover/cutoverErrors";
 import { readinessOf, targetSourceLabel } from "./cutover/cutoverWording";
 
@@ -100,6 +101,7 @@ function SegmentList({ openSegment }: { readonly openSegment: (id: string) => vo
       </Stack>
       {!data.canManage && <Typography variant="caption" display="block" data-fact="role-lock" sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>{ROLE_LOCK_LABEL}</Typography>}
     </Box>
+    <CutoverRetentionCard />
     {creating && <SegmentForm onCancel={() => setCreating(false)} onSaved={openSegment} />}
     {data.segments.length === 0 ? <StatePanel variant="empty" title="No cutover segment yet"
         body="A segment names the address blocks being moved behind the fabric and the peers they talk to. Each assessment replays that segment's uploaded logs."

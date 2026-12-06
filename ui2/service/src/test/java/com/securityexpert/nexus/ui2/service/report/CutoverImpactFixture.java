@@ -53,6 +53,7 @@ final class CutoverImpactFixture implements CutoverImpactReportBuilder.Source {
     final Map<String, Object> segment = new LinkedHashMap<>();
     final Map<String, List<Map<String, Object>>> rows = new LinkedHashMap<>();
     boolean expired;
+    int retentionDays = 90;
     int rowReads;
 
     CutoverImpactFixture() {
@@ -228,6 +229,11 @@ final class CutoverImpactFixture implements CutoverImpactReportBuilder.Source {
     @Override
     public boolean flowsExpired(String assessmentId) {
         return expired;
+    }
+
+    @Override
+    public int retentionDays() {
+        return retentionDays;
     }
 
     @Override

@@ -806,6 +806,24 @@ export interface CutoverSegmentInput { name: string; blocks: string[]; peerBlock
 
 const CUTOVER = "/api/v2/cutover";
 
+/**
+ * The cutover runtime settings (PO 2026-12-02 configurable-not-constant): how long the flow rows of an assessment are
+ * kept, and whether the hourly pass removing them runs. {@code source} is DEFAULT until a security_admin stores a value
+ * or when the stored row could not be read; {@code deployment_enabled} false means the deployment switch holds the pass
+ * off whatever is stored.
+ */
+export interface CutoverSettings {
+  flow_retention_days: number; default_flow_retention_days: number; min_flow_retention_days: number; max_flow_retention_days: number;
+  retention_enabled: boolean; deployment_enabled: boolean; source: "STORED" | "DEFAULT"; updated_at: string | null; can_write: boolean;
+}
+
+/** Either key may be left out; an equal value is a no-op on the server. */
+export interface CutoverSettingsInput { flow_retention_days?: number; retention_enabled?: boolean }
+
+export const getCutoverSettings = () => call<CutoverSettings>(`${CUTOVER}/settings`, "GET");
+
+export const putCutoverSettings = (input: CutoverSettingsInput) => call<CutoverSettings>(`${CUTOVER}/settings`, "PUT", input);
+
 export const listCutoverSegments = () => call<{ segments: CutoverSegment[]; canManage: boolean }>(`${CUTOVER}/segments`, "GET");
 
 export const getCutoverSegment = (id: string) =>

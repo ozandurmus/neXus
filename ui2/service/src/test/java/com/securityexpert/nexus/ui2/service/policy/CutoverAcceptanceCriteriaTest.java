@@ -88,7 +88,7 @@ class CutoverAcceptanceCriteriaTest {
     final SubnetPreservingIpMasker ips = new SubnetPreservingIpMasker("01234567890123456789012345678901".getBytes(StandardCharsets.UTF_8));
     final CutoverAssessmentService service = new CutoverAssessmentService(repository, policies, new ObjectMapper());
     final CutoverAssessmentController controller = new CutoverAssessmentController(service, paths, rbac, names, ips, new PolicyBulkhead(),
-        new CutoverFlowRetention(repository, true));
+        new CutoverFlowRetention(repository, true, com.securityexpert.nexus.ui2.platform.Clock.system()));
 
     // ---- fixtures ---------------------------------------------------------------------------------------------
 

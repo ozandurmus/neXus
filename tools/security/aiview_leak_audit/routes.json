@@ -27,6 +27,7 @@
   "/api/v2/cutover/assessments/synthetic-ref/flows",
   "/api/v2/cutover/segments",
   "/api/v2/cutover/segments/synthetic-ref",
+  "/api/v2/cutover/settings",
   "/api/v2/devices/synthetic-ref/support-bundles",
   "/api/v2/diagnostics/history",
   "/api/v2/diagnostics/ports",
