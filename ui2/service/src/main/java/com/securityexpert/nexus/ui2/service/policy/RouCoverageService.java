@@ -216,8 +216,12 @@ public class RouCoverageService {
      * coverage row in the window, inclusive, and is returned beside the count; it is 0 when the window holds no row.
      */
     public CoveredDays coveredDays(String scope, String ruleKey, LocalDate since) {
-        List<CoverageRow> rows = repository.coverage(scope, ruleKey).stream()
-            .filter(row -> since == null || !row.day().isBefore(since)).toList();
+        return coveredDaysOf(repository.coverage(scope, ruleKey).stream()
+            .filter(row -> since == null || !row.day().isBefore(since)).toList());
+    }
+
+    /** {@link #coveredDays} over rows already read (all of one rule): the single place the 6.8 count is made. */
+    static CoveredDays coveredDaysOf(List<CoverageRow> rows) {
         if (rows.isEmpty()) return new CoveredDays(0, 0, null, null);
         LocalDate first = rows.stream().map(CoverageRow::day).min(Comparator.naturalOrder()).orElseThrow();
         LocalDate last = rows.stream().map(CoverageRow::day).max(Comparator.naturalOrder()).orElseThrow();

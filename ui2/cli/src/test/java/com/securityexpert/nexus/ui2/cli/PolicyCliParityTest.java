@@ -210,6 +210,9 @@ class PolicyCliParityTest {
             assertEquals("q=hits%3D0+AND+action%3D%27accept%27&hitFilter=inactive&days=30&sort=name&order=desc",
                 one(cli, seen, "policy-rules-csv", POLICY, "hits=0 AND action='accept'", "inactive", "30", "name", "desc").query());
             assertEquals("hitFilter=never", one(cli, seen, "policy-rules-csv", POLICY, "-", "never").query());
+            assertEquals("logState=NOT_SEEN_IN_COVERED_PERIOD", one(cli, seen, "policy-rules-csv", POLICY, "-", "-", "-", "-", "-", "NOT_SEEN_IN_COVERED_PERIOD").query());
+            assertEquals("q=x&hitFilter=never&days=60&sort=name&order=desc&logState=SEEN",
+                one(cli, seen, "policy-rules-csv", POLICY, "x", "never", "60", "name", "desc", "SEEN").query());
             assertNull(one(cli, seen, "policy-tree").query());
             assertEquals("source=S1&container=C1&device=" + DEVICE, one(cli, seen, "policy-tree", "S1", "C1", DEVICE).query());
             assertEquals("container=C1", one(cli, seen, "policy-tree", "-", "C1").query());
@@ -220,6 +223,8 @@ class PolicyCliParityTest {
             // The Time column's sort key travels unchanged on both rule-list commands.
             assertEquals("sort=time&order=asc", one(cli, seen, "policy-show", POLICY, "-", "-", "-", "-", "time", "asc").query());
             assertEquals("sort=time&order=desc", one(cli, seen, "policy-rules-csv", POLICY, "-", "-", "-", "time", "desc").query());
+            assertEquals("logState=NOT_SEEN_IN_COVERED_PERIOD", one(cli, seen, "policy-show", POLICY, "-", "-", "-", "-", "-", "-", "NOT_SEEN_IN_COVERED_PERIOD").query());
+            assertEquals("page=1&hitFilter=never&logState=UNKNOWN", one(cli, seen, "policy-show", POLICY, "1", "-", "never", "-", "-", "-", "UNKNOWN").query());
             assertEquals("rule=R1&page=2", one(cli, seen, "policy-history", POLICY, "R1", "2").query());
             assertEquals("device=" + DEVICE, one(cli, seen, "policy-object", OBJECT, DEVICE).query());
             assertEquals("policy=" + POLICY, one(cli, seen, "policy-object", OBJECT, "-", POLICY).query());

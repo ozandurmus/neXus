@@ -216,6 +216,33 @@
       "priority": "P1",
       "target": "ZONE_MATRIX_CONTRACT.md 7.3, ZM-28; OBSERVED_PINS_PO_READING_SHEET_2026_11_29.md Z-18, Z-19",
       "note": ""
+    },
+    {
+      "id": "cli_parity_for_every_ui_action__ssh_trust_job_cancel_overview",
+      "category": "operations",
+      "title": "CLI commands for SSH trust, job cancel, Overview, Search and the security scan summary - done when each screen call has a named command and a test",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/NEXUS_CLI.md (FROZEN); backlog cli_parity_for_every_ui_action",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rules_csv_seen_in_logs",
+      "category": "policy",
+      "title": "Rules CSV carries the usage ledger's Seen-in-logs evidence per rule (state, last and first seen day, days seen, flows, covered days, latest coverage word)",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md section 13 (FROZEN) rule table column; PO priority 1 (2026-11-30 23:25)",
+      "note": ""
+    },
+    {
+      "id": "rule_recertification_campaigns__rules_filter_seen_in_logs",
+      "category": "policy",
+      "title": "Rule table filter: narrow the rules to those the uploaded logs saw, did not see in the covered period, could not judge or never covered (usage ledger state)",
+      "status": "done",
+      "priority": "P1",
+      "target": "RULE_OBJECT_USAGE_LEDGER_AMENDMENT_DRAFT_2026_11_30.md sections 6.8, 12 and 13 (FROZEN); PO priority 1 (2026-11-30 23:25)",
+      "note": ""
     }
   ]
 }

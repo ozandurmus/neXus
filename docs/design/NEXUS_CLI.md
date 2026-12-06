@@ -64,10 +64,10 @@ server session and deletes the file.
 | `topology`, `topology-overrides`, `topology-override-add <json\|@file>`, `topology-override-revoke <overrideId>`, `topology-rebuild` | Trace / Topology: held L3 topology, link overrides, create or revoke override, rebuild (`security_admin` for writes) |
 | `policy-ha-pairs`, `policy-hygiene-summary` | Policy: HA pair policy comparison (SAME / HA_POLICY_DIVERGENT / UNKNOWN); cached fleet hygiene summary |
 | `policy-hygiene <policyId> [page] [findingClass] [severity] [days]`, `policy-hygiene-csv <policyId> [findingClass] [severity] [days]` | Policy: hygiene findings of a policy; the same as CSV (printed as received) |
-| `policy-rules-csv <policyId> [q] [hitFilter] [days] [sort] [order]` | Policy: the rules matching a query as CSV, every page, at most 20000 rows (printed as received; masked for aiview) |
+| `policy-rules-csv <policyId> [q] [hitFilter] [days] [sort] [order] [logState]` | Policy: the rules matching a query as CSV, every page, at most 20000 rows (printed as received; masked for aiview); `logState` (`SEEN`, `NOT_SEEN_IN_COVERED_PERIOD`, `NOT_EVALUABLE`, `NO_LEDGER_DAYS`, `UNKNOWN`) keeps the rules the uploaded logs show in that state |
 | `policy-insights <policyId> [page] [type] [grade] [days]`, `policy-insight <policyId> <insightId> [days]`, `policy-rule <policyId> <ruleId> [days]` | Policy: insight list, one insight, one rule |
 | `policy-tree [source] [container] [device]`, `policy-devices`, `policy-device <deviceId> [policy] [page] [q]` | Policy: tree; policies and devices; the policy of one device |
-| `policy-show <policyId> [page] [q] [hitFilter] [days] [sort] [order]`, `policy-history <policyId> [rule] [page]`, `policy-object <objectId> [device] [policy]` | Policy: rules page; change history; one object |
+| `policy-show <policyId> [page] [q] [hitFilter] [days] [sort] [order] [logState]`, `policy-history <policyId> [rule] [page]`, `policy-object <objectId> [device] [policy]` | Policy: rules page (with `logState` the answer adds `logFilter {state, matched, evaluated, unreadable}`); change history; one object |
 | `policy-domain-objects <domainId> <source> [page] [q] [type] [hygiene] [sort] [order] [scheduleState]` (`scheduleState`: `active`, `upcoming`, `expired`, `expiring` or `unknown`, as the Objects tab's time filter; e.g. `policy-domain-objects <domainId> <source> - - time - - - expired`), `policy-domain-object-usage <domainId> <source> <uid> [page] [sort] [order]`, `policy-domain-duplicates <domainId> <source> [page] [q]` | Policy domain: objects, object usage, duplicates |
 | `policy-domain-installation <domainId> <source> [page] [q] [policy] [sort] [order]`, `policy-domain-unused\|-gateways\|-hits <domainId> <source> [page]` | Policy domain: installation, unused objects, gateways, rule hits |
 | `policy-changes [from] [to] [policy] [device] [actor] [changeType] [field] [q] [cursor] [limit] [includeInitial]`, `policy-changes-csv` (same arguments), `policy-change-actors <revision>` | Policy: changes across the fleet; the same as CSV (printed as received); candidate administrators of an AMBIGUOUS actor (withheld from aiview) |
@@ -82,6 +82,14 @@ server session and deletes the file.
 | `management-tree <deviceId>` | Management server tree (`GET /devices/{deviceId}/management-tree`; a 404 `NOT_A_MANAGEMENT_SERVER` is printed as it comes) |
 | `management-tree-ack <deviceId> <token> <yes\|no> <reason> --yes` | Management server tree: acknowledge (`yes`) or un-acknowledge (`no`) one item (`POST /devices/{deviceId}/management-tree/acknowledge`, body `token`, `acknowledge`, `reason`); the reason is required; without `--yes` it prints what it would send and sends nothing (exit 2) |
 | `job-window` | Job window (`GET /api/v2/job-window`); the server's body, the CLI never computes whether a window is open |
+| `ssh-trust [deviceId]` | Administration > SSH trust: `GET /api/v2/ssh-trust[?device_id=]`, the mode and the host-key observations, printed as the server sends them |
+| `ssh-trust-mode <warn\|strict> --yes` | SSH trust: set the mode (`PUT /api/v2/ssh-trust/mode`, `security_admin`; an unknown word is a usage error before any call) |
+| `ssh-trust-accept <observationId> "ACCEPT NEW SSH KEY" --yes` | SSH trust: accept a new host key (`POST .../observations/{id}/accept`, `security_admin`); the operator types the exact phrase as an argument, as on the screen, and the CLI never supplies it; any other phrase is a usage error before any call |
+| `ssh-trust-reject <observationId> --yes` | SSH trust: reject a new host key observation (`POST .../observations/{id}/reject`, `security_admin`) |
+| `job-cancel <jobId> --yes` | The Cancel button on a job: `POST /api/v2/jobs/{id}/cancel` (202 `cancelRequested`; 409 `JOB_NOT_CANCELLABLE` is printed with exit code 1) |
+| `overview` | Overview screen: `GET /api/v2/overview`, printed as received |
+| `search <query> [limit] [group] [offset]` | Global search: `GET /api/v2/search?q=&limit=[&group=&offset=]` (`limit` default 20; `group` is `interfaces`, `routes` or `policy_objects`; the query is URL-encoded; an empty query is a usage error) |
+| `security-scan-summary` | The latest daily security scan summary: `GET /api/v2/security/scan-summary/latest`, printed as received |
 | `api GET\|POST\|PUT <path> [json\|@file]` | anything else |
 
 Exit codes: 0 success, 1 the service refused or failed, 2 usage / not logged

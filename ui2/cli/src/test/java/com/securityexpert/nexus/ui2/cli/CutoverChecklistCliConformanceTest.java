@@ -107,7 +107,7 @@ class CutoverChecklistCliConformanceTest {
         EXPECTED.put("policy-rule", RouteSpec.policyQuery("/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID + "/rules", 3, 4,
                 "ruleId", "days"));
         EXPECTED.put("policy-show", RouteSpec.policyQuery("/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID, 2, 8,
-                "page", "q", "hitFilter", "days", "sort", "order"));
+                "page", "q", "hitFilter", "days", "sort", "order", "logState"));
         EXPECTED.put("topology", RouteSpec.fixed("GET", "/api/v2/topology", 1, 1));
         EXPECTED.put("path-query", RouteSpec.fixed("POST", "/api/v2/path-analysis/query", 2, 2));
     }
