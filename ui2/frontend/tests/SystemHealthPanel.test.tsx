@@ -267,7 +267,10 @@ describe("SystemHealthPanel", () => {
   it("helpers: the deep link, the reason words and the sparkline words", () => {
     expect(logsHref(FRESH)).toBe("?screen=inventory&device_id=d-new&tab=logs");
     expect(reasonWords("NO_SAR_DAY_STORED")).toBe("no sar text of the window is stored");
-    expect(reasonWords("RESTARTS_3_IN_ONE_HOUR")).toContain("three or more");
+    // The counts come from the reason code; the Attention and Critical counts are settings, so no number is baked into the sentence.
+    expect(reasonWords("RESTARTS_5_IN_ONE_HOUR")).toBe("5 cpwd process restarts in one hour, at or above the Attention restart count");
+    expect(reasonWords("CPU_P95_OVER_THRESHOLD_2_DAYS")).toContain("on 2 sar days");
+    expect(reasonWords("CPU_P95_OVER_THRESHOLD_1_DAYS")).toContain("on 1 sar day,");
     expect(reasonWords(null)).toBeNull();
     expect(reasonWords("SOMETHING_ELSE")).toBeNull();
     expect(sparklineWords(FRESH, 7)).toBe("CPU p95 over 7 days, 0 stored: ; threshold 85 %; 0 of 0 days over");

@@ -42,6 +42,10 @@ public final class PolicyRoutes {
             Map.entry("POST /api/v2/zone-matrix/runs", ActionRegistry.ZONE_MATRIX_EVALUATE),
             // Zone matrix, delivery step 4b-2b (sections 7.1 and 7.2): the read-only stored summary; names masked in the controller.
             Map.entry("GET /api/v2/zone-matrix/summary", ActionRegistry.ZONE_MATRIX_READ),
+            // Zone matrix snapshot staleness threshold setting (section 5.9, 6.2 item 9, Amendment 2026-11-23; PO 2026-12-02):
+            // read like the summary; the write is the editors' action and is checked again in the controller for security_admin.
+            Map.entry("GET /api/v2/zone-matrix/settings", ActionRegistry.ZONE_MATRIX_READ),
+            Map.entry("PUT /api/v2/zone-matrix/settings", ActionRegistry.ZONE_MATRIX_EDIT),
             // Zone matrix, delivery step 4b-2 (sections 3.4, 7.1 and 8.1): the audited witness read of one stored finding;
             // replay_viewer is refused in the controller too, whatever other role it holds.
             Map.entry("GET /api/v2/zone-matrix/findings/*/witness", ActionRegistry.ZONE_MATRIX_ZONES_READ),
@@ -96,6 +100,11 @@ public final class PolicyRoutes {
             // the gateway day calendar (section 13) and the gateway alias table (writes are security_admin only, checked again in the controller).
             Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/uploads", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("POST /api/v2/policy/policies/*/rule-usage-ledger/uploads/remove", ActionRegistry.POLICY_OFFLINE_WRITE),
+            // The ledger's upload limits (rows and decompressed bytes per file; PO 2026-12-02 "configurable, not constant"): a literal
+            // global path, never a policy wildcard. The read is the summary's right; the write is the ledger's upload role set and the
+            // controller checks security_admin again (the way a gateway alias is confirmed).
+            Map.entry("GET /api/v2/policy/rule-usage-ledger-settings", ActionRegistry.POLICY_READ),
+            Map.entry("PUT /api/v2/policy/rule-usage-ledger-settings", ActionRegistry.POLICY_OFFLINE_WRITE),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger/calendar", ActionRegistry.POLICY_READ),
             Map.entry("GET /api/v2/policy/policies/*/rule-usage-ledger/gateway-aliases", ActionRegistry.POLICY_READ),

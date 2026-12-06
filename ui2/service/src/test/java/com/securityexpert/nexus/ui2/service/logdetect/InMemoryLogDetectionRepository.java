@@ -57,19 +57,47 @@ class InMemoryLogDetectionRepository implements LogDetectionRepository {
 
     @Override
     public Settings settings() {
+        if (failNextSettingsReads > 0) {
+            failNextSettingsReads--;
+            throw new IllegalStateException("settings read failed");
+        }
         return settings;
     }
 
     @Override
     public Settings writeSettings(String actor, boolean enabled, Instant shadowUntil) {
-        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, settings.p2Enabled());
+        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, settings.p2Enabled(), settings.notifyCritical(), settings.tuning());
         return settings;
     }
 
     @Override
     public Settings writeSettings(String actor, boolean enabled, Instant shadowUntil, boolean p2Enabled) {
-        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled);
+        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled, settings.notifyCritical(), settings.tuning());
         return settings;
+    }
+
+    @Override
+    public Settings writeSettings(String actor, boolean enabled, Instant shadowUntil, boolean p2Enabled, boolean notifyCritical) {
+        settings = new Settings(enabled, shadowUntil, Instant.now(), actor, p2Enabled, notifyCritical, settings.tuning());
+        return settings;
+    }
+
+    /** Makes the next N settings reads fail (the tuning fallback test). */
+    int failNextSettingsReads;
+
+    @Override
+    public Settings writeTuning(String actor, Tuning tuning) {
+        settings = new Settings(settings.enabled(), settings.shadowUntil(), Instant.now(), actor, settings.p2Enabled(),
+                settings.notifyCritical(), tuning);
+        return settings;
+    }
+
+    @Override
+    public List<FindingRow> findingsOfMarkers(Collection<String> markerIds, LocalDate sinceDay, int limit, int offset) {
+        return findings.values().stream().map(this::view).filter(f -> f.layerB() == null && markerIds.contains(f.markerId()))
+                .filter(f -> !f.windowDay().isBefore(sinceDay))
+                .sorted(Comparator.comparing(FindingRow::windowDay, Comparator.reverseOrder()).thenComparing(FindingRow::findingId))
+                .skip(offset).limit(Math.min(limit, 1000)).toList();
     }
 
     @Override

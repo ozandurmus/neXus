@@ -182,7 +182,7 @@ export function LogAlertBudgetCard() {
               {`Shadow period until ${answer.shadow_until ? answer.shadow_until.slice(0, 10) : "its end"}: findings are stored and shown here only`}
             </Typography>
           )}
-          <Typography variant="caption" color="text.secondary">{`Budget status: ${answer.budget.status}`}</Typography>
+          <Typography variant="caption" color="text.secondary">{`Budget status: ${answer.budget.status}${answer.budget.source === "OPERATOR" ? "; set by an operator" : ""}`}</Typography>
         </Stack>
     );
   }

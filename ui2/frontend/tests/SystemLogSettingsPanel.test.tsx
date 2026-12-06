@@ -14,12 +14,15 @@ const MIB = 1024 * 1024;
 const stored: SystemLogSettingsView = {
   raw_retention_days: 30, device_cap_bytes: 2 * GIB, hcp_retention_days: 7, spike_data_retention_days: 30,
   spike_data_cap_bytes: 512 * MIB, ledger_retention_days: 180, include_management_servers: false, spike_data_enabled: false,
+  health_cpu_p95_threshold_percent: 85, health_cpu_days_critical: 3, health_restarts_per_hour_attention: 3,
   updated_at: "2026-10-20T09:00:00Z", updated_by: "system-log-migration", can_write: true,
   bounds: {
     raw_retention_days: { type: "integer", min: 1, max: 3650 }, device_cap_bytes: { type: "integer", min: 64 * MIB, max: 1024 * GIB },
     hcp_retention_days: { type: "integer", min: 1, max: 3650 }, spike_data_retention_days: { type: "integer", min: 1, max: 3650 },
     spike_data_cap_bytes: { type: "integer", min: MIB, max: 1024 * GIB }, ledger_retention_days: { type: "integer", min: 1, max: 3650 },
     include_management_servers: { type: "boolean" }, spike_data_enabled: { type: "boolean" },
+    health_cpu_p95_threshold_percent: { type: "integer", min: 1, max: 100 }, health_cpu_days_critical: { type: "integer", min: 1, max: 7 },
+    health_restarts_per_hour_attention: { type: "integer", min: 1, max: 60 },
   },
 };
 
@@ -113,5 +116,70 @@ describe("SystemLogSettingsPanel", () => {
     const panel = await screen.findByText("System logs", { exact: false });
     expect(panel.closest("[data-state='restricted']")).toHaveTextContent(/Security Admin/);
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
+  });
+
+  describe("Device health thresholds", () => {
+    it("shows the Device health group with three number rows: stored value, unit, bounds and one plain sentence each", async () => {
+      render(<SystemLogSettingsPanel />);
+      const group = within(await screen.findByTestId("syslog-group-Device health"));
+      expect(group.getByRole("heading", { name: "Device health" })).toBeInTheDocument();
+      expect(group.getByText(/health table follows a new value at its next refresh/)).toBeInTheDocument();
+      expect(screen.getByLabelText("CPU p95 threshold (%)")).toHaveValue(85);
+      expect(screen.getByLabelText("Critical after consecutive days over (days)")).toHaveValue(3);
+      expect(screen.getByLabelText("Process restarts per hour for Attention (restarts)")).toHaveValue(3);
+      const cpu = within(screen.getByTestId("syslog-setting-health_cpu_p95_threshold_percent"));
+      expect(cpu.getByText("1 to 100")).toBeInTheDocument();
+      expect(cpu.getByText(/counts as a day over the threshold/)).toBeInTheDocument();
+      expect(within(screen.getByTestId("syslog-setting-health_cpu_days_critical")).getByText("1 to 7")).toBeInTheDocument();
+      expect(within(screen.getByTestId("syslog-setting-health_restarts_per_hour_attention")).getByText("1 to 60")).toBeInTheDocument();
+      expect(screen.getByLabelText("CPU p95 threshold (%)")).toHaveAttribute("min", "1");
+      expect(screen.getByLabelText("CPU p95 threshold (%)")).toHaveAttribute("max", "100");
+    });
+
+    it("saves the three values directly (no confirm step) with only the changed keys", async () => {
+      render(<SystemLogSettingsPanel />);
+      fireEvent.change(await screen.findByLabelText("CPU p95 threshold (%)"), { target: { value: "90" } });
+      fireEvent.change(screen.getByLabelText("Critical after consecutive days over (days)"), { target: { value: "2" } });
+      fireEvent.change(screen.getByLabelText("Process restarts per hour for Attention (restarts)"), { target: { value: "5" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+      fireEvent.click(screen.getByRole("button", { name: "Save" }));
+      await waitFor(() => expect(api.save).toHaveBeenCalledWith({
+        health_cpu_p95_threshold_percent: 90, health_cpu_days_critical: 2, health_restarts_per_hour_attention: 5,
+      }));
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(await screen.findByText(/Settings saved/)).toBeInTheDocument();
+      expect(screen.getByLabelText("CPU p95 threshold (%)")).toHaveValue(90);
+    });
+
+    it("refuses an out-of-range number in the browser: the field says so and Save stays off", async () => {
+      render(<SystemLogSettingsPanel />);
+      const cpu = await screen.findByLabelText("CPU p95 threshold (%)");
+      for (const bad of ["0", "101"]) {
+        fireEvent.change(cpu, { target: { value: bad } });
+        expect(await screen.findByText("Must be a whole number from 1 to 100; not saved until it is.")).toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+      }
+      fireEvent.change(screen.getByLabelText("Critical after consecutive days over (days)"), { target: { value: "8" } });
+      expect(await screen.findByText("Must be a whole number from 1 to 7; not saved until it is.")).toBeInTheDocument();
+      fireEvent.change(screen.getByLabelText("Process restarts per hour for Attention (restarts)"), { target: { value: "61" } });
+      expect(await screen.findByText("Must be a whole number from 1 to 60; not saved until it is.")).toBeInTheDocument();
+      expect(api.save).not.toHaveBeenCalled();
+      // Back inside the bounds the row is offered again.
+      fireEvent.change(cpu, { target: { value: "70" } });
+      fireEvent.change(screen.getByLabelText("Critical after consecutive days over (days)"), { target: { value: "7" } });
+      fireEvent.change(screen.getByLabelText("Process restarts per hour for Attention (restarts)"), { target: { value: "60" } });
+      await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    });
+
+    it("without the write permission the three values are plain read-only text", async () => {
+      api.get.mockResolvedValue({ ...stored, can_write: false, health_cpu_p95_threshold_percent: 90, health_cpu_days_critical: 2 });
+      render(<SystemLogSettingsPanel />);
+      await screen.findByText(/needs the Security Admin role/);
+      expect(screen.getByTestId("syslog-value-health_cpu_p95_threshold_percent")).toHaveTextContent("90 %");
+      expect(screen.getByTestId("syslog-value-health_cpu_days_critical")).toHaveTextContent("2 days");
+      expect(screen.getByTestId("syslog-value-health_restarts_per_hour_attention")).toHaveTextContent("3 restarts");
+      expect(screen.queryByLabelText("CPU p95 threshold (%)")).toBeNull();
+      expect(screen.queryByRole("button", { name: "Save" })).toBeNull();
+    });
   });
 });

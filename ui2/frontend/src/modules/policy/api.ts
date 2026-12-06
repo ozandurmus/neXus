@@ -337,6 +337,8 @@ export interface PolicyRule {
   hitCounts?: PolicyHitCounts | null;
   hygiene?: PolicyHygieneAssessment;
   identityFallback?: boolean; timeStatus?: string; schedules?: PolicySchedule[]; expiring?: boolean;
+  /** "TIMEZONE_UNKNOWN" when `timeStatus` is "unknown" only because the device time zone is not stored; absent otherwise. */
+  timeStatusReason?: "TIMEZONE_UNKNOWN";
   permissiveness?: { level: "Low" | "Medium" | "High" | "Unknown"; reasons: string[]; score?: number };
 }
 
@@ -367,6 +369,8 @@ export const getPolicyObject = (id: string, policy: string) => call<{ object: Po
 /** The stored schedule evaluated at `asOf` by the server (closed words only); absent for an object without a schedule. */
 export interface PolicyScheduleState {
   status: "active" | "upcoming" | "expired" | "always" | "unknown"; expiring: boolean;
+  /** "ZONE_UNKNOWN" when the status is unknown only because the device time zone is not stored; otherwise null or absent (older service). */
+  statusBasis?: "ZONE_UNKNOWN" | null;
   daysLeft?: number | null; timezoneKnown: boolean; asOf: string;
 }
 export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
@@ -909,7 +913,7 @@ export interface RuleUsageLedgerDay {
 }
 export interface RuleUsageLedgerSummary {
   days: RuleUsageLedgerDay[]; daysHeld: number; moreDays: number; coverage: string; canManage: boolean; canConfirmAliases: boolean; aliasCount: number;
-  limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number };
+  limits: { maxRows: number; maxBytes: number; maxCompressedBytes: number; source?: "DEFAULT" | "SETTING" };
 }
 /** The word an upload answered with: ACCEPTED, SUPERSEDED, ALREADY_INGESTED, DAY_OVERLAP, DAY_SEALED or a named refusal. */
 export type RuleUsageLedgerOutcomeWord = "ACCEPTED" | "SUPERSEDED" | "ALREADY_INGESTED" | "DAY_OVERLAP" | "DAY_SEALED" | "DAY_MISMATCH" | "LIMIT_EXCEEDED"

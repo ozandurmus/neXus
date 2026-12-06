@@ -113,6 +113,29 @@ class LogFindingSecurityRouteTest {
         }
     }
 
+    @Test
+    void theCriticalNotificationSwitchWriteIsSecurityAdminOnlyAndNeverAiview() throws Exception {
+        String path = "/api/v2/config/log-detection";
+        assertTrue(interceptor(RoleToken.SECURITY_ADMIN, false).preHandle(request("PUT", path), new MockHttpServletResponse(), new Object()));
+        for (String role : new String[] {RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER}) {
+            var response = new MockHttpServletResponse();
+            assertFalse(interceptor(role, role.equals(RoleToken.REPLAY_VIEWER)).preHandle(request("PUT", path), response, new Object()), role);
+            assertEquals(403, response.getStatus(), role);
+        }
+    }
+
+    @Test
+    void theTuningNumbersUseTheSameWriteRouteAndSoTheSameRolesAndNoNewAction() throws Exception {
+        // V312: the fleet threshold and the budget targets travel in the body of the one PUT; there is no new route and no action id.
+        String path = "/api/v2/config/log-detection";
+        for (String role : new String[] {RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER}) {
+            var response = new MockHttpServletResponse();
+            assertFalse(interceptor(role, role.equals(RoleToken.REPLAY_VIEWER)).preHandle(request("PUT", path), response, new Object()), role);
+            assertEquals(403, response.getStatus(), role);
+        }
+        assertTrue(interceptor(RoleToken.SECURITY_ADMIN, false).preHandle(request("PUT", path), new MockHttpServletResponse(), new Object()));
+    }
+
     private static MockHttpServletRequest request(String path) {
         return request("GET", path);
     }

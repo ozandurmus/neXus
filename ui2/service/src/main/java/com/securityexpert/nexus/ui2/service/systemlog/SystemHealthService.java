@@ -60,9 +60,12 @@ import com.securityexpert.nexus.ui2.service.device.diagnostic.SystemLogCollectio
  * <p><b>State word</b> (fixed rule, shown on screen; no composite score): each fact is CRITICAL, ATTENTION, NORMAL,
  * UNKNOWN or NOT_APPLICABLE and the device takes the worst of its facts in the order CRITICAL &gt; ATTENTION &gt;
  * UNKNOWN &gt; NORMAL (a fact that is not evidenced is never read as healthy). Critical: a new crash/dump alert in the
- * window, or CPU p95 above the threshold on {@value #CPU_DAYS_CRITICAL} consecutive stored days. Attention: CPU p95
- * above the threshold on one or two days, or {@value #RESTARTS_PER_HOUR_ATTENTION} or more restarts in one hour. A
- * device with no applicable fact at all is UNKNOWN.</p>
+ * window, or CPU p95 above the threshold on N consecutive stored days. Attention: CPU p95 above the threshold on at
+ * least one day but fewer than N in a row, or M or more restarts in one hour. A device with no applicable fact at all is
+ * UNKNOWN. The threshold, N and M are the {@link Thresholds} read from the stored system-log settings (security_admin,
+ * audited; defaults 85 %, 3 days, 3 restarts, the values this service used as constants before), read when a snapshot
+ * is computed and kept with it, so one snapshot never mixes two rules. A read failure falls back to the defaults (the
+ * CPU threshold to the deploy property) and never fails a health answer.</p>
  *
  * <p><b>Cost.</b> A sar text can be tens of MiB; the fleet is read in the background, each file and chunk parsed once
  * and kept as counters by id (an artefact is immutable), and a snapshot is served until it is older than
@@ -71,9 +74,10 @@ import com.securityexpert.nexus.ui2.service.device.diagnostic.SystemLogCollectio
  */
 public final class SystemHealthService {
     public static final int WINDOW_DAYS = 7;
-    public static final int DEFAULT_CPU_P95_THRESHOLD_PERCENT = 85;
-    public static final int CPU_DAYS_CRITICAL = 3;
-    public static final int RESTARTS_PER_HOUR_ATTENTION = 3;
+    public static final int DEFAULT_CPU_P95_THRESHOLD_PERCENT = SystemLogCollectionRepository.Settings.DEFAULT_HEALTH_CPU_P95_THRESHOLD_PERCENT;
+    public static final int DEFAULT_CPU_DAYS_CRITICAL = SystemLogCollectionRepository.Settings.DEFAULT_HEALTH_CPU_DAYS_CRITICAL;
+    public static final int DEFAULT_RESTARTS_PER_HOUR_ATTENTION =
+            SystemLogCollectionRepository.Settings.DEFAULT_HEALTH_RESTARTS_PER_HOUR_ATTENTION;
     public static final Duration SNAPSHOT_TTL = Duration.ofMinutes(10);
     /** The fleet-wide crash alert read is bounded; a window with more alerts than this is reported truncated. */
     static final int ALERT_LIMIT = 200;
@@ -102,8 +106,12 @@ public final class SystemHealthService {
     /** The SNMP pilot vendors (PO decision 4). */
     static final java.util.Set<String> SNMP_VENDORS = java.util.Set.of("check_point", "palo_alto");
 
-    record Snapshot(Instant computedAt, long durationMs, int threshold, List<DeviceHealth> devices, boolean alertsTruncated,
-            boolean storeAvailable) {
+    /** The three Device health values in force for one computation (the stored settings, or the defaults when unreadable). */
+    record Thresholds(int cpuP95Percent, int cpuDaysCritical, int restartsPerHour) {
+    }
+
+    record Snapshot(Instant computedAt, long durationMs, Thresholds thresholds, List<DeviceHealth> devices,
+            boolean alertsTruncated, boolean storeAvailable) {
     }
 
     private final SystemLogReadRepository repository;
@@ -111,7 +119,8 @@ public final class SystemHealthService {
     private final Supplier<List<DeviceSummaryRecord>> targets;
     private final DeviceRepository devices;
     private final ArtefactStore store; // null when the service has no store mounted
-    private final int threshold;
+    /** The CPU threshold used when the settings read fails: the deploy property, else the default. */
+    private final int fallbackCpuThreshold;
     private final boolean schedulingEnabled;
     private final Map<String, Read<SarDailyText.Summary>> sarByFile = new ConcurrentHashMap<>();
     private final Map<String, Read<CpwdRestartLines.Summary>> cpwdByChunk = new ConcurrentHashMap<>();
@@ -162,7 +171,7 @@ public final class SystemHealthService {
         this.targets = Objects.requireNonNull(targets, "targets");
         this.devices = Objects.requireNonNull(devices, "devices");
         this.store = store;
-        this.threshold = thresholdPercent > 0 && thresholdPercent <= 100 ? thresholdPercent : DEFAULT_CPU_P95_THRESHOLD_PERCENT;
+        this.fallbackCpuThreshold = thresholdPercent > 0 && thresholdPercent <= 100 ? thresholdPercent : DEFAULT_CPU_P95_THRESHOLD_PERCENT;
         this.schedulingEnabled = schedulingEnabled;
     }
 
@@ -173,16 +182,57 @@ public final class SystemHealthService {
         Snapshot snapshot = latest;
         String failure = lastFailureReason;
         String computation;
+        // An unreadable settings row is no evidence of a change: the snapshot then stays as it is.
+        Thresholds stored = storedThresholds();
+        boolean thresholdsChanged = snapshot != null && stored != null && !snapshot.thresholds().equals(stored);
         if (snapshot == null) {
             refreshAsync(now);
             computation = failure != null ? "FAILED" : "COMPUTING";
-        } else if (Duration.between(snapshot.computedAt(), now).compareTo(SNAPSHOT_TTL) > 0) {
+        } else if (thresholdsChanged || Duration.between(snapshot.computedAt(), now).compareTo(SNAPSHOT_TTL) > 0) {
+            // A changed threshold makes the snapshot stale at once: it still answers (with the values it was computed
+            // with, named in the answer) and the refresh computes the next one under the new values.
             refreshAsync(now);
             computation = "REFRESHING";
         } else {
             computation = "READY";
         }
-        return render(snapshot, computation, failure, now);
+        Map<String, Object> body = render(snapshot, computation, failure, now);
+        if (thresholdsChanged) {
+            @SuppressWarnings("unchecked")
+            Map<String, Object> comp = (Map<String, Object>) body.get("computation");
+            comp.put("thresholds_pending", thresholdsMap(stored));
+        }
+        return body;
+    }
+
+    /**
+     * The Device health values in force now: the stored settings row; a failed read answers the defaults (the CPU
+     * threshold from the deploy property {@code ui2.system-health.cpu-p95-threshold-percent}, else 85) and never throws.
+     */
+    Thresholds thresholds() {
+        Thresholds stored = storedThresholds();
+        return stored != null ? stored
+                : new Thresholds(fallbackCpuThreshold, DEFAULT_CPU_DAYS_CRITICAL, DEFAULT_RESTARTS_PER_HOUR_ATTENTION);
+    }
+
+    /** The stored values, or null when the settings row could not be read (logged, never thrown). */
+    private Thresholds storedThresholds() {
+        try {
+            var s = settings.settings();
+            return new Thresholds(s.healthCpuP95ThresholdPercent(), s.healthCpuDaysCritical(), s.healthRestartsPerHourAttention());
+        } catch (RuntimeException unreadable) {
+            LOG.log(System.Logger.Level.WARNING, "system health thresholds unreadable, defaults used cause={0}",
+                    unreadable.getClass().getSimpleName());
+            return null;
+        }
+    }
+
+    private static Map<String, Object> thresholdsMap(Thresholds t) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("cpu_p95_threshold_percent", t.cpuP95Percent());
+        m.put("cpu_days_critical", t.cpuDaysCritical());
+        m.put("restarts_per_hour_attention", t.restartsPerHour());
+        return m;
     }
 
     /** Starts a background refresh unless one is running. */
@@ -213,6 +263,7 @@ public final class SystemHealthService {
 
     Snapshot compute(Instant now) {
         long started = System.nanoTime();
+        Thresholds t = thresholds();
         LocalDate today = now.atZone(ZONE).toLocalDate();
         LocalDate since = today.minusDays(WINDOW_DAYS);
         Instant alertsSince = now.minus(Duration.ofDays(WINDOW_DAYS));
@@ -279,7 +330,7 @@ public final class SystemHealthService {
             Map<String, FleetRunRow> deviceRuns = runs.getOrDefault(d.deviceId(), Map.of());
             out.add(one(d, target, includeManagement, deviceRuns, alertsByDevice.getOrDefault(d.deviceId(), List.of()),
                     now, today, since, sarSeen, cpwdSeen, snmpDays.getOrDefault(d.deviceId(), List.of()),
-                    snmpDataplane.get(d.deviceId()), snmpOutcomes.get(d.deviceId())));
+                    snmpDataplane.get(d.deviceId()), snmpOutcomes.get(d.deviceId()), t));
         }
         sarByFile.keySet().retainAll(sarSeen);
         cpwdByChunk.keySet().retainAll(cpwdSeen);
@@ -287,12 +338,12 @@ public final class SystemHealthService {
                 .thenComparing(h -> h.newestCpuP95() == null ? -1.0 : h.newestCpuP95(), Comparator.reverseOrder())
                 .thenComparing(h -> h.device().observedHostname().orElse(""))
                 .thenComparing(h -> h.device().deviceId()));
-        return new Snapshot(now, (System.nanoTime() - started) / 1_000_000L, threshold, List.copyOf(out), alertsTruncated, store != null);
+        return new Snapshot(now, (System.nanoTime() - started) / 1_000_000L, t, List.copyOf(out), alertsTruncated, store != null);
     }
 
     private DeviceHealth one(DeviceSummaryRecord d, boolean target, boolean includeManagement, Map<String, FleetRunRow> runs,
             List<CrashAlertRow> alerts, Instant now, LocalDate today, LocalDate since, Set<String> sarSeen, Set<String> cpwdSeen,
-            List<SarDay> snmpDays, Double snmpDataplaneP95, String snmpOutcome) {
+            List<SarDay> snmpDays, Double snmpDataplaneP95, String snmpOutcome, Thresholds t) {
         boolean checkPoint = "check_point".equals(d.vendorHint());
         boolean management = "management_server".equals(d.role());
 
@@ -358,7 +409,7 @@ public final class SystemHealthService {
                     continue;
                 }
                 anyP95 = true;
-                if (p95 > threshold) {
+                if (p95 > t.cpuP95Percent()) {
                     daysOver++;
                     streak++;
                     longest = Math.max(longest, streak);
@@ -371,7 +422,7 @@ public final class SystemHealthService {
             newestP95 = newest.summary().cpuBusyP95();
             memP95 = newest.summary().memUsedP95();
             if (!anyP95) cpu = new Fact("UNKNOWN", "SNMP_CPU_NOT_ANSWERED");
-            else if (consecutive >= CPU_DAYS_CRITICAL) cpu = new Fact("CRITICAL", "CPU_P95_OVER_THRESHOLD_" + consecutive + "_DAYS_IN_A_ROW");
+            else if (consecutive >= t.cpuDaysCritical()) cpu = new Fact("CRITICAL", "CPU_P95_OVER_THRESHOLD_" + consecutive + "_DAYS_IN_A_ROW");
             else if (daysOver > 0) cpu = new Fact("ATTENTION", "CPU_P95_OVER_THRESHOLD_" + daysOver + "_DAYS");
             else cpu = new Fact("NORMAL", null);
         } else if (!checkPoint || management) {
@@ -402,7 +453,7 @@ public final class SystemHealthService {
                         continue;
                     }
                     anyP95 = true;
-                    if (p95 > threshold) {
+                    if (p95 > t.cpuP95Percent()) {
                         daysOver++;
                         streak++;
                         longest = Math.max(longest, streak);
@@ -415,7 +466,7 @@ public final class SystemHealthService {
                 newestP95 = newest.summary() == null ? null : newest.summary().cpuBusyP95();
                 memP95 = newest.summary() == null ? null : newest.summary().memUsedP95();
                 if (!anyP95) cpu = new Fact("UNKNOWN", anyUnreadable ? "SAR_TEXT_UNREADABLE" : "SAR_TEXT_WITHOUT_CPU_SAMPLES");
-                else if (consecutive >= CPU_DAYS_CRITICAL) cpu = new Fact("CRITICAL", "CPU_P95_OVER_THRESHOLD_" + consecutive + "_DAYS_IN_A_ROW");
+                else if (consecutive >= t.cpuDaysCritical()) cpu = new Fact("CRITICAL", "CPU_P95_OVER_THRESHOLD_" + consecutive + "_DAYS_IN_A_ROW");
                 else if (daysOver > 0) cpu = new Fact("ATTENTION", "CPU_P95_OVER_THRESHOLD_" + daysOver + "_DAYS");
                 else cpu = new Fact("NORMAL", null);
             }
@@ -439,7 +490,7 @@ public final class SystemHealthService {
                         || "BACKLOG".equals(cpwdRun.outcome()) || "GAP".equals(cpwdRun.outcome());
                 if (!ran && cpwd.lines() == 0 && window.unreadable() == 0) {
                     restarts = new Fact("UNKNOWN", "CPWD_LAST_OUTCOME_" + cpwdRun.outcome());
-                } else if (cpwd.maxRestartsInOneHour() >= RESTARTS_PER_HOUR_ATTENTION) {
+                } else if (cpwd.maxRestartsInOneHour() >= t.restartsPerHour()) {
                     // The readable chunks alone already reach the threshold: a lower bound, so an unreadable chunk
                     // cannot make it less true.
                     restarts = new Fact("ATTENTION", "RESTARTS_" + cpwd.maxRestartsInOneHour() + "_IN_ONE_HOUR");
@@ -576,6 +627,8 @@ public final class SystemHealthService {
     }
 
     Map<String, Object> render(Snapshot snapshot, String computation, String failureReason, Instant now) {
+        // The rules and the KPI read the values the snapshot was computed with; with no snapshot yet, the values in force.
+        Thresholds t = snapshot == null ? thresholds() : snapshot.thresholds();
         Map<String, Object> body = new LinkedHashMap<>();
         Map<String, Object> comp = new LinkedHashMap<>();
         comp.put("state", computation);
@@ -590,13 +643,20 @@ public final class SystemHealthService {
         }
         body.put("computation", comp);
         body.put("window_days", WINDOW_DAYS);
-        body.put("cpu_p95_threshold_percent", threshold);
+        body.put("cpu_p95_threshold_percent", t.cpuP95Percent());
+        body.put("thresholds", thresholdsMap(t));
         body.put("time_basis", "sar days and restart hours are device-local; alerts and job times are instants");
         Map<String, Object> rules = new LinkedHashMap<>();
         rules.put("critical", List.of("a new crash or dump file alert in the last " + WINDOW_DAYS + " days (files present before monitoring never alarm)",
-                "CPU p95 above " + threshold + " % on " + CPU_DAYS_CRITICAL + " stored sar days in a row"));
-        rules.put("attention", List.of("CPU p95 above " + threshold + " % on 1 or 2 stored sar days",
-                RESTARTS_PER_HOUR_ATTENTION + " or more cpwd process restarts in one hour"));
+                "CPU p95 above " + t.cpuP95Percent() + " % on " + t.cpuDaysCritical() + " stored sar " + dayWord(t.cpuDaysCritical())
+                        + " in a row"));
+        List<String> attention = new ArrayList<>();
+        if (t.cpuDaysCritical() > 1) {
+            attention.add("CPU p95 above " + t.cpuP95Percent() + " % on " + attentionDays(t.cpuDaysCritical() - 1)
+                    + " stored sar " + dayWord(t.cpuDaysCritical() - 1));
+        }
+        attention.add(t.restartsPerHour() + " or more cpwd process " + (t.restartsPerHour() == 1 ? "restart" : "restarts") + " in one hour");
+        rules.put("attention", List.copyOf(attention));
         rules.put("normal", "every applicable fact evidenced and none of the above");
         rules.put("unknown", "a fact with no evidence (no sar day, cpwd not collected or a cpwd chunk unreadable, crash listing not run) outranks Normal; a device with no applicable fact is UNKNOWN");
         rules.put("state_order", STATE_ORDER);
@@ -650,7 +710,7 @@ public final class SystemHealthService {
                 if (h.sarDays().isEmpty() || h.newestCpuP95() == null) { unknown++; continue; }
                 evidenced++;
                 SarDay newest = h.sarDays().get(h.sarDays().size() - 1);
-                if (!newest.day().isBefore(yesterday) && h.newestCpuP95() > threshold) over++;
+                if (!newest.day().isBefore(yesterday) && h.newestCpuP95() > t.cpuP95Percent()) over++;
             }
             Map<String, Object> cpu = new LinkedHashMap<>();
             cpu.put("devices", over);
@@ -675,12 +735,21 @@ public final class SystemHealthService {
         body.put("kpis", kpis);
 
         List<Map<String, Object>> devicesOut = new ArrayList<>();
-        for (DeviceHealth h : rows) devicesOut.add(renderDevice(h));
+        for (DeviceHealth h : rows) devicesOut.add(renderDevice(h, t));
         body.put("devices", devicesOut);
         return body;
     }
 
-    private Map<String, Object> renderDevice(DeviceHealth h) {
+    private static String dayWord(int n) {
+        return n == 1 ? "day" : "days";
+    }
+
+    /** "1", "1 or 2", "1 to 4": the day counts that are Attention for a CPU Critical count of {@code max + 1}. */
+    private static String attentionDays(int max) {
+        return max == 1 ? "1" : max == 2 ? "1 or 2" : "1 to " + max;
+    }
+
+    private Map<String, Object> renderDevice(DeviceHealth h, Thresholds t) {
         Map<String, Object> m = new LinkedHashMap<>();
         m.put("device_id", h.device().deviceId());
         m.put("hostname", h.device().observedHostname().orElse(null));
@@ -695,7 +764,7 @@ public final class SystemHealthService {
         cpu.put("level", h.cpu().level());
         cpu.put("reason", h.cpu().reason());
         cpu.put("source", h.metricSource());
-        cpu.put("threshold_percent", threshold);
+        cpu.put("threshold_percent", t.cpuP95Percent());
         cpu.put("newest_p95_percent", round(h.newestCpuP95()));
         cpu.put("days_over_threshold", h.daysOver());
         cpu.put("longest_run_over_threshold", h.consecutiveOver());

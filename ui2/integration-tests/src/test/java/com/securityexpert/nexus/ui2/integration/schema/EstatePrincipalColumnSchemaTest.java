@@ -54,13 +54,13 @@ class EstatePrincipalColumnSchemaTest {
                 "packet_analysis_capture.uploaded_by", "packet_analysis_case.created_by", "packet_analysis_host_telemetry.aligned_by",
                 "packet_analysis_host_telemetry.uploaded_by", "packet_analysis_run.requested_by", "path_validation.submitted_by",
                 "policy_offline_analysis.uploader", "report_run.requested_by", "saml_settings.updated_by", "sanitize_job.created_by",
-                "sanitize_revert_job.created_by", "scheduled_job_family.changed_by", "script_run.requested_by",
+                "sanitize_revert_job.created_by", "scheduled_job_family.changed_by", "script_execution_settings.updated_by", "script_run.requested_by",
                 "script_version.created_by", "snmp_polling_override.updated_by", "snmp_polling_settings.updated_by",
                 "static_route_preview.requested_by", "support_bundle_request.cleanup_requested_by",
                 "support_bundle_request.deleted_by", "support_bundle_request.downloaded_by", "support_bundle_request.requested_by",
-                "support_bundle_upload.requested_by", "system_log_settings.updated_by", "topology_link_override.created_by",
+                "rou_ledger_settings.updated_by", "support_bundle_upload.requested_by", "system_log_settings.updated_by", "topology_link_override.created_by",
                 "topology_link_override.revoked_by", "topology_snapshot.built_by", "zone_matrix_reference_confirmation.confirmed_by",
-                "zone_matrix_version.created_by", "zone_matrix_version.published_by", "zone_matrix_version.updated_by"}) {
+                "zone_matrix_settings.updated_by", "zone_matrix_version.created_by", "zone_matrix_version.published_by", "zone_matrix_version.updated_by"}) {
             EXCLUDED_WITH_REASON.put(column, FINGERPRINT);
         }
         EXCLUDED_WITH_REASON.put("rou_ledger_upload.uploader", NO_WRITER);

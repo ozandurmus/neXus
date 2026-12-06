@@ -168,6 +168,8 @@ public final class OperationsRoutes {
             // Script Execution slice 1 & 2 (SCRIPT_EXECUTION_CONTRACT.md section 3.6, PO decision 2026-11-18).
             Map.entry("GET /api/v2/scripts", ActionRegistry.SCRIPT_READ),
             Map.entry("GET /api/v2/scripts/schedule-preview", ActionRegistry.SCRIPT_WRITE),
+            Map.entry("GET /api/v2/scripts/settings", ActionRegistry.SCRIPT_READ),
+            Map.entry("PUT /api/v2/scripts/settings", ActionRegistry.SCRIPT_WRITE),
             Map.entry("GET /api/v2/scripts/*", ActionRegistry.SCRIPT_READ),
             Map.entry("POST /api/v2/scripts", ActionRegistry.SCRIPT_WRITE),
             Map.entry("POST /api/v2/scripts/*/versions", ActionRegistry.SCRIPT_WRITE),

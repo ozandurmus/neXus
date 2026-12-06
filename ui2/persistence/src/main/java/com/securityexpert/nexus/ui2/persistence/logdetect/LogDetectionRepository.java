@@ -15,13 +15,61 @@ import java.util.Optional;
  */
 public interface LogDetectionRepository {
     /**
+     * The tuning numbers (V312): the fleet finding device threshold and the three alert budget targets of design section 7.2.
+     * Operator settings with the contract defaults; the budget is a tuning target and a release gate, not a runtime filter.
+     */
+    record Tuning(int fleetFindingMinDevices, int budgetMedianDeviceWeek, int budgetP95DeviceWeek, int budgetFleetDay) {
+        public static final int DEFAULT_FLEET_FINDING_MIN_DEVICES = 3;
+        public static final int DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK = 1;
+        public static final int DEFAULT_BUDGET_P95_DEVICE_WEEK = 5;
+        public static final int DEFAULT_BUDGET_FLEET_DAY = 20;
+        public static final int MIN_FLEET_FINDING_MIN_DEVICES = 2;
+        public static final int MAX_FLEET_FINDING_MIN_DEVICES = 50;
+        public static final int MIN_BUDGET_MEDIAN_DEVICE_WEEK = 1;
+        public static final int MAX_BUDGET_MEDIAN_DEVICE_WEEK = 20;
+        public static final int MIN_BUDGET_P95_DEVICE_WEEK = 1;
+        public static final int MAX_BUDGET_P95_DEVICE_WEEK = 50;
+        public static final int MIN_BUDGET_FLEET_DAY = 1;
+        public static final int MAX_BUDGET_FLEET_DAY = 500;
+        public static final Tuning DEFAULTS = new Tuning(DEFAULT_FLEET_FINDING_MIN_DEVICES, DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK,
+                DEFAULT_BUDGET_P95_DEVICE_WEEK, DEFAULT_BUDGET_FLEET_DAY);
+
+        /** Whether the fleet finding threshold differs from its contract default (an operator changed it). */
+        public boolean fleetThresholdIsOperatorSet() {
+            return fleetFindingMinDevices != DEFAULT_FLEET_FINDING_MIN_DEVICES;
+        }
+
+        /** Whether any of the three budget targets differs from its contract default (an operator changed it). */
+        public boolean budgetIsOperatorSet() {
+            return budgetMedianDeviceWeek != DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK || budgetP95DeviceWeek != DEFAULT_BUDGET_P95_DEVICE_WEEK
+                    || budgetFleetDay != DEFAULT_BUDGET_FLEET_DAY;
+        }
+    }
+
+    /**
      * The P1 switch, the end of the shadow period and the P2 switch (V273, layer B); both switches are off by default.
      * P2 runs only while both are on.
      */
-    record Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy, boolean p2Enabled) {
-        /** P1 only (P2 off). */
+    record Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy, boolean p2Enabled,
+            boolean notifyCritical, Tuning tuning) {
+        public Settings {
+            tuning = tuning == null ? Tuning.DEFAULTS : tuning;
+        }
+
+        /** P1, P2 and the notification switch; the tuning numbers (V312) are the contract defaults. */
+        public Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy, boolean p2Enabled,
+                boolean notifyCritical) {
+            this(enabled, shadowUntil, updatedAt, updatedBy, p2Enabled, notifyCritical, Tuning.DEFAULTS);
+        }
+
+        /** P1 and P2 switches; the CRITICAL notification switch (V309) is off. */
+        public Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy, boolean p2Enabled) {
+            this(enabled, shadowUntil, updatedAt, updatedBy, p2Enabled, false, Tuning.DEFAULTS);
+        }
+
+        /** P1 only (P2 and the notification switch off). */
         public Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy) {
-            this(enabled, shadowUntil, updatedAt, updatedBy, false);
+            this(enabled, shadowUntil, updatedAt, updatedBy, false, false, Tuning.DEFAULTS);
         }
 
         public boolean shadow(Instant now) {
@@ -167,13 +215,27 @@ public interface LogDetectionRepository {
 
     Settings settings();
 
-    /** Audited write of the P1 switch (security_admin); the P2 switch keeps its value. */
+    /** Audited write of the P1 switch (security_admin); the P2 switch and the notification switch keep their value. */
     default Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil) {
         return writeSettings(actorFingerprint, enabled, shadowUntil, settings().p2Enabled());
     }
 
-    /** Audited write of both switches (security_admin), one row, one audit path (V272 trigger). */
-    Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil, boolean p2Enabled);
+    /** Audited write of both switches (security_admin), one row, one audit path (V272 trigger); the notification switch keeps its value. */
+    default Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil, boolean p2Enabled) {
+        return writeSettings(actorFingerprint, enabled, shadowUntil, p2Enabled, settings().notifyCritical());
+    }
+
+    /** Audited write of the four tuning numbers only (security_admin), one row, one statement; the switches keep their value. */
+    Settings writeTuning(String actorFingerprint, Tuning tuning);
+
+    /** Audited write of all three switches (security_admin), one row, one statement, one audit path (V272 trigger). */
+    Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil, boolean p2Enabled, boolean notifyCritical);
+
+    /**
+     * Layer A findings (any severity, any review state) of the given markers on device-days from {@code sinceDay}, newest day
+     * first then finding id; the input of the scenario cards, for the CRITICAL notifier. A page holds at most 1000 rows.
+     */
+    List<FindingRow> findingsOfMarkers(Collection<String> markerIds, LocalDate sinceDay, int limit, int offset);
 
     /** Chunks not yet processed under these versions, newest log day first (then collection order); pruned chunks are not offered. */
     List<PendingChunk> pendingChunks(String maskingRuleSet, String markerListVersion, int limit);

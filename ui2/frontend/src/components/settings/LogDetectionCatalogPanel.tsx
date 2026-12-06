@@ -30,6 +30,7 @@ import { sourceLabel } from "../../screens/DeviceLogsPanel";
 import { LogAlertBudgetCard } from "./LogAlertBudgetCard";
 import { LogRetentionCountsCard } from "./LogRetentionCountsCard";
 import { LogCatalogTemplatesSection } from "./LogCatalogTemplatesSection";
+import { LogDetectionTuningBlock } from "./LogDetectionTuningBlock";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { PLANE_ADMIN, planeGranted } from "../../shell/actionAccess";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
@@ -122,7 +123,9 @@ function DiffSection({ diff }: { readonly diff: LogCatalogDiffPayload | null }) 
  * Administration > Notifications and logging > Template catalog (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.5, 9 and 10;
  * `GET/PUT /api/v2/config/log-detection`, `GET/POST /api/v2/config/log-detection/catalogs*`; CLI `log-detection*` / `log-catalog*`).
  *
- * Governs the P1 switch (`enabled`), the shadow window (`shadow_days`), the P2 Layer-B switch (`p2_enabled`), offline Drain
+ * Governs the P1 switch (`enabled`), the shadow window (`shadow_days`), the P2 Layer-B switch (`p2_enabled`), the CRITICAL-card
+ * notification switch (`notify_critical`, off by default), the tuning numbers (fleet finding device threshold, alert budget
+ * targets; `LogDetectionTuningBlock`), offline Drain
  * DRAFT catalog builds over masked chunks, version diffs, and freezing a DRAFT catalog. Holds counts, digests and closed-vocabulary
  * class summaries only, never a log line or unmasked identity.
  */
@@ -132,6 +135,7 @@ export function LogDetectionCatalogPanel() {
   const [catalogsView, setCatalogsView] = useState<LogCatalogListAnswer | null>(null);
   const [draftEnabled, setDraftEnabled] = useState(false);
   const [draftP2Enabled, setDraftP2Enabled] = useState(false);
+  const [draftNotifyCritical, setDraftNotifyCritical] = useState(false);
   const [draftShadowDays, setDraftShadowDays] = useState<string>("");
   const [restricted, setRestricted] = useState(false);
   const [loadError, setLoadError] = useState<{ message: string; code: string | null } | null>(null);
@@ -160,6 +164,7 @@ export function LogDetectionCatalogPanel() {
     setSettings(s);
     setDraftEnabled(s.enabled);
     setDraftP2Enabled(s.p2_enabled);
+    setDraftNotifyCritical(s.notify_critical);
     setDraftShadowDays("");
   };
 
@@ -237,13 +242,15 @@ export function LogDetectionCatalogPanel() {
 
   const parsedShadow = draftShadowDays.trim() === "" ? undefined : Number(draftShadowDays);
   const hasShadowChange = parsedShadow !== undefined && Number.isFinite(parsedShadow);
-  // PUT /api/v2/config/log-detection requires at least one of `enabled` or `p2_enabled`; when the admin only adjusts
-  // `shadow_days` (e.g. 0 to end shadow immediately), include the current `enabled` flag so the server accepts the write.
+  // PUT /api/v2/config/log-detection requires at least one of `enabled`, `p2_enabled` or `notify_critical`; when the admin only
+  // adjusts `shadow_days` (e.g. 0 to end shadow immediately), include the current `enabled` flag so the server accepts the write.
   const patch: LogDetectionSettingsPatch = {
-    ...(draftEnabled !== settings.enabled || (hasShadowChange && draftP2Enabled === settings.p2_enabled)
+    ...(draftEnabled !== settings.enabled
+      || (hasShadowChange && draftP2Enabled === settings.p2_enabled && draftNotifyCritical === settings.notify_critical)
       ? { enabled: draftEnabled }
       : {}),
     ...(draftP2Enabled !== settings.p2_enabled ? { p2_enabled: draftP2Enabled } : {}),
+    ...(draftNotifyCritical !== settings.notify_critical ? { notify_critical: draftNotifyCritical } : {}),
     ...(hasShadowChange ? { shadow_days: Math.round(parsedShadow) } : {}),
   };
   const changed = Object.keys(patch).length > 0;
@@ -408,6 +415,24 @@ export function LogDetectionCatalogPanel() {
                 {p2BlockedHint ? ` ${p2BlockedHint}` : ""}
               </Typography>
             </Stack>
+
+            <Stack spacing={0.75} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }} data-testid="log-detection-notify-row">
+              <FormControlLabel
+                control={
+                  <Switch
+                    checked={draftNotifyCritical}
+                    disabled={!canWrite}
+                    onChange={(e) => { setSaveNotice(null); setSaveError(null); setDraftNotifyCritical(e.target.checked); }}
+                  />
+                }
+                label="Notify on CRITICAL cards"
+              />
+              <Typography variant="body2" color="text.secondary">
+                Off until the P3 card-volume check; sends one message per finding to the notification targets.
+              </Typography>
+            </Stack>
+
+            <LogDetectionTuningBlock settings={settings} canWrite={canWrite} onSaved={setSettings} />
 
             {saveNotice && <Typography role="status" variant="body2">{saveNotice}</Typography>}
             {saveError && <StatePanel variant="error" announce="status" title="Settings not saved" body={saveError.message} code={saveError.code} />}

@@ -31,27 +31,74 @@ public record PolicySchedule(String kind, String start, String end, List<Window>
         throw new IllegalArgumentException("Unsupported schedule date");
     }
     public static String hour(String value) { return LocalTime.parse(value).toString(); }
-    private ZonedDateTime at(String value) {
-        try { return OffsetDateTime.parse(value).atZoneSameInstant(ZoneId.of(timezone)); }
-        catch (RuntimeException ignored) { return LocalDateTime.parse(value).atZone(ZoneId.of(timezone)); }
+    private ZonedDateTime at(String value) { return at(value, ZoneId.of(timezone)); }
+    private static ZonedDateTime at(String value, ZoneId zone) {
+        try { return OffsetDateTime.parse(value).atZoneSameInstant(zone); }
+        catch (RuntimeException ignored) { return LocalDateTime.parse(value).atZone(zone); }
     }
-    public String status(Instant instant) {
+    /**
+     * Every device offset a wall-clock text without an offset could stand for, UTC-12:00 to UTC+14:00 in 15-minute steps (105),
+     * the two extremes first so an offset-dependent answer is found after two or three evaluations.
+     */
+    private static final List<ZoneOffset> CANDIDATE_OFFSETS = candidateOffsets();
+    private static List<ZoneOffset> candidateOffsets() {
+        List<ZoneOffset> all = new ArrayList<>();
+        for (int seconds = -12 * 3600; seconds <= 14 * 3600; seconds += 15 * 60) all.add(ZoneOffset.ofTotalSeconds(seconds));
+        List<ZoneOffset> ordered = new ArrayList<>(List.of(all.get(0), all.get(all.size() - 1)));
+        ordered.addAll(all.subList(1, all.size() - 1));
+        return List.copyOf(ordered);
+    }
+    /**
+     * The status now. With a known timezone the wall-clock texts are read in it. With no timezone evidence "expired", "always" and
+     * "unknown" are those of {@link #statusIn} (the 26 hour expiry margin included), and "active" or "upcoming" is claimed only
+     * when every device offset that could stand for the zone gives that same word; otherwise the answer is "unknown" (AGENTS.md
+     * UNKNOWN / fail-closed law; PO decisions 2026-12-01 items 8 and 10; reading sheet R-02, R-03, Q19 option A).
+     */
+    public String status(Instant instant) { return resolve(instant).word(); }
+    /** True exactly when the zone alone is why {@link #status} is "unknown": a known zone would give a definite word, the candidates disagree. */
+    public boolean zoneOnlyUnknown(Instant instant) { return resolve(instant).disagreed(); }
+    private record Resolved(String word, boolean disagreed) {}
+    private Resolved resolve(Instant instant) {
+        String base;
+        try { base = statusIn(ZoneId.of(timezone), instant, timezoneKnown); }
+        catch (RuntimeException invalid) { base = "unknown"; }
+        if (timezoneKnown || !(base.equals("active") || base.equals("upcoming")) || !zoneDependent()) return new Resolved(base, false);
+        // Without windows a one-time (or bounds-only) schedule is monotone in the offset: the two extremes decide it.
+        int candidates = windows.isEmpty() ? 2 : CANDIDATE_OFFSETS.size();
+        try {
+            for (int i = 0; i < candidates; i++)
+                if (!statusIn(CANDIDATE_OFFSETS.get(i), instant, false).equals(base)) return new Resolved("unknown", true);
+        } catch (RuntimeException invalid) { return new Resolved("unknown", true); }
+        return new Resolved(base, false);
+    }
+    /** Whether any wall-clock text of the schedule is read in the device zone: a recurring window always is, a bound only without an offset. */
+    private boolean zoneDependent() {
+        if (kind != null && kind.equals("recurring") && !windows.isEmpty()) return true;
+        if (offsetless(start) || offsetless(end)) return true;
+        if ("one-time".equals(kind)) for (Window w : windows) if (offsetless(w.start()) || offsetless(w.end())) return true;
+        return false;
+    }
+    private static boolean offsetless(String value) {
+        if (value == null) return false;
+        try { OffsetDateTime.parse(value); return false; } catch (RuntimeException wallClock) { return true; }
+    }
+    private String statusIn(ZoneId zone, Instant instant, boolean zoneProven) {
         try {
             if (!Set.of("one-time", "recurring").contains(kind)) return "unknown";
-            var now = instant.atZone(ZoneId.of(timezone));
-            if (start != null && end != null && at(start).isAfter(at(end))) return "unknown";
-            if (start != null && now.isBefore(at(start))) return "upcoming";
-            if (end != null && now.isAfter(at(end))) {
+            var now = instant.atZone(zone);
+            if (start != null && end != null && at(start, zone).isAfter(at(end, zone))) return "unknown";
+            if (start != null && now.isBefore(at(start, zone))) return "upcoming";
+            if (end != null && now.isAfter(at(end, zone))) {
                 // Without a known timezone the end is a wall-clock time of unknown offset (offsets span 26 h): expiry is
                 // proven only UNKNOWN_TIMEZONE_EXPIRY_MARGIN past the end, so no offset can turn a still-open schedule into "expired".
-                return timezoneKnown || now.toInstant().isAfter(at(end).toInstant().plus(UNKNOWN_TIMEZONE_EXPIRY_MARGIN)) ? "expired" : "unknown";
+                return zoneProven || now.toInstant().isAfter(at(end, zone).toInstant().plus(UNKNOWN_TIMEZONE_EXPIRY_MARGIN)) ? "expired" : "unknown";
             }
             if (kind.equals("one-time")) {
                 if (!windows.isEmpty()) {
                     // Every window is read first: one that does not read, or that starts after it ends, makes the shape unknown
                     // whatever the probe instant or any other window says (a probe before a window never reached its end text).
-                    for (Window w : windows) if (at(w.start()).isAfter(at(w.end()))) return "unknown";
-                    return windows.stream().anyMatch(w -> !now.isBefore(at(w.start())) && !now.isAfter(at(w.end()))) ? "active" : "upcoming";
+                    for (Window w : windows) if (at(w.start(), zone).isAfter(at(w.end(), zone))) return "unknown";
+                    return windows.stream().anyMatch(w -> !now.isBefore(at(w.start(), zone)) && !now.isAfter(at(w.end(), zone))) ? "active" : "upcoming";
                 }
                 return start == null && end == null ? "always" : "active";
             }

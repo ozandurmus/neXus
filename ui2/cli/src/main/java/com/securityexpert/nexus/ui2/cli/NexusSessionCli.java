@@ -145,14 +145,15 @@ final class NexusSessionCli {
         System.out.println("  syslog-gaps [deviceId] | syslog-crash-files [deviceId] | syslog-hcp <deviceId>");
         System.out.println("  syslog-health                                  Operations > System health: per device CPU p95 (sar), restarts (cpwd), crash alerts, collection state");
         System.out.println("  syslog-spike-data <deviceId>                   Spike Detective directories: time, member classes, sizes");
-        System.out.println("  syslog-settings                                collection settings: retention, caps, the management-server and spike-data switches");
-        System.out.println("  syslog-settings-set <key>=<value> ...          security_admin; e.g. spike_data_enabled=true raw_retention_days=45 (audited)");
+        System.out.println("  syslog-settings                                collection settings: retention, caps, the management-server and spike-data switches, the three Device health thresholds");
+        System.out.println("  syslog-settings-set <key>=<value> ...          security_admin; e.g. spike_data_enabled=true raw_retention_days=45 health_cpu_p95_threshold_percent=90 (audited)");
+        System.out.println("                                                 Device health settings: health_cpu_p95_threshold_percent (1-100), health_cpu_days_critical (1-7), health_restarts_per_hour_attention (1-60)");
         System.out.println("  log-findings [deviceId] [severity=..] [state=..] [days=..] [limit=..]   log detection findings (layer A), worst first; counts and pointers only");
         System.out.println("  log-finding <id> | log-coverage <deviceId> | log-chips | log-budget   one finding (on a cluster member it carries the peer member's own count, never corroboration); coverage per source and window; the devices-list chip data; the alert-budget counters");
         System.out.println("  log-retention                                  what the log detection keeps: per table the rows, the oldest day, the last retention pass and the rows it removed (counts only)");
         System.out.println("  log-finding-ack <id> [note]                    operation_admin and above: acknowledge a finding (audited; raised again on a rise or later evidence)");
         LogSuppressionCli.printUsage();
-        System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
+        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20); security_admin, audited; the output lists the four numbers");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, reclassified mark); default 100, at most 500");
         System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
@@ -389,8 +390,8 @@ final class NexusSessionCli {
                 case "log-templates", "log-template", "log-fleet-findings" -> new LogTemplateCli(this).run(args);
                 case "log-detection" -> print(call("GET", LOG_DETECTION_SETTINGS, null));
                 case "log-detection-set" -> {
-                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]");
-                    yield print(call("PUT", LOG_DETECTION_SETTINGS, json(settingsBody(args))));
+                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N]");
+                    yield print(call("PUT", LOG_DETECTION_SETTINGS, json(logDetectionBody(args))));
                 }
                 case "log-catalog" -> print(call("GET", LOG_DETECTION_SETTINGS + "/catalogs", null));
                 case "log-catalog-diff" -> {
@@ -1161,6 +1162,17 @@ final class NexusSessionCli {
         if (!vendors.isEmpty()) parts.add("\"vendors\":[" + String.join(",", vendors) + "]");
         if (!devices.isEmpty() || clearDevices) parts.add("\"devices\":[" + String.join(",", devices) + "]");
         return "{" + String.join(",", parts) + "}";
+    }
+
+    /** The CLI names of the four tuning numbers (V312) and the keys the settings write carries. */
+    private static final Map<String, String> LOG_DETECTION_TUNING_KEYS = Map.of("fleet_min_devices", "fleet_finding_min_devices",
+            "budget_median", "budget_median_device_week", "budget_p95", "budget_p95_device_week");
+
+    /** {@code log-detection-set}: the generic typed pairs, with the short tuning names renamed to the keys the route reads. */
+    static Map<String, Object> logDetectionBody(String[] args) {
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        for (var e : settingsBody(args).entrySet()) body.put(LOG_DETECTION_TUNING_KEYS.getOrDefault(e.getKey(), e.getKey()), e.getValue());
+        return body;
     }
 
     static Map<String, Object> settingsBody(String[] args) {

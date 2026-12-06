@@ -49,6 +49,19 @@ class RuleUsageLedgerCliParityTest {
         return table;
     }
 
+    private static final Path SETTINGS_CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
+            "RuleUsageLedgerSettingsController.java");
+    private static final String SETTINGS_PATH = "/api/v2/policy/rule-usage-ledger-settings";
+    private static final Pattern SETTINGS_MAPPING = Pattern.compile("@(Get|Post|Put|Delete|Patch)Mapping\\(PATH\\)");
+
+    /** The settings controller's route (global, no policy id) -> the command line that must reach it. */
+    private static Map<String, String[]> settingsCommands() {
+        Map<String, String[]> table = new LinkedHashMap<>();
+        table.put("GET " + SETTINGS_PATH, new String[] {"rou-ledger-settings"});
+        table.put("PUT " + SETTINGS_PATH, new String[] {"rou-ledger-settings-set", "max_rows=2000000", "max_bytes=50000000"});
+        return table;
+    }
+
     private static List<String> controllerRoutes() throws Exception {
         List<String> routes = new ArrayList<>();
         Matcher mapping = MAPPING.matcher(Files.readString(CONTROLLER, StandardCharsets.UTF_8));
@@ -135,6 +148,7 @@ class RuleUsageLedgerCliParityTest {
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name");
         List<String> routed = new ArrayList<>();
         for (String[] line : commands(csv(home)).values()) routed.add(line[0]);
+        for (String[] line : settingsCommands().values()) routed.add(line[0]);
         assertEquals(new TreeSet<>(routed), new TreeSet<>(names), "a command has no route in the table, or a table row has no command");
         for (String name : names) assertTrue(usage.contains("  " + name + " "), "the usage text does not list " + name);
         Path sources = Path.of("src", "main", "java", "com", "securityexpert", "nexus", "ui2", "cli");
@@ -219,6 +233,69 @@ class RuleUsageLedgerCliParityTest {
                 assertEquals(1, code);
                 assertEquals("HTTP 409: {\"error\":\"DAY_SEALED\"}", stderr.toString(StandardCharsets.UTF_8).strip());
             });
+        } finally {
+            System.setErr(err);
+        }
+    }
+
+    @Test
+    @DisplayName("every mapping of the settings controller has a CLI command that sends that method and route, with the screen's JSON")
+    void everySettingsRouteHasACliCommand(@TempDir Path home) throws Exception {
+        List<String> routes = new ArrayList<>();
+        Matcher mapping = SETTINGS_MAPPING.matcher(Files.readString(SETTINGS_CONTROLLER, StandardCharsets.UTF_8));
+        while (mapping.find()) routes.add(mapping.group(1).toUpperCase() + " " + SETTINGS_PATH);
+        assertEquals(2, routes.size(), "the settings controller's mapping count changed; extend RuleUsageLedgerCli and this test: " + routes);
+        assertEquals(new TreeSet<>(routes), new TreeSet<>(settingsCommands().keySet()));
+        withServer(home, "{\"ok\":true}", (cli, seen) -> {
+            for (Map.Entry<String, String[]> row : settingsCommands().entrySet()) {
+                Seen request = one(cli, seen, row.getValue());
+                assertEquals(row.getKey(), request.route());
+                if (!row.getKey().startsWith("GET ")) assertEquals("csrf-9", request.csrf());
+            }
+            assertEquals("{\"max_rows\":2000000,\"max_bytes\":50000000}", one(cli, seen, "rou-ledger-settings-set", "max_rows=2000000", "max_bytes=50000000").body());
+            assertEquals("{\"max_rows\":3000000}", one(cli, seen, "rou-ledger-settings-set", "max_rows=3000000").body());
+            assertEquals("{\"max_bytes\":80000000,\"max_rows\":10000000}", one(cli, seen, "rou-ledger-settings-set", "max_bytes=80000000", "max_rows=default").body());
+            assertEquals("{\"max_bytes\":1000000000}", one(cli, seen, "rou-ledger-settings-set", "max_bytes=default").body());
+            assertEquals("{\"max_rows\":10000000,\"max_bytes\":1000000000}", one(cli, seen, "rou-ledger-settings-set", "default").body());
+            assertEquals("", one(cli, seen, "rou-ledger-settings").body());
+        });
+    }
+
+    @Test
+    @DisplayName("settings usage errors exit 2 and send nothing; a server bound refusal is printed as received")
+    void settingsUsageErrorsSendNothing(@TempDir Path home) throws Exception {
+        List<String[]> bad = List.of(
+                new String[] {"rou-ledger-settings", "extra"},
+                new String[] {"rou-ledger-settings-set"},
+                new String[] {"rou-ledger-settings-set", "2000000"},
+                new String[] {"rou-ledger-settings-set", "max_rows=abc"},
+                new String[] {"rou-ledger-settings-set", "max_rows=-5"},
+                new String[] {"rou-ledger-settings-set", "max_rows=1.5"},
+                new String[] {"rou-ledger-settings-set", "max_other=5"},
+                new String[] {"rou-ledger-settings-set", "max_rows=200000", "max_rows=300000"},
+                new String[] {"rou-ledger-settings-set", "max_rows=200000", "max_bytes=20000000", "extra"},
+                new String[] {"rou-ledger-settings-set", "default", "extra"});
+        PrintStream err = System.err;
+        try {
+            withServer(home, "{}", (cli, seen) -> {
+                for (String[] args : bad) {
+                    ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+                    System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+                    int code = cli.run(args);
+                    System.setErr(err);
+                    assertEquals(2, code, String.join(" ", args));
+                    assertTrue(stderr.toString(StandardCharsets.UTF_8).startsWith("usage: "), String.join(" ", args));
+                }
+                assertEquals(List.of(), seen, "a usage error must not reach the server");
+            });
+            ByteArrayOutputStream stderr = new ByteArrayOutputStream();
+            withServer(home, 400, "{\"error\":\"INVALID_MAX_ROWS: max_rows must be a whole number from 100000 to 20000000 rows\"}", (cli, seen) -> {
+                System.setErr(new PrintStream(stderr, true, StandardCharsets.UTF_8));
+                int code = cli.run(new String[] {"rou-ledger-settings-set", "max_rows=5"});
+                System.setErr(err);
+                assertEquals(1, code);
+            });
+            assertTrue(stderr.toString(StandardCharsets.UTF_8).startsWith("HTTP 400: "), stderr.toString(StandardCharsets.UTF_8));
         } finally {
             System.setErr(err);
         }

@@ -4,12 +4,16 @@ import { plural } from "../shell/plural";
 /**
  * Pure words for the evaluated state of a stored schedule object (the container object list and the cross-container
  * search). The server evaluates the schedule at one instant (`asOf`); nothing here re-evaluates it. Unknown is never shown
- * like active or expired, and a schedule whose time zone is unknown is "expired" only 26 h after its end (PolicySchedule).
+ * like active or expired. A schedule whose time zone is unknown is "expired" only 26 h after its end, and "active" or "not yet
+ * active" only when every possible device zone agrees; otherwise it reads "Unknown (time zone unknown)" (PolicySchedule).
  */
 export type ScheduleStateTone = "good" | "warn" | "bad" | "neutral";
 export interface ScheduleStateWords { label: string; tone: ScheduleStateTone; tooltip: string; zoneNote: string | null; asOf: string }
 
 export const ZONE_UNKNOWN_SENTENCE = "time zone unknown: expiry is shown only 26 h after the end";
+/** Why "active now" and "not yet active" are not claimed for a schedule written in wall-clock time with no stored device time zone. */
+export const ZONE_UNKNOWN_STATUS_SENTENCE = "The device's time zone is not stored, so whether this schedule is active now depends on the zone. The schedule itself was read.";
+export const ZONE_UNKNOWN_STATUS_LABEL = "Unknown (time zone unknown)";
 export const SCHEDULE_STATE_FILTERS: Record<string, string> = {
   "": "All", active: "Active now", upcoming: "Not yet active", expired: "Expired", expiring: "Expiring within 14 days", unknown: "Unknown",
 };
@@ -51,7 +55,11 @@ export function scheduleStateWords(state: PolicyScheduleState, schedule: PolicyS
     }
     case "expired": return { label: end ? `Expired ${end}` : "Expired", tone: "bad", tooltip: "The stored end of the schedule is past.", zoneNote, asOf };
     case "always": return { label: "Always", tone: "neutral", tooltip: "The stored schedule has no start and no end: it never limits the rule.", zoneNote, asOf };
-    default: return { label: "Unknown schedule", tone: "neutral",
+    default:
+      // "unknown" only because of the zone: the schedule read, the status depends on a zone the device did not give (statusBasis from the server).
+      if (state.status === "unknown" && state.statusBasis === "ZONE_UNKNOWN")
+        return { label: ZONE_UNKNOWN_STATUS_LABEL, tone: "neutral", tooltip: ZONE_UNKNOWN_STATUS_SENTENCE, zoneNote, asOf };
+      return { label: "Unknown schedule", tone: "neutral",
       tooltip: zoneNote ? `${zoneNote}. Until then the schedule is not shown as expired.` : "The stored schedule could not be read or is contradictory; it is not shown as active or expired.", zoneNote, asOf };
   }
 }

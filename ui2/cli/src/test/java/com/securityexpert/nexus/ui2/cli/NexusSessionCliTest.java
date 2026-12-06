@@ -323,6 +323,21 @@ class NexusSessionCliTest {
             assertTrue(calls.isEmpty(), calls.toString());
             // P2: the template catalog and the P2 switch
             assertEquals(0, cli.run(new String[] {"log-detection-set", "p2_enabled=true"}));
+            assertEquals("{\"p2_enabled\":true}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "notify_critical=true"}));
+            assertEquals("{\"notify_critical\":true}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "notify_critical=false"}));
+            assertEquals("{\"notify_critical\":false}", bodies.get(bodies.size() - 1));
+            // V312: the tuning numbers travel under the keys the route reads; the short CLI names are only a spelling
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "fleet_min_devices=2", "budget_median=2", "budget_p95=8",
+                    "budget_fleet_day=40"}));
+            assertEquals("{\"fleet_finding_min_devices\":2,\"budget_median_device_week\":2,\"budget_p95_device_week\":8,"
+                    + "\"budget_fleet_day\":40}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "budget_fleet_day=25"}));
+            assertEquals("{\"budget_fleet_day\":25}", bodies.get(bodies.size() - 1));
+            assertEquals(2, cli.run(new String[] {"log-detection-set", "fleet_min_devices"}));
+            calls.subList(calls.size() - 2, calls.size()).clear();
+            calls.subList(calls.size() - 2, calls.size()).clear();
             assertEquals(0, cli.run(new String[] {"log-catalog"}));
             assertEquals(0, cli.run(new String[] {"log-catalog-diff", "cat-2", "cat-1"}));
             assertEquals(0, cli.run(new String[] {"log-catalog-build", "from=2026-10-09", "to=2026-11-05"}));
@@ -428,6 +443,12 @@ class NexusSessionCliTest {
                     "GET /api/v2/config/system-logs", "PUT /api/v2/config/system-logs"), calls);
             // syslog-settings-set sends the screen's PUT body: booleans and whole numbers typed, in the order given.
             assertEquals("{\"spike_data_enabled\":true,\"raw_retention_days\":45}", bodies.get(bodies.size() - 1));
+            // The three Device health thresholds go through the same typed body, whole numbers in the order given.
+            assertEquals(0, cli.run(new String[] {"syslog-settings-set", "health_cpu_p95_threshold_percent=90",
+                    "health_cpu_days_critical=2", "health_restarts_per_hour_attention=5"}));
+            assertEquals("PUT /api/v2/config/system-logs", calls.get(calls.size() - 1));
+            assertEquals("{\"health_cpu_p95_threshold_percent\":90,\"health_cpu_days_critical\":2,\"health_restarts_per_hour_attention\":5}",
+                    bodies.get(bodies.size() - 1));
             calls.clear();
             // identifiers are opaque tokens: a path or query fragment is refused before any call
             assertEquals(2, cli.run(new String[] {"syslog-sources", "dev-1/../../x"}));

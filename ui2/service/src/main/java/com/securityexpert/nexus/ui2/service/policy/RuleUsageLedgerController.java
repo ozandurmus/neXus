@@ -11,6 +11,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
+import java.util.function.Supplier;
 
 import org.apache.tomcat.util.http.fileupload.FileUpload;
 import org.apache.tomcat.util.http.fileupload.UploadContext;
@@ -56,11 +57,19 @@ public final class RuleUsageLedgerController {
     private final PolicyBulkhead heavy;
     private final ObjectMapper json = new ObjectMapper();
     private final Semaphore uploads = new Semaphore(1);
+    /** The stored upload limits, read at the start of each request; without it the defaults apply. */
+    private volatile Supplier<LedgerUploadLimits.Current> limits = LedgerUploadLimits::defaults;
 
     @org.springframework.beans.factory.annotation.Autowired
     public RuleUsageLedgerController(PolicyQueryService policies, RouLedgerDayIntake intake, RouLedgerAdmin admin, RbacEvaluator rbac,
             PolicyBulkhead heavy) {
         this.policies = policies; this.intake = intake; this.admin = admin; this.rbac = rbac; this.heavy = heavy;
+    }
+
+    /** The stored upload limits (a security_admin setting, {@link RouLedgerSettingsService}); the summary and each upload read them once. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setSettings(RouLedgerSettingsService settings) {
+        this.limits = settings;
     }
 
     @GetMapping(BASE)
@@ -70,8 +79,9 @@ public final class RuleUsageLedgerController {
         body.put("canManage", canManage(request));
         body.put("canConfirmAliases", canConfirm(request));
         body.put("aliasCount", admin.aliasCount(id));
-        body.put("limits", Map.of("maxRows", LedgerUploadLimits.MAX_ROWS, "maxBytes", LedgerUploadLimits.MAX_BYTES,
-            "maxCompressedBytes", LedgerUploadLimits.MAX_COMPRESSED_BYTES));
+        var limits = this.limits.get();
+        body.put("limits", Map.of("maxRows", limits.maxRows(), "maxBytes", limits.maxBytes(), "maxCompressedBytes", limits.maxCompressedBytes(),
+            "source", limits.source().name()));
         return ok(body);
     }
 
@@ -139,7 +149,9 @@ public final class RuleUsageLedgerController {
         if (permit == null) { uploads.release(); return PolicyBulkhead.busy(); }
         try {
             if (policies.find(id).isEmpty()) return error(404, "POLICY_NOT_FOUND");
-            var upload = new FileUpload(); upload.setSizeMax(LedgerUploadLimits.MAX_BYTES + 65536); upload.setFileSizeMax(LedgerUploadLimits.MAX_BYTES);
+            // The limits are read once here: an upload in flight keeps the limits it started with (the intake reads the same cached setting).
+            final var limits = this.limits.get();
+            var upload = new FileUpload(); upload.setSizeMax(limits.maxBytes() + 65536); upload.setFileSizeMax(limits.maxBytes());
             upload.setFileCountMax(2); upload.setHeaderEncoding("UTF-8");
             var parts = upload.getItemIterator(new UploadContext() {
                 public String getCharacterEncoding() { return "UTF-8"; }
@@ -167,7 +179,7 @@ public final class RuleUsageLedgerController {
                     || !(gzip || lowerName.endsWith(".csv"))) return error(400, "CSV_FILENAME: upload a .csv or .csv.gz file with a name of at most 200 characters");
             RouLedgerDayIntake.Result result;
             // A .csv.gz body is inflated while it streams; the decompressed limit is enforced by the intake, the compressed one here.
-            try (var stream = file.openStream(); var csv = gzip ? OfflineCsv.gzip(compressedLimit(stream)) : stream) {
+            try (var stream = file.openStream(); var csv = gzip ? OfflineCsv.gzip(compressedLimit(stream, limits.maxCompressedBytes())) : stream) {
                 result = intake.ingest(actor(request), id, csv, mapping);
             }
             if (parts.hasNext()) return error(400, "MULTIPART_PARTS: exactly mapping and one file are allowed");
@@ -187,12 +199,12 @@ public final class RuleUsageLedgerController {
         return false;
     }
 
-    /** Bounds the compressed bytes of a .csv.gz upload by {@link LedgerUploadLimits#MAX_COMPRESSED_BYTES}. */
-    private static InputStream compressedLimit(InputStream raw) {
+    /** Bounds the compressed bytes of a .csv.gz upload by the compressed limit the upload started with (a quarter of the decompressed limit). */
+    private static InputStream compressedLimit(InputStream raw, long limit) {
         return new java.io.FilterInputStream(raw) {
             private long bytes;
             private void count(long n) {
-                if (n > 0 && (bytes += n) > LedgerUploadLimits.MAX_COMPRESSED_BYTES) throw new IllegalArgumentException("LIMIT_EXCEEDED: compressed size");
+                if (n > 0 && (bytes += n) > limit) throw new IllegalArgumentException("LIMIT_EXCEEDED: compressed size");
             }
             @Override public int read() throws IOException { int b = in.read(); if (b >= 0) count(1); return b; }
             @Override public int read(byte[] b, int off, int len) throws IOException { int n = in.read(b, off, len); count(n); return n; }

@@ -20,6 +20,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -225,6 +226,54 @@ public final class ScriptExecutionController {
             out.put("timezone", preview.zone());
         }
         return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(out);
+    }
+
+    /**
+     * The Script Execution settings (V310): how many days a run's captured output is kept. Readable by whoever reads
+     * scripts ({@code script_read}); the literal {@code settings} segment wins over {@code /api/v2/scripts/{id}} in Spring's
+     * pattern order, and the route table lists it explicitly.
+     */
+    @GetMapping("/api/v2/scripts/settings")
+    public ResponseEntity<Map<String, Object>> getSettings() {
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(settingsMap(service.settings()));
+    }
+
+    /**
+     * Stores the output retention ({@code script_write}: security_admin, never the replay viewer or a machine session).
+     * A value outside 1..365, not a whole number or missing is refused with a 400 naming the allowed range; a value equal
+     * to the stored one is a no-op 200 that writes no audit row.
+     */
+    @PutMapping("/api/v2/scripts/settings")
+    public ResponseEntity<Map<String, Object>> putSettings(
+            @RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) {
+        ResponseEntity<Map<String, Object>> viewerRefusal = refuseReplayViewerOrAnonymous(request);
+        if (viewerRefusal != null) {
+            return viewerRefusal;
+        }
+        if (body == null) {
+            return error(400, "BODY_REQUIRED", "Request body is required");
+        }
+        ScriptExecutionService.SettingsOutcome outcome =
+                service.updateOutputRetentionDays(body.get("output_retention_days"), actor(request));
+        if (outcome instanceof ScriptExecutionService.SettingsOutcome.Refused refused) {
+            return error(refused.status(), refused.code(), refused.message());
+        }
+        ScriptExecutionService.SettingsOutcome.Stored stored = (ScriptExecutionService.SettingsOutcome.Stored) outcome;
+        Map<String, Object> out = settingsMap(stored.view());
+        out.put("changed", stored.changed());
+        return ResponseEntity.ok().cacheControl(CacheControl.noStore()).body(out);
+    }
+
+    private static Map<String, Object> settingsMap(ScriptExecutionService.SettingsView view) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("output_retention_days", view.outputRetentionDays());
+        out.put("default_output_retention_days", view.defaultOutputRetentionDays());
+        out.put("min_output_retention_days", view.minOutputRetentionDays());
+        out.put("max_output_retention_days", view.maxOutputRetentionDays());
+        out.put("stored", view.stored());
+        out.put("updated_at", view.updatedAt() == null ? null : view.updatedAt().toString());
+        return out;
     }
 
     static final String NO_SCHEDULE_MESSAGE = "No schedule: the script runs only when started by hand.";
@@ -577,7 +626,7 @@ public final class ScriptExecutionController {
         out.put("output_size_bytes", r.outputSizeBytes().orElse(null));
         String tail = (!masked && includeOutputTail) ? r.outputTail().orElse(null) : null;
         out.put("output_tail", tail);
-        // True once the run finished more than 30 days ago (PO 2026-11-30, B2): neither the tail nor the full output is
+        // True once the run finished before the stored output retention (default 30 days; PO 2026-11-30, B2): neither the tail nor the full output is
         // served for it, whether or not the pruner has cleared them yet. A run without a finish time reads false (unknown).
         out.put("output_expired", service.outputExpired(r));
         out.put("egress", masked ? maskEgressList(r.egressDeclared()) : r.egressDeclared());

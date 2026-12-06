@@ -131,6 +131,10 @@ public final class NotificationMailTemplate {
                 NotificationRoute.TITLES.get("backup_size_anomaly"), Band.AMBER,
                 "Compare the backup with the previous one and exclude the firewall logs if that is the cause.",
                 "/?screen=backups", "Backups"));
+        m.put("log_finding_critical", new TypeTemplateSpec("log_finding_critical",
+                NotificationRoute.TITLES.get("log_finding_critical"), Band.RED,
+                "Open the device in Inventory, read the card's counts and times in its log findings, and plan the hardware check it names.",
+                "/?screen=inventory", "Inventory"));
         return Map.copyOf(m);
     }
 
@@ -677,6 +681,11 @@ public final class NotificationMailTemplate {
                 for (List<String> r : rows) by.merge(deviationWord(cell(r, 2)), 1, Integer::sum);
                 return plural(n, "backup") + " with an unusual size: " + breakdown(by, false) + ".";
             }
+            case "log_finding_critical" -> {
+                Set<String> devices = new LinkedHashSet<>();
+                for (List<String> r : rows) devices.add(cell(r, 1));
+                return plural(n, "critical log card") + " on " + plural(devices.size(), "device") + ".";
+            }
             default -> {
                 return plural(n, "event") + ".";
             }
@@ -758,6 +767,14 @@ public final class NotificationMailTemplate {
                 for (List<String> r : rows) {
                     out.add(List.of(Cell.of(localTime(cell(r, 0))), Cell.of(shorten(cell(r, 1))),
                             Cell.of(capitalize(deviationWord(cell(r, 2)))), Cell.of(shorten(cell(r, 3)))));
+                }
+            }
+            case "log_finding_critical" -> {
+                headers = List.of("Announced", "Device", "Card", "Severity", "Lines", "First (device time)", "Last (device time)");
+                for (List<String> r : rows) {
+                    out.add(List.of(Cell.of(localTime(cell(r, 0))), Cell.of(shorten(cell(r, 1))), Cell.of(shorten(cell(r, 2))),
+                            Cell.of(shorten(cell(r, 3))), Cell.of(cell(r, 4)), Cell.of(shorten(cell(r, 5))),
+                            Cell.of(shorten(cell(r, 6)))));
                 }
             }
             default -> throw new IllegalArgumentException("unknown notification type: " + type);
@@ -1330,6 +1347,15 @@ public final class NotificationMailTemplate {
                                     "Backup size anomaly: grew 26.0x (1.1 GB -> 28.6 GB, median of the last 3 backups)", "/backups"),
                             List.of(t2.toString(), "FW-BRAVO-02", "firewall_logs",
                                     "Backup contains 270.0 GiB of firewall logs (44.6% of the archive contents)", "/backups")),
+                    0L, t2, Map.of());
+            case "log_finding_critical" -> new NotificationMailRouter.Batch(
+                    List.of(
+                            t1 + "  FW-TANGO-04  card.disk  CRITICAL  3 line(s)  first 2026-11-18T08:12  last 2026-11-18T09:40",
+                            t2 + "  FW-BRAVO-02  card.memory.dimm  CRITICAL  14 line(s)  first 2026-11-18T07:00  last 2026-11-18T09:55"),
+                    List.of(
+                            List.of(t1.toString(), "FW-TANGO-04", "card.disk", "CRITICAL", "3", "2026-11-18T08:12", "2026-11-18T09:40"),
+                            List.of(t2.toString(), "FW-BRAVO-02", "card.memory.dimm", "CRITICAL", "14", "2026-11-18T07:00",
+                                    "2026-11-18T09:55")),
                     0L, t2, Map.of());
             default -> throw new IllegalArgumentException("unknown notification type: " + type);
         };

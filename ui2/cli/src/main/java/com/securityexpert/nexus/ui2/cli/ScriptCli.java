@@ -20,7 +20,9 @@ import java.util.regex.Pattern;
  * {@code script-list}, {@code script-get}, {@code script-add <file>}, {@code script-version-add <id> <file>},
  * {@code script-set <id>}, {@code script-enable} / {@code script-disable}, {@code script-run <id>},
  * {@code script-runs <id>}, {@code script-run-show <runId>}, {@code script-output <runId>} and
- * {@code script-schedule-preview <schedule>} (the next five fires or the reason a schedule is refused; stores nothing).
+ * {@code script-schedule-preview <schedule>} (the next five fires or the reason a schedule is refused; stores nothing),
+ * {@code script-settings} (the output retention in days) and {@code script-settings-set output_retention_days=N}
+ * (security_admin; 1 to 365 days, default 30; the server validates and audits).
  */
 final class ScriptCli {
 
@@ -38,7 +40,9 @@ final class ScriptCli {
             "script-runs",
             "script-run-show",
             "script-output",
-            "script-schedule-preview");
+            "script-schedule-preview",
+            "script-settings",
+            "script-settings-set");
 
     private final NexusSessionCli cli;
 
@@ -58,6 +62,7 @@ final class ScriptCli {
         System.out.println("             [--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>]");
         System.out.println("             [--run-as <actor>] [--script-id <id>]");
         System.out.println("  script-version-add <scriptId> <file> [--kind <kind>] [--credential-refs <ref1,ref2,...|none>]");
+        System.out.println("             a file with an unknown extension (run.v2, backup.txt) needs --kind on script-add");
         System.out.println("  script-set <scriptId> [--schedule <cron|clear>] [--enabled <true|false|on|off>] [--timeout <seconds>]");
         System.out.println("             [--egress <host:port,...|none>] [--notify <syslog|smtp|both|none>]");
         System.out.println("             [--mail-on-failure-only <true|false|on|off>] [--credential-refs <ref1,ref2,...|none>]");
@@ -68,6 +73,8 @@ final class ScriptCli {
         System.out.println("  script-runs <scriptId>                         list recent runs for a script");
         System.out.println("  script-run-show <runId>                        show one script run (metadata, masked output tail, notification, output audit read count)");
         System.out.println("  script-output <runId>                          download audited captured output for a run");
+        System.out.println("  script-settings                                show the Script Execution settings (output retention days, default, range)");
+        System.out.println("  script-settings-set output_retention_days=<1-365>  set how many days run output is kept (default 30)");
         System.out.println("  script-schedule-preview <schedule>             next five fires of a five-field cron, or why it is refused (\"\" = no schedule)");
     }
 
@@ -143,6 +150,13 @@ final class ScriptCli {
                 yield NexusSessionCli.print(cli.call("GET",
                         BASE + "/schedule-preview?schedule=" + URLEncoder.encode(args[1], StandardCharsets.UTF_8), null));
             }
+            case "script-settings" -> {
+                if (args.length != 1) {
+                    throw new IllegalArgumentException("usage: script-settings");
+                }
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/settings", null));
+            }
+            case "script-settings-set" -> settingsSet(args);
             case "script-output" -> {
                 need(args, 2, "script-output <runId>");
                 if (args.length > 2) {
@@ -152,6 +166,22 @@ final class ScriptCli {
             }
             default -> -1;
         };
+    }
+
+    private static final Pattern RETENTION_ARG = Pattern.compile("output_retention_days=(.*)");
+    private static final String SETTINGS_SET_USAGE = "usage: script-settings-set output_retention_days=<1-365>";
+
+    /** {@code script-settings-set output_retention_days=N}: a whole number is sent as one; the server decides the range. */
+    private int settingsSet(String[] args) throws IOException, InterruptedException {
+        if (args.length != 2) {
+            throw new IllegalArgumentException(SETTINGS_SET_USAGE);
+        }
+        Matcher matcher = RETENTION_ARG.matcher(args[1]);
+        if (!matcher.matches() || !matcher.group(1).matches("-?[0-9]{1,9}")) {
+            throw new IllegalArgumentException(SETTINGS_SET_USAGE + " (a whole number of days)");
+        }
+        return NexusSessionCli.print(cli.call("PUT", BASE + "/settings",
+                "{\"output_retention_days\":" + Integer.parseInt(matcher.group(1)) + "}"));
     }
 
     private static final Pattern OUTPUT_AUDIT_READS = Pattern.compile(

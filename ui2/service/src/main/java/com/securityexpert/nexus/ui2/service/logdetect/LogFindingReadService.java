@@ -21,6 +21,7 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Pointer;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Settings;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 
@@ -40,10 +41,13 @@ public final class LogFindingReadService {
     /** Chips read the open findings page by page; the bound is reported, never silent. */
     static final int CHIP_PAGE = 1000;
     static final int CHIP_MAX_PAGES = 50;
-    /** The PROVISIONAL alert budget of design section 7.2. */
-    public static final int BUDGET_MEDIAN_DEVICE_WEEK = 1;
-    public static final int BUDGET_P95_DEVICE_WEEK = 5;
-    public static final int BUDGET_FLEET_DAY = 20;
+    /** The PROVISIONAL alert budget of design section 7.2: the defaults; the live numbers are operator settings (V312). */
+    public static final int DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK = Tuning.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK;
+    public static final int DEFAULT_BUDGET_P95_DEVICE_WEEK = Tuning.DEFAULT_BUDGET_P95_DEVICE_WEEK;
+    public static final int DEFAULT_BUDGET_FLEET_DAY = Tuning.DEFAULT_BUDGET_FLEET_DAY;
+    /** The tuning keys of the settings write and read, in screen order. */
+    static final List<String> TUNING_KEYS = List.of("fleet_finding_min_devices", "budget_median_device_week",
+            "budget_p95_device_week", "budget_fleet_day");
     private static final Pattern FINDING_ID = Pattern.compile("[0-9a-f]{32}");
     private static final Pattern DEVICE_ID = Pattern.compile("[A-Za-z0-9_.:-]{1,128}");
     private static final int MAX_NOTE = 500;
@@ -77,6 +81,8 @@ public final class LogFindingReadService {
     private final LogSuppressionRepository suppressions;
     /** The template catalog store, for the P2 readiness block only; null: the block then says no catalog is known. */
     private LogTemplateRepository templates;
+    /** The live tuning numbers (V312) with their 60 second cache. */
+    private final LogDetectionTuningSource tuning;
 
     /** Wires the catalog store the read-only {@code p2_status} block reads (the active FROZEN catalog and its template count). */
     public LogFindingReadService withTemplates(LogTemplateRepository templateRepository) {
@@ -102,6 +108,7 @@ public final class LogFindingReadService {
         this.clock = Objects.requireNonNull(clock, "clock");
         this.peer = peer;
         this.suppressions = suppressions;
+        this.tuning = new LogDetectionTuningSource(repository, clock);
     }
 
     private LocalDate today() {
@@ -506,6 +513,8 @@ public final class LogFindingReadService {
         int median = percentile(perDeviceWeek, 50);
         int p95 = percentile(perDeviceWeek, 95);
         int maxFleetDay = fleetDay.values().stream().mapToInt(Integer::intValue).max().orElse(0);
+        LogDetectionTuningSource.Live live = tuning.current();
+        Tuning target = live.tuning();
         Map<String, Object> body = envelope();
         body.put("window_days", BUDGET_WINDOW_DAYS);
         body.put("counts", "findings of ATTENTION or higher (not suppressed) per device-week and fleet-day, over devices with coverage");
@@ -515,13 +524,14 @@ public final class LogFindingReadService {
         body.put("max_fleet_day", maxFleetDay);
         body.put("critical_total", critical);
         Map<String, Object> budget = new LinkedHashMap<>();
-        budget.put("median_device_week", BUDGET_MEDIAN_DEVICE_WEEK);
-        budget.put("p95_device_week", BUDGET_P95_DEVICE_WEEK);
-        budget.put("fleet_day", BUDGET_FLEET_DAY);
+        budget.put("median_device_week", target.budgetMedianDeviceWeek());
+        budget.put("p95_device_week", target.budgetP95DeviceWeek());
+        budget.put("fleet_day", target.budgetFleetDay());
         budget.put("status", "PROVISIONAL");
+        budget.put("source", live.budgetSource());
         body.put("budget", budget);
-        body.put("within_budget", !devices.isEmpty() && median <= BUDGET_MEDIAN_DEVICE_WEEK && p95 <= BUDGET_P95_DEVICE_WEEK
-                && maxFleetDay <= BUDGET_FLEET_DAY);
+        body.put("within_budget", !devices.isEmpty() && median <= target.budgetMedianDeviceWeek()
+                && p95 <= target.budgetP95DeviceWeek() && maxFleetDay <= target.budgetFleetDay());
         body.put("evaluable", !devices.isEmpty());
         return Answer.ok(body);
     }
@@ -561,26 +571,78 @@ public final class LogFindingReadService {
         m.put("shadow", s.enabled() && s.shadow(clock.instant()));
         m.put("p2_enabled", s.p2Enabled());
         m.put("p2_runs", s.p2Runs());
+        m.put("notify_critical", s.notifyCritical());
+        Tuning t = s.tuning();
+        m.put("fleet_finding_min_devices", t.fleetFindingMinDevices());
+        m.put("budget_median_device_week", t.budgetMedianDeviceWeek());
+        m.put("budget_p95_device_week", t.budgetP95DeviceWeek());
+        m.put("budget_fleet_day", t.budgetFleetDay());
+        m.put("tuning_limits", tuningLimits());
         m.put("updated_at", iso(s.updatedAt()));
         m.put("updated_by", s.updatedBy() == null ? null : "recorded");
         return m;
     }
 
+    /** The default and the technical range of each tuning number: what the screen shows beside the live value. */
+    private static Map<String, Object> tuningLimits() {
+        Map<String, Object> limits = new LinkedHashMap<>();
+        limits.put("fleet_finding_min_devices", limit(Tuning.DEFAULT_FLEET_FINDING_MIN_DEVICES,
+                Tuning.MIN_FLEET_FINDING_MIN_DEVICES, Tuning.MAX_FLEET_FINDING_MIN_DEVICES));
+        limits.put("budget_median_device_week", limit(Tuning.DEFAULT_BUDGET_MEDIAN_DEVICE_WEEK,
+                Tuning.MIN_BUDGET_MEDIAN_DEVICE_WEEK, Tuning.MAX_BUDGET_MEDIAN_DEVICE_WEEK));
+        limits.put("budget_p95_device_week", limit(Tuning.DEFAULT_BUDGET_P95_DEVICE_WEEK,
+                Tuning.MIN_BUDGET_P95_DEVICE_WEEK, Tuning.MAX_BUDGET_P95_DEVICE_WEEK));
+        limits.put("budget_fleet_day", limit(Tuning.DEFAULT_BUDGET_FLEET_DAY, Tuning.MIN_BUDGET_FLEET_DAY, Tuning.MAX_BUDGET_FLEET_DAY));
+        return limits;
+    }
+
+    private static Map<String, Object> limit(int def, int min, int max) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("default", def);
+        m.put("min", min);
+        m.put("max", max);
+        return m;
+    }
+
+    private static int[] rangeOf(String key) {
+        return switch (key) {
+            case "fleet_finding_min_devices" -> new int[] {Tuning.MIN_FLEET_FINDING_MIN_DEVICES, Tuning.MAX_FLEET_FINDING_MIN_DEVICES};
+            case "budget_median_device_week" -> new int[] {Tuning.MIN_BUDGET_MEDIAN_DEVICE_WEEK, Tuning.MAX_BUDGET_MEDIAN_DEVICE_WEEK};
+            case "budget_p95_device_week" -> new int[] {Tuning.MIN_BUDGET_P95_DEVICE_WEEK, Tuning.MAX_BUDGET_P95_DEVICE_WEEK};
+            default -> new int[] {Tuning.MIN_BUDGET_FLEET_DAY, Tuning.MAX_BUDGET_FLEET_DAY};
+        };
+    }
+
     /**
      * {@code enabled} (the P1 switch) and an optional {@code shadow_days} (0 to 90: the shadow period starts now), and/or
-     * {@code p2_enabled} (the P2 switch, V273). One audited write of the one settings row, by the same action. P2 can be
+     * {@code p2_enabled} (the P2 switch, V273), and/or {@code notify_critical} (the CRITICAL card notification switch,
+     * off by default; a patch field: absent keeps the stored value). One audited write of the one settings row, by the
+     * same action. P2 can be
      * switched on only while P1 is on and its shadow period has ended (design section 10: no phase starts before the
      * previous phase's exit check, which follows the shadow period); switching it off is always allowed.
+     *
+     * <p>The four tuning numbers (V312: {@code fleet_finding_min_devices}, {@code budget_median_device_week},
+     * {@code budget_p95_device_week}, {@code budget_fleet_day}) are patch fields too: whole numbers inside their range (the
+     * refusal names the range, never the input), the median not above the effective p95; a value equal to the stored one is
+     * not written. They change what the fleet view and the budget counters compare against, never what a finding is.</p>
      */
     public Answer updateSettings(String actorFingerprint, Map<String, Object> body) {
         if (actorFingerprint == null || actorFingerprint.isBlank()) {
             return Answer.refused(403, "LOG_DETECTION_SETTINGS_NOT_PERMITTED", "No authenticated session.");
         }
-        if (body == null || body.isEmpty() || (!body.containsKey("enabled") && !body.containsKey("p2_enabled"))) {
-            return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", "The body must carry enabled or p2_enabled (true or false).");
+        boolean switchKeys = body != null && (body.containsKey("enabled") || body.containsKey("p2_enabled")
+                || body.containsKey("notify_critical"));
+        boolean tuningKeys = body != null && TUNING_KEYS.stream().anyMatch(body::containsKey);
+        if (body == null || body.isEmpty() || (!switchKeys && !tuningKeys)) {
+            return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID",
+                    "The body must carry enabled, p2_enabled or notify_critical (true or false), or a tuning number.");
+        }
+        if (body.containsKey("shadow_days") && !switchKeys) {
+            return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", "shadow_days: send it together with enabled.");
         }
         for (String key : body.keySet()) {
-            if (!key.equals("enabled") && !key.equals("shadow_days") && !key.equals("p2_enabled")) {
+            if (!key.equals("enabled") && !key.equals("shadow_days") && !key.equals("p2_enabled") && !key.equals("notify_critical")
+                    && !TUNING_KEYS.contains(key)) {
                 return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", key + ": not a log detection setting");
             }
         }
@@ -591,7 +653,33 @@ public final class LogFindingReadService {
         if (body.containsKey("p2_enabled") && !(body.get("p2_enabled") instanceof Boolean)) {
             return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", "p2_enabled: must be true or false");
         }
+        if (body.containsKey("notify_critical") && !(body.get("notify_critical") instanceof Boolean)) {
+            return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", "notify_critical: must be true or false");
+        }
+        Tuning currentTuning = current.tuning();
+        int[] wanted = {currentTuning.fleetFindingMinDevices(), currentTuning.budgetMedianDeviceWeek(),
+                currentTuning.budgetP95DeviceWeek(), currentTuning.budgetFleetDay()};
+        for (int i = 0; i < TUNING_KEYS.size(); i++) {
+            String key = TUNING_KEYS.get(i);
+            if (!body.containsKey(key)) continue;
+            int[] range = rangeOf(key);
+            Object v = body.get(key);
+            if (!(v instanceof Number n) || n.doubleValue() != Math.rint(n.doubleValue()) || n.doubleValue() < range[0]
+                    || n.doubleValue() > range[1]) {
+                return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID",
+                        key + ": must be a whole number from " + range[0] + " to " + range[1]);
+            }
+            wanted[i] = n.intValue();
+        }
+        if (wanted[1] > wanted[2]) {
+            boolean medianNamed = body.containsKey("budget_median_device_week");
+            return Answer.refused(400, "LOG_DETECTION_SETTINGS_INVALID", medianNamed
+                    ? "budget_median_device_week: must not be above budget_p95_device_week"
+                    : "budget_p95_device_week: must not be below budget_median_device_week");
+        }
+        Tuning wantedTuning = new Tuning(wanted[0], wanted[1], wanted[2], wanted[3]);
         boolean enabled = body.containsKey("enabled") ? (Boolean) body.get("enabled") : current.enabled();
+        boolean notifyCritical = body.containsKey("notify_critical") ? (Boolean) body.get("notify_critical") : current.notifyCritical();
         boolean p2Enabled = body.containsKey("p2_enabled") ? (Boolean) body.get("p2_enabled") : current.p2Enabled();
         Instant shadowUntil = current.shadowUntil();
         if (body.containsKey("shadow_days")) {
@@ -609,10 +697,16 @@ public final class LogFindingReadService {
             return Answer.refused(409, "LOG_DETECTION_P2_BEFORE_P1_EXIT",
                     "P2 cannot start while the P1 shadow period runs (until " + shadowUntil + "); it starts after the P1 exit check.");
         }
-        if (body.containsKey("p2_enabled")) {
+        if (body.containsKey("notify_critical")) {
+            repository.writeSettings(actorFingerprint, enabled, shadowUntil, p2Enabled, notifyCritical);
+        } else if (body.containsKey("p2_enabled")) {
             repository.writeSettings(actorFingerprint, enabled, shadowUntil, p2Enabled);
-        } else {
+        } else if (switchKeys) {
             repository.writeSettings(actorFingerprint, enabled, shadowUntil);
+        }
+        if (tuningKeys && !wantedTuning.equals(currentTuning)) {
+            repository.writeTuning(actorFingerprint, wantedTuning);
+            tuning.invalidate();
         }
         return Answer.ok(settings());
     }

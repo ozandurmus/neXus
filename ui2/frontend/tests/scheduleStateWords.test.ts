@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { PolicySchedule, PolicyScheduleState } from "../src/auth/adminApi";
-import { ZONE_UNKNOWN_SENTENCE, asOfWord, dateWord, scheduleStateCountSentence, scheduleStateWords } from "../src/screens/scheduleStateWords";
+import { ZONE_UNKNOWN_SENTENCE, ZONE_UNKNOWN_STATUS_LABEL, ZONE_UNKNOWN_STATUS_SENTENCE, asOfWord, dateWord, scheduleStateCountSentence, scheduleStateWords } from "../src/screens/scheduleStateWords";
 
 const asOf = "2026-12-01T12:00:00Z";
 const state = (status: PolicyScheduleState["status"], more: Partial<PolicyScheduleState> = {}): PolicyScheduleState =>
@@ -39,6 +39,20 @@ describe("scheduleStateWords", () => {
     // A schedule with a stored end and an unknown zone carries the sentence in every state; one with a known zone never does.
     expect(scheduleStateWords(state("expired", { timezoneKnown: false }), oneTime(null, "2026-11-30T09:00", false)).zoneNote).toBe(ZONE_UNKNOWN_SENTENCE);
     expect(scheduleStateWords(state("active"), oneTime(null, "2027-02-01T12:00", true)).zoneNote).toBeNull();
+  });
+  it("says the time zone is the reason when the server marks an unknown status as zone-only (Q19 option A)", () => {
+    const recurring: PolicySchedule = { kind: "recurring", start: null, end: null, windows: [{ days: [], monthDays: [], start: "08:00", end: "18:00" }], timezone: "UTC", timezoneKnown: false };
+    const words = scheduleStateWords(state("unknown", { timezoneKnown: false, statusBasis: "ZONE_UNKNOWN" }), recurring);
+    expect(words).toMatchObject({ label: "Unknown (time zone unknown)", tone: "neutral", tooltip: ZONE_UNKNOWN_STATUS_SENTENCE });
+    expect(ZONE_UNKNOWN_STATUS_LABEL).toBe("Unknown (time zone unknown)");
+    expect(ZONE_UNKNOWN_STATUS_SENTENCE).toBe("The device's time zone is not stored, so whether this schedule is active now depends on the zone. The schedule itself was read.");
+    expect(words.label).not.toMatch(/Active|Expired|Not yet/);
+    // The basis is only a reason for "unknown": an unreadable schedule, an absent basis and a null basis keep the generic words.
+    expect(scheduleStateWords(state("unknown", { statusBasis: null }), recurring).label).toBe("Unknown schedule");
+    expect(scheduleStateWords(state("unknown"), recurring).label).toBe("Unknown schedule");
+    expect(scheduleStateWords(state("active", { statusBasis: "ZONE_UNKNOWN" }), recurring).label).toBe("Active now");
+    // Expired keeps its own sentence for an unknown zone.
+    expect(scheduleStateWords(state("expired", { timezoneKnown: false }), oneTime(null, "2026-11-30T09:00", false)).zoneNote).toBe(ZONE_UNKNOWN_SENTENCE);
   });
   it("formats dates and instants defensively", () => {
     expect(dateWord("2026-12-01T10:00:00+03:00")).toBe("1 Dec 2026");

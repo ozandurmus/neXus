@@ -53,12 +53,16 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
     }
 
     private static Settings selectSettings(DSLContext dsl) {
-        return dsl.fetchOptional("select enabled, shadow_until, updated_at, updated_by, p2_enabled from log_detection_settings "
-                + "where settings_id = 'default'")
+        return dsl.fetchOptional("select enabled, shadow_until, updated_at, updated_by, p2_enabled, notify_critical, "
+                + "fleet_finding_min_devices, budget_median_device_week, budget_p95_device_week, budget_fleet_day "
+                + "from log_detection_settings where settings_id = 'default'")
                 .map(r -> new Settings(Boolean.TRUE.equals(r.get("enabled", Boolean.class)), instant(r, "shadow_until"),
                         instant(r, "updated_at"), r.get("updated_by", String.class),
-                        Boolean.TRUE.equals(r.get("p2_enabled", Boolean.class))))
-                .orElse(new Settings(false, null, null, null, false));
+                        Boolean.TRUE.equals(r.get("p2_enabled", Boolean.class)),
+                        Boolean.TRUE.equals(r.get("notify_critical", Boolean.class)),
+                        new Tuning(r.get("fleet_finding_min_devices", Integer.class), r.get("budget_median_device_week", Integer.class),
+                                r.get("budget_p95_device_week", Integer.class), r.get("budget_fleet_day", Integer.class))))
+                .orElse(new Settings(false, null, null, null, false, false));
     }
 
     /** The P1 switch and shadow period only: the P2 switch keeps its stored value (one statement, no read-then-write). */
@@ -74,7 +78,7 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
         });
     }
 
-    /** Both switches in one audited statement on the one settings row (the V272 audit trigger records it). */
+    /** Both switches in one audited statement on the one settings row (the V272 audit trigger records it); the notification switch keeps its value. */
     @Override
     public Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil, boolean p2Enabled) {
         return audited.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
@@ -86,6 +90,49 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                     actorFingerprint, p2Enabled);
             return selectSettings(dsl);
         });
+    }
+
+    /** All three switches in one audited statement on the one settings row (the V272 audit trigger records it). */
+    @Override
+    public Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil, boolean p2Enabled,
+            boolean notifyCritical) {
+        return audited.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
+            dsl.execute("insert into log_detection_settings(settings_id, enabled, shadow_until, updated_at, updated_by, p2_enabled, "
+                    + "notify_critical) values ('default', {0}, {1}, now(), {2}, {3}, {4}) on conflict (settings_id) do update set "
+                    + "enabled = excluded.enabled, shadow_until = excluded.shadow_until, updated_at = now(), "
+                    + "updated_by = excluded.updated_by, p2_enabled = excluded.p2_enabled, "
+                    + "notify_critical = excluded.notify_critical", enabled,
+                    shadowUntil == null ? null : OffsetDateTime.ofInstant(shadowUntil, java.time.ZoneOffset.UTC),
+                    actorFingerprint, p2Enabled, notifyCritical);
+            return selectSettings(dsl);
+        });
+    }
+
+    /** The four tuning numbers in one audited statement on the one settings row (the V272 audit trigger records it). */
+    @Override
+    public Settings writeTuning(String actorFingerprint, Tuning tuning) {
+        return audited.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
+            dsl.execute("insert into log_detection_settings(settings_id, updated_at, updated_by, fleet_finding_min_devices, "
+                    + "budget_median_device_week, budget_p95_device_week, budget_fleet_day) values ('default', now(), {0}, {1}, {2}, {3}, {4}) "
+                    + "on conflict (settings_id) do update set updated_at = now(), updated_by = excluded.updated_by, "
+                    + "fleet_finding_min_devices = excluded.fleet_finding_min_devices, "
+                    + "budget_median_device_week = excluded.budget_median_device_week, "
+                    + "budget_p95_device_week = excluded.budget_p95_device_week, budget_fleet_day = excluded.budget_fleet_day",
+                    actorFingerprint, tuning.fleetFindingMinDevices(), tuning.budgetMedianDeviceWeek(), tuning.budgetP95DeviceWeek(),
+                    tuning.budgetFleetDay());
+            return selectSettings(dsl);
+        });
+    }
+
+    @Override
+    public List<FindingRow> findingsOfMarkers(Collection<String> markerIds, LocalDate sinceDay, int limit, int offset) {
+        if (markerIds == null || markerIds.isEmpty()) return List.of();
+        int bounded = Math.max(1, Math.min(limit, 1000));
+        return transactions.inTransaction(dsl -> dsl.fetch("select " + FINDING_COLUMNS + " from log_finding f "
+                + "where phase = 'P1' and marker_id = any(string_to_array({0}, ',')) and window_day >= cast({1} as date) "
+                + "order by window_day desc, finding_id limit {2} offset {3}",
+                String.join(",", markerIds), sinceDay.toString(), bounded, Math.max(0, offset))
+                .map(JooqLogDetectionRepository::finding));
     }
 
     @Override

@@ -367,7 +367,9 @@ describe("ScriptExecutionPanel list, empty, error, restricted, and runner availa
   it("renders error state with Retry on 503 and RestrictedPanel on 403", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ message: "Database offline" }), { status: 503 })),
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ message: "Database offline" }), { status: 503 })),
+      ),
     );
     const first = renderWithSession(OPERATOR_SESSION);
     expect(await screen.findByText("Could not load scripts.")).toBeInTheDocument();
@@ -377,7 +379,9 @@ describe("ScriptExecutionPanel list, empty, error, restricted, and runner availa
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 })),
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 })),
+      ),
     );
     renderWithSession(OPERATOR_SESSION);
     expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();
@@ -1244,5 +1248,157 @@ describe("Run now, run history, audited output download, RBAC gating, and AIView
     expect(within(runDetail).queryByTestId("script-run-output-tail")).toBeNull();
     expect(within(runDetail).queryByRole("button", { name: /Download run output/i })).toBeNull();
     expect(within(runDetail).getByTestId("script-output-gated-note")).toHaveTextContent(/masked inspection mode/i);
+  });
+});
+
+describe("Unknown file extension: accepted when the operator names the kind (PO 2026-11-18)", () => {
+  function stubScriptApi(onPost: (url: string, payload: Record<string, unknown>) => void, script: ScriptSummary | null) {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method ?? "GET";
+        const detail = script ? { ...script, can_write: true, can_run: true, can_read_output: true, runner_available: true, run_as_options: RUN_AS_OPTIONS } : null;
+        if (url === "/session/status") {
+          return Promise.resolve(new Response(JSON.stringify({ csrf_token: "csrf-1" }), { status: 200 }));
+        }
+        if (url === "/api/v2/scripts" && method === "GET") {
+          return Promise.resolve(
+            new Response(
+              JSON.stringify({
+                scripts: script ? [script] : [],
+                can_write: true,
+                can_run: true,
+                can_read_output: true,
+                runner_available: true,
+                run_as_options: RUN_AS_OPTIONS,
+                schedule_zone: "Europe/Istanbul",
+              }),
+              { status: 200 },
+            ),
+          );
+        }
+        if (script && url === `/api/v2/scripts/${script.script_id}` && method === "GET") {
+          return Promise.resolve(new Response(JSON.stringify(detail), { status: 200 }));
+        }
+        if (script && url === `/api/v2/scripts/${script.script_id}/runs` && method === "GET") {
+          return Promise.resolve(new Response(JSON.stringify({ script_id: script.script_id, runs: [] }), { status: 200 }));
+        }
+        if (url === "/credentials") {
+          return Promise.resolve(new Response(JSON.stringify({ credentials: SAMPLE_CREDENTIALS }), { status: 200 }));
+        }
+        if (method === "POST") {
+          onPost(url, JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>);
+          return Promise.resolve(new Response(JSON.stringify(script ?? CLEAN_SCRIPT), { status: 201 }));
+        }
+        return Promise.resolve(new Response("{}", { status: 200 }));
+      }),
+    );
+  }
+
+  it("create dialog: an unknown extension shows the caption, keeps the kind select enabled and submits kind and file_name", async () => {
+    const posts: { url: string; payload: Record<string, unknown> }[] = [];
+    stubScriptApi((url, payload) => posts.push({ url, payload }), null);
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    await screen.findByText("No scripts registered yet");
+    fireEvent.click(screen.getAllByRole("button", { name: "New script" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "New script" });
+
+    // code editor: run.v2
+    fireEvent.change(within(dialog).getByLabelText(/File name/i), { target: { value: "run.v2" } });
+    fireEvent.change(within(dialog).getByLabelText(/Script code/i), { target: { value: "echo ok\n" } });
+    expect(within(dialog).getByTestId("unknown-extension-caption")).toHaveTextContent(
+      "The extension .v2 is not a script extension: the kind you choose decides how the script runs.",
+    );
+    expect(dialog.querySelector(".MuiAlert-colorError, .MuiAlert-standardError")).toBeNull();
+    expect(within(dialog).getByRole("combobox", { name: "Kind" })).not.toHaveAttribute("aria-disabled", "true");
+    fireEvent.mouseDown(within(dialog).getByRole("combobox", { name: "Kind" }));
+    fireEvent.click(within(await screen.findByRole("listbox")).getByRole("option", { name: /Bash 5/i }));
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save script" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save script" }));
+    await waitFor(() => expect(posts.length).toBe(1));
+    expect(posts[0].url).toBe("/api/v2/scripts");
+    expect(posts[0].payload).toMatchObject({ name: "run", file_name: "run.v2", kind: "bash", body: "echo ok\n" });
+  });
+
+  it("create dialog: an uploaded backup.txt is read normally and sent with the chosen kind", async () => {
+    const posts: Record<string, unknown>[] = [];
+    stubScriptApi((_url, payload) => posts.push(payload), null);
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    await screen.findByText("No scripts registered yet");
+    fireEvent.click(screen.getAllByRole("button", { name: "New script" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "New script" });
+    fireEvent.click(within(dialog).getByRole("radio", { name: "File upload" }));
+    const file = new File(["#!/bin/sh\necho ok\n"], "backup.txt", { type: "text/plain" });
+    fireEvent.change(within(dialog).getByLabelText("Script file"), { target: { files: [file] } });
+    expect(await within(dialog).findByTestId("unknown-extension-caption")).toHaveTextContent(/The extension \.txt is not a script extension/);
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save script" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save script" }));
+    await waitFor(() => expect(posts.length).toBe(1));
+    expect(posts[0]).toMatchObject({
+      name: "backup",
+      file_name: "backup.txt",
+      kind: "sh",
+      content_base64: btoa("#!/bin/sh\necho ok\n"),
+    });
+  });
+
+  it("create dialog: .bat, .cmd and .ps1 keep their alerts and block Save; a known extension shows no caption", async () => {
+    stubScriptApi(() => undefined, null);
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    await screen.findByText("No scripts registered yet");
+    fireEvent.click(screen.getAllByRole("button", { name: "New script" })[0]);
+    const dialog = await screen.findByRole("dialog", { name: "New script" });
+    fireEvent.change(within(dialog).getByLabelText(/Script code/i), { target: { value: "echo ok\n" } });
+    for (const [file, testId] of [
+      ["a.bat", "bat-cmd-refusal"],
+      ["a.cmd", "bat-cmd-refusal"],
+      ["a.ps1", "ps1-refusal"],
+    ] as const) {
+      fireEvent.change(within(dialog).getByLabelText(/File name/i), { target: { value: file } });
+      expect(within(dialog).getByTestId(testId)).toBeInTheDocument();
+      expect(within(dialog).queryByTestId("unknown-extension-caption")).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Save script" })).toBeDisabled();
+    }
+    fireEvent.change(within(dialog).getByLabelText(/File name/i), { target: { value: "a.sh" } });
+    expect(within(dialog).queryByTestId("unknown-extension-caption")).toBeNull();
+    expect(within(dialog).queryByTestId("bat-cmd-refusal")).toBeNull();
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save script" })).toBeEnabled());
+  });
+
+  it("new-version form: an unknown extension shows the caption naming the script kind and submits the fixed kind", async () => {
+    const posts: { url: string; payload: Record<string, unknown> }[] = [];
+    stubScriptApi((url, payload) => posts.push({ url, payload }), CLEAN_SCRIPT);
+    renderWithSession(SECURITY_ADMIN_SESSION);
+    await screen.findByRole("table", { name: "Scripts table" });
+    await waitFor(() => expect(screen.getByRole("button", { name: "New version" })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "New version" }));
+    const dialog = await screen.findByRole("dialog", { name: /Upload new version · nightly-health-export/ });
+
+    fireEvent.change(within(dialog).getByLabelText("New version code"), { target: { value: "echo v2\n" } });
+    fireEvent.change(within(dialog).getByLabelText(/File name/i), { target: { value: "v2.txt" } });
+    expect(within(dialog).getByTestId("unknown-extension-caption")).toHaveTextContent(
+      "The extension .txt is not a script extension: the kind of this script (sh) decides how the version runs.",
+    );
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save v2" })).toBeEnabled());
+
+    // .bat, .cmd and .ps1 stay refused
+    for (const [file, testId] of [
+      ["x.bat", "bat-cmd-refusal"],
+      ["x.cmd", "bat-cmd-refusal"],
+      ["x.ps1", "ps1-refusal"],
+    ] as const) {
+      fireEvent.change(within(dialog).getByLabelText(/File name/i), { target: { value: file } });
+      expect(within(dialog).getByTestId(testId)).toBeInTheDocument();
+      expect(within(dialog).queryByTestId("unknown-extension-caption")).toBeNull();
+      expect(within(dialog).getByRole("button", { name: "Save v2" })).toBeDisabled();
+    }
+
+    fireEvent.change(within(dialog).getByLabelText(/File name/i), { target: { value: "v2.txt" } });
+    await waitFor(() => expect(within(dialog).getByRole("button", { name: "Save v2" })).toBeEnabled());
+    fireEvent.click(within(dialog).getByRole("button", { name: "Save v2" }));
+    await waitFor(() => expect(posts.length).toBe(1));
+    expect(posts[0].url).toBe(`/api/v2/scripts/${CLEAN_SCRIPT.script_id}/versions`);
+    expect(posts[0].payload).toMatchObject({ kind: "sh", file_name: "v2.txt", body: "echo v2\n" });
   });
 });

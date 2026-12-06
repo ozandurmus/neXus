@@ -241,6 +241,7 @@ public final class PolicyPrivacy {
         }
         if (key.equals("kind")) return Set.of("one-time", "recurring", "unknown").contains(text) ? text : "unknown";
         if (key.equals("timeStatus")) return Set.of("always", "active", "expired", "upcoming", "unknown").contains(text) ? text : "unknown";
+        if (key.equals("timeStatusReason")) return PolicyQueryService.TIME_STATUS_REASON_ZONE.equals(text) ? text : "UNKNOWN";
         if (key.equals("changeType")) return Set.of("added", "removed", "modified").contains(text) ? text : "UNKNOWN";
         if (key.equals("ruleType")) return Set.of("universal", "interzone", "intrazone").contains(text) ? text : "UNKNOWN";
         if (Set.of("from", "to", "source-user", "category").contains(key) && text.equals("any")) return text;

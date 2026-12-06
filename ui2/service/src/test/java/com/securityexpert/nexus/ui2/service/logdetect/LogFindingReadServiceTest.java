@@ -294,6 +294,36 @@ class LogFindingReadServiceTest {
     }
 
     @Test
+    void theCriticalNotificationSwitchIsOffByDefaultRoundTripsAndAMissingFieldKeepsTheStoredValue() {
+        assertEquals(false, service.settings().get("notify_critical"), "off by default");
+        var on = service.updateSettings("actor", Map.of("notify_critical", true));
+        assertTrue(on.isOk());
+        assertEquals(true, on.body().get("notify_critical"));
+        assertEquals(true, service.settings().get("notify_critical"));
+        // A later write that does not name the field keeps it (the patch field is optional), for every write shape.
+        assertEquals(true, service.updateSettings("actor", Map.of("enabled", true)).body().get("notify_critical"));
+        assertEquals(true, service.updateSettings("actor", Map.of("enabled", true, "shadow_days", 3)).body().get("notify_critical"));
+        assertEquals(true, service.updateSettings("actor", Map.of("p2_enabled", false)).body().get("notify_critical"));
+        // The notification switch does not move the P1 or P2 switch.
+        var off = service.updateSettings("actor", Map.of("notify_critical", false));
+        assertEquals(false, off.body().get("notify_critical"));
+        assertEquals(true, off.body().get("enabled"));
+        assertEquals(false, off.body().get("p2_enabled"));
+    }
+
+    @Test
+    void aNonBooleanCriticalNotificationSwitchIsRefusedWithTheExistingValidationWordsAndWritesNothing() {
+        for (Object bad : new Object[] {"yes", 1, "true", 0.5}) {
+            var refused = service.updateSettings("actor", Map.of("notify_critical", bad)).refusal();
+            assertEquals(400, refused.status());
+            assertEquals("LOG_DETECTION_SETTINGS_INVALID", refused.code());
+            assertEquals("notify_critical: must be true or false", refused.message());
+        }
+        assertEquals(false, service.settings().get("notify_critical"));
+        assertEquals(403, service.updateSettings(null, Map.of("notify_critical", true)).refusal().status());
+    }
+
+    @Test
     @SuppressWarnings("unchecked")
     void theDetailCarriesThePeerLineAndTheListDoesNot() {
         String id = "a".repeat(32);

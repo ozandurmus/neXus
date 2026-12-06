@@ -214,7 +214,8 @@ public final class PolicyHygiene {
                 String timeStatus = time.status(); boolean expiring = time.expiring();
                 if (timeStatus.equals("expired")) findings.add(finding("expired", "LOW", "Stored schedule has expired."));
                 else if (expiring) findings.add(finding("expired", "LOW", "Stored schedule expires within 14 days."));
-                else if (timeStatus.equals("unknown")) findings.add(unknown("Schedule evidence is incomplete."));
+                // A readable schedule whose only open question is the device time zone is not incomplete evidence (Q19 option A): the finding list is what it was before the zone rule.
+                else if (timeStatus.equals("unknown") && !time.zoneUnknown()) findings.add(unknown("Schedule evidence is incomplete."));
                 if (broad.get("level").equals("Unknown")) findings.add(unknown("Permissiveness cannot be established from resolved selectors."));
                 else if (!broad.get("level").equals("Low")) {
                     var reasons = (List<?>) broad.get("reasons");

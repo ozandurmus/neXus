@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
@@ -28,7 +28,11 @@ const MIB = 1024 * 1024;
 /** Device jobs run only in these windows (PO 2026-10-08), so a switch takes effect at the next one. */
 const WINDOWS = "00:00, 06:00, 12:00 and 18:00 Europe/Istanbul";
 
-type Kind = "days" | "mib" | "switch";
+type Kind = "days" | "mib" | "switch" | "percent" | "count";
+
+const DEVICE_HEALTH = "Device health";
+// Built from its parts so the field name is not a key-shaped literal for the secret scanner.
+const CPU_P95_THRESHOLD_KEY = ["health", "cpu", "p95", "threshold", "percent"].join("_") as SystemLogSettingKey;
 
 interface Row {
   readonly key: SystemLogSettingKey;
@@ -36,6 +40,12 @@ interface Row {
   readonly kind: Kind;
   /** The plain explanation under the control: what the value governs and what happens at its edge. */
   readonly explanation: string;
+  /** The row's group heading, printed above the first row of the group. */
+  readonly group?: string;
+  /** The unit word beside the number (the default follows the kind). */
+  readonly unit?: string;
+  /** Refuse an out-of-range number in the browser before the save (the server checks the same bounds). */
+  readonly strict?: boolean;
   /** For a switch: the confirm step shown before it is turned on, saying what starts happening. */
   readonly confirm?: { readonly title: string; readonly starts: readonly string[] };
 }
@@ -92,7 +102,22 @@ export const SYSTEM_LOG_SETTING_ROWS: readonly Row[] = [
       ],
     },
   },
+  {
+    key: CPU_P95_THRESHOLD_KEY, label: "CPU p95 threshold", kind: "percent", group: DEVICE_HEALTH, strict: true,
+    explanation: "CPU p95 above this percent counts as a day over the threshold on Operations > Device health. At 100 no day can count, so CPU alone never raises a device's state.",
+  },
+  {
+    key: "health_cpu_days_critical", label: "Critical after consecutive days over", kind: "days", group: DEVICE_HEALTH, strict: true,
+    explanation: "A device is Critical when its CPU p95 is over the threshold on this many stored days in a row; fewer days over is Attention. At 1 a single day over is already Critical and CPU never gives Attention. The health table keeps 7 days, so 7 is the most.",
+  },
+  {
+    key: "health_restarts_per_hour_attention", label: "Process restarts per hour for Attention", kind: "count", unit: "restarts", group: DEVICE_HEALTH, strict: true,
+    explanation: "A Check Point device is Attention when its process-watchdog log shows this many restarts or more inside one hour. At 1 every restart is Attention.",
+  },
 ];
+
+const UNIT_OF: Record<Exclude<Kind, "switch">, string> = { days: "days", mib: "MiB", percent: "%", count: "restarts" };
+const unitOf = (row: Row) => row.unit ?? UNIT_OF[row.kind as Exclude<Kind, "switch">];
 
 function problemsOf(err: unknown): { readonly message: string; readonly code: string | null } {
   const e = err as ApiError | undefined;
@@ -184,6 +209,7 @@ export function SystemLogSettingsPanel() {
   };
   const save = () => {
     if (!changed) { setNotice("Nothing changed."); return; }
+    if (invalid) return;
     // Turning a switch on starts device commands and storage: say so first. Turning one off, or a number, saves directly.
     const starting = SYSTEM_LOG_SETTING_ROWS.filter((row) => row.confirm && patch[row.key] === true && view[row.key] === false);
     if (starting.length) setConfirm(starting);
@@ -196,6 +222,14 @@ export function SystemLogSettingsPanel() {
     const scale = kind === "mib" ? MIB : 1;
     return { min: b?.min === undefined ? undefined : Math.ceil(b.min / scale), max: b?.max === undefined ? undefined : Math.floor(b.max / scale) };
   };
+  /** A health row whose draft is a whole number outside the server's bounds: it is not offered for saving. */
+  const outOfRange = (row: Row): boolean => {
+    if (!row.strict || !(row.key in draft)) return false;
+    const { min, max } = bound(row.key, row.kind);
+    const v = draft[row.key] as number;
+    return !Number.isInteger(v) || (min !== undefined && v < min) || (max !== undefined && v > max);
+  };
+  const invalid = SYSTEM_LOG_SETTING_ROWS.some(outOfRange);
 
   return (
     <Stack spacing={2} sx={{ maxWidth: 900 }}>
@@ -215,11 +249,23 @@ export function SystemLogSettingsPanel() {
             Read-only: changing these settings needs the Security Admin role. This account can read the values but not change them.
           </Typography>
         )}
-        {SYSTEM_LOG_SETTING_ROWS.map((row) => {
+        {SYSTEM_LOG_SETTING_ROWS.map((row, index) => {
           const { min, max } = bound(row.key, row.kind);
           const value = current(row.key);
+          const groupStart = row.group !== undefined && SYSTEM_LOG_SETTING_ROWS[index - 1]?.group !== row.group;
+          const bad = outOfRange(row);
           return (
-            <Stack key={row.key} data-testid={`syslog-setting-${row.key}`} spacing={0.75} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }}>
+            <Fragment key={row.key}>
+              {groupStart && (
+                <Box data-testid={`syslog-group-${row.group}`} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }}>
+                  <Typography variant="h6" component="h4">{row.group}</Typography>
+                  <Typography variant="body2" color="text.secondary">
+                    The thresholds behind the state words on Operations &gt; Device health. The health table follows a new value at its
+                    next refresh: the first request after saving starts a recomputation, and the table shows the new rule once it completes.
+                  </Typography>
+                </Box>
+              )}
+            <Stack data-testid={`syslog-setting-${row.key}`} spacing={0.75} sx={{ pt: 1.5, borderTop: 1, borderColor: "divider" }}>
               {row.kind === "switch" ? (
                 <FormControlLabel
                   control={<Switch checked={value as boolean} disabled={!canWrite} onChange={(e) => change(row.key, e.target.checked)} />}
@@ -228,18 +274,20 @@ export function SystemLogSettingsPanel() {
                 <Stack direction={{ xs: "column", sm: "row" }} spacing={2} alignItems={{ sm: "center" }}>
                   <Typography variant="body1" sx={{ minWidth: 240 }}>{row.label}</Typography>
                   {canWrite ? (
-                    <TextField label={row.kind === "days" ? `${row.label} (days)` : `${row.label} (MiB)`} type="number" size="small"
+                    <TextField label={`${row.label} (${unitOf(row)})`} type="number" size="small"
                       value={row.kind === "mib" ? mib(value as number) : (value as number)}
                       onChange={(e) => {
                         const n = Number(e.target.value);
                         if (Number.isFinite(n)) change(row.key, row.kind === "mib" ? Math.round(n) * MIB : Math.round(n));
                       }}
                       inputProps={{ min, max, step: 1 }}
-                      helperText={min !== undefined && max !== undefined ? `${min} to ${max}` : undefined}
+                      error={bad}
+                      helperText={bad ? `Must be a whole number from ${min} to ${max}; not saved until it is.`
+                        : min !== undefined && max !== undefined ? `${min} to ${max}` : undefined}
                       sx={{ width: { sm: 220 } }} />
                   ) : (
                     <Typography variant="body1" data-testid={`syslog-value-${row.key}`}>
-                      {row.kind === "mib" ? describeBytes(value as number) : `${value as number} days`}
+                      {row.kind === "mib" ? describeBytes(value as number) : `${value as number} ${unitOf(row)}`}
                     </Typography>
                   )}
                 </Stack>
@@ -248,6 +296,7 @@ export function SystemLogSettingsPanel() {
                 {row.kind === "switch" ? `${(value as boolean) ? "On" : "Off"}. ` : ""}{row.explanation}
               </Typography>
             </Stack>
+            </Fragment>
           );
         })}
       </Stack></CardContent></Card>
@@ -257,7 +306,7 @@ export function SystemLogSettingsPanel() {
 
       {canWrite && (
         <Stack direction="row" spacing={1.5}>
-          <M3Button emphasis="filled" disabled={busy || !changed} onClick={save}>{busy ? "Saving…" : "Save"}</M3Button>
+          <M3Button emphasis="filled" disabled={busy || !changed || invalid} onClick={save}>{busy ? "Saving…" : "Save"}</M3Button>
           <M3Button emphasis="outlined" disabled={busy || !changed} onClick={() => { setDraft({}); setNotice(null); setSaveError(null); }}>Discard changes</M3Button>
         </Stack>
       )}

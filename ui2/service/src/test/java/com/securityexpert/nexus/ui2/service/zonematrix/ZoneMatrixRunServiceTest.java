@@ -722,11 +722,13 @@ class ZoneMatrixRunServiceTest {
             @Override public PolicyQueryService getIfAvailable() { return null; }
             @Override public PolicyQueryService getIfUnique() { return null; }
         };
+        var settings = new ZoneMatrixSettingsService(new FakeZoneMatrixSettingsRepository(java.time.Clock.systemUTC()),
+                java.time.Clock.systemUTC());
         assertThrows(IllegalArgumentException.class,
-                () -> config.zoneMatrixRunService(runs, m.versions, emptyPolicies, 30L, 0L));
+                () -> config.zoneMatrixRunService(runs, m.versions, emptyPolicies, settings, 30L, 0L));
         assertThrows(IllegalArgumentException.class,
-                () -> config.zoneMatrixRunService(runs, m.versions, emptyPolicies, 30L, -5L));
-        ZoneMatrixRunService wired = config.zoneMatrixRunService(runs, m.versions, emptyPolicies, 30L, 512L);
+                () -> config.zoneMatrixRunService(runs, m.versions, emptyPolicies, settings, 30L, -5L));
+        ZoneMatrixRunService wired = config.zoneMatrixRunService(runs, m.versions, emptyPolicies, settings, 30L, 512L);
         services.add(wired);
         assertEquals(ZoneMatrixRunService.DEFAULT_HEAP_CEILING_BYTES, wired.heapCeilingBytes());
     }

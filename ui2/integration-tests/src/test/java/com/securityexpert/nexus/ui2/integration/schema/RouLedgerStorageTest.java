@@ -197,8 +197,9 @@ class RouLedgerStorageTest {
             while (rs.next()) columns.add(rs.getString(1));
         }
         // The only non-scalar columns: the invalid-reason counts (JSONB, CHECKed) and the sealed value set (ciphertext, wrapped key).
-        assertEquals(List.of("rou_ledger_upload.invalid_by_reason:jsonb", "rou_ledger_value_set.sealed_payload:bytea",
-                "rou_ledger_value_set.wrapped_data_key:bytea"),
+        // rou_ledger_settings.max_rows is a bigint whose name ends in "rows": the upload limit in rows (a CHECKed number, V316), not a row.
+        assertEquals(List.of("rou_ledger_settings.max_rows:bigint", "rou_ledger_upload.invalid_by_reason:jsonb",
+                "rou_ledger_value_set.sealed_payload:bytea", "rou_ledger_value_set.wrapped_data_key:bytea"),
                 columns.stream().sorted().toList());
     }
 

@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.zonematrix;
 
+import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -13,7 +14,9 @@ import jakarta.servlet.http.HttpServletRequest;
 import java.time.Instant;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.Optional;
 import java.util.function.Supplier;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
@@ -36,8 +39,17 @@ public final class ZoneMatrixController {
     private final RbacEvaluator rbac;
     private final ActionRegistry actions;
 
+    private final ZoneMatrixSettingsService settings;
+
+    /** Without the settings service the two settings routes answer 503; nothing else changes. */
     public ZoneMatrixController(ZoneMatrixService service, ZoneMatrixRunService runs, RbacEvaluator rbac, ActionRegistry actions) {
-        this.service = service; this.runs = runs; this.rbac = rbac; this.actions = actions;
+        this(service, runs, rbac, actions, null);
+    }
+
+    @Autowired
+    public ZoneMatrixController(ZoneMatrixService service, ZoneMatrixRunService runs, RbacEvaluator rbac, ActionRegistry actions,
+            ZoneMatrixSettingsService settings) {
+        this.service = service; this.runs = runs; this.rbac = rbac; this.actions = actions; this.settings = settings;
     }
 
     public record ZoneRequest(Long revision, String name, String description, String role, java.util.List<String> blocks) {}
@@ -232,6 +244,61 @@ public final class ZoneMatrixController {
                     !masked && permitted(request, ActionRegistry.POLICY_READ));
             return with(ZoneMatrixSummaryView.project(runs.storedSummary(), labels, query), request);
         });
+    }
+
+    /**
+     * The snapshot staleness threshold setting (contract 5.9, 6.2 item 9, Amendment 2026-11-23; PO rule 2026-12-02): the stored
+     * hours (or {@code null} = the interim 24 h), the interim default, the allowed range, the label the summary would print
+     * and {@code can_set}, whether the caller holds security_admin. {@code settings} is a literal path, so it is never read as
+     * an id. The masked persona reads it too (it carries no policy or device data).
+     */
+    @GetMapping("/api/v2/zone-matrix/settings")
+    public ResponseEntity<?> settings(HttpServletRequest request) {
+        return run(() -> {
+            ZoneMatrixSettingsService store = settingsService();
+            Map<String, Object> out = new LinkedHashMap<>(ZoneMatrixSettingsService.describe(readSettings(store)));
+            out.put("can_set", canSet(request));
+            return with(out, request);
+        });
+    }
+
+    /**
+     * Sets the staleness threshold: {@code {"staleness_hours": N}} with N from 1 to 720, or {@code null} to clear back to the
+     * interim 24 h. security_admin only (a compliance_admin passes the gate action but not this check) and never the masked
+     * persona. A value outside the range or not an integer is refused with the range in the words; the same value is a no-op
+     * 200. The audit row is written by the table's trigger.
+     */
+    @PutMapping("/api/v2/zone-matrix/settings")
+    public ResponseEntity<?> putSettings(@RequestBody(required = false) Map<String, Object> body, HttpServletRequest request) {
+        return run(() -> {
+            writable(request);
+            if (!canSet(request)) throw new Refused(403, "SECURITY_ADMIN_REQUIRED", "the staleness threshold is set by a security_admin");
+            ZoneMatrixSettingsService store = settingsService();
+            if (body == null || !body.containsKey(ZoneMatrixSettingsService.FIELD) || body.size() != 1)
+                throw new Refused(400, "INVALID_STALENESS_HOURS", ZoneMatrixSettingsService.RANGE_WORDS);
+            Map<String, Object> out = new LinkedHashMap<>(store.set(actor(request), body.get(ZoneMatrixSettingsService.FIELD)));
+            out.put("can_set", true);
+            return with(out, request);
+        });
+    }
+
+    private ZoneMatrixSettingsService settingsService() {
+        if (settings == null) throw new Refused(503, "SETTINGS_UNAVAILABLE", "the zone matrix settings are not available");
+        return settings;
+    }
+
+    private static ZoneMatrixSettingsService.View readSettings(ZoneMatrixSettingsService store) {
+        try {
+            return store.read();
+        } catch (RuntimeException e) {
+            throw new Refused(503, "SETTINGS_UNAVAILABLE", "the zone matrix settings could not be read");
+        }
+    }
+
+    /** security_admin (a real binding or root); never the masked persona. */
+    private boolean canSet(HttpServletRequest request) {
+        return !masked(request)
+                && rbac.evaluate(actor(request), Optional.of(RoleToken.SECURITY_ADMIN), Instant.now()).outcome().proceeds();
     }
 
     /**

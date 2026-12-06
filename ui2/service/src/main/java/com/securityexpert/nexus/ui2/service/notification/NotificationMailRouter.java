@@ -64,7 +64,8 @@ final class NotificationMailRouter {
 
     /** Section order of a combined mail, most severe first; a type not listed follows in route order. */
     static final List<String> COMBINED_ORDER = List.of("backup_failure", "job_failure", "device_health",
-            "device_crash_file", "compliance_regression", "security_scan", "backup_size_anomaly", "login_security",
+            "device_crash_file", "compliance_regression", "security_scan", "backup_size_anomaly", "log_finding_critical",
+            "login_security",
             "config_change", "admin_event");
 
     /** One due type of a cycle: its recipients and the batch whose watermark moves only when a mail carried it. */
@@ -353,6 +354,28 @@ final class NotificationMailRouter {
                     String summary = safe(identity.text(r.get("summary", String.class)));
                     lines.add(detectedAt + "  " + device + "  " + deviationClass + ": " + summary + "  /backups");
                     structuredRows.add(List.of(detectedAt.toString(), device, safe(deviationClass), summary, "/backups"));
+                }
+            }
+            case "log_finding_critical" -> {
+                // One row per announced card (LogCriticalFindingNotifier writes the state row after its send): the value
+                // carries the device id, the closed card id, the counts and the device-local times; the route watermark
+                // is the state row's updated_at. Never a log line, a template text or an address.
+                rows = dsl.fetch("select key, value, updated_at from notification_state where key like {0} and updated_at > {1} "
+                        + "order by updated_at, key limit " + NotificationMailTemplate.MAX_ROWS,
+                        LogCriticalFindingNotifier.STATE_KEY_PREFIX + "%", Timestamp.from(from));
+                for (Record r : rows) {
+                    Instant announcedAt = at(r, "updated_at");
+                    newestTime = max(newestTime, announcedAt);
+                    LogCriticalFindingNotifier.Notice notice = LogCriticalFindingNotifier.Notice.parse(r.get("value", String.class));
+                    if (notice == null) continue;
+                    Record device = dsl.fetchOne("select device_id, coalesce(observed_hostname, device_id) as device_name, "
+                            + "observed_hostname from devices where device_id = {0}", notice.deviceId());
+                    String label = device == null ? LogCriticalFindingNotifier.UNRESOLVED_DEVICE + " (finding "
+                            + notice.findingId() + ")" : safe(identity.device(device, "device_id"));
+                    lines.add(announcedAt + "  " + label + "  " + notice.cardId() + "  " + notice.severity() + "  "
+                            + notice.count() + " line(s)  first " + notice.first() + "  last " + notice.last());
+                    structuredRows.add(List.of(announcedAt.toString(), label, notice.cardId(), notice.severity(),
+                            Long.toString(notice.count()), notice.first(), notice.last()));
                 }
             }
             case "compliance_regression" -> {

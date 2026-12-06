@@ -31,17 +31,33 @@ public interface SystemLogCollectionRepository {
 
     /**
      * The typed settings row (sections 5.3, 2.3, 8.3): retention days, per-device caps, the management-server switch and
-     * the spike-data switch. The two-value constructor keeps the other columns at their V160 defaults.
+     * the spike-data switch, plus the three Device health thresholds of Operations &gt; System health (PO rule
+     * 2026-12-02: an operational value an operator may change is a setting). The two-value and the eight-value
+     * constructors keep the other columns at their defaults, which equal the constants they replaced.
      */
     record Settings(int rawRetentionDays, boolean includeManagementServers, long deviceCapBytes, int hcpRetentionDays,
-            int spikeDataRetentionDays, long spikeDataCapBytes, int ledgerRetentionDays, boolean spikeDataEnabled) {
+            int spikeDataRetentionDays, long spikeDataCapBytes, int ledgerRetentionDays, boolean spikeDataEnabled,
+            int healthCpuP95ThresholdPercent, int healthCpuDaysCritical, int healthRestartsPerHourAttention) {
         public static final long DEFAULT_DEVICE_CAP_BYTES = 2L * 1024 * 1024 * 1024;
         public static final long DEFAULT_SPIKE_DATA_CAP_BYTES = 512L * 1024 * 1024;
+        /** CPU p95 above this percent counts as a day over the threshold (V-health default; was a constant of the health service). */
+        public static final int DEFAULT_HEALTH_CPU_P95_THRESHOLD_PERCENT = 85;
+        /** This many consecutive stored days over the threshold make a device Critical. */
+        public static final int DEFAULT_HEALTH_CPU_DAYS_CRITICAL = 3;
+        /** This many process restarts in one hour make a device Attention. */
+        public static final int DEFAULT_HEALTH_RESTARTS_PER_HOUR_ATTENTION = 3;
         public static final Settings DEFAULTS = new Settings(30, false);
 
         public Settings(int rawRetentionDays, boolean includeManagementServers) {
             this(rawRetentionDays, includeManagementServers, DEFAULT_DEVICE_CAP_BYTES, 7, 30, DEFAULT_SPIKE_DATA_CAP_BYTES,
                     180, false);
+        }
+
+        public Settings(int rawRetentionDays, boolean includeManagementServers, long deviceCapBytes, int hcpRetentionDays,
+                int spikeDataRetentionDays, long spikeDataCapBytes, int ledgerRetentionDays, boolean spikeDataEnabled) {
+            this(rawRetentionDays, includeManagementServers, deviceCapBytes, hcpRetentionDays, spikeDataRetentionDays,
+                    spikeDataCapBytes, ledgerRetentionDays, spikeDataEnabled, DEFAULT_HEALTH_CPU_P95_THRESHOLD_PERCENT,
+                    DEFAULT_HEALTH_CPU_DAYS_CRITICAL, DEFAULT_HEALTH_RESTARTS_PER_HOUR_ATTENTION);
         }
     }
 

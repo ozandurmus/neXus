@@ -33,6 +33,7 @@ import com.securityexpert.nexus.ui2.persistence.device.CredentialReferenceReposi
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.EndpointRecord;
+import com.securityexpert.nexus.ui2.persistence.script.ScriptExecutionSettings;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptRecord;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptRepository;
 import com.securityexpert.nexus.ui2.persistence.script.ScriptRunRecord;
@@ -67,10 +68,17 @@ public final class ScriptExecutionService {
 
     /** Maximum script upload size: 10 MiB (10,485,760 bytes). */
     public static final int MAX_SCRIPT_BYTES = 10 * 1024 * 1024;
-    /** Raw-evidence retention for captured script_output artefacts and inline output_tail (contract sections 2, 4.3). */
-    public static final Duration OUTPUT_RETENTION = Duration.ofDays(30);
+    /**
+     * The contract default of the raw-evidence retention for captured script_output artefacts and inline output_tail
+     * (contract sections 2, 4 item 3): 30 days. Since the output retention became an operator setting (V310) this is the
+     * value a fresh install starts with and the value the service falls back to when the setting cannot be read; the live
+     * value is {@link #outputRetentionDays(Instant)}.
+     */
+    public static final int DEFAULT_OUTPUT_RETENTION_DAYS = ScriptExecutionSettings.DEFAULT_OUTPUT_RETENTION_DAYS;
+    /** How long a read of the stored retention is reused before the repository is asked again. */
+    static final Duration SETTINGS_CACHE_TTL = Duration.ofSeconds(60);
     public static final String RETENTION_ACTOR = "system:script_retention";
-    /** Refusal code of a download whose output is past {@link #OUTPUT_RETENTION} (HTTP 410). */
+    /** Refusal code of a download whose output is past the output retention (see {@link #outputRetentionDays(Instant)}) (HTTP 410). */
     public static final String OUTPUT_EXPIRED_CODE = "SCRIPT_OUTPUT_EXPIRED";
     /** Consecutive failing passes of one run's artefact delete before the first ERROR (PO 2026-11-30, B2 clause 3). */
     static final int RETENTION_STUCK_PASSES = 3;
@@ -218,6 +226,8 @@ public final class ScriptExecutionService {
     private final int maxScriptBytes;
     /** Consecutive failing retention passes per run id (artefact delete only); in memory, reset by a restart. */
     private final Map<String, Integer> deleteFailurePasses = new HashMap<>();
+    private volatile CachedRetention retentionCache;
+    private volatile boolean retentionReadFailureLogged;
     private volatile ScriptCredentialSource credentialSource;
     private volatile BooleanSupplier runnerTokenConfigured = () -> true;
 
@@ -762,9 +772,11 @@ public final class ScriptExecutionService {
         // Fail closed before the pruner runs: an output older than the retention is refused even when the artefact is
         // still stored (PO 2026-11-30, B2 clause 2; contract sections 2 and 4.3). 410 Gone: the output existed and is
         // permanently not served. No audit row is written, because no bytes are served.
-        if (expiredByRetention(run, clock.instant())) {
+        Instant downloadNow = clock.instant();
+        int retentionDays = outputRetentionDays(downloadNow);
+        if (expiredByRetention(run, downloadNow, retentionDays)) {
             return new OutputOutcome.Refused(410, OUTPUT_EXPIRED_CODE,
-                    "Run output is kept 30 days and this run's output has expired");
+                    "Run output is kept " + retentionDays + " days and this run's output has expired");
         }
         if (run.outputArtefactRef().isEmpty() || run.outputWrappedDataKey() == null) {
             return new OutputOutcome.Refused(404, "SCRIPT_OUTPUT_NOT_AVAILABLE",
@@ -792,15 +804,155 @@ public final class ScriptExecutionService {
     }
 
     /**
-     * True when the run's output is older than {@link #OUTPUT_RETENTION} at {@code now}: {@code finishedAt} is present and
-     * strictly before {@code now - 30 days}. A run without {@code finishedAt} is NOT treated as expired by this rule; it
-     * keeps the behaviour it had before (the pruner still clears it when it is terminal and old enough).
+     * True when the run's output is older than the stored output retention at {@code now} (see
+     * {@link #outputRetentionDays(Instant)}); see {@link #expiredByRetention(ScriptRunRecord, Instant, int)}.
      */
     public boolean expiredByRetention(ScriptRunRecord run, Instant now) {
         if (run == null || now == null || run.finishedAt().isEmpty()) {
             return false;
         }
-        return run.finishedAt().get().isBefore(now.minus(OUTPUT_RETENTION));
+        return expiredByRetention(run, now, outputRetentionDays(now));
+    }
+
+    /**
+     * True when {@code finishedAt} is present and strictly before {@code now - days}. Time and days are parameters, never
+     * read from a clock or a store here. A run without {@code finishedAt} is NOT treated as expired by this rule; it
+     * keeps the behaviour it had before (the pruner still clears it when it is terminal and old enough).
+     */
+    public static boolean expiredByRetention(ScriptRunRecord run, Instant now, int days) {
+        if (run == null || now == null || run.finishedAt().isEmpty()) {
+            return false;
+        }
+        return run.finishedAt().get().isBefore(now.minus(Duration.ofDays(days)));
+    }
+
+    /**
+     * The output retention in days at {@code now}: the stored setting (V310), read through the repository and reused for
+     * {@link #SETTINGS_CACHE_TTL}. Any read failure, a missing row or a value outside 1..365 falls back to the contract
+     * default of {@value #DEFAULT_OUTPUT_RETENTION_DAYS} days (fail to the contract default, never throw into a run list or
+     * a download) and is logged once until a read succeeds again.
+     */
+    public int outputRetentionDays(Instant now) {
+        CachedRetention cached = retentionCache;
+        if (cached != null && now != null && now.isBefore(cached.readAt.plus(SETTINGS_CACHE_TTL))
+                && !now.isBefore(cached.readAt)) {
+            return cached.days;
+        }
+        int days = readStoredRetentionDays();
+        retentionCache = new CachedRetention(now == null ? clock.instant() : now, days);
+        return days;
+    }
+
+    private int readStoredRetentionDays() {
+        try {
+            Optional<ScriptExecutionSettings> stored = scriptRepository.readExecutionSettings();
+            if (stored != null && stored.isPresent()
+                    && ScriptExecutionSettings.isAllowedDays(stored.get().outputRetentionDays())) {
+                retentionReadFailureLogged = false;
+                return stored.get().outputRetentionDays();
+            }
+            logRetentionFallback(null);
+        } catch (RuntimeException e) {
+            logRetentionFallback(e);
+        }
+        return DEFAULT_OUTPUT_RETENTION_DAYS;
+    }
+
+    private void logRetentionFallback(RuntimeException e) {
+        if (!retentionReadFailureLogged) {
+            retentionReadFailureLogged = true;
+            LOG.log(Level.WARNING, "script_output_retention_setting_unreadable: using the contract default of "
+                    + DEFAULT_OUTPUT_RETENTION_DAYS + " days"
+                    + (e == null ? " (no usable stored value)" : " (" + e.getClass().getSimpleName() + ")"));
+        }
+    }
+
+    private record CachedRetention(Instant readAt, int days) {
+    }
+
+    /** The settings as the screen and the CLI show them. {@code stored} is false when the default is in use unread. */
+    public record SettingsView(int outputRetentionDays, boolean stored, Instant updatedAt) {
+        public int defaultOutputRetentionDays() {
+            return DEFAULT_OUTPUT_RETENTION_DAYS;
+        }
+
+        public int minOutputRetentionDays() {
+            return ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS;
+        }
+
+        public int maxOutputRetentionDays() {
+            return ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS;
+        }
+    }
+
+    /** Reads the stored settings fresh (not through the cache); the default, flagged not stored, when it cannot be read. */
+    public SettingsView settings() {
+        try {
+            Optional<ScriptExecutionSettings> stored = scriptRepository.readExecutionSettings();
+            if (stored != null && stored.isPresent()
+                    && ScriptExecutionSettings.isAllowedDays(stored.get().outputRetentionDays())) {
+                return new SettingsView(stored.get().outputRetentionDays(), true, stored.get().updatedAt());
+            }
+        } catch (RuntimeException e) {
+            logRetentionFallback(e);
+        }
+        return new SettingsView(DEFAULT_OUTPUT_RETENTION_DAYS, false, null);
+    }
+
+    /** Result of {@link #updateOutputRetentionDays}: a stored view, or a refusal with an HTTP status and a closed code. */
+    public sealed interface SettingsOutcome {
+        record Stored(SettingsView view, boolean changed) implements SettingsOutcome {
+        }
+
+        record Refused(int status, String code, String message) implements SettingsOutcome {
+        }
+    }
+
+    /** The words of the refusal of a value outside the allowed range or not a whole number. */
+    public static final String RETENTION_RANGE_MESSAGE = "output_retention_days must be a whole number of days from "
+            + ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS + " to " + ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS;
+
+    /**
+     * Sets the output retention (security_admin, audited). {@code requested} is the raw JSON value: only a whole number in
+     * 1..365 is accepted. A value equal to the stored one is a no-op that writes nothing (so no audit row). The cache is
+     * dropped after a write, so this instance applies the new value at once; the pruner uses it at its next hourly pass.
+     */
+    public SettingsOutcome updateOutputRetentionDays(Object requested, String actorFingerprint) {
+        if (requested == null) {
+            return new SettingsOutcome.Refused(400, "INVALID_OUTPUT_RETENTION_DAYS",
+                    "output_retention_days is required: " + RETENTION_RANGE_MESSAGE);
+        }
+        if (!(requested instanceof Integer || requested instanceof Long || requested instanceof Short
+                || requested instanceof Byte || requested instanceof java.math.BigInteger)) {
+            return new SettingsOutcome.Refused(400, "INVALID_OUTPUT_RETENTION_DAYS", RETENTION_RANGE_MESSAGE);
+        }
+        long value = requested instanceof java.math.BigInteger big
+                ? (big.bitLength() > 31 ? Long.MAX_VALUE : big.longValue()) : ((Number) requested).longValue();
+        if (value < ScriptExecutionSettings.MIN_OUTPUT_RETENTION_DAYS || value > ScriptExecutionSettings.MAX_OUTPUT_RETENTION_DAYS) {
+            return new SettingsOutcome.Refused(400, "INVALID_OUTPUT_RETENTION_DAYS", RETENTION_RANGE_MESSAGE);
+        }
+        if (actorFingerprint == null || actorFingerprint.isBlank()) {
+            return new SettingsOutcome.Refused(403, "AUTHENTICATION_REQUIRED", "An authenticated security_admin is required");
+        }
+        int days = (int) value;
+        SettingsView current = settings();
+        if (current.stored() && current.outputRetentionDays() == days) {
+            return new SettingsOutcome.Stored(current, false);
+        }
+        try {
+            ScriptExecutionSettings written = scriptRepository.writeOutputRetentionDays(days, actorFingerprint);
+            retentionCache = null;
+            retentionReadFailureLogged = false;
+            return new SettingsOutcome.Stored(new SettingsView(written.outputRetentionDays(), true, written.updatedAt()), true);
+        } catch (RuntimeException e) {
+            LOG.log(Level.WARNING, "script_output_retention_setting_write_failed: " + e.getClass().getSimpleName());
+            return new SettingsOutcome.Refused(500, "SETTINGS_WRITE_FAILED", "Could not store the output retention");
+        }
+    }
+
+    /** The instant before which a run's output is expired: {@code now - days}. Time and days are parameters. */
+    public static Instant retentionCutoff(Instant now, int days) {
+        return now.minus(Duration.ofDays(days));
     }
 
     /** Whether the run's output is expired by the retention rule at the service clock's current instant. */
@@ -811,7 +963,7 @@ public final class ScriptExecutionService {
     /**
      * Records the mandatory {@code audit_script_output_download} row when serving captured script output (full output
      * download or {@code output_tail} on {@code GET /api/v2/scripts/runs/{runId}}). Returns {@code false} if the audit
-     * row could not be written, and also, writing nothing, for a run whose output is past {@link #OUTPUT_RETENTION}
+     * row could not be written, and also, writing nothing, for a run whose output is past the output retention (see {@link #outputRetentionDays(Instant)})
      * (no bytes are served for it, so no read is audited; PO 2026-11-30, B2 clause 2).
      */
     public boolean auditOutputRead(String runId, String actorFingerprint) {
@@ -848,7 +1000,7 @@ public final class ScriptExecutionService {
     /**
      * Prunes {@code script_output} artefacts and clears {@code output_artefact_ref}, {@code output_key_id},
      * {@code output_wrapped_data_key} and {@code output_tail} on terminal {@code script_run} rows older than
-     * {@link #OUTPUT_RETENTION} (30 days, contract sections 2 and 4.3).
+     * the output retention (see {@link #outputRetentionDays(Instant)}; default 30 days, contract sections 2 and 4 item 3).
      *
      * <p>One pass reads batches of {@value #RETENTION_BATCH} oldest first and never offers a run it already attempted
      * in this pass, so artefacts whose delete keeps failing (kept and retried every pass) cannot hide a later expired
@@ -865,7 +1017,7 @@ public final class ScriptExecutionService {
      */
     public int pruneExpiredOutputs(Instant now) {
         Instant reference = now == null ? clock.instant() : now;
-        Instant cutoff = reference.minus(OUTPUT_RETENTION);
+        Instant cutoff = retentionCutoff(reference, outputRetentionDays(reference));
         Set<String> attempted = new HashSet<>();
         Set<String> failedThisPass = new HashSet<>();
         int pruned = 0;
@@ -951,9 +1103,13 @@ public final class ScriptExecutionService {
             return new Outcome.Refused(400, "UNSUPPORTED_SCRIPT_KIND",
                     "Unsupported script kind '" + explicitKind + "'; supported kinds: " + SUPPORTED_KINDS);
         }
-        if (fileName != null && !fileName.isBlank() && hasExtension(fileName) && fromFile.isEmpty()) {
+        if (fileName != null && !fileName.isBlank() && hasExtension(fileName) && fromFile.isEmpty()
+                && fromExplicit.isEmpty()) {
+            // An unfamiliar extension is only a technical impossibility when no kind can be resolved
+            // another way (PO 2026-11-18, no refusals): an explicit kind or a name suffix decides.
             return new Outcome.Refused(400, "UNSUPPORTED_SCRIPT_KIND",
-                    "Unsupported script file extension in '" + fileName + "'");
+                    "Unknown file extension '" + extensionOf(fileName) + "'; choose a script kind (supported: "
+                            + String.join(", ", new java.util.TreeSet<>(RUNNABLE_KINDS)) + ")");
         }
         if (fromFile.isPresent() && fromExplicit.isPresent() && !fromFile.get().equals(fromExplicit.get())) {
             return new Outcome.Refused(400, "KIND_EXTENSION_MISMATCH",
@@ -1008,6 +1164,11 @@ public final class ScriptExecutionService {
         String base = simpleFileName(fileName);
         int dot = base.lastIndexOf('.');
         return dot > 0 && dot < base.length() - 1;
+    }
+
+    private static String extensionOf(String fileName) {
+        String base = simpleFileName(fileName);
+        return base.substring(base.lastIndexOf('.'));
     }
 
     private static Optional<String> extensionKind(String fileName) {

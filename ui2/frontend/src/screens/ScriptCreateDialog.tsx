@@ -46,11 +46,14 @@ import {
   describeApiError,
   formatRunAs,
   inferScriptKindFromExtension,
+  isRefusedExtension,
   notifySendsMail,
   parseEgressInput,
   readFileAsBase64,
   SCRIPT_MAIL_CONTENT_NOTE,
   stemFromFileName,
+  unknownExtensionCaption,
+  unknownExtensionOf,
   validateFiveFieldCronShape,
   type ExtensionKindInference,
 } from "./ScriptFormHelpers";
@@ -167,15 +170,24 @@ export function KindRefusalAlert({ inference }: { readonly inference: ExtensionK
       </Alert>
     );
   }
-  if (inference.unsupportedExtension) {
-    return (
-      <Alert severity="error">
-        Unsupported script file extension <code>.{inference.unsupportedExtension}</code>. Supported extensions:{" "}
-        {SCRIPT_KINDS.map((k) => `.${k}`).join(", ")}.
-      </Alert>
-    );
-  }
   return null;
+}
+
+/** An unknown extension is not refused: the caption says the chosen kind decides (PO 2026-11-18). */
+export function UnknownExtensionCaption({
+  inference,
+  fixedKind,
+}: {
+  readonly inference: ExtensionKindInference;
+  readonly fixedKind?: string;
+}) {
+  const extension = unknownExtensionOf(inference);
+  if (!extension) return null;
+  return (
+    <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="unknown-extension-caption">
+      {unknownExtensionCaption(extension, fixedKind)}
+    </Typography>
+  );
 }
 
 export function CreateScriptDialog({
@@ -225,12 +237,14 @@ export function CreateScriptDialog({
   const effectiveFileName = sourceMode === "upload" ? uploadedFileName : fileName;
   const extInference = useMemo(() => {
     const fromFile = inferScriptKindFromExtension(effectiveFileName);
-    if (fromFile.isBatOrCmd || fromFile.isPs1 || fromFile.kind || fromFile.unsupportedExtension) return fromFile;
-    return inferScriptKindFromExtension(name);
+    if (isRefusedExtension(fromFile) || fromFile.kind) return fromFile;
+    const fromName = inferScriptKindFromExtension(name);
+    if (isRefusedExtension(fromName) || fromName.kind) return fromName;
+    // none, or an unknown file extension: the chosen kind decides
+    return fromFile;
   }, [effectiveFileName, name]);
 
-  const extensionRefused =
-    extInference.isBatOrCmd || extInference.isPs1 || Boolean(extInference.unsupportedExtension);
+  const extensionRefused = isRefusedExtension(extInference);
   const resolvedKind: ScriptKind | null = extInference.kind ?? (extensionRefused ? null : explicitKind);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
@@ -247,7 +261,7 @@ export function CreateScriptDialog({
       const stem = stemFromFileName(file.name);
       if (stem) setName(stem);
     }
-    if (inferred.isBatOrCmd || inferred.isPs1 || inferred.unsupportedExtension) {
+    if (isRefusedExtension(inferred)) {
       setUploadedBase64(null);
       return;
     }
@@ -395,6 +409,7 @@ export function CreateScriptDialog({
           </Stack>
 
           <KindRefusalAlert inference={extInference} />
+          <UnknownExtensionCaption inference={extInference} />
 
           {sourceMode === "upload" ? (
             <Box

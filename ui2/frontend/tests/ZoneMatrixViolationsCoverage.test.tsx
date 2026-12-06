@@ -342,7 +342,7 @@ describe("Zone matrix: Coverage tab", () => {
     serve({ body: summary({ state: "NO_COMPLETE_RUN", state_text: "no policy has a complete evaluation run yet", headline: null, policies: [] }) });
     await open("Coverage");
     expect(await screen.findByTestId("summary-state-text")).toHaveTextContent("no policy has a complete evaluation run yet");
-    expect(screen.getByText(/No stored Check Point or Palo Alto policy is listed\. This is not a statement that nothing needs evaluating\./)).toBeInTheDocument();
+    expect(screen.getByText(/No stored Check Point, Palo Alto, Cisco ASA or FortiGate policy is listed\. This is not a statement that nothing needs evaluating\./)).toBeInTheDocument();
   });
 
   it("shows the restricted panel for a refused read", async () => {

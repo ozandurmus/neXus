@@ -111,3 +111,32 @@ carries the data change and is dry-run before deploy.
 - **Retention is unchanged.** Only `size_anomaly` rows pin a last good backup; `fleet_large` and `firewall_logs` rows pin nothing,
   are never resolved and are not read by any retention query. A backup that is already a `size_anomaly` raises no `fleet_large` row.
 - **Type set.** The check now allows ten types: the nine of §7 and `backup_size_anomaly`.
+
+## 9. Amendment 2026-12-05 -- notification type `log_finding_critical` (PO decision 2026-11-24 row 7: CRITICAL log cards after the P3 check)
+Authority: `PO_DECISION_RECORD_2026_11_24_LOG_DETECTION_ENGINE.md` row 7 and `LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md` §12
+question 7: "none through P3; after the P3 check, CRITICAL memory, disk and unexpected-reboot cards go to the existing forwarder".
+The P3 check (a reviewed week of card volume) is a Product Owner action, so the feature ships **off**: the setting
+`log_detection_settings.notify_critical` (V309, default false, security_admin through `log_detection_settings_write`, audited,
+`GET/PUT /api/v2/config/log-detection`, CLI `log-detection-set notify_critical=true|false`) is the switch. Nothing else in
+§1-§8 changes. Migration `V309__log_critical_finding_notification.sql`.
+
+| Type key | Title (UI) | Source | Event |
+| --- | --- | --- | --- |
+| `log_finding_critical` | Critical log findings | `notification_state` rows `log_finding_notified:<card>:<device>:<day>` written by `LogCriticalFindingNotifier` | one row per announced card: device label, closed card id, severity word, line count, device-local first and last time. |
+
+- **What is announced.** Every 5 minutes (`ui2.log-detection.notify.interval-ms`), with the engine on, `notify_critical` on and the
+  P1 shadow period over (shadow findings never notify), the layer C cards of the last three days (`ui2.log-detection.notify.lookback-days`)
+  are derived from the stored layer A findings (`LogScenarioCards`; cards are derived at read time, not stored). A card is announced
+  when it is RAISED, its severity is CRITICAL, its id is one of the closed list `card.reboot.unexpected`, `card.memory.dimm`,
+  `card.disk`, and its review state is OPEN (acknowledged or suppressed is not announced). The card's own provenance cap applies:
+  a PROVISIONAL card is never CRITICAL, so nothing is announced until a lane records a citation for the card.
+- **Once.** One card of one device-day is announced once, ever; the state row is written only after a successful send, so a failed
+  send is retried on the next tick. A REOPEN of its findings does not repeat it.
+- **Channels.** The syslog line (severity CRITICAL, tag `LOG_FINDING_CRITICAL`) when syslog is enabled, and the digest row when the
+  route is enabled. With both off nothing is sent and nothing is recorded, so enabling one later reports a condition that still holds.
+- **Content.** Counts, the closed card id, the severity word, device-local times and the notification identity's device label
+  (masked pseudonym by default). Never a log line, a template text, a serial, an address or a hostname in masked mode. A device whose
+  label cannot be resolved is "a device" with a finding id, never skipped.
+- **Watermark and default.** The route's `watermark_time` against the state row's `updated_at`. Like V189 the route is seeded
+  **enabled** with the watermark at "now"; it is only a digest channel and receives nothing while `notify_critical` is false.
+- **Type set.** The check now allows eleven types: the ten of §8 and `log_finding_critical`.

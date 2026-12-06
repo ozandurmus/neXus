@@ -54,7 +54,7 @@ import {
 } from "./ScriptSchedulePreview";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
-import { CreateScriptDialog, CredentialRefsPicker, KindRefusalAlert } from "./ScriptCreateDialog";
+import { CreateScriptDialog, CredentialRefsPicker, KindRefusalAlert, UnknownExtensionCaption } from "./ScriptCreateDialog";
 import {
   BINARY_SCRIPT_KINDS,
   DEFAULT_RUN_AS_OPTIONS,
@@ -66,6 +66,7 @@ import {
   extractAliasWarnings,
   formatRunAs,
   inferScriptKindFromExtension,
+  isRefusedExtension,
   notifySendsMail,
   parseEgressInput,
   readFileAsBase64,
@@ -75,6 +76,7 @@ import {
   validateFiveFieldCronShape,
 } from "./ScriptFormHelpers";
 import { ScriptRunsSection } from "./ScriptRunsSection";
+import { ScriptOutputRetentionControl, useScriptSettings } from "./ScriptOutputRetentionControl";
 
 export {
   SCRIPT_KINDS,
@@ -260,8 +262,7 @@ function UploadVersionDialog({
   const effectiveFileName = sourceMode === "upload" ? uploadedFileName : fileName;
   const extInference = useMemo(() => inferScriptKindFromExtension(effectiveFileName), [effectiveFileName]);
   const kindMismatch = Boolean(extInference.kind && extInference.kind !== script.kind);
-  const extensionRefused =
-    extInference.isBatOrCmd || extInference.isPs1 || Boolean(extInference.unsupportedExtension);
+  const extensionRefused = isRefusedExtension(extInference);
 
   const handleFileChange = async (event: ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
@@ -270,7 +271,7 @@ function UploadVersionDialog({
     setUploadedFileName(file.name);
     setUploadedSize(file.size);
     const inf = inferScriptKindFromExtension(file.name);
-    if (inf.isBatOrCmd || inf.isPs1 || inf.unsupportedExtension) {
+    if (isRefusedExtension(inf)) {
       setUploadedBase64(null);
       return;
     }
@@ -355,7 +356,9 @@ function UploadVersionDialog({
             <Alert severity="error">
               Selected file extension kind (<code>{extInference.kind}</code>) does not match script kind (<code>{script.kind}</code>).
             </Alert>
-          ) : null}
+          ) : (
+            <UnknownExtensionCaption inference={extInference} fixedKind={script.kind} />
+          )}
 
           {sourceMode === "upload" ? (
             <Box
@@ -440,6 +443,7 @@ function ScriptSettingsAndDetailCard({
   credentials,
   credentialsError,
   externalRun,
+  outputRetentionDays,
   onUpdated,
   onOpenUploadVersion,
   onClose,
@@ -455,6 +459,7 @@ function ScriptSettingsAndDetailCard({
   readonly credentials: readonly CredentialView[] | null;
   readonly credentialsError: string | null;
   readonly externalRun: ScriptRunSummary | null;
+  readonly outputRetentionDays: number | null;
   readonly onUpdated: (updated: ScriptSummary, showPostSaveBanner: boolean) => void;
   readonly onOpenUploadVersion: () => void;
   readonly onClose: () => void;
@@ -672,6 +677,7 @@ function ScriptSettingsAndDetailCard({
           canReadOutput={canReadOutput}
           isMasked={isMasked}
           externalRun={externalRun}
+          outputRetentionDays={outputRetentionDays}
         />
 
         {canEdit ? (
@@ -956,6 +962,7 @@ export function ScriptExecutionPanel() {
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [externalRun, setExternalRun] = useState<ScriptRunSummary | null>(null);
+  const scriptSettings = useScriptSettings();
 
   const isMasked = data?.masked === true;
   const canEdit =
@@ -1151,6 +1158,13 @@ export function ScriptExecutionPanel() {
               </Typography>
             </Box>
           ) : null}
+
+          <ScriptOutputRetentionControl
+            settings={scriptSettings.settings}
+            loadError={scriptSettings.loadError}
+            canEdit={canEdit}
+            onSaved={scriptSettings.replace}
+          />
 
           <Stack
             direction="row"
@@ -1475,6 +1489,7 @@ export function ScriptExecutionPanel() {
           credentials={credentials}
           credentialsError={credentialsError}
           externalRun={externalRun}
+          outputRetentionDays={scriptSettings.settings?.output_retention_days ?? null}
           onUpdated={(updated, showBanner) => {
             setSelectedDetail(updated);
             if (showBanner) setPostSaveScript(updated);

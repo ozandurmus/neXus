@@ -14,7 +14,7 @@ import com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogSettingsRepo
 /**
  * System-log collection settings (DEVICE_SYSTEM_LOG_PHASE_B_CONTRACT.md section 14, {@code GET/PUT
  * /api/v2/config/system-logs}; section 5.3 retention and caps, section 2.3 {@code include_management_servers}, section
- * 8.3 {@code spike_data_enabled}). The documented keys are the closed list {@link Key}; a body naming any other key, a
+ * 8.3 {@code spike_data_enabled}) and the three Device health thresholds of Operations &gt; System health. The documented keys are the closed list {@link Key}; a body naming any other key, a
  * value of the wrong type, or a value outside the bounds of the V160 CHECK constraints is refused as a whole and
  * nothing is written. A write replaces the row in one audited transaction ({@link SystemLogSettingsRepository#WRITE_ACTION})
  * and answers the row as stored.
@@ -29,7 +29,13 @@ public final class SystemLogSettingsService {
         SPIKE_DATA_CAP_BYTES("spike_data_cap_bytes", Type.INTEGER, 1024L * 1024, 1024L * 1024 * 1024 * 1024),
         LEDGER_RETENTION_DAYS("ledger_retention_days", Type.INTEGER, 1, 3650),
         INCLUDE_MANAGEMENT_SERVERS("include_management_servers", Type.BOOLEAN, 0, 0),
-        SPIKE_DATA_ENABLED("spike_data_enabled", Type.BOOLEAN, 0, 0);
+        SPIKE_DATA_ENABLED("spike_data_enabled", Type.BOOLEAN, 0, 0),
+        /** Device health: CPU p95 above this percent counts as a day over the threshold (default 85, was a constant). */
+        HEALTH_CPU_P95_THRESHOLD_PERCENT("health_cpu_p95_threshold_percent", Type.INTEGER, 1, 100),
+        /** Device health: this many consecutive stored days over the threshold make a device Critical (default 3). */
+        HEALTH_CPU_DAYS_CRITICAL("health_cpu_days_critical", Type.INTEGER, 1, 7),
+        /** Device health: this many process restarts in one hour make a device Attention (default 3). */
+        HEALTH_RESTARTS_PER_HOUR_ATTENTION("health_restarts_per_hour_attention", Type.INTEGER, 1, 60);
 
         public enum Type { INTEGER, BOOLEAN }
 
@@ -132,7 +138,10 @@ public final class SystemLogSettingsService {
                 intOf(values, Key.SPIKE_DATA_RETENTION_DAYS, current.spikeDataRetentionDays()),
                 longOf(values, Key.SPIKE_DATA_CAP_BYTES, current.spikeDataCapBytes()),
                 intOf(values, Key.LEDGER_RETENTION_DAYS, current.ledgerRetentionDays()),
-                boolOf(values, Key.SPIKE_DATA_ENABLED, current.spikeDataEnabled()));
+                boolOf(values, Key.SPIKE_DATA_ENABLED, current.spikeDataEnabled()),
+                intOf(values, Key.HEALTH_CPU_P95_THRESHOLD_PERCENT, current.healthCpuP95ThresholdPercent()),
+                intOf(values, Key.HEALTH_CPU_DAYS_CRITICAL, current.healthCpuDaysCritical()),
+                intOf(values, Key.HEALTH_RESTARTS_PER_HOUR_ATTENTION, current.healthRestartsPerHourAttention()));
         return Result.ok(view(repository.write(actorFingerprint, next), true));
     }
 
@@ -147,6 +156,9 @@ public final class SystemLogSettingsService {
         body.put(Key.LEDGER_RETENTION_DAYS.key, s.ledgerRetentionDays());
         body.put(Key.INCLUDE_MANAGEMENT_SERVERS.key, s.includeManagementServers());
         body.put(Key.SPIKE_DATA_ENABLED.key, s.spikeDataEnabled());
+        body.put(Key.HEALTH_CPU_P95_THRESHOLD_PERCENT.key, s.healthCpuP95ThresholdPercent());
+        body.put(Key.HEALTH_CPU_DAYS_CRITICAL.key, s.healthCpuDaysCritical());
+        body.put(Key.HEALTH_RESTARTS_PER_HOUR_ATTENTION.key, s.healthRestartsPerHourAttention());
         body.put("updated_at", row.updatedAt() == null ? null : row.updatedAt().toString());
         body.put("updated_by", row.updatedBy());
         body.put("can_write", canWrite);

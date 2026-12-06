@@ -242,8 +242,9 @@ class ScriptKindNameBodyValidationOracleTest {
                 reasons.add("BAT");
             } else if (KINDS.contains(fileExt)) {
                 fk = fileExt;
-            } else if (explicitGiven && ek != null) {
-                silent = true; // an unknown extension next to a valid explicit kind: the contract is silent
+            } else if (ek != null) {
+                // an unknown extension next to a valid kind (explicit, or the script's own on addVersion): the kind decides
+                // (PO 2026-11-18, only a technical impossibility is refused)
             } else {
                 codes.add(UNSUPPORTED);
                 reasons.add("OTHER");
@@ -908,12 +909,70 @@ class ScriptKindNameBodyValidationOracleTest {
         assertEquals("b.", accepted(h.create(new Input("b..", null, "sh", OK_TEXT))).name());
     }
 
-    /** PO question: an unknown extension next to a valid explicit kind is refused today; the 2026-11-18 rule says only technical impossibility is refused. */
+    /** S-07 (reading sheet 2026-11-29), built: an unknown extension next to a valid explicit kind is accepted, the kind decides. */
     @Test
-    void OBSERVED_unknownFileExtensionIsRefusedEvenWithAValidExplicitKind(@TempDir Path tempDir) {
+    void unknownFileExtensionWithAValidExplicitKindIsAccepted(@TempDir Path tempDir) {
         Harness h = new Harness(tempDir);
-        assertEquals("UNSUPPORTED_SCRIPT_KIND", refused(h.create(new Input("run.v2", null, "sh", OK_TEXT))).code());
+        ScriptRecord s = accepted(h.create(new Input("run.v2", null, "sh", OK_TEXT)));
+        assertEquals("run", s.name());
+        assertEquals("sh", s.kind());
+        assertEquals(1, h.repo.scripts.size());
+        assertEquals(1, h.versionRows());
+        assertEquals(1, h.artefactFiles());
+        assertEquals(1, h.repo.findVersions(s.scriptId()).size());
+        assertEquals(sha256Hex(OK_TEXT), h.repo.findVersions(s.scriptId()).get(0).sha256());
+    }
+
+    @Test
+    void unknownFileExtensionWithoutAKindIsRefusedWithAHelpfulMessage(@TempDir Path tempDir) {
+        Harness h = new Harness(tempDir);
+        Outcome.Refused r = refused(h.create(new Input("run.v2", null, null, OK_TEXT)));
+        assertEquals("UNSUPPORTED_SCRIPT_KIND", r.code());
+        assertTrue(r.message().startsWith("Unknown file extension '.v2'; choose a script kind (supported: "), r.message());
+        assertTrue(r.message().contains("sh") && r.message().contains("py") && !r.message().contains("ps1"), r.message());
         assertEquals(0, h.repo.scripts.size());
+        assertEquals(0, h.versionRows());
+        assertEquals(0, h.artefactFiles());
+    }
+
+    @Test
+    void unknownFileExtensionNextToANameSuffixOrAKindFollowsTheKindRules(@TempDir Path tempDir) {
+        Harness h = new Harness(tempDir);
+        assertEquals("py", accepted(h.create(new Input("run.v2", "x.py", "py", OK_TEXT))).kind());
+        assertEquals("KIND_EXTENSION_MISMATCH",
+                refused(h.create(new Input("run.v3", "y.py", "sh", OK_TEXT))).code());
+        // a name suffix alone is a resolvable kind
+        assertEquals("py", accepted(h.create(new Input("run.v4", "z.py", null, OK_TEXT))).kind());
+        assertEquals(2, h.repo.scripts.size());
+    }
+
+    @Test
+    void batCmdAndPs1KeepTheirRefusalsNextToAnExplicitKind(@TempDir Path tempDir) {
+        Harness h = new Harness(tempDir);
+        Outcome.Refused bat = refused(h.create(new Input("run.bat", null, "sh", OK_TEXT)));
+        assertEquals("UNSUPPORTED_SCRIPT_KIND", bat.code());
+        assertEquals(BAT_REASON_CONTRACT, bat.message());
+        Outcome.Refused cmd = refused(h.create(new Input("run.cmd", null, "sh", OK_TEXT)));
+        assertEquals(BAT_REASON_CONTRACT, cmd.message());
+        Outcome.Refused ps1 = refused(h.create(new Input("x.ps1", null, null, OK_TEXT)));
+        assertEquals("UNSUPPORTED_SCRIPT_KIND", ps1.code());
+        assertTrue(ps1.message().contains("PowerShell 7"), ps1.message());
+        assertEquals(0, h.repo.scripts.size());
+    }
+
+    @Test
+    void unknownFileExtensionOnANewVersionAndOnABinaryKind(@TempDir Path tempDir) {
+        Harness h = new Harness(tempDir);
+        ScriptRecord s = accepted(h.create(new Input("a.sh", null, null, OK_TEXT)));
+        byte[] v2 = "echo two\n".getBytes(StandardCharsets.UTF_8);
+        accepted(h.addVersion(s.scriptId(), new Input("v2.txt", null, null, v2)));
+        assertEquals(2, h.repo.findVersions(s.scriptId()).size());
+        // a version file of another kind named by the operator is still a KIND_MISMATCH
+        assertEquals("KIND_MISMATCH", refused(h.addVersion(s.scriptId(), new Input("v3.txt", null, "py", v2))).code());
+        // a binary kind takes arbitrary bytes under an unknown extension; a text kind still needs UTF-8
+        byte[] binary = new byte[] {(byte) 0xCA, (byte) 0xFE, 0, (byte) 0xFF};
+        assertEquals("jar", accepted(h.create(new Input("tool.v2", null, "jar", binary))).kind());
+        assertEquals("INVALID_UTF8", refused(h.create(new Input("other.v2", null, "sh", binary))).code());
     }
 
     /** PO question: should the explicit script NAME ever pick or contradict the kind? Today a kind-like name suffix does. */

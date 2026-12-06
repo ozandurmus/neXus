@@ -332,6 +332,8 @@ public final class PolicyQueryService {
         if (inventory != null) body.put("inventory", inventory);
         return Optional.of(new PolicyResponse(body));
     }
+    /** The one closed reason a rule's time status "unknown" carries when only the device time zone is missing ({@code timeStatusReason}). */
+    static final String TIME_STATUS_REASON_ZONE = "TIMEZONE_UNKNOWN";
     /** What the Palo Alto object counts count (contract 4.3: every list states what it counts). */
     static final String PAN_INVENTORY_NOTE = "Objects counted: the definitions this device group can see from Shared, its ancestors and itself, "
         + "one row per name (a descendant's definition replaces an ancestor's). Usage counts are references from this device group's rulebases.";
@@ -957,7 +959,9 @@ public final class PolicyQueryService {
         var assessment = analysis.rules().get(r.id());
         rule.put("hygiene", map(assessment));
         rule.put("timeStatus", assessment.timeStatus()); rule.put("expiring", assessment.expiring());
-        rule.put("schedules", PolicyRuleMetrics.time(r, analysis.objects() == null ? snapshot.objects() : analysis.objects(), java.time.Instant.now(), snapshot.metadata().vendor()).schedules().stream().map(this::map).toList());
+        var time = PolicyRuleMetrics.time(r, analysis.objects() == null ? snapshot.objects() : analysis.objects(), java.time.Instant.now(), snapshot.metadata().vendor());
+        if ("unknown".equals(assessment.timeStatus()) && time.zoneUnknown()) rule.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
+        rule.put("schedules", time.schedules().stream().map(this::map).toList());
         rule.put("permissiveness", assessment.permissiveness());
         // PAN target selectors are firewall serials; each carries the enrolled firewall's hostname when one matches exactly.
         var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(r.extras());
@@ -1437,7 +1441,9 @@ public final class PolicyQueryService {
             var assessment = hygiene.rules().get(rule.id());
             var view = map(rule);
             view.put("timeStatus", assessment.timeStatus()); view.put("expiring", assessment.expiring());
-            view.put("schedules", PolicyRuleMetrics.time(rule, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), now, snapshot.metadata().vendor()).schedules().stream().map(this::map).toList());
+            var time = PolicyRuleMetrics.time(rule, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), now, snapshot.metadata().vendor());
+            if ("unknown".equals(assessment.timeStatus()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
+            view.put("schedules", time.schedules().stream().map(this::map).toList());
             var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
             if (!selectors.isEmpty()) view.put("targetDevices", selectors);
             currentRules.add(view);

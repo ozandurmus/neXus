@@ -70,6 +70,17 @@ const storedSettings: LogDetectionSettings = {
   shadow: false,
   p2_enabled: false,
   p2_runs: false,
+  notify_critical: false,
+  fleet_finding_min_devices: 3,
+  budget_median_device_week: 1,
+  budget_p95_device_week: 5,
+  budget_fleet_day: 20,
+  tuning_limits: {
+    fleet_finding_min_devices: { default: 3, min: 2, max: 50 },
+    budget_median_device_week: { default: 1, min: 1, max: 20 },
+    budget_p95_device_week: { default: 5, min: 1, max: 50 },
+    budget_fleet_day: { default: 20, min: 1, max: 500 },
+  },
   updated_at: "2026-11-25T10:00:00Z",
   updated_by: "recorded",
 };
@@ -242,6 +253,109 @@ describe("LogDetectionCatalogPanel", () => {
     await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ p2_enabled: true }));
     expect(await screen.findByText("Log detection settings saved.")).toBeInTheDocument();
     expect(screen.getByText("P2 active")).toBeInTheDocument();
+  });
+
+  it("shows the CRITICAL notification switch off by default and saves only notify_critical when it is toggled", async () => {
+    mountPanel();
+    const notify = await screen.findByLabelText("Notify on CRITICAL cards");
+    expect(notify).not.toBeChecked();
+    expect(screen.getByTestId("log-detection-notify-row")).toHaveTextContent(
+      "Off until the P3 card-volume check; sends one message per finding to the notification targets.",
+    );
+    fireEvent.click(notify);
+    fireEvent.click(screen.getByRole("button", { name: "Save settings" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ notify_critical: true }));
+    expect(await screen.findByText("Log detection settings saved.")).toBeInTheDocument();
+    expect(screen.getByLabelText("Notify on CRITICAL cards")).toBeChecked();
+  });
+
+  it("shows the Tuning block with the live value, the default and the range of each number and the two notes", async () => {
+    api.getSettings.mockResolvedValue({ ...storedSettings, fleet_finding_min_devices: 4, budget_fleet_day: 30 });
+    mountPanel();
+    const block = await screen.findByTestId("log-detection-tuning-row");
+    expect(block).toHaveTextContent("Tuning");
+    expect(screen.getByLabelText("Fleet finding: devices of one vendor")).toHaveValue("4");
+    expect(screen.getByTestId("log-tuning-fleet_finding_min_devices")).toHaveTextContent("Now 4; default 3; range 2 to 50");
+    expect(screen.getByLabelText("Budget: median per device-week")).toHaveValue("1");
+    expect(screen.getByTestId("log-tuning-budget_median_device_week")).toHaveTextContent("Now 1; default 1; range 1 to 20");
+    expect(screen.getByTestId("log-tuning-budget_p95_device_week")).toHaveTextContent("Now 5; default 5; range 1 to 50");
+    expect(screen.getByLabelText("Budget: busiest fleet day")).toHaveValue("30");
+    expect(screen.getByTestId("log-tuning-budget_fleet_day")).toHaveTextContent("Now 30; default 20; range 1 to 500");
+    expect(screen.getByTestId("log-tuning-fleet_finding_min_devices")).toHaveTextContent(
+      "PROVISIONAL: revisited at the 2026-12-09 shadow review",
+    );
+    expect(screen.getByTestId("log-tuning-budget_fleet_day")).toHaveTextContent(
+      "target, not a filter: findings above the budget stay listed",
+    );
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+  });
+
+  it("saves only the changed tuning keys and shows the numbers the server answers", async () => {
+    api.saveSettings.mockResolvedValue({ ...storedSettings, fleet_finding_min_devices: 2, budget_fleet_day: 40 });
+    mountPanel();
+    const devices = await screen.findByLabelText("Fleet finding: devices of one vendor");
+    fireEvent.change(devices, { target: { value: "2" } });
+    fireEvent.change(screen.getByLabelText("Budget: busiest fleet day"), { target: { value: "40" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ fleet_finding_min_devices: 2, budget_fleet_day: 40 }));
+    expect(await screen.findByText("Tuning numbers saved.")).toBeInTheDocument();
+    expect(screen.getByTestId("log-tuning-fleet_finding_min_devices")).toHaveTextContent("Now 2; default 3; range 2 to 50");
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+  });
+
+  it("says the range beside a field that is out of range or not a whole number and sends nothing", async () => {
+    mountPanel();
+    const devices = await screen.findByLabelText("Fleet finding: devices of one vendor");
+    fireEvent.change(devices, { target: { value: "1" } });
+    expect(screen.getByTestId("log-tuning-fleet_finding_min_devices")).toHaveTextContent("Whole number from 2 to 50");
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    fireEvent.change(devices, { target: { value: "2.5" } });
+    expect(screen.getByTestId("log-tuning-fleet_finding_min_devices")).toHaveTextContent("Whole number from 2 to 50");
+    fireEvent.change(devices, { target: { value: "51" } });
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    fireEvent.change(devices, { target: { value: "50" } });
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeEnabled();
+    expect(api.saveSettings).not.toHaveBeenCalled();
+  });
+
+  it("warns that the median target cannot be above the 95th percentile target and does not send it", async () => {
+    mountPanel();
+    const median = await screen.findByLabelText("Budget: median per device-week");
+    fireEvent.change(median, { target: { value: "9" } });
+    expect(screen.getByRole("alert")).toHaveTextContent("The median target cannot be above the 95th percentile target.");
+    expect(screen.getByRole("button", { name: "Save tuning" })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText("Budget: 95th percentile per device-week"), { target: { value: "12" } });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    await waitFor(() => expect(api.saveSettings).toHaveBeenCalledWith({ budget_median_device_week: 9, budget_p95_device_week: 12 }));
+  });
+
+  it("shows the server's refusal words when the tuning write is refused", async () => {
+    api.saveSettings.mockRejectedValue({
+      status: 400,
+      body: { code: "LOG_DETECTION_SETTINGS_INVALID", message: "budget_fleet_day: must be a whole number from 1 to 500" },
+    });
+    mountPanel();
+    fireEvent.change(await screen.findByLabelText("Budget: busiest fleet day"), { target: { value: "300" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save tuning" }));
+    expect(await screen.findByText("budget_fleet_day: must be a whole number from 1 to 500")).toBeInTheDocument();
+    expect(screen.getByText("Tuning numbers not saved")).toBeInTheDocument();
+  });
+
+  it("hides the Tuning block for a role that cannot write", async () => {
+    api.getSettings.mockResolvedValue({ ...storedSettings, can_write: false });
+    mountPanel();
+    await screen.findByLabelText("Notify on CRITICAL cards");
+    expect(screen.queryByTestId("log-detection-tuning-row")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Save tuning" })).not.toBeInTheDocument();
+  });
+
+  it("keeps the CRITICAL notification switch read-only without the Security Admin role", async () => {
+    api.getSettings.mockResolvedValue({ ...storedSettings, notify_critical: true, can_write: false });
+    mountPanel();
+    const notify = await screen.findByLabelText("Notify on CRITICAL cards");
+    expect(notify).toBeChecked();
+    expect(notify).toBeDisabled();
   });
 
   it("surfaces the server's 409 refusal when P2 is switched on before the P1 shadow exit check", async () => {
