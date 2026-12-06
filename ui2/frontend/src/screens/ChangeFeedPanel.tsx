@@ -16,6 +16,8 @@ import { jobTypeLabel, vendorLabel } from "../shell/presenters";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, ROLE_COLORS, TYPE, type StateRole } from "../theme/tokens";
 import { ChangeDiff } from "./ChangeDiff";
+import { EXPORT_SENTENCE, buildChangeFeedCsv, changeFeedCsvFileName, collectChangeFeedExport } from "./changeFeedCsv";
+import { downloadText } from "./DeviceShared";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import {
   CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, automaticReadWords, READ_ROWS_SHOWN, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
@@ -112,6 +114,9 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
   const [revision, setRevision] = useState(0);
   const [devices, setDevices] = useState<readonly DeviceSummary[]>([]);
   const cursor = cursors[cursors.length - 1];
+  const failed = error !== null;
+  const [exportCount, setExportCount] = useState<number | null>(null);
+  const [exportNote, setExportNote] = useState<string | null>(null);
 
   useEffect(() => {
     listDevices().then(({ devices: list }) => setDevices([...(list ?? [])].sort((a, b) => (a.hostname ?? a.device_id).localeCompare(b.hostname ?? b.device_id))))
@@ -146,6 +151,21 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
     const next = { ...draft, kinds };
     setDraft(next); setFilters(next); setRange(rangeToQuery(next.preset, next)); setCursors([""]);
   };
+  /** Reads every page of the current filters on its own cursor (the panel's paging is untouched) and hands one CSV over. */
+  const exportCsv = async () => {
+    setExportNote(null); setExportCount(0);
+    try {
+      const { events, envelope } = await collectChangeFeedExport(getChangeFeed, { ...range, kinds: filters.kinds, vendor: filters.vendor, device: filters.device }, setExportCount);
+      downloadText(changeFeedCsvFileName(envelope), buildChangeFeedCsv(events, envelope));
+      if (envelope.incompleteReason) setExportNote(`INCOMPLETE: ${envelope.incompleteReason}`);
+    } catch (failure) {
+      const body = (failure as { body?: { error?: string; message?: string; reason?: string } } | null)?.body;
+      const timeout = (failure as { status?: number } | null)?.status === 0 || body?.error === "TIMEOUT";
+      const reason = body?.message ?? body?.reason ?? (failure instanceof Error ? failure.message : null);
+      setExportNote(`Export stopped, no file written: ${timeout ? "Could not load the change feed · the read timed out after 20 s" : "Could not load the change feed"}${reason ? ` (${reason})` : ""}`);
+    } finally { setExportCount(null); }
+  };
+  const exportBlocked = !data ? (failed ? "The change feed did not load; retry it first." : "The change feed is still loading.") : null;
   const toggleKind = (kind: ChangeKind) => setDraft((d) => ({ ...d, kinds: d.kinds.includes(kind) ? d.kinds.filter((k) => k !== kind) : [...d.kinds, kind] }));
 
   const chip = (pressed: boolean, label: string, onClick: () => void) => (
@@ -158,7 +178,6 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
     </Box>
   );
 
-  const failed = error !== null;
   const errorBody = (error as { body?: { code?: string; error?: string; message?: string; reason?: string } } | null)?.body;
   const timedOut = (error as { status?: number; name?: string } | null)?.status === 0
     || (error as { name?: string } | null)?.name === "AbortError"
@@ -197,7 +216,14 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
             {devices.map((d) => <MenuItem key={d.device_id} value={d.device_id}>{d.hostname ?? d.device_id}</MenuItem>)}
           </TextField>
           <M3Button emphasis="tonal" onClick={apply}>Apply feed filters</M3Button>
+          <Box component="span" title={exportBlocked ?? undefined}>
+            <M3Button emphasis="outlined" disabled={exportBlocked !== null || exportCount !== null} onClick={() => { void exportCsv(); }}>
+              {exportCount !== null ? `Exporting... ${exportCount} events` : "Export CSV"}
+            </M3Button>
+          </Box>
         </Stack>
+        <Typography variant="caption" sx={{ display: "block", mt: 0.5, color: m3.onSurfaceVar, maxWidth: 820 }}>{EXPORT_SENTENCE}</Typography>
+        {exportNote && <Typography role="status" variant="caption" data-testid="change-feed-export-note" sx={{ display: "block", color: m3.onSurface }}>{exportNote}</Typography>}
       </Box>
 
       {data && (

@@ -1449,6 +1449,15 @@
       "priority": "P2",
       "target": "docs/design/TOPOLOGY_CONFLICTS_GUIDE_2026_11_05.md",
       "note": ""
+    },
+    {
+      "id": "change_tracking__feed_csv_export",
+      "category": "ui2",
+      "title": "Change feed: export the filtered range as a CSV (events only, no configuration text)",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 4 (2026-11-30 23:25): firewall change tracking; GET /api/v2/changes/feed unchanged",
+      "note": ""
     }
   ]
 }

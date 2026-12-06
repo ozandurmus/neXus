@@ -612,6 +612,7 @@
     "notification__combined_alert_digest": "java_feature",
     "change_tracking__feed_config_deviation_source": "java_feature",
     "change_tracking__next_automatic_reads": "java_feature",
+    "change_tracking__feed_csv_export": "java_feature",
     "policy_change_event_trigger__pilot_and_limits_screen": "java_feature",
     "policy_change_event_trigger__receiver_settings_screen": "java_feature"
   },
