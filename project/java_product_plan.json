@@ -319,6 +319,7 @@
     "vendor_bluecoat_proxysg_backup": "java_feature",
     "pan_backup_include_set_format_config": "java_feature",
     "cli_parity_for_every_ui_action": "java_feature",
+    "cli_parity_for_every_ui_action__jobs_lifecycle_log_pipeline": "java_feature",
     "backup_screen_backbox_model": "java_feature",
     "reports_r1": "java_feature",
     "reports_r1__history_filters": "java_feature",
