@@ -19,6 +19,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.TreeMap;
+import java.util.stream.Collectors;
 
 /**
  * Content of the zone matrix evidence report (docs/design/ZONE_MATRIX_CONTRACT.md section 7.3, the BDDK labelling rule
@@ -241,7 +242,8 @@ public final class ZoneMatrixEvidenceReport {
      * Whether a finding belongs to the period {@code [from, to)} (7.3 "Period-based"): it was open at any time in the
      * period, or it was resolved within it. Open means from {@code firstObservedAt} until {@code resolvedAt}, or
      * without end while unresolved. A {@code null} bound is no bound. A {@code null} lifecycle, a missing date that
-     * the decision needs, a resolved finding without a resolution time, or dates that contradict each other give
+     * the decision needs, a resolved finding without a resolution time, an open finding that carries a resolution
+     * time, or dates that contradict each other give
      * {@link Inclusion#UNDECIDABLE}: the finding is kept and labelled, never silently excluded.
      */
     public static Inclusion inclusion(Finding finding, Instant from, Instant to) {
@@ -259,6 +261,10 @@ public final class ZoneMatrixEvidenceReport {
         }
         if (resolved && resolvedAt == null) {
             // the open interval has no known end and the resolution may have been inside the period: never dropped
+            return Inclusion.UNDECIDABLE;
+        }
+        if (!resolved && resolvedAt != null) {
+            // open and resolved at once: the two states contradict each other, neither date is trusted over the other
             return Inclusion.UNDECIDABLE;
         }
         if (resolvedAt != null && inRange(resolvedAt, from, to)) {
@@ -326,7 +332,22 @@ public final class ZoneMatrixEvidenceReport {
             .thenComparingInt(r -> rank(SEVERITY_ORDER, r.row().severity()))
             .thenComparing(r -> nz(r.row().policy()))
             .thenComparing(r -> nz(r.row().rule()))
-            .thenComparing(r -> String.join("|", r.row().cells()));
+            .thenComparing(r -> String.join("|", r.row().cells()))
+            // final keys (ZM-28): the printed row text closes the order, so rows equal on every key print the same
+            // bytes and the printed bytes do not depend on the order the caller supplied the rows in
+            .thenComparing(r -> nz(r.row().detail()))
+            .thenComparing(r -> nz(r.row().reason()))
+            .thenComparing(r -> flagsKey(r.row().flags()))
+            .thenComparing(r -> r.row().lifecycle() == null ? "" : String.valueOf(r.row().lifecycle().identity()))
+            .thenComparing(r -> findingCells(r).stream().map(c -> nz(c.text()))
+                    .collect(Collectors.joining("\u0001")));
+
+    private static String flagsKey(List<String> flags) {
+        if (flags == null) {
+            return "";
+        }
+        return flags.stream().map(ZoneMatrixEvidenceReport::nz).sorted().collect(Collectors.joining("|"));
+    }
 
     private static int rank(List<String> order, String value) {
         int i = value == null ? -1 : order.indexOf(value);
@@ -352,7 +373,8 @@ public final class ZoneMatrixEvidenceReport {
         if (in.periodFrom() != null || in.periodTo() != null) {
             out.add("Period filter: " + kept + " finding rows are listed (open at any time in the period or resolved "
                     + "within it); " + outside + " rows are outside the period and not listed; " + undecidable
-                    + " of the listed rows are kept because their dates cannot decide membership.");
+                    + " of the listed rows are kept because their dates cannot decide membership (a finding that is open but "
+                    + "carries a resolution date, a resolved finding without one, or dates in the wrong order).");
         }
         return out;
     }
@@ -653,27 +675,7 @@ public final class ZoneMatrixEvidenceReport {
     private static Section findings(Input in, List<Row> kept, int outside) {
         List<List<Cell>> rows = new ArrayList<>();
         for (Row r : kept) {
-            FindingRow f = r.row();
-            Finding l = f.lifecycle();
-            rows.add(List.of(
-                    Cell.text(orUnknown(f.policy())),
-                    Cell.text(orUnknown(f.rule())),
-                    Cell.text(f.cells().isEmpty() ? UNKNOWN : String.join("; ", f.cells())),
-                    Cell.status(orUnknown(f.severity())),
-                    Cell.status(orUnknown(f.outcome())),
-                    Cell.status(membership(f)),
-                    Cell.text(f.flags().isEmpty() ? "" : String.join(", ", f.flags())),
-                    Cell.text(orUnknown(f.reason())),
-                    Cell.text(asEntered(f.detail())),
-                    Cell.status(l == null ? "UNKNOWN (no stored finding)" : stateOf(l)),
-                    Cell.time(l == null ? null : l.firstObservedAt()),
-                    Cell.time(l == null ? null : l.firstObservedAnyVersion()),
-                    Cell.time(l == null ? null : l.lastObservedAt()),
-                    Cell.time(l == null ? null : l.resolvedAt()),
-                    Cell.text(l == null ? "" : l.resolutionReason() != null ? l.resolutionReason().name()
-                            : l.status() == Status.RESOLVED ? UNKNOWN : ""),
-                    Cell.status(r.inclusion() == Inclusion.UNDECIDABLE
-                            ? "KEPT (dates cannot decide period membership)" : "IN_PERIOD")));
+            rows.add(findingCells(r));
         }
         Table table = new Table("findings", "Findings", List.of(
                 new Column("policy", "Policy"), new Column("rule", "Rule"), new Column("cells", "Violated matrix cells"),
@@ -691,6 +693,30 @@ public final class ZoneMatrixEvidenceReport {
                         + "outside the headline; NOT_EVALUABLE and UNKNOWN rows are listed with their reason.",
                 outside + " rows supplied by the caller are outside the period and not listed.");
         return new Section("findings", "Findings", List.of(), List.of(), List.of(table), notes);
+    }
+
+    private static List<Cell> findingCells(Row r) {
+        FindingRow f = r.row();
+        Finding l = f.lifecycle();
+        return List.of(
+                Cell.text(orUnknown(f.policy())),
+                Cell.text(orUnknown(f.rule())),
+                Cell.text(f.cells().isEmpty() ? UNKNOWN : String.join("; ", f.cells())),
+                Cell.status(orUnknown(f.severity())),
+                Cell.status(orUnknown(f.outcome())),
+                Cell.status(membership(f)),
+                Cell.text(f.flags().isEmpty() ? "" : String.join(", ", f.flags())),
+                Cell.text(orUnknown(f.reason())),
+                Cell.text(asEntered(f.detail())),
+                Cell.status(l == null ? "UNKNOWN (no stored finding)" : stateOf(l)),
+                Cell.time(l == null ? null : l.firstObservedAt()),
+                Cell.time(l == null ? null : l.firstObservedAnyVersion()),
+                Cell.time(l == null ? null : l.lastObservedAt()),
+                Cell.time(l == null ? null : l.resolvedAt()),
+                Cell.text(l == null ? "" : l.resolutionReason() != null ? l.resolutionReason().name()
+                        : l.status() == Status.RESOLVED ? UNKNOWN : ""),
+                Cell.status(r.inclusion() == Inclusion.UNDECIDABLE
+                        ? "KEPT (dates cannot decide period membership)" : "IN_PERIOD"));
     }
 
     private static boolean outsideHeadline(FindingRow f) {
