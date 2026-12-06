@@ -336,6 +336,31 @@ public interface LogDetectionRepository {
     record BudgetRow(String deviceId, LocalDate day, String severity, int findings) {
     }
 
+    /**
+     * The same findings as {@link #attentionCounts} (ATTENTION or CRITICAL, not suppressed, since {@code sinceDay}), broken
+     * down for the alert budget card (design section 6.2 item 2): {@code totals} counts each finding once per (device, day,
+     * vendor, layer, severity); {@code kinds} counts it once per kind it carries (a layer B finding with two kinds appears
+     * under both, a layer A finding under its one kind), so the kind counts can sum to more than the totals. The vendor is
+     * {@code devices.vendor_hint}; a device with no devices row (or a blank hint) reads {@code UNKNOWN}, never a guessed vendor.
+     */
+    Breakdown attentionBreakdown(LocalDate sinceDay);
+
+    /** The stored {@code devices.vendor_hint} of each device id named; a device without a row, or with a blank hint, is absent. */
+    Map<String, String> deviceVendors(Collection<String> deviceIds);
+
+    record Breakdown(List<BreakdownTotal> totals, List<BreakdownKind> kinds) {
+        public Breakdown {
+            totals = List.copyOf(totals);
+            kinds = List.copyOf(kinds);
+        }
+    }
+
+    record BreakdownTotal(String deviceId, LocalDate day, String vendor, String layer, String severity, int findings) {
+    }
+
+    record BreakdownKind(String deviceId, LocalDate day, String vendor, String layer, String kind, String severity, int findings) {
+    }
+
     /** Audited acknowledgement: records the action and sets the finding's review state in one transaction. */
     Optional<FindingRow> acknowledge(String actorFingerprint, String findingId, String note);
 

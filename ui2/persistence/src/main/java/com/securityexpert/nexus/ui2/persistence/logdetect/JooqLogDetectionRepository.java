@@ -599,6 +599,59 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                         r.get("severity", String.class), r.get("n", Integer.class))));
     }
 
+    /**
+     * The findings the budget counts: ATTENTION or CRITICAL, not held by a suppression, since a day; {@code f} and
+     * {@code dev} are fixed aliases, {@code extraJoin} is another join (or empty).
+     */
+    private static String breakdownFrom(String extraJoin) {
+        return "from log_finding f left join devices dev on dev.device_id = f.device_id " + extraJoin
+                + "where f.window_day >= cast({0} as date) and f.severity in ('CRITICAL', 'ATTENTION') and "
+                + JooqLogSuppressionRepository.EFFECTIVE_STATE + " <> 'SUPPRESSED' ";
+    }
+
+    /** One row per kind of a finding: layer B kinds, else the one kind column (a duplicate inside kinds counts once). */
+    private static final String KIND_JOIN = "cross join lateral (select distinct u.x as kind from unnest(case when f.layer = 'B' "
+            + "and cardinality(f.kinds) > 0 then f.kinds else array[f.kind] end) as u(x)) k ";
+    private static final String VENDOR = "coalesce(nullif(dev.vendor_hint, ''), 'UNKNOWN')";
+
+    @Override
+    public Breakdown attentionBreakdown(LocalDate sinceDay) {
+        return transactions.inTransaction(dsl -> {
+            List<BreakdownTotal> totals = dsl.fetch("select f.device_id, cast(f.window_day as text) as day, " + VENDOR + " as vendor, "
+                    + "f.layer, f.severity, count(*) as n " + breakdownFrom("")
+                    + "group by f.device_id, f.window_day, " + VENDOR + ", f.layer, f.severity "
+                    + "order by f.window_day desc, f.device_id, f.layer, f.severity", sinceDay.toString())
+                    .map(r -> new BreakdownTotal(r.get("device_id", String.class), LocalDate.parse(r.get("day", String.class)),
+                            r.get("vendor", String.class), r.get("layer", String.class), r.get("severity", String.class),
+                            r.get("n", Integer.class)));
+            // A layer B finding counts once per kind it carries; a layer A finding under its one kind. Duplicates inside kinds count once.
+            List<BreakdownKind> kinds = dsl.fetch("select f.device_id, cast(f.window_day as text) as day, " + VENDOR + " as vendor, "
+                    + "f.layer, k.kind, f.severity, count(*) as n "
+                    + breakdownFrom(KIND_JOIN)
+                    + "group by f.device_id, f.window_day, " + VENDOR + ", f.layer, k.kind, f.severity "
+                    + "order by f.window_day desc, f.device_id, f.layer, k.kind, f.severity", sinceDay.toString())
+                    .map(r -> new BreakdownKind(r.get("device_id", String.class), LocalDate.parse(r.get("day", String.class)),
+                            r.get("vendor", String.class), r.get("layer", String.class), r.get("kind", String.class),
+                            r.get("severity", String.class), r.get("n", Integer.class)));
+            return new Breakdown(totals, kinds);
+        });
+    }
+
+    @Override
+    public Map<String, String> deviceVendors(Collection<String> deviceIds) {
+        Map<String, String> out = new LinkedHashMap<>();
+        List<String> ids = deviceIds.stream().filter(d -> d != null && d.matches("[A-Za-z0-9_.:-]{1,128}")).distinct().toList();
+        if (ids.isEmpty()) return out;
+        String array = "{" + String.join(",", ids) + "}";
+        return transactions.inTransaction(dsl -> {
+            for (Record r : dsl.fetch("select device_id, vendor_hint from devices where device_id = any(cast({0} as text[]))", array)) {
+                String vendor = r.get("vendor_hint", String.class);
+                if (vendor != null && !vendor.isBlank()) out.put(r.get("device_id", String.class), vendor);
+            }
+            return out;
+        });
+    }
+
     @Override
     public Optional<FindingRow> acknowledge(String actorFingerprint, String findingId, String note) {
         return audited.inTransaction(actorFingerprint, ACK_ACTION, dsl -> {

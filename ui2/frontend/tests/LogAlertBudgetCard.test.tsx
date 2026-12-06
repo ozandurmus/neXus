@@ -34,6 +34,48 @@ function answer(over: Partial<LogAlertBudgetAnswer> = {}): LogAlertBudgetAnswer 
   };
 }
 
+/** The breakdown keys of a server that has them: two vendors, one unmapped device, a layer B kind, one day over the budget. */
+function withBreakdown(windowDays: number, over: Partial<LogAlertBudgetAnswer> = {}): LogAlertBudgetAnswer {
+  const days = Array.from({ length: windowDays }, (_v, i) => {
+    const day = `2026-11-${String(24 - (windowDays - 1 - i)).padStart(2, "0")}`;
+    const findings = i === windowDays - 2 ? 23 : i % 3;
+    return { day, findings, over_budget: findings > 20 };
+  });
+  return answer({
+    breakdown_window_days: windowDays,
+    breakdown_since: days[0]?.day,
+    breakdown_until: days[days.length - 1]?.day,
+    breakdown_findings: 30,
+    by_vendor: [
+      { vendor: "check_point", label: "Check Point", state: "EVALUABLE", devices_with_coverage: 2, findings: 20, share_percent: 66.7,
+        per_device_day: { median: 0, p90: 1, max: 3 }, per_device_week: { median: 1, p90: 4, max: 5 } },
+      { vendor: "palo_alto", label: "Palo Alto", state: "NOT_EVALUABLE", devices_with_coverage: 0, findings: 0, share_percent: 0,
+        per_device_day: { median: null, p90: null, max: null }, per_device_week: { median: null, p90: null, max: null } },
+      { vendor: "UNKNOWN", label: "UNKNOWN", state: "EVALUABLE", devices_with_coverage: 1, findings: 10, share_percent: 33.3,
+        per_device_day: { median: 0, p90: 2, max: 4 }, per_device_week: { median: 2, p90: 6, max: 6 } },
+    ],
+    by_vendor_counts: "findings of ATTENTION or higher (not suppressed) per device-day and per device-week over devices with coverage, per vendor",
+    by_layer: [
+      { layer: "A", state: "COUNTED", findings: 25 },
+      { layer: "B", state: "COUNTED", findings: 5 },
+      { layer: "C", state: "NOT_BUILT", findings: null },
+    ],
+    by_severity: [{ severity: "CRITICAL", findings: 2 }, { severity: "ATTENTION", findings: 28 }],
+    by_kind: [
+      { kind: "MARKER", layer: "A", findings: 24 },
+      { kind: "NEW_ON_DEVICE", layer: "B", findings: 5 },
+      { kind: "VENDOR_SEVERITY", layer: "A", findings: 1 },
+    ],
+    kinds_total: 5,
+    other_kinds: { label: "other kinds (2)", kinds: 2, findings: 3 },
+    by_kind_counts: "findings per kind; a layer B finding with several kinds is counted once under each of its kinds here and once in every other total",
+    fleet_per_day: days,
+    fleet_per_day_counts: "findings per device-local day over the whole fleet, oldest day first",
+    days_over_budget: days.filter((d) => d.over_budget).map((d) => d.day),
+    ...over,
+  });
+}
+
 function renderCard() {
   return render(
     <ThemeProvider theme={m3Theme}>
@@ -146,5 +188,95 @@ describe("LogAlertBudgetCard", () => {
     expect(api.read).toHaveBeenCalledTimes(1);
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
     await waitFor(() => expect(api.read).toHaveBeenCalledTimes(2));
+  });
+
+  describe("breakdown", () => {
+    it("shows the window selector with 28 days picked and reads the 28-day answer first", async () => {
+      api.read.mockResolvedValue(withBreakdown(28));
+      renderCard();
+      await screen.findByTestId("log-alert-budget-breakdown");
+      expect(api.read).toHaveBeenLastCalledWith(28);
+      const group = screen.getByTestId("log-alert-budget-window");
+      expect(within(group).getByRole("button", { name: "28 days" }).getAttribute("aria-pressed")).toBe("true");
+      expect(within(group).getByRole("button", { name: "7 days" }).getAttribute("aria-pressed")).toBe("false");
+      expect(screen.getByText(/Where the findings come from: last 28 days/)).toBeTruthy();
+    });
+
+    it("re-reads with the window switched and shows that many days", async () => {
+      api.read.mockImplementation((w?: number) => Promise.resolve(withBreakdown(w ?? 28)));
+      renderCard();
+      await screen.findByTestId("log-alert-budget-breakdown");
+      expect(Array.from(document.querySelectorAll("[data-testid^='log-alert-budget-day-2026']"))).toHaveLength(28);
+      fireEvent.click(within(screen.getByTestId("log-alert-budget-window")).getByRole("button", { name: "7 days" }));
+      await waitFor(() => expect(api.read).toHaveBeenLastCalledWith(7));
+      await waitFor(() => expect(screen.getByText(/Where the findings come from: last 7 days/)).toBeTruthy());
+      expect(Array.from(document.querySelectorAll("[data-testid^='log-alert-budget-day-2026']"))).toHaveLength(7);
+      fireEvent.click(within(screen.getByTestId("log-alert-budget-window")).getByRole("button", { name: "14 days" }));
+      await waitFor(() => expect(api.read).toHaveBeenLastCalledWith(14));
+      await waitFor(() => expect(Array.from(document.querySelectorAll("[data-testid^='log-alert-budget-day-2026']"))).toHaveLength(14));
+      // the three counters keep their own window
+      expect(screen.getByTestId("log-alert-budget-counts").textContent).toContain("over the last 28 days");
+    });
+
+    it("lists each vendor with median, p90, max and share, and says UNKNOWN and NOT_EVALUABLE as words", async () => {
+      api.read.mockResolvedValue(withBreakdown(28));
+      renderCard();
+      const cp = await screen.findByTestId("log-alert-budget-vendor-check_point");
+      const cells = within(cp).getAllByRole("cell").map((c) => c.textContent);
+      expect(cells).toEqual(["Check Point", "2", "20", "66.7 %", "0", "1", "3", "1", "4", "5"]);
+      const pa = screen.getByTestId("log-alert-budget-vendor-palo_alto");
+      expect(pa.getAttribute("data-state")).toBe("NOT_EVALUABLE");
+      const paCells = within(pa).getAllByRole("cell").map((c) => c.textContent);
+      expect(paCells[0]).toBe("Palo AltoNOT_EVALUABLE");
+      expect(paCells.slice(4)).toEqual(Array(6).fill("NOT_EVALUABLE"));
+      expect(paCells).not.toContain("0 %");
+      const unknown = screen.getByTestId("log-alert-budget-vendor-UNKNOWN");
+      expect(within(unknown).getAllByRole("cell")[0]?.textContent).toBe("UNKNOWN");
+    });
+
+    it("shows the layer line with layer C as NOT_BUILT and the severity split", async () => {
+      api.read.mockResolvedValue(withBreakdown(28));
+      renderCard();
+      const line = await screen.findByTestId("log-alert-budget-layers");
+      expect(line.textContent).toBe("Layer A: 25 · Layer B: 5 · Layer C: NOT_BUILT · CRITICAL: 2 · ATTENTION: 28");
+    });
+
+    it("lists the top kinds with +N more and the sentence that a multi-kind finding counts once per kind", async () => {
+      api.read.mockResolvedValue(withBreakdown(28));
+      renderCard();
+      const list = await screen.findByTestId("log-alert-budget-kinds");
+      expect(within(list).getByTestId("log-alert-budget-kind-NEW_ON_DEVICE").textContent).toBe("NEW_ON_DEVICE: 5 (layer B)");
+      expect(screen.getByTestId("log-alert-budget-kinds-more").textContent).toBe("+2 more: other kinds (2), 3 findings");
+      expect(screen.getByTestId("log-alert-budget-kind-counts").textContent).toContain("counted once under each of its kinds");
+    });
+
+    it("draws one bar per day with the budget line and marks the over-budget day in words", async () => {
+      api.read.mockResolvedValue(withBreakdown(14));
+      renderCard();
+      await screen.findByTestId("log-alert-budget-days");
+      const bars = Array.from(document.querySelectorAll("[data-testid^='log-alert-budget-day-2026']"));
+      expect(bars).toHaveLength(14);
+      const over = bars.filter((b) => b.getAttribute("data-over") === "true");
+      expect(over).toHaveLength(1);
+      expect(over[0]?.getAttribute("title")).toContain("over the fleet-day budget of 20");
+      expect(screen.getByTestId("log-alert-budget-day-limit")).toBeTruthy();
+      expect(screen.getByTestId("log-alert-budget-over-days").textContent).toBe(`Days over the fleet-day budget of 20: ${over[0]?.getAttribute("data-testid")?.replace("log-alert-budget-day-", "")}`);
+    });
+
+    it("says no day is over the budget when the list is empty", async () => {
+      api.read.mockResolvedValue(withBreakdown(7, { days_over_budget: [], fleet_per_day: [] }));
+      renderCard();
+      expect((await screen.findByTestId("log-alert-budget-over-days")).textContent).toBe("No day in the window is over the fleet-day budget of 20");
+      expect(screen.queryByTestId("log-alert-budget-days")).toBeNull();
+    });
+
+    it("renders an older server's answer without the breakdown keys: the counters stay and one sentence says so", async () => {
+      api.read.mockResolvedValue(answer());
+      renderCard();
+      expect(await screen.findByTestId("log-alert-budget-verdict")).toBeTruthy();
+      expect(screen.getByTestId("log-alert-budget-no-breakdown").textContent).toBe("This server does not report the breakdown by vendor, layer and kind");
+      expect(screen.queryByTestId("log-alert-budget-breakdown")).toBeNull();
+      expect(screen.getByTestId("log-alert-budget-row-median")).toBeTruthy();
+    });
   });
 });

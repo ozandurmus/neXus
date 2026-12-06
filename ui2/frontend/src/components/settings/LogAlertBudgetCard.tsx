@@ -4,12 +4,18 @@ import Card from "@mui/material/Card";
 import CardContent from "@mui/material/CardContent";
 import Skeleton from "@mui/material/Skeleton";
 import Stack from "@mui/material/Stack";
+import ToggleButton from "@mui/material/ToggleButton";
+import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import type { ApiError } from "../../auth/adminApi";
 import { M3Button, StatusChip } from "../../shell/M3Widgets";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { getLogAlertBudget, type LogAlertBudgetAnswer } from "./logBudgetApi";
+import { LogAlertBudgetBreakdown } from "./LogAlertBudgetBreakdown";
+import { getLogAlertBudget, type LogAlertBudgetAnswer, type LogBudgetWindow } from "./logBudgetApi";
+
+/** The breakdown windows the server answers, in days. */
+const LOG_BUDGET_WINDOWS: readonly LogBudgetWindow[] = [7, 14, 28];
 
 /** The CRITICAL budget of design section 7.2: the server does not compute it, so the card shows the count and does not judge it. */
 const CRITICAL_BUDGET_NOTE =
@@ -46,20 +52,22 @@ function sentence(text: string): string {
 /**
  * The alert-budget counters on the "Log detection phases" screen (design section 7.2): what the shadow review compares
  * the findings with. Display only; the budget numbers are the server's and PROVISIONAL, and nothing here changes a threshold.
- * The read runs once on mount and on Refresh; there is no polling.
+ * The read runs once on mount, on Refresh and when the window (7, 14 or 28 days) is switched; there is no polling. The three
+ * counters always cover the server's fixed four weeks; the breakdown below them covers the window picked.
  */
 export function LogAlertBudgetCard() {
   const [answer, setAnswer] = useState<LogAlertBudgetAnswer | null>(null);
   const [restricted, setRestricted] = useState(false);
   const [error, setError] = useState<{ message: string; code: string | null } | null>(null);
   const [busy, setBusy] = useState(true);
+  const [windowDays, setWindowDays] = useState<LogBudgetWindow>(28);
   const seqRef = useRef(0);
 
   const load = useCallback(() => {
     const seq = ++seqRef.current;
     setBusy(true);
     setError(null);
-    getLogAlertBudget()
+    getLogAlertBudget(windowDays)
       .then((res) => {
         if (seqRef.current !== seq) return;
         setRestricted(false);
@@ -77,7 +85,7 @@ export function LogAlertBudgetCard() {
       .finally(() => {
         if (seqRef.current === seq) setBusy(false);
       });
-  }, []);
+  }, [windowDays]);
 
   useEffect(() => {
     load();
@@ -86,6 +94,18 @@ export function LogAlertBudgetCard() {
 
   const refresh = (
     <M3Button emphasis="outlined" disabled={busy} onClick={load}>Refresh</M3Button>
+  );
+  const windowSelector = (
+    <ToggleButtonGroup
+      size="small"
+      exclusive
+      value={windowDays}
+      aria-label="Breakdown window in days"
+      data-testid="log-alert-budget-window"
+      onChange={(_e, next: LogBudgetWindow | null) => { if (next !== null) setWindowDays(next); }}
+    >
+      {LOG_BUDGET_WINDOWS.map((w) => <ToggleButton key={w} value={w} aria-label={`${w} days`}>{`${w} days`}</ToggleButton>)}
+    </ToggleButtonGroup>
   );
 
   if (restricted) {
@@ -183,6 +203,12 @@ export function LogAlertBudgetCard() {
             </Typography>
           )}
           <Typography variant="caption" color="text.secondary">{`Budget status: ${answer.budget.status}`}</Typography>
+          <Stack direction="row" spacing={1.5} alignItems="center" flexWrap="wrap" useFlexGap>
+            <Typography variant="body2" sx={{ fontWeight: 600 }}>Breakdown window</Typography>
+            {windowSelector}
+            <Typography variant="caption" color="text.secondary">{`The three counters above always cover the last ${answer.window_days} days; the window picked sets the breakdown below`}</Typography>
+          </Stack>
+          <LogAlertBudgetBreakdown answer={answer} />
         </Stack>
     );
   }

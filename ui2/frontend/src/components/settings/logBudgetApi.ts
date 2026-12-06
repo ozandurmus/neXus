@@ -12,6 +12,59 @@ export interface LogAlertBudgetNumbers {
   readonly status: string;
 }
 
+/** Median, p90 and maximum of a count per device-day or per device-week; null each when the vendor is NOT_EVALUABLE. */
+export interface LogBudgetSpread {
+  readonly median: number | null;
+  readonly p90: number | null;
+  readonly max: number | null;
+}
+
+/** One vendor of the breakdown: `UNKNOWN` is a device with no stored vendor; `NOT_EVALUABLE` has no device with coverage in the window. */
+export interface LogBudgetVendor {
+  readonly vendor: string;
+  readonly label: string;
+  readonly state: "EVALUABLE" | "NOT_EVALUABLE" | string;
+  readonly devices_with_coverage: number;
+  readonly findings: number;
+  /** The vendor's part of all findings in the window, in percent; null when there is no finding at all. */
+  readonly share_percent: number | null;
+  readonly per_device_day: LogBudgetSpread;
+  readonly per_device_week: LogBudgetSpread;
+}
+
+export interface LogBudgetLayer {
+  readonly layer: string;
+  /** `COUNTED`, or `NOT_BUILT` for layer C (never shown as 0). */
+  readonly state: string;
+  readonly findings: number | null;
+}
+
+export interface LogBudgetSeverity {
+  readonly severity: string;
+  readonly findings: number;
+}
+
+export interface LogBudgetKind {
+  readonly kind: string;
+  readonly layer: string;
+  readonly findings: number;
+}
+
+export interface LogBudgetOtherKinds {
+  readonly label: string;
+  readonly kinds: number;
+  readonly findings: number;
+}
+
+export interface LogBudgetDay {
+  readonly day: string;
+  readonly findings: number;
+  readonly over_budget: boolean;
+}
+
+/** The windows of the breakdown, in days (the list itself lives with the card: this module is mocked whole in tests). */
+export type LogBudgetWindow = 7 | 14 | 28;
+
 export interface LogAlertBudgetAnswer {
   readonly enabled: boolean;
   readonly shadow: boolean;
@@ -31,6 +84,32 @@ export interface LogAlertBudgetAnswer {
   readonly budget: LogAlertBudgetNumbers;
   readonly within_budget: boolean;
   readonly evaluable: boolean;
+  /**
+   * The breakdown (design section 6.2 item 2) over `breakdown_window_days`; every key is optional so that an older server,
+   * which answers only the three counters, still renders. The three counters above always cover `window_days`.
+   */
+  readonly breakdown_window_days?: number;
+  readonly breakdown_since?: string;
+  readonly breakdown_until?: string;
+  readonly breakdown_findings?: number;
+  readonly by_vendor?: readonly LogBudgetVendor[];
+  readonly by_vendor_counts?: string;
+  readonly by_layer?: readonly LogBudgetLayer[];
+  readonly by_layer_counts?: string;
+  readonly by_severity?: readonly LogBudgetSeverity[];
+  readonly by_severity_counts?: string;
+  readonly by_kind?: readonly LogBudgetKind[];
+  readonly by_kind_counts?: string;
+  readonly kinds_total?: number;
+  readonly other_kinds?: LogBudgetOtherKinds | null;
+  readonly fleet_per_day?: readonly LogBudgetDay[];
+  readonly fleet_per_day_counts?: string;
+  readonly days_over_budget?: readonly string[];
 }
 
-export const getLogAlertBudget = () => apiCall<LogAlertBudgetAnswer>("/api/v2/log-findings/budget", "GET");
+/** `GET /api/v2/log-findings/budget`; `windowDays` (7, 14 or 28) picks the breakdown window, absent means 28. */
+export const getLogAlertBudget = (windowDays?: number) =>
+  apiCall<LogAlertBudgetAnswer>(
+    windowDays === undefined ? "/api/v2/log-findings/budget" : `/api/v2/log-findings/budget?window_days=${windowDays}`,
+    "GET",
+  );

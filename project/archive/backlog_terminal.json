@@ -270,6 +270,15 @@
       "priority": "P1",
       "target": "docs/design/NEXUS_CLI.md (FROZEN); backlog cli_parity_for_every_ui_action",
       "note": ""
+    },
+    {
+      "id": "log_detection_p1_shadow_validation__budget_breakdown",
+      "category": "engineering",
+      "title": "Log detection: the alert budget card breaks the findings down by vendor, layer, kind and severity over a chosen window (design 6.2 item 2, 7.2)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 6.2 and 7.2",
+      "note": ""
     }
   ]
 }

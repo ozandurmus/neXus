@@ -15,6 +15,9 @@ import java.util.TreeMap;
 import java.util.regex.Pattern;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Breakdown;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.BreakdownKind;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.BreakdownTotal;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.BudgetRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.CoverageRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingQuery;
@@ -37,6 +40,10 @@ public final class LogFindingReadService {
     private static final System.Logger LOG = System.getLogger(LogFindingReadService.class.getName());
     public static final int CHIP_WINDOW_DAYS = 7;
     public static final int BUDGET_WINDOW_DAYS = 28;
+    /** The windows the budget breakdown can be read over (whole weeks, so the per-device-week numbers have no partial week). */
+    static final List<Integer> BREAKDOWN_WINDOWS = List.of(7, 14, 28);
+    /** Kinds listed one by one in the breakdown; the rest are summed as "other kinds (N)". */
+    static final int BREAKDOWN_TOP_KINDS = 10;
     /** Chips read the open findings page by page; the bound is reported, never silent. */
     static final int CHIP_PAGE = 1000;
     static final int CHIP_MAX_PAGES = 50;
@@ -482,8 +489,38 @@ public final class LogFindingReadService {
      * PROVISIONAL budget. The budget is a tuning target, not a filter: nothing here drops a finding.
      */
     public Answer budget() {
+        return budget(BUDGET_WINDOW_DAYS);
+    }
+
+    /**
+     * The budget answer with a breakdown window the operator picked (design section 6.2 item 2): {@code windowText} is
+     * {@code 7}, {@code 14} or {@code 28}; absent means 28; anything else is a 400 {@code BUDGET_WINDOW_INVALID}.
+     */
+    public Answer budget(String windowText) {
+        if (windowText == null || windowText.isBlank()) return budget(BUDGET_WINDOW_DAYS);
+        int days;
+        try {
+            days = Integer.parseInt(windowText.strip());
+        } catch (NumberFormatException e) {
+            days = -1;
+        }
+        if (!BREAKDOWN_WINDOWS.contains(days)) {
+            return Answer.refused(400, "BUDGET_WINDOW_INVALID", "window_days must be 7, 14 or 28.");
+        }
+        return budget(days);
+    }
+
+    /**
+     * The three counters (median and p95 per device-week, busiest fleet day) always cover the fixed four weeks of
+     * {@link #BUDGET_WINDOW_DAYS}, whatever window is asked; the breakdown keys cover {@code breakdownDays} (7, 14 or 28).
+     */
+    public Answer budget(int breakdownDays) {
+        if (!BREAKDOWN_WINDOWS.contains(breakdownDays)) {
+            return Answer.refused(400, "BUDGET_WINDOW_INVALID", "window_days must be 7, 14 or 28.");
+        }
+        LocalDate today = today();
         // Exactly four 7-day weeks that end today: today is the last day of week 3, so no day of the window is left out.
-        LocalDate since = today().minusDays(BUDGET_WINDOW_DAYS - 1L);
+        LocalDate since = today.minusDays(BUDGET_WINDOW_DAYS - 1L);
         List<BudgetRow> rows = repository.attentionCounts(since);
         Map<LocalDate, Integer> fleetDay = new TreeMap<>();
         Map<String, Map<Long, Integer>> deviceWeek = new TreeMap<>();
@@ -523,7 +560,197 @@ public final class LogFindingReadService {
         body.put("within_budget", !devices.isEmpty() && median <= BUDGET_MEDIAN_DEVICE_WEEK && p95 <= BUDGET_P95_DEVICE_WEEK
                 && maxFleetDay <= BUDGET_FLEET_DAY);
         body.put("evaluable", !devices.isEmpty());
+        putBreakdown(body, today, breakdownDays, coverage);
         return Answer.ok(body);
+    }
+
+    private static final String UNKNOWN_VENDOR = "UNKNOWN";
+
+    /** Display words of the two vendors the engine reads today; any other vendor word is shown as stored. */
+    private static String vendorLabel(String vendor) {
+        return switch (vendor) {
+            case "check_point" -> "Check Point";
+            case "palo_alto" -> "Palo Alto";
+            default -> vendor;
+        };
+    }
+
+    /**
+     * The "where do the findings come from" part of the budget (design 6.2 item 2): per vendor, layer, kind and severity and per
+     * day, over the last {@code days} days ending {@code today} (passed in: no clock is read here). Only stored findings are
+     * counted, as they were raised. Nothing here changes the three counters or {@code within_budget}.
+     */
+    private void putBreakdown(Map<String, Object> body, LocalDate today, int days, List<CoverageRow> coverage) {
+        LocalDate since = today.minusDays(days - 1L);
+        Breakdown breakdown = repository.attentionBreakdown(since);
+        Map<String, String> vendorOf = new TreeMap<>();
+        Map<String, Map<LocalDate, Integer>> deviceDay = new TreeMap<>();
+        Map<LocalDate, Integer> fleetDay = new TreeMap<>();
+        Map<String, Integer> vendorFindings = new TreeMap<>();
+        Map<String, Integer> layerFindings = new TreeMap<>();
+        Map<String, Integer> severityFindings = new TreeMap<>();
+        int total = 0;
+        for (BreakdownTotal t : breakdown.totals()) {
+            vendorOf.putIfAbsent(t.deviceId(), t.vendor());
+            deviceDay.computeIfAbsent(t.deviceId(), k -> new TreeMap<>()).merge(t.day(), t.findings(), Integer::sum);
+            fleetDay.merge(t.day(), t.findings(), Integer::sum);
+            vendorFindings.merge(t.vendor(), t.findings(), Integer::sum);
+            layerFindings.merge(t.layer(), t.findings(), Integer::sum);
+            severityFindings.merge(t.severity(), t.findings(), Integer::sum);
+            total += t.findings();
+        }
+        java.util.Set<String> covered = new java.util.TreeSet<>();
+        for (CoverageRow c : coverage) {
+            if (!c.windowDay().isBefore(since)) covered.add(c.deviceId());
+        }
+        List<String> missing = covered.stream().filter(d -> !vendorOf.containsKey(d)).toList();
+        Map<String, String> stored = missing.isEmpty() ? Map.of() : repository.deviceVendors(missing);
+        for (String d : missing) vendorOf.put(d, stored.getOrDefault(d, UNKNOWN_VENDOR));
+
+        java.util.Set<String> vendors = new java.util.TreeSet<>(vendorOf.values());
+        vendors.addAll(vendorFindings.keySet());
+        List<String> order = new ArrayList<>(List.of("check_point", "palo_alto"));
+        for (String v : vendors) if (!order.contains(v) && !v.equals(UNKNOWN_VENDOR)) order.add(v);
+        if (vendors.contains(UNKNOWN_VENDOR)) order.add(UNKNOWN_VENDOR);
+        List<Map<String, Object>> byVendor = new ArrayList<>();
+        for (String v : order) {
+            List<String> ofVendor = covered.stream().filter(d -> vendorOf.getOrDefault(d, UNKNOWN_VENDOR).equals(v)).toList();
+            byVendor.add(vendorEntry(v, ofVendor, deviceDay, vendorFindings.getOrDefault(v, 0), total, since, days));
+        }
+        body.put("breakdown_window_days", days);
+        body.put("breakdown_since", since.toString());
+        body.put("breakdown_until", today.toString());
+        body.put("breakdown_findings", total);
+        body.put("by_vendor", byVendor);
+        body.put("by_vendor_counts", "findings of ATTENTION or higher (not suppressed) per device-day and per device-week over devices "
+                + "with coverage, per vendor (devices.vendor_hint; a device with no stored vendor reads UNKNOWN); a device with coverage "
+                + "and no finding counts as 0; share is the vendor's part of all findings in the window; a vendor with no device "
+                + "with coverage in the window is NOT_EVALUABLE");
+
+        List<Map<String, Object>> byLayer = new ArrayList<>();
+        for (String layer : List.of("A", "B")) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("layer", layer);
+            m.put("state", "COUNTED");
+            m.put("findings", layerFindings.getOrDefault(layer, 0));
+            byLayer.add(m);
+        }
+        Map<String, Object> layerC = new LinkedHashMap<>();
+        layerC.put("layer", "C");
+        layerC.put("state", "NOT_BUILT");
+        layerC.put("findings", null);
+        byLayer.add(layerC);
+        body.put("by_layer", byLayer);
+        body.put("by_layer_counts", "findings of ATTENTION or higher (not suppressed) per layer; layer C is not built yet and is not counted as 0");
+
+        List<Map<String, Object>> bySeverity = new ArrayList<>();
+        for (String severity : List.of("CRITICAL", "ATTENTION")) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("severity", severity);
+            m.put("findings", severityFindings.getOrDefault(severity, 0));
+            bySeverity.add(m);
+        }
+        body.put("by_severity", bySeverity);
+        body.put("by_severity_counts", "findings of ATTENTION or higher (not suppressed) per severity");
+
+        putKinds(body, breakdown.kinds());
+
+        List<Map<String, Object>> perDay = new ArrayList<>();
+        List<String> overBudget = new ArrayList<>();
+        for (int i = 0; i < days; i++) {
+            LocalDate day = since.plusDays(i);
+            int n = fleetDay.getOrDefault(day, 0);
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("day", day.toString());
+            m.put("findings", n);
+            m.put("over_budget", n > BUDGET_FLEET_DAY);
+            perDay.add(m);
+            if (n > BUDGET_FLEET_DAY) overBudget.add(day.toString());
+        }
+        body.put("fleet_per_day", perDay);
+        body.put("days_over_budget", overBudget);
+        body.put("fleet_per_day_counts", "findings of ATTENTION or higher (not suppressed) per device-local day over the whole fleet, oldest "
+                + "day first; over budget means more than the PROVISIONAL fleet-day budget of " + BUDGET_FLEET_DAY);
+    }
+
+    private static Map<String, Object> vendorEntry(String vendor, List<String> devices, Map<String, Map<LocalDate, Integer>> deviceDay,
+            int findings, int fleetTotal, LocalDate since, int days) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("vendor", vendor);
+        m.put("label", vendorLabel(vendor));
+        boolean evaluable = !devices.isEmpty();
+        m.put("state", evaluable ? "EVALUABLE" : "NOT_EVALUABLE");
+        m.put("devices_with_coverage", devices.size());
+        m.put("findings", findings);
+        m.put("share_percent", fleetTotal == 0 ? null : Math.round(findings * 1000.0 / fleetTotal) / 10.0);
+        List<Integer> dayCells = new ArrayList<>();
+        List<Integer> weekCells = new ArrayList<>();
+        for (String d : devices) {
+            Map<LocalDate, Integer> perDay = deviceDay.getOrDefault(d, Map.of());
+            int[] weeks = new int[days / 7];
+            for (int i = 0; i < days; i++) {
+                int n = perDay.getOrDefault(since.plusDays(i), 0);
+                dayCells.add(n);
+                weeks[i / 7] += n;
+            }
+            for (int w : weeks) weekCells.add(w);
+        }
+        m.put("per_device_day", spread(dayCells, evaluable));
+        m.put("per_device_week", spread(weekCells, evaluable));
+        return m;
+    }
+
+    /** Median, p90 and maximum by the nearest-rank {@link #percentile}; null each when nothing could be evaluated. */
+    private static Map<String, Object> spread(List<Integer> cells, boolean evaluable) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        List<Integer> sorted = new ArrayList<>(cells);
+        Collections.sort(sorted);
+        m.put("median", evaluable ? percentile(sorted, 50) : null);
+        m.put("p90", evaluable ? percentile(sorted, 90) : null);
+        m.put("max", evaluable ? percentile(sorted, 100) : null);
+        return m;
+    }
+
+    private static void putKinds(Map<String, Object> body, List<BreakdownKind> rows) {
+        Map<String, Integer> byKind = new TreeMap<>();
+        Map<String, String> layerOf = new TreeMap<>();
+        for (BreakdownKind k : rows) {
+            byKind.merge(k.kind(), k.findings(), Integer::sum);
+            layerOf.putIfAbsent(k.kind(), k.layer());
+        }
+        List<Map.Entry<String, Integer>> ranked = new ArrayList<>(byKind.entrySet());
+        ranked.sort(java.util.Comparator.<Map.Entry<String, Integer>>comparingInt(Map.Entry::getValue).reversed()
+                .thenComparing(Map.Entry::getKey));
+        List<Map<String, Object>> top = new ArrayList<>();
+        int otherKinds = 0;
+        int otherFindings = 0;
+        for (int i = 0; i < ranked.size(); i++) {
+            Map.Entry<String, Integer> e = ranked.get(i);
+            if (i < BREAKDOWN_TOP_KINDS) {
+                Map<String, Object> m = new LinkedHashMap<>();
+                m.put("kind", e.getKey());
+                m.put("layer", layerOf.get(e.getKey()));
+                m.put("findings", e.getValue());
+                top.add(m);
+            } else {
+                otherKinds++;
+                otherFindings += e.getValue();
+            }
+        }
+        body.put("by_kind", top);
+        body.put("kinds_total", ranked.size());
+        if (otherKinds > 0) {
+            Map<String, Object> other = new LinkedHashMap<>();
+            other.put("label", "other kinds (" + otherKinds + ")");
+            other.put("kinds", otherKinds);
+            other.put("findings", otherFindings);
+            body.put("other_kinds", other);
+        } else {
+            body.put("other_kinds", null);
+        }
+        body.put("by_kind_counts", "findings of ATTENTION or higher (not suppressed) per kind, the " + BREAKDOWN_TOP_KINDS
+                + " largest kinds listed; a layer B finding with several kinds is counted once under each of its kinds here and once "
+                + "in every other total, so the kinds can add up to more than the findings");
     }
 
     static int percentile(List<Integer> sorted, int percent) {
