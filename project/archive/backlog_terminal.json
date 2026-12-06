@@ -1458,6 +1458,15 @@
       "priority": "P1",
       "target": "PO priority 4 (2026-11-30 23:25): firewall change tracking; GET /api/v2/changes/feed unchanged",
       "note": ""
+    },
+    {
+      "id": "policy_time_objects__fleet_hygiene_csv",
+      "category": "ui2",
+      "title": "Fleet hygiene summary: export one row per container with class counts and the ended / ending-soon split",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3 (2026-11-30 23:25): time / schedule objects visible and usable; GET hygiene summary unchanged",
+      "note": ""
     }
   ]
 }

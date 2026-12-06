@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
@@ -6,6 +6,10 @@ import { PolicyHygieneFleet, reasonList } from "../src/screens/PolicyHygieneFlee
 import type { PolicyHygieneSummaryWithHa } from "../src/screens/PolicyHygieneSummaryTable";
 import type { PolicyHygieneSummary } from "../src/auth/adminApi";
 import type { ContainerSummary } from "../src/screens/PolicyScreen";
+import { downloadText } from "../src/screens/DeviceShared";
+import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "../src/screens/policyHygieneFleetCsv";
+
+vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
 
 const now = new Date("2026-11-23T10:00:00Z");
 const rows = [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-11-23T08:00:00Z", policyIds: ["p1"], gateways: ["FW-TANGO-04"] }] as unknown as ContainerSummary[];
@@ -16,7 +20,7 @@ function mount(summary: PolicyHygieneSummaryWithHa) {
   vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(summary), { status: 200 })));
   return render(<ThemeProvider theme={m3Theme}><PolicyHygieneFleet rows={rows} now={now} /></ThemeProvider>);
 }
-afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); vi.useRealTimers(); vi.mocked(downloadText).mockClear(); });
 
 it("lists the top five UNKNOWN reasons with rule counts, '+N more', and the top three blocker reasons", async () => {
   mount({ ...base,
@@ -166,4 +170,26 @@ it("a genuine zero split is shown as zero, and a PENDING row shows no split", as
   expect(screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement).toHaveTextContent("Not analysed yet");
   expect(screen.getByText("DOM-TANGO-02").closest("tr") as HTMLElement).not.toHaveTextContent("ended ·");
   expect(container).toBeTruthy();
+});
+
+it("Export CSV: absent before the summary loads and for an empty list, present after, and a click downloads exactly the model's text", async () => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(new Date("2026-12-05T10:00:00Z"));
+  let release: (r: Response) => void = () => undefined;
+  vi.stubGlobal("fetch", vi.fn(() => new Promise<Response>(resolve => { release = resolve; })));
+  const first = render(<ThemeProvider theme={m3Theme}><PolicyHygieneFleet rows={rows} now={now} /></ThemeProvider>);
+  await screen.findByLabelText("Hygiene fleet summary");
+  expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
+  release(new Response(JSON.stringify(base), { status: 200 }));
+  const button = await screen.findByRole("button", { name: "Export CSV" });
+  expect(screen.getByLabelText("Hygiene fleet summary")).toHaveTextContent("containers still being analysed are marked, not zero");
+  fireEvent.click(button);
+  expect(downloadText).toHaveBeenCalledTimes(1);
+  expect(downloadText).toHaveBeenCalledWith(hygieneFleetCsvFileName(base as PolicyHygieneSummaryWithHa, now.toISOString()), buildHygieneFleetCsv(base as PolicyHygieneSummaryWithHa, now.toISOString()));
+  expect(vi.mocked(downloadText).mock.calls[0][0]).toBe("policy-hygiene-fleet-2026-11-23.csv");
+  first.unmount();
+  mount({ ...base, containers: [], totals: { ...counts, disabled: 0, unknown: 0 }, rules: 0 });
+  await screen.findByLabelText("Hygiene fleet summary");
+  await screen.findByLabelText("Hygiene by container");
+  expect(screen.queryByRole("button", { name: "Export CSV" })).toBeNull();
 });
