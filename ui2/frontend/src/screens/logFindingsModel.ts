@@ -483,3 +483,106 @@ export function clusterLogChip(
     coverage,
   };
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Devices list: the "Log detection" filter and the log columns of the Devices CSV (design sections 7.1, 7.4 and 9).
+// Everything here works on chips that `normalizeLogChipsAnswer` already let through, so during the shadow period (no chips)
+// no filter, count or column is offered. UNKNOWN is never worded or counted as healthy.
+// ---------------------------------------------------------------------------------------------------------------------
+
+export type LogFilter = "" | "critical" | "attention" | "unknown" | "findings";
+
+export const LOG_FILTER_VALUES: readonly Exclude<LogFilter, "">[] = ["critical", "attention", "unknown", "findings"];
+
+/** The vendors the log detection engine analyses (design 3.1); a device of any other vendor never carries a log state. */
+const LOG_ANALYSED_VENDORS: readonly string[] = ["check_point", "palo_alto"];
+
+export function logAnalysedVendor(vendor: string | null | undefined): boolean {
+  return vendor !== null && vendor !== undefined && LOG_ANALYSED_VENDORS.includes(vendor);
+}
+
+/** The row label and, per chip, its label prefix and title: the one place these sentences live. */
+export const LOG_FILTER_ROW_LABEL = "Log detection";
+export const LOG_FILTER_WORDS: Readonly<Record<Exclude<LogFilter, "">, { readonly label: string; readonly title: string }>> = {
+  critical: { label: "Critical", title: "Devices whose newest open log finding is CRITICAL (counts devices, not clusters)" },
+  attention: { label: "Attention", title: "Devices whose newest open log finding is ATTENTION (counts devices, not clusters)" },
+  unknown: {
+    label: "UNKNOWN",
+    title: "UNKNOWN: the log state of these devices could not be read or is not covered; this is not health (counts devices, not clusters)",
+  },
+  findings: { label: "Any finding", title: "Devices with at least one open log finding of any severity, INFO included (counts devices, not clusters)" },
+};
+
+/** `?log=` accepts only the four values; anything else is no filter. */
+export function logFilterFromUrl(value: string | null | undefined): LogFilter {
+  return (LOG_FILTER_VALUES as readonly string[]).includes(value ?? "") ? (value as LogFilter) : "";
+}
+
+/**
+ * Whether one device passes a log filter. `chip` is the device's chip (undefined when it has none). A device with no chip
+ * that the engine analyses (`analysed`) while the chips answer was truncated or failed (`readProblem`) is UNKNOWN: its log
+ * state could not be read, which is never "no findings". A device the engine does not analyse never matches. NO_FINDINGS
+ * matches nothing: it is neither a finding nor UNKNOWN.
+ */
+export function matchesLogFilter(
+  chip: LogFindingChipData | undefined,
+  filter: LogFilter,
+  context: { readonly analysed: boolean; readonly readProblem: boolean } = { analysed: false, readProblem: false },
+): boolean {
+  if (filter === "") return true;
+  if (!chip) return filter === "unknown" && context.analysed && context.readProblem;
+  switch (filter) {
+    case "critical": return chip.state === "FINDINGS" && chip.severity === "CRITICAL";
+    case "attention": return chip.state === "FINDINGS" && chip.severity === "ATTENTION";
+    case "findings": return chip.state === "FINDINGS";
+    case "unknown": return chip.state === "UNKNOWN";
+    default: return false;
+  }
+}
+
+/** `matchesLogFilter` for a device row: looks up the chip and the vendor. */
+export function deviceMatchesLogFilter(
+  device: { readonly device_id: string; readonly vendor_hint?: string | null },
+  chips: ReadonlyMap<string, LogFindingChipData>,
+  filter: LogFilter,
+  readProblem: boolean,
+): boolean {
+  return matchesLogFilter(chips.get(device.device_id), filter, { analysed: logAnalysedVendor(device.vendor_hint), readProblem });
+}
+
+/** The counts the chips print; each counts devices (a cluster's members count one by one). */
+export function logFilterCounts(
+  devices: ReadonlyArray<{ readonly device_id: string; readonly vendor_hint?: string | null }>,
+  chips: ReadonlyMap<string, LogFindingChipData>,
+  readProblem: boolean,
+): Readonly<Record<Exclude<LogFilter, "">, number>> {
+  const counts = { critical: 0, attention: 0, unknown: 0, findings: 0 };
+  for (const device of devices) {
+    for (const value of LOG_FILTER_VALUES) {
+      if (deviceMatchesLogFilter(device, chips, value, readProblem)) counts[value] += 1;
+    }
+  }
+  return counts;
+}
+
+export const LOG_CSV_HEADERS: readonly string[] = [
+  "log_state", "log_severity", "log_open_findings", "log_windows_evaluated", "log_windows_total", "log_chip_text",
+];
+
+/**
+ * The six log columns of one Devices CSV row. A device the engine does not analyse has them all empty (the relation does not
+ * exist); an analysed device whose chip is missing, or whose state is UNKNOWN, has state UNKNOWN and the facts it could not
+ * read written UNKNOWN. `log_chip_text` is the server's own text, as sent (masked for aiview), never rebuilt here.
+ */
+export function logCsvCells(
+  device: { readonly device_id: string; readonly vendor_hint?: string | null },
+  chips: ReadonlyMap<string, LogFindingChipData>,
+): string[] {
+  const chip = chips.get(device.device_id);
+  if (!chip) {
+    return logAnalysedVendor(device.vendor_hint) ? ["UNKNOWN", "", "UNKNOWN", "UNKNOWN", "UNKNOWN", ""] : ["", "", "", "", "", ""];
+  }
+  const windows = [String(chip.coverage.windows_evaluated), String(chip.coverage.windows_total)];
+  if (chip.state === "UNKNOWN") return ["UNKNOWN", "", "UNKNOWN", ...windows, chip.text];
+  return [chip.state, chip.severity ?? "", String(chip.count), ...windows, chip.text];
+}

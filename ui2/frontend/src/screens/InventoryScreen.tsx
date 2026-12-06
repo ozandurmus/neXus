@@ -27,7 +27,7 @@ import { usePreferenceFlag } from "../shell/preference";
 import { useSession } from "../auth/SessionContext";
 import { requestBulkInventoryCollect, requestBulkConfigurationCollect, listConfigurations, getOverview, listDevices, getManagementTree, getLogFindingChips, type ApiError, type DeviceSummary, type ClusterInventory, type ManagementTree, type ManagementTreeNode, type LogFindingChipData } from "../auth/adminApi";
 import { LogFindingChip } from "./LogFindingChip";
-import { clusterLogChip, normalizeLogChipsAnswer } from "./logFindingsModel";
+import { LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_VALUES, LOG_FILTER_WORDS, clusterLogChip, deviceMatchesLogFilter, logCsvCells, logFilterCounts, logFilterFromUrl, normalizeLogChipsAnswer, type LogFilter } from "./logFindingsModel";
 import { deviceNameLabel, enrollmentStateLabel, enrollmentStateTone } from "../shell/deviceCopy";
 import { JobStatusIndicator } from "../shell/JobStatusIndicator";
 import { DeviceInventoryPanels, ClusterDetailPanels, VendorAvatar, deriveClusterTitle } from "./InventoryPanels";
@@ -260,20 +260,23 @@ function DeviceRow({
 }
 
 /** The device list as shown (current filters and sort), names as the server returned them (masked for aiview). */
-export function inventoryCsv(devices: readonly DeviceSummary[]): string {
+export function inventoryCsv(devices: readonly DeviceSummary[], logChips?: ReadonlyMap<string, LogFindingChipData>): string {
+  // With `logChips` (given only outside the shadow period) six log columns follow; without it the file is unchanged.
+  const logHeaders = logChips ? LOG_CSV_HEADERS : [];
   return toCsv([
-    ["hostname", "device_id", "vendor", "enrollment_state", "live", "model", "software_version", "ha_role", "cluster_ref",
+    [...["hostname", "device_id", "vendor", "enrollment_state", "live", "model", "software_version", "ha_role", "cluster_ref",
       "management_ip", "serial_number", "hotfix_level", "content_versions", "uptime", "platform_facts_observed_at",
-      "inventory_collected_at", "latest_job_state", "latest_job_terminal_reason"],
+      "inventory_collected_at", "latest_job_state", "latest_job_terminal_reason"], ...logHeaders],
     ...devices.map((d) => {
       // A fact not read is written UNKNOWN (never blank or 0); a relation that does not exist stays empty.
       const u = (v: string | null | undefined) => (v === null || v === undefined || v === "" ? "UNKNOWN" : v);
-      return [
+      const row = [
         u(d.hostname), d.device_id, d.vendor_hint, d.enrollment_state, isDeviceLive(d) ? "yes" : "no", u(d.model), u(d.software_version),
         d.ha_role, d.cluster_member_ref, u(d.management_ip), u(d.serial_number),
         d.vendor_hint === "palo_alto" ? "" : u(d.hotfix_level), d.vendor_hint === "palo_alto" ? u(contentVersionText(d.content_versions)) : "",
         u(d.uptime_text), u(d.platform_facts_observed_at), u(d.inventory_collected_at), d.latest_job_state, d.latest_job_terminal_reason,
       ];
+      return logChips ? [...row, ...logCsvCells(d, logChips)] : row;
     }),
   ]);
 }
@@ -1028,7 +1031,7 @@ function CompactScreenHeader({ title, subtitle, back, actions }: { readonly titl
 export type FormFilter = "all" | "cluster" | "standalone" | "manager" | "appliance";
 const FORM_FILTERS: readonly FormFilter[] = ["all", "cluster", "standalone", "manager", "appliance"];
 
-const FILTER_URL_PARAMS = ["vendor", "form", "scope", "problems", "inventory_age", "hotfix_level", "sw_version", "sw_major", "hw_model", "change_state", "cluster_diff"] as const;
+const FILTER_URL_PARAMS = ["vendor", "form", "scope", "problems", "inventory_age", "hotfix_level", "sw_version", "sw_major", "hw_model", "change_state", "cluster_diff", "log"] as const;
 
 /** `?form=cluster|standalone|manager|appliance` (the Fleet summary's Form chips); the older `?scope=cluster` still lands on clusters. */
 export function formFromUrl(form: string | null, scope: string | null): FormFilter {
@@ -1084,6 +1087,12 @@ export function InventoryScreen() {
   const [logChips, setLogChips] = useState<ReadonlyMap<string, LogFindingChipData>>(() => new Map());
   const [logChipsTruncated, setLogChipsTruncated] = useState<string | null>(null);
   const [logChipsError, setLogChipsError] = useState<string | null>(null);
+  // `?log=critical|attention|unknown|findings`. The filter and its row exist only outside the shadow period (chips present) or
+  // when the chips could not be read; otherwise a link to it changes nothing.
+  const [logFilterChoice, setLogFilterChoice] = useState<LogFilter>(() => logFilterFromUrl(urlParam("log")));
+  const logRowVisible = logChips.size > 0 || logChipsError !== null;
+  const logFilter: LogFilter = logRowVisible ? logFilterChoice : "";
+  const logReadProblem = logChipsError !== null || logChipsTruncated !== null;
   useEffect(() => {
     if (!hasSystemLogDevices || !canReadLogFindings) {
       setLogChips((prev) => (prev.size === 0 ? prev : new Map()));
@@ -1153,6 +1162,7 @@ export function InventoryScreen() {
       setModelFilter(urlParam("hw_model"));
       setChangedOnly(urlParam("change_state") === "changed");
       setDiffOnly(urlParam("cluster_diff") === "present");
+      setLogFilterChoice(logFilterFromUrl(urlParam("log")));
       if (FILTER_URL_PARAMS.some((n) => urlParam(n))) { setStateFilter("all"); setSavedDiffers(false); setListCollapsed(false); setListOverlay(false); }
     };
     window.addEventListener("popstate", onUrlChange);
@@ -1263,6 +1273,7 @@ export function InventoryScreen() {
   const filteredDevices = (devices ?? []).filter((device) => {
     if (problemsOnly && !problemIds.has(device.device_id)) return false;
     if (savedDiffers && !savedDiffersIds.has(device.device_id)) return false;
+    if (logFilter && !deviceMatchesLogFilter(device, logChips, logFilter, logReadProblem)) return false;
     if (!matchesForm(device, scopeFilter)) return false;
     if (vendorFilter !== "all" && device.vendor_hint !== vendorFilter) return false;
     if (stateFilter === "draft" && device.enrollment_state !== "DRAFT") return false;
@@ -1325,7 +1336,7 @@ export function InventoryScreen() {
     <>
       <M3Button emphasis="tonal" onClick={() => showLifecycle(true)}>Lifecycle and security</M3Button>
       <M3Button emphasis="tonal" icon="download" disabled={!devices || devices.length === 0}
-        onClick={() => downloadText(`devices-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`, inventoryCsv(sortedDevices))}>
+        onClick={() => downloadText(`devices-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`, inventoryCsv(sortedDevices, logRowVisible ? logChips : undefined))}>
         Export inventory
       </M3Button>
       <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="operations" disabled={bulkBusy} onClick={handleBulkCollect}>
@@ -1408,6 +1419,29 @@ export function InventoryScreen() {
               ]}
             />
             </FilterBar>
+            {logRowVisible && devices !== null && (
+              <Box data-testid="log-filter-row" role="group" aria-label={LOG_FILTER_ROW_LABEL}
+                sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap" }}>
+                <Typography variant="caption" sx={{ color: m3.onSurfaceVar, fontWeight: 600 }}>{LOG_FILTER_ROW_LABEL}</Typography>
+                {LOG_FILTER_VALUES.map((value) => {
+                  const pressed = logFilterChoice === value;
+                  const count = logFilterCounts(devices, logChips, logReadProblem)[value];
+                  // Zero counts are greyed and inert, except the pressed chip (so it can be released) and UNKNOWN while the read failed.
+                  const disabled = count === 0 && !pressed && !(value === "unknown" && logChipsError !== null);
+                  return (
+                    <Chip key={value} size="small" clickable={!disabled} disabled={disabled} aria-pressed={pressed}
+                      onClick={() => { dropUrlFilters(); setLogFilterChoice(pressed ? "" : value); }}
+                      title={LOG_FILTER_WORDS[value].title}
+                      label={`${LOG_FILTER_WORDS[value].label} · ${count}`}
+                      sx={{ height: 24, fontSize: 12, borderRadius: "8px", border: `1px solid ${pressed ? m3.primary : m3.outlineVar}`,
+                        bgcolor: pressed ? m3.secondaryContainer : m3.scLow, color: pressed ? m3.onSecondaryContainer : m3.onSurface }} />
+                  );
+                })}
+                {logChipsTruncated && (
+                  <Typography variant="caption" data-testid="log-filter-partial" sx={{ color: m3.onSurfaceVar }}>{logChipsTruncated}</Typography>
+                )}
+              </Box>
+            )}
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap" }}>
               <Typography variant="caption" sx={{ color: m3.onSurfaceVar, whiteSpace: "nowrap" }}
                 title="A device row shows a state chip only when the device is not Live">
