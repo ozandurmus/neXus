@@ -134,6 +134,7 @@ def run_rollback(monkeypatch, extra=()):
                         raising=False)
     monkeypatch.setattr(deploy, "prepare_policy_public_trust", lambda: None)
     monkeypatch.setattr(deploy, "rollback_image", lambda manifest, target: "old-" + target)
+    monkeypatch.setattr(deploy, "rollback_targets", lambda manifest, targets: list(targets))
     monkeypatch.setattr(deploy, "ownership_preflight", lambda targets, transfer, authorization: targets)
 
     def replace(target, image, snapshot, limit=0, commit=None, authorization=None, rollback=False, defer_e2e=False, **kw):

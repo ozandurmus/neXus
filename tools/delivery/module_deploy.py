@@ -998,6 +998,43 @@ def rollback_image(manifest, target):
     return images[0]
 
 
+def live_deployment_replicas(target):
+    """Desired replicas of ui2-<target>, or None when the Deployment does not exist in namespace ui2. A kubectl failure
+    is Blocked (an unreadable cluster is never "absent")."""
+    value = run("kubectl", "-n", "ui2", "get", "deployment", "ui2-" + target, "--ignore-not-found",
+                "-o", "jsonpath={.spec.replicas}|present")
+    if not value:
+        return None
+    count = value.split("|", 1)[0]
+    return int(count) if count.isdigit() else 1
+
+
+def rollback_skips(manifest, target):
+    """True when a rollback leaves `target` alone: its digest is not in the snapshot AND nothing live needs restoring (no
+    Deployment in ui2, or one with 0 desired replicas). A digest that is present twice, or absent while a live
+    Deployment runs, is not a skip: rollback_image keeps raising Blocked for it (PO 2026-12-05)."""
+    present = [item for item in manifest["images"].get("ui2", [])
+               if item["kind"] == "Deployment" and item["workload"] == "ui2-" + target
+               and item["container"] == TARGETS[target]]
+    if present:
+        return False
+    replicas = live_deployment_replicas(target)
+    return replicas is None or replicas == 0
+
+
+def rollback_targets(manifest, targets):
+    """The targets a rollback restores, in order; each skipped one is logged and the rollback goes on without it."""
+    if not manifest.get("runtime", {}).get("compatible_runtime"):
+        raise Blocked("pre-admission snapshot requires a separately controlled full rollback")
+    kept = []
+    for target in targets:
+        if rollback_skips(manifest, target):
+            print("ROLLBACK: skip %s (not in snapshot, no live deployment)" % target, flush=True)
+        else:
+            kept.append(target)
+    return kept
+
+
 def return_policy_to_general(snapshot, authorization):
     if not authorization or not re.fullmatch(r"[A-Za-z0-9_.:/-]{1,160}", authorization):
         raise Blocked("an opaque PO authorization reference is required")
@@ -1138,7 +1175,14 @@ def main():
         YIELD_WAIT_LIMIT_S = max(0, args.yield_wait_limit)
         if args.ownership_transfer and args.rollback:
             raise Blocked("--ownership-transfer cannot be combined with --rollback")
+        requested = len(targets)
+        if args.rollback:
+            targets = rollback_targets(manifest, targets)
+        skipped = requested - len(targets) if args.rollback else 0
         targets = ownership_preflight(targets, args.ownership_transfer, args.authorization_ref)
+        if not targets and skipped:
+            print("ROLLBACK: complete (0 restored, %d skipped)" % skipped, flush=True)
+            return
         if not targets:
             print("Nothing to roll out: every selected target is still on the general fallback.", flush=True)
             return
@@ -1189,6 +1233,8 @@ def main():
                     stopped = True
         if failures:
             raise SystemExit(5)
+        if args.rollback:
+            print("ROLLBACK: complete (%d restored, %d skipped)" % (len(targets), skipped), flush=True)
     except Blocked as error:
         print("BLOCKED: " + str(error))
         raise SystemExit(5)

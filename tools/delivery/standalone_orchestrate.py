@@ -947,6 +947,7 @@ def _deployed_state_check(branch: str) -> tuple[bool, str]:
 MODULE_STATE_PROBE = r"""export KUBECONFIG=$HOME/.kube/config
 for d in service worker configuration compliance policy backup script-runner packet-analysis; do
   img=$(kubectl -n ui2 get deploy ui2-$d -o jsonpath='{.spec.template.spec.containers[0].image}' 2>/dev/null)
+  [ -z "$img" ] && have=$(kubectl -n ui2 get deploy ui2-$d --ignore-not-found -o name 2>/dev/null) && [ -z "$have" ] && echo "absent $d"
   pod=$(kubectl -n ui2 get pods -l app.kubernetes.io/component=$d --field-selector=status.phase=Running -o name 2>/dev/null | head -1)
   c=
   [ -n "$pod" ] && c=$(kubectl -n ui2 exec "$pod" -- cat /app/project/deploy_info.json 2>/dev/null | tr -d ' \n' | sed -n 's/.*"commit":"\([0-9a-f]\{40\}\)".*/\1/p')
@@ -1017,6 +1018,12 @@ def parse_module_state(listing: str) -> tuple[dict, dict]:
     return rows, fallback
 
 
+def absent_workloads(listing: str) -> set:
+    """Workloads the probe saw with no Deployment in namespace ui2 ("absent <workload>" lines: kubectl answered, the
+    Deployment is not there). An unreadable workload (kubectl failed) is never listed as absent."""
+    return {m.group(1) for line in listing.splitlines() if (m := re.fullmatch(r"absent ([a-z-]+)", line.strip()))}
+
+
 def settle_targets(base: tuple, listing: str, plan_since, module_map) -> tuple[tuple | None, list[str]]:
     """Add to `base` every workload the running fleet needs beyond this change; (None, [why]) means deploy everything.
 
@@ -1026,6 +1033,7 @@ def settle_targets(base: tuple, listing: str, plan_since, module_map) -> tuple[t
     skips a target still on the general fallback; the general worker runs its jobs). `plan_since(commit)` returns that
     deploy_plan or None when git cannot compute it."""
     rows, fallback = parse_module_state(listing)
+    absent = absent_workloads(listing)
     by_digest: dict[str, str] = {}
     for digest, commit in rows.values():
         if digest != "-" and commit != "-" and by_digest.setdefault(digest, commit) != commit:
@@ -1035,6 +1043,10 @@ def settle_targets(base: tuple, listing: str, plan_since, module_map) -> tuple[t
         if workload in targets:
             continue
         digest, commit = rows.get(workload, ("-", "-"))
+        if digest == "-" and workload in absent:
+            # PO 2026-12-05: a workload with no Deployment (script-runner without its broker secrets) is not "unreadable";
+            # the plan does not reach it, so it is left out; select_deploy_targets logs the skip.
+            continue
         if digest == "-":
             targets.add(workload)
             notes.append(workload + ": image unreadable")
@@ -1091,6 +1103,18 @@ def _plan_since(commit: str, target: str):
     return None if entries is None else deploy_plan([path for _, path in entries])
 
 
+def failed_e2e_specs(output: str, limit: int = 40) -> list[str]:
+    """Spec file:line of every failed test in an e2e output ("✘ ... › e2e/x.spec.ts:57:3 › title" headers), sorted, once
+    each. Only the location is kept; a title or an error line never leaves the output."""
+    found = set()
+    for line in output.splitlines():
+        if line.lstrip()[:1] in ("✘", "✗", "×"):
+            match = re.search(r"(?:^|[\s/])([A-Za-z0-9_.-]+\.spec\.ts):(\d+)", line)
+            if match:
+                found.add("%s:%s" % match.groups())
+    return sorted(found)[:limit]
+
+
 def select_deploy_targets(plan: dict, commit: str) -> dict:
     """The rollout of one ship: {"all": bool, "targets": tuple, "why": str}. Every target when the plan says so or the
     fleet's state cannot be read; otherwise the plan, plus what settle_targets adds; the service alone when nothing
@@ -1112,6 +1136,9 @@ def select_deploy_targets(plan: dict, commit: str) -> dict:
     targets, notes = settle_targets(plan["targets"], listing, lambda since: _plan_since(since, commit), module_map)
     if targets is None:
         return dict(everything, why="; ".join(notes))
+    for workload in module_map.all_targets:
+        if workload in absent_workloads(listing) and workload not in targets:
+            print("DEPLOY: skip %s (no live deployment)" % workload, flush=True)
     why = plan["why"] + ("; " + "; ".join(notes) if notes else "")
     if not targets:
         targets, why = tuple(module_map.ui_targets), why + "; no workload reached: the service is rolled"
@@ -2269,6 +2296,11 @@ def _ship(args: argparse.Namespace) -> int:
     lines = [l for l in e2e.stdout.splitlines() if l.strip()]
     verdict = "pass" if e2e.returncode == 0 and "E2E: PASS" in e2e.stdout else "FAIL"
     print(json.dumps({"e2e": verdict, "summary": lines[-6:]}))
+    if verdict == "FAIL":
+        # Spec file:line of each failed test (no titles, no page text): shipq3.sh compares them with the rollback's e2e to
+        # tell an environment failure from a lane failure (PO 2026-12-05; tools/delivery/ops/env_blame.py).
+        for spec in failed_e2e_specs(e2e.stdout):
+            print("E2E FAILED TEST: " + spec, flush=True)
     subprocess.run(["gh", "pr", "comment", url, "--body",
                     "Deployed to HOST-A. In-cluster e2e: **" + verdict + "** (" + (lines[-2] if len(lines) > 1 else "") + ")"],
                    cwd=str(REPO_ROOT), capture_output=True, text=True)
