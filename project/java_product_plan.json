@@ -193,6 +193,7 @@
     "hosta_apparmor_stacked_label_override": "java_debt",
     "enterprise_phase0_logging_monitoring_scans": "java_feature",
     "path_analysis_phase_b": "java_feature",
+    "path_analysis_topology__conflicts_overrides_panel": "java_feature",
     "analysis_container": "java_feature",
     "reports_r2": "java_feature",
     "masking_residual_gaps_system_log_and_sanitizer": "java_debt",
