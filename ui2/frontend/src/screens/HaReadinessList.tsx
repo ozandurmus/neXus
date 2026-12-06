@@ -35,6 +35,8 @@ import { HaPairLine, HaPairVerdict } from "./HaPairLine";
 import { configSyncSettlingText, panConfigSyncPhase } from "./PanConfigSyncAction";
 import { PRODUCT_NAME } from "../brand/product";
 import { readinessWarningChecks, readyWord } from "./readinessWarnings";
+import { buildReadinessCsv, readinessCsvText } from "./failover/haReadinessCsv";
+import { downloadText } from "./DeviceShared";
 import { INCIDENTS_UNREADABLE, incidentsUnreadableRow, STATE_ORDER, SEGMENTS, chassisRollup, ALL_VIRTUAL_SYSTEMS_TOOLTIP, allVirtualSystemsLabel, chassisVs0Offered, failoverButtonLabel, failoverExecutionDisabled, failoverVendorLabel, inSegment, reasonLine, rowState,
   segmentCounts, segmentFromReadiness, type RowState, type Segment, type Status } from "./failover/failoverRowModel";
 export { failoverExecutionDisabled, failoverVendorLabel };
@@ -167,7 +169,7 @@ const PILL: Record<"ready" | "warn" | "bad" | "neutral", { bg: string; ink: stri
   neutral: { bg: m3.scHigh, ink: m3.onSurfaceVar },
 };
 /** The pill for a state (REDESIGN 3.1). Filled green always means "can be failed over here"; readiness-only pairs are outlined. */
-function pillOf(state: RowState, status: Status, warnings = 0): { label: string; icon: IconName; tone: keyof typeof PILL; outline: boolean } {
+export function pillOf(state: RowState, status: Status, warnings = 0): { label: string; icon: IconName; tone: keyof typeof PILL; outline: boolean } {
   switch (state) {
     case "INCIDENT": return { label: "Incident open", icon: "warning", tone: "bad", outline: false };
     // A blocking check that warns keeps the unit Ready, but the pill never says "Ready" without naming the warning (PO 2026-11-23).
@@ -247,6 +249,16 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
         sx={{ textTransform: "none", whiteSpace: "nowrap" }}>Re-check shown ({runnableVisible.length})</JobButton>
     : items.length > 0 && <Button size="small" variant="outlined" disabled data-testid={testId} sx={[DISABLED_STYLE, { textTransform: "none", whiteSpace: "nowrap" }]}>
         Re-check shown · {ROLE_LOCK_LABEL}</Button>;
+  // The units in view (the segment, vendor filter and search, supported and not-supported alike) as a file built here from the
+  // summary the list already holds; nothing is fetched or run. `now` is the list's own clock.
+  const exportCsv = () => {
+    if (!settled || visible.length === 0) return;
+    const file = buildReadinessCsv({ entries: visible, now, incidents, summaryFailed, incidentsFailed, words: {
+      pillLabel: (state, status, warnings) => pillOf(state, status, warnings).label, reason: primaryReasonWord,
+      vendorLabel: failoverVendorLabel, executionDisabled: failoverExecutionDisabled } });
+    downloadText(file.fileName, readinessCsvText(file.rows));
+  };
+  const exportDisabled = !settled || visible.length === 0;
   const runError = typeof error === "string" ? { unitId: null, text: error, cancelled: false } : error;
   const toggleVs = (ref: string) => setOpenVs(current => { const next = new Set(current); if (next.has(ref)) next.delete(ref); else next.add(ref); return next; });
   const renderRow = (item: Item, row: CpFailoverSummary | undefined, nested: boolean) => {
@@ -393,7 +405,13 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
         <MenuItem value="">All vendors</MenuItem>
         {[...new Set(items.map(item => item.vendor).filter(Boolean))].map(vendor => <MenuItem key={vendor} value={vendor}>{vendorDisplayName(vendor)}</MenuItem>)}
       </TextField>
-      <Box sx={{ ml: "auto" }}>{runCheckButton("toolbar-run-readiness")}</Box>
+      <Box sx={{ ml: "auto", display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
+        <Tooltip title={exportDisabled ? "Nothing in view to export" : "The units in view as a CSV file, built from this list; nothing is run"}>
+          <span><Button size="small" variant="outlined" data-testid="readiness-export" disabled={exportDisabled} onClick={exportCsv}
+            sx={{ textTransform: "none", whiteSpace: "nowrap" }}>Export CSV</Button></span>
+        </Tooltip>
+        {runCheckButton("toolbar-run-readiness")}
+      </Box>
     </Box>
     <Dialog open={confirmRun} onClose={() => setConfirmRun(false)} aria-labelledby="run-readiness-title">
       <DialogTitle id="run-readiness-title">Re-check {runnableVisible.length} clusters?</DialogTitle>

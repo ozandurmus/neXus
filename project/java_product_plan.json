@@ -609,6 +609,7 @@
     "policy_collection_gaps__cp_gateway_incomplete_reason": "java_feature",
     "failover_controlled_execution__run_view_words": "java_feature",
     "failover_controlled_execution__fortigate_execution": "java_feature",
+    "failover_controlled_execution__readiness_csv": "java_feature",
     "zone_matrix_delivery__first_observed_future_filter": "java_feature",
     "policy_insights_p2__i4_overlap_dimensions": "java_feature",
     "notification__combined_alert_digest": "java_feature",
