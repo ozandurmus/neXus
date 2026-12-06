@@ -100,4 +100,43 @@ class CutoverCliTest {
             server.stop(0);
         }
     }
+
+    /** The retention setting: the read, the set with either key or both, and a malformed argument refused before any request. */
+    @Test
+    void theRetentionSettingHasAReadAndASetOnTheSameRoute(@TempDir Path home) throws Exception {
+        List<Seen> seen = new ArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            seen.add(new Seen(exchange.getRequestMethod(), exchange.getRequestURI().toString(), exchange.getRequestHeaders().getFirst("X-CSRF-Token"),
+                    exchange.getRequestHeaders().getFirst("Content-Type"), new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8)));
+            byte[] out = "{\"flow_retention_days\":30,\"default_flow_retention_days\":90,\"retention_enabled\":true}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            assertEquals(0, cli.run(new String[] {"cutover-settings"}));
+            assertEquals(0, cli.run(new String[] {"cutover-settings-set", "flow_retention_days=30"}));
+            assertEquals(0, cli.run(new String[] {"cutover-settings-set", "retention_enabled=false"}));
+            assertEquals(0, cli.run(new String[] {"cutover-settings-set", "retention_enabled=true", "flow_retention_days=120"}));
+            for (String[] bad : new String[][] {
+                    {"cutover-settings-set"},
+                    {"cutover-settings-set", "flow_retention_days=thirty"},
+                    {"cutover-settings-set", "flow_retention_days=30", "flow_retention_days=40"},
+                    {"cutover-settings-set", "retention_enabled=yes"},
+                    {"cutover-settings-set", "other=1"}})
+                assertEquals(2, cli.run(bad), "usage error, nothing sent");
+            assertEquals(List.of("GET /api/v2/cutover/settings", "PUT /api/v2/cutover/settings", "PUT /api/v2/cutover/settings",
+                    "PUT /api/v2/cutover/settings"), seen.stream().map(s -> s.method() + " " + s.path()).toList());
+            assertEquals("{\"flow_retention_days\":30}", seen.get(1).body());
+            assertEquals("{\"retention_enabled\":false}", seen.get(2).body());
+            assertEquals("{\"flow_retention_days\":120,\"retention_enabled\":true}", seen.get(3).body());
+            assertEquals("csrf-9", seen.get(1).csrf());
+        } finally {
+            server.stop(0);
+        }
+    }
 }

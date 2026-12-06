@@ -38,6 +38,12 @@ public final class ActionRegistry {
     /** Edit segments, upload traffic-log files and run an assessment; security_admin and onboarding_admin, never aiview. */
     public static final String CUTOVER_ASSESSMENT_WRITE = "cutover_assessment_write";
     /**
+     * Changes the cutover runtime settings ({@code PUT /api/v2/cutover/settings}: flow retention days and its switch, PO
+     * 2026-12-02 configurable-not-constant rule); security_admin only, never onboarding_admin, never aiview. The read is
+     * {@link #CUTOVER_ASSESSMENT_READ}.
+     */
+    public static final String CUTOVER_SETTINGS_WRITE = "cutover_settings_write";
+    /**
      * NXS-LOCAL-0160 "Routes": {@code POST /devices/{id}/inventory/collect}
      * -- a class-0-read collection job, but the submission itself is a
      * write (a job row), so it keeps {@code device_register}'s own
@@ -424,6 +430,7 @@ public final class ActionRegistry {
                 java.util.Set.of(RoleToken.COMPLIANCE_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(CUTOVER_ASSESSMENT_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN),
                 java.util.Set.of(RoleToken.ONBOARDING_ADMIN)));
+        register(new ActionDescriptor(CUTOVER_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(DATA_SANITIZE_RUN, true, Optional.of(RoleToken.OPERATOR),
                 java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(DATA_SANITIZE_REVERT, true, Optional.of(RoleToken.SECURITY_ADMIN),

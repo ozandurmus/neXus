@@ -1402,7 +1402,29 @@ public final class PolicyQueryService {
      * {@link IllegalArgumentException}, as for the list.
      */
     public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order) {
+        return rulesCsv(snapshot, query, masked, hitFilter, days, sort, order, null);
+    }
+    /**
+     * The same file with the usage ledger's "Seen in logs" evidence appended to every row (eleven columns after the counters).
+     * {@code ledger} maps the rule ids of the written rows to their ledger entries (one call for the whole file); it lives in the
+     * caller because the ledger view depends on this service. A call that throws or answers nothing for a rule gives UNKNOWN /
+     * LEDGER_UNREADABLE for it, never a failed download. A null {@code ledger} writes the 22 counter columns only.
+     */
+    public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
+        return rulesCsv(snapshot, query, masked, hitFilter, days, sort, order, ledger, "");
+    }
+    /**
+     * The same file narrowed by the usage ledger state ({@code logState}, one of {@link RouRuleLedgerView.State}; empty = no
+     * narrowing), applied after the query and usage filters and before sorting, so the rows and the cap count the narrowed list.
+     * The one {@code ledger} call that narrows also fills the "Seen in logs" columns (never a second read). An unreadable or absent
+     * ledger narrows nothing (every rule is written, its columns UNKNOWN / LEDGER_UNREADABLE). An unknown state is an
+     * {@link IllegalArgumentException}.
+     */
+    public RulesCsv rulesCsv(PolicySnapshot snapshot, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger, String logState) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
+        if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         int cap = rulesCsvCap;
         var hygiene = analysis(snapshot, days);
         PolicySnapshot searchable = snapshot;
@@ -1412,6 +1434,8 @@ public final class PolicyQueryService {
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
             .filter(r -> hitMatches(r, hitFilter, days)).toList();
+        var narrowed = narrowByLog(matching, logState, ledger);
+        matching = narrowed.rules();
         String sortKey = sort == null ? "" : sort.strip();
         Map<String, Section> ruleSections = new HashMap<>();
         for (Section s : snapshot.sections()) for (Rule r : s.rules()) ruleSections.put(r.id(), s);
@@ -1451,7 +1475,19 @@ public final class PolicyQueryService {
         body.put("sections", sections); body.put("objects", objects);
         @SuppressWarnings("unchecked")
         Map<String, Object> projected = masked ? (Map<String, Object>) PolicyPrivacy.mask(body, "", names, ips) : body;
-        var csv = PolicyRulesCsv.render(projected, matching.size(), cap);
+        Map<String, RouRuleLedgerView.RuleLedger> entries = null;
+        if (ledger != null && narrowed.entries() != null) {
+            entries = narrowed.entries(); // the call that narrowed the list already holds every written rule
+        } else if (ledger != null) {
+            entries = new HashMap<>();
+            try {
+                var answer = ledger.apply(written.stream().map(Rule::id).distinct().toList());
+                if (answer != null) for (var entry : answer) if (entry != null && entry.ruleId() != null) entries.putIfAbsent(entry.ruleId(), entry);
+            } catch (RuntimeException unreadable) {
+                entries.clear(); // the file still downloads; every row reads UNKNOWN / LEDGER_UNREADABLE
+            }
+        }
+        var csv = PolicyRulesCsv.render(projected, matching.size(), cap, entries);
         return new RulesCsv(csv.body(), csv.capped());
     }
     static String csvCell(Object value) {
@@ -1472,7 +1508,20 @@ public final class PolicyQueryService {
         return page(snapshot, page, query, masked, hitFilter, days, "", "");
     }
     public PolicyResponse page(PolicySnapshot snapshot, int page, String query, boolean masked, String hitFilter, int days, String sort, String order) {
+        return page(snapshot, page, query, masked, hitFilter, days, sort, order, "", null);
+    }
+    /**
+     * The same page narrowed by the usage ledger state ({@code logState}; empty = no narrowing), applied after the query and usage
+     * filters and before sorting and paging, so {@code total} and the page count the narrowed list. {@code ledger} is called once
+     * for the rules that survived the other filters; it lives in the caller because the ledger view depends on this service. The
+     * answer carries {@code logFilter: {state, matched, evaluated, unreadable}}; when the ledger cannot be read (or is absent) no
+     * rule is told apart: every rule stays in the list, {@code matched} is 0 and {@code unreadable} is true. An unknown state is an
+     * {@link IllegalArgumentException}.
+     */
+    public PolicyResponse page(PolicySnapshot snapshot, int page, String query, boolean masked, String hitFilter, int days, String sort, String order,
+            String logState, java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
+        if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         var hygiene = analysis(snapshot, days);
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names,
@@ -1482,6 +1531,8 @@ public final class PolicyQueryService {
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
             .filter(r -> hitMatches(r, hitFilter, days)).toList();
+        var narrowed = narrowByLog(matching, logState, ledger);
+        matching = narrowed.rules();
         String sortKey = sort == null ? "" : sort.strip();
         List<Map<String, Object>> sections = new ArrayList<>();
         Set<String> objectIds = new LinkedHashSet<>();
@@ -1539,7 +1590,55 @@ public final class PolicyQueryService {
         body.put("failures", snapshot.failures().stream().map(this::map).toList());
         body.put("sections", sections); body.put("objects", objects);
         body.put("page", page); body.put("pageSize", 200); body.put("total", matching.size());
+        if (narrowed.info() != null) body.put("logFilter", narrowed.info());
         return new PolicyResponse(body);
+    }
+    /** The states the usage ledger gives a rule (closed; {@link RouRuleLedgerView.State}). */
+    static final Set<String> LOG_STATES = java.util.Arrays.stream(RouRuleLedgerView.State.values()).map(Enum::name)
+        .collect(java.util.stream.Collectors.toUnmodifiableSet());
+    /** True for the empty "no narrowing" value and for each closed ledger state; anything else is invalid input. */
+    public static boolean validLogState(String logState) { return logState == null || logState.isEmpty() || LOG_STATES.contains(logState); }
+    /** The rules left after the ledger narrowing, the {@code logFilter} block of the answer and the ledger entries read (null when none were). */
+    private record LogNarrowed(List<Rule> rules, Map<String, Object> info, Map<String, RouRuleLedgerView.RuleLedger> entries) {}
+    /**
+     * Narrows {@code rules} to those the usage ledger gives {@code logState}. One ledger call for the whole list; a rule the
+     * ledger has no entry for counts as UNKNOWN. An exception, an empty answer for a non-empty list, a missing function or an
+     * entry whose reason says the ledger or the snapshot could not be read means no rule can be told apart: nothing is
+     * dropped, {@code matched} is 0 and {@code unreadable} is true (never an empty list that looks like "nothing to see").
+     */
+    private static LogNarrowed narrowByLog(List<Rule> rules, String logState,
+            java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
+        if (logState == null || logState.isEmpty()) return new LogNarrowed(rules, null, null);
+        Map<String, RouRuleLedgerView.RuleLedger> entries = new HashMap<>();
+        boolean unreadable = false;
+        if (!rules.isEmpty()) {
+            if (ledger == null) unreadable = true;
+            else {
+                try {
+                    var answer = ledger.apply(rules.stream().map(Rule::id).distinct().toList());
+                    if (answer == null || answer.isEmpty()) unreadable = true;
+                    else for (var entry : answer) {
+                        if (entry == null || entry.ruleId() == null) continue;
+                        if (entry.reason() == RouRuleLedgerView.Reason.LEDGER_UNREADABLE || entry.reason() == RouRuleLedgerView.Reason.SNAPSHOT_UNREADABLE) unreadable = true;
+                        entries.putIfAbsent(entry.ruleId(), entry);
+                    }
+                } catch (RuntimeException failed) {
+                    unreadable = true;
+                }
+            }
+        }
+        Map<String, Object> info = new LinkedHashMap<>();
+        info.put("state", logState); info.put("evaluated", rules.size());
+        if (unreadable) {
+            info.put("matched", 0); info.put("unreadable", true);
+            return new LogNarrowed(rules, info, ledger == null ? null : new HashMap<>());
+        }
+        List<Rule> kept = rules.stream().filter(r -> {
+            var entry = entries.get(r.id());
+            return (entry == null ? RouRuleLedgerView.State.UNKNOWN : entry.state()).name().equals(logState);
+        }).toList();
+        info.put("matched", kept.size()); info.put("unreadable", false);
+        return new LogNarrowed(kept, info, rules.isEmpty() ? null : entries);
     }
     private static void collectRuleObjectIds(List<Rule> rules, Set<String> objectIds) {
         for (Rule rule : rules) for (Cell cell : List.of(rule.source(), rule.destination(), rule.service(), rule.application()))

@@ -34,6 +34,7 @@ final class CutoverCli {
         System.out.println("  cutover-assessment <assessmentId> | cutover-assessment-delete <assessmentId>");
         System.out.println("  cutover-flows <assessmentId> [FLOW|MISSING_RULE] [decision|-] [page] [reason]");
         System.out.println("      reason: one decision reason exactly as printed (kind FLOW; quote it when it has spaces); the NOT_DECIDED answer counts every reason across the whole assessment");
+        System.out.println("  cutover-settings | cutover-settings-set [flow_retention_days=N] [retention_enabled=true|false]   flow retention in days (default 90, 7 to 1825) and the hourly pass switch; the set needs security_admin");
         System.out.println("  cutover-assessment-export <assessmentId> [--raw] [--out <file.csv>]   stored CSV (Reports ACI-01), masked unless --raw (needs report_raw_view); prints the run id; --out waits and writes the file");
     }
 
@@ -83,8 +84,33 @@ final class CutoverCli {
                         + (decision == null ? "" : "&decision=" + decision) + "&page=" + page + (reason == null ? "" : "&reason=" + java.net.URLEncoder.encode(reason, java.nio.charset.StandardCharsets.UTF_8)), null));
             }
             case "cutover-assessment-export" -> export(args);
+            case "cutover-settings" -> {
+                require(args, 1, "cutover-settings");
+                yield NexusSessionCli.print(cli.call("GET", BASE + "/settings", null));
+            }
+            case "cutover-settings-set" -> settingsSet(args);
             default -> -1;
         };
+    }
+
+    /**
+     * {@code cutover-settings-set}: one or both keys, as {@code key=value}. The values are checked here only for their shape
+     * (digits, true or false) so nothing else is sent; the server owns the range and prints its fixed refusal sentence.
+     */
+    private int settingsSet(String[] args) throws IOException, InterruptedException {
+        String usage = "cutover-settings-set [flow_retention_days=N] [retention_enabled=true|false]";
+        if (args.length < 2 || args.length > 3) throw new IllegalArgumentException("usage: " + usage);
+        String days = null, enabled = null;
+        for (int i = 1; i < args.length; i++) {
+            String arg = args[i];
+            if (arg.startsWith("flow_retention_days=") && days == null && arg.substring(20).matches("[0-9]{1,9}")) days = arg.substring(20);
+            else if (arg.startsWith("retention_enabled=") && enabled == null && arg.substring(18).matches("true|false")) enabled = arg.substring(18);
+            else throw new IllegalArgumentException("usage: " + usage);
+        }
+        var body = new StringBuilder("{");
+        if (days != null) body.append("\"flow_retention_days\":").append(days);
+        if (enabled != null) body.append(days != null ? "," : "").append("\"retention_enabled\":").append(enabled);
+        return NexusSessionCli.print(cli.call("PUT", BASE + "/settings", body.append('}').toString()));
     }
 
     /** How long {@code --out} waits for the stored file: one look a second, at most this many looks. */

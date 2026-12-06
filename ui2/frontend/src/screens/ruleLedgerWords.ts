@@ -171,3 +171,41 @@ export function ruleLedgerFacts(load: RuleLedgerLoad | undefined, ruleId: string
   }
   return facts;
 }
+
+// ---------------------------------------------------------------------------------------------------------------- the rule table's "Seen in logs" filter
+
+/** The choices of the "Seen in logs" select; "" is "Any" (no narrowing). Each other choice is one closed ledger state. */
+export type LogStateChoice = "" | RuleLedgerState;
+export const LOG_STATE_LABEL = "Seen in logs";
+export const LOG_STATE_CHOICES: ReadonlyArray<{ value: LogStateChoice; label: string }> = [
+  { value: "", label: "Any" },
+  { value: "SEEN", label: "Seen" },
+  { value: "NOT_SEEN_IN_COVERED_PERIOD", label: "Not seen in the covered period" },
+  { value: "NOT_EVALUABLE", label: "Cannot be judged (coverage)" },
+  { value: "NO_LEDGER_DAYS", label: "No log days uploaded" },
+  { value: "UNKNOWN", label: "UNKNOWN" },
+];
+/** The vendors whose rules carry a ledger identity (Check Point, Palo Alto, FortiGate); for the others every rule is UNKNOWN, so the filter is not offered. */
+const LEDGER_VENDORS: readonly string[] = ["CP", "PAN", "FGT"];
+export const hasRuleLedger = (vendor?: string): boolean => !!vendor && LEDGER_VENDORS.includes(vendor);
+
+/** The value sent as `logState` for one choice: the closed ledger state, or "" for "Any" and for anything this build does not know. */
+export function logStateRequest(choice: string): RuleLedgerState | "" {
+  return STATES.includes(choice as RuleLedgerState) ? (choice as RuleLedgerState) : "";
+}
+const choiceLabel = (state: string): string => LOG_STATE_CHOICES.find(option => option.value === state)?.label ?? state;
+
+export const LOG_FILTER_UNAVAILABLE_SENTENCE = "Log evidence unavailable; no rule can be told apart";
+export interface LogFilterAnswer { state: string; matched: number; evaluated: number; unreadable: boolean }
+
+/**
+ * The one sentence under the table: what the filter counted. "3 of 40 rules match "Seen" in the uploaded logs." For the not-seen
+ * state the contract wording follows, so the filter never reads as "unused". An unreadable ledger prints the warning instead of a
+ * count (the table then shows every rule).
+ */
+export function logFilterSentence(filter: LogFilterAnswer | null | undefined): string {
+  if (!filter) return "";
+  if (filter.unreadable) return LOG_FILTER_UNAVAILABLE_SENTENCE;
+  const count = `${filter.matched.toLocaleString("en-US")} of ${filter.evaluated.toLocaleString("en-US")} rules match "${choiceLabel(filter.state)}" in the uploaded logs.`;
+  return filter.state === "NOT_SEEN_IN_COVERED_PERIOD" ? `${count} ${NOT_SEEN_SENTENCE}` : count;
+}

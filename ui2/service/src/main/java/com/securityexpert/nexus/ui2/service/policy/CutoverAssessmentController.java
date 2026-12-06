@@ -179,7 +179,7 @@ public final class CutoverAssessmentController {
         // Q7 retention: an empty page of an assessment whose flow rows were removed says so, never "no flows".
         if (found.get("total") instanceof Number total && total.longValue() == 0 && retention.flowsExpired(id)) {
             var out = new LinkedHashMap<String, Object>(found);
-            out.put("flowsExpired", true); out.put("retentionDays", CutoverFlowRetention.RETENTION_DAYS);
+            out.put("flowsExpired", true); out.put("retentionDays", retention.retentionDays());
             return ok(request, out);
         }
         return ok(request, found);

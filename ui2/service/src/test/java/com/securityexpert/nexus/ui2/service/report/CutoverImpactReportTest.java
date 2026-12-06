@@ -244,6 +244,15 @@ class CutoverImpactReportTest {
     }
 
     @Test
+    void theExpiredNoteNamesTheStoredRetentionDays() {
+        fx.expired = true;
+        fx.retentionDays = 30;
+        var drop = build(RAW_ALL).sections().stream().filter(s -> s.id().equals("would_drop")).findFirst().orElseThrow();
+        assertTrue(drop.notes().contains("Flow rows were removed after 30 days (retention); the verdict and counts are kept."), drop.notes().toString());
+        assertFalse(drop.notes().contains(CutoverImpactReportBuilder.EXPIRED_NOTE));
+    }
+
+    @Test
     void anAssessmentPastRetentionSaysItsFlowRowsWereRemovedNeverNoFlows() {
         fx.expired = true;
         ReportDocument doc = build(RAW_ALL);

@@ -91,7 +91,7 @@ class AsaFortiGateChecklistCliConformanceTest {
         EXPECTED.put("policy-hygiene", RouteSpec.get("/api/v2/policy/policies/" + SYNTHETIC_ID + "/hygiene", true,
                 "page", "findingClass", "severity", "days"));
         EXPECTED.put("policy-show", RouteSpec.get("/api/v2/policy/policies/" + SYNTHETIC_ID, true,
-                "page", "q", "hitFilter", "days", "sort", "order"));
+                "page", "q", "hitFilter", "days", "sort", "order", "logState"));
         EXPECTED.put("policy-domain-objects", RouteSpec.get("/api/v2/policy/domains/" + SYNTHETIC_ID + "/objects", true,
                 "source", "page", "q", "type", "hygiene", "sort", "order", "scheduleState"));
         EXPECTED.put("policy-lookup", RouteSpec.post("/api/v2/policy/policies/" + SYNTHETIC_ID + "/lookup", true,
