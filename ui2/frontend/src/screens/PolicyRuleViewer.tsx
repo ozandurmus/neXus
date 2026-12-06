@@ -11,6 +11,7 @@ import { SortHeaderCell, useServerTableSort, type ServerTableSortState } from ".
 import { firewallLabels, firewallSerialTitle, withFirewallNames } from "./policyFirewalls";
 import { COUNTER_HEADER, FIRST_HIT_COUNTER_HEADER, LAST_HIT_COUNTER_HEADER, LEDGER_UNAVAILABLE, SEEN_IN_LOGS_HEADER, ruleLedgerFacts, ruleLedgerWords, type LedgerTone, type RuleLedgerLoad } from "./ruleLedgerWords";
 import { RuleLedgerObjectUsage } from "./RuleLedgerObjectUsage";
+import { ruleTimeWords, scheduleDate } from "./policyRuleTime";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -39,8 +40,7 @@ export function reportPolicyLoadError(scope: "snapshots" | "rules" | "object" | 
 export function scheduleLabel(s: PolicySchedule) {
   const zone = `${s.timezone}${s.timezoneKnown ? "" : " (device timezone unknown)"}`;
   if (s.kind === "unknown") return `Unknown schedule · ${zone}`;
-  const date = (value: string) => value.replace(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}:\d{2}).*$/, (_, year, month, day, hour) =>
-    `${Number(day)} ${["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"][Number(month) - 1]} ${year} ${hour}`);
+  const date = scheduleDate;
   if (s.kind === "one-time") {
     if (s.windows.length > 1) return `${s.windows.map(w => `${date(w.start)} – ${date(w.end)}`).join("; ")} · ${zone}`;
     return `${s.start ? `From ${date(s.start)} · ` : ""}${s.end ? `Until ${date(s.end)}` : "No end date"} · ${zone}`;
@@ -583,7 +583,7 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
   // Widths at 1440 (N4): the object columns get the room, the action and the number give it up; a short header word where
   // the full one cannot fit (`Apps`, `Permissive`), the full word as the column's accessible name and on hover.
   return [
-    { key: "name", label: "Rule", width: showApplication ? "11%" : "12%", cell: rule => <Box sx={{ minWidth: 0 }}>
+    { key: "name", label: "Rule", width: showApplication ? "10%" : "11%", cell: rule => <Box sx={{ minWidth: 0 }}>
       <Box component="span" title={rule.name || undefined} sx={{ fontWeight: 600, fontSize: 12.5, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", display: "block", textDecoration: rule.enabled === false ? "line-through" : undefined, textDecorationColor: m3.outline }}>{rule.name || rule.uuid.slice(0, 8) || "Unnamed rule"}</Box>
       <Box sx={{ ...line2, display: "flex", alignItems: "center", gap: 0.5 }}>
         {rule.enabled === false && <StateTag label="Disabled" title="Rule is disabled on the source" />}
@@ -594,12 +594,12 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           : <Box component="span" title={rule.comment || undefined} sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontStyle: rule.comment ? undefined : "italic" }}>{rule.comment || "No comment"}</Box>}
       </Box>
     </Box> },
-    { key: "source", label: "Source", width: showApplication ? "12%" : "14%", cell: cell("source") },
-    { key: "destination", label: "Destination", width: showApplication ? "12%" : "14%", cell: cell("destination") },
-    { key: "service", label: "Service", width: showApplication ? "9%" : "10%", cell: cell("service") },
-    ...(showApplication ? [{ key: "application", label: "Application", short: "Apps", width: "8%", cell: cell("application") } as Column] : []),
+    { key: "source", label: "Source", width: showApplication ? "11%" : "13%", cell: cell("source") },
+    { key: "destination", label: "Destination", width: showApplication ? "11%" : "13%", cell: cell("destination") },
+    { key: "service", label: "Service", width: showApplication ? "8%" : "9%", cell: cell("service") },
+    ...(showApplication ? [{ key: "application", label: "Application", short: "Apps", width: "7%", cell: cell("application") } as Column] : []),
     { key: "action", label: "Action", width: "5%", cell: rule => <ActionWord action={rule.action} size={12.5} /> },
-    { key: "usage", label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "10%" : "11%", cell: rule => {
+    { key: "usage", label: "Hits and last hit (counter)", short: COUNTER_HEADER, width: showApplication ? "9%" : "10%", cell: rule => {
       const usage = usageWords(rule, now, 90, vendor);
       const tone = usage.state === "stale" ? m3.warningInk : usage.state === "recent" ? m3.onSurface : m3.neutralInk;
       return <Box title={usage.detail} data-usage-state={usage.state} sx={{ minWidth: 0 }}>
@@ -609,21 +609,21 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
           {usage.state === "recent" || usage.state === "stale" ? `last ${usage.lastHit}` : usage.state === "never" ? "No hits recorded" : usage.state === "partial" ? "last hit UNKNOWN" : usage.lastHit}</Box>
       </Box>;
     } },
-    { key: "seenInLogs", label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "11%" : "12%", cell: rule => {
+    { key: "seenInLogs", label: "Seen in logs (usage ledger)", short: SEEN_IN_LOGS_HEADER, sortable: false, width: showApplication ? "10%" : "11%", cell: rule => {
       const words = ruleLedgerWords(ledger, rule.id);
       return <Box title={words.detail} data-ledger-state={words.kind} sx={{ minWidth: 0 }}>
         <Box component="span" data-field="ledgerHead" sx={{ display: "block", fontSize: 12.5, fontWeight: words.tone === "seen" ? 500 : 600, color: ledgerToneColor(words.tone), overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{words.head}</Box>
         {!!words.sub && <Box component="span" data-field="ledgerSub" sx={line2Wrap}>{words.sub}</Box>}
       </Box>;
     } },
-    { key: "permissiveness", label: "Permissiveness", short: "Permissive", width: showApplication ? "11%" : "11%", cell: rule => {
+    { key: "permissiveness", label: "Permissiveness", short: "Permissive", width: showApplication ? "10%" : "10%", cell: rule => {
       const words = permissivenessWords(rule);
       return <Box title={`${words.word}: ${words.reasons.join("; ")}`} data-permissiveness={words.level} sx={{ minWidth: 0 }}>
         <Box component="span" sx={{ display: "block", fontWeight: 700, fontSize: 12.5, color: permissivenessColor(words.level) }}>{words.word}</Box>
         <Box component="span" sx={line2Wrap}>{words.reasons.join(" · ")}</Box>
       </Box>;
     } },
-    { key: "hygiene", label: "Flags", width: "11%", cell: rule => {
+    { key: "hygiene", label: "Flags", width: "10%", cell: rule => {
       const badges = hygieneBadges(rule).filter(badge => badge.key !== "disabled" || rule.enabled !== false);
       const gap = unknownFlagWords(rule.hygiene);
       return <Box title={badges.map(badge => badge.label).join(", ") || undefined} sx={{ display: "flex", flexWrap: "wrap", gap: "4px", alignItems: "center", alignContent: "flex-start", maxHeight: 44, overflow: "hidden" }}>
@@ -632,6 +632,14 @@ function ruleColumns({ showApplication, objects, openObject, openHygiene, now, v
         {/* "No findings" is a claim; it is only made when the analysis decided. Otherwise the cell says, in muted words beside the real flags, what was not decided. */}
         {rule.hygiene && (!badges.length || gap) && <Box component="span" data-hygiene-gap={gap ? "true" : undefined} sx={{ ...muted, fontSize: 11, whiteSpace: "normal", lineHeight: 1.2 }} title={gap?.title}>
           {badges.length ? gap!.text : gap ? `No findings · ${gap.text}` : "No findings"}</Box>}
+      </Box>;
+    } },
+    { key: "time", label: "Time", width: showApplication ? "9%" : "8%", cell: rule => {
+      const words = ruleTimeWords(rule, now);
+      const color = words.tone === "bad" ? m3.error : words.tone === "warn" ? m3.warningInk : words.state === "unknown" ? m3.neutralInk : undefined;
+      return <Box title={words.endLine && words.state !== "always" ? `${words.endLine}. ${words.title}` : words.title} data-time-state={words.state} sx={{ minWidth: 0 }}>
+        <Box component="span" data-field="timeState" sx={{ display: "block", fontSize: 12.5, fontWeight: words.tone === "neutral" && words.state !== "unknown" ? 500 : 600, color, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{words.label}</Box>
+        {!!words.endLine && <Box component="span" data-field="timeEnd" sx={line2Wrap}>{words.endLine}</Box>}
       </Box>;
     } },
   ] as Column[];
@@ -773,7 +781,7 @@ export function PolicyRuleTable({ sections, collapsed, scrollTop, viewportHeight
         <SortHeaderCell label="#" state={activeSort.header("number")} words={{ asc: "lowest first", desc: "highest first" }}>#</SortHeaderCell>
         {columns.map(column => column.sortable === false
           ? <TableCell key={column.key} title={column.label} aria-label={column.short ? column.label : undefined}>{column.short ?? column.label}</TableCell>
-          : <SortHeaderCell key={column.key} label={column.label} state={activeSort.header(column.key)} title={column.label} aria-label={column.short ? column.label : undefined} sx={column.key === "destination" ? { pl: "18px !important" } : undefined}>{column.short ?? column.label}</SortHeaderCell>)}
+          : <SortHeaderCell key={column.key} label={column.label} state={activeSort.header(column.key)} words={column.key === "time" ? { asc: "ends soonest first", desc: "ends latest first" } : undefined} title={column.label} aria-label={column.short ? column.label : undefined} sx={column.key === "destination" ? { pl: "18px !important" } : undefined}>{column.short ?? column.label}</SortHeaderCell>)}
       </TableRow></TableHead>
       <TableBody>{top > 0 && spacer(top, "spacer-top")}{rows}{bottom > 0 && spacer(bottom, "spacer-bottom")}</TableBody>
     </Table>
