@@ -11,7 +11,7 @@ import Typography from "@mui/material/Typography";
 import {
   getSystemLogChunks, getSystemLogCrashFiles, getSystemLogGaps, getSystemLogHcp, getSystemLogSources, getSystemLogSpikeData,
   getSystemLogText, listJobs, requestSystemLogCollect, type ApiError, type SystemLogChunk, type SystemLogCollectOutcome,
-  type SystemLogCrashFiles, type SystemLogGap, type SystemLogHcp, type SystemLogSource, type SystemLogSources, type SystemLogSpikeData,
+  type SystemLogCrashFiles, type SystemLogGap, type SystemLogHcp, type SystemLogHcpFile, type SystemLogSource, type SystemLogSources, type SystemLogSpikeData,
 } from "../auth/adminApi";
 import { EmptyPanel } from "../shell/ScreenLayout";
 import { Icon } from "../shell/Icon";
@@ -549,18 +549,26 @@ function CollectionHealth({ deviceId, data, gaps, crash, hcp, otherSources }: {
         {hcp.error ? <Typography variant="body2" color="text.secondary">HCP reports unavailable ({hcp.error}).</Typography>
           : !hcp.data ? <Typography variant="body2">Loading…</Typography>
           : hcp.data.files.length === 0 ? <Typography variant="body2" color="text.secondary">No HCP report has been collected.</Typography>
-          : <Stack spacing={1}>{hcp.data.files.map((f) => (
-              <Box key={f.file_id} sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
-                <StatusChip tone={f.status === "STORED" ? "neutral" : "bad"} label={f.status === "STORED" ? "Stored" : f.status === "CORRUPT" ? "Unreadable archive" : f.status} dense />
-                {f.flags.includes("NAME_SHAPE_UNEXPECTED") && <StatusChip tone="warn" label="Unexpected file name" dense />}
-                {f.pruned && <StatusChip tone="neutral" label="Removed by retention" dense />}
-                <Typography variant="caption" color="text.secondary">
-                  {f.name_time ? `${f.name_time} (device time)` : "time unknown"} · {formatBytes(f.size)}
-                </Typography>
-              </Box>
-            ))}</Stack>}
+          : <Stack spacing={1}>
+              {hcp.data.member_listing === "PARTIAL" && <Typography variant="body2" color="text.secondary">Some archives could not be listed; see each file.</Typography>}
+              {hcp.data.files.map((f) => (
+                <Box key={f.file_id}>
+                  <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
+                    <StatusChip tone={f.status === "STORED" ? "neutral" : "bad"} label={f.status === "STORED" ? "Stored" : f.status === "CORRUPT" ? "Unreadable archive" : f.status} dense />
+                    {f.flags.includes("NAME_SHAPE_UNEXPECTED") && <StatusChip tone="warn" label="Unexpected file name" dense />}
+                    {f.pruned && <StatusChip tone="neutral" label="Removed by retention" dense />}
+                    <Typography variant="caption" color="text.secondary">
+                      {f.name_time ? `${f.name_time} (device time)` : "time unknown"} · {formatBytes(f.size)}
+                    </Typography>
+                  </Box>
+                  {f.member_listing_state && <HcpMembers file={f} />}
+                </Box>
+              ))}
+            </Stack>}
+        {hcp.data?.member_listing === "NOT_AVAILABLE" && <Typography variant="body2" color="text.secondary">The member listing is not available for this device.</Typography>}
         <Typography variant="caption" color="text.secondary">
-          Archives are kept encrypted and are not served from this screen. The member listing is not available yet.
+          Archives are kept encrypted and are not served from this screen.
+          {hcp.data?.member_listing === "NOT_AVAILABLE" ? "" : " Member names are masked and no member content is shown."}
         </Typography>
       </SidePanel>
       {data.sources.some((s) => s.source_key === "cp_spike_data") && <SpikeDataPanel deviceId={deviceId} />}
@@ -576,6 +584,66 @@ function CollectionHealth({ deviceId, data, gaps, crash, hcp, otherSources }: {
             ))}
           </Stack>
         </SidePanel>
+      )}
+    </Box>
+  );
+}
+
+const HCP_LISTING_WORDS: Record<string, string> = {
+  PRUNED: "Removed by retention; there is no listing",
+  CORRUPT: "Unreadable archive; not opened",
+  NOT_LISTED_BOUND: "Not listed: only the newest 10 archives are opened per read",
+};
+const HCP_UNREADABLE_WORDS: Record<string, string> = {
+  STORE_UNAVAILABLE: "The artefact store is not available",
+  ARTEFACT_MISSING: "The stored archive is missing",
+  ARTEFACT_UNREADABLE: "The stored archive could not be opened",
+  ARCHIVE_UNREADABLE: "The archive is not a readable tar.gz or failed its integrity check",
+  MASKING_UNAVAILABLE: "Masking is not available, so nothing is listed",
+};
+
+/** Why an archive has no member listing, in words; null for a LISTED archive. */
+export function hcpListingReason(state: string, code: string | null | undefined): string | null {
+  if (state === "LISTED") return null;
+  if (state === "UNREADABLE") return (code ? HCP_UNREADABLE_WORDS[code] : undefined) ?? "Not listed (UNKNOWN)";
+  return HCP_LISTING_WORDS[state] ?? "Not listed (UNKNOWN)";
+}
+
+/** The collapsed "Members" toggle of one stored HCP archive: masked names, types and sizes as the server sent them. */
+function HcpMembers({ file }: { readonly file: SystemLogHcpFile }) {
+  const [open, setOpen] = useState(false);
+  const state = file.member_listing_state ?? "";
+  const reason = hcpListingReason(state, file.member_listing_code);
+  const regionId = `hcp-members-${file.file_id}`;
+  const members = file.members ?? [];
+  const truncated = file.members_truncated ?? 0;
+  const dropped = file.members_dropped ?? 0;
+  const count = file.member_count;
+  return (
+    <Box sx={{ mt: 0.5 }}>
+      <Box component="button" type="button" aria-expanded={open} aria-controls={regionId} onClick={() => setOpen((v) => !v)}
+        sx={{ background: "none", border: 0, p: 0, cursor: "pointer", color: m3.primary, font: "inherit", fontSize: 12, display: "inline-flex", alignItems: "center", gap: 0.5 }}>
+        <span aria-hidden="true">{open ? "▾" : "▸"}</span>Members
+      </Box>
+      {open && (
+        <Box id={regionId} sx={{ mt: 0.5, pl: 1.5 }}>
+          {reason !== null ? <Typography variant="caption" color="text.secondary">{reason}</Typography>
+            : (
+              <Stack spacing={0.25}>
+                <Typography variant="caption" sx={{ fontWeight: 500 }}>
+                  {count === 0 ? "No members" : typeof count === "number" ? `${count} ${count === 1 ? "member" : "members"}` : "Members"}
+                </Typography>
+                {members.map((m, i) => (
+                  <Box key={`${i}-${m.name}`} sx={{ display: "flex", gap: 1, alignItems: "baseline", flexWrap: "wrap" }}>
+                    <Typography variant="caption" sx={{ fontFamily: MONO, wordBreak: "break-all" }}>{m.name}</Typography>
+                    <Typography variant="caption" color="text.secondary">{m.type} · {formatBytes(m.size)}</Typography>
+                  </Box>
+                ))}
+                {truncated > 0 && <Typography variant="caption" color="text.secondary">+{truncated} more members not shown</Typography>}
+                {dropped > 0 && <Typography variant="caption" color="text.secondary">{dropped} members hidden: their names could not be masked</Typography>}
+              </Stack>
+            )}
+        </Box>
       )}
     </Box>
   );
