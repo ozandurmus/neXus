@@ -17,6 +17,7 @@ import { URL_CHANGE_EVENT } from "../shell/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { RADIUS } from "../theme/tokens";
 import { PathResultView } from "./pathanalysis/PathResultView";
+import { TopologyPanel } from "./pathanalysis/TopologyPanel";
 import { TopologyRebuildAction } from "./pathanalysis/TopologyRebuildAction";
 import { classifyPathFailure, pathFormMissing, type PathFailure, type PathFormValues } from "./pathanalysis/pathWords";
 import { usePathValidation } from "./pathanalysis/usePathValidation";
@@ -200,6 +201,7 @@ export function PathAnalysisPanel() {
         <EmptyPanel title="No path evaluated yet"
           body="Enter a source, a destination and a service, then evaluate. The answer is the verdict first, then every unit on the path with its route, NAT, matched rule and reasons; nothing is sent to a device." />
       ) : null}
+      <TopologyPanel />
     </>
   );
 }
