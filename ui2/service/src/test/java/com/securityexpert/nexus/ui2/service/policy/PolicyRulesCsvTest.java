@@ -255,4 +255,185 @@ class PolicyRulesCsvTest {
         assertEquals("true", response.getHeaders().getFirst("X-Rows-Capped"));
         assertTrue(body(response).endsWith("\"capped at 2 rules; narrow the query\"\r\n"));
     }
+
+    // ---------------------------------------------------------------------------------------------------------------- seen in logs (usage ledger)
+
+    static final int LEDGER_FIRST = 22, LEDGER_COLUMNS = 11;
+    static final String LEDGER_HEADER_TEXT = "Seen in logs state,Seen in logs last day (UTC),Seen in logs first day (UTC),Log days with traffic,"
+        + "Log flows counted,Covered log days,Log calendar span days,Latest log coverage word,Latest log coverage day,Seen in logs reason,Rule identified by name only";
+
+    /** The cells of one row as a CSV reader sees them (quoted cells, doubled quotes, empty cells). */
+    static List<String> parse(String line) {
+        List<String> out = new ArrayList<>();
+        StringBuilder cell = new StringBuilder();
+        boolean quoted = false;
+        for (int i = 0; i < line.length(); i++) {
+            char c = line.charAt(i);
+            if (quoted) {
+                if (c == '"' && i + 1 < line.length() && line.charAt(i + 1) == '"') { cell.append('"'); i++; }
+                else if (c == '"') quoted = false;
+                else cell.append(c);
+            } else if (c == '"') quoted = true;
+            else if (c == ',') { out.add(cell.toString()); cell.setLength(0); }
+            else cell.append(c);
+        }
+        out.add(cell.toString());
+        return out;
+    }
+    static RouRuleLedgerView.RuleLedger entry(String id, RouRuleLedgerView.State state, RouRuleLedgerView.Reason reason, String last, String first, long flows,
+            int daysSeen, int covered, int span, RouLedgerWord word, String wordDay, boolean fallback) {
+        return new RouRuleLedgerView.RuleLedger(id, state, reason, last == null ? null : java.time.Instant.parse(last), first == null ? null : java.time.Instant.parse(first),
+            flows, daysSeen, covered, span, word == null ? null : word.word(), wordDay == null ? null : java.time.LocalDate.parse(wordDay), 0, fallback);
+    }
+    /** A tiny alias so the fixture rows stay on one line. */
+    record RouLedgerWord(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord word) {}
+    static RouLedgerWord covered() { return new RouLedgerWord(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord.COVERED); }
+    static RouLedgerWord notLogged() { return new RouLedgerWord(com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord.NOT_LOGGED); }
+
+    /** r1 SEEN, r2 NOT_SEEN_IN_COVERED_PERIOD, r3 NOT_EVALUABLE, r4 NO_LEDGER_DAYS: one entry per rule of {@link #checkPoint()}. */
+    static List<RouRuleLedgerView.RuleLedger> fourStates() {
+        return List.of(
+            entry("r1", RouRuleLedgerView.State.SEEN, null, "2026-11-29T23:59:59Z", "2026-11-28T00:00:01Z", 42, 2, 2, 3, covered(), "2026-11-30", false),
+            entry("r2", RouRuleLedgerView.State.NOT_SEEN_IN_COVERED_PERIOD, null, null, null, 0, 0, 3, 3, covered(), "2026-11-30", true),
+            entry("r3", RouRuleLedgerView.State.NOT_EVALUABLE, null, null, null, 0, 0, 0, 2, notLogged(), "2026-11-29", false),
+            entry("r4", RouRuleLedgerView.State.NO_LEDGER_DAYS, null, null, null, 0, 0, 0, 0, null, null, false));
+    }
+    static String ledgerFile(PolicyQueryService service, PolicySnapshot snapshot, boolean masked, java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
+        return text(service.rulesCsv(snapshot, "", masked, "", 90, "", "", ledger));
+    }
+    static List<String> ledgerCellsOf(String line) { var cells = parse(line); return cells.subList(LEDGER_FIRST, cells.size()); }
+
+    @Test void theLedgerColumnsFollowTheCountersAndEveryStateHasItsCells() {
+        String csv = ledgerFile(query, checkPoint(), false, ids -> fourStates());
+        var rows = lines(csv);
+        assertEquals(PolicyRulesCsv.HEADER + "," + LEDGER_HEADER_TEXT, rows.get(0), "the counter header is unchanged and the ledger header is appended");
+        assertEquals(LEDGER_FIRST + LEDGER_COLUMNS, parse(rows.get(0)).size());
+        for (String row : rows.subList(1, rows.size())) assertEquals(LEDGER_FIRST + LEDGER_COLUMNS, parse(row).size(), row);
+        // The counters did not move and are not merged with the ledger.
+        assertEquals("12", parse(rows.get(1)).get(18));
+        assertEquals("UNKNOWN", parse(rows.get(2)).get(18));
+        assertEquals(List.of("SEEN", "2026-11-29", "2026-11-28", "2", "42", "2", "3", "COVERED", "2026-11-30", "", "no"), ledgerCellsOf(rows.get(1)));
+        assertEquals(List.of("NOT_SEEN_IN_COVERED_PERIOD", "", "", "0", "0", "3", "3", "COVERED", "2026-11-30", "", "yes"), ledgerCellsOf(rows.get(2)));
+        assertEquals(List.of("NOT_EVALUABLE", "", "", "0", "0", "0", "2", "NOT_LOGGED", "2026-11-29", "", "no"), ledgerCellsOf(rows.get(3)));
+        assertEquals(List.of("NO_LEDGER_DAYS", "", "", "", "", "", "", "", "", "", "no"), ledgerCellsOf(rows.get(4)),
+            "nothing uploaded is not zero traffic: the numbers are empty");
+    }
+
+    @Test void anUnknownRuleHasEmptyNumbersAndItsClosedReason() {
+        var unknown = entry("r1", RouRuleLedgerView.State.UNKNOWN, RouRuleLedgerView.Reason.SHARED_LEDGER_KEY, null, null, 0, 0, 0, 0, null, null, false);
+        assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "SHARED_LEDGER_KEY", "no"), List.of(PolicyRulesCsv.ledgerCells(unknown)));
+        var unreadable = entry("r1", RouRuleLedgerView.State.UNKNOWN, RouRuleLedgerView.Reason.LEDGER_UNREADABLE, null, null, 0, 0, 0, 0, null, null, false);
+        assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "LEDGER_UNREADABLE", ""), List.of(PolicyRulesCsv.ledgerCells(unreadable)),
+            "when the ledger could not be read the rule's identity kind is not known either");
+        assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "LEDGER_UNREADABLE", ""), List.of(PolicyRulesCsv.ledgerCells(null)), "no answer is UNKNOWN, never 0");
+    }
+
+    @Test void theLedgerCellsGoThroughTheFormulaGuardOfTheOtherCells() {
+        String csv = ledgerFile(query, checkPoint(), false, ids -> fourStates());
+        assertTrue(csv.contains("\"'=SUM(1+1)\""), "the formula-shaped rule name is still neutralised with the ledger columns present");
+        for (String row : lines(csv).subList(1, 5)) {
+            // every ledger cell is written by the shared writer: quoted, none loose
+            assertTrue(row.endsWith("\""), row);
+            assertFalse(row.contains(",,"), row);
+        }
+    }
+
+    @Test void theOldOverloadStillWritesTheTwentyTwoCounterColumnsOnly() {
+        var rows = lines(text(query.rulesCsv(checkPoint(), "", false, "", 90, "", "")));
+        assertEquals(22, parse(rows.get(0)).size());
+        for (String row : rows) assertEquals(22, parse(row).size());
+        assertFalse(rows.get(0).contains("Seen in logs"));
+    }
+
+    @Test void aFailedLedgerReadGivesUnknownLedgerUnreadableOnEveryRowAndTheFileStillRenders() {
+        for (java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> broken : List.<java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>>>of(
+                ids -> { throw new IllegalStateException("synthetic ledger outage"); }, ids -> null, ids -> List.of(), ids -> fourStates().subList(0, 1))) {
+            var rows = lines(ledgerFile(query, checkPoint(), false, broken));
+            assertEquals(5, rows.size(), "the file still renders every rule");
+            int unreadable = 0;
+            for (String row : rows.subList(1, rows.size())) {
+                var ledger = ledgerCellsOf(row);
+                if (ledger.get(0).equals("SEEN")) continue;
+                unreadable++;
+                assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "LEDGER_UNREADABLE", ""), ledger, row);
+            }
+            assertTrue(unreadable >= 3);
+        }
+    }
+
+    @Test void theLedgerIsAskedOnceForTheRuleIdsOfTheWrittenRowsOnly() {
+        List<List<String>> asked = new ArrayList<>();
+        ledgerFile(new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips), checkPoint(), false, ids -> { asked.add(ids); return List.of(); });
+        assertEquals(List.of(List.of("r1", "r2", "r3", "r4")), asked);
+        asked.clear();
+        text(query.rulesCsv(checkPoint(), "action='accept'", false, "", 90, "", "", ids -> { asked.add(ids); return List.of(); }));
+        assertEquals(List.of(List.of("r1", "r3", "r4")), asked, "only the rules the query matched");
+    }
+
+    @Test void aMaskedFileHasTheSameLedgerCellsAndNoRawIdentityInThem() {
+        var snapshot = checkPoint();
+        String raw = ledgerFile(query, snapshot, false, ids -> fourStates());
+        String masked = ledgerFile(query, snapshot, true, ids -> fourStates());
+        var rawRows = lines(raw);
+        var maskedRows = lines(masked);
+        assertEquals(rawRows.size(), maskedRows.size());
+        for (int i = 1; i < rawRows.size(); i++) {
+            assertEquals(ledgerCellsOf(rawRows.get(i)), ledgerCellsOf(maskedRows.get(i)), "row " + i);
+            for (String cell : ledgerCellsOf(maskedRows.get(i))) {
+                assertTrue(cell.matches("[A-Z_]*|\\d{4}-\\d{2}-\\d{2}|\\d*|yes|no"), "a closed word, a UTC day or a count: " + cell);
+                assertFalse(cell.contains("PLANT") || cell.contains("p1") || cell.contains("MGR") || cell.contains("uid-"), cell);
+            }
+        }
+        assertFalse(masked.contains("PLANT"), "the masked body is as before");
+    }
+
+    @Test void theRouteShowsTheSeededLedgerAndStillAnswers200WithUnknownWhenTheLedgerIsUnreadable() {
+        var snapshot = checkPoint();
+        var ledger = new RouRuleLedgerViewBulkTest.Counting();
+        String key = com.securityexpert.nexus.ui2.policy.PolicySnapshot.ref("cp", "p1", "uid-r1-0000");
+        ledger.usage.add(new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.UsageRow(key,
+            com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.Dimension.RULE, "", java.time.Instant.parse("2026-11-28T09:00:00Z"),
+            java.time.Instant.parse("2026-11-29T17:30:00Z"), 42, 2, null, null, false));
+        ledger.coverage.add(new com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageRow(key, java.time.LocalDate.parse("2026-11-29"),
+            com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.CoverageWord.COVERED, 0,
+            com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository.SnapshotBasis.SNAPSHOT_IN_FORCE));
+        var view = viewOf(ledger, snapshot);
+        var response = controllerWith(query, snapshot, view).rulesCsv("p1", "", "", 90, "", "", new MockHttpServletRequest());
+        assertEquals(200, response.getStatusCode().value());
+        assertNull(response.getHeaders().getFirst("X-Rows-Capped"));
+        var rows = lines(body(response));
+        assertEquals(List.of("SEEN", "2026-11-29", "2026-11-28", "2", "42", "1", "1", "COVERED", "2026-11-29", "", "no"), ledgerCellsOf(rows.get(1)));
+        assertEquals("NO_LEDGER_DAYS", ledgerCellsOf(rows.get(2)).get(0), "a rule with no log evidence is NO_LEDGER_DAYS, never 0 traffic");
+        assertEquals("12", parse(rows.get(1)).get(18), "the counter columns are untouched");
+        assertEquals(1, ledger.usageCalls);
+        assertEquals(1, ledger.coverageCalls, "two repository reads for the whole file");
+
+        ledger.failCoverage = true;
+        var broken = controllerWith(query, snapshot, view).rulesCsv("p1", "", "", 90, "", "", new MockHttpServletRequest());
+        assertEquals(200, broken.getStatusCode().value());
+        for (String row : lines(body(broken)).subList(1, 5)) {
+            assertEquals(List.of("UNKNOWN", "", "", "", "", "", "", "", "", "LEDGER_UNREADABLE", ""), ledgerCellsOf(row));
+        }
+    }
+
+    @Test void aCappedLedgerFileKeepsTheCapHeaderAndLine() {
+        var small = new PolicyQueryService(mock(TransactionBoundary.class), mapper, names, null, ips).rulesCsvCap(2);
+        var snapshot = checkPoint();
+        var view = viewOf(new RouRuleLedgerViewBulkTest.Counting(), snapshot);
+        var response = controllerWith(small, snapshot, view).rulesCsv("p1", "", "", 90, "", "", new MockHttpServletRequest());
+        assertEquals("true", response.getHeaders().getFirst("X-Rows-Capped"));
+        String file = body(response);
+        assertTrue(file.endsWith("\"capped at 2 rules; narrow the query\"\r\n"));
+        assertEquals(4, lines(file).size(), "header, two rules and the cap line");
+    }
+
+    static RouRuleLedgerView viewOf(RouRuleLedgerViewBulkTest.Counting ledger, PolicySnapshot snapshot) {
+        var coverage = new RouCoverageService(ledger.port(), id -> Optional.of(snapshot), (id, from, to) -> List.of(), new RouLogSettingTable(), 0.0);
+        return new RouRuleLedgerView(ledger.port(), coverage, id -> Optional.of(snapshot));
+    }
+    PolicyController controllerWith(PolicyQueryService service, PolicySnapshot snapshot, RouRuleLedgerView view) {
+        var spied = spy(service);
+        doReturn(Optional.of(snapshot)).when(spied).find("p1");
+        return new PolicyController(spied, new PolicyBulkhead(), new PolicyHygieneFleetSummary(spied), null, view);
+    }
 }

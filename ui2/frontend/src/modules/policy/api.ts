@@ -342,22 +342,28 @@ export interface PolicyRule {
 
 export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number }
 
-export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number }
+export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number;
+  /** Present only when `logState` was asked: what the "Seen in logs" filter counted. `unreadable` means no rule could be told apart and none was dropped. */
+  logFilter?: PolicyLogFilter }
+/** The answer's account of the "Seen in logs" filter: the state asked for, the rules that matched it, the rules looked at, and whether the ledger could be read. */
+export interface PolicyLogFilter { state: RuleLedgerState; matched: number; evaluated: number; unreadable: boolean }
 
 export const listPolicies = () => call<{ policies: PolicyMetadata[]; devices: PolicyTarget[] }>("/api/v2/policy/devices", "GET");
 
 const policySortParam = (sort = "", order = "") =>
   sort ? `&sort=${encodeURIComponent(sort)}${order ? `&order=${encodeURIComponent(order)}` : ""}` : "";
 
-export const getPolicy = (id: string, page: number, q: string, hitFilter = "", days = 90, sort = "", order = "") =>
-  call<PolicyPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}?page=${page}&q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}`, "GET");
+const policyLogStateParam = (logState = "") => logState ? `&logState=${encodeURIComponent(logState)}` : "";
+
+export const getPolicy = (id: string, page: number, q: string, hitFilter = "", days = 90, sort = "", order = "", logState = "") =>
+  call<PolicyPage>(`/api/v2/policy/policies/${encodeURIComponent(id)}?page=${page}&q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}${policyLogStateParam(logState)}`, "GET");
 
 /**
  * The rules the list shows for the same query, usage filter, hit days and sort, as one CSV file (no paging; the server holds at most
  * 20000 rows). `capped` is true when the file holds fewer rules than matched (`X-Rows-Capped`). Read-only, from the stored snapshot.
  */
-export async function downloadPolicyRules(id: string, q: string, hitFilter = "", days = 90, sort = "", order = ""): Promise<{ blob: Blob; capped: boolean }> {
-  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules.csv?q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}`, { credentials: "include" });
+export async function downloadPolicyRules(id: string, q: string, hitFilter = "", days = 90, sort = "", order = "", logState = ""): Promise<{ blob: Blob; capped: boolean }> {
+  const response = await fetch(`/api/v2/policy/policies/${encodeURIComponent(id)}/rules.csv?q=${encodeURIComponent(q)}${hitFilter ? `&hitFilter=${hitFilter}&days=${days}` : ""}${policySortParam(sort, order)}${policyLogStateParam(logState)}`, { credentials: "include" });
   // The same error shape as `call`, so the bulkhead's 503 POLICY_BUSY reads as a wait on the export too.
   if (!response.ok) throw { status: response.status, body: await response.json().catch(() => ({ error: "Rules export failed" })) } satisfies ApiError;
   return { blob: await response.blob(), capped: response.headers.get("X-Rows-Capped") === "true" };

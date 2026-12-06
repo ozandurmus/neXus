@@ -11,6 +11,7 @@
   "/api/v2/backups/policies",
   "/api/v2/backups/store-quotas",
   "/api/v2/changes/feed",
+  "/api/v2/changes/settings",
   "/api/v2/compliance/controls/synthetic-ref",
   "/api/v2/compliance/firewalls",
   "/api/v2/config/scheduled-jobs",

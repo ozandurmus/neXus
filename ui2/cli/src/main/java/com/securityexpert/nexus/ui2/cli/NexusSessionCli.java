@@ -156,6 +156,8 @@ final class NexusSessionCli {
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, reclassified mark); default 100, at most 500");
         System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
+        System.out.println("  change-feed-settings                           Changes screen: how many hours a device's newest configuration read may age before it is named as possibly hiding changes");
+        System.out.println("  change-feed-settings-set stale_after_hours=N|default   security_admin (audited); N is 6 to 720 hours, default is 48");
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
         System.out.println("                                                 default_credential_reference_id=<ref>|null; vendor=<vendor>:on|off[:<ref>] (repeat: the");
@@ -198,6 +200,9 @@ final class NexusSessionCli {
         CutoverCli.printUsage();
         SupportBundleCli.printUsage();
         AdvisoryCli.printUsage();
+        SshTrustCli.printUsage();
+        JobCancelCli.printUsage();
+        PlatformReadCli.printUsage();
         ScriptCli.printUsage();
         StaticRouteCli.printUsage();
         LogTemplateCli.printUsage();
@@ -304,6 +309,11 @@ final class NexusSessionCli {
                 }
                 case "jobs" -> print(call("GET", "/api/v2/jobs" + queryString(args, 1), null));
                 case "changes" -> print(call("GET", "/api/v2/changes/feed" + queryString(args, 1), null));
+                case "change-feed-settings" -> print(call("GET", CHANGE_FEED_SETTINGS, null));
+                case "change-feed-settings-set" -> {
+                    require(args, 2, "change-feed-settings-set stale_after_hours=N|default");
+                    yield print(call("PUT", CHANGE_FEED_SETTINGS, changeFeedSettingsBody(args)));
+                }
                 case "jobs-export" -> {
                     require(args, 2, "jobs-export <dest.csv> [filters]");
                     yield saveTo(call("GET", "/api/v2/jobs/export.csv" + queryString(args, 2), null), Path.of(args[1]));
@@ -517,6 +527,12 @@ final class NexusSessionCli {
                     if (bundles != -1) yield bundles;
                     int advisories = new AdvisoryCli(this).run(args);
                     if (advisories != -1) yield advisories;
+                    int sshTrust = new SshTrustCli(this).run(args);
+                    if (sshTrust != -1) yield sshTrust;
+                    int jobCancel = new JobCancelCli(this).run(args);
+                    if (jobCancel != -1) yield jobCancel;
+                    int platformReads = new PlatformReadCli(this).run(args);
+                    if (platformReads != -1) yield platformReads;
                     int scripts = new ScriptCli(this).run(args);
                     if (scripts != -1) yield scripts;
                     int staticRoute = new StaticRouteCli(this).run(args);
@@ -1115,6 +1131,25 @@ final class NexusSessionCli {
      * other value is sent as a string and refused by the service with the key named. Keys are the service's own
      * closed list; a key outside it is refused there too, so a misspelt key never silently changes nothing.
      */
+    /** The Changes screen's stale-read window ({@code change-feed-settings} / {@code change-feed-settings-set}; the write is security_admin). */
+    static final String CHANGE_FEED_SETTINGS = "/api/v2/changes/settings";
+    /** The default the setting returns to ({@code stale_after_hours=default}); the service holds the same number. */
+    static final int CHANGE_FEED_DEFAULT_HOURS = 48;
+
+    /**
+     * {@code change-feed-settings-set stale_after_hours=N|default}: exactly one argument. A run of digits is sent as a JSON
+     * number, {@code default} as 48, any other value as a string that the service refuses with the allowed range.
+     */
+    static String changeFeedSettingsBody(String[] args) {
+        String usage = "change-feed-settings-set stale_after_hours=N|default";
+        if (args.length != 2 || !args[1].startsWith("stale_after_hours=")) throw new UsageException(usage + ", got: " + String.join(" ", args));
+        String value = args[1].substring("stale_after_hours=".length()).strip();
+        if (value.isEmpty()) throw new UsageException(usage);
+        String typed = value.equals("default") ? Integer.toString(CHANGE_FEED_DEFAULT_HOURS)
+                : value.matches("[0-9]{1,18}") ? value : "\"" + escape(value) + "\"";
+        return "{\"stale_after_hours\":" + typed + "}";
+    }
+
     /** Administration > SNMP polling ({@code snmp-polling} / {@code snmp-polling-set}; security_admin). */
     static final String SNMP_POLLING = "/api/v2/config/snmp-polling";
     private static final Pattern SNMP_ROW = Pattern.compile("([A-Za-z0-9_.:-]{1,128}?):(on|off|polled|excluded)(?::([A-Za-z0-9_.:-]{1,128}))?");

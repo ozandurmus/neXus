@@ -77,8 +77,21 @@ public class RouRuleLedgerView {
         this.snapshots = Objects.requireNonNull(snapshots, "snapshots");
     }
 
-    /** One entry per distinct requested rule id, in request order. */
+    /** One entry per distinct requested rule id, in request order. One usage read, then the coverage rows of each requested rule. */
     public List<RuleLedger> rules(String policyId, List<String> ruleIds) {
+        return build(policyId, ruleIds, false);
+    }
+
+    /**
+     * The same answer as {@link #rules} for a whole policy (the rules.csv export): a fixed number of repository reads, one
+     * {@code usage} read and one {@code coverage} read of the policy grouped by rule key in memory, however many rules are asked
+     * for. Each entry equals the one {@link #rules} gives for that rule; an unreadable coverage read makes every rule UNKNOWN.
+     */
+    public List<RuleLedger> rulesForPolicy(String policyId, List<String> ruleIds) {
+        return build(policyId, ruleIds, true);
+    }
+
+    private List<RuleLedger> build(String policyId, List<String> ruleIds, boolean bulk) {
         Objects.requireNonNull(policyId, "policyId");
         List<String> ids = new ArrayList<>(new LinkedHashSet<>(ruleIds));
         PolicySnapshot snapshot;
@@ -112,6 +125,16 @@ public class RouRuleLedgerView {
             return all(ids, Reason.LEDGER_UNREADABLE);
         }
 
+        Map<String, List<CoverageRow>> coverageByKey = null;
+        if (bulk) {
+            try {
+                coverageByKey = new HashMap<>();
+                for (CoverageRow row : repository.coverage(policyId, null)) coverageByKey.computeIfAbsent(row.ruleKey(), k -> new ArrayList<>()).add(row);
+            } catch (RuntimeException unreadable) {
+                return all(ids, Reason.LEDGER_UNREADABLE);
+            }
+        }
+
         List<RuleLedger> result = new ArrayList<>();
         for (String id : ids) {
             Rule rule = byId.get(id);
@@ -121,7 +144,9 @@ public class RouRuleLedgerView {
             if (key == null) { result.add(unknown(id, Reason.NO_LEDGER_KEY, fallback)); continue; }
             if (keyCount.get(key) > 1) { result.add(unknown(id, Reason.SHARED_LEDGER_KEY, fallback)); continue; }
             try {
-                result.add(one(policyId, id, key, fallback, usageByKey.get(key)));
+                List<CoverageRow> rows = coverageByKey == null ? coverage.days(policyId, key, null)
+                    : coverageByKey.getOrDefault(key, List.of()).stream().sorted(Comparator.comparing(CoverageRow::day)).toList();
+                result.add(one(id, fallback, usageByKey.get(key), rows));
             } catch (RuntimeException unreadable) {
                 result.add(unknown(id, Reason.LEDGER_UNREADABLE, fallback));
             }
@@ -129,9 +154,8 @@ public class RouRuleLedgerView {
         return result;
     }
 
-    private RuleLedger one(String policyId, String id, String key, boolean fallback, UsageRow usage) {
-        List<CoverageRow> days = coverage.days(policyId, key, null);
-        var covered = coverage.coveredDays(policyId, key, null);
+    private static RuleLedger one(String id, boolean fallback, UsageRow usage, List<CoverageRow> days) {
+        var covered = RouCoverageService.coveredDaysOf(days);
         CoverageRow latest = days.stream().max(Comparator.comparing(CoverageRow::day)).orElse(null);
         boolean seen = usage != null && usage.lastSeen() != null;
         State state;

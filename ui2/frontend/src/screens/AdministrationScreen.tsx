@@ -29,6 +29,7 @@ import { LocalSignInScopePanel } from "../components/settings/LocalSignInScopePa
 import { SamlSettingsPanel } from "../components/settings/SamlSettingsPanel";
 import { NotificationSettingsPanel } from "../components/settings/NotificationSettingsPanel";
 import { SystemLogSettingsPanel } from "../components/settings/SystemLogSettingsPanel";
+import { ChangeFeedSettingsPanel } from "../components/settings/ChangeFeedSettingsPanel";
 import { LogDetectionCatalogPanel } from "../components/settings/LogDetectionCatalogPanel";
 import { LogDetectionPipelinePanel } from "../components/settings/LogDetectionPipelinePanel";
 import { LogRareEventsPanel } from "../components/settings/LogRareEventsPanel";
@@ -120,6 +121,7 @@ const PAGES: readonly AdminPageDef[] = [
     sections: [
       { slug: "notifications", administratorOnly: true, label: "Notifications", panel: <NotificationSettingsPanel /> },
       { slug: "system-logs", administratorOnly: true, label: "Log collection", panel: <SystemLogSettingsPanel /> },
+      { slug: "change-tracking", administratorOnly: true, label: "Change tracking", panel: <ChangeFeedSettingsPanel /> },
       { slug: "log-detection", administratorOnly: true, label: "Template catalog", panel: <LogDetectionCatalogPanel /> },
       { slug: "log-detection-pipeline", administratorOnly: true, label: "Log detection pipeline", panel: <LogDetectionPipelinePanel /> },
       { slug: "log-rare-events", administratorOnly: true, label: "Rare log events", panel: <LogRareEventsPanel /> },

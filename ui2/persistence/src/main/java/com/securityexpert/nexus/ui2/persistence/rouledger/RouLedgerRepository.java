@@ -187,6 +187,7 @@ public interface RouLedgerRepository {
     /** Replaces every coverage row of one scope and day exactly with {@code rows}. */
     void replaceCoverage(String actor, String scope, LocalDate day, List<CoverageRow> rows);
 
+    /** The coverage rows of one rule, oldest day first; a null {@code ruleKey} reads every rule of the scope in one read (ordered by rule key, then day). */
     List<CoverageRow> coverage(String scope, String ruleKey);
 
     // ---- reads

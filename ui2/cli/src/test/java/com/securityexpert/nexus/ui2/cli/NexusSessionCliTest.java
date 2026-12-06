@@ -926,4 +926,41 @@ class NexusSessionCliTest {
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> NexusSessionCli.snmpPollingBody(
                 new String[] {"snmp-polling-set", "devices=none", "device=dev-1:polled"}));
     }
+    @Test
+    void changeFeedSettingsCommandsCallTheStaleWindowRouteWithTheScreensBody(@TempDir Path home) throws Exception {
+        java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> bodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] out = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings"}));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours=72"}));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours=default"}));
+            assertEquals(java.util.List.of("GET /api/v2/changes/settings", "PUT /api/v2/changes/settings",
+                    "PUT /api/v2/changes/settings"), calls);
+            assertEquals("{\"stale_after_hours\":72}", bodies.get(1));
+            assertEquals("{\"stale_after_hours\":48}", bodies.get(2));
+            calls.clear();
+            // a bad shape is usage and never a call; a non-number is sent as a string for the service to refuse with the range
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set"}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "hours=5"}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours="}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours=5", "x=1"}));
+            assertTrue(calls.isEmpty(), calls.toString());
+            assertEquals("{\"stale_after_hours\":\"abc\"}",
+                    NexusSessionCli.changeFeedSettingsBody(new String[] {"change-feed-settings-set", "stale_after_hours=abc"}));
+        } finally {
+            server.stop(0);
+        }
+    }
 }

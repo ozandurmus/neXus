@@ -548,6 +548,20 @@ class RouLedgerStorageTest {
     // ------------------------------------------------------------------------------------------------ coverage
 
     @Test
+    void aNullRuleKeyReadsTheCoverageOfEveryRuleOfTheScopeAndOnlyThatScope() {
+        String scope = scope(), other = scope();
+        LocalDate day = TODAY.minusDays(1);
+        repo.replaceCoverage(ACTOR, scope, day, List.of(new CoverageRow(RULE_B, day, CoverageWord.NOT_LOGGED, 0, SnapshotBasis.SNAPSHOT_IN_FORCE),
+                new CoverageRow(RULE_A, day, CoverageWord.COVERED, 0, SnapshotBasis.SNAPSHOT_IN_FORCE)));
+        repo.replaceCoverage(ACTOR, scope, day.minusDays(1), List.of(new CoverageRow(RULE_A, day.minusDays(1), CoverageWord.COVERED, 0, SnapshotBasis.SNAPSHOT_IN_FORCE)));
+        repo.replaceCoverage(ACTOR, other, day, List.of(new CoverageRow(RULE_A, day, CoverageWord.PARTIAL_GATEWAYS, 1, SnapshotBasis.SNAPSHOT_IN_FORCE)));
+        var all = repo.coverage(scope, null);
+        assertEquals(3, all.size(), "one read, every rule of the scope, none of another scope");
+        assertEquals(List.of(RULE_A, RULE_A, RULE_B).stream().sorted().toList(), all.stream().map(CoverageRow::ruleKey).toList(), "ordered by rule key, then day");
+        assertEquals(repo.coverage(scope, RULE_A), all.stream().filter(r -> r.ruleKey().equals(RULE_A)).toList(), "the rows of one rule are the per-rule read");
+    }
+
+    @Test
     void replaceCoverageReplacesTheDayExactly() {
         String scope = scope();
         LocalDate day = TODAY.minusDays(1);

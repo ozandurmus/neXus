@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.changes;
 
+import java.time.Clock;
 import java.util.List;
 import java.util.function.Supplier;
 
@@ -8,7 +9,9 @@ import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.changes.ChangeFeedSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.changes.JooqChangeFeedRepository;
+import com.securityexpert.nexus.ui2.persistence.changes.JooqChangeFeedSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.configuration.DeviceConfigurationRepository;
@@ -22,13 +25,22 @@ import com.securityexpert.nexus.ui2.service.systemlog.LogMasking;
 @Configuration(proxyBeanMethods = false)
 public class ChangeFeedConfiguration {
 
+    /** The stale-read window setting: read by the feed (cached 60 s, default on a read failure), written by its route. */
+    @Bean
+    public ChangeFeedSettingsService changeFeedSettingsService(TransactionBoundary transactions) {
+        // No Clock parameter: a Clock bean is not visible to every configuration at context start, so the system clock is passed.
+        ChangeFeedSettingsRepository repository = new JooqChangeFeedSettingsRepository(transactions);
+        return new ChangeFeedSettingsService(repository, Clock.systemUTC());
+    }
+
     @Bean
     public ChangeFeedService changeFeedService(TransactionBoundary transactions, PolicyChangesService policy,
             ArtefactStoreAccess artefacts, DeviceRepository devices, TopologyNamePseudonymizer names, LogMasking masking,
-            DeviceConfigurationRepository configuration, ObjectProvider<ScheduledJobSwitches> schedule) {
+            DeviceConfigurationRepository configuration, ObjectProvider<ScheduledJobSwitches> schedule,
+            ChangeFeedSettingsService staleWindow) {
         ChunkTextReader reader = new ChunkTextReader(artefacts.storeOrNull());
         return new ChangeFeedService(new JooqChangeFeedRepository(transactions), policy, reader,
-                plainProjection(devices, names), maskedProjection(devices, names, masking), configuration)
+                plainProjection(devices, names), maskedProjection(devices, names, masking), configuration, staleWindow)
                 .withSchedule(schedule.getIfAvailable());
     }
 

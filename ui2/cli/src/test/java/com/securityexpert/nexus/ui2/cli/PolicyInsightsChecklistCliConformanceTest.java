@@ -80,7 +80,7 @@ class PolicyInsightsChecklistCliConformanceTest {
         EXPECTED.put("policy-rule", RouteSpec.of("GET", "/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID + "/rules", true,
                 "ruleId", "days"));
         EXPECTED.put("policy-show", RouteSpec.of("GET", "/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID, true,
-                "page", "q", "hitFilter", "days", "sort", "order"));
+                "page", "q", "hitFilter", "days", "sort", "order", "logState"));
         EXPECTED.put("policy-history", RouteSpec.of("GET", "/api/v2/policy/policies/" + SYNTHETIC_POLICY_ID + "/history", true,
                 "rule", "page"));
     }
