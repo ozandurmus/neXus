@@ -3,6 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck } from "../src/auth/adminApi";
 import { HaReadinessList, primaryReasonWord } from "../src/screens/HaReadinessList";
 import { JobWindowContext } from "../src/shell/JobWindow";
+import { downloadText } from "../src/screens/DeviceShared";
+
+vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
 
 const at = "2026-10-02T09:00:00Z";
 const cluster = (title: string, vendor = "check_point") => ({ ref: title, title, members: [
@@ -481,4 +484,50 @@ it("the 'not available yet' list still renders as before, with its own pair line
   expect(within(item).getByText("Pair healthy")).toBeInTheDocument();
   expect(item.querySelector("[data-ha-member]")).not.toBeNull();
   expect(within(item).queryByRole("button")).toBeNull();
+});
+
+describe("Export CSV", () => {
+  const exported = () => { const call = vi.mocked(downloadText).mock.calls.at(-1)!; return { name: call[0], text: call[1] }; };
+  const dataLines = (text: string) => text.replace("\ufeff", "").trim().split("\r\n").slice(1);
+  it("exports the units in view as a UTF-8 file named by the UTC date, and narrowing the view narrows the file", () => {
+    vi.mocked(downloadText).mockClear();
+    vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date("2026-10-02T12:00:00Z"));
+    setup();
+    fireEvent.click(screen.getByTestId("readiness-export"));
+    let file = exported();
+    expect(file.name).toBe("failover-readiness-2026-10-02.csv");
+    expect(file.text.startsWith("\ufeff\"Cluster\"")).toBe(true);
+    expect(dataLines(file.text)).toHaveLength(1);
+    expect(dataLines(file.text)[0]).toContain("\"CLS-ALPHA-01\"");
+    expect(dataLines(file.text)[0]).toContain("\"3\"");
+    all();
+    fireEvent.click(screen.getByTestId("readiness-export"));
+    file = exported();
+    // The file follows the list's own order: the table, then the "not supported" group.
+    expect(dataLines(file.text).map(line => line.split(",")[0].replace(/"/g, ""))).toEqual([...rowNames(), "CLS-DELTA-04"]);
+    expect(dataLines(file.text).length).toBe(4);
+    fireEvent.change(screen.getByLabelText("Search cluster or member"), { target: { value: "BRAVO" } });
+    fireEvent.click(screen.getByTestId("readiness-export"));
+    expect(dataLines(exported().text)).toHaveLength(1);
+    expect(dataLines(exported().text)[0]).toContain("\"CLS-BRAVO-02\"");
+  });
+  it("never writes a unit with no evaluation as Ready", () => {
+    vi.mocked(downloadText).mockClear();
+    setup();
+    all();
+    fireEvent.click(screen.getByTestId("readiness-export"));
+    const line = dataLines(exported().text).find(l => l.startsWith("\"CLS-CHARLIE-03\""))!;
+    expect(line).toContain("\"UNKNOWN\"");
+    expect(line).not.toContain("\"Ready\"");
+  });
+  it("is disabled, with its reason, when nothing is in view, and not drawn before the reads settled", () => {
+    vi.mocked(downloadText).mockClear();
+    setup({ clusters: [], rows: {} });
+    expect(screen.getByTestId("readiness-export")).toBeDisabled();
+    fireEvent.click(screen.getByTestId("readiness-export"));
+    expect(downloadText).not.toHaveBeenCalled();
+    cleanup();
+    setup({ settled: false });
+    expect(screen.queryByTestId("readiness-export")).toBeNull();
+  });
 });
