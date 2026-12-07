@@ -7,9 +7,19 @@ import { RADIUS, TYPE } from "../theme/tokens";
 import {
   ARROW, logSentence, pairDiffLines, plural, summariseChanges,
   type FieldChange, type KeyChange, type RefItem, type RefsChange, type Side, type TextSegment,
-} from "./changeDiffModel";
+} from "./ruleDiffModel";
+import { StatusPill } from "./StatusPill";
 
 /**
+ * The one rule diff (UI Design Language v2, shared components; PO poll 2026-12-07): the diff block of one stored
+ * policy rule revision, used by the Changes timeline, the Policy rule revisions view and Policy > Changes.
+ *
+ * Colour rule (PO D4): green "+" and red "-" exist only here. Every green or red mark is paired with its glyph and word
+ * (`+ Added`, `- Removed`, `<ins>`, `<del>`), so colour is never the only carrier, and no other screen borrows them.
+ * A same-name object that is a different stored entry carries a "Reidentified" badge in the collapsed summary line, so
+ * it is visible before the block is opened and is never folded into the unchanged objects. A missing side is the
+ * hatched UNKNOWN word, never blank.
+ *
  * The diff block of one change-feed event, collapsed by default.
  *
  * A stored policy rule diff (`readable`) is shown the way a person reads it (PO 2026-11-24): a one-line summary, then
@@ -21,14 +31,18 @@ import {
  * Any other diff -- and a rule diff the client cannot pair reliably -- is the raw mono block alone, as before.
  * Names are rendered as they arrive: the masked view stays masked because nothing here rewrites a value.
  */
-export function ChangeDiff({ lines, readable }: { readonly lines: ChangeFeedEvent["diff"]; readonly readable: boolean }) {
+export function RuleDiff({ lines, readable }: { readonly lines: ChangeFeedEvent["diff"]; readonly readable: boolean }) {
   const changes = useMemo(() => (readable ? pairDiffLines(lines) : null), [lines, readable]);
   const [raw, setRaw] = useState(false);
   const added = lines.filter((l) => l.op === "+").length, removed = lines.filter((l) => l.op === "-").length;
   const counts = `${added} added · ${removed} removed`;
+  const reidentified = changes?.some(hasReidentified) ?? false;
   return (
     <Box component="details" sx={{ "& > summary": { cursor: "pointer", fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar, overflowWrap: "anywhere" } }}>
-      <Box component="summary">{`Diff · ${changes ? summariseChanges(changes) : counts}`}</Box>
+      <Box component="summary">
+        {`Diff · ${changes ? summariseChanges(changes) : counts}`}
+        {reidentified && <>{" "}<ReidentifiedBadge /></>}
+      </Box>
       {changes && (
         <Box sx={{ mt: 0.5, display: "flex", gap: 1, alignItems: "center", fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar }}>
           <Box component="button" type="button" aria-pressed={raw} onClick={() => setRaw((on) => !on)}
@@ -71,7 +85,32 @@ function Delta({ kind }: { readonly kind: "added" | "removed" | "modified" }) {
   );
 }
 
-const INK = { added: m3.onSuccessContainer, removed: m3.onErrorContainer, muted: m3.onSurfaceVar } as const;
+/** True when a field's object list holds a same-name object that was a different stored entry before. */
+function hasReidentified(change: FieldChange): boolean {
+  return change.kind === "refs" && change.unchanged.some((ref) => ref.previous !== undefined);
+}
+
+/** "Same name, different object" as a badge: not a green or red delta, and never inside a fold. */
+function ReidentifiedBadge() {
+  return (
+    <Box component="span" data-badge="reidentified" title="Same name, but another object ID or another stored attribute than before">
+      <StatusPill tone="attn" word="Reidentified" dense />
+    </Box>
+  );
+}
+
+/** A side the stored diff does not carry, written as the hatched UNKNOWN word. */
+function Unknown() {
+  return <Box component="span" data-unknown><StatusPill tone="unknown" word="UNKNOWN" dense /></Box>;
+}
+
+/** The log sentence with every UNKNOWN token in it hatched. */
+function LogLine({ sentence }: { readonly sentence: string }) {
+  return <>{sentence.split(/(UNKNOWN)/).map((part, index) => part === "UNKNOWN" ? <Unknown key={index} /> : <span key={index}>{part}</span>)}</>;
+}
+
+export const RULE_DIFF_INK = { added: m3.onSuccessContainer, removed: m3.onErrorContainer, muted: m3.onSurfaceVar } as const;
+const INK = RULE_DIFF_INK;
 
 function Rows({ changes }: { readonly changes: readonly FieldChange[] }) {
   return (
@@ -96,7 +135,7 @@ function FieldBody({ change }: { readonly change: FieldChange }) {
     case "keys": return change.keys.length === 0
       ? <Box sx={{ color: INK.muted }}>No key changed (key order only)</Box>
       : <>{change.keys.map((k) => <KeyLine key={k.key} change={k} side={change.side} />)}</>;
-    case "log": return <Box data-line="log">{logSentence(change)}</Box>;
+    case "log": return <Box data-line="log"><LogLine sentence={logSentence(change)} /></Box>;
     case "text": return (<>
       {change.side === "both" && <Box><Delta kind="modified" /></Box>}
       <Box data-line="text">
@@ -166,6 +205,8 @@ function RefsBody({ change }: { readonly change: RefsChange }) {
   const { added, removed, unchanged } = change;
   const [showUnchanged, setShowUnchanged] = useState(false);
   const reidentified = unchanged.filter((ref) => ref.previous !== undefined);
+  // A reidentified object is shown on its own line below, never behind the fold.
+  const folded = unchanged.filter((ref) => ref.previous === undefined);
   const groups: readonly (readonly [string, readonly RefItem[]])[] = change.side === "after" ? [["After", added]]
     : change.side === "before" ? [["Before", removed]] : [["Added", added], ["Removed", removed], ["Unchanged", unchanged]];
   const hasIds = groups.some(([, refs]) => refs.some((ref) => ref.id !== null));
@@ -177,16 +218,16 @@ function RefsBody({ change }: { readonly change: RefsChange }) {
       {change.side === "both" && <>
         {added.length > 0 && line("added", INK.added, <><Delta kind="added" /><Names refs={added} /></>)}
         {removed.length > 0 && line("removed", INK.removed, <><Delta kind="removed" /><Names refs={removed} /></>)}
-        {unchanged.length > 0 && line("unchanged", INK.muted, <>
+        {folded.length > 0 && line("unchanged", INK.muted, <>
           <Box component="button" type="button" aria-expanded={showUnchanged} onClick={() => setShowUnchanged((on) => !on)}
             sx={{ font: "inherit", fontSize: TYPE.label.fontSize, color: m3.primary, background: "none", border: 0, p: 0, cursor: "pointer", textDecoration: "underline",
                   "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
-            {showUnchanged ? `Hide ${plural(unchanged.length, "unchanged object")}` : `Show ${plural(unchanged.length, "unchanged object")}`}
+            {showUnchanged ? `Hide ${plural(folded.length, "unchanged object")}` : `Show ${plural(folded.length, "unchanged object")}`}
           </Box>
-          {showUnchanged && <Box data-line="unchanged-names" sx={{ mt: 0.25 }}><Names refs={unchanged} /></Box>}
+          {showUnchanged && <Box data-line="unchanged-names" sx={{ mt: 0.25 }}><Names refs={folded} /></Box>}
         </>)}
         {change.reordered && line("reordered", INK.muted, "Same objects, order changed")}
-        {reidentified.length > 0 && line("reidentified", undefined, <>Same name, different object: <Names refs={reidentified} /></>)}
+        {reidentified.length > 0 && line("reidentified", undefined, <><ReidentifiedBadge />{" "}Same name, different object: <Names refs={reidentified} /></>)}
       </>}
       {change.keys.map((k) => <KeyLine key={k.key} change={k} side={change.side} />)}
       {hasIds && <TechnicalIds groups={groups} />}

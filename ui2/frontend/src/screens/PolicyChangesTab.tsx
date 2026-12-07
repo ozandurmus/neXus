@@ -7,7 +7,7 @@ import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
 import { KpiCard } from "../shell/KpiCard";
 import { StatePanel } from "../shell/States";
 import { Stamp } from "../shell/PresentedText";
-import { ChangeDiff } from "./ChangeDiff";
+import { RuleDiff } from "../shell/RuleDiff";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time";
 
@@ -210,7 +210,7 @@ export function PolicyChangesTab({ policies, devices, openRule, policyId = "" }:
           <TableCell>{row.attributionState
             ? <ActorBadge name={row.actorName} state={row.attributionState} reason={row.actorReason} />
             : row.changedBy || "UNKNOWN (observed by collection)"}{row.actorState === "AMBIGUOUS" && <ActorCandidates revision={row.revision} />}</TableCell>
-          <TableCell>{row.changes.length === 0 ? "No field details" : <ChangeDiff lines={diffLinesOf(row)} readable />}</TableCell>
+          <TableCell>{row.changes.length === 0 ? "No field details" : <RuleDiff lines={diffLinesOf(row)} readable />}</TableCell>
         </TableRow>)}
       </Fragment>)}</TableBody>
     </Table></Box>}

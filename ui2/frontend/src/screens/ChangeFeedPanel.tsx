@@ -15,7 +15,7 @@ import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } f
 import { jobTypeLabel, vendorLabel } from "../shell/presenters";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, ROLE_COLORS, TYPE, type StateRole } from "../theme/tokens";
-import { ChangeDiff } from "./ChangeDiff";
+import { RuleDiff } from "../shell/RuleDiff";
 import { EXPORT_SENTENCE, buildChangeFeedCsv, changeFeedCsvFileName, collectChangeFeedExport } from "./changeFeedCsv";
 import { downloadText } from "./DeviceShared";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
@@ -484,7 +484,7 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
         {event.detail && !event.actor_state && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{event.detail}</Typography>}
         {isConfig && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{DETECTED_BETWEEN_COLLECTIONS}</Typography>}
         {isConfig && event.diff.length > 0 && <SectionLines lines={event.diff} />}
-        {!isConfig && event.diff.length > 0 && <ChangeDiff lines={event.diff} readable={event.source === READABLE_DIFF_SOURCE} />}
+        {!isConfig && event.diff.length > 0 && <RuleDiff lines={event.diff} readable={event.source === READABLE_DIFF_SOURCE} />}
       </Box>
     </Box>
   );
