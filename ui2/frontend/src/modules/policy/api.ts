@@ -380,6 +380,8 @@ export interface PolicyScheduleState {
   /** "ZONE_UNKNOWN" when the status is unknown only because the device time zone is not stored; otherwise null or absent (older service). */
   statusBasis?: "ZONE_UNKNOWN" | null;
   daysLeft?: number | null; timezoneKnown: boolean; asOf: string;
+  /** True for a readable recurring schedule, false for a readable one-time one, null when the kind is unknown or the schedule unreadable; absent from an older service. */
+  recurring?: boolean | null;
 }
 export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
   scheduleState?: PolicyScheduleState | null;

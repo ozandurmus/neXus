@@ -152,8 +152,24 @@ it("sends the Schedule state filter, resets the page and says what the count cou
   expect(fetcher.mock.calls.every(([url]) => !String(url).includes("scheduleState"))).toBe(true);
   fireEvent.mouseDown(screen.getByRole("combobox", { name: "Schedule state" }));
   const options = within(await screen.findByRole("listbox")).getAllByRole("option").map(o => o.textContent);
-  expect(options).toEqual(["All", "Active now", "Not yet active", "Expired", "Expiring within 14 days", "Unknown"]);
+  expect(options).toEqual(["All", "Active now", "Not yet active", "Expired", "Expiring within 14 days", "Unknown", "Recurring"]);
   fireEvent.click(screen.getByRole("option", { name: "Expired" }));
   expect(await screen.findByRole("status", { name: "Schedule state count" })).toHaveTextContent("3 expired time objects in this container");
   expect(fetcher.mock.calls.some(([url]) => String(url).includes("scheduleState=expired"))).toBe(true);
+});
+
+it("offers Recurring, sends scheduleState=recurring and says each recurring object is recurring", async () => {
+  const recurringSchedule = { kind: "recurring" as const, start: null, end: null, windows: [{ days: [1], monthDays: [], start: "01:00", end: "02:00" }], timezone: "UTC", timezoneKnown: true };
+  const fetcher = vi.fn(async (url: string) => response(url.includes("scheduleState=recurring")
+    ? timePage([timeRow("t6", "TIME-NIGHTLY-06", "upcoming", { recurring: true }, recurringSchedule as never)])
+    : timePage([timeRow("t1", "TIME-EXPIRED-01", "expired", { recurring: false })])));
+  vi.stubGlobal("fetch", fetcher);
+  mount();
+  await screen.findByRole("table", { name: "Policy objects" });
+  fireEvent.mouseDown(screen.getByRole("combobox", { name: "Schedule state" }));
+  fireEvent.click(await screen.findByRole("option", { name: "Recurring" }));
+  expect(await screen.findByRole("status", { name: "Schedule state count" })).toHaveTextContent("1 recurring time object in this container");
+  expect(fetcher.mock.calls.some(([url]) => String(url).includes("scheduleState=recurring"))).toBe(true);
+  const row = within(screen.getByRole("table", { name: "Policy objects" })).getByText("TIME-NIGHTLY-06").closest("tr") as HTMLElement;
+  expect(row).toHaveTextContent("Not active now (outside its window) · recurring");
 });
