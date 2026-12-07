@@ -131,22 +131,28 @@ describe("InventoryScreen device list", () => {
     expect(screen.queryByText("Collection completed")).toBeNull();
     expect(screen.queryByText("Not yet collected")).toBeNull();
 
-    // Each filter is a labelled dropdown (PO, 2026-09-24) whose options read "Label · n".
-    const stateRow = screen.getByRole("combobox", { name: "State" }) as HTMLSelectElement;
-    expect(within(screen.getByRole("combobox", { name: "Vendor" })).getByRole("option", { name: "Check Point · 4" })).toBeInTheDocument();
+    // Each filter is a labelled SelectField dropdown whose options read "Label · n".
+    const vendorCombo = screen.getByRole("combobox", { name: "Vendor" });
+    fireEvent.mouseDown(vendorCombo);
+    expect(await screen.findByRole("option", { name: "Check Point · 4" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
 
-    fireEvent.change(stateRow, { target: { value: "failed" } });
-    expect(stateRow.value).toBe("failed");
+    const stateCombo = screen.getByRole("combobox", { name: "State" });
+    fireEvent.mouseDown(stateCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Latest job failed · 2" }));
+    expect(stateCombo).toHaveTextContent("Latest job failed · 2");
     expect(screen.getByText("FW-BRAVO-02")).toBeInTheDocument();
     expect(screen.getByText("FW-CHARLIE-03")).toBeInTheDocument();
     expect(screen.queryByText("FW-ALPHA-01")).toBeNull();
     expect(screen.queryByText("FW-DELTA-04")).toBeNull();
 
-    fireEvent.change(stateRow, { target: { value: "all" } });
+    fireEvent.mouseDown(stateCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "All" }));
     expect(screen.getByText("FW-ALPHA-01")).toBeInTheDocument();
     expect(screen.getByText("FW-DELTA-04")).toBeInTheDocument();
 
-    fireEvent.change(stateRow, { target: { value: "draft" } });
+    fireEvent.mouseDown(stateCombo);
+    fireEvent.click(await screen.findByRole("option", { name: "Draft · 3" }));
     expect(screen.getByText("FW-BRAVO-02")).toBeInTheDocument();
     expect(screen.getByText("FW-CHARLIE-03")).toBeInTheDocument();
     expect(screen.getByText("FW-DELTA-04")).toBeInTheDocument();

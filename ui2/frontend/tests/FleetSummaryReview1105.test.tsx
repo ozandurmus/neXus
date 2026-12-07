@@ -33,22 +33,26 @@ describe("ranked bars", () => {
 describe("the version verdict line", () => {
   it("names the spread and the oldest major", () => {
     expect(majorVersionVerdict("check_point", [{ label: "R81.20", count: 50 }, { label: "R80.40", count: 7 }, { label: "R81.10", count: 3 }]))
-      .toBe("60 devices on more than one major version (3); oldest R80.40");
+      .toBe("60 devices across 3 major versions; oldest R80.40");
     expect(majorVersionVerdict("palo_alto", [{ label: "11.1", count: 2 }, { label: "10.2", count: 1 }, { label: null, count: 1 }]))
-      .toBe("3 devices on more than one major version (2); oldest 10.2; 1 device with major version UNKNOWN");
+      .toBe("3 devices across 2 major versions; oldest 10.2; 1 device with major version UNKNOWN");
   });
 
-  it("says one major plainly, and never guesses the oldest of a shape it does not know", () => {
+  it("says one major plainly, never says All when some are unknown, and never guesses the oldest of a shape it does not know", () => {
     expect(majorVersionVerdict("check_point", [{ label: "R81.20", count: 4 }])).toBe("All 4 devices on one major version: R81.20");
+    expect(majorVersionVerdict("check_point", [{ label: "R81.20", count: 4 }, { label: null, count: 1 }]))
+      .toBe("4 of 5 devices on one major version: R81.20; 1 device with major version UNKNOWN");
     expect(majorVersionVerdict("check_point", [{ label: "R81.20", count: 4 }, { label: "Gaia Embedded", count: 1 }])).toMatch(/; oldest UNKNOWN$/);
     expect(majorVersionVerdict("palo_alto", [{ label: null, count: 2 }])).toBe("Major version UNKNOWN for 2 devices");
     expect(majorOrder("palo_alto", "10.2.7")).toBeNull();
   });
 
-  it("derives no major for the vendors whose version is only reported", () => {
+  it("derives no major for the vendors whose version is only reported and never contradicts total with All", () => {
     expect(reportedVersionVerdict([{ label: "v7.4.12 build2902", count: 2 }, { label: "v7.2.8", count: 1 }, { label: null, count: 1 }]))
-      .toBe("3 devices on 2 reported versions; major version not derived from the reported text; 1 device reports no version");
+      .toBe("3 devices across 2 reported versions; major version not derived from the reported text; 1 device reports no version");
     expect(reportedVersionVerdict([{ label: "9.18(3)", count: 1 }])).toBe("1 device reports one version: 9.18(3)");
+    expect(reportedVersionVerdict([{ label: "8.32", count: 4 }, { label: null, count: 1 }]))
+      .toBe("4 of 5 devices report one version: 8.32; 1 device reports no version");
   });
 
   it("puts a verdict on every vendor card and draws no donut for versions", async () => {
@@ -65,7 +69,7 @@ describe("the version verdict line", () => {
     mount(<EstateDetails data={overview} onDevicesScreen fleet={fleet} />);
     const verdicts = (await screen.findAllByTestId("version-verdict")).map((v) => v.textContent);
     expect(verdicts).toEqual([
-      "2 devices on more than one major version (2); oldest R80.40",
+      "2 devices across 2 major versions; oldest R80.40",
       "1 device on one major version: 11.1",
       "1 device reports one version: v7.2.8",
     ]);

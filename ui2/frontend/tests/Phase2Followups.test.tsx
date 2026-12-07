@@ -227,10 +227,12 @@ describe("the Fleet summary quick filters (item 4)", () => {
     expect(screen.queryByText("FW-TANGO-04")).toBeNull();
     expect(screen.queryByText("DEV-ECHO-03")).toBeNull();
     const scope = screen.getByRole("combobox", { name: "Scope" });
-    expect(scope).toHaveValue("manager");
-    expect(within(scope).getByRole("option", { name: "Standalone gateways · 1" })).toBeInTheDocument();
-    expect(within(scope).getByRole("option", { name: "Appliances · 1" })).toBeInTheDocument();
-    fireEvent.change(scope, { target: { value: "appliance" } });
+    expect(scope).toHaveTextContent("Management servers · 1");
+    fireEvent.mouseDown(scope);
+    expect(await screen.findByRole("option", { name: "Standalone gateways · 1" })).toBeInTheDocument();
+    const applianceOption = screen.getByRole("option", { name: "Appliances · 1" });
+    expect(applianceOption).toBeInTheDocument();
+    fireEvent.click(applianceOption);
     expect(await screen.findByText("DEV-ECHO-03")).toBeInTheDocument();
     expect(screen.queryByText("MGR-BRAVO-01")).toBeNull();
   });

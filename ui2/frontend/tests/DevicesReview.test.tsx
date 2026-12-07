@@ -68,8 +68,12 @@ describe("Devices screen after the Fable review", () => {
     render(withTheme(<InventoryScreen />));
     await waitFor(() => expect(screen.getByText("FW-BRAVO-02")).toBeInTheDocument());
     const scope = screen.getByRole("combobox", { name: "Scope" });
-    expect(within(scope).getByRole("option", { name: "Clusters · 2 enrolled · 1 active" })).toBeInTheDocument();
-    expect(within(screen.getByRole("combobox", { name: "Vendor" })).getByRole("option", { name: "Palo Alto · 1" })).toBeInTheDocument();
+    fireEvent.mouseDown(scope);
+    expect(await screen.findByRole("option", { name: "Clusters · 2 enrolled · 1 active" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
+    fireEvent.mouseDown(screen.getByRole("combobox", { name: "Vendor" }));
+    expect(await screen.findByRole("option", { name: "Palo Alto · 1" })).toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "Escape" });
     // The Live chip is gone from Live rows; a row that is not Live still carries its state word.
     expect(screen.queryByText("Live")).toBeNull();
     expect(screen.getByText("Not enrolled")).toBeInTheDocument();
