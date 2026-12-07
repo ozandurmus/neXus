@@ -869,12 +869,20 @@ public final class PolicyQueryService {
      * naming) changes, so a replaced row arrives as a different instance and recomputes, and no whole-snapshot
      * comparison is needed on the hot path.
      */
-    PolicyHygiene.Result analysis(PolicySnapshot snapshot, int days) {
-        var now = java.time.Instant.now(); String id = snapshot.metadata().id();
+    PolicyHygiene.Result analysis(PolicySnapshot snapshot, int days) { return analysis(snapshot, days, requestInstant()); }
+    /** The one instant of a request, from the injected clock (truncated to the second like the object list's schedule state). */
+    java.time.Instant requestInstant() { return PolicyScheduleState.truncate(scheduleClock.instant()); }
+    /**
+     * {@code now} is the request's instant: it decides whether a cached analysis is still fresh (within 30 seconds of the instant
+     * it was computed at, either side) and is the instant a fresh computation evaluates schedules at. A request that needs a
+     * schedule state at its own instant reads the schedules itself and never the cached {@code timeStatus}.
+     */
+    PolicyHygiene.Result analysis(PolicySnapshot snapshot, int days, java.time.Instant now) {
+        String id = snapshot.metadata().id();
         CachedHygiene entry; boolean compute = false;
         synchronized (hygieneCache) {
             entry = hygieneCache.get(id);
-            if (entry == null || entry.days() != days || entry.result().isDone() && !entry.at().plusSeconds(30).isAfter(now)
+            if (entry == null || entry.days() != days || entry.result().isDone() && java.time.Duration.between(entry.at(), now).abs().compareTo(java.time.Duration.ofSeconds(30)) >= 0
                     || entry.snapshot() != snapshot) {
                 entry = new CachedHygiene(snapshot, days, now, new java.util.concurrent.CompletableFuture<>()); compute = true;
                 hygieneCache.put(id, entry);
@@ -929,7 +937,7 @@ public final class PolicyQueryService {
         hygieneSlots.acquireUninterruptibly();
         PolicyHygiene.Result result;
         // One instant for the whole analysis: the schedules are evaluated at it and the report names it as "as of".
-        var asOf = java.time.Instant.now();
+        var asOf = scheduleClock.instant();
         try { result = compute(snapshot, days, asOf); }
         finally { hygieneSlots.release(); }
         Map<String, Integer> counts = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> counts.put(c, 0));
@@ -954,14 +962,24 @@ public final class PolicyQueryService {
         return new HygieneReport(counts, unknown, blockers, hitUnused, hitOnlyUnknown, ended, endingSoon, asOf);
     }
     private static String reasonKey(String reason) { return reason == null || reason.isBlank() ? NO_REASON : reason; }
-    private Map<String, Object> ruleView(Rule r, PolicySnapshot snapshot, PolicyHygiene.Result analysis) {
+    /** The objects a rule's schedules are read from: the joined map of the analysis (Check Point time stubs filled from the inventory). */
+    private static Map<String, PolicyObject> joinedObjects(PolicySnapshot snapshot, PolicyHygiene.Result analysis) {
+        return analysis.objects() == null ? snapshot.objects() : analysis.objects();
+    }
+    /**
+     * The rule as the table and the detail show it, its time restriction judged at {@code now} (the request's one instant) on the
+     * joined objects: status, expiring flag and one {@code scheduleStates} entry per schedule alternative, in the order of
+     * {@code schedules}. The cached assessment's {@code timeStatus} (computed up to 30 seconds earlier) is not read here.
+     */
+    private Map<String, Object> ruleView(Rule r, PolicySnapshot snapshot, PolicyHygiene.Result analysis, java.time.Instant now) {
         var rule = map(r); rule.put("identityFallback", r.uuid() == null || r.uuid().isEmpty());
         var assessment = analysis.rules().get(r.id());
         rule.put("hygiene", map(assessment));
-        rule.put("timeStatus", assessment.timeStatus()); rule.put("expiring", assessment.expiring());
-        var time = PolicyRuleMetrics.time(r, analysis.objects() == null ? snapshot.objects() : analysis.objects(), java.time.Instant.now(), snapshot.metadata().vendor());
-        if ("unknown".equals(assessment.timeStatus()) && time.zoneUnknown()) rule.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
+        var time = PolicyRuleMetrics.time(r, joinedObjects(snapshot, analysis), now, snapshot.metadata().vendor());
+        rule.put("timeStatus", time.status()); rule.put("expiring", time.expiring());
+        if ("unknown".equals(time.status()) && time.zoneUnknown()) rule.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
         rule.put("schedules", time.schedules().stream().map(this::map).toList());
+        rule.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now)).toList());
         rule.put("permissiveness", assessment.permissiveness());
         // PAN target selectors are firewall serials; each carries the enrolled firewall's hostname when one matches exactly.
         var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(r.extras());
@@ -981,11 +999,12 @@ public final class PolicyQueryService {
         }).toList();
     }
     public Optional<PolicyResponse> rule(PolicySnapshot snapshot, String id, int days) {
+        var now = requestInstant();
         for (var section : snapshot.sections()) for (var rule : section.rules()) if (rule.id().equals(id)) {
             var objects = referencedObjects(snapshot, List.of(rule));
             var sectionView = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), List.of()));
             sectionView.put("total", section.rules().size());
-            return Optional.of(new PolicyResponse(Map.of("metadata", metadata(snapshot.metadata()), "rule", ruleView(rule, snapshot, analysis(snapshot, days)),
+            return Optional.of(new PolicyResponse(Map.of("metadata", metadata(snapshot.metadata()), "rule", ruleView(rule, snapshot, analysis(snapshot, days, now), now),
                 "section", sectionView, "objects", objects)));
         }
         return Optional.empty();
@@ -1075,11 +1094,12 @@ public final class PolicyQueryService {
         var found = report.insights().stream().filter(i -> i.id().equals(insightId)).findFirst();
         if (found.isEmpty()) return Optional.empty();
         var insight = found.get();
-        var analysis = analysis(snapshot, days);
+        var now = requestInstant();
+        var analysis = analysis(snapshot, days, now);
         Map<String, Rule> byId = new HashMap<>();
         for (var section : snapshot.sections()) for (var rule : section.rules()) byId.put(rule.id(), rule);
         var involved = insight.rules().stream().map(r -> byId.get(r.ruleId())).filter(Objects::nonNull).toList();
-        var rules = involved.stream().map(r -> ruleView(r, snapshot, analysis)).toList();
+        var rules = involved.stream().map(r -> ruleView(r, snapshot, analysis, now)).toList();
         var index = evidenceIndex(snapshot);
         var wanted = new HashSet<>(insight.objectIds());
         var objects = index == null ? List.<Map<String, Object>>of() : index.objects.stream().filter(o -> wanted.contains(String.valueOf(o.get("uid")))).toList();
@@ -1430,11 +1450,12 @@ public final class PolicyQueryService {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
         int cap = rulesCsvCap;
-        var hygiene = analysis(snapshot, days);
+        var now = requestInstant();
+        var hygiene = analysis(snapshot, days, now);
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
-        var now = java.time.Instant.now();
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), now, snapshot.metadata().vendor());
+        // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
@@ -1448,7 +1469,7 @@ public final class PolicyQueryService {
             Map<String, Rule> searchableRules = new HashMap<>();
             for (Section s : searchable.sections()) for (Rule r : s.rules()) searchableRules.put(r.id(), r);
             matching = matching.stream().sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order,
-                    now, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), snapshot.metadata().vendor())).toList();
+                    now, joinedObjects(snapshot, hygiene), snapshot.metadata().vendor())).toList();
         }
         List<Rule> written = matching.size() > cap ? matching.subList(0, cap) : matching;
         // Consecutive rules of one section share a section entry, as the sorted list does.
@@ -1463,11 +1484,10 @@ public final class PolicyQueryService {
                 view.put("parentRuleId", section.parentRuleId()); view.put("rules", currentRules);
                 sections.add(view); current = section;
             }
-            var assessment = hygiene.rules().get(rule.id());
             var view = map(rule);
-            view.put("timeStatus", assessment.timeStatus()); view.put("expiring", assessment.expiring());
-            var time = PolicyRuleMetrics.time(rule, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), now, snapshot.metadata().vendor());
-            if ("unknown".equals(assessment.timeStatus()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
+            var time = PolicyRuleMetrics.time(rule, joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor());
+            view.put("timeStatus", time.status()); view.put("expiring", time.expiring());
+            if ("unknown".equals(time.status()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
             view.put("schedules", time.schedules().stream().map(this::map).toList());
             var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
             if (!selectors.isEmpty()) view.put("targetDevices", selectors);
@@ -1529,12 +1549,13 @@ public final class PolicyQueryService {
             String logState, java.util.function.Function<List<String>, List<RouRuleLedgerView.RuleLedger>> ledger) {
         if (!validRuleSort(sort, order)) throw new IllegalArgumentException("Invalid rule sort");
         if (!validLogState(logState)) throw new IllegalArgumentException("Invalid log state");
-        var hygiene = analysis(snapshot, days);
+        var now = requestInstant();
+        var hygiene = analysis(snapshot, days, now);
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names,
                 ips), PolicySnapshot.class);
-        var now = java.time.Instant.now();
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), now, snapshot.metadata().vendor());
+        // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
@@ -1551,7 +1572,7 @@ public final class PolicyQueryService {
                 List<Rule> rules = section.rules().stream().filter(r -> ids.contains(r.id())).toList();
                 collectRuleObjectIds(rules, objectIds);
                 Map<String, Object> view = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), rules));
-                view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene)).toList());
+                view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene, now)).toList());
                 view.put("total", section.rules().size());
                 sections.add(view);
             }
@@ -1562,7 +1583,7 @@ public final class PolicyQueryService {
             for (Section s : snapshot.sections()) for (Rule r : s.rules()) ruleSections.put(r.id(), s);
             List<Rule> sortedPage = matching.stream()
                 .sorted(ruleComparator(searchableRules, searchable.objects(), hygiene, sortKey, order,
-                        now, hygiene.objects() == null ? snapshot.objects() : hygiene.objects(), snapshot.metadata().vendor()))
+                        now, joinedObjects(snapshot, hygiene), snapshot.metadata().vendor()))
                 .skip((long) page * 200).limit(200).toList();
             collectRuleObjectIds(sortedPage, objectIds);
             if (sortedPage.isEmpty()) {
@@ -1579,14 +1600,14 @@ public final class PolicyQueryService {
                 for (Rule rule : sortedPage) {
                     Section section = ruleSections.get(rule.id());
                     if (currentSection != null && !currentSection.id().equals(section.id())) {
-                        sections.add(sortedSectionView(currentSection, currentRules, snapshot, hygiene, seenSectionIds, sections.size()));
+                        sections.add(sortedSectionView(currentSection, currentRules, snapshot, hygiene, now, seenSectionIds, sections.size()));
                         currentRules = new ArrayList<>();
                     }
                     currentSection = section;
                     currentRules.add(rule);
                 }
                 if (currentSection != null) {
-                    sections.add(sortedSectionView(currentSection, currentRules, snapshot, hygiene, seenSectionIds, sections.size()));
+                    sections.add(sortedSectionView(currentSection, currentRules, snapshot, hygiene, now, seenSectionIds, sections.size()));
                 }
             }
         }
@@ -1656,10 +1677,10 @@ public final class PolicyQueryService {
             objectIds.addAll(rule.extras().getOrDefault(key, List.of()));
     }
     private Map<String, Object> sortedSectionView(Section section, List<Rule> rules, PolicySnapshot snapshot,
-            PolicyHygiene.Result hygiene, Set<String> seenSectionIds, int index) {
+            PolicyHygiene.Result hygiene, java.time.Instant now, Set<String> seenSectionIds, int index) {
         String sectionId = seenSectionIds.add(section.id()) ? section.id() : section.id() + ":" + index;
         Map<String, Object> view = map(new Section(sectionId, section.name(), section.source(), section.parentRuleId(), rules));
-        view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene)).toList());
+        view.put("rules", rules.stream().map(r -> ruleView(r, snapshot, hygiene, now)).toList());
         view.put("total", section.rules().size());
         return view;
     }
@@ -1834,7 +1855,12 @@ public final class PolicyQueryService {
     /** CP group members missing from the rulebase dictionary are resolved against the same domain's stored inventory. */
     /** The objects a rule's schedules are read from: as the rule viewer reads them (Check Point time stubs joined with the domain inventory). */
     public Map<String, PolicyObject> scheduleObjects(PolicySnapshot snapshot) { return breadthObjects(snapshot, inventoryIndex(snapshot)); }
+    private volatile java.util.function.Function<PolicySnapshot, PolicyDomainIndex> inventoryIndexSource;
+    /** Test seam: the domain index a snapshot's inventory join reads, in place of the stored one. */
+    void setInventoryIndexSource(java.util.function.Function<PolicySnapshot, PolicyDomainIndex> source) { this.inventoryIndexSource = source; }
     private PolicyDomainIndex inventoryIndex(PolicySnapshot snapshot) {
+        var source = inventoryIndexSource;
+        if (source != null) return source.apply(snapshot);
         // Contract 3.8: a Palo Alto device group's domain index is built from the inventory of its chain scopes (through the
         // snapshot's hydrated object map) plus its snapshot, so object detail and expansion resolve every visible name.
         if (!Set.of("CP", "PAN").contains(snapshot.metadata().vendor()) || repository == null) return null;

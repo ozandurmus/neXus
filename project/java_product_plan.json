@@ -640,7 +640,8 @@
     "policy_change_event_trigger__intake_counters": "java_feature",
     "policy_change_event_trigger__receiver_rate_limit_settings": "java_feature",
     "policy_change_event_trigger__counter_retention_setting": "java_feature",
-    "script_execution_module__unknown_extension_explicit_kind": "java_feature"
+    "script_execution_module__unknown_extension_explicit_kind": "java_feature",
+    "policy_schedule_objects__rule_filters_on_joined_time_objects": "java_feature"
   },
   "converted_lessons": [
     {
