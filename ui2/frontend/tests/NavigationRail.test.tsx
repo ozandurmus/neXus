@@ -499,3 +499,13 @@ describe("the search and the footer live in the rail (shell redesign 2026-12-05)
     expect(document.querySelectorAll("[data-rail-footer]")).toHaveLength(1);
   });
 });
+
+describe("N6 accessible names in the expanded sidebar", () => {
+  it("every link and group button carries its label as its accessible name", () => {
+    viewport(EXPANDED_BY_DEFAULT_PX);
+    rail("policy", viewer);
+    const named = nav().querySelectorAll("a, button");
+    expect(named.length).toBeGreaterThan(0);
+    named.forEach((el) => expect(el.getAttribute("aria-label")?.trim()).toBeTruthy());
+  });
+});

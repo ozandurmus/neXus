@@ -70,8 +70,8 @@ const ROW = { display: "flex", alignItems: "center", boxSizing: "border-box", wi
   font: "inherit", textAlign: "left", whiteSpace: "nowrap", letterSpacing: "0.1px",
   "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: -2 } } as const;
 
-/** A row's label: it may shorten with an ellipsis, never squeeze the icon (a long label used to shrink the shield). */
-const LABEL = { minWidth: 0, overflow: "hidden", textOverflow: "ellipsis" } as const;
+/** A row's label: it wraps to a second line rather than being cut (N5), and never squeezes the icon (a long label used to shrink the shield). */
+const LABEL = { minWidth: 0, whiteSpace: "normal", overflowWrap: "anywhere", lineHeight: 1.25 } as const;
 
 /** The labelled list: the expanded sidebar's body and the drawer's body are this one component. */
 function NavList({ entries, activeId, session, openGroup, onToggle }: {
@@ -81,11 +81,11 @@ function NavList({ entries, activeId, session, openGroup, onToggle }: {
   readonly openGroup: string | null;
   readonly onToggle: (group: NavGroup, open: boolean) => void;
 }) {
-  const top = (on: boolean, strong: boolean) => ({ ...ROW, height: 36, gap: "10px", pl: 1.5, pr: 1.25, borderRadius: "18px", fontSize: 14,
+  const top = (on: boolean, strong: boolean) => ({ ...ROW, minHeight: 36, py: "2px", gap: "10px", pl: 1.5, pr: 1.25, borderRadius: "18px", fontSize: 14,
     fontWeight: strong ? 600 : 500, bgcolor: on ? m3.secondaryContainer : "transparent",
     color: on ? m3.onSecondaryContainer : strong ? m3.onSurface : m3.onSurfaceVar,
     "&:hover": { bgcolor: on ? m3.secondaryContainer : m3.sc } });
-  const child = (on: boolean) => ({ ...ROW, height: 32, gap: 1, pl: "42px", pr: 1.5, borderRadius: "16px", fontSize: 13.5, fontWeight: 500,
+  const child = (on: boolean) => ({ ...ROW, minHeight: 32, py: "2px", gap: 1, pl: "42px", pr: 1.5, borderRadius: "16px", fontSize: 13.5, fontWeight: 500,
     bgcolor: on ? m3.secondaryContainer : "transparent", color: on ? m3.onSecondaryContainer : m3.onSurfaceVar,
     "&:hover": { bgcolor: on ? m3.secondaryContainer : m3.sc } });
   return (
@@ -98,7 +98,7 @@ function NavList({ entries, activeId, session, openGroup, onToggle }: {
           const on = entry.id === activeId;
           return (
             <Box component="li" key={entry.id}>
-              <Box component="a" href={entry.href} aria-current={on ? "page" : undefined} sx={top(on, false)}>
+              <Box component="a" href={entry.href} aria-label={entry.label} aria-current={on ? "page" : undefined} sx={top(on, false)}>
                 <Icon name={entry.icon} size={20} />
                 <Box component="span" title={entry.label} sx={LABEL}>{entry.label}</Box>
               </Box>
@@ -110,7 +110,7 @@ function NavList({ entries, activeId, session, openGroup, onToggle }: {
         const listId = `nav-group-${entry.id}`;
         return [divider, (
           <Box component="li" key={entry.id}>
-            <Box component="button" type="button" aria-expanded={open} aria-controls={listId} data-holds-current={holdsActive ? "true" : undefined}
+            <Box component="button" type="button" aria-label={entry.label} aria-expanded={open} aria-controls={listId} data-holds-current={holdsActive ? "true" : undefined}
               onClick={() => onToggle(entry, !open)} sx={{ ...top(false, holdsActive), bgcolor: "transparent" }}>
               <Icon name={entry.icon} size={20} />
               <Box component="span" title={entry.label} sx={LABEL}>{entry.label}</Box>
@@ -123,8 +123,8 @@ function NavList({ entries, activeId, session, openGroup, onToggle }: {
                   const locked = leafLocked(leaf, session);
                   return (
                     <Box component="li" key={leaf.id}>
-                      <Box component="a" href={leaf.href} aria-current={on ? "page" : undefined} data-locked={locked ? "true" : undefined} sx={child(on)}>
-                        <span>{leaf.label}</span>
+                      <Box component="a" href={leaf.href} aria-label={leaf.label} aria-current={on ? "page" : undefined} data-locked={locked ? "true" : undefined} sx={child(on)}>
+                        <Box component="span" sx={LABEL}>{leaf.label}</Box>
                         {locked && <LockMark />}
                       </Box>
                     </Box>
