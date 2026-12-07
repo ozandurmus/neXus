@@ -5,6 +5,8 @@
 
 **Amendment 2026-12-05 (PO approved, see [FABLE_SHELL_REDESIGN_2026_12_05.md](FABLE_SHELL_REDESIGN_2026_12_05.md)):** the platform health indicator sits in the sidebar footer. Its states, read, refresh and link rule are unchanged.
 
+**Amendment 2026-12-07 (PO approved, see [OVERWATCH_MODULE_STRUCTURE_CONTRACT.md](OVERWATCH_MODULE_STRUCTURE_CONTRACT.md) and [PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md](PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md)):** the 9-entry rail and Administration layout are grouped into the four active Overwatch modules plus the thin Platform Shell (`UI_DESIGN_LANGUAGE_V2.md` §3.2 sets `232 px` expanded rail width and `EXPANDED_BY_DEFAULT_PX = 1366`).
+
 Scope: the left navigation (wide sidebar, folded icons, narrow drawer) and the structure of the Administration area.
 Design only. No source file is changed by this document. Regrouping and renaming only: no screen is added, no API,
 schema, permission or device command changes.

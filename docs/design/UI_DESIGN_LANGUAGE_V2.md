@@ -1,19 +1,21 @@
 # Overwatch UI design language v2
 
-Status: DRAFT — revised after Neon review, pending PO freeze (2026-12-07)
+Status: FROZEN — PO 2026-12-07 (PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md)
 
 Direction authority: `docs/design/PO_DECISION_RECORD_2026_12_07_UI_DESIGN_DIRECTION.md` (RATIFIED 2026-12-07, "Fable A +
-Carbon A parts") and `docs/design/PO_DECISION_RECORD_2026_12_07_OVERWATCH_MODULE_STRUCTURE.md` (RATIFIED 2026-12-07, M1–M4).
-Inputs: `docs/design/UI_DESIGN_LANGUAGE.md` (v1, FROZEN 2026-10-19), `docs/design/UI_REVISION_PRO_BRIEF_2026_12_07.md`,
-`docs/design/UI_REVISION_PRO_FABLE_2026_12_07.md` (Alternative A "Calm cards"),
+Carbon A parts"), `docs/design/PO_DECISION_RECORD_2026_12_07_OVERWATCH_MODULE_STRUCTURE.md` (RATIFIED 2026-12-07, M1–M4), and
+`docs/design/PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md` (RATIFIED 2026-12-07, Option C `EXPANDED_BY_DEFAULT_PX = 1366`).
+
+Historical design inputs (not authority): `docs/design/UI_DESIGN_LANGUAGE.md` (v1, FROZEN 2026-10-19),
+`docs/design/UI_REVISION_PRO_BRIEF_2026_12_07.md`, `docs/design/UI_REVISION_PRO_FABLE_2026_12_07.md` (Alternative A "Calm cards"),
 `docs/design/UI_REVISION_PRO_CARBON_2026_12_07.md` (Alternative A "Crisp Daylight"), and
 `docs/design/UI_DESIGN_LANGUAGE_V2_PREVIEW_2026_12_03.html`.
 
-Once frozen by the Product Owner, this document **supersedes `docs/design/UI_DESIGN_LANGUAGE.md` (v1) for presentation** and
-governs every UI component and screen lane. Like v1, it is strictly a presentation specification: it changes nothing a screen
-fetches, authorizes, or submits (`job_type` + `entity_id` against closed server registries), and any server-supplied session
-affordance flag or route gate it consumes is contracted separately on the backend. It fixes how facts, states, navigation,
-and controls are presented across Overwatch.
+This document **supersedes `docs/design/UI_DESIGN_LANGUAGE.md` (v1) for presentation** and governs every UI component and screen
+lane. Like v1, it is strictly a presentation specification: it changes nothing a screen fetches, authorizes, or submits
+(`job_type` + `entity_id` against closed server registries), and any server-supplied session affordance flag or route gate it
+consumes is contracted separately on the backend. It fixes how facts, states, navigation, and controls are presented across
+Overwatch.
 
 ---
 
@@ -75,7 +77,7 @@ remains binding in v2.
 | **Cards, nesting & KPI row** | Screen-level `1,130 px` / `1,180 px` container caps on several pages; nested summary cards existed. | Flat `1 px` `#ffffff` cards on `#f5f6f8` ground (`16 px` padding); **no cards-inside-cards**; `KpiRow` spans `100%` of content width (max 4 cards) with **explicit Carbon A count breakdowns**; Fable B **Operations stat strip** (`40 px` height) replaces KPI cards on secondary Operations tabs. |
 | **Tables & identity fitting** | `32 px` compact rows; fixed widths allowed mid-name wrapping or tail ellipsis on long device names. | `36 px` compact single-line rows (`12 px` horizontal cell padding) on explicit opaque `#ffffff` surface; `fitColumns` priority (`P1`/`P2`/`P3`, max 8 columns at `1366 px`); **identities never truncated or wrapped mid-name**; multi-item cells print one per line or cap with **`+N more`**. |
 | **Freshness colours & bounds** | `freshness.ts` coloured `< 24 h` green (`ok`) and `> 72 h` red (`bad`). | Carbon A **newest / oldest read freshness badges** (`Newest read 3 h ago · oldest 5 h ago`); `< 24 h` renders **neutral** (never green), ageing/stale (`≥ 24 h` / `> 72 h`) renders **amber (`warn`)**, `never read` renders **hatched `UNKNOWN`** (never red), and unrecorded evaluation stamps state `"Evaluation time not recorded"`. |
-| **Shell, modules & responsive rail** | Nine-entry rail, `248 px` expanded, default collapse `< 1600 px`; engineering tabs shown locked to customers. | Thin shell (`Home`, **module switcher** + flat 1-level active-module rail once Phase B ships for **Inventory / Policy Manager / Operations / Recovery** + reserved **Change**, `Search`, `Reports`, `Administration`); `232 px` labelled rail (default collapse breakpoint **PO DECISION NEEDED** in §3.2, folding to `56 px` **labelled-on-hover**); CI / e2e / delivery surfaces **never rendered** for customer roles (server-supplied engineering-visibility flag, `aiview` only). |
+| **Shell, modules & responsive rail** | Nine-entry rail, `248 px` expanded, default collapse `< 1600 px`; engineering tabs shown locked to customers. | Thin shell (`Home`, **module switcher** + flat 1-level active-module rail once Phase B ships for **Inventory / Policy Manager / Operations / Recovery** + reserved **Change**, `Search`, `Reports`, `Administration`); `232 px` labelled rail (default collapse **`< 1366 px`**, `EXPANDED_BY_DEFAULT_PX = 1366` per Option C in §3.2, folding to `56 px` **labelled-on-hover** so every menu label is visible by default at `1366 × 768` and `1440 × 900`); CI / e2e / delivery surfaces **never rendered** for customer roles (server-supplied engineering-visibility flag, `aiview` only). |
 | **Vendor swatches (D5)** | Only `cp`, `vsx`, and `pan` carried colour tokens; all other vendors used neutral `outline`. | Adds ratified **Cisco ASA `#0a7f96`** and **Fortinet `#6b7a1f`** (covering FortiGate and FortiManager) swatches alongside `cp` `#c2338a`, `vsx` `#4a3aa7`, `pan` `#d9731a`, and neutral `#7a8494` for other vendors. |
 
 ---
@@ -266,7 +268,7 @@ Exhaustive leaf, tab, and route ownership is governed solely by `docs/design/OVE
      engineering-visibility flag** in `GET /session/status` (contracted separately on the backend for `aiview` /
      `role:replay_viewer` only, with zero frontend `role:*` token checks per `AG-J3`).
 
-### 3.2 Labelled rail, collapse behaviour, and PO decision on breakpoint
+### 3.2 Labelled rail, collapse behaviour, and default breakpoint (`EXPANDED_BY_DEFAULT_PX = 1366`)
 
 - **Expanded rail geometry**: **`232 px`** wide (`SIDEBAR_PX = 232`), `#ffffff` (`scLowest`) background with `1 px solid
   #e3e7ec` right border. Labels render in `13 px / 20 px` medium (`500`) sans (`line-height: 18px` when wrapping to a second
@@ -280,26 +282,26 @@ Exhaustive leaf, tab, and route ownership is governed solely by `docs/design/OVE
     `nx.rail.collapsed`, overriding the viewport default at or above `1100 px`. Below `1100 px` (`DRAWER_BELOW_PX`), `Open
     navigation` opens the `300 px` labelled overlay `Drawer`.
 
-#### PO DECISION NEEDED — Left rail default collapse breakpoint (`EXPANDED_BY_DEFAULT_PX`)
+#### Left rail default collapse breakpoint (`EXPANDED_BY_DEFAULT_PX = 1366` — Option C)
 
-> [!IMPORTANT]
-> **PO DECISION NEEDED (do not freeze without selecting Option A, B, or C):**
-> Both `UI_REVISION_PRO_FABLE_2026_12_07.md` (`:114`, Alternative A) and `UI_REVISION_PRO_CARBON_2026_12_07.md` (`:111`,
-> Alternative A) kept the current `NavigationRail.tsx:50` default fold threshold at **`< 1600 px`**, whereas the initial v2
-> draft lowered it to **`< 1440 px`**. The Product Owner's stated priority is that **every menu label is readable on laptops**
-> (`1366 × 768` and `1440 × 900`).
+> [!NOTE]
+> **PO Decision (poll 2026-12-07, `PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md`):** Selected **Option C
+> (`EXPANDED_BY_DEFAULT_PX = 1366`)**. The rail renders **expanded (`232 px`) by default at `≥ 1366 px`** — so every menu
+> label is visible immediately out of the box on both **`1366 × 768`** (`1,086 px` data canvas) and **`1440 × 900`**
+> (`1,160 px` data canvas) corporate laptops — and folds by default to `56 px` (labelled-on-hover) **below `1366 px`**
+> (preserving the `1,176 px` desktop canvas floor at `1280 × 800`, and opening the `300 px` drawer below `1100 px`). At
+> `1366 × 768`, `fitColumns` shows `6–7` `P1`/`P2` columns and split panels use overlay `DetailDrawer`.
+
+**Historical options evaluated (2026-12-07 poll):**
 
 | Option | `EXPANDED_BY_DEFAULT_PX` | Default at `1366 × 768` (`24 px` gutters) | Default at `1440 × 900` (`24 px` gutters) | Trade-off against PO priority ("every menu label readable on laptops") |
 |---|---|---|---|---|
-| **Option A** *(Fable A / Carbon A baseline)* | **`1600`** *(collapse `< 1600 px`)* | Folded `56 px` (`1,262 px` data canvas); labels on hover/focus or user toggle | Folded `56 px` (`1,336 px` data canvas); labels on hover/focus or user toggle | Preserves maximum table width on all laptops, **but hides menu labels by default on both `1366 px` and `1440 px` laptops** until hover or manual `Expand menu`. |
-| **Option B (Recommended)** *(v2 draft balance)* | **`1440`** *(collapse `< 1440 px`)* | Folded `56 px` (`1,262 px` data canvas); labels on hover/focus or user toggle | **Expanded `232 px` (`1,160 px` data canvas)**; every menu label visible immediately | Makes every menu label immediately readable at `1440 × 900` (`1,160 px` canvas easily fits `7–8` compact columns) while keeping `1366 × 768` above the `1,176 px` desktop table floor by default (`1,262 px` folded, `1,086 px` when user-expanded). |
-| **Option C** *(Labels always visible on all laptops)* | **`1366`** *(collapse `< 1366 px`)* | **Expanded `232 px` (`1,086 px` data canvas)**; every menu label visible immediately | **Expanded `232 px` (`1,160 px` data canvas)**; every menu label visible immediately | Every menu label is readable out of the box on **both `1366 px` and `1440 px` laptops** (viable especially in Phase B's short 3–6 item flat module rail), at the cost of tightening `1366 px` default table canvas to `1,086 px` (`fitColumns` shows `6–7` `P1`/`P2` columns instead of `7–8`, and split panels use overlay `DetailDrawer`). |
+| **Option A** *(Not taken — Fable A / Carbon A baseline)* | **`1600`** *(collapse `< 1600 px`)* | Folded `56 px` (`1,262 px` data canvas); labels on hover/focus or user toggle | Folded `56 px` (`1,336 px` data canvas); labels on hover/focus or user toggle | Preserves maximum table width on all laptops, **but hides menu labels by default on both `1366 px` and `1440 px` laptops** until hover or manual `Expand menu`. |
+| **Option B** *(Not taken — v2 draft balance)* | **`1440`** *(collapse `< 1440 px`)* | Folded `56 px` (`1,262 px` data canvas); labels on hover/focus or user toggle | **Expanded `232 px` (`1,160 px` data canvas)**; every menu label visible immediately | Makes every menu label immediately readable at `1440 × 900` (`1,160 px` canvas easily fits `7–8` compact columns) while keeping `1366 × 768` above the `1,176 px` desktop table floor by default (`1,262 px` folded, `1,086 px` when user-expanded). |
+| **Option C (Chosen — PO 2026-12-07)** *(Labels always visible on all laptops)* | **`1366`** *(collapse `< 1366 px`)* | **Expanded `232 px` (`1,086 px` data canvas)**; every menu label visible immediately | **Expanded `232 px` (`1,160 px` data canvas)**; every menu label visible immediately | Every menu label is readable out of the box on **both `1366 px` and `1440 px` laptops** (viable especially in Phase B's short 3–6 item flat module rail), at the cost of tightening `1366 px` default table canvas to `1,086 px` (`fitColumns` shows `6–7` `P1`/`P2` columns instead of `7–8`, and split panels use overlay `DetailDrawer`). |
 
-- **Recommendation**: Adopt **Option B (`< 1440 px`)** if preserving `1,262 px` (`7–8` table columns) at `1366 × 768` is
-  preferred alongside always-visible labels on `1440 px` laptops, **or Option C (`< 1366 px`)** if zero-hover menu label
-  visibility on `1366 × 768` laptops takes strict priority over the extra `176 px` of default table width. Regardless of
-  which default option the PO picks, §16's Playwright overflow gate requires zero horizontal overflow with the rail **both
-  folded (`56 px`) and expanded (`232 px`)** at `1366 × 768` and `1440 × 900`.
+- **Mandatory overflow rule**: §16's Playwright overflow gate requires zero horizontal overflow with the rail **both folded
+  (`56 px`) and expanded (`232 px`)** at `1366 × 768` and `1440 × 900`.
 
 ### 3.3 Rail footer
 
@@ -655,22 +657,22 @@ Per `AGENTS.md` ("Mandatory AIView inspection & post-parsing masking law") and U
 ## 16. Laptop widths `1366` and `1440`
 
 Corporate laptops at **`1366 × 768`** and **`1440 × 900`** are first-class target viewports alongside large desktop monitors.
-Default rail state at `1366 px` and `1440 px` follows the Product Owner's selection in **§3.2 (`PO DECISION NEEDED —
-EXPANDED_BY_DEFAULT_PX`)**:
+Default rail state at `1366 px` and `1440 px` follows the ratified PO decision in **§3.2 (`EXPANDED_BY_DEFAULT_PX = 1366`,
+Option C)**:
 
-| Viewport | Canvas when Folded (`56 px` rail) | Canvas when Expanded (`232 px` rail) | Default Rail State by §3.2 Option (`A` / `B` / `C`) | Layout Rules |
+| Viewport | Canvas when Folded (`56 px` rail) | Canvas when Expanded (`232 px` rail) | Default Rail State (Option C: `< 1366 px`) | Layout Rules |
 |---|---|---|---|---|
-| **`1366 × 768`** (`24 px` gutters) | **`1,262 px`** (`7–8` columns) | **`1,086 px`** (`6–7` columns) | **A (`< 1600`)**: Folded `56 px`<br>**B (`< 1440`, Rec.)**: Folded `56 px`<br>**C (`< 1366`)**: Expanded `232 px` | `P3` columns move to `DetailDrawer` (and lower-priority `P2` columns yield if expanded at `1,086 px`); `DetailDrawer` opens as overlay sheet; first table row `≤ 300 px` from top (`≥ 11–13` rows above `768 px` fold). |
-| **`1440 × 900`** (`24 px` gutters) | **`1,336 px`** (`8` columns) | **`1,160 px`** (`7–8` columns) | **A (`< 1600`)**: Folded `56 px`<br>**B (`< 1440`, Rec.)**: Expanded `232 px`<br>**C (`< 1366`)**: Expanded `232 px` | When expanded, full rail labels render with 2-line wrap (zero truncation); split workspaces (*Devices*, *Policy*) may dock a **`420 px`** detail card beside a `724 px` `P1`-focused table or use overlay `DetailDrawer`; `≥ 15–17` rows above `900 px` fold. |
-| **`1280 × 800`** *(floor, `24 px` gutters)* | **`1,176 px`** | `1,000 px` *(user-toggled only)* | Folded `56 px` (labelled-on-hover) under **all** options | Preserves the `1,176 px` minimum desktop canvas floor with zero page-level horizontal scroll. |
-| **`≥ 1600 px`** *(desktop, `32 px` gutters)* | `≥ 1,480 px` *(user-toggled only)* | **`≥ 1,304 px`** (capped at **`1,600 px`**) | Expanded `232 px` labelled rail under **all** options | `P3` table columns may surface inline where helpful; split workspaces dock **`420 px`** side detail comfortably. |
+| **`1366 × 768`** (`24 px` gutters) | **`1,262 px`** *(user-toggled only)* (`7–8` columns) | **`1,086 px`** *(default)* (`6–7` columns) | **Expanded `232 px`** *(every menu label visible immediately)* | `P3` and lower-priority `P2` columns move to `DetailDrawer` (`6–7` `P1`/`P2` columns fit at `1,086 px`); `DetailDrawer` opens as overlay sheet; first table row `≤ 300 px` from top (`≥ 11–13` rows above `768 px` fold). |
+| **`1440 × 900`** (`24 px` gutters) | **`1,336 px`** *(user-toggled only)* (`8` columns) | **`1,160 px`** *(default)* (`7–8` columns) | **Expanded `232 px`** *(every menu label visible immediately)* | Full rail labels render with 2-line wrap (zero truncation); split workspaces (*Devices*, *Policy*) may dock a **`420 px`** detail card beside a `724 px` `P1`-focused table or use overlay `DetailDrawer`; `≥ 15–17` rows above `900 px` fold. |
+| **`1280 × 800`** *(floor, `24 px` gutters)* | **`1,176 px`** *(default)* | `1,000 px` *(user-toggled only)* | **Folded `56 px`** *(labelled-on-hover)* | Preserves the `1,176 px` minimum desktop canvas floor with zero page-level horizontal scroll. |
+| **`≥ 1600 px`** *(desktop, `32 px` gutters)* | `≥ 1,480 px` *(user-toggled only)* | **`≥ 1,304 px`** *(default, capped at `1,600 px`)* | **Expanded `232 px`** *(labelled rail)* | `P3` table columns may surface inline where helpful; split workspaces dock **`420 px`** side detail comfortably. |
 
 **Mandatory overflow gate**: Every one of the 30 routes MUST pass automated Playwright viewport checks at **`1366 × 768`**
 and **`1440 × 900`** with the rail **both folded (`56 px`) and expanded (`232 px`)** — zero horizontal document overflow
 (`documentElement.scrollWidth <= documentElement.clientWidth`), zero clipped/overlapping controls, and zero mid-name wrapped
-or tail-truncated identities. (Updating `NavigationRail.tsx` from `SIDEBAR_PX = 248` to `232` — and `EXPANDED_BY_DEFAULT_PX`
-to the §3.2 PO decision — amends the shell constants introduced under `NAVIGATION_REDESIGN_2026_11_12.md` and
-`FABLE_SHELL_REDESIGN_2026_12_05.md` once frozen.)
+or tail-truncated identities. (Updating `NavigationRail.tsx` from `SIDEBAR_PX = 248` to `232` and `EXPANDED_BY_DEFAULT_PX` from
+`1600` to `1366` amends the shell constants introduced under `NAVIGATION_REDESIGN_2026_11_12.md` and
+`FABLE_SHELL_REDESIGN_2026_12_05.md`.)
 
 ---
 
@@ -683,7 +685,7 @@ enforce it (plus any bounded new helper inside `ui2/frontend/src/shell/` introdu
 |---|---|
 | **§1 Continuity & test hooks** | `theme/tokens.ts`, `shell/StatusPill.tsx`, `shell/DataTable.tsx`, `shell/KpiCard.tsx`, `shell/States.tsx`, `shell/ObjectHeader.tsx`, `shell/Timestamp.tsx`, `../tests/DesignTokens.test.ts`, `../tests/DesignLanguageComponents.test.tsx` |
 | **§2 Tokens (colour, type, spacing, radius, elevation)** | `theme/m3Theme.ts` *(sans/mono stacks, palette, `rowBorder`, `asa`, `ftnt`)*, `theme/tokens.ts` *(`TYPE`, `RADIUS`, `DENSITY`, `UNKNOWN_WORDS`)*, `theme/fonts.css` *(`Material Symbols Outlined` icon font only)*, `shell/tone.ts`, `shell/Charts.tsx`, `shell/displayMode.tsx`, `shell/format.ts`, `shell/bytes.ts`, `shell/time.ts`, `shell/RuleDiff.tsx` |
-| **§3 Shell (Home, Phase A/B module switcher, rail `232 px` + §3.2 PO-decided collapse, search, Reports, Admin)** | `App.tsx`, `shell/NavigationRail.tsx`, `shell/navModel.ts`, `shell/legacyRoutes.ts`, `shell/GlobalSearch.tsx`, `shell/RailFooter.tsx`, `shell/PlatformHealthIndicator.tsx`, `brand/product.ts`, `brand/NexusWordmark.tsx`, `brand/NexusMark.tsx`, `screens/OverviewScreen.tsx`, `screens/ReportsScreen.tsx`, `screens/AdministrationScreen.tsx` |
+| **§3 Shell (Home, Phase A/B module switcher, rail `232 px` + `< 1366 px` default collapse, search, Reports, Admin)** | `App.tsx`, `shell/NavigationRail.tsx`, `shell/navModel.ts`, `shell/legacyRoutes.ts`, `shell/GlobalSearch.tsx`, `shell/RailFooter.tsx`, `shell/PlatformHealthIndicator.tsx`, `brand/product.ts`, `brand/NexusWordmark.tsx`, `brand/NexusMark.tsx`, `screens/OverviewScreen.tsx`, `screens/ReportsScreen.tsx`, `screens/AdministrationScreen.tsx` |
 | **§4 Page header & in-page tabs** | `shell/ScreenLayout.tsx` (`ScreenHeader`, `ScreenRoot`, `ListDetail`), `shell/ScopeBar.tsx`, `shell/ObjectHeader.tsx`, `shell/M3Widgets.tsx` (`M3Button`, `M3Tabs`), `shell/actionAccess.ts`, `shell/disabledStyle.ts` |
 | **§5 Cards & KPI tiles with count breakdowns** | `shell/KpiCard.tsx` (`KpiCard`, `KpiRow`), `shell/ScreenLayout.tsx` (`MetricCard`, `MetricGrid`), `shell/format.ts` |
 | **§6 Tables (`fitColumns`, unbroken identities, pagination, states, `+N more`)** | `shell/DataTable.tsx` (`DataTable`, `PaginationFooter`), `shell/tableSort.tsx`, `shell/Loadable.tsx` (`Loadable`, `Skeleton`), `shell/States.tsx` (`StatePanel`, `RestrictedPanel`, `Unknown`), `shell/presenters.ts`, `shell/PresentedText.tsx` |
@@ -759,7 +761,7 @@ fitColumns`, `FilterToolbar`, `DetailDrawer`, `RuleDiff`, and D7 Compliance 3-vi
 - **Lane N — Live click-through defects (`G2013`, `N1–N8`)**: Ensures the Policy rule detail drawer title matches the
   displayed masked row pseudonym (`N1`), fits Policy rule columns with expanded rail (`N2`), renders Policy `Accept`/`Allow`/
   `Deny` neutral (`N3`), compacts Device/Cluster tabs so all 7 fit without overflow (`N4`), wraps expanded rail labels cleanly
-  without truncation and folds below the §3.2 PO-decided breakpoint with labelled-on-hover (`N5`), sets explicit `aria-label`
+  without truncation and folds below `1366 px` (`EXPANDED_BY_DEFAULT_PX = 1366`, Option C) with labelled-on-hover (`N5`), sets explicit `aria-label`
   accessible names on every rail link and group button in both states (`N6`), renders zero-count chips neutral (`N7`), and
   excludes failed e2e/CI jobs from customer platform health (`N8`). Governed by **§2.1, §3.2, §3.3, §4, §6.1, §7, §9, §11,
   §15, §16**.
@@ -767,6 +769,15 @@ fitColumns`, `FilterToolbar`, `DetailDrawer`, `RuleDiff`, and D7 Compliance 3-vi
 ---
 
 ## 19. Revision log
+
+Frozen on 2026-12-07 (`FROZEN — PO 2026-12-07 (PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md)`) per
+`docs/design/PO_DECISION_RECORD_2026_12_07_MODULE_MATRIX_AND_RAIL.md`:
+
+- **Status, preamble, §1.2, §3.2, §16, §17, §18 Lane N — Left-rail default collapse breakpoint resolved and contract frozen**:
+  Ratified **Option C (`EXPANDED_BY_DEFAULT_PX = 1366`)** so the `232 px` labelled rail is expanded by default at both `1366 × 768`
+  (`1,086 px` data canvas) and `1440 × 900` (`1,160 px` data canvas) and folds below `1366 px` (`56 px` labelled-on-hover);
+  replaced the §3.2 `PO DECISION NEEDED` block with the decided rule while retaining Options A/B/C in the historical comparison
+  table; updated §1.2, §16, §17, §18 Lane N, and separated non-authoritative historical design inputs in the preamble.
 
 Revised on 2026-12-07 (`DRAFT — revised after Neon review, pending PO freeze (2026-12-07)`) against
 `docs/design/NEON_REVIEW_UIDL_V2_AND_MODULE_CONTRACT_2026_12_07.md` (§1):
