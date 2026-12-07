@@ -33,12 +33,7 @@ class PolicyEvaluationTakesTimeFenceTest {
 
     /** "SimpleClassName#method" of the request/scheduler entry points that read the clock, with the reason. */
     private static final Set<String> ENTRY_POINTS = Set.of(
-            // Per-request reads: the request's time is "now" and is handed on to the evaluators below.
-            "PolicyQueryService#page",                  // rule viewer page: compiles the query predicate at request time
-            "PolicyQueryService#ruleView",              // rule detail request: schedule status shown as of the request
-            "PolicyQueryService#analysis",              // hygiene analysis request: log windows end at the request
-            "PolicyQueryService#hygieneReport",         // hygiene report request
-            "PolicyQueryService#rulesCsv",              // rule CSV export request: schedule status shown as of the request
+            // The rules paths of PolicyQueryService (page, rule detail, analysis, hygiene report, rules CSV) read the injected scheduleClock once per request; no hidden clock is left there.
             "PolicyQueryService#sourceHostnames",       // cache freshness of a device-name read
             "PolicyChangesService#parseCursor",         // default upper bound of a change-history request
             "PolicyFirewallNames#index",                // freshness window of the cached inventory read

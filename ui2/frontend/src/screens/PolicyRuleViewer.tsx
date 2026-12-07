@@ -13,6 +13,7 @@ import { COUNTER_HEADER, FIRST_HIT_COUNTER_HEADER, LAST_HIT_COUNTER_HEADER, LEDG
 import { RuleLedgerObjectUsage } from "./RuleLedgerObjectUsage";
 import { ruleTimeWords, scheduleDate } from "./policyRuleTime";
 import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
+import { ScheduleStateLine } from "./ScheduleStateLine";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -419,7 +420,11 @@ export function RuleFields({ rule, objects, openObject }: { rule: PolicyRule; ob
           {Object.entries(rule.extras).filter(([key]) => !["source-user", "category"].includes(key) && !hidden.has(key)).map(([key, values]) => key === "target-selectors"
             ? <Extra key={key} name={key} values={firewallLabels(values, rule.targetDevices)} title={firewallSerialTitle(rule.targetDevices)} objects={objects} openObject={openObject} />
             : <Extra key={key} name={key} values={values} objects={objects} openObject={openObject} />)}
-          {(rule.schedules ?? []).map((s, i) => <Box component="li" key={i} sx={{ fontSize: 12, display: "flex", gap: 1 }}><Box component="span" sx={{ color: m3.onSurfaceVar, minWidth: 120 }}>Schedule</Box><Box component="span">{scheduleLabel(s)}</Box></Box>)}
+          {(rule.schedules ?? []).map((s, i) => <Box component="li" key={i} sx={{ fontSize: 12, display: "flex", gap: 1 }}><Box component="span" sx={{ color: m3.onSurfaceVar, minWidth: 120 }}>Schedule</Box><Box component="span">{scheduleLabel(s)}
+            {/* One state per alternative, judged by the server at one instant on the joined time objects; an older server sends none. */}
+            <ScheduleStateLine object={{ schedule: s, scheduleState: rule.scheduleStates?.[i] ?? null }} />
+            {rule.scheduleStates?.[i]?.statusBasis === "ZONE_UNKNOWN" && <Typography variant="caption" display="block" data-field="schedule-zone-unknown" sx={{ color: m3.onSurfaceVar }}>{ZONE_UNKNOWN_STATUS_SENTENCE}</Typography>}
+          </Box></Box>)}
         </Box>
       </Box>
     </Box>

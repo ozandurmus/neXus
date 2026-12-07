@@ -339,6 +339,8 @@ export interface PolicyRule {
   identityFallback?: boolean; timeStatus?: string; schedules?: PolicySchedule[]; expiring?: boolean;
   /** "TIMEZONE_UNKNOWN" when `timeStatus` is "unknown" only because the device time zone is not stored; absent otherwise. */
   timeStatusReason?: "TIMEZONE_UNKNOWN";
+  /** One evaluated state per entry of `schedules`, same order, judged at one instant (`asOf`); absent from an older server. */
+  scheduleStates?: PolicyScheduleState[];
   permissiveness?: { level: "Low" | "Medium" | "High" | "Unknown"; reasons: string[]; score?: number };
 }
 

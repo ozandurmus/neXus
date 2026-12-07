@@ -37,6 +37,8 @@ public final class PolicyPrivacy {
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
         if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
         if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
+        // One closed-word state per schedule alternative of a rule (rule detail); no schedule text passes.
+        if (key.equals("scheduleStates")) return value instanceof List<?> states ? states.stream().map(PolicyScheduleState::mask).toList() : List.of();
         if (key.equals("mergesAccepted")) return value instanceof Number ? value : null;
         if (key.equals("mergesBudgetStopped")) return value instanceof Boolean ? value : null;
         if (key.equals("mergesEmptyReason")) return closedWord(value, MERGE_EMPTY_REASONS);

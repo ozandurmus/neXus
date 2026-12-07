@@ -360,6 +360,15 @@
       "priority": "P1",
       "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9",
       "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__rule_filters_on_joined_time_objects",
+      "category": "engineering",
+      "title": "Policy rules table: time filters and rule detail judge schedules on the joined time objects at one explicit instant",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3; ui2 PolicyQueryService rules paths",
+      "note": ""
     }
   ]
 }
