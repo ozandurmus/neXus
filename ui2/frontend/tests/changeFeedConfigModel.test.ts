@@ -28,7 +28,7 @@ describe("changeFeedConfigModel", () => {
     expect(isStale(hoursAgo(49), NOW, 48)).toBe(true);
     expect(isStale(null, NOW, 48)).toBe(false);
     const fresh = readWords({ state: "READ", newest_read_at: hoursAgo(1) }, NOW);
-    expect(fresh).toEqual({ text: "read 1 h ago", flag: null, tone: "ok" });
+    expect(fresh).toEqual({ text: "read 1 h ago", flag: null, tone: "neutral" });
     const stale = readWords({ state: "READ", newest_read_at: hoursAgo(50) }, NOW);
     expect(stale.text).toBe("read 50 h ago");
     expect(stale.flag).toBe("changes since may be missing: the newest read is older than 2 days");

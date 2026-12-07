@@ -55,7 +55,7 @@ export function isStale(newestReadAt: string | null, nowMs: number, staleAfterHo
   return nowMs - then > staleAfterHours * 3600_000;
 }
 
-export type ReadTone = "ok" | "warn" | "bad" | "unknown";
+export type ReadTone = "neutral" | "warn" | "bad" | "unknown";
 
 export interface ReadWords {
   /** The state in words: "read 3 h ago", "last collection failed; newest good read 2 days ago", "never read". */
@@ -78,7 +78,7 @@ export function readWords(row: Pick<ChangeFeedReadRow, "state" | "newest_read_at
     return { text: `last collection failed; newest good read ${age}`, flag, tone: "bad" };
   }
   if (row.state !== "READ") return { text: `read state ${row.state}; newest read ${age}`, flag, tone: "unknown" };
-  return { text: `read ${age}`, flag, tone: stale ? "warn" : age === "UNKNOWN" ? "unknown" : "ok" };
+  return { text: `read ${age}`, flag, tone: stale ? "warn" : age === "UNKNOWN" ? "unknown" : "neutral" };
 }
 
 /**
@@ -96,6 +96,22 @@ export function failedReadsNote(failedReads: string | undefined): string | null 
   if (failedReads === "UNAVAILABLE") return "Whether a collection failed is UNKNOWN: the job records were unavailable, so failed collections are not shown.";
   if (failedReads === "CAPPED") return "The job records were capped: a failed collection may be missing from this list.";
   return null;
+}
+
+/** Raw machine words the feed text may carry, in operator words (the raw token stays in the data, never on screen). */
+const TOKEN_WORDS: Readonly<Record<string, string>> = {
+  NOT_READY: "not ready", READY: "ready", COMPLETED: "completed", FAILED: "failed", DEVICE_LOCAL: "device clock",
+  CHANGED_ONLY: "changed only", FULL: "full",
+};
+export function plainTokens(text: string): string {
+  return text.replace(/\b(NOT_READY|READY|COMPLETED|FAILED|DEVICE_LOCAL|CHANGED_ONLY|FULL)\b/g, (t) => TOKEN_WORDS[t] ?? t)
+    .replace(/\bjob type [a-z0-9_]+\s*·?\s*/g, "").replace(/\bdiscovery_run target\b/g, "discovery run");
+}
+
+/** A collection that stored only part of the snapshot carries an internal reason line; operators get a sentence, the line stays behind a disclosure. */
+export const PARTIAL_READ_WORDS = "Partial read: the management server returned an incomplete page.";
+export function isPartialSnapshot(text: string | null | undefined): boolean {
+  return Boolean(text && text.includes("PARTIAL_SNAPSHOT"));
 }
 
 /** The "+N more" line past the shown rows. */
@@ -121,7 +137,7 @@ function usable(id: string | null | undefined): string | null {
 export interface AutomaticReadWords {
   /** On, Off, Locked or Unknown. */
   readonly state: string;
-  readonly tone: "ok" | "warn" | "unknown";
+  readonly tone: "neutral" | "warn" | "unknown";
   /** The sentence after the label: a window only when the schedule will run; otherwise why nothing is promised. */
   readonly text: string;
   /** What the policy read does at that window ("Check Point FULL, Palo Alto FULL"), only when the schedule will run. */
@@ -140,7 +156,7 @@ export function automaticReadWords(item: Pick<ChangeFeedAutomaticRead, "state" |
   if (item.state !== "ON" || item.will_run !== true) return { state: "Unknown", tone: "unknown", text: "schedule state unknown", reads: null };
   const reads = MODE_VENDORS.flatMap(([key, name]) => (item.next_window_reads?.[key] ? [`${name} ${item.next_window_reads[key]}`] : []));
   return {
-    state: "On", tone: "ok",
+    state: "On", tone: "neutral",
     text: item.next_window_at ? `next window ${formatStamp(item.next_window_at)}` : "next window UNKNOWN",
     reads: reads.length > 0 ? `next window reads: ${reads.join(", ")}` : null,
   };

@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { batchCounts, foldBatches, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
+import { batchCounts, foldBatches, foldJobRuns, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
 import { automaticReadWords } from "../src/screens/changeFeedConfigModel";
 import { loadErrorText } from "../e2e/safety";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
@@ -169,7 +169,7 @@ describe("ChangeFeedPanel", () => {
     mount();
     const coverage = await screen.findByRole("status", { name: "Coverage" });
     const pill = (source: string) => coverage.querySelector(`[data-fact="coverage:${source}"]`) as HTMLElement;
-    expect(pill("policy_rule_history")).toHaveAttribute("data-pill", "ok");
+    expect(pill("policy_rule_history")).toHaveAttribute("data-pill", "neutral");
     expect(pill("policy_rule_history").textContent).toBe("Read · 1 · Policy rule history");
     expect(pill("pan_config")).toHaveAttribute("data-pill", "warn");
     expect(pill("policy_change_evidence")).toHaveAttribute("data-pill", "neutral");
@@ -393,9 +393,9 @@ describe("change feed helpers", () => {
     expect(kindTone({ kind: "USER", tone: "NEUTRAL" })).toBe("brand");
     expect(kindTone({ kind: "USER", tone: "BAD" })).toBe("bad");
     expect(kindTone({ kind: "NEXUS_JOB", tone: "OK" })).toBe("neutral");
-    expect(kindTone({ kind: "NEXUS_JOB", tone: "WARN" })).toBe("warn");
+    expect(kindTone({ kind: "NEXUS_JOB", tone: "WARN" })).toBe("neutral");
     expect(kindTone({ kind: "DEVICE_EVENT", tone: "UNKNOWN" })).toBe("unknown");
-    expect(coverageTone("OK")).toBe("ok");
+    expect(coverageTone("OK")).toBe("neutral");
     expect(coverageTone("UNAVAILABLE")).toBe("unknown");
     expect(coverageWord("UNAVAILABLE")).toBe("UNKNOWN");
     expect(coverageWord("OFF")).toBe("Reader off");
@@ -435,7 +435,7 @@ describe("ChangeFeedPanel automatic reads", () => {
     const discovery = family(block, "discovery_refresh");
     expect(within(discovery).getByText("next window 2026-12-05 12:00 GMT+3")).toBeInTheDocument();
     expect(within(discovery).getByText(POLICY_FEEDS)).toBeInTheDocument();
-    expect(within(discovery).getByText("next window reads: Check Point CHANGED_ONLY, Palo Alto FULL")).toBeInTheDocument();
+    expect(within(discovery).getByText("next window reads: Check Point changed only, Palo Alto full")).toBeInTheDocument();
     expect(within(block).getByText(`as of 2026-12-05 10:00 GMT+3. ${NOTE}`)).toBeInTheDocument();
     expect(block.textContent ?? "").not.toMatch(loadErrorText);
   });
@@ -498,5 +498,41 @@ describe("automatic read words", () => {
     expect(automaticReadWords({ state: "ON", will_run: false, next_window_at: "2026-12-06T00:00+03:00" }).state).toBe("Unknown");
     expect(automaticReadWords({ state: "ON", will_run: null, next_window_at: null }).text).toBe("schedule state unknown");
     expect(automaticReadWords({ state: "OFF", will_run: false, next_window_at: "2026-12-06T00:00+03:00" }).reads).toBeNull();
+  });
+});
+
+const job = (n: number, jobType: string, extra: Partial<ChangeFeedEvent> = {}): ChangeFeedEvent => ({
+  ...revision(n, "added"), key: `job:${n}`, kind: "NEXUS_JOB", source: "jobs", vendor: "check_point", device_name: "FW-TANGO-04", targets: undefined,
+  what: "NOT_READY", detail: "", actor: "discovery_run target", actor_state: undefined, actor_reason: undefined, diff: [], batch: undefined,
+  links: { device: null, policy_id: null, rule_id: null, job_id: `j${n}`, job_type: jobType }, ...extra,
+});
+
+describe("product job rows", () => {
+  it("folds three or more consecutive jobs of one type and leaves shorter runs alone", () => {
+    const entries = foldJobRuns(foldBatches([job(1, "cp_policy_collect"), job(2, "cp_policy_collect"), job(3, "cp_policy_collect"), job(4, "discovery_run"), job(5, "cp_policy_collect")]));
+    expect(entries.map((e) => e.type)).toEqual(["jobs", "event", "event"]);
+  });
+  it("shows one kind chip, plain words instead of raw tokens and the failure as a word", async () => {
+    stub(() => response({ ...page, events: [job(1, "cp_policy_collect", { tone: "BAD", what: "COMPLETED" })] }));
+    mount();
+    const item = (await screen.findAllByRole("listitem")).find((li) => li.getAttribute("data-source") === "jobs") as HTMLElement;
+    expect(within(item).getAllByText(/Overwatch job/)).toHaveLength(1);
+    expect(item.textContent).not.toMatch(/COMPLETED|NOT_READY/);
+    expect(within(item).getByText("Failed").closest("[data-pill]")).toHaveAttribute("data-pill", "bad");
+    expect(within(item).getByText("Overwatch job").closest("[data-pill]")).toHaveAttribute("data-pill", "neutral");
+  });
+  it("replaces a raw partial-snapshot reason with a sentence and keeps the stored line behind a disclosure", async () => {
+    const raw = "PARTIAL_SNAPSHOT access target=layer-1: TIMEOUT";
+    stub(() => response({ ...page, events: [job(1, "cp_policy_collect", { detail: raw, what: "completed" })] }));
+    mount();
+    expect(await screen.findByText("Partial read: the management server returned an incomplete page.")).toBeInTheDocument();
+    expect(screen.getByText(raw).closest("details")).not.toBeNull();
+  });
+  it("puts coverage, automatic reads and the per-device read state behind one Read coverage line", async () => {
+    stub(() => response(page));
+    mount();
+    const box = await screen.findByTestId("read-coverage");
+    expect(box.tagName).toBe("DETAILS");
+    expect(box.textContent).toMatch(/^Read coverage · /);
   });
 });
