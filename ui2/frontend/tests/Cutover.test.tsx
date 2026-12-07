@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App } from "../src/App";
@@ -84,7 +84,13 @@ beforeEach(() => {
   vi.mocked(runCutoverAssessment).mockResolvedValue({ assessmentId: ASSESSMENT_ID, readiness: "BLOCKERS_FOUND", status: "COMPLETE" });
   vi.mocked(createCutoverSegment).mockResolvedValue({ segmentId: SEGMENT_ID });
 });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
+afterEach(() => {
+  // Unmount first: a screen rendered by the test may still hold passive effects that have not run (the effect that reads the
+  // mocked API fires at the next React flush, which under load is after the test body). They must run against the mocks of
+  // this test, not against the ones reset below, where the call returns undefined ("reading 'then'") in whichever test comes next.
+  cleanup();
+  vi.clearAllMocks(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/");
+});
 
 describe("navigation", () => {
   it("is a screen of its own under Policy and changes, after Rule object usage", async () => {
@@ -134,6 +140,16 @@ describe("new assessment", () => {
     render(<CutoverScreen />);
     return screen.findByRole("region", { name: "New assessment" });
   }
+  /**
+   * A finished run opens the assessment page, which reads the assessment, its segment and its flows from effects. The test
+   * must not end before those reads are answered: the afterEach below resets the mocks, and an effect that fires after
+   * that reads `undefined` from them (TypeError "reading 'then'", seen only under heavy load). Await the page's own data.
+   */
+  async function assessmentPageLoaded() {
+    await waitFor(() => expect(new URLSearchParams(window.location.search).get("assessment")).toBe(ASSESSMENT_ID));
+    await screen.findByText(view().headline!);
+    await screen.findAllByText("192.0.2.10");
+  }
   async function addFile(panel: HTMLElement) {
     fireEvent.change(within(panel).getByLabelText("Traffic-log CSV files"), { target: { files: [csvFile()] } });
     await waitFor(() => expect(within(panel).getByLabelText(/I confirm the column mappings/)).toBeEnabled());
@@ -156,8 +172,8 @@ describe("new assessment", () => {
     expect(segmentId).toBe(SEGMENT_ID);
     expect(spec).toEqual({ mappings: [{ source: "src", destination: "dst", port: "dstport", protocol: "proto" }] });
     expect(files).toHaveLength(1);
-    expect(new URLSearchParams(window.location.search).get("assessment")).toBe(ASSESSMENT_ID);
- }, 20000);
+    await assessmentPageLoaded();
+  }, 20000);
 
   it("names a missing topology and offers the rebuild", async () => {
     vi.mocked(runCutoverAssessment).mockRejectedValueOnce({ status: 409, body: { error: "TOPOLOGY_NOT_BUILT: no topology is held; rebuild it on the Trace screen or name a target override" } });
@@ -175,8 +191,8 @@ describe("new assessment", () => {
     fireEvent.mouseDown(within(panel).getByLabelText(/Target firewall/));
     fireEvent.click(await screen.findByRole("option", { name: /FW-JULIET-06/ }));
     fireEvent.mouseDown(await within(panel).findByLabelText(/Stored policy installed on it/));
-    const options = await screen.findAllByRole("option");
-    expect(options.map((o) => o.textContent)).toEqual(["Select the policy", "POLICY-BRAVO"]);
+    // findAllByRole answers with the first option it sees; wait for the whole list (the policies arrive from their own read).
+    await waitFor(() => expect(screen.getAllByRole("option").map((o) => o.textContent)).toEqual(["Select the policy", "POLICY-BRAVO"]));
     fireEvent.click(screen.getByRole("option", { name: "POLICY-BRAVO" }));
     await addFile(panel);
     const run = within(panel).getByRole("button", { name: "Run assessment" });
@@ -187,6 +203,7 @@ describe("new assessment", () => {
     fireEvent.click(run);
     await waitFor(() => expect(runCutoverAssessment).toHaveBeenCalled());
     expect(vi.mocked(runCutoverAssessment).mock.calls[0][1].targetOverride).toEqual({ deviceId: "d-pan", policyId: "p-pan", context: "", segmentZone: "ZONE-ALPHA", peerZone: "ZONE-BRAVO" });
+    await assessmentPageLoaded();
   });
 });
 
@@ -346,6 +363,10 @@ describe("assessment page (ACI-1, ACI-6)", () => {
   });
 
   it("navigates from a Cutover flow link into Trace with the four tuple fields prefilled and without auto-running", async () => {
+    // The Trace screen is a lazy chunk: its first import transforms a large module graph, which on a loaded machine takes longer
+    // than the findBy window below. Load it first (same module the lazy import resolves, so it is cached afterwards); the whole
+    // test stays bounded by the suite-wide testTimeout.
+    await import("../src/screens/TraceScreen");
     window.history.replaceState(null, "", `/?screen=cutover&segment=${SEGMENT_ID}&assessment=${ASSESSMENT_ID}`);
     render(<App />);
     const link = await screen.findByRole("link", { name: "Open Trace for this tuple (192.0.2.10 → 198.51.100.20 tcp/22)" });
