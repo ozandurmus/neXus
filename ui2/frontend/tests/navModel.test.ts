@@ -61,7 +61,7 @@ describe("the navigation model (NAVIGATION_REDESIGN_2026_11_12.md section 2)", (
       ["?screen=administration&tab=platform", "adminRead"],
       ["?screen=administration&tab=platform-status", null],
       ["?screen=administration&tab=audit", "adminRead"],
-      ["?screen=administration&tab=product", "adminPlane"],
+      ["?screen=administration&tab=product", null],
     ]);
   });
 });
@@ -165,9 +165,22 @@ describe("the lit entry", () => {
 });
 
 describe("what a session is shown (plane checks only)", () => {
-  it("lists everything for a session with no plane list", () => {
-    expect(visibleEntries(undefined, "overview")).toEqual(NAV_ENTRIES);
-    expect(visibleEntries([], "overview")).toEqual(NAV_ENTRIES);
+  // The Delivery plan is an engineering surface (PO 2026-12-07): absent without the Engineering plane, even for a session with no plane list.
+  const withoutEngineering = NAV_ENTRIES.map((e) => (e.kind === "group" ? { ...e, children: e.children.filter((c) => !c.engineeringOnly) } : e));
+
+  it("lists everything but the engineering surfaces for a session with no plane list", () => {
+    expect(visibleEntries(undefined, "overview")).toEqual(withoutEngineering);
+    expect(visibleEntries([], "overview")).toEqual(withoutEngineering);
+    expect(visibleEntries(undefined, "overview").flatMap(leavesOf).map((l) => l.label)).not.toContain("Delivery plan");
+  });
+
+  it("lists the Delivery plan only for a session whose plane list names Engineering, and never as the lit entry of another", () => {
+    const labels = (permissions: readonly string[] | undefined, activeId: string) => visibleEntries(permissions, activeId).flatMap(leavesOf).map((l) => l.label);
+    expect(labels(["Devices", "Admin", "Engineering"], "overview")).toContain("Delivery plan");
+    expect(labels(["Devices", "Admin"], "overview")).not.toContain("Delivery plan");
+    // Opening its address does not make it appear: the screen lands on the default page for a session without the grant.
+    expect(labels(["Devices", "Admin"], "admin-product")).not.toContain("Delivery plan");
+    expect(labels(undefined, "admin-product")).not.toContain("Delivery plan");
   });
 
   it("hides an entry whose plane the session lacks, and a group once none of its children is left", () => {
@@ -178,7 +191,7 @@ describe("what a session is shown (plane checks only)", () => {
       ["Operations", ["HA and failover", "Jobs", "Device health", "Policy installation", "Static routes", "Script execution", "Event trigger"]],
       ["Reports", null],
       ["Tools", ["Packet analysis", "Diagnostics", "Support bundles"]],
-      ["Administration", ["Device registry", "Access and identity", "Scheduled jobs", "Notifications and logging", "Platform status", "Audit log", "Delivery plan"]],
+      ["Administration", ["Device registry", "Access and identity", "Scheduled jobs", "Notifications and logging", "Platform status", "Audit log"]],
     ]);
   });
 
@@ -211,18 +224,18 @@ describe("what a session is shown (plane checks only)", () => {
     expect(visibleEntries(["Devices"], "overview").flatMap(leavesOf).map((l) => l.id)).toEqual(expect.arrayContaining(["devices", "lifecycle"]));
   });
 
-  it("lists the seven Administration pages for every session and locks, never hides, what it may not use", () => {
+  it("lists the six customer Administration pages for every session and locks, never hides, what it may not use", () => {
     const pages = group("administration").children;
     const noGrant = { permissions: ["Devices", "Compliance", "Policy"], canReadAdministration: false };
-    expect(pages.filter((p) => leafLocked(p, noGrant)).map((p) => p.label)).toEqual(["Access and identity", "Notifications and logging", "Audit log", "Delivery plan"]);
+    expect(pages.filter((p) => leafLocked(p, noGrant)).map((p) => p.label)).toEqual(["Access and identity", "Notifications and logging", "Audit log"]);
     // Platform status and Scheduled jobs keep the access they had under Operations: every signed-in role reads them.
     expect(NAV_LEAVES.find((l) => l.id === "admin-platform-status")).toMatchObject({ label: "Platform status", href: "?screen=administration&tab=platform-status" });
     for (const id of ["admin-platform-status", "admin-scheduled-jobs"]) {
       expect(NAV_LEAVES.find((l) => l.id === id)!.lock, id).toBeUndefined();
       expect(NAV_LEAVES.find((l) => l.id === id)!.requiredPlane, id).toBeUndefined();
     }
-    // The administration-read grant opens Access and Audit; the Delivery plan follows the Admin plane.
-    expect(pages.filter((p) => leafLocked(p, { permissions: ["Devices"], canReadAdministration: true })).map((p) => p.label)).toEqual(["Delivery plan"]);
+    // The administration-read grant opens Access and Audit; the Delivery plan is never locked, it is absent without Engineering.
+    expect(pages.filter((p) => leafLocked(p, { permissions: ["Devices"], canReadAdministration: true }))).toEqual([]);
     expect(pages.filter((p) => leafLocked(p, { permissions: ["Admin"], canReadAdministration: true }))).toEqual([]);
     // No plane list is unrestricted for the plane check; no session at all (previews) locks nothing.
     expect(pages.filter((p) => leafLocked(p, { permissions: [], canReadAdministration: true }))).toEqual([]);

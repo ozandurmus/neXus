@@ -208,6 +208,9 @@ public final class SessionStatusController {
                     com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN,
                     com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN,
                     com.securityexpert.nexus.ui2.platform.RoleToken.REPLAY_VIEWER).contains(token)) planes.add("PacketAnalysis");
+            // Engineering surfaces (PO 2026-12-07): the Security scans card, the Delivery plan tab and the CI/test pods are for
+            // the aiview persona alone, the same role the SECURITY_SCAN_SUMMARY_READ and PROJECT_PLAN_READ actions admit.
+            if (com.securityexpert.nexus.ui2.platform.RoleToken.REPLAY_VIEWER.equals(token)) planes.add("Engineering");
             // Data Sanitizer: the roles DATA_SANITIZE_RUN admits (never the replay viewer).
             if (com.securityexpert.nexus.ui2.service.security.ActionRegistry.DATA_SANITIZE_RUN_ROLES.contains(token)) planes.add("Sanitizer");
             if (rbacRoleRepository != null) {

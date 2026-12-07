@@ -190,9 +190,16 @@ it("caps screens at five, says what it hides, and still lists the devices", asyn
   expect(options.some(o => o.getAttribute("href") === "?screen=inventory&device_id=opaque-001")).toBe(true);
 });
 
+it("never offers the Delivery plan to a session without the Engineering plane", async () => {
+  searchFor("Delivery plan", grants());
+  await screen.findByRole("listbox");
+  expect(within(screen.getByRole("listbox")).queryByRole("option", { name: /Delivery plan/ })).toBeNull();
+});
+
 it("reaches every menu page by its exact label, first among the screens", async () => {
   expect(new Set(NAV_LEAVES.map(l => l.href)).size).toBe(NAV_LEAVES.length);
-  for (const leaf of NAV_LEAVES) {
+  // The Delivery plan is an engineering surface: search lists it for a session with the Engineering plane only.
+  for (const leaf of NAV_LEAVES.filter(l => !l.engineeringOnly)) {
     searchFor(leaf.label, grants());
     await screen.findByRole("listbox");
     const first = within(screen.getByRole("listbox")).getAllByRole("option")

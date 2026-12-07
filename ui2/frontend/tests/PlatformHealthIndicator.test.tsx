@@ -105,10 +105,12 @@ describe("what counts against the light", () => {
     expect(platformHealth({ pods: view(pods) })).toEqual({ state: "ok", reason: "All 3 service pods running and ready." });
   });
 
-  it("is degraded when the latest scheduled run of a CronJob failed, naming the CronJob and the run", () => {
+  // PO 2026-12-07: a failed CI or end-to-end run must never turn the customer-visible badge; product health counts only the
+  // product's own long-running service pods.
+  it("is not degraded when the latest scheduled run of a CronJob failed, a CI or end-to-end run included", () => {
     const pods = [...SERVICES, jobPod("nightly-check-29908740", "2026-11-12T23:00:00Z", "Succeeded"), jobPod("nightly-check-29910180", "2026-11-13T23:00:01Z", "Failed"),
       jobPod("feed-fetch-29910330", "2026-11-14T01:30:00Z", "Succeeded")];
-    expect(platformHealth({ pods: view(pods) })).toEqual({ state: "degraded", reason: "The latest scheduled run of nightly-check failed (nightly-check-29910180)." });
+    expect(platformHealth({ pods: view(pods) })).toEqual({ state: "ok", reason: "All 3 service pods running and ready." });
   });
 
   it("is not degraded while the latest scheduled run is still running", () => {

@@ -11,7 +11,7 @@ import { AddDeviceDialogTrigger, ImportFromManagerTrigger } from "../shell/AddDe
 import { Icon } from "../shell/Icon";
 import { RestrictedPanel } from "../shell/States";
 import { PanelErrorBoundary } from "../shell/PanelErrorBoundary";
-import { PLANE_ADMIN, planeGranted } from "../shell/actionAccess";
+import { useEngineeringSurfaces } from "../shell/actionAccess";
 import { LEGACY_ADMIN_TABS, type AdminGroupSlug } from "../shell/legacyRoutes";
 import { useLocationSearch, writeUrlParams } from "../shell/urlParams";
 import { CredentialsPanel } from "./CredentialsPanel";
@@ -51,12 +51,14 @@ interface AdminPageDef {
   readonly tabList?: string;
   readonly blurb: string;
   readonly sections: readonly AdminSectionDef[];
+  /** An engineering surface (PO 2026-12-07): not rendered, not addressable, for any session without the Engineering plane. */
+  readonly engineeringOnly?: boolean;
 }
 
 /**
  * Administration is seven pages, and the pages are the children of the Administration group in the left navigation
  * (navigation redesign 2026-11-12, PO approved, amended 2026-11-13; it amends UI review 2026-11-05, C4): Device registry,
- * Access and identity, Scheduled jobs, Notifications and logging, Platform status, Audit log and Delivery plan. The screen no longer carries a second side menu or a "Product" heading. Each page
+ * Access and identity, Scheduled jobs, Notifications and logging, Platform status, Audit log and Delivery plan (the last one an engineering surface, listed for the aiview persona alone). The screen no longer carries a second side menu or a "Product" heading. Each page
  * is one screen: its heading is its menu label, and its sections are one tab strip, the one Operations uses. Only the open
  * tab is mounted, so a page that groups four heavy panels still reads one thing at a time. A page with a single section
  * (Scheduled jobs, Platform status, Audit log, Delivery plan) has no tab strip.
@@ -148,6 +150,9 @@ const PAGES: readonly AdminPageDef[] = [
     slug: "product",
     label: "Delivery plan",
     blurb: "Where the product build stands against its declared roadmap. For the Product Owner and engineers.",
+    // The product's own plan is an engineering surface, shown to the aiview persona alone (PO 2026-12-07); the server refuses
+    // `GET /project-plan` with 403 for every other role, so a customer session never lists, opens or reads this page.
+    engineeringOnly: true,
     sections: [
       { slug: "delivery-plan", label: "Delivery plan", panel: <ProjectPlanPanel /> },
     ],
@@ -159,24 +164,23 @@ function findPage(slug: string | null): AdminPageDef | null {
 }
 
 /** An address names a page (`tab=registry`) or, from before the regrouping, a former page (`tab=ssh-trust`); either lands on its page. */
-export function resolveAdminRoute(tab: string | null, section: string | null): { readonly page: AdminPageDef; readonly section: string | null } {
-  const direct = findPage(tab);
+export function resolveAdminRoute(tab: string | null, section: string | null, engineering = false): { readonly page: AdminPageDef; readonly section: string | null } {
+  // An engineering page is not there for a session without the grant: its address lands on the default page, like an unknown one.
+  const open = (page: AdminPageDef | null) => (page && (engineering || !page.engineeringOnly) ? page : null);
+  const direct = open(findPage(tab));
   if (direct) {
     return { page: direct, section: section && direct.sections.some((s) => s.slug === section) ? section : null };
   }
   const legacy = tab ? LEGACY_ADMIN_TABS[tab] : undefined;
-  if (legacy) return { page: findPage(legacy.group)!, section: legacy.section };
+  const legacyPage = legacy ? open(findPage(legacy.group)) : null;
+  if (legacy && legacyPage) return { page: legacyPage, section: legacy.section };
   return { page: PAGES[0], section: null };
 }
 
-/**
- * Presentation only. The Delivery plan is for the people who run the build: it follows the Admin plane, a stand-in for
- * "PO and engineer". Any other section follows the server's administration-read grant where it is marked.
- */
-function useSectionLocked(page: AdminPageDef): (section: AdminSectionDef) => boolean {
+/** Presentation only. A section follows the server's administration-read grant where it is marked; the Delivery plan is not locked, it is absent (engineering surface). */
+function useSectionLocked(): (section: AdminSectionDef) => boolean {
   const session = useSession();
-  const planeLocked = page.slug === "product" && !planeGranted(session?.permissions, PLANE_ADMIN);
-  return (section) => planeLocked || Boolean(section.administratorOnly && session && !session.canReadAdministration);
+  return (section) => Boolean(section.administratorOnly && session && !session.canReadAdministration);
 }
 
 const LOCK_TITLE = "Restricted for this account";
@@ -199,13 +203,13 @@ export function AdministrationScreen() {
   // browser's Back and Forward, any in-app link), so the screen, its tab and the lit navigation entry stay in step.
   const search = useLocationSearch();
   const params = new URLSearchParams(search);
-  const route = resolveAdminRoute(params.get("tab"), params.get("section"));
+  const route = resolveAdminRoute(params.get("tab"), params.get("section"), useEngineeringSurfaces());
   const page = route.page;
   const addressTab = Math.max(0, page.sections.findIndex((s) => s.slug === route.section));
   // Where the address cannot be written (not a browser, or the history API refuses), the click still selects in memory.
   const [picked, setPicked] = useState<{ readonly search: string; readonly page: AdminGroupSlug; readonly tab: number } | null>(null);
   const tab = picked && picked.search === search && picked.page === page.slug ? picked.tab : addressTab;
-  const locked = useSectionLocked(page);
+  const locked = useSectionLocked();
 
   const select = (next: number) => {
     // The address names the open tab, so it is a shareable link and the navigation follows.
