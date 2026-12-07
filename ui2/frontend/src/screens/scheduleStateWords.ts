@@ -15,7 +15,7 @@ export const ZONE_UNKNOWN_SENTENCE = "time zone unknown: expiry is shown only 26
 export const ZONE_UNKNOWN_STATUS_SENTENCE = "The device's time zone is not stored, so whether this schedule is active now depends on the zone. The schedule itself was read.";
 export const ZONE_UNKNOWN_STATUS_LABEL = "Unknown (time zone unknown)";
 export const SCHEDULE_STATE_FILTERS: Record<string, string> = {
-  "": "All", active: "Active now", upcoming: "Not yet active", expired: "Expired", expiring: "Expiring within 14 days", unknown: "Unknown",
+  "": "All", active: "Active now", upcoming: "Not yet active", expired: "Expired", expiring: "Expiring within 14 days", unknown: "Unknown", recurring: "Recurring",
 };
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 /** "2026-12-01T10:00…" -> "1 Dec 2026"; text that is not an ISO date stays out of the sentence. */
@@ -41,6 +41,11 @@ function expiresWord(days: number | null | undefined): string {
   return days == null ? "Expires within 14 days" : days <= 0 ? "Expires today" : `Expires in ${plural(days, "day")}`;
 }
 export function scheduleStateWords(state: PolicyScheduleState, schedule: PolicySchedule | null | undefined): ScheduleStateWords {
+  const words = statusWords(state, schedule);
+  // Only a proven recurring schedule says so; null (unreadable kind) and an older server's missing key add nothing.
+  return state.recurring === true ? { ...words, label: `${words.label} · recurring` } : words;
+}
+function statusWords(state: PolicyScheduleState, schedule: PolicySchedule | null | undefined): ScheduleStateWords {
   const end = dateWord(schedule?.end);
   const hasEnd = !!schedule && schedule.kind !== "unknown" && !!schedule.end;
   const zoneNote = hasEnd && !(schedule?.timezoneKnown ?? state.timezoneKnown) ? ZONE_UNKNOWN_SENTENCE : null;
@@ -69,6 +74,7 @@ export function scheduleStateCountSentence(filter: string, total: number): strin
     active: ["active time object", "active time objects"], upcoming: ["not yet active time object", "not yet active time objects"],
     expired: ["expired time object", "expired time objects"], expiring: ["time object expiring within 14 days", "time objects expiring within 14 days"],
     unknown: ["time object with an unknown schedule state", "time objects with an unknown schedule state"],
+    recurring: ["recurring time object", "recurring time objects"],
   };
   return noun[filter] ? `${plural(total, ...noun[filter])} in this container` : null;
 }

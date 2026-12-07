@@ -173,6 +173,7 @@
     "NXS-LOCAL-0158"
   ],
   "backlog_classifications": {
+    "policy_schedule_objects__objects_tab_recurring_state": "java_feature",
     "ui_shell_search__screens_from_nav_model": "java_feature",
     "system_log_hcp_masked_member_listing": "java_feature",
     "system_log_hcp_masked_member_listing__panel": "java_feature",

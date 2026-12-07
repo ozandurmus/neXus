@@ -289,7 +289,7 @@ public final class PolicyQueryService {
     public Optional<PolicyResponse> domainObjects(String source, String domain, int page, String q, String type, String hygiene, boolean masked, String sort, String order) {
         return domainObjects(source, domain, page, q, type, hygiene, masked, sort, order, "");
     }
-    /** {@code scheduleState}: "" or one of active, upcoming, expired, expiring, unknown; it narrows before paging and the total follows. */
+    /** {@code scheduleState}: "" or one of {@link PolicyScheduleState#FILTERS} (active, upcoming, expired, expiring, unknown, recurring); it narrows before paging and the total follows. */
     public Optional<PolicyResponse> domainObjects(String source, String domain, int page, String q, String type, String hygiene, boolean masked,
             String sort, String order, String scheduleState) {
         if (!validObjectSort(sort, order)) throw new IllegalArgumentException("Invalid object sort");

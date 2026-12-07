@@ -199,7 +199,7 @@ class PolicyRulesJoinedTimeFilterTest {
         var response = query.rule(snapshot(), "r4", 90).orElseThrow().body();
         var masked = mapper.valueToTree(PolicyPrivacy.mask(response, "", names, ips)).path("rule");
         var state = masked.path("scheduleStates").get(0);
-        assertEquals(Set.of("status", "statusBasis", "expiring", "daysLeft", "timezoneKnown", "asOf"), fieldNames(state));
+        assertEquals(Set.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf"), fieldNames(state));
         assertEquals("active", state.path("status").asText());
         assertEquals(NOW.toString(), state.path("asOf").asText());
         // A hostile entry carries nothing beyond the closed words.
@@ -217,7 +217,7 @@ class PolicyRulesJoinedTimeFilterTest {
         // And the whole masked page answer carries no schedule text: no start, end, window or time zone field name survives in a state.
         var page = mapper.valueToTree(PolicyPrivacy.mask(query.page(snapshot(), 0, "", true).body(), "", names, ips));
         for (JsonNode section : page.path("sections")) for (JsonNode rule : section.path("rules")) for (JsonNode s : rule.path("scheduleStates"))
-            assertEquals(Set.of("status", "statusBasis", "expiring", "daysLeft", "timezoneKnown", "asOf"), fieldNames(s));
+            assertEquals(Set.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf"), fieldNames(s));
     }
     private static Set<String> fieldNames(JsonNode node) { Set<String> out = new TreeSet<>(); node.fieldNames().forEachRemaining(out::add); return out; }
 }

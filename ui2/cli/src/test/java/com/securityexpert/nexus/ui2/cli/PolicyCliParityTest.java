@@ -236,7 +236,7 @@ class PolicyCliParityTest {
             assertEquals("source=SRC-1&type=time&scheduleState=expiring",
                     one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "time", "-", "-", "-", "expiring").query());
             assertEquals("source=SRC-1", one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "-").query());
-            for (String state : List.of("active", "upcoming", "expired", "expiring", "unknown")) {
+            for (String state : List.of("active", "upcoming", "expired", "expiring", "unknown", "recurring")) {
                 assertEquals("source=SRC-1&scheduleState=" + state,
                         one(cli, seen, "policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", state).query());
             }
@@ -252,6 +252,9 @@ class PolicyCliParityTest {
         });
     }
 
+    private static final Path SCHEDULE_STATE_SOURCE = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
+            "PolicyScheduleState.java");
+
     private static final Path OBJECTS_CONTROLLER = Path.of("..", "service", "src", "main", "java", "com", "securityexpert", "nexus", "ui2", "service", "policy",
             "PolicyController.java");
 
@@ -266,8 +269,23 @@ class PolicyCliParityTest {
         List<String> parameters = new ArrayList<>();
         while (names.find()) parameters.add(names.group(1));
         assertEquals(List.of("source", "page", "q", "type", "hygiene", "sort", "order", "scheduleState"), parameters, "the controller's parameter list changed; extend PolicyCli");
-        assertTrue(source.contains("Set.of(\"\", \"active\", \"upcoming\", \"expired\", \"expiring\", \"unknown\").contains(scheduleState)"),
-                "the controller's scheduleState set changed; update PolicyCli.SCHEDULE_STATES");
+        // The controller validates against the service's one vocabulary; it keeps no spelling of its own.
+        assertTrue(source.contains("PolicyScheduleState.validFilter(scheduleState)"), "the controller no longer validates scheduleState against PolicyScheduleState.FILTERS");
+        assertFalse(source.contains("\"expiring\", \"unknown\""), "the controller spells a scheduleState word list of its own; read PolicyScheduleState.FILTERS");
+    }
+
+    @Test
+    @DisplayName("policy-domain-objects: PolicyCli.SCHEDULE_STATES and the service's PolicyScheduleState.FILTERS are the same set of words (drift test)")
+    void scheduleStateVocabularyDoesNotDrift() throws Exception {
+        String source = Files.readString(SCHEDULE_STATE_SOURCE, StandardCharsets.UTF_8);
+        Matcher declaration = Pattern.compile("FILTERS\\s*=\\s*Set\\.of\\(([^)]*)\\)").matcher(source);
+        assertTrue(declaration.find(), "PolicyScheduleState.FILTERS moved or changed shape; update this test");
+        TreeSet<String> service = new TreeSet<>();
+        Matcher words = Pattern.compile("\"([^\"]*)\"").matcher(declaration.group(1));
+        while (words.find()) service.add(words.group(1));
+        assertEquals(service, new TreeSet<>(PolicyCli.SCHEDULE_STATES),
+                "PolicyScheduleState.FILTERS and PolicyCli.SCHEDULE_STATES differ; change both (and scheduleStateWords.ts)");
+        assertTrue(service.contains("recurring"));
     }
 
     @Test
@@ -298,6 +316,7 @@ class PolicyCliParityTest {
                 new String[] {"policy-domain-objects", DOMAIN, "-"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "Expired"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "gone"},
+                new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "Recurring"},
                 new String[] {"policy-domain-objects", DOMAIN, "SRC-1", "-", "-", "-", "-", "-", "-", "expired", "extra"},
                 new String[] {"policy-domain-object-usage", DOMAIN, "SRC-1"},
                 new String[] {"policy-domain-hits", "not-an-id", "SRC-1"},

@@ -27,7 +27,8 @@ class PolicyDomainQueryTest {
     /** Pinned: a Tuesday, 12:00 UTC. Schedule fixtures are written relative to it. */
     private final java.time.Clock clock = java.time.Clock.fixed(java.time.Instant.parse("2026-12-01T12:00:00Z"), java.time.ZoneOffset.UTC);
     private PolicyQueryService query() { return query(false); }
-    private PolicyQueryService query(boolean chunked) {
+    private PolicyQueryService query(boolean chunked) { return query(chunked, clock); }
+    private PolicyQueryService query(boolean chunked, java.time.Clock scheduleClock) {
         var create = DSL.using(SQLDialect.POSTGRES);
         var tx = new JooqTransactionBoundary(DSL.using(new MockConnection(context -> {
             // The Palo Alto inventory links of a stored snapshot (V288): none are stored for these snapshots.
@@ -83,7 +84,7 @@ class PolicyDomainQueryTest {
             }
             return new MockResult[]{new MockResult(rows.size(), rows)};
         }), SQLDialect.POSTGRES));
-        return new PolicyQueryService(tx, mapper, names, null, ips, clock);
+        return new PolicyQueryService(tx, mapper, names, null, ips, scheduleClock);
     }
     private static byte[] gzip(byte[] plain) {
         try {
@@ -320,5 +321,96 @@ class PolicyDomainQueryTest {
         assertEquals(Set.of("expiredfalse", "unknownfalse", "upcomingfalse", "activetrue", "activefalse", "alwaysfalse"), states.keySet());
         for (var row : json.path("objects")) if (row.has("scheduleState"))
             assertEquals("2026-12-01T12:00:00Z", row.path("scheduleState").path("asOf").asText());
+    }
+    /** Recurring objects of three vendors' shapes beside the fixtures above: a daily Check Point window, a weekly FortiGate window with no stored zone, a Panorama daily window. */
+    private void recurringFixtures() {
+        scheduleFixtures();
+        var weekly = new PolicySchedule.Window(List.of(1, 2), List.of(), "01:00", "02:00");
+        var daily = new PolicySchedule.Window(List.of(), List.of(), "08:00", "09:00");
+        inventories.add(inventory("times-more", "RESOLVED",
+            timeItem("recurring-weekly-nozone", new PolicySchedule("recurring", null, null, List.of(weekly), "UTC", false)),
+            timeItem("recurring-pan-daily", new PolicySchedule("recurring", null, null, List.of(daily), "UTC", false)),
+            timeItem("one-time-asa", oneTime("2026-12-02T00:00", "2026-12-05T00:00", "UTC", true))));
+    }
+    private static final Set<String> RECURRING = Set.of("recurring-in", "recurring-out", "recurring-weekly-nozone", "recurring-pan-daily");
+    @SuppressWarnings("unchecked")
+    private List<Map<String, Object>> rows(String q, String type, String sort, String order, String filter, boolean masked) {
+        return (List<Map<String, Object>>) query().domainObjects("source-1", "domain-1", 0, q, type, "", masked, sort, order, filter).orElseThrow().body().get("objects");
+    }
+    @SuppressWarnings("unchecked")
+    @Test void recurringFlagIsTrueFalseOrNullPerObjectAndNeverFalseForAnUnreadableSchedule() {
+        recurringFixtures();
+        var all = new TreeMap<String, Object>();
+        for (var row : rows("", "", "", "", "", false)) {
+            var state = (Map<String, Object>) row.get("scheduleState");
+            all.put(String.valueOf(row.get("uid")), state == null ? "none" : state.get("recurring"));
+        }
+        for (var uid : RECURRING) assertEquals(Boolean.TRUE, all.get(uid), uid);
+        for (var uid : List.of("known-expired", "unknown-zone-25h", "unknown-zone-27h", "future", "soon", "open", "no-end", "one-time-asa"))
+            assertEquals(Boolean.FALSE, all.get(uid), uid);
+        assertNull(all.get("bad-kind"), "an unreadable schedule is never recurring and never one-time");
+        assertTrue(all.containsKey("bad-kind"));
+        assertEquals("none", all.get("host-1"));
+    }
+    @Test void recurringFilterReturnsExactlyTheRecurringObjectsWhateverTheirStatusWord() {
+        recurringFixtures();
+        var found = rows("", "", "", "", "recurring", false);
+        assertEquals(RECURRING, new TreeSet<>(found.stream().map(r -> String.valueOf(r.get("uid"))).toList()));
+        var statuses = new TreeSet<String>();
+        for (var row : found) statuses.add(String.valueOf(((Map<?, ?>) row.get("scheduleState")).get("status")));
+        assertEquals(Set.of("active", "upcoming", "unknown"), statuses, "active, outside its window and zone-only unknown are all listed");
+        assertEquals(RECURRING.size(), query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", "recurring").orElseThrow().body().get("total"));
+        // The other words are unchanged and never list a recurring object that is not in that state.
+        assertFalse(statesByUid("expired", false).keySet().stream().anyMatch(RECURRING::contains));
+        assertTrue(statesByUid("unknown", false).keySet().contains("recurring-weekly-nozone"));
+        assertFalse(statesByUid("recurring", false).containsKey("bad-kind"));
+    }
+    @Test void recurringFilterComposesWithTypeSearchAndSort() {
+        recurringFixtures();
+        assertEquals(RECURRING.size(), rows("", "time", "", "", "recurring", false).size());
+        assertEquals(List.of(), rows("", "host", "", "", "recurring", false), "no host is a recurring time object");
+        var searched = rows("synth-recurring-w", "time", "", "", "recurring", false);
+        assertEquals(List.of("recurring-weekly-nozone"), searched.stream().map(r -> String.valueOf(r.get("uid"))).toList());
+        assertEquals(List.of(), rows("synth-known-expired", "", "", "", "recurring", false), "the search narrows, it does not widen the filter");
+        var asc = rows("", "time", "name", "asc", "recurring", false).stream().map(r -> String.valueOf(r.get("name"))).toList();
+        var desc = rows("", "time", "name", "desc", "recurring", false).stream().map(r -> String.valueOf(r.get("name"))).toList();
+        assertEquals(RECURRING.size(), asc.size());
+        assertEquals(asc.stream().sorted().toList(), asc);
+        assertEquals(asc.reversed(), desc);
+    }
+    @Test void anUnknownScheduleStateWordIsStillRefusedAndTheOldServerWordsStillWork() {
+        recurringFixtures();
+        for (var word : List.of("Recurring", "one-time", "always", "RECURRING ", "recurring,expired"))
+            assertThrows(IllegalArgumentException.class, () -> query().domainObjects("source-1", "domain-1", 0, "", "", "", false, "", "", word), word);
+        assertEquals(Set.of("known-expired", "unknown-zone-27h"), statesByUid("expired", false).keySet());
+    }
+    @SuppressWarnings("unchecked")
+    @Test void theClockDecidesTheStatusWordButNotTheRecurringFlag() {
+        recurringFixtures();
+        var later = java.time.Clock.fixed(java.time.Instant.parse("2026-12-01T22:00:00Z"), java.time.ZoneOffset.UTC);
+        var service = query(false, later);
+        var body = service.domainObjects("source-1", "domain-1", 0, "", "time", "", false, "", "", "recurring").orElseThrow().body();
+        var byUid = new TreeMap<String, Map<?, ?>>();
+        for (var row : (List<Map<String, Object>>) body.get("objects")) byUid.put(String.valueOf(row.get("uid")), (Map<?, ?>) row.get("scheduleState"));
+        assertEquals(RECURRING, byUid.keySet());
+        assertEquals("upcoming", byUid.get("recurring-in").get("status"), "22:00 is outside the 09:00-17:00 window");
+        assertEquals("2026-12-01T22:00:00Z", byUid.get("recurring-in").get("asOf"));
+    }
+    @Test void maskedAnswerKeepsRecurringAsABooleanOrNullAndNothingAboutTheWindows() {
+        recurringFixtures();
+        var body = query().domainObjects("source-1", "domain-1", 0, "", "", "", true, "", "", "recurring").orElseThrow().body();
+        var json = mapper.valueToTree(PolicyPrivacy.mask(body, "", names, ips));
+        assertEquals(RECURRING.size(), json.path("objects").size());
+        for (var row : json.path("objects")) {
+            var state = row.path("scheduleState");
+            assertTrue(state.path("recurring").isBoolean() && state.path("recurring").asBoolean());
+            var keys = new ArrayList<String>(); state.fieldNames().forEachRemaining(keys::add);
+            assertEquals(List.of("status", "statusBasis", "expiring", "daysLeft", "recurring", "timezoneKnown", "asOf"), keys);
+        }
+        var unfiltered = mapper.valueToTree(PolicyPrivacy.mask(query().domainObjects("source-1", "domain-1", 0, "", "", "", true).orElseThrow().body(), "", names, ips));
+        for (var row : unfiltered.path("objects")) if (row.has("scheduleState")) {
+            var flag = row.path("scheduleState").path("recurring");
+            assertTrue(flag.isBoolean() || flag.isNull(), "only a boolean or null passes");
+        }
     }
 }

@@ -15,8 +15,12 @@ import java.util.Set;
  */
 final class PolicyScheduleState {
     private PolicyScheduleState() {}
-    /** The closed filter vocabulary of the objects route; empty means no filter. */
-    static final Set<String> FILTERS = Set.of("", "active", "upcoming", "expired", "expiring", "unknown");
+    /**
+     * The closed filter vocabulary of the objects route; empty means no filter. The one source: the controller validates against
+     * it, the CLI keeps a copy (it cannot import the service) that {@code PolicyCliParityTest} compares with this line, and the
+     * frontend word list is compared the same way in {@code scheduleStateWords.test.ts}.
+     */
+    static final Set<String> FILTERS = Set.of("", "active", "upcoming", "expired", "expiring", "unknown", "recurring");
     private static final Set<String> STATUSES = Set.of("active", "upcoming", "expired", "always", "unknown");
 
     static boolean validFilter(String filter) { return filter != null && FILTERS.contains(filter); }
@@ -24,7 +28,7 @@ final class PolicyScheduleState {
     /** The one closed reason word of {@code statusBasis}: the status is unknown only because the device time zone is not stored. */
     static final String ZONE_UNKNOWN = "ZONE_UNKNOWN";
 
-    /** {status, statusBasis, expiring, daysLeft, timezoneKnown, asOf}; null for an object that carries no schedule. */
+    /** {status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf}; null for an object that carries no schedule. */
     static Map<String, Object> of(Object schedule, Instant now) {
         if (!(schedule instanceof PolicySchedule s)) return null;
         String status = s.status(now);
@@ -36,9 +40,24 @@ final class PolicyScheduleState {
         state.put("statusBasis", status.equals("unknown") && s.zoneOnlyUnknown(now) ? ZONE_UNKNOWN : null);
         state.put("expiring", expiring);
         state.put("daysLeft", expiring ? daysLeft(s, now) : null);
+        state.put("recurring", recurring(s, now));
         state.put("timezoneKnown", s.timezoneKnown());
         state.put("asOf", now.toString());
         return state;
+    }
+
+    /**
+     * Whether the schedule repeats: true for a readable recurring schedule, false for a readable one-time schedule, null (never
+     * false) when the kind is unknown or the schedule is unreadable or contradictory (a start after its end, a window that
+     * crosses midnight, no window). A status that is unknown only because the device time zone is not stored, or because the end
+     * is inside the 26 h margin, does not make the schedule unreadable: it is judged as if the zone were stored, so the answer
+     * never depends on a zone the device did not give.
+     */
+    private static Boolean recurring(PolicySchedule s, Instant now) {
+        boolean recurring = "recurring".equals(s.kind());
+        if (!recurring && !"one-time".equals(s.kind())) return null;
+        var asIfZoneStored = new PolicySchedule(s.kind(), s.start(), s.end(), s.windows(), s.timezone(), true);
+        return asIfZoneStored.status(now).equals("unknown") ? null : recurring;
     }
 
     private static Long daysLeft(PolicySchedule s, Instant now) {
@@ -57,10 +76,15 @@ final class PolicyScheduleState {
     static boolean matches(String filter, Map<String, Object> state) {
         if (filter.isEmpty()) return true;
         if (state == null) return false;
-        return filter.equals("expiring") ? Boolean.TRUE.equals(state.get("expiring")) : filter.equals(state.get("status"));
+        return switch (filter) {
+            case "expiring" -> Boolean.TRUE.equals(state.get("expiring"));
+            // Whatever its active / not-active word is; an unreadable schedule (recurring null) never passes.
+            case "recurring" -> Boolean.TRUE.equals(state.get("recurring"));
+            default -> filter.equals(state.get("status"));
+        };
     }
 
-    /** The AIView projection: only the closed status word and basis word, two booleans, a day count and the instant pass. */
+    /** The AIView projection: only the closed status word and basis word, three booleans (one of them null when unknown), a day count and the instant pass. */
     static Map<String, Object> mask(Object value) {
         var out = new LinkedHashMap<String, Object>();
         if (!(value instanceof Map<?, ?> state)) return out;
@@ -68,6 +92,7 @@ final class PolicyScheduleState {
         out.put("statusBasis", ZONE_UNKNOWN.equals(state.get("statusBasis")) ? ZONE_UNKNOWN : null);
         out.put("expiring", Boolean.TRUE.equals(state.get("expiring")));
         out.put("daysLeft", state.get("daysLeft") instanceof Number n ? n.longValue() : null);
+        out.put("recurring", state.get("recurring") instanceof Boolean flag ? flag : null);
         out.put("timezoneKnown", Boolean.TRUE.equals(state.get("timezoneKnown")));
         String asOf = null;
         try { asOf = state.get("asOf") instanceof String text ? Instant.parse(text).toString() : null; } catch (RuntimeException invalid) { /* dropped */ }

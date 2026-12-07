@@ -1,6 +1,7 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import type { PolicySchedule, PolicyScheduleState } from "../src/auth/adminApi";
-import { ZONE_UNKNOWN_SENTENCE, ZONE_UNKNOWN_STATUS_LABEL, ZONE_UNKNOWN_STATUS_SENTENCE, asOfWord, dateWord, scheduleStateCountSentence, scheduleStateWords } from "../src/screens/scheduleStateWords";
+import { SCHEDULE_STATE_FILTERS, ZONE_UNKNOWN_SENTENCE, ZONE_UNKNOWN_STATUS_LABEL, ZONE_UNKNOWN_STATUS_SENTENCE, asOfWord, dateWord, scheduleStateCountSentence, scheduleStateWords } from "../src/screens/scheduleStateWords";
 
 const asOf = "2026-12-01T12:00:00Z";
 const state = (status: PolicyScheduleState["status"], more: Partial<PolicyScheduleState> = {}): PolicyScheduleState =>
@@ -59,6 +60,28 @@ describe("scheduleStateWords", () => {
     expect(dateWord("not a date")).toBeNull();
     expect(dateWord("2026-13-01")).toBeNull();
     expect(asOfWord("garbage")).toBe("as of an unreadable time");
+  });
+  it("adds 'recurring' only for a proven recurring schedule; null and a missing key add nothing", () => {
+    const recurring: PolicySchedule = { kind: "recurring", start: null, end: null, windows: [{ days: [1], monthDays: [], start: "01:00", end: "02:00" }], timezone: "UTC", timezoneKnown: true };
+    expect(scheduleStateWords(state("active", { recurring: true }), recurring).label).toBe("Active now · recurring");
+    expect(scheduleStateWords(state("upcoming", { recurring: true }), recurring).label).toBe("Not active now (outside its window) · recurring");
+    expect(scheduleStateWords(state("unknown", { recurring: true, statusBasis: "ZONE_UNKNOWN", timezoneKnown: false }), recurring).label).toBe(`${ZONE_UNKNOWN_STATUS_LABEL} · recurring`);
+    expect(scheduleStateWords(state("active", { recurring: false }), oneTime(null, "2027-02-01T12:00")).label).toBe("Active now");
+    expect(scheduleStateWords(state("unknown", { recurring: null }), null).label).toBe("Unknown schedule");
+    // An answer from an older server has no `recurring` key at all.
+    expect(scheduleStateWords(state("active"), oneTime(null, "2027-02-01T12:00")).label).toBe("Active now");
+  });
+  it("offers the Recurring filter word and counts it", () => {
+    expect(SCHEDULE_STATE_FILTERS.recurring).toBe("Recurring");
+    expect(scheduleStateCountSentence("recurring", 4)).toBe("4 recurring time objects in this container");
+    expect(scheduleStateCountSentence("recurring", 1)).toBe("1 recurring time object in this container");
+  });
+  it("spells the same filter words as the service's PolicyScheduleState.FILTERS (drift test)", () => {
+    const source = readFileSync("../service/src/main/java/com/securityexpert/nexus/ui2/service/policy/PolicyScheduleState.java", "utf8");   // vitest runs from ui2/frontend
+    const declared = /FILTERS\s*=\s*Set\.of\(([^)]*)\)/.exec(source);
+    expect(declared).not.toBeNull();
+    const service = [...(declared?.[1] ?? "").matchAll(/"([^"]*)"/g)].map(m => m[1]).sort();
+    expect(Object.keys(SCHEDULE_STATE_FILTERS).sort()).toEqual(service);
   });
   it("counts what it counts", () => {
     expect(scheduleStateCountSentence("expired", 3)).toBe("3 expired time objects in this container");
