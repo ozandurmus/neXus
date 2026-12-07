@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Stack from "@mui/material/Stack";
+import Typography from "@mui/material/Typography";
 import { M3Button } from "../../shell/M3Widgets";
 import { listFailoverIncidents, type CpFailoverRunDetail, type CpFailoverUnit, type FailoverIncidents } from "../../auth/adminApi";
 import type { SharedIncidents } from "../FailoverIncidentsPanel";
@@ -15,13 +16,31 @@ export const releasableOutcome = (run: CpFailoverRunDetail) => {
   return resume.state === "DONE" || (resume.state === "STOPPED" && (resume.message ?? resume.outcome) === "RESUME_MEMBER_NOT_DOWN");
 };
 
+/** The vendors whose stopped run is released from the run view on the run's own open incident, not on a Check Point resume. */
+export const runIncidentVendor = (vendor: string | undefined) => vendor === "fortinet" || vendor === "palo_alto";
+
 /**
- * "Release incident" on a Check Point run. Drawn only for a security_admin session (`canRelease` on the incidents read) while the
+ * Whether the run view may offer "Release incident" for this run (before the incidents read and the role are consulted).
+ * Check Point: the contract section 4.3 rule above, unchanged (an absent vendor is Check Point, as everywhere else on this
+ * screen). FortiGate and Palo Alto (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FAILOVER_EXECUTION_PAN_CONTRACT.md):
+ * a STOPPED run that may have sent something and still carries an incident. Cisco ASA never starts a run; any other vendor is
+ * not offered anything. A masked session is never offered it.
+ */
+export const releaseOffered = (run: CpFailoverRunDetail, unit: Pick<CpFailoverUnit, "masked"> & { vendor?: string }): boolean => {
+  if (unit.masked === true) return false;
+  const vendor = unit.vendor ?? "check_point";
+  if (vendor === "check_point") return releasableOutcome(run);
+  if (!runIncidentVendor(vendor)) return false;
+  return run.state === "STOPPED" && run.kind !== "READINESS" && run.mutationPossible !== false && Boolean(run.incidentRef);
+};
+
+/**
+ * "Release incident" on a stopped run. Drawn only for a security_admin session (`canRelease` on the incidents read) while the
  * run's incident (its reference is the run id) is still open, never for a masked session. `shared`: a screen's own read of the
  * incidents, when it hands one down; otherwise this reads once. After a release the run and the incidents are read again.
  */
 export function RunReleaseIncident({ run, unit, onChanged, shared }: { run: CpFailoverRunDetail; unit: CpFailoverUnit; onChanged?: () => void; shared?: SharedIncidents }) {
-  const eligible = (unit.vendor ?? "check_point") === "check_point" && unit.masked !== true && releasableOutcome(run);
+  const eligible = releaseOffered(run, unit);
   const [own, setOwn] = useState<FailoverIncidents | null>(null);
   const [open, setOpen] = useState(false);
   const read = useCallback(async () => {
@@ -45,9 +64,16 @@ export function RunReleaseIncident({ run, unit, onChanged, shared }: { run: CpFa
     reconciledFor.current = key;
     reload();
   }, [eligible, reload, sharedLoaded, disagrees, run.incidentRef]);
-  if (!eligible || data?.canRelease !== true || !incidentOpen) return null;
-  return <Stack direction="row" data-run-release-incident>
+  if (!eligible || !incidentOpen) return null;
+  if (data?.canRelease !== true) {
+    // Check Point keeps its silence for a reader who cannot release; FortiGate and Palo Alto say why there is no button.
+    return runIncidentVendor(unit.vendor) && data
+      ? <Typography variant="body2" data-run-release-role-note>{data.roleNote ?? "Only a security_admin can release a failover incident."}</Typography> : null;
+  }
+  return <Stack direction="row" spacing={1.5} sx={{ alignItems: "center" }} data-run-release-incident>
     <M3Button emphasis="outlined" onClick={() => setOpen(true)}>Release incident</M3Button>
+    {runIncidentVendor(unit.vendor) && <Typography variant="caption" data-run-release-words>
+      Release clears the quarantine on this unit. It sends nothing to a device; nothing is resent.</Typography>}
     <ReleaseIncidentDialog target={open ? { incidentRef: run.runId, unitLabel: unit.maskedName ?? unit.virtual_system ?? unit.cluster_member_ref } : null}
       onClose={() => setOpen(false)} onReleased={async () => { if (shared) shared.reload(); else await read(); onChanged?.(); }} />
   </Stack>;

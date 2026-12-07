@@ -4,7 +4,7 @@ import Step from "@mui/material/Step";
 import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
 import Typography from "@mui/material/Typography";
-import type { CpFailoverCheck, CpFailoverRunDetail, CpFailoverState, CpFailoverUnit } from "../../auth/adminApi";
+import type { CpFailoverCheck, CpFailoverRunDetail, CpFailoverState, CpFailoverUnit, FailoverIncidents } from "../../auth/adminApi";
 import { m3 } from "../../theme/m3Theme";
 import { runStopLabel, statusWord } from "../../shell/presenters";
 import { formatStamp, relativeAge } from "../../shell/time";
@@ -12,7 +12,8 @@ import { ChecksByConsequence } from "./ChecksByConsequence";
 import { FINAL_PHASES, runStep } from "./failoverShared";
 import { fortigatePairUnit, groupChecks } from "./failoverRowModel";
 import { ResumeReturn } from "./ResumeReturn";
-import { RunReleaseIncident } from "./RunReleaseIncident";
+import { RunReleaseIncident, runIncidentVendor } from "./RunReleaseIncident";
+import { useFallbackIncidents } from "./useFallbackIncidents";
 import type { SharedIncidents } from "../FailoverIncidentsPanel";
 import { resumeHistoryLine } from "./resumeHistoryLine";
 
@@ -58,6 +59,16 @@ export function runOutcomeSentence(run: CpFailoverRunDetail, vendor?: string, fg
   return ACTIVE_SENTENCE[Math.min(runStep(run.state, run.step), ACTIVE_SENTENCE.length - 1)];
 }
 
+/**
+ * The incident line of a stopped run that may have sent something. With the incidents read (FortiGate and Palo Alto) it says
+ * the state in words; without one it is the reference alone, as before. The reference is the run id; the run drops it on release.
+ */
+function incidentLine(run: CpFailoverRunDetail, read: FailoverIncidents | null): string {
+  if (!read || !Array.isArray(read.incidents)) return `Incident: ${run.incidentRef ?? "Not recorded"}`;
+  if (read.incidents.some(i => i.incidentRef === run.runId)) return `Incident ${run.runId}: open`;
+  return run.incidentRef ? `Incident ${run.incidentRef}: released` : "No open incident (released, or none was recorded)";
+}
+
 /** A run asked for a later time that has not begun: its time is a plan, not a start. */
 const NOT_STARTED: ReadonlyArray<CpFailoverState> = ["PLANNED"];
 
@@ -89,6 +100,10 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
   /** The screen's one read of the incidents, when it hands one down; without it the release button reads once for itself. */
   incidents?: SharedIncidents }) {
   const stopped = run.state === "STOPPED", done = run.state === "DONE";
+  // FortiGate and Palo Alto: the run view names the incident's state and offers the release; with no screen read handed down it reads once.
+  const incidentVendor = runIncidentVendor(unit.vendor) && stopped && run.mutationPossible !== false && unit.masked !== true;
+  const ownIncidents = useFallbackIncidents(incidentVendor && resumeActions && !incidents);
+  const incidentsRead = incidents ?? (incidentVendor ? ownIncidents : undefined);
   const fortigate = unit.vendor === "fortinet";
   // A FortiGate run has one write and no return step: its uncertain outcome is the switch's.
   const stopWords = (code: string) => fortigate && code === "OUTCOME_UNCERTAIN"
@@ -127,7 +142,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
       {run.mutationPossible === false && <Typography>Nothing was sent to a device.</Typography>}
       <Typography>Reason: {run.message ? <><span title={run.message}>{stopWords(run.message)}</span>{stopWords(run.message) !== run.message && <span> · {run.message}</span>}</> : "Unknown"}</Typography>
       <Typography>Failed or unknown check: {failedText}</Typography>
-      {run.mutationPossible !== false && <Typography>Incident: {run.incidentRef ?? "Not recorded"}</Typography>}
+      {run.mutationPossible !== false && <Typography data-run-incident-state>{incidentLine(run, incidentVendor ? incidentsRead?.data ?? null : null)}</Typography>}
       {(run.mutationPossible === false || !resumeOffered) && <Typography variant="body2">Nothing more is sent.</Typography>}
     </Stack>}
     {phaseGroups.map(group => {
@@ -145,7 +160,7 @@ export function FailoverRunView({ run, unit, onChanged, resumeActions = true, in
       </Box>;
     })}
     {showResume && <ResumeReturn run={run} unit={unit} onChanged={onChanged ?? (() => {})} />}
-    {resumeActions && <RunReleaseIncident run={run} unit={unit} onChanged={onChanged} shared={incidents} />}
+    {resumeActions && <RunReleaseIncident run={run} unit={unit} onChanged={onChanged} shared={incidentVendor ? incidentsRead : incidents} />}
     <Box component="details" sx={{ color: m3.onSurfaceVar }}>
       <Box component="summary" sx={{ cursor: "pointer", fontSize: 12 }}>Technical details</Box>
       <Typography variant="caption" component="div">Run: {run.runId} · Phase: {run.step}</Typography>

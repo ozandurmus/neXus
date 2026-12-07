@@ -156,7 +156,7 @@ it.each([
     resume: resumeOf({ state: "STOPPED", outcome: "RETURN_TIMEOUT", message: "RETURN_TIMEOUT" }) }), () => unit, () => incidentsFor(true)],
   ["a resume still running", () => run({ mutationPossible: true, incidentRef: "run-opaque", resume: resumeOf({ state: "RETURNING" }) }), () => unit, () => incidentsFor(true)],
   ["a stopped run that was never resumed", () => run({ mutationPossible: true, incidentRef: "run-opaque", resume: resumeOf({ canResume: true }) }), () => unit, () => incidentsFor(true)],
-  ["a Palo Alto unit", () => verified(), () => ({ ...unit, vendor: "palo_alto" }) as CpFailoverUnit, () => incidentsFor(true)],
+  ["a Cisco ASA unit", () => verified(), () => ({ ...unit, vendor: "cisco_asa" }) as CpFailoverUnit, () => incidentsFor(true)],
 ])("no Release incident for %s", async (_name, make, unitOf, setup) => {
   setup();
   render(<FailoverRunView unit={unitOf()} run={make()} />);
