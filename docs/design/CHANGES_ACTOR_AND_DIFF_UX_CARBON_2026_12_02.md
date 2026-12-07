@@ -1,0 +1,45 @@
+<!-- RECOVERED COMPLETE 2026-12-07 from the Antigravity session transcript that read this file on 2026-12-03; the original lived only in the deleted worktree nexus-design-policy-ux. 42 of 42 lines recovered. -->
+<!-- Argon consultation 2026-12-02T20:53:49Z, model gemini-4-carbon-high, effort high; unaltered output -->
+**Status:** DRAFT - external consultation, recovered 2026-12-07; not implementation authority.
+
+
+Role: `ENGINEER` (`roles/ENGINEER.md` read; cold-start reading order completed through `AI_START_HERE.md`, `CURRENT_STATE.md`, `AI_HANDOVER.md`, and `project/QUEUE.md`).
+
+## SESSION START
+
+- **Authoritative product & engineering baseline**: From [CURRENT_STATE.md](file:///Users/OzanDur/Codo/nexus-design-policy-ux/CURRENT_STATE.md) (checkpoint 2026-11-29 against `origin/main` at `94e11e87`), UI2 is the maintained Java/React product at schema **V278**; active build is `NXS-LOCAL-0427` (**AUTOMATED_VALIDATED**). All UI planes operate under masked `aiview` projections (`FW-TANGO-04`, `CLS-ROMEO-01`).
+- **Requested build/task & explicit scope**:
+  - **In scope**: Architecture & phased implementation plan (`/plan` mode — no repository source mutations in this turn) for simplifying and harmonizing the UI2 `Compliance` screen ([ComplianceScreen.tsx](file:///Users/OzanDur/Codo/nexus-design-policy-ux/ui2/frontend/src/screens/ComplianceScreen.tsx), [ComplianceGuidance.tsx](file:///Users/OzanDur/Codo/nexus-design-policy-ux/ui2/frontend/src/screens/ComplianceGuidance.tsx), [complianceReport.ts](file:///Users/OzanDur/Codo/nexus-design-policy-ux/ui2/frontend/src/screens/complianceReport.ts), [App.tsx](file:///Users/OzanDur/Codo/nexus-design-policy-ux/ui2/frontend/src/App.tsx), shared CSS/tokens, and bounded Java compliance read-model DTO additions under `ui2/service/.../compliance/` if warranted), aligned with sibling briefs [POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md](file:///Users/OzanDur/Codo/nexus-design-policy-ux/docs/design/POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md) and [CHANGES_ACTOR_AND_DIFF_UX_BRIEF_2026_12_02.md](file:///Users/OzanDur/Codo/nexus-design-policy-ux/docs/design/CHANGES_ACTOR_AND_DIFF_UX_BRIEF_2026_12_02.md).
+  - **Out of scope**: New network-device commands, collector changes, compliance rule evaluation semantics, failover/write actions, or unapproved source edits before plan sign-off.
+- **Movement type**: `ARCHITECTURE` (planning & consultation cross-check for `UI` + optional bounded `IMPLEMENTATION` DTO slice).
+- **Source/tests expected to be inspected**:
+  - Sibling UX briefs/consultations under `docs/design/*2026_12_02*`
+  - `ui2/frontend/src/screens/ComplianceScreen.tsx`, `ComplianceGuidance.tsx`, `complianceReport.ts`, `App.tsx`, `styles.css` (or relevant stylesheet/shared primitives), and frontend `Compliance*` tests
+  - `ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/compliance/**` and corresponding service tests
+- **Important invariants & risks**:
+  - `UNKNOWN` / fail-closed law: `UNAVAILABLE` / missing-evidence checks must never be counted as pass or fail, nor silently dropped from totals; evidenced pass rate vs coverage/data-gap math must remain transparent.
+  - Configuration intent != runtime truth; management observation != direct-device runtime proof.
+  - Mandatory `aiview` masking preservation across all UI views, drawers, By-Firewall pivots, and `Export Audit Report` (`FW-TANGO-04`, `192.0.2.x`; zero raw hostnames/serials/IPs).
+  - External model consultation law: never simulate external CLI reviews (`consult_fable_design.py` / `consult_argon.py`).
+- **Context intentionally not loaded**: `docs/history/**`, `history/**` (retired Python product), `project/*.json` directly, runtime/log directories, unrelated backend modules (failover, packet analysis, script execution).
+- **Recommended model/reasoning tier for next action**: `High` for cross-screen UX architecture synthesis and contract/DTO boundary decisions; `Normal (strong)` (Sonnet-equivalent) for deterministic React UI implementation slices and `Fast/normal` (Haiku-equivalent) for Vitest/render-harness regression slices once approved.
+- **Recommended Git lane**: `feature/compliance-ux-simplification` branched from `origin/main` (or coordinated UX harmonization feature branch per PO dispatch).
+- **Merge-to-`main` gate recommendation & required evidence**: Blocked until plan freeze/PO approval, Vitest compliance + `aiview` masking tests green, Java compliance controller/service tests green (if DTO touched), `python3 tools/privacy/repository_privacy_check.py` clean, `git diff --check` clean, and `aiview` visual verification.
+- **Deployment direction**: `local validation only` during planning and initial slices; `staging-like` preview (`aiview` masked e2e) prior to production merge.
+
+Starting step 1: inspecting the two sibling UX briefs and checking for any related 2026-12-02 design artifacts so our Compliance layout, header density, tokens, and drawer patterns match cleanly.
+Finished reviewing the sibling Policy and Changes UX briefs/reports along with `theme/m3Theme.ts` and `theme/tokens.ts`, confirming the strict five-step type scale, `ROLE_COLORS` state vocabulary, `UNKNOWN_HATCH` treatment for unevidenced states, and compact scope-strip conventions. Next, I will inspect `ComplianceScreen.tsx`, `ComplianceGuidance.tsx`, `complianceReport.ts`, shell primitives, and existing Compliance tests to map the exact current implementation and test contracts.
+Finished inspecting `ComplianceScreen.tsx`, `ComplianceGuidance.tsx`, `complianceReport.ts`, shell primitives, and the Vitest/Playwright contracts (`ComplianceScreen.test.tsx`, `ComplianceTriage.test.tsx`, `screens.spec.ts`). Next, I will inspect the Java Compliance controller, service, and evaluation store to determine what data already exists for `By Firewall` pivoting, last-check timestamps, and data-gap reason attribution versus what requires a small DTO addition.
+Finished inspecting `ComplianceController`, `ComplianceService`, `JooqComplianceEvaluationStore`, the worker compliance evaluators, and `PrivacyMaskingResponseBodyAdvice`, confirming that `evaluated_at` timestamps and structured `DATA_UNAVAILABLE` reason/gate fields already exist in Java memory/storage and only need bounded additive DTO projection. Next, I will inspect the remaining Java compliance unit tests and synthesize the full UX architecture and phased delivery slices.
+Completed the cross-subsystem UX and DTO synthesis, including verifying that a pure-frontend `By Firewall` table derived solely from `affected_devices` would conflate 100%-passing devices with 100%-unevidenced devices (violating fail-closed law), making a small in-memory Java projection slice essential. Next, I will write the detailed Compliance UX Simplification & Harmonization implementation plan artifact for review.
+Wrote the implementation plan artifact [compliance_ux_simplification_plan.md](file:///Users/OzanDur/.gemini/antigravity-cli/brain/28faae5b-40f7-4b95-af78-e440e2345e0d/compliance_ux_simplification_plan.md); finalizing the planning checklist now.
+The implementation plan is ready in [compliance_ux_simplification_plan.md](file:///Users/OzanDur/.gemini/antigravity-cli/brain/28faae5b-40f7-4b95-af78-e440e2345e0d/compliance_ux_simplification_plan.md).
+
+### Key PO Decisions Needed (`Open Questions` in Plan)
+
+1. **D1 — Information Architecture (`Control Families` Placement):** Confirm the **3-subtab bar** (`Controls` [default] | `By Firewall` | `Control Families`) plus a compact 1-line NIST Family chip strip inside `Controls` *(Recommended)*, or drop the `Control Families` subtab in favor of the chip strip alone?
+2. **D2 — Cross-Vendor Requirement Grouping Default:** Keep **`Individual controls (64)`** as the default on `Controls` with a 1-click **`Group by requirement`** toggle (`?group=requirement`) *(Recommended — preserves 1:1 catalog counts and `?control=<id>` deep-links)*, or default to grouped mode?
+3. **D3 — Bounded Java Read-Model Slice (Slice 1):** Approve the additive in-memory projections in [ComplianceService.java](file:///Users/OzanDur/Codo/nexus-design-policy-ux/ui2/service/src/main/java/com/securityexpert/nexus/ui2/service/compliance/ComplianceService.java) (`GET /api/v2/compliance/firewalls`, `newest_evaluated_at` / `oldest_evaluated_at`, and `data_gap_breakdown` — zero DB migrations or network commands) *(Recommended — required so `By Firewall` never conflates `0` failures from `PASS` with `0` failures from `DATA_UNAVAILABLE`)*?
+4. **D4 — Fleet `Re-check` Immediate Catch-Up:** Confirm having `POST /compliance/evaluate` (empty body) run `complianceService.refreshInBackground()` before `getOverview()` so configurations collected within the 60s warmup window evaluate immediately *(Recommended)*?
+
+- **Checkpoint routing recommendation:** Once D1–D4 are ratified, dispatch **Slices 1–4** (`IMPLEMENTATION` / `UI`) on `Normal (strong)` (Sonnet) and **Slice 5** (`VALIDATION`) on `Fast/normal` (Haiku). Reply with your decisions on D1–D4 to approve and start execution (or let me know if you also want this design written into `docs/design/`).

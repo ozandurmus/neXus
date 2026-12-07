@@ -1,0 +1,1080 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Overwatch UI Design Language v2 — Light M3 Interactive Preview</title>
+<style>
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, sans-serif; }
+
+  /* Authoritative m3Theme.ts LIGHT palette scoped inside .ow-shell (not on :root) */
+  .ow-shell {
+    --ow-surface: #f5f6f8;
+    --ow-surface-dim: #e3e7ec;
+    --ow-sc-lowest: #ffffff;
+    --ow-sc-low: #fafbfc;
+    --ow-sc: #f1f3f6;
+    --ow-sc-high: #e3e7ec;
+    --ow-sc-highest: #cfd5dd;
+    --ow-primary: #3457d5;
+    --ow-on-primary: #ffffff;
+    --ow-primary-container: #eaeefb;
+    --ow-on-primary-container: #1e2f7a;
+    --ow-on-surface: #171b22;
+    --ow-on-surface-var: #5f6978;
+    --ow-outline: #9aa3b0;
+    --ow-outline-var: #e3e7ec;
+    --ow-error: #d03b3b;
+    --ow-error-container: #fbe7e7;
+    --ow-on-error-container: #8f1f1f;
+    --ow-critical-ink: #cc3636;
+    --ow-success: #0ca30c;
+    --ow-success-container: #e3f5e3;
+    --ow-good-ink: #087a08;
+    --ow-warning: #fab219;
+    --ow-warning-container: #fdf1d6;
+    --ow-warning-ink: #8a5a00;
+    --ow-cp: #c2338a;
+    --ow-vsx: #4a3aa7;
+    --ow-pan: #d9731a;
+    --ow-brand-ink: #0c1a2b;
+    --ow-brand-teal: #0a7f96;
+    --ow-brand-blue: #1f5fe0;
+
+    background: var(--ow-surface);
+    color: var(--ow-on-surface);
+    min-height: 100vh;
+    font-size: 14px;
+    line-height: 20px;
+  }
+
+  /* Hatched UNKNOWN surface — NEVER used for skeleton loading */
+  .ow-hatch {
+    background-color: var(--ow-sc);
+    background-image: repeating-linear-gradient(
+      -45deg,
+      #e3e7ec,
+      #e3e7ec 4px,
+      #f1f3f6 4px,
+      #f1f3f6 8px
+    );
+    border: 1px solid var(--ow-sc-highest);
+    color: var(--ow-on-surface-var);
+  }
+
+  /* Shimmer loading skeleton — soft solid pulse, never hatched */
+  @keyframes owPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.48; }
+  }
+  .ow-skeleton {
+    background: var(--ow-sc-high);
+    border-radius: 6px;
+    animation: owPulse 1.4s ease-in-out infinite;
+  }
+
+  /* Top-level preview control header (48px TopAppBar grammar) */
+  .ow-topbar {
+    height: 48px;
+    background: var(--ow-sc-lowest);
+    border-bottom: 1px solid var(--ow-outline-var);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 16px;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+  }
+  .ow-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 600;
+    color: var(--ow-brand-ink);
+  }
+  .ow-brand-mark {
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background: linear-gradient(135deg, var(--ow-brand-ink), var(--ow-brand-teal) 55%, var(--ow-brand-blue));
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: #fff;
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .ow-nav-tabs {
+    display: flex;
+    gap: 4px;
+    overflow-x: auto;
+  }
+  .ow-nav-tab {
+    border: none;
+    background: transparent;
+    color: var(--ow-on-surface-var);
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .ow-nav-tab:hover { background: var(--ow-sc); color: var(--ow-on-surface); }
+  .ow-nav-tab.active { background: var(--ow-primary-container); color: var(--ow-on-primary-container); font-weight: 600; }
+
+  .ow-topbar-right {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .ow-aiview-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    font-weight: 600;
+    padding: 4px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--ow-outline-var);
+    background: var(--ow-sc-low);
+    color: var(--ow-on-surface);
+    cursor: pointer;
+  }
+  .ow-aiview-chip.active {
+    background: var(--ow-primary-container);
+    border-color: var(--ow-primary);
+    color: var(--ow-on-primary-container);
+  }
+
+  /* Layout: 56px folded slim rail + main canvas */
+  .ow-frame {
+    display: flex;
+    min-height: calc(100vh - 48px);
+  }
+  .ow-rail {
+    width: 56px;
+    background: var(--ow-sc-lowest);
+    border-right: 1px solid var(--ow-outline-var);
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 0;
+    gap: 8px;
+    flex-shrink: 0;
+  }
+  .ow-rail.expanded { width: 220px; align-items: stretch; padding: 12px; }
+  .ow-rail-item {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 38px;
+    width: 38px;
+    border-radius: 10px;
+    color: var(--ow-on-surface-var);
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .ow-rail.expanded .ow-rail-item { width: 100%; justify-content: flex-start; padding: 0 10px; }
+  .ow-rail-item:hover { background: var(--ow-sc); color: var(--ow-on-surface); }
+  .ow-rail-item.active { background: var(--ow-primary-container); color: var(--ow-on-primary-container); font-weight: 600; }
+
+  .ow-main {
+    flex: 1;
+    min-width: 0;
+    padding: 18px 24px 36px;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+
+  /* ScopeBar (48px grammar) */
+  .ow-scopebar {
+    min-height: 48px;
+    background: var(--ow-sc-lowest);
+    border: 1px solid var(--ow-outline-var);
+    border-radius: 10px;
+    padding: 8px 14px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+    position: relative;
+  }
+  .ow-scope-left { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .ow-scope-mid { display: flex; align-items: center; gap: 12px; font-size: 12px; color: var(--ow-on-surface-var); }
+  .ow-scope-right { display: flex; align-items: center; gap: 8px; }
+
+  /* Card / Table / Pills */
+  .ow-card {
+    background: var(--ow-sc-lowest);
+    border: 1px solid var(--ow-outline-var);
+    border-radius: 10px;
+    overflow: hidden;
+  }
+  .ow-card-pad { padding: 14px 16px; }
+  .ow-kpi-row {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .ow-kpi {
+    background: var(--ow-sc-lowest);
+    border: 1px solid var(--ow-outline-var);
+    border-radius: 10px;
+    padding: 12px 14px;
+    cursor: pointer;
+    text-align: left;
+    transition: border-color .15s;
+  }
+  .ow-kpi:hover { border-color: var(--ow-primary); }
+  .ow-kpi.active { border-color: var(--ow-primary); box-shadow: inset 0 0 0 1px var(--ow-primary); }
+  .ow-kpi-label { font-size: 12px; color: var(--ow-on-surface-var); font-weight: 500; }
+  .ow-kpi-val { font-size: 22px; line-height: 28px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+  .ow-kpi-sub { font-size: 12px; color: var(--ow-on-surface-var); margin-top: 2px; }
+
+  .ow-btn {
+    border: 1px solid var(--ow-outline-var);
+    background: var(--ow-sc-lowest);
+    color: var(--ow-on-surface);
+    padding: 6px 12px;
+    border-radius: 20px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .ow-btn:hover { background: var(--ow-sc); }
+  .ow-btn.primary { background: var(--ow-primary); border-color: var(--ow-primary); color: var(--ow-on-primary); }
+  .ow-btn.primary:hover { filter: brightness(0.94); }
+  .ow-btn.danger { background: var(--ow-error); border-color: var(--ow-error); color: #fff; }
+  .ow-btn.soft { background: var(--ow-primary-container); border-color: transparent; color: var(--ow-on-primary-container); }
+
+  .ow-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 2px 8px;
+    border-radius: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+  .ow-pill.good { background: var(--ow-success-container); color: var(--ow-good-ink); }
+  .ow-pill.warn { background: var(--ow-warning-container); color: var(--ow-warning-ink); }
+  .ow-pill.bad { background: var(--ow-error); color: #ffffff; }
+  .ow-pill.bad-outline { background: var(--ow-error-container); border: 1px solid var(--ow-error); color: var(--ow-on-error-container); }
+  .ow-pill.neutral { background: var(--ow-sc); border: 1px solid var(--ow-outline-var); color: var(--ow-on-surface-var); }
+  .ow-pill.added { background: #e3f5e3; color: #087a08; border: 1px solid #b8e3b8; }
+  .ow-pill.removed { background: #fbe7e7; color: #8f1f1f; border: 1px solid #f2c0c0; }
+
+  .ow-vendor-sq {
+    width: 10px; height: 10px; border-radius: 2px; display: inline-block; flex-shrink: 0;
+  }
+  .ow-seg {
+    display: inline-flex;
+    background: var(--ow-sc);
+    padding: 3px;
+    border-radius: 20px;
+    border: 1px solid var(--ow-outline-var);
+    gap: 2px;
+  }
+  .ow-seg button {
+    border: none; background: transparent; color: var(--ow-on-surface-var);
+    padding: 5px 12px; border-radius: 16px; font-size: 12px; font-weight: 600; cursor: pointer;
+  }
+  .ow-seg button.active {
+    background: var(--ow-sc-lowest); color: var(--ow-on-surface);
+    box-shadow: 0 1px 2px rgba(23,27,34,0.08);
+  }
+
+  .ow-toolbar {
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    padding: 10px 14px;
+    background: var(--ow-sc-low);
+    border-bottom: 1px solid var(--ow-outline-var);
+  }
+  .ow-chip {
+    border: 1px solid var(--ow-outline-var);
+    background: var(--ow-sc-lowest);
+    color: var(--ow-on-surface-var);
+    border-radius: 8px;
+    padding: 4px 10px;
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+  }
+  .ow-chip.active {
+    background: var(--ow-primary-container);
+    border-color: var(--ow-primary);
+    color: var(--ow-on-primary-container);
+    font-weight: 600;
+  }
+  .ow-input {
+    border: 1px solid var(--ow-sc-highest);
+    background: var(--ow-sc-lowest);
+    color: var(--ow-on-surface);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 12px;
+    outline: none;
+  }
+  .ow-input:focus { border-color: var(--ow-primary); }
+
+  table.ow-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  table.ow-table th {
+    text-align: left;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ow-on-surface-var);
+    background: var(--ow-sc-low);
+    padding: 9px 14px;
+    border-bottom: 1px solid var(--ow-outline-var);
+  }
+  table.ow-table td {
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--ow-outline-var);
+    vertical-align: top;
+  }
+  table.ow-table tr:hover td { background: var(--ow-sc-low); }
+  .ow-mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; }
+
+  /* Popover */
+  .ow-popover {
+    position: absolute;
+    top: 52px;
+    left: 12px;
+    width: 390px;
+    background: var(--ow-sc-lowest);
+    border: 1px solid var(--ow-sc-highest);
+    border-radius: 10px;
+    box-shadow: 0 10px 28px rgba(12,26,43,0.14);
+    z-index: 30;
+    padding: 12px;
+    display: none;
+  }
+  .ow-popover.open { display: block; }
+
+  /* Right Drawer */
+  .ow-split { display: grid; grid-template-columns: minmax(0, 1fr) 390px; gap: 14px; align-items: start; }
+  @media (max-width: 1120px) { .ow-split { grid-template-columns: 1fr; } }
+
+  /* Compliance Stacked Bar */
+  .ow-bar {
+    height: 14px;
+    border-radius: 7px;
+    overflow: hidden;
+    display: flex;
+    background: var(--ow-sc);
+    border: 1px solid var(--ow-outline-var);
+  }
+  .ow-bar-pass { background: var(--ow-success); }
+  .ow-bar-fail { background: var(--ow-error); }
+  .ow-bar-gap {
+    background-color: var(--ow-sc);
+    background-image: repeating-linear-gradient(-45deg, #cfd5dd, #cfd5dd 4px, #f1f3f6 4px, #f1f3f6 8px);
+  }
+
+  .ow-screen { display: none; flex-direction: column; gap: 14px; }
+  .ow-screen.active { display: flex; }
+
+  .ow-note {
+    font-size: 12px;
+    color: var(--ow-on-surface-var);
+    background: var(--ow-sc-low);
+    border: 1px solid var(--ow-outline-var);
+    border-radius: 8px;
+    padding: 8px 12px;
+  }
+</style>
+</head>
+<body>
+<div class="ow-shell" id="app">
+
+  <!-- 48px TopAppBar -->
+  <header class="ow-topbar">
+    <div class="ow-brand">
+      <span class="ow-brand-mark">OW</span>
+      <span>Overwatch</span>
+      <span style="font-size:12px; font-weight:500; color:var(--ow-on-surface-var)">UI v2 Preview</span>
+    </div>
+
+    <nav class="ow-nav-tabs" aria-label="Preview screens">
+      <button class="ow-nav-tab active" data-screen="policy">1. Policy + ScopeBar</button>
+      <button class="ow-nav-tab" data-screen="changes">2. Changes &amp; RuleDiff</button>
+      <button class="ow-nav-tab" data-screen="compliance">3. Compliance</button>
+      <button class="ow-nav-tab" data-screen="install">4. Operations: Policy Install</button>
+      <button class="ow-nav-tab" data-screen="primitives">5. Primitives &amp; Decisions</button>
+    </nav>
+
+    <div class="ow-topbar-right">
+      <button id="toggleAiview" class="ow-aiview-chip active" title="Toggle AIView read-only masked simulation">
+        <span>aiview · names masked</span>
+      </button>
+      <span class="ow-pill neutral" id="roleChip">replay_viewer</span>
+    </div>
+  </header>
+
+  <div class="ow-frame">
+    <!-- 56px Slim Folded Rail (default < 1600px) -->
+    <aside class="ow-rail" id="rail" aria-label="Primary rail">
+      <button class="ow-rail-item" id="railToggle" title="Toggle 56px vs expanded rail">☰ <span class="rail-lbl" style="display:none">Menu</span></button>
+      <button class="ow-rail-item" data-go="policy" title="Policy">🛡️ <span class="rail-lbl" style="display:none">Policy</span></button>
+      <button class="ow-rail-item" data-go="changes" title="Changes">⇄ <span class="rail-lbl" style="display:none">Changes</span></button>
+      <button class="ow-rail-item" data-go="compliance" title="Compliance">✓ <span class="rail-lbl" style="display:none">Compliance</span></button>
+      <button class="ow-rail-item" data-go="install" title="Operations">⚙ <span class="rail-lbl" style="display:none">Operations</span></button>
+      <button class="ow-rail-item" data-go="primitives" title="UI v2 Spec">◫ <span class="rail-lbl" style="display:none">UI v2 Spec</span></button>
+    </aside>
+
+    <main class="ow-main">
+
+      <!-- ===================================================================== -->
+      <!-- SCREEN 1: POLICY + TOP SCOPEBAR (270px tree replaced, +63% rule width) -->
+      <!-- ===================================================================== -->
+      <section class="ow-screen active" id="screen-policy">
+        <div class="ow-scopebar">
+          <div class="ow-scope-left">
+            <button class="ow-btn soft" id="btnChoosePolicy">
+              <span class="ow-vendor-sq" style="background:var(--ow-cp)"></span>
+              <span>POLICY-ALPHA · DOM-BRAVO-01</span>
+              <span>▾</span>
+            </button>
+            <span class="ow-pill neutral">Management intent · not gateway proof</span>
+          </div>
+          <div class="ow-scope-mid">
+            <span>Snapshot: <strong>2026-12-03 00:40 GMT+3</strong></span>
+            <span>Targets: <strong>CLS-ROMEO-01</strong> (+2)</span>
+          </div>
+          <div class="ow-scope-right">
+            <div class="ow-seg" id="policySubtabs">
+              <button class="active" data-ptab="rules">Rules (142)</button>
+              <button data-ptab="insights">Insights</button>
+              <button data-ptab="changes">Changes</button>
+            </div>
+          </div>
+
+          <!-- Policy Popover Picker -->
+          <div class="ow-popover" id="policyPicker">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <strong style="font-size:13px;">Select policy package (url ?policy_id=)</strong>
+              <button class="ow-btn" id="closePicker">✕</button>
+            </div>
+            <input class="ow-input" style="width:100%; margin-bottom:8px;" placeholder="Filter masked policy or container…">
+            <div style="display:flex; flex-direction:column; gap:6px;">
+              <div class="ow-chip active" style="display:flex; justify-content:space-between;">
+                <span><span class="ow-vendor-sq" style="background:var(--ow-cp)"></span> POLICY-ALPHA · DOM-BRAVO-01</span>
+                <span class="ow-pill good">Complete</span>
+              </div>
+              <div class="ow-chip" style="display:flex; justify-content:space-between;">
+                <span><span class="ow-vendor-sq" style="background:var(--ow-pan)"></span> DG-CHARLIE-02 · PAN-MNG-01</span>
+                <span class="ow-pill good">Complete</span>
+              </div>
+              <div class="ow-chip ow-hatch" style="display:flex; justify-content:space-between;">
+                <span><span class="ow-vendor-sq" style="background:var(--ow-vsx)"></span> POLICY-DELTA · VSX-04</span>
+                <span>Partial collection</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div id="ptab-rules" class="ow-split">
+          <div class="ow-card">
+            <div class="ow-toolbar">
+              <button class="ow-chip active">All (142)</button>
+              <button class="ow-chip">Shadowed (12)</button>
+              <button class="ow-chip">Broad / Any (7)</button>
+              <button class="ow-chip">Expired (4)</button>
+              <input class="ow-input" placeholder="Search rule, source, service…">
+            </div>
+            <table class="ow-table">
+              <thead>
+                <tr>
+                  <th>#</th><th>Rule</th><th>Source / Dest</th><th>Service</th><th>Action (Neutral)</th><th>Permissiveness</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr class="rule-row" data-rule="RULE-104" style="cursor:pointer;">
+                  <td class="ow-mono">104</td>
+                  <td><strong>CORP-API-INGRESS</strong></td>
+                  <td>NET-EDGE-01 → APP-SVC-04</td>
+                  <td class="ow-mono">https-443</td>
+                  <td><span class="ow-pill neutral">Allow</span></td>
+                  <td><span class="ow-pill neutral">Low (score)</span></td>
+                </tr>
+                <tr class="rule-row" data-rule="RULE-105" style="cursor:pointer;">
+                  <td class="ow-mono">105</td>
+                  <td><strong>DENY-LEGACY-MGMT</strong></td>
+                  <td>ANY → NET-MGMT-01</td>
+                  <td class="ow-mono">telnet, ssh-v1</td>
+                  <td><span class="ow-pill neutral">Deny · Drop</span></td>
+                  <td><span class="ow-pill neutral">Scoped</span></td>
+                </tr>
+                <tr class="rule-row" data-rule="RULE-106" style="cursor:pointer;">
+                  <td class="ow-mono">106</td>
+                  <td><strong>TEMP-PARTNER-ALLOW</strong></td>
+                  <td>PARTNER-GW → APP-SVC-09</td>
+                  <td class="ow-mono">tcp/8443</td>
+                  <td><span class="ow-pill neutral">Allow</span></td>
+                  <td><span class="ow-pill warn">Broad · Review</span></td>
+                </tr>
+                <tr class="rule-row" data-rule="RULE-107" style="cursor:pointer;">
+                  <td class="ow-mono">107</td>
+                  <td><strong>UNRESOLVED-REF-CLEANUP</strong></td>
+                  <td>UNKNOWN-GRP → DMZ-02</td>
+                  <td class="ow-mono">any</td>
+                  <td><span class="ow-pill neutral">Allow</span></td>
+                  <td><span class="ow-pill ow-hatch">UNKNOWN (object unresolved)</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Standardized Drawer (Policy rule / Evidence) -->
+          <aside class="ow-card ow-card-pad" id="policyDrawer">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <span style="font-size:12px; font-weight:700; color:var(--ow-primary);">RULE DRAWER · 480px/720px</span>
+              <span class="ow-pill neutral">POLICY-ALPHA</span>
+            </div>
+            <h3 style="margin:6px 0 4px; font-size:16px;" id="drawerRuleTitle">RULE-105 · DENY-LEGACY-MGMT</h3>
+            <p style="margin:0 0 12px; font-size:12px; color:var(--ow-on-surface-var);">
+              Design fix: <strong>Deny</strong> renders neutrally (not red) and <strong>Low permissiveness</strong> renders neutrally (not green). Red/Green are reserved for verified faults vs verified checks.
+            </p>
+            <div class="ow-note">
+              <strong>Comment:</strong> <span class="aiview-text">Withheld in AIView · operator comment hidden</span>
+            </div>
+            <div style="margin-top:12px; font-size:12px;">
+              <strong>Evidence status:</strong> <span class="ow-pill good">Not shadowed (proven)</span>
+            </div>
+          </aside>
+        </div>
+
+        <div id="ptab-insights" style="display:none;" class="ow-card ow-card-pad">
+          <div style="font-size:14px; font-weight:700; margin-bottom:8px;">Package Insights Coverage (No red/zero confusion)</div>
+          <div class="ow-bar" style="margin-bottom:8px;">
+            <div class="ow-bar-pass" style="width:62%" title="Not shadowed (proven): 88"></div>
+            <div class="ow-bar-fail" style="width:18%" title="Shadowed (finding): 26"></div>
+            <div class="ow-bar-gap" style="width:20%" title="Not decidable (evidence limit): 28"></div>
+          </div>
+          <div style="display:flex; gap:10px; flex-wrap:wrap; font-size:12px;">
+            <span class="ow-pill good">Not shadowed (proven): 88</span>
+            <span class="ow-pill bad-outline">Shadowed (proven): 26</span>
+            <span class="ow-pill ow-hatch">Not decidable (time-range / group limit): 28</span>
+            <span class="ow-pill ow-hatch">Dynamic NAT: Not evaluated (never shown as 0)</span>
+          </div>
+        </div>
+
+        <div id="ptab-changes" style="display:none;" class="ow-card ow-card-pad">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+            <strong>Policy Changes — Scoped to POLICY-ALPHA (not 12,004 estate rows)</strong>
+            <div class="ow-seg"><button class="active">This policy (14)</button><button>All policies (184)</button></div>
+          </div>
+          <div class="ow-note">Reuses unified <code>RuleDiff</code> component from Changes screen (see Tab 2).</div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- SCREEN 2: CHANGES & UNIFIED RULEDIFF                                   -->
+      <!-- ===================================================================== -->
+      <section class="ow-screen" id="screen-changes">
+        <div class="ow-scopebar">
+          <div class="ow-scope-left">
+            <strong style="font-size:15px;">Changes · Actor Provenance &amp; Before/After Diff</strong>
+            <div class="ow-seg" id="changesScope">
+              <button class="active" data-cscope="selected">This policy (POLICY-ALPHA)</button>
+              <button data-cscope="all">All policies</button>
+            </div>
+          </div>
+          <div class="ow-scope-mid">
+            <span>Attribution on page: <strong>2 named · 1 ambiguous · 1 unknown (AGED_OUT) · 1 unsupported</strong></span>
+          </div>
+        </div>
+
+        <div class="ow-card">
+          <div class="ow-toolbar">
+            <button class="ow-chip active">Last 7 d</button>
+            <button class="ow-chip">Added 3</button>
+            <button class="ow-chip">Modified 8</button>
+            <button class="ow-chip">Removed 2</button>
+            <label style="margin-left:auto; display:inline-flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+              <input type="checkbox" id="toggleTechIds"> Show Technical IDs (opaque UIDs)
+            </label>
+          </div>
+
+          <div style="padding:14px 16px; display:flex; flex-direction:column; gap:12px;">
+            <!-- Batch Header -->
+            <div style="border:1px solid var(--ow-outline-var); border-radius:10px; overflow:hidden;">
+              <div style="background:var(--ow-sc-low); padding:10px 14px; border-bottom:1px solid var(--ow-outline-var); display:flex; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+                <div>
+                  <strong>Batch: POLICY-ALPHA · DOM-BRAVO-01</strong>
+                  <span class="ow-pill neutral" style="margin-left:6px;">Activator (Installed/Committed by): operator-b (masked)</span>
+                </div>
+                <div style="font-size:12px; color:var(--ow-on-surface-var);">
+                  Changed: <strong>2026-12-02 22:14 GMT+3</strong> (vendor stamp) · Observed: 22:30
+                </div>
+              </div>
+
+              <!-- Row 1: Named Editor + RuleDiff -->
+              <div style="padding:12px 14px; border-bottom:1px solid var(--ow-outline-var);">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+                  <div>
+                    <span class="ow-pill warn">MODIFIED</span>
+                    <strong style="margin-left:6px;">RULE-104 · CORP-API-INGRESS</strong>
+                    <span class="ow-pill neutral" style="margin-left:6px;" title="Rule ID rewritten/reidentified across move">reidentified</span>
+                    <span class="tech-id ow-mono" style="display:none; margin-left:6px; color:var(--ow-on-surface-var);">uid:a94f…31c2</span>
+                  </div>
+                  <div style="display:flex; align-items:center; gap:8px;">
+                    <span class="ow-pill good">Editor: admin-a (rule last-modifier)</span>
+                  </div>
+                </div>
+
+                <!-- Unified RuleDiff matrix -->
+                <table class="ow-table" style="border:1px solid var(--ow-outline-var);">
+                  <thead><tr><th style="width:130px;">Field</th><th>Before</th><th>After</th></tr></thead>
+                  <tbody>
+                    <tr>
+                      <td><strong>Destination</strong></td>
+                      <td><code>APP-SVC-03</code></td>
+                      <td><code>APP-SVC-03</code> <span class="ow-pill added">+ APP-SVC-04</span> <span class="ow-pill removed">− LEGACY-VIP</span></td>
+                    </tr>
+                    <tr>
+                      <td><strong>Action</strong></td>
+                      <td><code>Allow</code></td>
+                      <td><code>Allow (log: session-end)</code></td>
+                    </tr>
+                    <tr class="unchanged-row" style="display:none;">
+                      <td><strong>Service</strong></td>
+                      <td><code>https-443, ssh-22</code></td>
+                      <td><code>https-443, ssh-22 (unchanged)</code></td>
+                    </tr>
+                  </tbody>
+                </table>
+                <button class="ow-btn" id="btnShowUnchanged" style="margin-top:8px;">Show 2 unchanged fields</button>
+              </div>
+
+              <!-- Row 2: Honest provenance states -->
+              <div style="padding:12px 14px; display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:10px;">
+                <div class="ow-card ow-card-pad">
+                  <div style="font-size:12px; font-weight:700;">RULE-108 (Check Point Removed)</div>
+                  <div style="margin:6px 0;"><span class="ow-pill ow-hatch">UNKNOWN · REMOVED_RULE_NO_STAMP</span></div>
+                  <div style="font-size:12px; color:var(--ow-on-surface-var);">Observed 22:30 GMT+3 (never labeled as change time)</div>
+                </div>
+                <div class="ow-card ow-card-pad">
+                  <div style="font-size:12px; font-weight:700;">RULE-202 (Panorama Match Window)</div>
+                  <div style="margin:6px 0;">
+                    <span class="ow-pill warn">AMBIGUOUS · 2 candidates</span>
+                  </div>
+                  <div style="font-size:12px; color:var(--ow-on-surface-var);">Candidates: <span class="aiview-text">Withheld in AIView</span></div>
+                </div>
+                <div class="ow-card ow-card-pad">
+                  <div style="font-size:12px; font-weight:700;">FW-TANGO-04 (ASA Local Rule)</div>
+                  <div style="margin:6px 0;"><span class="ow-pill neutral">UNSUPPORTED · No actor source</span></div>
+                  <div style="font-size:12px; color:var(--ow-on-surface-var);">Distinct from UNKNOWN — vendor config lacks author</div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- SCREEN 3: COMPLIANCE SIMPLIFIED                                        -->
+      <!-- ===================================================================== -->
+      <section class="ow-screen" id="screen-compliance">
+        <div class="ow-scopebar">
+          <div class="ow-scope-left">
+            <strong style="font-size:15px;">Compliance Posture</strong>
+            <div class="ow-seg" id="compViewTabs">
+              <button class="active" data-cview="controls">Controls (64)</button>
+              <button data-cview="firewalls">By Firewall (118 + 4 outside totals)</button>
+              <button data-cview="gaps">Evidence gaps (344)</button>
+            </div>
+          </div>
+          <div class="ow-scope-mid">
+            <span>Last evaluated: <strong>2026-12-03 00:52 GMT+3</strong></span>
+            <span>Outside totals: <strong style="color:var(--ow-error)">1 failed</strong> · <strong>3 unassessed</strong></span>
+          </div>
+          <div class="ow-scope-right">
+            <button class="ow-btn soft" id="btnRecheck">↻ Re-check stale configs</button>
+            <button class="ow-btn">Export CSV (formula-safe)</button>
+          </div>
+        </div>
+
+        <div class="ow-kpi-row">
+          <div class="ow-kpi active"><div class="ow-kpi-label">Evidenced Pass Share</div><div class="ow-kpi-val" style="color:var(--ow-good-ink)">68.4%</div><div class="ow-kpi-sub">Pass ÷ (Pass + Fail) · excludes gaps</div></div>
+          <div class="ow-kpi"><div class="ow-kpi-label">Checks With Evidence</div><div class="ow-kpi-val">91.2%</div><div class="ow-kpi-sub">3,546 evidenced · 344 data gaps</div></div>
+          <div class="ow-kpi"><div class="ow-kpi-label">Critical / High Failing Controls</div><div class="ow-kpi-val" style="color:var(--ow-critical-ink)">14</div><div class="ow-kpi-sub">Distinct unit IDs (not hostnames)</div></div>
+          <div class="ow-kpi ow-hatch"><div class="ow-kpi-label">Outside Totals (Fail-Closed)</div><div class="ow-kpi-val">4 units</div><div class="ow-kpi-sub">1 evaluation error · 3 no config snapshot</div></div>
+        </div>
+
+        <div id="cview-controls" class="ow-card">
+          <div class="ow-toolbar">
+            <button class="ow-chip active">All NIST Families</button>
+            <button class="ow-chip">AC Access Control</button>
+            <button class="ow-chip">AU Audit &amp; Logging</button>
+            <button class="ow-chip">SC System Comms</button>
+            <button class="ow-chip">Has gaps (19)</button>
+            <label style="margin-left:auto; font-size:12px;"><input type="checkbox"> Group by framework clause</label>
+          </div>
+          <table class="ow-table">
+            <thead><tr><th>Control</th><th>Severity (Unified)</th><th>Pass / Fail / Gap</th><th>Distribution</th><th>Evidence gap cause</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><strong>CIS-4.2 · Block Weak Mgmt Protocols</strong></td>
+                <td><span class="ow-pill bad">CRITICAL</span></td>
+                <td class="ow-mono">82 / 14 / 22</td>
+                <td style="width:180px;">
+                  <div class="ow-bar"><div class="ow-bar-pass" style="width:70%"></div><div class="ow-bar-fail" style="width:12%"></div><div class="ow-bar-gap" style="width:18%"></div></div>
+                </td>
+                <td><span class="ow-pill ow-hatch">Unapproved read gate (22 units)</span></td>
+              </tr>
+              <tr>
+                <td><strong>NIST-SC-7 · Explicit Outbound Egress</strong></td>
+                <td><span class="ow-pill bad-outline">HIGH</span></td>
+                <td class="ow-mono">96 / 22 / 0</td>
+                <td>
+                  <div class="ow-bar"><div class="ow-bar-pass" style="width:81%"></div><div class="ow-bar-fail" style="width:19%"></div></div>
+                </td>
+                <td><span class="ow-pill neutral">No gaps</span></td>
+              </tr>
+              <tr>
+                <td><strong>NIST-AU-8 · NTP Sync Signed Peer</strong></td>
+                <td><span class="ow-pill warn">MEDIUM</span></td>
+                <td class="ow-mono">110 / 4 / 4</td>
+                <td>
+                  <div class="ow-bar"><div class="ow-bar-pass" style="width:93%"></div><div class="ow-bar-fail" style="width:3%"></div><div class="ow-bar-gap" style="width:4%"></div></div>
+                </td>
+                <td><span class="ow-pill ow-hatch">Snapshot truncated / partial</span></td>
+              </tr>
+              <tr>
+                <td><strong>NIST-AC-2 · Session Banner Notice</strong></td>
+                <td><span class="ow-pill neutral">LOW</span></td>
+                <td class="ow-mono">118 / 0 / 0</td>
+                <td><div class="ow-bar"><div class="ow-bar-pass" style="width:100%"></div></div></td>
+                <td><span class="ow-pill neutral">Verified complete</span></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="cview-firewalls" class="ow-card" style="display:none;">
+          <table class="ow-table">
+            <thead><tr><th>Operational Unit / Device</th><th>Pass</th><th>Fail</th><th>No Evidence</th><th>Status</th></tr></thead>
+            <tbody>
+              <tr><td><strong>FW-TANGO-01</strong> <span class="ow-vendor-sq" style="background:var(--ow-cp)"></span></td><td>64</td><td>0</td><td>0</td><td><span class="ow-pill good">100% Evidenced Pass</span></td></tr>
+              <tr><td><strong>FW-JULIET-06</strong> <span class="ow-vendor-sq" style="background:var(--ow-pan)"></span></td><td>42</td><td>12</td><td>10</td><td><span class="ow-pill bad-outline">Failing + 10 gaps</span></td></tr>
+              <tr class="ow-hatch"><td><strong>FW-BRAVO-09</strong></td><td>—</td><td>—</td><td>ALL</td><td><span class="ow-pill bad">Evaluation failed (outside totals)</span></td></tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div id="cview-gaps" class="ow-card ow-card-pad" style="display:none;">
+          <strong>Closed-Enum Evidence Gap Attribution (total = 344 checks, matches card above)</strong>
+          <ul style="margin:8px 0 0; font-size:13px; color:var(--ow-on-surface-var);">
+            <li><code>UNAPPROVED_COLLECTOR_GATE</code>: 198 checks (e.g. non-VS0 command gate pending)</li>
+            <li><code>NOT_IN_COLLECTED_SCOPE</code>: 102 checks (device config plane excludes target section)</li>
+            <li><code>PARTIAL_OR_UNPARSEABLE_SECTION</code>: 44 checks</li>
+          </ul>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- SCREEN 4: OPERATIONS -> POLICY INSTALLATION P1-P4 + SAFETY SWITCHES    -->
+      <!-- ===================================================================== -->
+      <section class="ow-screen" id="screen-install">
+        <div class="ow-scopebar">
+          <div class="ow-scope-left">
+            <strong style="font-size:15px;">Operations › Policy installation (P1 Live + P2–P4 Design Preview)</strong>
+            <div class="ow-seg" id="piTabs">
+              <button class="active" data-pitab="targets">Targets</button>
+              <button data-pitab="switches">Schedule &amp; switches</button>
+            </div>
+          </div>
+          <div class="ow-scope-right">
+            <span class="ow-pill good">Verify (P2): ON · expires 6d</span>
+            <span class="ow-pill bad-outline">Install (P3/P4): OFF · CLASS_4 LOCKED</span>
+          </div>
+        </div>
+
+        <div class="ow-kpi-row">
+          <div class="ow-kpi"><div class="ow-kpi-label">Current (INSTALLED / SAVED)</div><div class="ow-kpi-val" style="color:var(--ow-good-ink)">51</div><div class="ow-kpi-sub">Directly corroborated units</div></div>
+          <div class="ow-kpi"><div class="ow-kpi-label">Behind (OUT_OF_DATE / UNSAVED)</div><div class="ow-kpi-val" style="color:var(--ow-warning-ink)">117</div><div class="ow-kpi-sub">Sample before bulk install</div></div>
+          <div class="ow-kpi ow-hatch"><div class="ow-kpi-label">Unknown / Mgmt-Only</div><div class="ow-kpi-val">14</div><div class="ow-kpi-sub">VSX GI-1 or unreadable</div></div>
+          <div class="ow-kpi"><div class="ow-kpi-label">Not Applicable</div><div class="ow-kpi-val">9</div><div class="ow-kpi-sub">ASA / FMG WAVE-2 CHECK</div></div>
+        </div>
+
+        <div id="pitab-targets" class="ow-split">
+          <div class="ow-card">
+            <div class="ow-toolbar">
+              <button class="ow-chip active">All Vendors</button>
+              <button class="ow-chip">Check Point</button>
+              <button class="ow-chip">Palo Alto</button>
+              <span style="margin-left:auto; font-size:12px; color:var(--ow-on-surface-var);">Action level: Package (CP) or Unit (PAN) — never member</span>
+            </div>
+            <table class="ow-table">
+              <thead><tr><th>Package / Operational Unit / Member</th><th>State</th><th>Verify (P2)</th><th>Install (P3)</th></tr></thead>
+              <tbody>
+                <tr style="background:var(--ow-sc-low);">
+                  <td><strong>▾ POLICY-ALPHA · DOM-BRAVO-01</strong> <span class="ow-vendor-sq" style="background:var(--ow-cp)"></span></td>
+                  <td><span class="ow-pill warn">Behind</span></td>
+                  <td><button class="ow-btn soft admin-only" style="display:none;">▶ Verify Package (M1)</button><span class="aiview-ro ow-pill neutral">Read-only</span></td>
+                  <td>—</td>
+                </tr>
+                <tr>
+                  <td style="padding-left:28px;"><strong>▾ CLS-ROMEO-01 (Cluster · 2 members)</strong></td>
+                  <td><span class="ow-pill warn">OUT_OF_DATE · members agree</span></td>
+                  <td><span class="ow-pill good">PASS · rev a94f</span></td>
+                  <td><span class="ow-pill neutral">Locked (Switch OFF)</span></td>
+                </tr>
+                <tr>
+                  <td style="padding-left:48px; color:var(--ow-on-surface-var);">FW-TANGO-01 (Active)</td>
+                  <td><span class="ow-pill neutral">installed 11-28 21:14</span></td>
+                  <td>—</td>
+                  <td>—</td>
+                </tr>
+                <tr>
+                  <td style="padding-left:48px; color:var(--ow-on-surface-var);">FW-TANGO-02 (Standby)</td>
+                  <td><span class="ow-pill neutral">installed 11-28 21:15</span></td>
+                  <td>—</td>
+                  <td>—</td>
+                </tr>
+                <tr style="background:var(--ow-sc-low);">
+                  <td><strong>▾ DG-CHARLIE-02 · PAN-MNG-01</strong> <span class="ow-vendor-sq" style="background:var(--ow-pan)"></span></td>
+                  <td><span class="ow-pill ow-hatch">UNKNOWN</span></td>
+                  <td><span style="font-size:12px; color:var(--ow-on-surface-var)">Per-unit validate (M2)</span></td>
+                  <td>—</td>
+                </tr>
+                <tr>
+                  <td style="padding-left:28px;"><strong>▸ CLS-JULIET-03 (HA Pair)</strong></td>
+                  <td><span class="ow-pill ow-hatch">UNKNOWN · management only</span></td>
+                  <td><button class="ow-btn admin-only" style="display:none;">Validate Pair</button><span class="aiview-ro ow-pill neutral">Read-only</span></td>
+                  <td><span class="ow-pill neutral">Blocked: pre-check</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- Unit Drawer -->
+          <aside class="ow-card ow-card-pad">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <strong style="font-size:14px;">CLS-ROMEO-01 · Unit Drawer</strong>
+              <span class="ow-pill warn">PRE-CHECK READY</span>
+            </div>
+            <div style="margin-top:10px; font-size:12px; display:flex; flex-direction:column; gap:8px;">
+              <div><strong>Management Claim:</strong> Package changed 2026-12-02 22:14 GMT+3</div>
+              <div><strong>Gateway Direct Corroboration:</strong> Both FW-TANGO-01 &amp; FW-TANGO-02 independently read (matches package timestamp minus 4d).</div>
+              <div class="ow-note">
+                <strong>Post-Install Watch Window (L1/L2/L3):</strong> L1 Task -&gt; L2 Direct <code>cpstat</code> + HA Sync + Traffic baseline on BOTH members -&gt; L3 30-min regression observation ("observed after install", never "caused by"). Non-success opens fail-closed unit Hold.
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <div id="pitab-switches" class="ow-card ow-card-pad" style="display:none;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+            <div>
+              <strong>Layered Policy Install Switches (Effective = AND across all 6 layers)</strong>
+              <div style="font-size:12px; color:var(--ow-on-surface-var);">All ON switches carry mandatory <code>owner + reason + expires_at</code>. Missing/unreadable = OFF.</div>
+            </div>
+            <button class="ow-btn danger admin-only" style="display:none;">⛔ Stop all installs (1-click OFF)</button>
+            <span class="aiview-ro ow-pill neutral">aiview cannot toggle switches or start jobs</span>
+          </div>
+          <table class="ow-table">
+            <thead><tr><th>Layer / Scope</th><th>State</th><th>Owner (Masked)</th><th>Expiry</th><th>Reason</th></tr></thead>
+            <tbody>
+              <tr><td>0. Deployment lock <code>UI2_POLICY_INSTALL_ENABLED</code></td><td><span class="ow-pill bad-outline">FALSE (LOCKED)</span></td><td>deploy</td><td>Fixed</td><td>P3/P4 awaiting measurement + amendment</td></tr>
+              <tr><td>1a. Global Verify (P2)</td><td><span class="ow-pill good">ON (Check Point Pilot)</span></td><td>sec-admin-1</td><td>6d 14h left</td><td><span class="aiview-text">Withheld in AIView</span></td></tr>
+              <tr><td>1b. Global Manual / Scheduled Install</td><td><span class="ow-pill bad-outline">OFF</span></td><td>—</td><td>Does not expire</td><td>Fail-closed default</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ===================================================================== -->
+      <!-- SCREEN 5: PRIMITIVES, STATES & PO MORNING CONTRADICTION CHECKLIST      -->
+      <!-- ===================================================================== -->
+      <section class="ow-screen" id="screen-primitives">
+        <div class="ow-scopebar">
+          <div class="ow-scope-left">
+            <strong style="font-size:15px;">UI v2 Primitives, Responsive Width Simulator &amp; Morning Decisions</strong>
+          </div>
+          <div class="ow-scope-right">
+            <div class="ow-seg" id="simWidth">
+              <button class="active" data-w="1600">≥1600px (Expanded P1+P2+P3)</button>
+              <button data-w="1280">1280px (Folded · P3 Collapsed)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ow-card ow-card-pad">
+          <div style="font-weight:700; margin-bottom:10px;">StatePanel Matrix — Loading (Shimmer) vs UNKNOWN (Hatched) vs Error (Retry CTA)</div>
+          <div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:12px;">
+            <div class="ow-card ow-card-pad">
+              <div style="font-size:12px; font-weight:700; margin-bottom:8px;">Loading (&gt;150ms delay, solid shimmer)</div>
+              <div class="ow-skeleton" style="height:16px; width:70%; margin-bottom:6px;"></div>
+              <div class="ow-skeleton" style="height:12px; width:90%;"></div>
+            </div>
+            <div class="ow-card ow-card-pad ow-hatch">
+              <div style="font-size:12px; font-weight:700; margin-bottom:4px;">Post-Load UNKNOWN (Always hatched)</div>
+              <div style="font-size:12px;">Reason: <code>NO_GATEWAY_CORROBORATION</code> · Never green or 0.</div>
+            </div>
+            <div class="ow-card ow-card-pad" style="border-color:var(--ow-error); background:var(--ow-error-container);">
+              <div style="font-size:12px; font-weight:700; color:var(--ow-on-error-container); margin-bottom:6px;">Error State (Mandatory onRetry)</div>
+              <button class="ow-btn">Retry read</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ow-card">
+          <div class="ow-toolbar"><strong>ResponsiveDataTable Fit-Priority Demo</strong></div>
+          <table class="ow-table">
+            <thead>
+              <tr>
+                <th>Identity (P1 · Sticky)</th>
+                <th>Status (P1)</th>
+                <th class="col-p2">Package / DG (P2)</th>
+                <th class="col-p3">Last Poll Timestamp (P3 · collapses @ 1280px)</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><strong>CLS-ROMEO-01</strong></td>
+                <td><span class="ow-pill warn">OUT_OF_DATE</span></td>
+                <td class="col-p2">POLICY-ALPHA</td>
+                <td class="col-p3 ow-mono">2026-12-03 00:40:12 GMT+3</td>
+              </tr>
+              <tr>
+                <td><strong>FW-TANGO-04</strong></td>
+                <td><span class="ow-pill good">INSTALLED</span></td>
+                <td class="col-p2">DG-CHARLIE-02</td>
+                <td class="col-p3 ow-mono">2026-12-03 00:38:04 GMT+3</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+    </main>
+  </div>
+</div>
+
+<script>
+  const navTabs = document.querySelectorAll('.ow-nav-tab');
+  const railBtns = document.querySelectorAll('.ow-rail-item[data-go]');
+  const screens = document.querySelectorAll('.ow-screen');
+
+  function showScreen(name) {
+    navTabs.forEach(b => b.classList.toggle('active', b.dataset.screen === name));
+    railBtns.forEach(b => b.classList.toggle('active', b.dataset.go === name));
+    screens.forEach(s => s.classList.toggle('active', s.id === 'screen-' + name));
+  }
+  navTabs.forEach(b => b.addEventListener('click', () => showScreen(b.dataset.screen)));
+  railBtns.forEach(b => b.addEventListener('click', () => showScreen(b.dataset.go)));
+
+  // Rail expand toggle
+  const rail = document.getElementById('rail');
+  document.getElementById('railToggle').addEventListener('click', () => {
+    const exp = rail.classList.toggle('expanded');
+    rail.querySelectorAll('.rail-lbl').forEach(el => el.style.display = exp ? 'inline' : 'none');
+  });
+
+  // AIView vs Admin mode toggle
+  let isAiview = true;
+  const aiviewBtn = document.getElementById('toggleAiview');
+  const roleChip = document.getElementById('roleChip');
+  aiviewBtn.addEventListener('click', () => {
+    isAiview = !isAiview;
+    aiviewBtn.classList.toggle('active', isAiview);
+    aiviewBtn.querySelector('span').textContent = isAiview ? 'aiview · names masked' : 'security_admin · preview';
+    roleChip.textContent = isAiview ? 'replay_viewer' : 'security_admin';
+    document.querySelectorAll('.admin-only').forEach(el => el.style.display = isAiview ? 'none' : 'inline-flex');
+    document.querySelectorAll('.aiview-ro').forEach(el => el.style.display = isAiview ? 'inline-flex' : 'none');
+    document.querySelectorAll('.aiview-text').forEach(el => {
+      el.textContent = isAiview ? 'Withheld in AIView' : 'Change ticket CHG-104 (synthetic example)';
+    });
+  });
+
+  // Policy popover
+  const picker = document.getElementById('policyPicker');
+  document.getElementById('btnChoosePolicy').addEventListener('click', () => picker.classList.toggle('open'));
+  document.getElementById('closePicker').addEventListener('click', () => picker.classList.remove('open'));
+
+  // Policy subtabs
+  document.querySelectorAll('#policySubtabs button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#policySubtabs button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      ['rules', 'insights', 'changes'].forEach(k => {
+        document.getElementById('ptab-' + k).style.display = (k === btn.dataset.ptab) ? (k === 'rules' ? 'grid' : 'block') : 'none';
+      });
+    });
+  });
+
+  // Policy row click updates drawer
+  document.querySelectorAll('.rule-row').forEach(row => {
+    row.addEventListener('click', () => {
+      document.getElementById('drawerRuleTitle').textContent = row.dataset.rule + ' · ' + row.children[1].textContent.trim();
+    });
+  });
+
+  // Changes Show Technical IDs & Unchanged fields
+  document.getElementById('toggleTechIds').addEventListener('change', (e) => {
+    document.querySelectorAll('.tech-id').forEach(el => el.style.display = e.target.checked ? 'inline' : 'none');
+  });
+  let showUnchanged = false;
+  document.getElementById('btnShowUnchanged').addEventListener('click', (e) => {
+    showUnchanged = !showUnchanged;
+    document.querySelectorAll('.unchanged-row').forEach(r => r.style.display = showUnchanged ? 'table-row' : 'none');
+    e.target.textContent = showUnchanged ? 'Hide unchanged fields' : 'Show 2 unchanged fields';
+  });
+  document.querySelectorAll('#changesScope button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#changesScope button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+    });
+  });
+
+  // Compliance segmented views
+  document.querySelectorAll('#compViewTabs button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#compViewTabs button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      ['controls', 'firewalls', 'gaps'].forEach(k => {
+        document.getElementById('cview-' + k).style.display = (k === btn.dataset.cview) ? 'block' : 'none';
+      });
+    });
+  });
+
+  // Operations -> Policy Install tabs
+  document.querySelectorAll('#piTabs button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#piTabs button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('pitab-targets').style.display = btn.dataset.pitab === 'targets' ? 'grid' : 'none';
+      document.getElementById('pitab-switches').style.display = btn.dataset.pitab === 'switches' ? 'block' : 'none';
+    });
+  });
+
+  // Responsive simulator 1600px vs 1280px
+  document.querySelectorAll('#simWidth button').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.querySelectorAll('#simWidth button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const compact = btn.dataset.w === '1280';
+      document.querySelectorAll('.col-p3').forEach(c => c.style.display = compact ? 'none' : 'table-cell');
+      rail.classList.toggle('expanded', !compact);
+      rail.querySelectorAll('.rail-lbl').forEach(el => el.style.display = compact ? 'none' : 'inline');
+    });
+  });
+</script>
+</body>
+</html>
