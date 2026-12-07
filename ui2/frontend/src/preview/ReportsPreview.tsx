@@ -42,7 +42,7 @@ export function ReportsPreview() {
     <ScreenRoot screenType="summary">
       <ScreenHeader title="Reports" subtitle="Predefined reports built from stored evidence only: no device is contacted." />
       <Stack spacing={1}>
-        <Typography variant="caption">Catalogue · Run & preview · History</Typography>
+        <Typography variant="caption">Catalog · Run & preview · History</Typography>
         <ReportDocumentPanel doc={PREVIEW_REPORT} />
       </Stack>
     </ScreenRoot>

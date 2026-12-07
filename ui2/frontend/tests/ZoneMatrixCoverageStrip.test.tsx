@@ -305,7 +305,7 @@ describe("Zone matrix coverage strip", () => {
     expect(strip.querySelector("[data-pill='warn']")).not.toBeNull();
 
     const line = within(strip).getByTestId("coverage-strip-line");
-    expect(line).toHaveTextContent("1 of 4 policies CURRENT and COMPLETE");
+    expect(line).toHaveTextContent("1 of 4 policies current and complete");
     expect(line).toHaveTextContent("2 STALE");
     expect(line).toHaveTextContent("1 INCOMPLETE");
     expect(line).toHaveTextContent("1 older-version");
@@ -351,7 +351,7 @@ describe("Zone matrix coverage strip", () => {
     await waitFor(() => expect(strip).toHaveAttribute("data-clean", "yes"));
     expect(strip.querySelector("[data-pill='ok']")).not.toBeNull();
     const line = within(strip).getByTestId("coverage-strip-line");
-    expect(line).toHaveTextContent("2 of 2 policies CURRENT and COMPLETE");
+    expect(line).toHaveTextContent("2 of 2 policies current and complete");
     expect(line).toHaveTextContent("Oldest evaluated snapshot age: 1 h 30 min");
     // Zero counts are omitted.
     expect(line).not.toHaveTextContent("STALE");
@@ -453,7 +453,7 @@ describe("Zone matrix coverage strip", () => {
     expect(strip.querySelector("[data-pill='ok']")).toBeNull();
     expect(strip.querySelector("[data-pill='warn']")).not.toBeNull();
     const line = within(strip).getByTestId("coverage-strip-line");
-    expect(line).toHaveTextContent("2 of 2 policies CURRENT and COMPLETE");
+    expect(line).toHaveTextContent("2 of 2 policies current and complete");
     expect(line).toHaveTextContent("1 not evaluated");
     expect(line).toHaveTextContent("violation counts are at least 0");
 
@@ -545,7 +545,7 @@ describe("Zone matrix coverage strip", () => {
     for (const tabName of ["Matrix", "Violations", "Zones", "Versions", "Evaluate", "Coverage"] as const) {
       fireEvent.click(screen.getByRole("tab", { name: tabName }));
       expect(screen.getByRole("tab", { name: tabName })).toHaveAttribute("aria-selected", "true");
-      expect(screen.getByTestId("zone-matrix-coverage-strip")).toHaveTextContent("1 of 1 policies CURRENT and COMPLETE");
+      expect(screen.getByTestId("zone-matrix-coverage-strip")).toHaveTextContent("1 of 1 policies current and complete");
     }
 
     // Switch back to Zones, then use the strip's "Open Coverage" button to jump to Coverage.
@@ -600,7 +600,7 @@ describe("Zone matrix coverage strip", () => {
 
     render(<ZoneMatrixScreen />);
     const strip = await screen.findByTestId("zone-matrix-coverage-strip");
-    await waitFor(() => expect(within(strip).getByTestId("coverage-strip-line")).toHaveTextContent("1 of 3 policies CURRENT and COMPLETE"));
+    await waitFor(() => expect(within(strip).getByTestId("coverage-strip-line")).toHaveTextContent("1 of 3 policies current and complete"));
     const initialLineText = within(strip).getByTestId("coverage-strip-line").textContent;
     expect(initialLineText).toContain("1 STALE");
     expect(initialLineText).toContain("1 INCOMPLETE");

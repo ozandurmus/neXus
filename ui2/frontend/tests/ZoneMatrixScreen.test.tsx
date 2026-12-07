@@ -129,7 +129,7 @@ describe("Zone matrix: Zones tab", () => {
     render(<ZoneMatrixScreen />);
     await openZones();
     const table = await screen.findByRole("table", { name: "Zones" });
-    expect(screen.getByText("Zones are sets of IP blocks the bank maintains. Statements and evaluations show policy intent as defined in management, not observed traffic.")).toBeInTheDocument();
+    expect(screen.getByText("Zones are sets of IP blocks your organization maintains. Statements and evaluations show policy intent as defined in management, not observed traffic.")).toBeInTheDocument();
     expect(screen.getByRole("heading", { name: /Version 3/ })).toBeInTheDocument();
     const app = within(table).getByText("Z-APP").closest("tr")!;
     expect(within(app).getByText("Application")).toBeInTheDocument();

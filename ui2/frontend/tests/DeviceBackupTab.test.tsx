@@ -58,13 +58,13 @@ describe("stored archives come first, under their own title", () => {
     expect(await screen.findByText("Stored archives (1)")).toBeInTheDocument();
   });
 
-  it("shows sizes in MB with the exact bytes on hover, and Checked (V1)", async () => {
+  it("shows sizes in MB with the exact bytes on hover, and Checked", async () => {
     stub([attempt(1)]);
     render(themed(<BackupPanel deviceId="dev-1" />));
     const sizes = await screen.findAllByText("162.1 MB");
     expect(sizes).toHaveLength(2);
     expect(sizes.map((size) => size.closest("td")!.getAttribute("title"))).toEqual(["169,993,691 bytes", "169,993,692 bytes"]);
-    expect(screen.getAllByText("Checked (V1)")).toHaveLength(2);
+    expect(screen.getAllByText("Checked")).toHaveLength(2);
     expect(screen.queryByText("V1")).toBeNull();
     expect(screen.queryByText("169993691")).toBeNull();
     expect(formatBytes(169993690)).toBe("162.1 MB");

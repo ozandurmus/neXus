@@ -17,7 +17,7 @@ import { listZoneMatrixPolicies, type ZoneMatrixPolicyItem } from "./zonematrix/
 export { ReportDocumentPanel, parameterLabel };
 
 /**
- * Reports R1 (docs/design/REPORTS_R1_CONTRACT.md "UI"): Catalogue, Run & preview, History. The server builds, masks
+ * Reports R1 (docs/design/REPORTS_R1_CONTRACT.md "UI"): Catalog, Run & preview, History. The server builds, masks
  * and stamps every report; this screen renders what it receives and offers RAW only when the server says the session
  * holds it (`permissions.raw_view`), never from a role of its own.
  */
@@ -109,9 +109,9 @@ export function ReportsScreen() {
       <ScreenHeader title="Reports"
         subtitle="Predefined reports built from stored evidence only: no device is contacted. Every report and section states its data age and coverage, and UNKNOWN is shown as its own category."
         actions={catalogue.data ? <StatusChip tone={masked ? "neutral" : "warn"}
-          label={masked ? "Masked projection" : catalogue.data.permissions.raw_view ? "RAW available" : "Masked projection"} /> : undefined} />
+          label={masked ? "Masked" : catalogue.data.permissions.raw_view ? "RAW available" : "Masked"} /> : undefined} />
       <M3Tabs ariaLabel="Reports sections" value={tab} onChange={setTab} tabs={[
-        { label: "Catalogue", panel: <CataloguePanel catalogue={catalogue.data} error={catalogue.error} onRetry={catalogue.refresh} onOpen={open} /> },
+        { label: "Catalog", panel: <CataloguePanel catalogue={catalogue.data} error={catalogue.error} onRetry={catalogue.refresh} onOpen={open} /> },
         { label: "Run & preview", panel: <RunPanel catalogue={catalogue.data} error={catalogue.error} template={template} onTemplate={setTemplate}
           onGenerated={() => setHistoryKey(k => k + 1)} /> },
         { label: "History", panel: <HistoryPanel key={historyKey} focusRun={focusRun} templates={catalogue.data?.templates ?? []} /> },
@@ -137,7 +137,7 @@ function CatalogueCard({ card, onOpen }: { readonly card: ReportTemplateCard; re
   const refused = card.missing_reads.length > 0;
   return (
     <Box data-report-card={card.template_id} sx={{ p: 2, border: `1px solid ${m3.outlineVar}`, borderRadius: 2, display: "flex", flexDirection: "column", gap: 1 }}>
-      <Typography variant="overline">{card.template_id} · {card.audience}</Typography>
+      <Typography variant="overline" title={card.template_id}>{card.audience}</Typography>
       <Typography variant="h6">{card.title}</Typography>
       <Typography variant="body2" sx={{ color: m3.onSurfaceVar, flex: 1 }}>{card.question}</Typography>
       <Typography variant="caption">On screen · {card.formats.join(" · ")}</Typography>

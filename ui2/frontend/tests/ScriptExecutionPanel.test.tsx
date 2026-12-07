@@ -330,7 +330,7 @@ describe("ScriptExecutionPanel list, empty, error, restricted, and runner availa
     expect(await screen.findByText("No scripts registered yet")).toBeInTheDocument();
     const runnerSection = screen.getByTestId("script-runner-disabled-section");
     expect(runnerSection).toHaveTextContent(/Script runner unavailable/i);
-    expect(within(runnerSection).getByRole("button", { name: "Run now" })).toBeDisabled();
+    expect(within(runnerSection).queryByRole("button", { name: "Run now" })).toBeNull();
     expect(calls.some((u) => u.includes("/run"))).toBe(false);
   });
 

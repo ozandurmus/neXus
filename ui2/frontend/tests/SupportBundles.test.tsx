@@ -68,7 +68,7 @@ describe("support bundles screen", () => {
     expect(cpinfo.checked).toBe(false);
     expect(cpinfo.disabled).toBe(false);
     expect((screen.getByLabelText(/Run HCP now/) as HTMLInputElement).checked).toBe(false);
-    expect((screen.getByLabelText(/cpdata_collector run/) as HTMLInputElement).checked).toBe(false);
+    expect((screen.getByLabelText(/Data collector run/) as HTMLInputElement).checked).toBe(false);
     expect(screen.queryByText(/Multi-Domain Server has crashed/)).toBeNull();
   });
 

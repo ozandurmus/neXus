@@ -194,7 +194,7 @@ export function CoverageStrip({
       ? Math.max(usable.not_evaluated.length, usable.headline?.not_evaluated_policies ?? 0)
       : 0;
     const partialPolicies = usable !== null && usable.policies.length > 0 && derived !== null
-      ? ` · ${derived.cleanPolicies} of ${derived.totalPolicies} policies CURRENT and COMPLETE`
+      ? ` · ${derived.cleanPolicies} of ${derived.totalPolicies} policies current and complete`
       : "";
     return (
       <Box
@@ -276,10 +276,10 @@ export function CoverageStrip({
         <StatusChip
           dense
           tone={derived.clean ? "ok" : "warn"}
-          label={derived.clean ? "CURRENT and COMPLETE" : "Coverage incomplete or stale"}
+          label={derived.clean ? "Current and complete" : "Coverage incomplete or stale"}
         />
         <Typography variant="body2" data-testid="coverage-strip-line" sx={{ flex: 1, minWidth: 240 }}>
-          <strong>{derived.cleanPolicies} of {derived.totalPolicies} policies CURRENT and COMPLETE</strong>
+          <strong>{derived.cleanPolicies} of {derived.totalPolicies} policies current and complete</strong>
           {issueSegments.length > 0 ? ` · ${issueSegments.join(" · ")}` : ""}
           {lowerBoundNote}
           {" · "}Oldest evaluated snapshot age: <span data-testid="coverage-strip-oldest-age">{oldestAgeLabel}</span>

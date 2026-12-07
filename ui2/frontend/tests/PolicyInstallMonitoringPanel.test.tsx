@@ -160,9 +160,9 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
 
     // Counts per state at the top
     const countsBar = screen.getByTestId("policy-install-counts");
-    expect(within(countsBar).getByText("INSTALLED")).toBeInTheDocument();
-    expect(within(countsBar).getByText("SAVED")).toBeInTheDocument();
-    expect(within(countsBar).getByText("NOT_APPLICABLE")).toBeInTheDocument();
+    expect(within(countsBar).getByText("Installed")).toBeInTheDocument();
+    expect(within(countsBar).getByText("Saved")).toBeInTheDocument();
+    expect(within(countsBar).getByText("Not applicable")).toBeInTheDocument();
 
     // Operator banner: plain copy, no repository path, no link
     const note = screen.getByTestId("policy-install-not-built-note");
@@ -258,7 +258,7 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     await screen.findByRole("table", { name: "Policy installation status table" });
     fireEvent.click(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Filter by UNKNOWN: 1" })).toHaveAttribute("aria-pressed", "true"));
-    expect(screen.getByRole("button", { name: `Filter by INSTALLED: ${SAMPLE_RESPONSE.counts.INSTALLED}` })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: `Filter by Installed: ${SAMPLE_RESPONSE.counts.INSTALLED}` })).toBeInTheDocument();
   });
 
   it("shows the restricted panel without a hook-order crash when a later fetch is refused", async () => {
@@ -289,6 +289,6 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     stubPolicyInstallFetch();
     render(<PolicyInstallMonitoringPanel />);
     const table = await screen.findByRole("table", { name: "Policy installation status table" });
-    expect(table.querySelector('[data-group-key="check_point|dom-1"]')).toHaveTextContent("1 INSTALLED · 1 UNKNOWN");
+    expect(table.querySelector('[data-group-key="check_point|dom-1"]')).toHaveTextContent("1 Installed · 1 UNKNOWN");
   });
 });

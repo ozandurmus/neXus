@@ -22,7 +22,7 @@ import {
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
 import { Timestamp } from "../shell/Timestamp";
-import { vendorLabel } from "../shell/presenters";
+import { statusWord, vendorLabel } from "../shell/presenters";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, TYPE, type StateRole } from "../theme/tokens";
 
@@ -93,7 +93,7 @@ export function parityTone(parity: PolicyInstallHaParity | null): StateRole {
 
 /** Banner copy shown to operators; the contract path stays in the repository, not in the screen. */
 export const POLICY_INSTALL_BANNER =
-  "Read-only monitoring · Policy verification and scheduled install are planned for the next phase.";
+  "Read-only monitoring from stored evidence. Policy verification and scheduled install are not available yet.";
 
 /** Carries the `aiview` / `standard` view parameters of the current address onto an in-app link. */
 function withViewParams(href: string): string {
@@ -176,7 +176,7 @@ function RowDetailDrawer({ row, onClose }: { row: PolicyInstallStatusRow | null;
           </DetailItem>
           <DetailItem label="State">
             <Stack direction="row" spacing={0.75} useFlexGap flexWrap="wrap">
-              <StatusPill tone={stateTone(row.state)} word={row.state} dense />
+              <StatusPill tone={stateTone(row.state)} word={statusWord(row.state)} dense />
               {haText ? <StatusPill tone={parityTone(row.ha_parity)} word={haText} dense /> : null}
             </Stack>
           </DetailItem>
@@ -248,11 +248,11 @@ export function PolicyInstallMonitoringPanel() {
 
   // Counts are computed by the service over all vendor/search-filtered rows before the state
   // filter is applied, so they stay valid while a state filter is active. When they are not
-  // known (no data yet, failed fetch, missing key) show "–", never a false 0.
+  // known (no data yet, failed fetch, missing key) show UNKNOWN, never a false 0 or a dash.
   const counts: Partial<Record<PolicyInstallState, number>> | null = data && !error ? data.counts : null;
   const chipCount = (st: PolicyInstallState): string => {
     const n = counts?.[st];
-    return typeof n === "number" ? String(n) : "–";
+    return typeof n === "number" ? String(n) : "UNKNOWN";
   };
 
   return (
@@ -270,7 +270,7 @@ export function PolicyInstallMonitoringPanel() {
           <Stack direction="row" justifyContent="space-between" alignItems="center" flexWrap="wrap" gap={1}>
             <Box>
               <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>
-                Policy installation monitoring (Phase 1 — read-only)
+                Policy installation (read-only)
               </Typography>
               <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
                 Unified read-only status across Check Point, Palo Alto Panorama, Cisco ASA, and FortiGate from stored evidence.
@@ -307,7 +307,7 @@ export function PolicyInstallMonitoringPanel() {
                 type="button"
                 data-state-count={st}
                 aria-pressed={stateFilter === st}
-                aria-label={`Filter by ${st}: ${chipCount(st)}`}
+                aria-label={`Filter by ${statusWord(st)}: ${chipCount(st)}`}
                 onClick={() => setStateFilter(stateFilter === st ? "" : st)}
                 sx={{
                   display: "inline-flex",
@@ -321,7 +321,7 @@ export function PolicyInstallMonitoringPanel() {
                   border: `${stateFilter === st ? 2 : 1}px solid ${stateFilter === st ? m3.primary : m3.outlineVar}`,
                 }}
               >
-                <StatusPill tone={stateTone(st)} word={st} dense />
+                <StatusPill tone={typeof counts?.[st] === "number" ? stateTone(st) : "neutral"} word={statusWord(st)} dense />
                 <Typography sx={{ ...TYPE.mono, fontWeight: 600, color: m3.onSurface }} data-state-count-value={st}>
                   {chipCount(st)}
                 </Typography>
@@ -359,7 +359,7 @@ export function PolicyInstallMonitoringPanel() {
               <MenuItem value="">All states</MenuItem>
               {POLICY_INSTALL_STATES.map((st) => (
                 <MenuItem key={st} value={st}>
-                  {st}
+                  {statusWord(st)}
                 </MenuItem>
               ))}
             </TextField>
@@ -426,7 +426,7 @@ export function PolicyInstallMonitoringPanel() {
                         <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
                           {g.rows.length} {g.rows.length === 1 ? "target" : "targets"} ·{" "}
                           {POLICY_INSTALL_STATES.filter((st) => g.rows.some((r) => r.state === st))
-                            .map((st) => `${g.rows.filter((r) => r.state === st).length} ${st}`)
+                            .map((st) => `${g.rows.filter((r) => r.state === st).length} ${statusWord(st)}`)
                             .join(" · ")}
                         </Typography>
                       </Stack>
@@ -466,7 +466,7 @@ export function PolicyInstallMonitoringPanel() {
                         </TableCell>
                         <TableCell title={row.reason}>
                           <Stack direction="row" spacing={0.75} alignItems="center" flexWrap="wrap" useFlexGap>
-                            <StatusPill tone={stateTone(row.state)} word={row.state} title={row.reason} dense />
+                            <StatusPill tone={stateTone(row.state)} word={statusWord(row.state)} title={row.reason} dense />
                             {haText ? (
                               <StatusPill tone={parityTone(row.ha_parity)} word={haText} title={row.reason} dense />
                             ) : null}

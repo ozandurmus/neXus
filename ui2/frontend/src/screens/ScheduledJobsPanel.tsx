@@ -15,6 +15,7 @@ import { isRecord, malformedResponse } from "../shell/malformedResponse";
 import { M3Button } from "../shell/M3Widgets";
 import { StatePanel } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
+import { statusWord } from "../shell/presenters";
 import { Timestamp } from "../shell/Timestamp";
 import { DISPLAY_TZ, DISPLAY_TZ_LABEL, formatStamp } from "../shell/time";
 import type { Tone } from "../shell/tone";
@@ -113,7 +114,7 @@ export function savedSentence(update: ScheduledJobFamilyUpdate): string {
 
 const STATE_TONE: Readonly<Record<string, Tone>> = { ON: "ok", OFF: "warn", LOCKED: "neutral" };
 /** ON with `will_run` false: the switch is on, yet something else stops the family. Never drawn as running. */
-export const IDLE_WORD = "ON, but idle";
+export const IDLE_WORD = "On, but idle";
 /** The server's own answer to "does this family run"; a missing value is never read as yes. */
 const willRun = (family: ScheduledJobFamily) => family.will_run === true;
 /** What stops a family that will not run, as the word used in the row. */
@@ -183,7 +184,7 @@ function FamilyRow({ family, masked, canWrite, busy, now, onFlip }: {
       <Box sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 0.5 }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1, flexWrap: "wrap" }}>
           <Typography component="h4" sx={{ fontSize: 15, fontWeight: 600, color: m3.onSurface, m: 0 }}>{family.label}</Typography>
-          <StatusPill tone={idle ? "warn" : STATE_TONE[family.state] ?? "neutral"} word={idle ? IDLE_WORD : family.state} fact="scheduled-family-state" />
+          <StatusPill tone={idle ? "warn" : STATE_TONE[family.state] ?? "neutral"} word={idle ? IDLE_WORD : statusWord(family.state)} fact="scheduled-family-state" />
         </Box>
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{family.description}</Typography>
         <Typography variant="body2" sx={{ color: m3.onSurface }}>{family.cadence}</Typography>
@@ -391,14 +392,10 @@ export function ScheduledJobsPanel({ now }: { readonly now?: Date } = {}) {
           The list was not refreshed ({loadError.message}). The values below are from the last read.
         </Typography>
       )}
-      {!view.can_write && (
-        <Typography role="status" variant="body2" data-testid="scheduled-jobs-read-only">
-          Read-only: turning a job family on or off needs the Security Admin or Operation Admin role.
-        </Typography>
-      )}
-      {view.masked && (
-        <Typography role="status" variant="body2" data-testid="scheduled-jobs-masked">
-          Masked view: accounts are shown as tokens. <span>{REASON_WITHHELD}</span>.
+      {(!view.can_write || view.masked) && (
+        <Typography role="status" variant="body2">
+          {!view.can_write && <span data-testid="scheduled-jobs-read-only">Read-only: turning a job family on or off needs the Security Admin or Operation Admin role. </span>}
+          {view.masked && <span data-testid="scheduled-jobs-masked">Masked view: accounts are shown as tokens. <span>{REASON_WITHHELD}</span>.</span>}
         </Typography>
       )}
       {notice && <Typography role="status" variant="body2" data-testid="scheduled-jobs-notice" sx={{ fontWeight: 500 }}>{notice}</Typography>}
