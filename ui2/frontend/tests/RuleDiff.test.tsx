@@ -1,8 +1,9 @@
+import { readFileSync } from "node:fs";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ChangeDiff } from "../src/screens/ChangeDiff";
+import { RuleDiff } from "../src/shell/RuleDiff";
 import type { ChangeFeedEvent } from "../src/auth/adminApi";
 
 /** Synthetic, masked-shaped data only: pseudonym-style names, RFC 5737 addresses, made-up object IDs. */
@@ -23,14 +24,14 @@ const modified: Lines = [
 ];
 
 function mount(lines: Lines, readable = true) {
-  const view = render(<ThemeProvider theme={m3Theme}><ChangeDiff lines={lines} readable={readable} /></ThemeProvider>);
+  const view = render(<ThemeProvider theme={m3Theme}><RuleDiff lines={lines} readable={readable} /></ThemeProvider>);
   const details = view.container.querySelector("details") as HTMLDetailsElement;
   const row = (field: string) => view.container.querySelector(`[data-field="${field}"]`) as HTMLElement;
   const lineOf = (field: string, name: string) => row(field).querySelector(`[data-line="${name}"]`) as HTMLElement;
   return { ...view, details, row, lineOf };
 }
 
-describe("ChangeDiff", () => {
+describe("RuleDiff", () => {
   it("stays collapsed and says in one line what changed", () => {
     const { details } = mount(modified);
     expect(details.open).toBe(false);
@@ -194,5 +195,78 @@ describe("ChangeDiff", () => {
     const addresses = text.match(/\d{1,3}(?:\.\d{1,3}){3}/g) ?? [];
     expect(addresses.length).toBeGreaterThan(0);
     expect(addresses.every((ip) => ip.startsWith("192.0.2.") || ip.startsWith("198.51.100."))).toBe(true);
+  });
+
+  describe("reidentified objects", () => {
+    // The same name, now another object: one object ID replaced by another.
+    const swapped: Lines = [
+      { op: "-", text: `source: ${refs([ID.a, "Host_192.0.2.10"], [ID.c, "Net_198.51.100.0/24"])}` },
+      { op: "+", text: `source: ${refs([ID.b, "Host_192.0.2.10"], [ID.c, "Net_198.51.100.0/24"])}` },
+    ];
+
+    it("shows the badge in the collapsed summary line, before the block is opened", () => {
+      const { details } = mount(swapped);
+      expect(details.open).toBe(false);
+      const badge = details.querySelector("summary [data-badge='reidentified']");
+      expect(badge?.textContent).toBe("Reidentified");
+      expect(badge).toHaveAttribute("title", expect.stringContaining("Same name"));
+    });
+
+    it("never folds the reidentified object into the unchanged objects", () => {
+      const { lineOf } = mount(swapped);
+      expect(lineOf("source", "unchanged").textContent).toBe("Show 1 unchanged object");
+      fireEvent.click(within(lineOf("source", "unchanged")).getByRole("button", { name: "Show 1 unchanged object" }));
+      expect(lineOf("source", "unchanged-names").textContent).toBe("Net_198.51.100.0/24");
+      expect(lineOf("source", "reidentified").textContent).toBe("Reidentified Same name, different object: Host_192.0.2.10");
+    });
+
+    it("keeps the badge when only reidentified objects exist, with nothing to fold", () => {
+      const { lineOf, details, row } = mount([
+        { op: "-", text: `source: ${refs([ID.a, "Host_192.0.2.10"])}` }, { op: "+", text: `source: ${refs([ID.b, "Host_192.0.2.10"])}` },
+      ]);
+      expect(row("source").querySelector('[data-line="unchanged"]')).toBeNull();
+      expect(lineOf("source", "reidentified")).not.toBeNull();
+      expect(details.querySelector("summary [data-badge='reidentified']")).not.toBeNull();
+    });
+
+    it("keeps the badge in the summary under the Raw toggle and records the earlier ID in Technical IDs", () => {
+      const { details, lineOf } = mount(swapped);
+      fireEvent.click(lineOf("source", "ids").querySelector("button")!);
+      expect([...lineOf("source", "ids").querySelectorAll("li")].map((li) => li.textContent)).toContain(`Unchanged · Host_192.0.2.10 · ${ID.b} (was ${ID.a})`);
+      fireEvent.click(within(details).getByRole("button", { name: "Raw" }));
+      expect(details.querySelector("summary [data-badge='reidentified']")).not.toBeNull();
+    });
+
+    it("has no badge when nothing was reidentified", () => {
+      const { container } = mount(modified);
+      expect(container.querySelector("[data-badge='reidentified']")).toBeNull();
+    });
+  });
+
+  it("writes a missing log side as the hatched UNKNOWN word, not blank", () => {
+    const { lineOf } = mount(modified);
+    const marks = lineOf("log", "log").querySelectorAll("[data-unknown]");
+    expect(marks).toHaveLength(2);
+    expect([...marks].map((m) => m.textContent)).toEqual(["UNKNOWN", "UNKNOWN"]);
+    expect(getComputedStyle(marks[0].firstElementChild as Element).backgroundImage).toContain("repeating-linear-gradient");
+  });
+
+  it("pairs every green and red mark with its glyph and word, so colour is never the only carrier", () => {
+    const { container } = mount(modified);
+    const deltas = [...container.querySelectorAll("[data-delta]")];
+    expect(deltas.length).toBeGreaterThan(0);
+    for (const delta of deltas) {
+      const kind = delta.getAttribute("data-delta");
+      expect(delta.textContent).toBe(kind === "added" ? "+ Added" : kind === "removed" ? "- Removed" : "~ Modified");
+    }
+  });
+
+  it("is the one diff component of the three places that show a stored rule diff", () => {
+    const read = (path: string) => readFileSync(`src/${path}`, "utf8");
+    expect(read("screens/ChangeFeedPanel.tsx")).toContain('from "../shell/RuleDiff"');
+    expect(read("screens/PolicyChangesTab.tsx")).toContain('from "../shell/RuleDiff"');
+    // Policy > Changes and Changes > Policy rule revisions are both PolicyChangesTab
+    expect(read("screens/PolicyScreen.tsx")).toContain("<PolicyChangesTab");
+    expect(read("screens/ChangesScreen.tsx")).toContain("<PolicyChangesTab");
   });
 });

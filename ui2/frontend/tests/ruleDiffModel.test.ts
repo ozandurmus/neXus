@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   diffText, fieldLabel, formatValue, keyLabel, logSentence, pairDiffLines, summariseChanges,
   type DiffLine, type FieldChange, type KeysChange, type LogChange, type RawChange, type RefsChange, type TextChange,
-} from "../src/screens/changeDiffModel";
+} from "../src/shell/ruleDiffModel";
 
 /** Synthetic, masked-shaped data only: pseudonym-style names, RFC 5737 addresses, made-up object IDs. */
 const ID = { a: "00000000-0000-4000-8000-00000000000a", b: "00000000-0000-4000-8000-00000000000b", c: "00000000-0000-4000-8000-00000000000c" };
