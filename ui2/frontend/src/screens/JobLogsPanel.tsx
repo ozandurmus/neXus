@@ -18,7 +18,7 @@ import FormControlLabel from "@mui/material/FormControlLabel";
 import Switch from "@mui/material/Switch";
 import { useSession, type SessionInfo } from "../auth/SessionContext";
 import { formatBytes } from "../shell/bytes";
-import { StatePanel, RestrictedPanel, isRestricted } from "../shell/States";
+import { StatePanel, RestrictedPanel, VendorBadge, isRestricted } from "../shell/States";
 import { PaginationFooter } from "../shell/DataTable";
 import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
 import { StatusPill } from "../shell/StatusPill";
@@ -924,7 +924,12 @@ export function JobLogsPanel({
                       data-job-id={job.job_id}
                     >
                       <TableCell sx={{ fontWeight: 500 }}>
-                        {jobTargetLabel(job, devices)}
+                        {vendor ? (
+                          <Box sx={{ display: "inline-flex", alignItems: "center", gap: 0.75 }}>
+                            <VendorBadge vendor={vendor} size={22} />
+                            <span>{jobTargetLabel(job, devices)}</span>
+                          </Box>
+                        ) : jobTargetLabel(job, devices)}
                       </TableCell>
                       <TableCell><Presented label={jobTypeLabel(job.job_type, vendor)} raw={job.job_type} /></TableCell>
                       <TableCell>

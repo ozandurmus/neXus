@@ -222,7 +222,7 @@ describe("Operations Jobs (UI review 2026-10-18, F-11)", () => {
   }
 
   const jobRowCell = () => waitFor(() => {
-    const cell = screen.getAllByText("FW-TANGO-04").find((node) => node.tagName === "TD");
+    const cell = screen.getAllByText("FW-TANGO-04").map((node) => node.closest("td")).find((td): td is HTMLTableCellElement => td !== null);
     if (!cell) throw new Error("job row not rendered yet");
     return cell;
   });

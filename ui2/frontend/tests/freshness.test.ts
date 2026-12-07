@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  AGEING_UNTIL_MS, FRESHNESS_LABEL, FRESHNESS_ROLE, FRESH_UNDER_MS, STALE_BANNER_MIN_FRESH_SHARE,
+  AGEING_UNTIL_MS, FRESHNESS_COLOR, FRESHNESS_LABEL, FRESHNESS_ROLE, FRESH_UNDER_MS, STALE_BANNER_MIN_FRESH_SHARE,
   evidenceIsStale, freshnessOf, freshnessOfAge, inFreshnessBucket, isPastFresh, staleSentence,
 } from "../src/shell/freshness";
+import { STATUS } from "../src/shell/Charts";
 
 const NOW = new Date("2026-11-05T12:00:00Z");
 const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();
@@ -27,9 +28,11 @@ describe("the one freshness scale (UI review 2026-11-05, B1)", () => {
     expect(isPastFresh(ago(25), NOW)).toBe(true);
   });
 
-  it("gives each level one colour role and one label", () => {
-    expect(FRESHNESS_ROLE).toEqual({ fresh: "ok", ageing: "warn", stale: "bad", unknown: "unknown" });
+  it("gives each level one colour role and one label (fresh neutral, ageing/stale warn, never green or red)", () => {
+    expect(FRESHNESS_ROLE).toEqual({ fresh: "neutral", ageing: "warn", stale: "warn", unknown: "unknown" });
     expect(FRESHNESS_LABEL).toEqual({ fresh: "under 24 h", ageing: "24–72 h", stale: "over 72 h", unknown: "never read" });
+    expect(FRESHNESS_COLOR.fresh).not.toBe(STATUS.good);
+    expect(FRESHNESS_COLOR.stale).not.toBe(STATUS.critical);
   });
 
   it("files a device in the Overview's age buckets the way the server counts them", () => {

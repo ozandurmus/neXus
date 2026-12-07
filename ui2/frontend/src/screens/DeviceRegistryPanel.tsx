@@ -22,7 +22,7 @@ import { PaginationFooter } from "../shell/DataTable";
 import { SortHeaderCell, useTableSort, type SortColumn } from "../shell/tableSort";
 import { CapabilityMenu, M3Button, StatusChip } from "../shell/M3Widgets";
 import { ChangeCredentialsDialog } from "../shell/ChangeCredentialsDialog";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
+import { RestrictedPanel, StatePanel, VendorBadge, isRestricted } from "../shell/States";
 import { Stamp } from "../shell/PresentedText";
 import { Icon } from "../shell/Icon";
 import { vendorLabel } from "../shell/presenters";
@@ -296,9 +296,7 @@ const RegistryRow = memo(function RegistryRow({ device, selected, canManage, onT
         </TableCell>
       )}
       <TableCell sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-        <Typography variant="body2" title={device.vendor_hint} sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
-          {vendorLabel(device.vendor_hint)}
-        </Typography>
+        <VendorBadge vendor={device.vendor_hint} size={24} fullName />
       </TableCell>
       <TableCell sx={{ overflow: "hidden", textOverflow: "ellipsis" }}><HostnameCell device={device} /></TableCell>
       <TableCell sx={{ whiteSpace: "nowrap" }}>

@@ -43,12 +43,12 @@ export function severitySx(severity: string | null | undefined) {
 }
 
 /** A severity word as a pill drawn by the one mapping. */
-export function SeverityPill({ severity, label, dense = false, title }: {
-  readonly severity: string | null | undefined; readonly label?: string; readonly dense?: boolean; readonly title?: string;
+export function SeverityPill({ severity, label, dense = false, title, fact }: {
+  readonly severity: string | null | undefined; readonly label?: string; readonly dense?: boolean; readonly title?: string; readonly fact?: string;
 }) {
   const { tone, emphasis } = severityLook(severity);
   return (
-    <Box component="span" title={title} data-pill={tone} data-severity={String(severity ?? "UNKNOWN").toUpperCase()} data-emphasis={emphasis}
+    <Box component="span" title={title} data-pill={tone} data-severity={String(severity ?? "UNKNOWN").toUpperCase()} data-emphasis={emphasis} data-fact={fact}
       sx={{ display: "inline-flex", alignItems: "center", height: dense ? 20 : 22, px: 1, borderRadius: `${RADIUS.pill}px`, whiteSpace: "nowrap",
         fontSize: TYPE.label.fontSize, lineHeight: TYPE.label.lineHeight, fontWeight: emphasis === "plain" ? 500 : 600, ...severitySx(severity) }}>
       {label ?? String(severity ?? "UNKNOWN")}

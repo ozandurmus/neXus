@@ -8,10 +8,11 @@ import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { PRODUCT_NAME } from "../brand/product";
 import { M3Button } from "../shell/M3Widgets";
 import { PillRow, StatusPill } from "../shell/StatusPill";
+import { severityLook, severitySx } from "../shell/severity";
 import { plural } from "../shell/plural";
 import { formatStamp, relativeAge } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
-import { RADIUS, ROLE_COLORS, TYPE, UNKNOWN_HATCH, type StateRole } from "../theme/tokens";
+import { RADIUS, TYPE } from "../theme/tokens";
 import { lifecycleError } from "./LifecycleCatalogPanel";
 import {
   VULN_SCORE_FORMULA, VULN_SEVERITY_OPTIONS, matchesVulnerabilitySeverity, parseVulnSeverityParam,
@@ -160,8 +161,8 @@ export function VulnerabilityCell({ v }: { v: LifecycleVulnerabilities | null | 
   if (v.state === "EVALUATED" && count(v.affected)) {
     const notes = [count(v.affected_critical_high) ? `${count(v.affected_critical_high)} critical or high` : null, notJudged].filter(Boolean).join(" · ");
     return <Box data-vulnerability="affected" sx={{ minWidth: 180 }}><PillRow>
-      <StatusPill tone="warn" word={`${count(v.affected)} affected`} dense fact="vulnerability:affected" />
-      {count(v.affected_exploited) > 0 && <StatusPill tone="bad" word={`${count(v.affected_exploited)} exploited`} dense fact="vulnerability:exploited" />}
+      <StatusPill tone="neutral" word={`${count(v.affected)} affected`} dense fact="vulnerability:affected" />
+      {count(v.affected_exploited) > 0 && <StatusPill tone="neutral" word={`${count(v.affected_exploited)} exploited`} dense fact="vulnerability:exploited" />}
     </PillRow>{notes && caption(notes)}</Box>;
   }
   if (v.state === "EVALUATED") return <Box data-vulnerability="none-affected">
@@ -178,26 +179,26 @@ export function VulnerabilityCell({ v }: { v: LifecycleVulnerabilities | null | 
   </Box>;
 }
 
-const SCORE_LEVEL_TONE: Readonly<Record<VulnerabilityLevel, StateRole>> = {
-  "CRITICAL": "bad",
-  "HIGH-RISK": "attn",
-  "ELEVATED": "warn",
-  "LOW": "neutral",
-  "None affected": "neutral",
-  "Not evaluated": "unknown",
+const SCORE_LEVEL_SEVERITY: Readonly<Record<VulnerabilityLevel, string>> = {
+  "CRITICAL": "CRITICAL",
+  "HIGH-RISK": "HIGH",
+  "ELEVATED": "MEDIUM",
+  "LOW": "LOW",
+  "None affected": "NONE",
+  "Not evaluated": "UNKNOWN",
 };
 
 /** The Vuln score cell of the Fleet table: 0–100 score + level chip, or "Not evaluated" chip without a numeric score. */
 export function VulnScoreCell({ v }: { v: LifecycleVulnerabilities | null | undefined }) {
   const { score, level } = vulnerabilityScore(v);
-  const colors = ROLE_COLORS[SCORE_LEVEL_TONE[level]];
+  const sev = SCORE_LEVEL_SEVERITY[level];
+  const look = severityLook(sev);
   return <Box data-vuln-score={score === null ? "not-evaluated" : String(score)} sx={{ display: "inline-flex", alignItems: "center", gap: 0.75, whiteSpace: "nowrap" }}>
     {score !== null && <Typography variant="body2" component="span" data-vuln-score-value={score}
       sx={{ fontVariantNumeric: "tabular-nums", fontWeight: score > 0 ? 600 : 400 }}>{score}</Typography>}
-    <Chip size="small" label={level} data-vuln-level={level} sx={{
-      height: 20, borderRadius: `${RADIUS.pill}px`, bgcolor: colors.bg, color: colors.fg,
-      border: `1px solid ${colors.border}`, backgroundImage: colors.hatched ? UNKNOWN_HATCH : "none",
-      fontSize: TYPE.label.fontSize, lineHeight: TYPE.label.lineHeight, fontWeight: 500,
+    <Chip size="small" label={level} data-vuln-level={level} data-pill={look.tone} data-emphasis={look.emphasis} sx={{
+      height: 20, borderRadius: `${RADIUS.pill}px`, ...severitySx(sev),
+      fontSize: TYPE.label.fontSize, lineHeight: TYPE.label.lineHeight, fontWeight: look.emphasis === "plain" ? 500 : 600,
       "& .MuiChip-label": { px: 1 },
     }} />
   </Box>;
@@ -335,9 +336,9 @@ const neverLoaded = (s: LifecycleAdvisorySource) => s.age_state === "NEVER" || (
 function sourceAge(s: LifecycleAdvisorySource) {
   const days = typeof s.age_days === "number" ? `${s.age_days} d` : null;
   if (neverLoaded(s)) return <StatusPill tone="unknown" word="Never loaded" dense />;
-  if (s.age_state === "RED") return <StatusPill tone="bad" word="Older than 30 days" suffix={days} dense />;
+  if (s.age_state === "RED") return <StatusPill tone="warn" word="Older than 30 days" suffix={days} dense />;
   if (s.age_state === "AMBER") return <StatusPill tone="warn" word="Older than 7 days" suffix={days} dense />;
-  if (s.age_state === "OK") return <StatusPill tone="ok" word="Current" suffix={days} dense />;
+  if (s.age_state === "OK") return <StatusPill tone="neutral" word="Current" suffix={days} dense />;
   return <StatusPill tone="unknown" word={String(s.age_state)} suffix={days} dense />;
 }
 
@@ -401,7 +402,7 @@ function AdvisoryRow({ a, open, onToggle, exploitedKnown, onDecided }: { a: Life
       <TableCell>{a.exploited ? <StatusPill tone={affected ? "bad" : "neutral"} word="Exploited" suffix={a.exploited_since ? `since ${a.exploited_since}` : null} dense fact="advisory:exploited" />
         : <Typography variant="body2" component="span" sx={muted}>{exploitedKnown ? "—" : "Not known"}</Typography>}</TableCell>
       <TableCell>
-        {affected ? <StatusPill tone="warn" word={`${affected} affected`} dense fact="advisory:affected" />
+        {affected ? <StatusPill tone="neutral" word={`${affected} affected`} dense fact="advisory:affected" />
           : notJudged ? <StatusPill tone="unknown" word={`${notJudged} could not be judged`} dense />
           : pending ? <StatusPill tone="unknown" word={`${pending} pending confirmation`} dense fact="advisory:pending" />
           : <Typography variant="body2" component="span" sx={muted}>None affected</Typography>}

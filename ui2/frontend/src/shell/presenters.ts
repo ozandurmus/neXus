@@ -44,6 +44,39 @@ const VENDOR_LABELS: Readonly<Record<string, string>> = {
   nexus: "Nexus",
 };
 
+export type VendorBadgeKind = "cp" | "vsx" | "pan" | "asa" | "ftnt" | "rdw" | "bc" | "ibx" | "pls" | "unknown";
+
+const VENDOR_BADGE_KIND: Readonly<Record<string, VendorBadgeKind>> = {
+  check_point: "cp",
+  checkpoint: "cp",
+  cp: "cp",
+  vsx: "vsx",
+  palo_alto: "pan",
+  paloalto: "pan",
+  pan: "pan",
+  cisco_asa: "asa",
+  asa: "asa",
+  fortinet: "ftnt",
+  fortigate: "ftnt",
+  fgt: "ftnt",
+  radware: "rdw",
+  rdw: "rdw",
+  bluecoat: "bc",
+  blue_coat: "bc",
+  bc: "bc",
+  infoblox: "ibx",
+  ibx: "ibx",
+  pulse_secure: "pls",
+  pls: "pls",
+};
+
+/** Canonical swatch/monogram key for any vendor hint or backend vendor token. */
+export function vendorBadgeKind(vendor: string | null | undefined, vsx = false): VendorBadgeKind {
+  if (vsx) return "vsx";
+  const key = (vendor ?? "").trim().toLowerCase();
+  return VENDOR_BADGE_KIND[key] ?? "unknown";
+}
+
 /** The vendor's display name. An unknown id is returned as it came; an absent value is `UNKNOWN`. */
 export function vendorLabel(id: string | null | undefined): string {
   const value = (id ?? "").trim();

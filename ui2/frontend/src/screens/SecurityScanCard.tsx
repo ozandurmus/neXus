@@ -14,6 +14,7 @@ import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
 import { StatusChip } from "../shell/M3Widgets";
+import { SeverityPill } from "../shell/severity";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
 import { getSecurityScanSummary, type SecurityScanSummaryView } from "../auth/adminApi";
@@ -82,7 +83,7 @@ function FindingsTable({ rows, total }: { readonly rows: readonly FindingRow[]; 
           <TableBody>
             {visible.map((r, i) => (
               <TableRow key={`${r.tool}-${r.rule}-${r.location}-${i}`} hover>
-                <TableCell><StatusChip tone={r.severity === "MEDIUM" ? "warn" : "bad"} label={r.severity} dense /></TableCell>
+                <TableCell><SeverityPill severity={r.severity} dense /></TableCell>
                 <TableCell>{r.status}</TableCell>
                 <TableCell>{r.tool}</TableCell>
                 <TableCell sx={{ fontFamily: "monospace", fontSize: 12, overflowWrap: "anywhere", wordBreak: "break-word" }}>{r.rule}</TableCell>

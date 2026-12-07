@@ -87,11 +87,13 @@ describe("Fleet tab: the Vulnerabilities cell", () => {
     expect(within(table).getAllByRole("columnheader").map(h => h.textContent).slice(3, 6)).toEqual(["Version", "Vulnerabilities", "Vuln score"]);
 
     const exploited = rowOf(table, "FW-TANGO-04");
-    expect(within(exploited).getByText("3 affected").closest("[data-pill]")).toHaveAttribute("data-pill", "warn");
-    expect(within(exploited).getByText("2 exploited").closest("[data-pill]")).toHaveAttribute("data-pill", "bad");
+    expect(within(exploited).getByText("3 affected").closest("[data-pill]")).toHaveAttribute("data-pill", "neutral");
+    expect(within(exploited).getByText("2 exploited").closest("[data-pill]")).toHaveAttribute("data-pill", "neutral");
     expect(within(exploited).getByText("2 critical or high · 1 could not be judged")).toBeInTheDocument();
     expect(exploited.querySelector("[data-vuln-score-value]")).toHaveTextContent("97");
     expect(exploited.querySelector("[data-vuln-level]")).toHaveAttribute("data-vuln-level", "CRITICAL");
+    expect(exploited.querySelector("[data-vuln-level]")).toHaveAttribute("data-emphasis", "filled");
+    expect(exploited.querySelector("[data-vuln-level]")).toHaveAttribute("data-pill", "bad");
     expect(table.querySelectorAll('[data-pill="bad"]')).toHaveLength(1);
 
     const affected = rowOf(table, "FW-JULIET-06");
@@ -554,6 +556,7 @@ describe("Vulnerabilities tab", () => {
     expect(within(pan).getByText("4")).toBeInTheDocument();
     expect(within(pan).getByText("from 2019-01-09 to 2026-11-08")).toBeInTheDocument();
     expect(pan.querySelector("[data-pill]")).toHaveTextContent("Current · 1 d");
+    expect(pan.querySelector("[data-pill]")).toHaveAttribute("data-pill", "neutral");
     const fortinet = rowOf(table, "Fortinet");
     expect(within(fortinet).getByText("Partial").closest("[data-pill]")).toHaveAttribute("data-pill", "warn");
     expect(within(fortinet).getByText("DOCUMENT_TOO_LARGE")).toBeInTheDocument();
@@ -561,6 +564,7 @@ describe("Vulnerabilities tab", () => {
     const cisco = rowOf(table, "Cisco");
     expect(within(cisco).getByText("Failed").closest("[data-pill]")).toHaveAttribute("data-pill", "bad");
     expect(within(cisco).getByText(/Older than 30 days/).closest("[data-pill]")).toHaveTextContent("Older than 30 days · 41 d");
+    expect(within(cisco).getByText(/Older than 30 days/).closest("[data-pill]")).toHaveAttribute("data-pill", "warn");
     expect(within(table).getByText("CISA Known Exploited Vulnerabilities")).toBeInTheDocument();
     expect(screen.queryByText(/No advisory source has been loaded yet/)).toBeNull();
   });

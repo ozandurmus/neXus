@@ -134,14 +134,14 @@ export function snapshotFreshness(at: string | null | undefined, now: Date): Sna
   if (ageHours > STALE_AFTER_HOURS) return { state: "stale", label, ageHours, reason: `Snapshot is older than 24 h: ${REFRESH_SCHEDULE} has not updated it since. Everything shown describes the policy at collection time.` };
   return { state: "fresh", label, ageHours, reason: `Collected within the last 24 h; ${REFRESH_SCHEDULE} keeps it current.` };
 }
-export function freshnessColor(state: FreshnessState) { return state === "old" ? m3.error : state === "stale" ? m3.warningInk : state === "unknown" ? m3.neutralInk : undefined; }
+export function freshnessColor(state: FreshnessState) { return state === "old" || state === "stale" ? m3.warningInk : state === "unknown" ? m3.neutralInk : undefined; }
 /** The freshness chip plus, when the snapshot is stale, the visible sentence saying so; the exact UTC stamp on hover. */
 export function SnapshotFreshnessChip({ at, now, sentence = true }: { at: string | null | undefined; now: Date; sentence?: boolean }) {
   const fresh = snapshotFreshness(at, now);
   const warn = fresh.state === "stale" || fresh.state === "old";
   return <Box data-freshness={fresh.state} sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1, minWidth: 0 }}>
     <LazyTooltip title={fresh.reason}><Chip size="small" title={at ?? undefined} label={fresh.label} variant={warn ? "filled" : "outlined"}
-      color={fresh.state === "old" ? "error" : fresh.state === "stale" ? "warning" : "default"} sx={{ fontWeight: warn ? 600 : undefined }} /></LazyTooltip>
+      color={warn ? "warning" : "default"} sx={{ fontWeight: warn ? 600 : undefined }} /></LazyTooltip>
     {warn && sentence && <Typography role="status" variant="caption" sx={{ color: freshnessColor(fresh.state), fontWeight: 500 }}>{fresh.reason}</Typography>}
   </Box>;
 }

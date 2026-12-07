@@ -137,6 +137,7 @@ describe("Compliance -- UI review 2026-09-23", () => {
     expect(within(unevidenced).getByText("No evidence")).toBeInTheDocument();
     expect(within(unevidenced).queryByText("Passing")).toBeNull();
     expect(screen.getAllByRole("row")[1]).toHaveTextContent("FW-TANGO-04"); // most critical failures first
+    expect(screen.getAllByRole("row")[1].querySelector("[data-vendor]")).not.toBeNull();
     fireEvent.click(screen.getByText("FW-TANGO-04").closest("tr")!);
     expect(new URLSearchParams(window.location.search).get("device")).toBe("d1");
     expect(await screen.findByTestId("device-filter-chip")).toBeInTheDocument();
