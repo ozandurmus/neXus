@@ -474,6 +474,24 @@ print(so.classify_change(sys.stdin.read())["kind"])' "$(dirname "$OPS_DIR")" 2>/
   fi
   [ "$(cat "$cache" 2>/dev/null)" = frontend ]
 }
+# affinity_of <entry>: the batching class of the item's diff against origin/main -- shared | module | neutral
+# (module_affinity.py; module independence phase 2 step 2, PO D6 2026-12-07). Cached per branch tip. Fail closed: any error
+# is "shared", so an item whose diff cannot be read is isolated from module items instead of guessed into one. The setting
+# module_affinity_batching=0 (delivery-settings.conf) switches the rule off: every item is neutral.
+affinity_of() {
+  local br tip cache cls
+  [ "$(ops_setting module_affinity_batching 1)" = 1 ] || { echo neutral; return 0; }
+  br=$(field branch "$1"); tip=$(git -C "$REPO" rev-parse -q --verify "$br^{commit}" 2>/dev/null) || { echo shared; return 0; }
+  cache="$J/.affinity-cache/$tip"
+  if [ ! -f "$cache" ]; then
+    cls=$(python3 "$(dirname "$OPS_DIR")/module_affinity.py" lane-class --repo "$REPO" --base origin/main --branch "$br" 2>/dev/null)
+    case "$cls" in
+      shared|module|neutral) mkdir -p "$J/.affinity-cache"; echo "$cls" > "$cache";;
+      *) echo shared; return 0;;
+    esac
+  fi
+  cat "$cache" 2>/dev/null || echo shared
+}
 # lane_seq <name>: the all-time lane number G<n> of a standard lane name, else 0.
 lane_seq() { local g; g=$(printf '%s' "$1" | sed -nE 's/^[0-9]{8}-[0-9]{4}-G([0-9]+)-D[0-9]+-.*/\1/p'); echo "${g:-0}"; }
 # entry_backlog_id <entry>: backlog_id= of the ship entry, else of the lane's meta (lane-queue/done/<name>.meta).
@@ -619,12 +637,15 @@ eligible() {
   [ -e "$SQ/MAIN_RED" ] && ! grep -q '^mainfix=1' "$1" && return 1
   return 0
 }
-# select_batch <items...>: sets SEL (the entries) and SEL_MODE (express | group | single | batch). prio=1 items lead;
-# otherwise the first frontend-only item ships alone (express); a bisected group ships whole; a grouped item never
-# joins another batch.
+# select_batch <items...>: sets SEL (the entries), SEL_MODE (express | group | single | batch) and SEL_AFFINITY (shared |
+# module | neutral: the class of a plain batch). prio=1 items lead; otherwise the first frontend-only item ships alone
+# (express); a bisected group ships whole; a grouped item never joins another batch. Module affinity (PO D6 2026-12-07): a
+# plain batch never holds a shared/migration/tooling item together with a module item; the oldest eligible item fixes the
+# class (a neutral item -- documentation, bookkeeping -- rides with either), the items of the other class stay queued for
+# the next batch, in their order. The batch size and the order are otherwise unchanged.
 select_batch() {
-  local f first="" grp
-  SEL=(); SEL_MODE=batch
+  local f first="" grp cls bclass=neutral
+  SEL=(); SEL_MODE=batch; SEL_AFFINITY=neutral
   for f in "$@"; do eligible "$f" && { first=$f; break; }; done
   [ -n "$first" ] || return 0
   if ! grep -q '^prio=1' "$first"; then
@@ -640,8 +661,14 @@ select_batch() {
     eligible "$f" || continue
     [ -n "$(field group "$f")" ] && continue
     if grep -q '^single=1' "$f"; then [ ${#SEL[@]} -eq 0 ] && { SEL=("$f"); SEL_MODE=single; }; break; fi
+    cls=$(affinity_of "$f")
+    if [ "$cls" != neutral ]; then
+      [ "$bclass" != neutral ] && [ "$cls" != "$bclass" ] && continue
+      bclass=$cls
+    fi
     SEL+=("$f"); [ ${#SEL[@]} -ge "$BATCH" ] && break
   done
+  SEL_AFFINITY=$bclass
 }
 # harness_tree <entry>: the tree id of the item's harness report ("" when unreadable).
 harness_tree() {
@@ -815,6 +842,7 @@ ship_iteration() {
       else log "tree of batch/$ID differs from the harness report (main moved since the lane's base); the pretest runs"; fi
     fi
     mkdir -p "$SQ/inflight/$ID"; for f in "${ok[@]}"; do stamp_entry "$f" batch_start_at; mv "$f" "$SQ/inflight/$ID/"; done
+    [ "${SEL_MODE:-batch}" = batch ] && [ "${SEL_AFFINITY:-neutral}" != neutral ] && log "AFFINITY batch/$ID: ${SEL_AFFINITY} lanes only (module affinity batching)"
     log "SHIPPING batch/$ID: ${names[*]}${AFTER:+ (pipelined behind $(basename "$AFTER" .out | sed 's/^ship-//'))}"
     OUT=$L/ship-$ID.out; rm -f "$OUT"
     # NEXUS_SHIP_ITEMS: shipq3.sh reuses a harness PASS for the exact shipped tree (PO 2026-11-25 option A).

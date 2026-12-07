@@ -1,5 +1,6 @@
 import { SCREEN_IDS, type ScreenId } from "../src/shell/types";
 import { test, expect, visit } from "./fixtures";
+import { screenTag } from "./moduleTags";
 import type { Page } from "@playwright/test";
 
 import { SCREEN_HEADINGS as headings } from "../src/shell/tabCoverage";
@@ -118,7 +119,7 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
 }
 
 for (const screen of SCREEN_IDS) {
-  test(`${screen}: renders its screen and populated estate data without loading errors`, async ({ page, safety }) => {
+  test(`${screen}: renders its screen and populated estate data without loading errors`, screenTag(screen, true), async ({ page, safety }) => {
     await visit(page, `screen=${screen}`, headings[screen]);
     await screenHasData(page, screen, safety.checkpoint);
     if (screen === "configuration") {
@@ -127,7 +128,7 @@ for (const screen of SCREEN_IDS) {
     await safety.checkpoint();
   });
 
-  test(`${screen}: aiview visible text passes canary and Transcript checks`, async ({ page, safety }) => {
+  test(`${screen}: aiview visible text passes canary and Transcript checks`, screenTag(screen), async ({ page, safety }) => {
     await visit(page, `screen=${screen}`, headings[screen]);
     await screenHasData(page, screen, safety.checkpoint);
     await safety.checkpoint();

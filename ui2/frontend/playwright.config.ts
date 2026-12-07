@@ -8,9 +8,18 @@ import { baseURL, frontendRoot, statePath } from "./e2e/settings.mjs";
 // (Playwright removes and recreates outputDir, so it must not be a mount point).
 const outputRoot = process.env.NEXUS_E2E_OUTPUT_DIR ?? frontendRoot;
 
+// A ship narrows the quick set by module tag (module independence phase 2, step 2): NEXUS_E2E_GREP is a regular expression built by
+// tools/delivery/module_affinity.py (smoke tests, untagged tests and the tests of the touched modules). It never widens the
+// set, and the full suite ignores it, so the nightly run stays whole. An invalid expression throws here and fails the run.
+function selectionGrep(): RegExp | undefined {
+  const source = process.env.NEXUS_E2E_GREP;
+  return source && !fullMode() ? new RegExp(source) : undefined;
+}
+
 export default defineConfig({
   testDir: "./e2e",
   testMatch: fullMode() ? "**/*.spec.ts" : ["**/screens.spec.ts", "**/key-views.spec.ts"],
+  grep: selectionGrep(),
   testIgnore: "**/chassis-failover.spec.ts", // offline synthetic proof: run with playwright.chassis-local.config.ts
   globalSetup: "./e2e/global-setup.ts",
   fullyParallel: false,

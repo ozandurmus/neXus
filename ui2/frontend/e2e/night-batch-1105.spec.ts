@@ -4,14 +4,14 @@ import { test, expect, visit } from "./fixtures";
 // role (Collect menu items, Collect logs now, fleet log collection) is proven by the vitest integration tests; here
 // the aiview persona must NOT be offered those actions.
 
-test("aiview: Operations > Device health offers no fleet log collection action", async ({ page, safety }) => {
+test("aiview: Operations > Device health offers no fleet log collection action", { tag: ["@module-operations"] }, async ({ page, safety }) => {
   await visit(page, "screen=operations", "Operations");
   await page.getByRole("tablist", { name: "Operations sections" }).getByRole("tab", { name: "Device health", exact: true }).click();
   await safety.checkpoint();
   await expect(page.getByRole("button", { name: /Collect logs \(all supported devices\)/ })).toHaveCount(0);
 });
 
-test("aiview: Jobs table sorts on the server from a column header and returns to the default order", async ({ page, safety }) => {
+test("aiview: Jobs table sorts on the server from a column header and returns to the default order", { tag: ["@module-operations"] }, async ({ page, safety }) => {
   await visit(page, "screen=operations&tab=jobs", "Operations");
   const table = page.getByRole("table", { name: "Job logs" });
   await expect(table.getByRole("row").nth(1)).toBeVisible();
@@ -27,7 +27,7 @@ test("aiview: Jobs table sorts on the server from a column header and returns to
   await safety.checkpoint();
 });
 
-test("Jobs: every listed row names its target (a masked name or an explicit 'No target recorded')", async ({ page, safety }) => {
+test("Jobs: every listed row names its target (a masked name or an explicit 'No target recorded')", { tag: ["@module-operations"] }, async ({ page, safety }) => {
   await visit(page, "screen=operations&tab=jobs", "Operations");
   const rows = page.getByRole("table", { name: "Job logs" }).getByRole("row");
   await expect(rows.nth(1)).toBeVisible();
@@ -37,7 +37,7 @@ test("Jobs: every listed row names its target (a masked name or an explicit 'No 
   await safety.checkpoint();
 });
 
-test("Operations Device health and the Changes timeline reach a settled state (no endless loader)", async ({ page, safety }) => {
+test("Operations Device health and the Changes timeline reach a settled state (no endless loader)", { tag: ["@module-operations", "@module-policy"] }, async ({ page, safety }) => {
   await visit(page, "screen=operations", "Operations");
   await page.getByRole("tablist", { name: "Operations sections" }).getByRole("tab", { name: "Device health", exact: true }).click();
   await safety.checkpoint(); // waits for all reads to finish
@@ -50,7 +50,7 @@ test("Operations Device health and the Changes timeline reach a settled state (n
 
 // Scheduled jobs (2026-11-10): every signed-in role reads the family list; only Security Admin and Operation Admin are
 // offered a switch. The aiview persona must see the six families, no control, and no change reason.
-test("aiview: Administration > Scheduled jobs is read-only and withholds the change reason", async ({ page, safety }) => {
+test("aiview: Administration > Scheduled jobs is read-only and withholds the change reason", { tag: ["@module-platform-shared"] }, async ({ page, safety }) => {
   // PO 2026-11-13 amendment of F2: its own Administration page, unlocked; the old Operations and Platform addresses are
   // rewritten to this one (shell/legacyRoutes.ts).
   await visit(page, "screen=administration&tab=scheduled-jobs", "Scheduled jobs");
