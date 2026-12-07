@@ -292,3 +292,25 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     expect(table.querySelector('[data-group-key="check_point|dom-1"]')).toHaveTextContent("1 INSTALLED · 1 UNKNOWN");
   });
 });
+
+describe("Policy installation error state", () => {
+  it("shows reason and Retry, hides filters, and recovers on Retry", async () => {
+    let fail = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          fail ? new Response(JSON.stringify({}), { status: 503 }) : new Response(JSON.stringify(SAMPLE_RESPONSE), { status: 200 }),
+        ),
+      ),
+    );
+    render(<PolicyInstallMonitoringPanel />);
+    await screen.findByText("Could not load policy installation status.");
+    expect(screen.getByText(/The server answered with an error \(HTTP 503\)/)).toBeTruthy();
+    expect(screen.queryByLabelText("State filter")).toBeNull();
+    expect(screen.queryByTestId("policy-install-counts")).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("policy-install-counts")).toBeTruthy());
+  });
+});

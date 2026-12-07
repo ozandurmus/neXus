@@ -21,6 +21,8 @@ import {
 } from "../auth/adminApi";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
+import { loadFailureReason } from "../shell/loadFailure";
+import Button from "@mui/material/Button";
 import { Timestamp } from "../shell/Timestamp";
 import { vendorLabel } from "../shell/presenters";
 import { m3, MONO } from "../theme/m3Theme";
@@ -135,7 +137,7 @@ export function groupByContainer(rows: readonly PolicyInstallStatusRow[]): RowGr
     const key = `${r.vendor}|${r.container_id}`;
     let g = map.get(key);
     if (!g) {
-      g = { key, container: r.container_name || r.container_id || "—", rows: [] };
+      g = { key, container: r.container_name || r.container_id || "UNKNOWN", rows: [] };
       map.set(key, g);
     }
     g.rows.push(r);
@@ -171,7 +173,7 @@ function RowDetailDrawer({ row, onClose }: { row: PolicyInstallStatusRow | null;
           </DetailItem>
           <DetailItem label="Vendor">{vendorLabel(row.vendor)}</DetailItem>
           <DetailItem label="Container / package">
-            {row.package_name || "—"}
+            {row.package_name || "UNKNOWN"}
             {row.container_name ? <Box sx={{ color: m3.onSurfaceVar }}>{row.container_name}</Box> : null}
           </DetailItem>
           <DetailItem label="State">
@@ -181,7 +183,7 @@ function RowDetailDrawer({ row, onClose }: { row: PolicyInstallStatusRow | null;
             </Stack>
           </DetailItem>
           <DetailItem label="Installed policy name">
-            <Box sx={{ ...TYPE.mono }}>{row.policy_name ?? "—"}</Box>
+            <Box sx={{ ...TYPE.mono }}>{row.policy_name ?? "UNKNOWN"}</Box>
           </DetailItem>
           <DetailItem label="Reason (full text)">
             <Box data-testid="policy-install-drawer-reason">{row.reason}</Box>
@@ -216,6 +218,7 @@ export function PolicyInstallMonitoringPanel() {
   const [loading, setLoading] = useState<boolean>(true);
   const [error, setError] = useState<unknown>(null);
   const [selected, setSelected] = useState<PolicyInstallStatusRow | null>(null);
+  const [attempt, setAttempt] = useState<number>(0);
 
   useEffect(() => {
     let cancelled = false;
@@ -237,7 +240,7 @@ export function PolicyInstallMonitoringPanel() {
     return () => {
       cancelled = true;
     };
-  }, [vendor, stateFilter, q]);
+  }, [vendor, stateFilter, q, attempt]);
 
   const rows: readonly PolicyInstallStatusRow[] = data?.rows ?? [];
   const groups = useMemo(() => groupByContainer(rows), [rows]);
@@ -248,11 +251,11 @@ export function PolicyInstallMonitoringPanel() {
 
   // Counts are computed by the service over all vendor/search-filtered rows before the state
   // filter is applied, so they stay valid while a state filter is active. When they are not
-  // known (no data yet, failed fetch, missing key) show "–", never a false 0.
+  // known (no data yet, failed fetch, missing key) show UNKNOWN, never a false 0 or a dash.
   const counts: Partial<Record<PolicyInstallState, number>> | null = data && !error ? data.counts : null;
   const chipCount = (st: PolicyInstallState): string => {
     const n = counts?.[st];
-    return typeof n === "number" ? String(n) : "–";
+    return typeof n === "number" ? String(n) : "UNKNOWN";
   };
 
   return (
@@ -292,6 +295,7 @@ export function PolicyInstallMonitoringPanel() {
             </Typography>
           </Box>
 
+          {error ? null : (
           <Stack
             direction="row"
             spacing={1}
@@ -328,7 +332,9 @@ export function PolicyInstallMonitoringPanel() {
               </Box>
             ))}
           </Stack>
+          )}
 
+          {error ? null : (
           <Stack direction="row" spacing={1.5} useFlexGap flexWrap="wrap" alignItems="center">
             <TextField
               select
@@ -353,6 +359,7 @@ export function PolicyInstallMonitoringPanel() {
               value={stateFilter}
               onChange={(e) => setStateFilter(e.target.value)}
               SelectProps={{ displayEmpty: true }}
+              InputLabelProps={{ shrink: true }}
               inputProps={{ "aria-label": "State filter" }}
               sx={{ minWidth: 180 }}
             >
@@ -374,11 +381,17 @@ export function PolicyInstallMonitoringPanel() {
               sx={{ minWidth: 260, flexGrow: 1 }}
             />
           </Stack>
+          )}
         </Stack>
       </Card>
 
       {error ? (
-        <StatePanel variant="error" title="Could not load policy installation status." />
+        <StatePanel
+          variant="error"
+          title="Could not load policy installation status."
+          body={loadFailureReason(error)}
+          action={<Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
+        />
       ) : loading && !data ? (
         <StatePanel variant="empty" title="Loading policy installation status…" />
       ) : rows.length === 0 ? (
@@ -458,7 +471,7 @@ export function PolicyInstallMonitoringPanel() {
                         <TableCell>{vendorLabel(row.vendor)}</TableCell>
                         <TableCell>
                           <Typography sx={{ ...TYPE.body, fontWeight: 600, color: m3.onSurface }}>
-                            {row.package_name || "—"}
+                            {row.package_name || "UNKNOWN"}
                           </Typography>
                           {row.container_name ? (
                             <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>{row.container_name}</Typography>
@@ -472,9 +485,9 @@ export function PolicyInstallMonitoringPanel() {
                             ) : null}
                           </Stack>
                         </TableCell>
-                        <TableCell sx={{ ...TYPE.mono }}>{row.policy_name ?? "—"}</TableCell>
-                        <TableCell>{row.installed_at ? <Timestamp at={row.installed_at} stacked /> : "—"}</TableCell>
-                        <TableCell>{row.last_change_at ? <Timestamp at={row.last_change_at} stacked /> : "—"}</TableCell>
+                        <TableCell sx={{ ...TYPE.mono }}>{row.policy_name ?? "UNKNOWN"}</TableCell>
+                        <TableCell>{row.installed_at ? <Timestamp at={row.installed_at} stacked /> : "UNKNOWN"}</TableCell>
+                        <TableCell>{row.last_change_at ? <Timestamp at={row.last_change_at} stacked /> : "UNKNOWN"}</TableCell>
                         <TableCell title={row.reason}>
                           <Typography
                             title={row.reason}

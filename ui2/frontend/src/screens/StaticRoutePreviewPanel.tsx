@@ -21,6 +21,8 @@ import {
 import { M3Button } from "../shell/M3Widgets";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
+import { loadFailureReason } from "../shell/loadFailure";
+import Button from "@mui/material/Button";
 import { Timestamp } from "../shell/Timestamp";
 import { vendorLabel } from "../shell/presenters";
 import { m3, MONO } from "../theme/m3Theme";
@@ -59,6 +61,7 @@ export function StaticRoutePreviewPanel() {
   const [activePreview, setActivePreview] = useState<StaticRoutePreviewRecord | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [loadError, setLoadError] = useState<unknown>(null);
+  const [attempt, setAttempt] = useState<number>(0);
 
   // Form state
   const [unitId, setUnitId] = useState<string>("");
@@ -111,7 +114,7 @@ export function StaticRoutePreviewPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [attempt]);
 
   // Poll active preview while QUEUED or RUNNING
   useEffect(() => {
@@ -231,8 +234,9 @@ export function StaticRoutePreviewPanel() {
     return (
       <StatePanel
         variant="error"
-        title="Static routes preview could not be loaded"
-        body="The server did not return the static-route preview state."
+        title="Static routes could not be loaded"
+        body={loadFailureReason(loadError)}
+        action={<Button onClick={() => setAttempt((n) => n + 1)}>Retry</Button>}
       />
     );
   }
