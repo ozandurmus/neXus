@@ -152,6 +152,9 @@ final class NexusSessionCli {
         System.out.println("  log-retention                                  what the log detection keeps: per table the rows, the oldest day, the last retention pass and the rows it removed (counts only)");
         System.out.println("  log-finding-ack <id> [note]                    operation_admin and above: acknowledge a finding (audited; raised again on a rise or later evidence)");
         LogSuppressionCli.printUsage();
+        EventTriggerCli.printUsage();
+        EventTriggerRetentionCli.printUsage();
+        EventTriggerPilotCli.printUsage();
         System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, lines per day, chronic share, active suppressions, reclassified mark); default 100, at most 500");
@@ -389,6 +392,11 @@ final class NexusSessionCli {
                     yield print(call("POST", LOG_FINDINGS + "/" + opaque(args[1]) + "/acknowledge", json(body)));
                 }
                 case "log-suppress", "log-suppressions", "log-unsuppress" -> new LogSuppressionCli(this).run(args);
+                case "event-trigger-status", "event-trigger-receiver", "event-trigger-source-add", "event-trigger-source-remove",
+                        "event-trigger-kill-switch", "event-trigger-limits", "event-trigger-limits-set" -> new EventTriggerCli(this).run(args);
+                case "event-trigger-event-retention", "event-trigger-event-retention-set" -> new EventTriggerRetentionCli(this).run(args);
+                case "event-trigger-pilot", "event-trigger-counter-retention", "event-trigger-counter-retention-set"
+                        -> new EventTriggerPilotCli(this).run(args);
                 case "log-coverage" -> {
                     require(args, 2, "log-coverage <deviceId>");
                     yield print(call("GET", LOG_FINDINGS + "/coverage?device_id=" + java.net.URLEncoder.encode(opaque(args[1]), StandardCharsets.UTF_8), null));

@@ -271,6 +271,16 @@ public final class DirectSyslogReceiver {
         return new SourceCounters(sourceId, counters.counts, counters.lastFrameAt, counters.lastAcceptedAt);
     }
 
+    /** Counters of every source that sent at least one frame since the receiver started, by opaque source id (read-only copy). */
+    public synchronized Map<String, SourceCounters> allSourceCounters() {
+        Map<String, SourceCounters> all = new LinkedHashMap<>();
+        for (Map.Entry<String, MutableCounters> entry : countersBySource.entrySet()) {
+            MutableCounters counters = entry.getValue();
+            all.put(entry.getKey(), new SourceCounters(entry.getKey(), counters.counts, counters.lastFrameAt, counters.lastAcceptedAt));
+        }
+        return Collections.unmodifiableMap(all);
+    }
+
     /** Counts of frames from senders that are not enrolled (no address is kept). */
     public synchronized Map<ReceiveOutcome, Long> unenrolledCounts() {
         return copyOf(unenrolledCounts);

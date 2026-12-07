@@ -9,6 +9,7 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorPro
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusResponse.SourceRow;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusResponse.Traffic;
 import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource.SourceStatus;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.SyslogListenerSettings;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import java.time.Clock;
 import java.time.Instant;
@@ -49,6 +50,9 @@ public final class EventTriggerStatusService {
             "The scheduled collection at 00:00, 06:00, 12:00 and 18:00 (Europe/Istanbul) remains the fallback: "
                     + "an event only starts an earlier collection and never replaces a scheduled one.";
 
+    /** Said with every scope: the scope only remembers a running debounce, it starts no collection. */
+    public static final String SCOPE_NOTE = "no collection is started by this build";
+
     private static final String SOURCE_TOKEN_KIND = "EVSRC";
 
     private final Supplier<SettingsSnapshot> settings;
@@ -71,6 +75,14 @@ public final class EventTriggerStatusService {
      * @param masked true for the {@code aiview} persona: unit and source names leave as pseudonyms and tokens
      */
     public EventTriggerStatusResponse status(boolean masked) {
+        return status(masked, false);
+    }
+
+    /**
+     * @param mayWrite whether this session may change the receiver and the kill switch, decided by the caller with the check the
+     *                 write routes make
+     */
+    public EventTriggerStatusResponse status(boolean masked, boolean mayWrite) {
         Instant now = clock.instant();
 
         Summary killSwitch = EventTriggerKillSwitchSummarizer.summarize(
@@ -80,6 +92,7 @@ public final class EventTriggerStatusService {
         List<SourceStatus> sources = List.of();
         List<UnitActivity> units = List.of();
         Optional<EventTriggerStatusSource.TrafficCounters> traffic = Optional.empty();
+        EventTriggerStatusResponse.Receiver receiver = null;
         try {
             sources = nullToEmpty(source.sources());
             units = nullToEmpty(source.units());
@@ -93,21 +106,20 @@ public final class EventTriggerStatusService {
             units = List.of();
             traffic = Optional.empty();
         }
+        try {
+            receiver = toReceiver(source.receiver(), mayWrite && !masked);
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] receiver state unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); reporting UNKNOWN");
+            receiver = null;
+        }
 
         boolean configured = sourceStatusAvailable && (!sources.isEmpty() || !units.isEmpty());
         String emptyState = sourceStatusAvailable && !configured ? NO_EVENT_SOURCE_MESSAGE : null;
 
         List<SourceRow> sourceRows = new ArrayList<>(sources.size());
         for (SourceStatus status : sources) {
-            String liveness = EventSourceLiveness.derive(status, now);
-            sourceRows.add(new SourceRow(
-                    sourceRef(status.sourceId(), masked),
-                    vendorOrUnknown(status.vendor()),
-                    status.transport() == null ? "UNKNOWN" : status.transport().name(),
-                    liveness,
-                    "CONNECTED".equals(liveness) || "HEARTBEAT_OK".equals(liveness),
-                    status.lastEventAt(),
-                    status.lastHeartbeatAt()));
+            sourceRows.add(toSourceRow(status, now, masked));
         }
         sourceRows.sort(Comparator.comparing(SourceRow::livenessHealthy)
                 .thenComparing(SourceRow::sourceRef));
@@ -139,7 +151,81 @@ public final class EventTriggerStatusService {
                 sourcesMore,
                 shown,
                 unitsMore,
-                traffic.map(EventTriggerStatusService::toTraffic).orElse(null));
+                traffic.map(EventTriggerStatusService::toTraffic).orElse(null),
+                receiver);
+    }
+
+    /** The row of one enrolled source by id (an operator's own id, never masked here); empty when it is not enrolled or unreadable. */
+    public Optional<SourceRow> sourceRow(String sourceId, boolean masked) {
+        try {
+            for (SourceStatus status : nullToEmpty(source.sources())) {
+                if (status.sourceId().equals(sourceId)) {
+                    return Optional.of(toSourceRow(status, clock.instant(), masked));
+                }
+            }
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] event source status unreadable ("
+                    + unreadable.getClass().getSimpleName() + ")");
+        }
+        return Optional.empty();
+    }
+
+    /** The receiver object of the status body, built from the receiver state; {@code null} when it cannot be read. */
+    public EventTriggerStatusResponse.Receiver receiver(boolean mayWrite) {
+        try {
+            return toReceiver(source.receiver(), mayWrite);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
+    }
+
+    private SourceRow toSourceRow(SourceStatus status, Instant now, boolean masked) {
+        String liveness = EventSourceLiveness.derive(status, now);
+        return new SourceRow(
+                sourceRef(status.sourceId(), masked),
+                vendorOrUnknown(status.vendor()),
+                status.transport() == null ? "UNKNOWN" : status.transport().name(),
+                liveness,
+                "CONNECTED".equals(liveness) || "HEARTBEAT_OK".equals(liveness),
+                status.lastEventAt(),
+                status.lastHeartbeatAt(),
+                maskLabel(status.domainLabel(), masked),
+                status.countsSinceStart(),
+                status.durable() == null ? null : status.durable().eventsStored24h(),
+                toScope(status.durable()));
+    }
+
+    /** The scope word of a source: UNKNOWN (with its reason) when the durable store was not readable, never IDLE. */
+    private static EventTriggerStatusResponse.Scope toScope(EventTriggerStatusSource.DurableEvidence durable) {
+        if (durable == null) {
+            return null;
+        }
+        if (durable.unknownReason() != null || durable.scope() == null) {
+            return new EventTriggerStatusResponse.Scope(
+                    "UNKNOWN", null, null, SCOPE_NOTE, durable.unknownReason() == null ? "STORE_UNREADABLE" : durable.unknownReason());
+        }
+        EventTriggerStatusSource.ScopeView scope = durable.scope();
+        return new EventTriggerStatusResponse.Scope(scope.state(), scope.triggerDueAt(), scope.maxDueAt(), SCOPE_NOTE, null);
+    }
+
+    private String maskLabel(String label, boolean masked) {
+        if (label == null || !masked) {
+            return label;
+        }
+        return pseudonymizer.maskDomainName(label);
+    }
+
+    private static EventTriggerStatusResponse.Receiver toReceiver(EventTriggerStatusSource.ReceiverState state, boolean mayWrite) {
+        if (state == null) {
+            return null;
+        }
+        List<String> warnings = state.configuredPort() != null
+                && state.configuredPort() < SyslogListenerSettings.FIRST_UNPRIVILEGED_PORT
+                ? List.of(SyslogListenerSettings.Warning.PRIVILEGED_PORT.name()) : List.of();
+        return new EventTriggerStatusResponse.Receiver(
+                new EventTriggerStatusResponse.ListenerSetting(state.configuredTransport(), state.configuredPort()),
+                new EventTriggerStatusResponse.ListenerSetting(state.effectiveTransport(), state.effectivePort()),
+                state.listening(), state.problem(), warnings, mayWrite);
     }
 
     private SettingsSnapshot readSettings() {

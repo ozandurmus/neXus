@@ -1,0 +1,178 @@
+package com.securityexpert.nexus.ui2.persistence.eventtrigger;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.OffsetDateTime;
+import java.time.ZoneOffset;
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+import org.jooq.DSLContext;
+import org.jooq.Record;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.DeferReason;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.MatchResult;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.ScopeState;
+
+/**
+ * jOOQ-backed {@link EventIntakeEventStore} ({@code policy_change_event}, {@code event_trigger_scope}; V323).
+ *
+ * <p>One event is one transaction: the 24-hour duplicate rule, the lock of the source's scope row, the pure
+ * {@link EventTriggerScopeStateMachine} transition and the event row, so a pod restart never loses or repeats a debounce
+ * window. Neither table has an audit trigger: both hold derived evidence written as a system actor and never carry an address, a
+ * label or a line. The scope row is written only for a successful policy install while the kill switch is open; the unique
+ * index on the dedupe key is the backstop for two pods recording the same event at once.</p>
+ */
+public final class JooqEventIntakeEventRepository implements EventIntakeEventStore {
+
+    /** A key stored for the same source this long before the new receive time makes the new event a duplicate (design 4.1). */
+    static final Duration DUPLICATE_WINDOW = Duration.ofHours(24);
+
+    private static final String SCOPE_COLUMNS =
+            "dirty, first_event_at, last_event_at, last_event_id, trigger_due_at, max_due_at, defer_reason";
+
+    private final TransactionBoundary transactions;
+
+    public JooqEventIntakeEventRepository(TransactionBoundary transactions) {
+        this.transactions = Objects.requireNonNull(transactions, "transactions");
+    }
+
+    @Override
+    public Stored record(EventRecord event, KillSwitchState killSwitch) {
+        Objects.requireNonNull(event, "event");
+        Objects.requireNonNull(killSwitch, "killSwitch");
+        UUID eventId = UUID.randomUUID();
+        return transactions.inTransaction(dsl -> store(dsl, event, killSwitch, eventId));
+    }
+
+    private Stored store(DSLContext dsl, EventRecord event, KillSwitchState killSwitch, UUID eventId) {
+        Instant receivedAt = event.receivedAt();
+        OffsetDateTime at = receivedAt.atOffset(ZoneOffset.UTC);
+        LocalDate bucket = at.toLocalDate();
+        String key = event.dedupeKey();
+
+        if (key != null && dsl.fetchOptional(
+                "select 1 from policy_change_event where event_source_id = {0} and dedupe_key = {1} "
+                        + "and dedupe_bucket between {2}::date and {3}::date and received_at >= {4}::timestamptz",
+                event.sourceId(), key, bucket.minusDays(1), bucket, at.minus(DUPLICATE_WINDOW)).isPresent()) {
+            return Stored.duplicateEvent();
+        }
+
+        TriggerOutcome outcome;
+        ScopeState next = null;
+        if (!(SCOPING_EVENT_CLASS.equals(event.eventClass()) && SCOPING_EVENT_OUTCOME.equals(event.eventOutcome()))) {
+            // Not an explicit successful install: evidence only, the scope is never touched.
+            outcome = FAILED_EVENT_OUTCOME.equals(event.eventOutcome())
+                    ? TriggerOutcome.NOT_TRIGGERED_FAILED_INSTALL : TriggerOutcome.NOT_TRIGGERED_OUTCOME_UNKNOWN;
+        } else if (!killSwitch.isOpen()) {
+            // The pure transition decides the word; nothing is stored in the scope while the switch is not open.
+            outcome = TriggerOutcome.valueOf(EventTriggerScopeStateMachine
+                    .onMatchEvent(ScopeState.idle(), eventId.toString(), receivedAt, killSwitch).outcome().name());
+        } else {
+            ScopeState current = lockScope(dsl, event.sourceId());
+            MatchResult match = EventTriggerScopeStateMachine.onMatchEvent(current, eventId.toString(), receivedAt, killSwitch);
+            outcome = TriggerOutcome.valueOf(match.outcome().name());
+            next = match.state();
+        }
+
+        int inserted = dsl.execute(
+                "insert into policy_change_event (event_id, event_source_id, vendor, event_class, event_outcome, received_at, "
+                        + "dedupe_bucket, dedupe_key, trigger_outcome) values ({0}, {1}, {2}, {3}, {4}, {5}::timestamptz, {6}::date, {7}, {8}) "
+                        + "on conflict do nothing",
+                eventId, event.sourceId(), event.vendor(), event.eventClass(), event.eventOutcome(), at, bucket, key, outcome.name());
+        if (inserted == 0) {
+            // Another pod stored the same key in the same UTC day between the check and the insert; nothing else changes.
+            return Stored.duplicateEvent();
+        }
+        if (next != null) {
+            dsl.execute(
+                    "update event_trigger_scope set dirty = {0}, first_event_at = {1}::timestamptz, last_event_at = {2}::timestamptz, "
+                            + "last_event_id = {3}::uuid, trigger_due_at = {4}::timestamptz, max_due_at = {5}::timestamptz, "
+                            + "defer_reason = {6} where scope_kind = {7} and scope_ref = {8}",
+                    next.dirty(), time(next.firstEventAt()), time(next.lastEventAt()), next.lastEventId(),
+                    time(next.triggerDueAt()), time(next.maxDueAt()), next.deferReason() == null ? null : next.deferReason().name(),
+                    SCOPE_KIND_EVENT_SOURCE, event.sourceId());
+        }
+        return new Stored(false, eventId, outcome);
+    }
+
+    /** Creates an idle scope when none exists, locks it and returns its state (job columns belong to a later lane). */
+    private static ScopeState lockScope(DSLContext dsl, String sourceId) {
+        dsl.execute("insert into event_trigger_scope (scope_kind, scope_ref, dirty) values ({0}, {1}, false) on conflict do nothing",
+                SCOPE_KIND_EVENT_SOURCE, sourceId);
+        Record row = dsl.fetchOne("select " + SCOPE_COLUMNS + " from event_trigger_scope where scope_kind = {0} and scope_ref = {1} for update",
+                SCOPE_KIND_EVENT_SOURCE, sourceId);
+        UUID lastEventId = row.get("last_event_id", UUID.class);
+        String deferWord = row.get("defer_reason", String.class);
+        return new ScopeState(
+                instant(row, "first_event_at"),
+                instant(row, "last_event_at"),
+                lastEventId == null ? null : lastEventId.toString(),
+                instant(row, "trigger_due_at"),
+                instant(row, "max_due_at"),
+                Boolean.TRUE.equals(row.get("dirty", Boolean.class)),
+                null,
+                null,
+                deferWord == null ? null : DeferReason.valueOf(deferWord),
+                null,
+                null,
+                0);
+    }
+
+    @Override
+    public Map<String, SourceSummary> summaries(Instant now) {
+        Objects.requireNonNull(now, "now");
+        return transactions.inTransaction(dsl -> {
+            Map<String, ScopeRow> scopes = new LinkedHashMap<>();
+            dsl.fetch("select scope_ref, " + SCOPE_COLUMNS + " from event_trigger_scope where scope_kind = {0}", SCOPE_KIND_EVENT_SOURCE)
+                    .forEach(r -> scopes.put(r.get("scope_ref", String.class), new ScopeRow(
+                            Boolean.TRUE.equals(r.get("dirty", Boolean.class)),
+                            instant(r, "first_event_at"), instant(r, "last_event_at"),
+                            instant(r, "trigger_due_at"), instant(r, "max_due_at"), r.get("defer_reason", String.class))));
+            Map<String, SourceSummary> summaries = new LinkedHashMap<>();
+            dsl.fetch("select event_source_id, count(*) filter (where received_at >= {0}::timestamptz) as stored_24h, "
+                            + "max(received_at) as newest from policy_change_event group by event_source_id",
+                    now.minus(Duration.ofHours(24)).atOffset(ZoneOffset.UTC))
+                    .forEach(r -> {
+                        String sourceId = r.get("event_source_id", String.class);
+                        summaries.put(sourceId, new SourceSummary(sourceId, r.get("stored_24h", Long.class),
+                                instant(r, "newest"), scopes.remove(sourceId)));
+                    });
+            scopes.forEach((sourceId, scope) -> summaries.put(sourceId, new SourceSummary(sourceId, 0L, null, scope)));
+            return summaries;
+        });
+    }
+
+    @Override
+    public int deleteEventsBefore(Instant cutoff, int limit) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        return transactions.inTransaction(dsl -> dsl.execute(
+                "delete from policy_change_event where event_id in (select event_id from policy_change_event "
+                        + "where received_at < {0}::timestamptz order by received_at limit {1})",
+                cutoff.atOffset(ZoneOffset.UTC), limit));
+    }
+
+    @Override
+    public int deleteIdleScopesBefore(Instant cutoff, int limit) {
+        Objects.requireNonNull(cutoff, "cutoff");
+        return transactions.inTransaction(dsl -> dsl.execute(
+                "delete from event_trigger_scope where (scope_kind, scope_ref) in (select scope_kind, scope_ref from event_trigger_scope "
+                        + "where dirty = false and last_event_at < {0}::timestamptz order by last_event_at limit {1})",
+                cutoff.atOffset(ZoneOffset.UTC), limit));
+    }
+
+    private static OffsetDateTime time(Instant instant) {
+        return instant == null ? null : instant.atOffset(ZoneOffset.UTC);
+    }
+
+    private static Instant instant(Record row, String column) {
+        OffsetDateTime value = row.get(column, OffsetDateTime.class);
+        return value == null ? null : value.toInstant();
+    }
+}

@@ -9,7 +9,10 @@
 #                       appended (base = the lane's branch, repair_of=<lane>); a second failure (the meta carries
 #                       repair_of=) is held for the PO session (ship-queue/held, harness=FAIL)
 #   12 CONFLICT      -> queued as usual (harness=CONFLICT): the ship runner's port path handles it
-#   20 HELD_FOR_PO   -> ship-queue/held with the reason (two infrastructure deaths in a row: logged as ALERT, carrier named)
+#   20 HELD_FOR_PO   -> ship-queue/held with the reason (two infrastructure deaths in a row: logged as ALERT, carrier named);
+#                       a lane held ONLY for guarded_paths whose diff passes the five rules of PO decision 2026-12-06
+#                       (tools/delivery/guarded_auto_release.py prints RELEASE) goes to the ship queue itself with
+#                       allow_paths=1 and an approved= line (gate_auto_release); a HOLD logs the checker's reasons
 #   30 NO_CHANGE     -> nothing to ship
 #   50 harness error -> retried once, then queued with harness=ERROR (the ship pretest still runs; never blocks on us)
 #   other            -> queued with harness=ERROR (same: the pretest gates it)
@@ -23,7 +26,7 @@
 # Versioned copy (tools/delivery/ops) of the live 2026-11-25 script; paths come from ops_lib.sh. Differences: the ship
 # entry keeps review_returned=1 (a returned review is reviewed again), and the file only defines functions when sourced.
 # Test seams: NEXUS_LANE_HARNESS (the harness script; default: the lane worktree's own tools/delivery/lane_harness.py),
-# NEXUS_HARNESS_LOCK_WAIT_S (lock poll interval, default 15).
+# NEXUS_HARNESS_LOCK_WAIT_S (lock poll interval, default 15), NEXUS_GUARDED_AUTO_RELEASE (checker path), NEXUS_GUARDED_BASE_REF.
 . "$(dirname "${BASH_SOURCE[0]}")/ops_lib.sh"
 Q=$OPS_STATE/lane-queue; SQ=$OPS_STATE/ship-queue; L=$OPS_STATE/logs; REPO=$OPS_REPO
 GATE_LOCK=$OPS_STATE/.harness-lock
@@ -126,6 +129,22 @@ gate_ship_entry() {
     echo "harness=$tag"; echo "harness_report=$report"; echo "queued_at=$q"; echo "harness_done_at=$(ops_now)"; } > "$dir/$n.ship"
 }
 
+# gate_auto_release <name> <worktree> <report>: PO decision 2026-12-06 (docs/design/PO_DECISION_RECORD_2026_12_06_GUARDED_PATH_
+# AUTO_RELEASE.md, "Otomatik birak"). Prints the checker's one line (RELEASE ... / HOLD <reasons>) and returns 0 only on
+# RELEASE. The checker is the trusted copy that sits next to these scripts (or the ship checkout's), never the lane's own
+# copy (a lane must not edit the rules that release it); an unavailable checker, an unreadable report or any error is a HOLD.
+# NEXUS_GUARDED_AUTO_RELEASE overrides the checker path (test seam); NEXUS_GUARDED_BASE_REF the base (default origin/main).
+gate_auto_release() {
+  local wt=$2 report=$3 checker out
+  for checker in "${NEXUS_GUARDED_AUTO_RELEASE:-}" "$OPS_DIR/../guarded_auto_release.py" "$REPO/tools/delivery/guarded_auto_release.py"; do
+    [ -n "$checker" ] && [ -f "$checker" ] && break; checker=""
+  done
+  [ -n "$checker" ] || { echo "HOLD checker not found"; return 1; }
+  # Only a last line that starts with RELEASE releases (the checker prints RELEASE only together with exit 0).
+  out=$(python3 "$checker" --report "$report" --worktree "$wt" --base-ref "${NEXUS_GUARDED_BASE_REF:-origin/main}" 2>&1 | tail -1)
+  case "$out" in RELEASE\ rules:*) echo "$out"; return 0;; *) echo "${out:-HOLD checker printed nothing}" | cut -c1-400; return 1;; esac
+}
+
 # gate_failed_checks <report>: "- <check>: <detail>" plus bounded output_tail for every failed or errored check of the report.
 gate_failed_checks() {
   python3 -c "import json,sys
@@ -185,7 +204,7 @@ gate_repair() {
 
 # gate_main <name>: run the harness on a finished lane and act on its typed exit code.
 gate_main() {
-  local n=$1 wt meta report t0 rc secs tag fails alert
+  local n=$1 wt meta report t0 rc secs tag fails alert verdict
   wt=$OPS_CODO/nexus-q-$n; meta=$Q/done/$n.meta; [ -e "$meta" ] || meta=$Q/started/$n.meta
   mkdir -p "$L" "$SQ"
   gate_lock "$wt"; trap gate_unlock EXIT
@@ -211,10 +230,21 @@ gate_main() {
         glog "ALERT HARNESS FAIL $n: no brief for a repair turn -> held for PO session"
       fi;;
     20)
-      gate_ship_entry "$n" "$meta" HELD "$report" "$SQ/held"
       alert=$(gate_infra_alert "$report")
-      if [ -n "$alert" ]; then glog "ALERT HARNESS INFRA $n in ${secs}s -> held for PO session: $alert"
-      else glog "HARNESS HELD $n in ${secs}s -> held for PO session: $(tail -3 "$L/harness-$n.out" 2>/dev/null | tr '\n' ' ' | cut -c1-200)"; fi;;
+      if [ -n "$alert" ]; then
+        gate_ship_entry "$n" "$meta" HELD "$report" "$SQ/held"
+        glog "ALERT HARNESS INFRA $n in ${secs}s -> held for PO session: $alert"
+      elif verdict=$(gate_auto_release "$n" "$wt" "$report"); then
+        # PO decision 2026-12-06: the one place besides the orchestrator that writes allow_paths/approved on a ship record,
+        # and only for a lane held solely for guarded_paths that passed the checker's five rules.
+        gate_ship_entry "$n" "$meta" HELD "$report" "$SQ"
+        { echo "allow_paths=1"; echo "approved=auto-guarded-release 2026-12-06 rules:$(echo "$verdict" | sed -n 's/^RELEASE rules:\([^ ]*\).*/\1/p')"; } >> "$SQ/$n.ship"
+        glog "HARNESS AUTO-RELEASED $n (guarded paths: $(echo "$verdict" | sed -n 's/.* guarded:\([0-9]*\).*/\1/p')) in ${secs}s -> ship-queued"
+        gate_tier_b "$n" || true
+      else
+        gate_ship_entry "$n" "$meta" HELD "$report" "$SQ/held"
+        glog "HARNESS HELD $n in ${secs}s -> held for PO session: $(tail -3 "$L/harness-$n.out" 2>/dev/null | tr '\n' ' ' | cut -c1-200) | auto-release: $verdict"
+      fi;;
     30) glog "HARNESS NO_CHANGE $n: nothing to ship";;
     *)  # The live script skipped the tier B review here; an unexpected harness exit must not bypass it.
         gate_ship_entry "$n" "$meta" ERROR "$report" "$SQ"; gate_tier_b "$n"

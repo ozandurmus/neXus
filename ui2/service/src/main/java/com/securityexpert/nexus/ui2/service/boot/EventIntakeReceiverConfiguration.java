@@ -1,0 +1,120 @@
+package com.securityexpert.nexus.ui2.service.boot;
+
+import java.time.Clock;
+import java.util.function.Supplier;
+
+import org.springframework.beans.factory.ObjectProvider;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeLimitStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeReceiverStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventTriggerSettingsStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeLimitRepository;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventIntakeReceiverRepository;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.JooqEventTriggerSettingsRepository;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiverRuntime;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.InMemoryCountingIntakeSink;
+import com.securityexpert.nexus.ui2.service.eventtrigger.DirectSyslogEventTriggerStatusSource;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverLimitsService;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverService;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventIntakeReceiverSync;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerSettingsService;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerStatusSource;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerWriteGuard;
+import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
+
+/**
+ * Wiring of the direct Check Point syslog receiver, its stored setting and sources, and the kill-switch store
+ * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} sections 2 and 2.1).
+ *
+ * <p>Nothing listens until a {@code security_admin} stores a transport and a port; the kill switch stays as seeded (OFF) and
+ * nothing here submits a job. The default intake sink only counts in memory; any other {@link IntakeSink} bean (a later durable
+ * sink) is used instead of it. The dedupe key is derived from the installation's HMAC key; with no usable key the receiver
+ * never binds ({@code DEDUPE_KEY_MISSING}), and no default key exists.</p>
+ */
+@Configuration(proxyBeanMethods = false)
+public class EventIntakeReceiverConfiguration {
+
+    @Bean
+    public EventIntakeReceiverStore eventIntakeReceiverStore(TransactionBoundary transactions) {
+        return new JooqEventIntakeReceiverRepository(transactions);
+    }
+
+    @Bean
+    public EventTriggerSettingsStore eventTriggerSettingsStore(TransactionBoundary transactions) {
+        return new JooqEventTriggerSettingsRepository(transactions);
+    }
+
+    @Bean
+    public EventTriggerSettingsService eventTriggerSettingsService(EventTriggerSettingsStore store, RbacEvaluator rbac) {
+        return new EventTriggerSettingsService(store, EventTriggerSettingsService.SecurityAdminCheck.of(rbac));
+    }
+
+    /** The kill-switch snapshot the status view reads (the unreadable snapshot when the store fails: fail-closed). */
+    @Bean
+    public Supplier<SettingsSnapshot> eventTriggerSettingsSnapshot(EventTriggerSettingsService settings) {
+        return settings::load;
+    }
+
+    /** The default sink: counts in memory and records nothing durable. Replaced by any other {@link IntakeSink} bean. */
+    @Bean
+    public InMemoryCountingIntakeSink defaultDirectSyslogIntakeSink() {
+        return new InMemoryCountingIntakeSink();
+    }
+
+    @Bean(destroyMethod = "close")
+    public DirectSyslogReceiverRuntime directSyslogReceiverRuntime(
+            ObjectProvider<Clock> clock,
+            ObjectProvider<HmacKeyProvider> keys,
+            ObjectProvider<IntakeSink> sinks,
+            InMemoryCountingIntakeSink defaultSink) {
+        HmacKeyProvider provider = keys.getIfAvailable();
+        byte[] installationKey = provider == null ? null : provider.getSecretKey();
+        IntakeSink sink = sinks.orderedStream()
+                .filter(candidate -> candidate != defaultSink)
+                .findFirst()
+                .orElse(defaultSink);
+        return DirectSyslogReceiverRuntime.create(clock.getIfAvailable(Clock::systemUTC), installationKey, sink, null);
+    }
+
+    @Bean
+    public EventIntakeReceiverService eventIntakeReceiverService(EventIntakeReceiverStore store, DirectSyslogReceiverRuntime runtime) {
+        return new EventIntakeReceiverService(store, runtime);
+    }
+
+    @Bean
+    public EventIntakeLimitStore eventIntakeLimitStore(TransactionBoundary transactions) {
+        return new JooqEventIntakeLimitRepository(transactions);
+    }
+
+    /** The receiver's rate caps (per-source and global rate and burst): stored, tighten-only, applied without a restart. */
+    @Bean
+    public EventIntakeReceiverLimitsService eventIntakeReceiverLimitsService(EventIntakeLimitStore store,
+            DirectSyslogReceiverRuntime runtime) {
+        return new EventIntakeReceiverLimitsService(store, runtime);
+    }
+
+    @Bean(initMethod = "start", destroyMethod = "close")
+    public EventIntakeReceiverSync eventIntakeReceiverSync(EventIntakeReceiverService service,
+            EventIntakeReceiverLimitsService limits) {
+        return new EventIntakeReceiverSync(service, limits);
+    }
+
+    @Bean
+    public EventTriggerStatusSource directSyslogEventTriggerStatusSource(
+            EventIntakeReceiverService service, ObjectProvider<Clock> clock, ObjectProvider<EventIntakeEventStore> events) {
+        return new DirectSyslogEventTriggerStatusSource(service, clock.getIfAvailable(Clock::systemUTC), events.getIfAvailable());
+    }
+
+    @Bean
+    public EventTriggerWriteGuard eventTriggerWriteGuard(ActionRegistry actions, RbacEvaluator rbac, ObjectProvider<Clock> clock) {
+        return new EventTriggerWriteGuard(actions, rbac, clock.getIfAvailable(Clock::systemUTC));
+    }
+}
