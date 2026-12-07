@@ -41,7 +41,7 @@ it("shows Installation as two columns of the container table, with the managemen
   const rows = within(table).getAllByRole("row").slice(1);
   expect(rows).toHaveLength(2);
   expect(within(rows[0]).getByText("DOM-ALPHA-01")).toBeInTheDocument();
-  expect(within(rows[0]).getByText("FW-TANGO-01, FW-TANGO-02")).toBeInTheDocument();
+  expect(within(rows[0]).getByText((_, el) => el?.tagName === "SPAN" && el.textContent === "FW-TANGO-01, FW-TANGO-02")).toBeInTheDocument();
   expect(within(rows[0]).getByText("2 in sync")).toHaveAttribute("data-installation", "good");
   expect(within(rows[1]).getByText("Unassigned")).toBeInTheDocument();
   expect(within(rows[1]).getByText("No target")).toBeInTheDocument();

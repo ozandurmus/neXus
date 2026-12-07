@@ -301,7 +301,7 @@ export function snapshotDot(collectedAt: string | null | undefined, now: Date): 
 }
 /** The container table's columns and their share of the width at 1440; the two count columns keep their whole header. */
 const CONTAINER_COLUMNS: ReadonlyArray<readonly [string, string]> = [
-  ["Container", "18%"], ["Source", "14%"], ["Policies", "8%"], ["Rules", "8%"], ["Installation targets", "20%"], ["Installation status", "14%"], ["Last collected", "10%"], ["", "8%"],
+  ["Container", "18%"], ["Source", "14%"], ["Policies", "8%"], ["Rules", "8%"], ["Installation targets", "24%"], ["Installation status", "12%"], ["Last collected", "10%"], ["", "6%"],
 ];
 function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: ContainerSummary[]; sourceCount: number; now: Date; open: (row: ContainerSummary) => void }) {
   return <Box component="section" aria-label="Stored policy containers">
@@ -311,7 +311,7 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
     <Box sx={{ overflowX: "auto" }}>
       {/* Fixed layout with whole header words (post-release review 2026-10-20, N7): `POLICIES` and `RULES` no longer wrap
           mid-word; a long container or gateway value wraps inside its own cell instead of squeezing the count columns. */}
-      <Table size="small" aria-label="Stored policy containers" sx={{ tableLayout: "fixed", minWidth: 760, "& td, & th": { px: 1, py: 0.75, overflowWrap: "anywhere" }, "& th": { whiteSpace: "nowrap" } }}>
+      <Table size="small" aria-label="Stored policy containers" sx={{ tableLayout: "fixed", minWidth: 880, "& td, & th": { px: 1, py: 0.75, overflowWrap: "anywhere" }, "& th": { whiteSpace: "nowrap" } }}>
         <colgroup>{CONTAINER_COLUMNS.map(([, width], index) => <col key={index} style={{ width }} />)}</colgroup>
         <TableHead><TableRow>
           {CONTAINER_COLUMNS.map(([label], index) => <TableCell key={index} scope="col">{label}</TableCell>)}
@@ -326,7 +326,7 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
               <TableCell>{row.policyIds.length}</TableCell>
               <TableCell>{row.rules ?? "UNKNOWN"}</TableCell>
               <TableCell>{row.gateways.length === 0 ? "Unassigned"
-                : <LazyTooltip title={row.gateways.join(", ")}><span>{row.gateways.slice(0, GATEWAYS_SHOWN).join(", ")}{row.gateways.length > GATEWAYS_SHOWN ? ` +${row.gateways.length - GATEWAYS_SHOWN} more` : ""}</span></LazyTooltip>}</TableCell>
+                : <LazyTooltip title={row.gateways.join(", ")}><span>{row.gateways.slice(0, GATEWAYS_SHOWN).map((g, i) => <Box component="span" key={g + i} sx={{ whiteSpace: "nowrap", display: "inline-block" }}>{g}{i < Math.min(row.gateways.length, GATEWAYS_SHOWN) - 1 ? ", " : ""}</Box>)}{row.gateways.length > GATEWAYS_SHOWN ? ` +${row.gateways.length - GATEWAYS_SHOWN} more` : ""}</span></LazyTooltip>}</TableCell>
               {/* Installation as a column with its status (UI review 2026-11-05, C2): what the management server reports per
                   target, in one line; a target it made no claim about is "not reported", never a fault of the target. */}
               <TableCell>{(() => { const status = installationSummary(row.vendor, row.syncStates ?? []);

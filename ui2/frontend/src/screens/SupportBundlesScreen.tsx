@@ -327,7 +327,7 @@ function Requests({ rows, onChange, onRequestAgain }: {
       <TableBody>{rows.map((r) => {
         const whyNotStarted = notStartedSentence(r);
         return <TableRow key={r.id} id={`bundle-${r.id}`} data-bundle={r.id}>
-          <TableCell>{r.device_pseudonym}</TableCell>
+          <TableCell sx={{ whiteSpace: "nowrap" }} title={r.device_pseudonym}>{r.device_pseudonym}</TableCell>
           <TableCell>
             <StatusPill tone={r.state === "COMPLETED" ? "ok" : r.state === "FAILED" ? "bad" : "neutral"} word={r.state} />
             {whyNotStarted && <Typography variant="caption" component="div" color="error" data-fact="not-started-reason" sx={{ mt: 0.5 }}>
@@ -350,12 +350,12 @@ function Requests({ rows, onChange, onRequestAgain }: {
           <TableCell>{r.items.map((i) => <Box key={`${i.kind}-${i.ordinal}`} component="div" data-item={i.kind}>
             {KIND_LABELS[i.kind] ?? i.kind}: {i.state}{i.outcome_code && i.outcome_code !== "COMPLETED" ? ` (${i.outcome_code})` : ""}
             {i.size_bytes !== null ? ` ${sizeText(i.size_bytes)}` : ""}{i.digest_prefix ? ` ${i.digest_prefix}` : ""}</Box>)}</TableCell>
-          <TableCell>{formatStamp(r.requested_at)}
+          <TableCell sx={{ whiteSpace: "nowrap" }}>{formatStamp(r.requested_at)}
             {r.run_mode === "AT" && r.state === "QUEUED" && <Typography variant="caption" component="div" color="text.secondary">
               Scheduled for {formatStamp(r.run_at)}</Typography>}
             {r.work_dir_pending && <Typography variant="caption" component="div" color="warning.main" data-fact="work-dir-pending">
               A work directory from this run is still on the device{r.cleanup_state === "REQUESTED" ? " (removal requested)" : r.cleanup_state === "FAILED" ? ` (last removal failed: ${r.cleanup_outcome ?? "unknown"})` : ""}.</Typography>}</TableCell>
-          <TableCell>{formatStamp(r.expires_at)}{r.expiry_warning && <Typography variant="caption" color="warning.main" component="div" data-fact="expiry-warning">
+          <TableCell sx={{ whiteSpace: "nowrap" }}>{formatStamp(r.expires_at)}{r.expiry_warning && <Typography variant="caption" color="warning.main" component="div" data-fact="expiry-warning">
             Will be deleted at this time{r.downloaded_at ? "" : " and has not been downloaded"}.</Typography>}</TableCell>
           <TableCell><Stack direction="row" gap={1} flexWrap="wrap">
             {(r.state === "COMPLETED" || r.state === "PARTIAL") && <Button size="small" onClick={() => setDownloading(r)}>Download</Button>}
