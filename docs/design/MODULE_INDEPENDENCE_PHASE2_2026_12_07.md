@@ -157,6 +157,18 @@ After steps 1-4b the answer to "a compliance-only change" becomes: compliance te
 `:app`, `:architecture-tests`, scoped vitest), the `compliance` pod rolls alone (plus `ui2-service` only if a screen
 changed), and other units' pods and collections are untouched. Steps 5-11 add runtime and data isolation.
 
+Step 1 as built (lane `q-20261207-1921-G2022-D38-mi2-step1-test-scope-tooling`): `ui2/MODULE_MAP.yaml` gained a
+`test_scopes` section read by `pretest_scope.py` only. `project/**` and `docs/repo_inventory.csv` are bookkeeping (the
+governance tests every pretest runs, the discovery test for the inventory, the `ProjectPlanReaderTest`); `tools/**` selects
+`tools/tests`; `ui2/architecture-tests/**` selects `:architecture-tests`; `ui2/integration-tests/**` selects a compile of that
+module, carried in a new `compile_tasks` key because the pod runner (`hosta_test_run_remote.validate_scope`) accepts only
+`:<module>:test` tasks and never `:integration-tests:test`. Every kind still emits `:architecture-tests:test`, because
+`jt.sh` and `jt_hosta.py` read an empty task list as the full suite. `is_no_runtime_path` lists both test modules, so they
+roll no workload. `shipq3.sh` passes each item's branch as `--lane`; `pretest_scope.py` scopes the union of the lanes' scopes,
+adds a `(batch-only)` group for any path no lane diff has, and scopes the whole batch diff when a lane diff cannot be read.
+Anything no rule maps still selects the full suite. The remaining full-suite causes are in the lane report: shared paths
+(`persistence`, `platform-core`, migrations: steps 3 to 4b), `ui2/MODULE_MAP.yaml` itself and four unmapped tooling paths.
+
 ## 5. Product Owner decisions
 
 The Product Owner answered D1-D7 on 2026-12-07. The engineering session received the answer from the PO assistant

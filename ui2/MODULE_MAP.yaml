@@ -333,6 +333,23 @@ paths:
   - {prefix: ui2/frontend/src/screens/Report, module: tools}
   - {prefix: ui2/frontend/src/screens/Sanitizer, module: tools}
 
+# Test scopes (module independence phase 2, step 1; PO decision D6, 2026-12-07): paths that are no Java module and no
+# deploy input, with what a change there needs. Read by pretest_scope.py only, checked BEFORE `paths` (so the Gradle build
+# file of a test-only module is not a shared path: nothing depends on that module; pretest_scope.py re-checks this against
+# settings.gradle.kts and the build files and runs the full suite when it ever stops being true). A path no entry and no
+# `paths` rule covers is still unmapped: full suite. Every kind also runs :architecture-tests (it reads the whole tree).
+#   bookkeeping   files the lane harness and the ship write (project state, the repository inventory): the tool checks and
+#                 the ProjectPlanReaderTest only
+#   tools         tooling under tools/: tools/tests only
+#   architecture  a Gradle test module nothing depends on: :architecture-tests
+#   compile       a Gradle test module that needs a database to run: a compile of that module only
+test_scopes:
+  - {prefix: project/, kind: bookkeeping}
+  - {prefix: docs/repo_inventory.csv, kind: bookkeeping}
+  - {prefix: tools/, kind: tools}
+  - {prefix: ui2/architecture-tests/, kind: architecture}
+  - {prefix: ui2/integration-tests/, kind: compile}
+
 # GitHub targeted-regression components (ci_regression_scope.py; .github/workflows/validation.yml runs one test step
 # per component). Each names the module it belongs to; the prefixes are matched with startswith.
 ci_components:

@@ -152,7 +152,9 @@ def test_dry_run_prints_the_plan_and_runs_nothing(gradle_repo, tmp_path, capsys)
     selected = [s["id"] for s in plan["selected"]]
     assert "java_scoped" in selected and "java_project_plan_reader" in selected and "frontend_vitest" in selected
     assert plan["skipped"]["integration"].startswith("not in the pretest test set")
-    assert plan["gate_list"]["scope"] == "full" and plan["gate_list"]["project_plan_reader"] is True
+    # project/ is bookkeeping (module independence phase 2 step 1): scoped to the architecture tests, plus the plan reader.
+    assert plan["gate_list"]["scope"] == "scoped" and plan["gate_list"]["project_plan_reader"] is True
+    assert plan["gate_list"]["gradle_tasks"] == [":architecture-tests:test"]
 
 
 # ---------------------------------------------------------------------------------------------------------------------

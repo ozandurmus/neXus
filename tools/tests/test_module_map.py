@@ -160,7 +160,9 @@ def test_a_shared_contract_path_runs_the_full_suite_and_deploys_every_target(pat
     assert plan["all"] and "shared path" in plan["why"]
 
 
-@pytest.mark.parametrize("path", ["ui2/MODULE_MAP.yaml", "ui2/Containerfile", "ui2/integration-tests/build.gradle.kts",
+# ui2/integration-tests/ and ui2/architecture-tests/ are no longer unmapped: the map's test_scopes section covers them
+# (tools/tests/test_pretest_test_scopes.py).
+@pytest.mark.parametrize("path", ["ui2/MODULE_MAP.yaml", "ui2/Containerfile", "ui2/integration-testsx/build.gradle.kts",
                                   "deploy/ui2/52-worker-deployment.yaml",
                                   "ui2/frontend/package.json", "ui2/newmodule/src/A.java"])
 def test_an_unmapped_path_runs_the_full_suite_and_deploys_every_target(path):

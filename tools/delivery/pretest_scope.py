@@ -28,7 +28,15 @@ root, Flyway migrations, Gradle build files), selects the full suite. A mapped p
 above; that closure must stay inside the `gradle_tests` its module declares, or the map is stale and the full suite runs.
 The same loader serves ci_regression_scope.py (GitHub's targeted-regression components) and standalone_orchestrate.py
 (the deploy targets of a ship); the map is read with the small YAML-subset reader below because the GitHub scope job
-has no YAML library."""
+has no YAML library.
+
+Test scopes (module independence phase 2, step 1, PO decision D6 2026-12-07): the map's `test_scopes` section names the
+paths that are not Java modules and says what they need, instead of leaving them unmapped (an unmapped path runs the whole
+suite, which is what 28 of the last 30 ships did). `bookkeeping` (project/**, docs/repo_inventory.csv) needs only its own
+tool checks and the ProjectPlanReaderTest; `tools` (tools/**) needs tools/tests; `architecture` (ui2/architecture-tests/**)
+needs :architecture-tests; `compile` (ui2/integration-tests/**) needs a compile of that module. Every kind still adds
+:architecture-tests (the pod runner refuses an empty task list and that module reads the whole tree). A path no rule
+maps still selects the full suite. A batch is scoped as the union of its lanes' scopes (`scope_for_lanes`)."""
 import argparse
 import json
 from pathlib import Path
@@ -64,6 +72,12 @@ MODULE_MAP_PATH = "ui2/MODULE_MAP.yaml"
 JAVA_PACKAGE_ROOT = "src/%s/java/com/securityexpert/nexus/ui2/"
 # Sources that never reach the image: a change there rolls out nothing (tests run them before the merge).
 TEST_ONLY_PREFIXES = ("ui2/frontend/tests/", "ui2/frontend/e2e/")
+# The kinds a `test_scopes` entry of the module map may name (see the module docstring).
+TEST_SCOPE_KINDS = ("bookkeeping", "tools", "architecture", "compile")
+# Kinds whose prefix is a Gradle test module nothing depends on: the module name is the second path segment.
+GRADLE_TEST_KINDS = ("architecture", "compile")
+# A changed bookkeeping file that has its own tool check besides the governance tests every pretest runs.
+BOOKKEEPING_TOOL_TESTS = {"docs/repo_inventory.csv": "tools/tests/test_live_tooling_discovery.py"}
 
 
 class ModuleMapError(ValueError):
@@ -265,6 +279,22 @@ class ModuleMap:
             raise ModuleMapError("paths missing")
         # Longest prefix first: the first match is the most specific rule.
         self.rules.sort(key=lambda rule: len(rule.prefix), reverse=True)
+        self.test_scopes: list[tuple[str, str]] = []
+        for entry in data.get("test_scopes") or []:
+            if not isinstance(entry, dict) or set(entry) != {"prefix", "kind"} or entry["kind"] not in TEST_SCOPE_KINDS \
+                    or not isinstance(entry["prefix"], str) or not entry["prefix"] or entry["prefix"].startswith("/") \
+                    or "\\" in entry["prefix"] or any(part in (".", "..") for part in entry["prefix"].split("/")):
+                raise ModuleMapError("test_scopes entry needs a relative prefix and a kind of %s: %r" % (
+                    "/".join(TEST_SCOPE_KINDS), entry))
+            if entry["kind"] in GRADLE_TEST_KINDS and not re.fullmatch(r"ui2/[a-z0-9-]+/", entry["prefix"]):
+                raise ModuleMapError("a %s test scope is one Gradle module directory: %r" % (entry["kind"], entry))
+            if any(prefix == entry["prefix"] or prefix.startswith(entry["prefix"]) or entry["prefix"].startswith(prefix)
+                   for prefix, _kind in self.test_scopes) or any(
+                    rule.prefix.startswith(entry["prefix"]) or entry["prefix"].startswith(rule.prefix)
+                    for rule in self.rules):
+                raise ModuleMapError("test_scopes prefix overlaps another prefix: " + entry["prefix"])
+            self.test_scopes.append((entry["prefix"], entry["kind"]))
+        self.test_scopes.sort(key=lambda item: len(item[0]), reverse=True)
         self.ci_components = data.get("ci_components") or {}
         for name, component in self.ci_components.items():
             if not isinstance(component, dict) or component.get("module") not in self.modules \
@@ -317,6 +347,15 @@ class ModuleMap:
                     return MapRule(rule.prefix, "platform-shared" if "platform-shared" in self.modules else rule.module,
                                    True, None, ())
                 return rule
+        return None
+
+    def test_scope_of(self, path: str) -> str | None:
+        """The kind of the `test_scopes` entry that covers `path` (longest prefix), or None. Checked before rule_for: a Gradle
+        build file of a test-only module is not a shared path, nothing depends on that module."""
+        for prefix, kind in self.test_scopes:
+            # A prefix ending in "/" is a directory; any other prefix names exactly one file.
+            if path.startswith(prefix) if prefix.endswith("/") else path == prefix:
+                return kind
         return None
 
     def deploy_targets_of(self, path: str, rule: MapRule) -> set[str]:
@@ -415,12 +454,25 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
         return full("module graph or map unreadable: " + str(error)[:120])
     changed: set[str] = set()
     owners: set[str] = set()
+    kinds: set[str] = set()
+    compile_tasks: set[str] = set()
     frontend = False
     for path in paths:
         if (not path or path.startswith("/") or "\\" in path
                 or any(part in ("", ".", "..") for part in path.split("/"))):
             return full("unusual path: " + path[:80])
         if is_docs(path):
+            continue
+        kind = module_map.test_scope_of(path)
+        if kind is not None:
+            if kind in GRADLE_TEST_KINDS:
+                # A test-only module scopes itself only while no module depends on it and settings.gradle.kts lists it.
+                module = path.split("/")[1]
+                if module not in modules or dependents_closure({module}, graph) != {module}:
+                    return full("test scope %s: module %s is unknown or has dependents: %s" % (kind, module, path[:120]))
+                if kind == "compile":
+                    compile_tasks.add(":%s:compileTestJava" % module)
+            kinds.add(kind)
             continue
         rule = module_map.rule_for(path)
         if rule is None:
@@ -449,10 +501,44 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     if undeclared:
         return full("%s gradle_tests of %s miss %s" % (MODULE_MAP_PATH, ", ".join(sorted(owners)) or "-",
                                                          " ".join(undeclared)))
+    notes = "".join(", " + note for kind, note in (("bookkeeping", "bookkeeping tool checks"), ("tools", "tools/tests"),
+                                                   ("architecture", "architecture tests"),
+                                                   ("compile", "compile " + " ".join(sorted(compile_tasks))))
+                    if kind in kinds)
     return {"scope": "scoped", "gradle_tasks": tasks, "frontend": frontend,
             "modules": sorted(changed), "map_modules": sorted(owners),
-            "why": "%d changed module(s), %d test task(s)%s" % (
-                len(changed), len(tasks), ", frontend tests" if frontend else "")}
+            "tools_suite": "tools" in kinds, "compile_tasks": sorted(compile_tasks),
+            "why": "%d changed module(s), %d test task(s)%s%s" % (
+                len(changed), len(tasks), ", frontend tests" if frontend else "", notes)}
+
+
+def scope_for_lanes(lanes: dict[str, list[str]], repo: Path = REPO) -> dict:
+    """The scope of a batch as the UNION of its lanes' scopes (module independence phase 2, step 1, D6). `lanes` maps a lane
+    name to its changed paths. One lane that selects the full suite makes the batch full and names the lane; a lane with no
+    changed paths adds nothing; no lane with any path is `full("no changed paths")`. The union is monotone: a task, module
+    or flag one lane selects stays selected, so a batch is never scoped narrower than any single lane."""
+    verdicts = {name: scope_for(paths, repo) for name, paths in lanes.items() if any(paths)}
+    if not verdicts:
+        return full("no changed paths")
+    for name, verdict in verdicts.items():
+        if verdict["scope"] != "scoped":
+            return full("lane %s: %s" % (name, verdict["why"]))
+    try:
+        order = {module: index for index, module in enumerate(modules_of(repo))}
+    except (OSError, ValueError) as error:
+        return full("module graph unreadable: " + str(error)[:120])
+    tasks = {task for verdict in verdicts.values() for task in verdict["gradle_tasks"]}
+    tasks = sorted(tasks, key=lambda task: order.get(task.split(":")[1], len(order)))
+    frontend = any(verdict["frontend"] for verdict in verdicts.values())
+    union = {"scope": "scoped", "gradle_tasks": tasks, "frontend": frontend,
+             "modules": sorted({m for v in verdicts.values() for m in v["modules"]}),
+             "map_modules": sorted({m for v in verdicts.values() for m in v["map_modules"]}),
+             "tools_suite": any(v["tools_suite"] for v in verdicts.values()),
+             "compile_tasks": sorted({t for v in verdicts.values() for t in v["compile_tasks"]}),
+             "lanes": {name: verdict["why"] for name, verdict in verdicts.items()}}
+    union["why"] = "union of %d lane scope(s): %d test task(s)%s" % (
+        len(verdicts), len(tasks), ", frontend tests" if frontend else "")
+    return union
 
 
 def is_gate_data(path: str) -> bool:
@@ -460,13 +546,17 @@ def is_gate_data(path: str) -> bool:
     return path == GATE_DATA_FIXTURE or bool(re.fullmatch(r"(?:.*/)?db/migration/V[^/]*\.sql", path))
 
 
-def gate_list(paths: list[str], repo: Path = REPO) -> dict:
+def gate_list(paths: list[str], repo: Path = REPO, lanes: dict[str, list[str]] | None = None) -> dict:
     """The whole pretest test set for these changed paths: scope_for's Java/frontend selection plus the tooling checks
-    and the project-plan reader test. Callers that know only the old keys keep working (the keys are added, not changed)."""
-    verdict = scope_for(paths, repo)
+    and the project-plan reader test. Callers that know only the old keys keep working (the keys are added, not changed).
+    `lanes` (a batch: lane name -> its paths) scopes the Java and frontend part as the union of the lanes' scopes."""
+    verdict = scope_for(paths, repo) if lanes is None else scope_for_lanes(lanes, repo)
+    paths = [p for lane in lanes.values() for p in lane] if lanes is not None else paths
     verdict["tool_tests"] = list(PRETEST_TOOL_TESTS)
     if any(is_gate_data(p) for p in paths if p):
         verdict["tool_tests"] += sorted(p.relative_to(repo).as_posix() for p in repo.glob(GATE_CONTRACT_TEST_GLOB))
+    verdict["tool_tests"] += sorted({test for path, test in BOOKKEEPING_TOOL_TESTS.items()
+                                     if path in paths and test not in verdict["tool_tests"]})
     verdict["tool_commands"] = [list(command) for command in PRETEST_TOOL_COMMANDS]
     verdict["project_plan_reader"] = any(p.startswith(PROJECT_PLAN_READER_PREFIX) for p in paths if p)
     return verdict
@@ -480,6 +570,25 @@ def changed_paths(repo: Path, base: str, branch: str) -> list[str] | None:
     return [p for p in result.stdout.split("\0") if p]
 
 
+def lane_paths(repo: Path, base: str, branch: str, refs: list[str]) -> dict[str, list[str]] | None:
+    """lane ref -> its own changed paths (merge-base diff against `base`), plus a `(batch-only)` group for any path the
+    batch diff has that no lane diff has (a rebase, a renumbered migration, a re-rendered index). None when any diff fails or
+    no lane is named: the caller then scopes the whole batch diff, which describes the same tree."""
+    batch = changed_paths(repo, base, branch)
+    if batch is None or not refs:
+        return None
+    lanes: dict[str, list[str]] = {}
+    for ref in refs:
+        paths = changed_paths(repo, base, ref)
+        if paths is None:
+            return None
+        lanes[ref] = paths
+    extra = sorted(set(batch) - {p for paths in lanes.values() for p in paths})
+    if extra:
+        lanes["(batch-only)"] = extra
+    return lanes
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--repo", type=Path, default=REPO)
@@ -487,6 +596,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--branch", default="HEAD")
     parser.add_argument("--paths-from-stdin", action="store_true")
     parser.add_argument("--full", action="store_true", help="force the full suite")
+    parser.add_argument("--lane", action="append", default=[], metavar="REF",
+                        help="a batch lane's branch (repeatable): the scope is the union of the lanes' scopes; a lane whose "
+                             "diff cannot be read falls back to the whole batch diff")
     args = parser.parse_args(argv)
     if args.paths_from_stdin:
         paths = sys.stdin.read().splitlines()
@@ -497,7 +609,8 @@ def main(argv: list[str] | None = None) -> int:
         verdict.update(full("git diff failed"))
         verdict["project_plan_reader"] = True          # fail closed: the diff is unknown
     else:
-        verdict = gate_list(paths, args.repo)
+        lanes = lane_paths(args.repo, args.base, args.branch, args.lane) if args.lane and not args.paths_from_stdin else None
+        verdict = gate_list(paths, args.repo, lanes)
         if args.full:
             verdict.update(full("--full requested"))
     print(json.dumps(verdict))
