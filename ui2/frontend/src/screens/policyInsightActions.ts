@@ -1,4 +1,5 @@
-import type { InsightGrade, InsightNeeds, InsightOverlapDimensions, InsightType, PolicyInsight, PolicyInsightDetail } from "../auth/adminApi";
+import type { InsightGrade, InsightNeeds, InsightOverlapDimensions, InsightType, PolicyInsight, PolicyInsightDetail, PolicyInsightsPage } from "../auth/adminApi";
+import { formatCount, formatTimestamp } from "../shell/format";
 import { readPreference, writePreference } from "../shell/preference";
 import { toCsv } from "./DeviceShared";
 import { actionWord } from "./PolicyRuleViewer";
@@ -478,4 +479,1065 @@ export const CHANGE_LIST_CSV_HEADER = ["#", "Change", "Plan", "Insight", "Grade"
 export function changeListCsv(items: readonly ChangeItem[]): string {
   return toCsv([CHANGE_LIST_CSV_HEADER, ...items.map((item, index) =>
     [index + 1, item.label, item.plan, item.insightType, item.evidenceGrade, item.effect, item.caveat, item.warning, item.snapshotAt ?? "UNKNOWN", item.addedAt])]);
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Part R (Lane R-2): Six Action Queues, rule-key de-duplicated multi-select basket, warn-do-not-refuse options,
+// and upgraded client proposal store (POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2–§2.3, PO Q-R1).
+// Zero device contact and zero CLI/XML commands.
+// ---------------------------------------------------------------------------------------------------------------------
+
+/** PO decision Q-R1 (2026-12-07): Unused queue defaults to 180 days with one-click pills 90 / 180 / 365 / Custom. */
+export const DEFAULT_UNUSED_DAYS = 180;
+export const UNUSED_DAY_PILLS = [90, 180, 365] as const;
+
+export type ActionQueueSlug = "expired" | "disabled" | "shadowed" | "unused" | "broad" | "reorder";
+export type InsightsViewSlug = "all" | ActionQueueSlug | "proposals";
+
+export const ACTION_QUEUE_ORDER: readonly ActionQueueSlug[] = ["expired", "disabled", "shadowed", "unused", "broad", "reorder"];
+
+export type OptionKind = "DELETE_RULE" | "DISABLE_RULE" | "REORDER_RULE" | "MERGE_RULES" | "KEEP_WITH_REASON";
+
+export const OPTION_SHORT_LABEL: Readonly<Record<OptionKind, string>> = {
+  DELETE_RULE: "Delete",
+  DISABLE_RULE: "Disable",
+  REORDER_RULE: "Reorder",
+  MERGE_RULES: "Merge",
+  KEEP_WITH_REASON: "Keep",
+};
+
+export type BasketEffect = "No behaviour change" | "Verdict-safe, inspection changes" | "Behaviour may change" | "Retention note";
+
+export type PolicyWarningCode =
+  | "GRADE_NOT_PROVEN"
+  | "CONFLICT_ACTION_DIFFERS"
+  | "PARTIAL_SHADOW_REMAINDER"
+  | "REORDER_NOT_VERDICT_SAFE"
+  | "INSPECTION_PROFILE_OR_LOG_CHANGES"
+  | "SCHEDULE_NOT_YET_EXPIRED"
+  | "EXPIRED_SCHEDULE_RENEWAL_CHECK"
+  | "HOLDING_PERIOD_CHECK"
+  | "COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED"
+  | "BROAD_RULE_TRAFFIC_UNKNOWN";
+
+export const POLICY_WARNING_WORDS: Readonly<Record<PolicyWarningCode, string>> = {
+  GRADE_NOT_PROVEN: "Evidence grade is below PROVEN; confirm before applying.",
+  CONFLICT_ACTION_DIFFERS: "Covering rule has a different action — verdict may change.",
+  PARTIAL_SHADOW_REMAINDER: "Rule still matches packets outside the earlier overlap — behaviour may change.",
+  REORDER_NOT_VERDICT_SAFE: "Not verdict-safe — behaviour may change.",
+  INSPECTION_PROFILE_OR_LOG_CHANGES: "Verdict-safe, inspection changes: review profile and log differences.",
+  SCHEDULE_NOT_YET_EXPIRED: "Stored schedule has not ended yet (expires within 14 days).",
+  EXPIRED_SCHEDULE_RENEWAL_CHECK: "Stored schedule ended; confirm no recurring window renewal is planned.",
+  HOLDING_PERIOD_CHECK: "Confirm your team's disabled-rule holding period before deletion.",
+  COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED: "Stored hit counters do not prove zero seasonal need.",
+  BROAD_RULE_TRAFFIC_UNKNOWN: "Residual live traffic is unknown from stored policy alone.",
+};
+
+/** Short human noun for cross-finding replace notices ("Rule #108 also has expired schedule; replaced Disable with Delete"). */
+export const FINDING_SHORT_NOUN: Readonly<Record<InsightType, string>> = {
+  I1: "redundant shadow",
+  I2: "conflicting shadow",
+  I3: "multi-rule union cover",
+  I4: "partial shadow",
+  I5: "adjacent merge candidate",
+  I6: "broad scope",
+  I7: "proven reorder",
+  I8: "disabled state",
+  I9: "expired schedule",
+  I10: "zero or old hits",
+  I11: "unused object",
+  I12: "duplicate objects",
+  I13: "unused cell member",
+};
+
+export type I9SubKind = "EXPIRED" | "EXPIRING_14D" | "SCHEDULE_UNKNOWN";
+export function i9SubKind(insight: PolicyInsight): I9SubKind {
+  const explicit = insight.counter?.scheduleSubKind;
+  if (explicit === "EXPIRED" || explicit === "EXPIRING_14D" || explicit === "SCHEDULE_UNKNOWN") return explicit;
+  if (insight.evidenceGrade === "NOT_EVALUABLE") return "SCHEDULE_UNKNOWN";
+  if (insight.evidence.some(e => e.includes("expires within 14 days"))) return "EXPIRING_14D";
+  return "EXPIRED";
+}
+
+export interface DisabledObservation {
+  readonly kind: "TRANSITION" | "FIRST_COLLECTION" | "UNKNOWN";
+  readonly since: string | null;
+  /** Observed disabled days at `snapshotCollectedAt` (never wall-clock click time); null unless `kind === "TRANSITION"` with valid timestamps. */
+  readonly days: number | null;
+  readonly attribution: string;
+  readonly label: string;
+}
+
+/**
+ * Observed disabled-since metadata for an I8 insight (§2.2 row 2). Rules already disabled at the oldest stored
+ * snapshot report `Disabled at first collection <date>`, never an invented duration. Ages are computed strictly
+ * against `snapshotCollectedAt` (age of the stored evidence).
+ */
+export function disabledObservation(insight: PolicyInsight, snapshotCollectedAt?: string | null): DisabledObservation {
+  const c = insight.counter ?? {};
+  const rawAttr = typeof c.lastModifierAttribution === "string" ? c.lastModifierAttribution
+    : typeof c.actorAttribution === "string" ? c.actorAttribution : "UNKNOWN";
+  const attribution = ["VENDOR_STAMPED", "MATCHED", "AMBIGUOUS", "UNKNOWN"].includes(rawAttr) ? rawAttr : "UNKNOWN";
+  const firstAt = typeof c.firstCollectionAt === "string" && c.firstCollectionAt ? c.firstCollectionAt
+    : typeof c.disabledSince === "string" && c.disabledSince ? c.disabledSince : null;
+  if (c.disabledSinceKind === "FIRST_COLLECTION" || c.disabledAtFirstCollection === true || (typeof c.firstCollectionAt === "string" && !c.disabledSince)) {
+    return {
+      kind: "FIRST_COLLECTION",
+      since: firstAt,
+      days: null,
+      attribution,
+      label: firstAt ? `Disabled at first collection ${formatTimestamp(firstAt)}` : "Disabled at first collection (timestamp UNKNOWN)",
+    };
+  }
+  const since = typeof c.disabledSince === "string" && c.disabledSince ? c.disabledSince : null;
+  if (since) {
+    let days: number | null = typeof c.disabledAgeDays === "number" && Number.isFinite(c.disabledAgeDays) && c.disabledAgeDays >= 0
+      ? Math.floor(c.disabledAgeDays) : null;
+    if (days === null && snapshotCollectedAt) {
+      const endMs = Date.parse(snapshotCollectedAt), startMs = Date.parse(since);
+      if (Number.isFinite(endMs) && Number.isFinite(startMs) && endMs >= startMs) {
+        days = Math.floor((endMs - startMs) / 86_400_000);
+      }
+    }
+    return {
+      kind: "TRANSITION",
+      since,
+      days,
+      attribution,
+      label: days !== null ? `Observed disabled ${formatCount(days)} d (since ${formatTimestamp(since)})` : `Observed disabled since ${formatTimestamp(since)}`,
+    };
+  }
+  return { kind: "UNKNOWN", since: null, days: null, attribution, label: "Observed disabled since: UNKNOWN" };
+}
+
+export type ShadowSubKind = "REDUNDANT" | "CONFLICT" | "PARTIAL" | "NOT_EVALUABLE";
+export function shadowSubKind(insight: PolicyInsight): ShadowSubKind {
+  if (insight.evidenceGrade === "NOT_EVALUABLE") return "NOT_EVALUABLE";
+  if (insight.insightType === "I1") return "REDUNDANT";
+  if (insight.insightType === "I2") return "CONFLICT";
+  if (insight.insightType === "I3") {
+    const ca = String(insight.counter?.coverAction ?? "");
+    return ca === "DIFFERENT" || ca === "INLINE_LAYER" ? "CONFLICT" : "REDUNDANT";
+  }
+  return "PARTIAL";
+}
+
+export type UnusedSubKind = "OLD_LAST_HIT" | "ZERO_HITS" | "NOT_EVALUABLE";
+export function unusedSubKind(insight: PolicyInsight): UnusedSubKind {
+  if (insight.evidenceGrade === "NOT_EVALUABLE") return "NOT_EVALUABLE";
+  if (insight.counter?.hits === 0 || insight.counter?.level === "zero") return "ZERO_HITS";
+  return "OLD_LAST_HIT";
+}
+
+export function isAnyAnyBroad(insight: PolicyInsight): boolean {
+  if (insight.insightType !== "I6" || insight.evidenceGrade === "NOT_EVALUABLE") return false;
+  if (insight.counter?.anyAny === true) return true;
+  return insight.evidence.includes("Any source") && insight.evidence.includes("Any destination");
+}
+
+export function belongsToQueue(insight: PolicyInsight, queue: ActionQueueSlug): boolean {
+  switch (queue) {
+    case "expired": return insight.insightType === "I9";
+    case "disabled": return insight.insightType === "I8";
+    case "shadowed": return insight.insightType === "I1" || insight.insightType === "I2" || insight.insightType === "I3" || insight.insightType === "I4";
+    case "unused": return insight.insightType === "I10";
+    case "broad": return insight.insightType === "I6" || insight.insightType === "I13";
+    case "reorder": return insight.insightType === "I7" || insight.insightType === "I5";
+  }
+}
+
+export interface QueueSubFilterOption {
+  readonly id: string;
+  readonly label: string;
+  readonly count: number | null;
+  readonly whatItCounts: string;
+}
+
+export function defaultSubFilter(queue: ActionQueueSlug): string {
+  switch (queue) {
+    case "expired": return "expired";
+    case "disabled": return "all";
+    case "shadowed": return "redundant";
+    case "unused": return "all_unused";
+    case "broad": return "all_broad";
+    case "reorder": return "safe_no_change";
+  }
+}
+
+export function matchesQueueSubFilter(insight: PolicyInsight, queue: ActionQueueSlug, subFilter: string, snapshotCollectedAt?: string | null): boolean {
+  if (!belongsToQueue(insight, queue)) return false;
+  switch (queue) {
+    case "expired": {
+      const sk = i9SubKind(insight);
+      if (subFilter === "expired") return sk === "EXPIRED";
+      if (subFilter === "expiring_14d") return sk === "EXPIRING_14D";
+      if (subFilter === "schedule_unknown") return sk === "SCHEDULE_UNKNOWN";
+      return true;
+    }
+    case "disabled": {
+      if (subFilter === "all") return true;
+      const obs = disabledObservation(insight, snapshotCollectedAt);
+      if (obs.kind !== "TRANSITION" || obs.days === null) return false;
+      if (subFilter === "gte_30d") return obs.days >= 30;
+      if (subFilter === "gte_90d") return obs.days >= 90;
+      if (subFilter === "gte_180d") return obs.days >= 180;
+      return true;
+    }
+    case "shadowed": {
+      const sk = shadowSubKind(insight);
+      if (subFilter === "redundant") return sk === "REDUNDANT";
+      if (subFilter === "conflict") return sk === "CONFLICT";
+      if (subFilter === "partial") return sk === "PARTIAL";
+      if (subFilter === "not_evaluable") return sk === "NOT_EVALUABLE";
+      return true;
+    }
+    case "unused": {
+      const sk = unusedSubKind(insight);
+      if (subFilter === "all_unused") return sk !== "NOT_EVALUABLE";
+      if (subFilter === "old_last_hit") return sk === "OLD_LAST_HIT";
+      if (subFilter === "zero_hits") return sk === "ZERO_HITS";
+      if (subFilter === "hits_missing") return sk === "NOT_EVALUABLE";
+      return true;
+    }
+    case "broad": {
+      if (subFilter === "all_broad") return insight.evidenceGrade !== "NOT_EVALUABLE";
+      if (subFilter === "any_any") return isAnyAnyBroad(insight);
+      if (subFilter === "high_permissiveness") return insight.insightType === "I6" && insight.evidenceGrade !== "NOT_EVALUABLE";
+      if (subFilter === "unused_members") return insight.insightType === "I13" && insight.evidenceGrade !== "NOT_EVALUABLE";
+      if (subFilter === "not_evaluable") return insight.evidenceGrade === "NOT_EVALUABLE";
+      return true;
+    }
+    case "reorder": {
+      if (subFilter === "safe_no_change") {
+        return insight.evidenceGrade === "PROVEN"
+          && ((insight.insightType === "I7" && insight.counter?.reorderResult === "SAFE")
+            || (insight.insightType === "I5" && insight.counter?.mergeResult === "MERGE_CANDIDATE"));
+      }
+      if (subFilter === "inspection_changes") {
+        return insight.insightType === "I7" && insight.evidenceGrade === "PROVEN" && insight.counter?.reorderResult === "SAFE_INSPECTION_CHANGES";
+      }
+      return true;
+    }
+  }
+}
+
+export function queueSubFilters(queue: ActionQueueSlug, allInsights: readonly PolicyInsight[], pageData: PolicyInsightsPage | null): QueueSubFilterOption[] {
+  const at = pageData?.collectedAt ?? null;
+  const countFor = (sub: string) => allInsights.filter(i => matchesQueueSubFilter(i, queue, sub, at)).length;
+  switch (queue) {
+    case "expired":
+      return [
+        { id: "expired", label: "Already expired", count: countFor("expired"), whatItCounts: "already-expired rules" },
+        { id: "expiring_14d", label: "Expiring ≤ 14 d", count: countFor("expiring_14d"), whatItCounts: "rules expiring within 14 days" },
+        { id: "schedule_unknown", label: "Schedule unknown", count: countFor("schedule_unknown"), whatItCounts: "rules with incomplete schedule evidence" },
+        { id: "all", label: "All time-limited", count: countFor("all"), whatItCounts: "time-limited rules" },
+      ];
+    case "disabled":
+      return [
+        { id: "all", label: "All disabled", count: countFor("all"), whatItCounts: "disabled rules" },
+        { id: "gte_30d", label: "Observed ≥ 30 d", count: countFor("gte_30d"), whatItCounts: "rules observed disabled ≥ 30 days" },
+        { id: "gte_90d", label: "Observed ≥ 90 d", count: countFor("gte_90d"), whatItCounts: "rules observed disabled ≥ 90 days" },
+        { id: "gte_180d", label: "Observed ≥ 180 d", count: countFor("gte_180d"), whatItCounts: "rules observed disabled ≥ 180 days" },
+      ];
+    case "shadowed":
+      return [
+        { id: "redundant", label: "Redundant (same action)", count: countFor("redundant"), whatItCounts: "redundant shadowed rules (same action)" },
+        { id: "conflict", label: "Conflict (different action / inline)", count: countFor("conflict"), whatItCounts: "conflicting shadowed rules" },
+        { id: "partial", label: "Partly shadowed", count: countFor("partial"), whatItCounts: "partly shadowed rules" },
+        { id: "not_evaluable", label: "Not evaluable", count: countFor("not_evaluable"), whatItCounts: "shadow findings with incomplete proof" },
+        { id: "all", label: "All shadowed", count: countFor("all"), whatItCounts: "shadowed and conflicting findings" },
+      ];
+    case "unused": {
+      const hitsMissing = Math.max(
+        pageData?.counts?.hitsMissing ?? 0,
+        (pageData?.notEvaluable ?? []).filter(r => r.insightType === "I10").reduce((s, r) => s + (r.rules ?? 0), 0),
+        countFor("hits_missing"),
+      );
+      const noHitsAtAll = (pageData?.counts?.hitsCollected ?? 0) === 0 && hitsMissing > 0;
+      return [
+        { id: "all_unused", label: "All unused", count: noHitsAtAll ? null : countFor("all_unused"), whatItCounts: "rules with zero or old hits" },
+        { id: "old_last_hit", label: "Known old last hit", count: noHitsAtAll ? null : countFor("old_last_hit"), whatItCounts: "rules with old last-hit timestamps" },
+        { id: "zero_hits", label: "Zero hits", count: noHitsAtAll ? null : countFor("zero_hits"), whatItCounts: "zero-hit rules" },
+        { id: "hits_missing", label: "Hits missing / not evaluable", count: hitsMissing, whatItCounts: "rules missing hit-counter evidence" },
+      ];
+    }
+    case "broad":
+      return [
+        { id: "all_broad", label: "All broad scope", count: countFor("all_broad"), whatItCounts: "broad-scope and unused-member findings" },
+        { id: "any_any", label: "Any-any accept rules", count: countFor("any_any"), whatItCounts: "any-source / any-destination broad rules" },
+        { id: "high_permissiveness", label: "High permissiveness (I6)", count: countFor("high_permissiveness"), whatItCounts: "high-permissiveness rules" },
+        { id: "unused_members", label: "Unused cell members (I13)", count: countFor("unused_members"), whatItCounts: "unused cell-member findings" },
+      ];
+    case "reorder":
+      return [
+        { id: "safe_no_change", label: "Proven no-change (SAFE + I5)", count: countFor("safe_no_change"), whatItCounts: "proven no-behaviour-change moves and merges" },
+        { id: "inspection_changes", label: "Verdict-safe, inspection changes", count: countFor("inspection_changes"), whatItCounts: "verdict-safe moves with profile or log differences" },
+        { id: "all_candidates", label: "All candidates", count: countFor("all_candidates"), whatItCounts: "reorder and merge candidates" },
+      ];
+  }
+}
+
+export interface QueueNotEvaluableSummary {
+  readonly wholePackage: boolean;
+  readonly count: number | null;
+  readonly reasons: string[];
+  readonly text: string;
+}
+
+export interface QueueCardSummary {
+  readonly slug: ActionQueueSlug;
+  readonly title: string;
+  /** Primary actionable count; null when the whole queue is unevaluable (rendered as UNKNOWN, never 0). */
+  readonly count: number | null;
+  readonly countBadge?: string;
+  readonly breakdown: string;
+  readonly whatItCounts: string;
+  readonly notEvaluable: QueueNotEvaluableSummary;
+}
+
+function addReason(target: string[], reason: string | undefined | null) {
+  const clean = (reason ?? "").trim();
+  if (clean && !target.includes(clean)) target.push(clean);
+}
+
+/**
+ * Computes the NOT_EVALUABLE count and reason for a queue (§2.1 & prompt: "UNKNOWN or unreadable is never shown as OK;
+ * every queue header prints its NOT_EVALUABLE count and reason").
+ */
+export function queueNotEvaluable(queue: ActionQueueSlug | "all", allInsights: readonly PolicyInsight[], pageData: PolicyInsightsPage | null): QueueNotEvaluableSummary {
+  const pkgNe = pageData?.notEvaluable ?? [];
+  const counts = pageData?.counts;
+  const reasons: string[] = [];
+  let total = 0;
+  let wholePackage = false;
+
+  const collectPkgNe = (types: readonly InsightType[]) => {
+    for (const row of pkgNe) {
+      if (!types.includes(row.insightType)) continue;
+      for (const e of row.evidence) addReason(reasons, e);
+      if (row.rules === null && row.objects == null) {
+        wholePackage = true;
+      } else {
+        total += row.rules ?? row.objects ?? 0;
+      }
+    }
+  };
+
+  if (queue === "expired") {
+    const i9Unknown = allInsights.filter(i => i.insightType === "I9" && i9SubKind(i) === "SCHEDULE_UNKNOWN");
+    total += i9Unknown.length;
+    for (const i of i9Unknown) for (const e of i.evidence) addReason(reasons, e);
+    if (i9Unknown.length > 0 && reasons.length === 0) addReason(reasons, "Schedule evidence is incomplete.");
+    collectPkgNe(["I9"]);
+  } else if (queue === "disabled") {
+    const i8Ne = allInsights.filter(i => i.insightType === "I8" && i.evidenceGrade === "NOT_EVALUABLE");
+    total += i8Ne.length;
+    for (const i of i8Ne) for (const e of i.evidence) addReason(reasons, e);
+    collectPkgNe(["I8"]);
+  } else if (queue === "shadowed") {
+    const shadowNe = allInsights.filter(i => belongsToQueue(i, "shadowed") && i.evidenceGrade === "NOT_EVALUABLE");
+    total += shadowNe.length;
+    for (const i of shadowNe) {
+      if (typeof i.counter?.unionReason === "string") addReason(reasons, `I3 union cover: ${i.counter.unionReason}`);
+      else if (typeof i.counter?.partialReason === "string") addReason(reasons, `I4 partial shadow: ${i.counter.partialReason}`);
+      else for (const e of i.evidence) addReason(reasons, e);
+    }
+    for (const u of pageData?.unionCover?.notEvaluable ?? []) {
+      total += u.rules;
+      addReason(reasons, `I3 union cover: ${u.unionReason} (${formatCount(u.rules)} ${u.rules === 1 ? "rule" : "rules"})`);
+    }
+    for (const p of pageData?.partialShadow?.notEvaluable ?? []) {
+      total += p.rules;
+      addReason(reasons, `I4 partial shadow: ${p.partialReason} (${formatCount(p.rules)} ${p.rules === 1 ? "rule" : "rules"})`);
+    }
+    const notReadable = counts?.notReadable ?? (counts?.notDecidable ?? []).reduce((s, b) => s + b.rules, 0);
+    if (notReadable > 0) {
+      total += notReadable;
+      const topReasons = (counts?.notDecidable ?? []).slice(0, 2).map(b => `${b.shadowReason} (${formatCount(b.rules)})`).join(", ");
+      addReason(reasons, topReasons ? `Undecided rules not readable from policy alone: ${topReasons}` : `${formatCount(notReadable)} rules not readable from policy alone`);
+    }
+    collectPkgNe(["I1", "I2", "I3", "I4"]);
+  } else if (queue === "unused") {
+    const i10NeRows = allInsights.filter(i => i.insightType === "I10" && i.evidenceGrade === "NOT_EVALUABLE");
+    const pkgI10 = pkgNe.filter(r => r.insightType === "I10");
+    const pkgCount = pkgI10.reduce((s, r) => s + (r.rules ?? 0), 0);
+    const hitsMissing = counts?.hitsMissing ?? 0;
+    total = Math.max(hitsMissing, pkgCount, i10NeRows.length);
+    for (const r of pkgI10) {
+      if (r.rules === null && r.objects == null) wholePackage = true;
+      for (const e of r.evidence) addReason(reasons, e);
+    }
+    for (const i of i10NeRows) for (const e of i.evidence) addReason(reasons, e);
+    if (total > 0 && reasons.length === 0) addReason(reasons, "Hit counters were not collected for these enabled security rules.");
+    if ((counts?.hitsCollected ?? 0) === 0 && total > 0) wholePackage = true;
+  } else if (queue === "broad") {
+    const broadNe = allInsights.filter(i => belongsToQueue(i, "broad") && i.evidenceGrade === "NOT_EVALUABLE");
+    total += broadNe.length;
+    for (const i of broadNe) for (const e of i.evidence) addReason(reasons, e);
+    const i6Whole = pkgNe.some(r => r.insightType === "I6" && r.rules === null);
+    for (const row of pkgNe) {
+      if (row.insightType !== "I6" && row.insightType !== "I13") continue;
+      for (const e of row.evidence) addReason(reasons, `${row.insightType}: ${e}`);
+      if (row.rules !== null || row.objects != null) total += row.rules ?? row.objects ?? 0;
+    }
+    if (i6Whole) wholePackage = true;
+  } else if (queue === "reorder") {
+    const reorderNe = allInsights.filter(i => belongsToQueue(i, "reorder") && i.evidenceGrade === "NOT_EVALUABLE");
+    total += reorderNe.length;
+    for (const i of reorderNe) {
+      if (typeof i.counter?.reorderReason === "string") addReason(reasons, `I7 reorder: ${i.counter.reorderReason}`);
+      else if (typeof i.counter?.mergeReason === "string") addReason(reasons, `I5 merge: ${i.counter.mergeReason}`);
+      else for (const e of i.evidence) addReason(reasons, e);
+    }
+    for (const r of pageData?.safeReorder?.notEvaluable ?? []) {
+      total += r.rules;
+      addReason(reasons, `I7 reorder: ${r.reorderReason} (${formatCount(r.rules)} ${r.rules === 1 ? "rule" : "rules"})`);
+    }
+    for (const m of pageData?.merge?.notEvaluable ?? []) {
+      total += m.rules;
+      addReason(reasons, `I5 merge: ${m.mergeReason} (${formatCount(m.rules)} ${m.rules === 1 ? "rule" : "rules"})`);
+    }
+    collectPkgNe(["I5", "I7"]);
+  } else {
+    const gradeNe = pageData?.byGrade?.NOT_EVALUABLE ?? allInsights.filter(i => i.evidenceGrade === "NOT_EVALUABLE").length;
+    total += gradeNe;
+    collectPkgNe( ["I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13"]);
+    if (gradeNe > 0 && reasons.length === 0) addReason(reasons, "Insights marked NOT_EVALUABLE due to incomplete evidence or analysis work budget.");
+  }
+
+  if (pageData?.complete === false) {
+    addReason(reasons, "Snapshot collection is incomplete; rules depending on uncollected parts cannot be proven.");
+  }
+
+  if (wholePackage && total === 0) {
+    const reasonStr = reasons.join(" · ") || "Required evidence was not collected for this package.";
+    return { wholePackage: true, count: null, reasons, text: `NOT_EVALUABLE: whole package — ${reasonStr}` };
+  }
+  if (total > 0) {
+    const reasonStr = reasons.join(" · ") || "Evidence incomplete or work budget reached.";
+    return { wholePackage, count: total, reasons, text: `NOT_EVALUABLE: ${formatCount(total)} ${total === 1 ? "item" : "items"} — ${reasonStr}` };
+  }
+  const suffix = reasons.length > 0 ? ` (${reasons.join(" · ")})` : " (all evaluated items in this queue had readable stored evidence)";
+  return { wholePackage: false, count: 0, reasons, text: `NOT_EVALUABLE: 0 items in this queue${suffix}` };
+}
+
+export function queueCardSummaries(allInsights: readonly PolicyInsight[], pageData: PolicyInsightsPage | null, days: number): QueueCardSummary[] {
+  const rulesTotal = pageData?.counts?.rules;
+  const denom = typeof rulesTotal === "number" ? `of ${formatCount(rulesTotal)} enabled security rules` : "in stored snapshot";
+  const at = pageData?.collectedAt ?? null;
+
+  // 1. Expired
+  const i9All = allInsights.filter(i => i.insightType === "I9");
+  const expiredCount = i9All.filter(i => i9SubKind(i) === "EXPIRED").length;
+  const expiring14Count = i9All.filter(i => i9SubKind(i) === "EXPIRING_14D").length;
+  const schedUnknownCount = i9All.filter(i => i9SubKind(i) === "SCHEDULE_UNKNOWN").length;
+  const expiredNe = queueNotEvaluable("expired", allInsights, pageData);
+
+  // 2. Disabled
+  const i8All = allInsights.filter(i => i.insightType === "I8");
+  const disabled90 = i8All.filter(i => { const o = disabledObservation(i, at); return o.kind === "TRANSITION" && o.days !== null && o.days >= 90; }).length;
+  const disabledRest = i8All.length - disabled90;
+  const disabledNe = queueNotEvaluable("disabled", allInsights, pageData);
+
+  // 3. Shadowed
+  const shadowAll = allInsights.filter(i => belongsToQueue(i, "shadowed"));
+  const redundantCount = shadowAll.filter(i => shadowSubKind(i) === "REDUNDANT").length;
+  const conflictCount = shadowAll.filter(i => shadowSubKind(i) === "CONFLICT").length;
+  const partialCount = shadowAll.filter(i => shadowSubKind(i) === "PARTIAL").length;
+  const shadowActionable = redundantCount + conflictCount + partialCount;
+  const shadowNe = queueNotEvaluable("shadowed", allInsights, pageData);
+
+  // 4. Unused N days
+  const i10Actionable = allInsights.filter(i => i.insightType === "I10" && i.evidenceGrade !== "NOT_EVALUABLE");
+  const unusedNe = queueNotEvaluable("unused", allInsights, pageData);
+  const noHitsCollected = (pageData?.counts?.hitsCollected ?? 0) === 0 && (pageData?.counts?.hitsMissing ?? 0) > 0;
+  const hasSupportedUnused = i10Actionable.length > 0 && i10Actionable.every(i => i.evidenceGrade === "SUPPORTED");
+  const unusedGradeWord = i10Actionable.length > 0 ? (hasSupportedUnused ? "SUPPORTED" : "INDICATED") : undefined;
+
+  // 5. Broad scope
+  const i6Actionable = allInsights.filter(i => i.insightType === "I6" && i.evidenceGrade !== "NOT_EVALUABLE");
+  const i13Actionable = allInsights.filter(i => i.insightType === "I13" && i.evidenceGrade !== "NOT_EVALUABLE");
+  const broadNe = queueNotEvaluable("broad", allInsights, pageData);
+
+  // 6. Reorder & merge
+  const i7Proven = allInsights.filter(i => i.insightType === "I7" && i.evidenceGrade === "PROVEN");
+  const i5Proven = allInsights.filter(i => i.insightType === "I5" && i.evidenceGrade === "PROVEN");
+  const reorderNe = queueNotEvaluable("reorder", allInsights, pageData);
+
+  return [
+    {
+      slug: "expired",
+      title: "Expired",
+      count: expiredNe.wholePackage ? null : expiredCount,
+      breakdown: `+${formatCount(expiring14Count)} expiring ≤ 14 d · +${formatCount(schedUnknownCount)} schedule unknown`,
+      whatItCounts: `${formatCount(expiredCount)} already-expired ${expiredCount === 1 ? "rule" : "rules"} (${denom}; +${formatCount(expiring14Count)} expiring ≤ 14 d; +${formatCount(schedUnknownCount)} schedule evidence incomplete)`,
+      notEvaluable: expiredNe,
+    },
+    {
+      slug: "disabled",
+      title: "Disabled",
+      count: disabledNe.wholePackage ? null : i8All.length,
+      breakdown: `${formatCount(disabled90)} ≥ 90 d · ${formatCount(disabledRest)} < 90 d or first-collection`,
+      whatItCounts: `${formatCount(i8All.length)} disabled ${i8All.length === 1 ? "rule" : "rules"} (${formatCount(disabled90)} observed ≥ 90 d; ${formatCount(disabledRest)} < 90 d or without transition timestamp)`,
+      notEvaluable: disabledNe,
+    },
+    {
+      slug: "shadowed",
+      title: "Shadowed",
+      count: shadowNe.wholePackage ? null : shadowActionable,
+      breakdown: `${formatCount(redundantCount)} redundant · ${formatCount(conflictCount)} conflict · ${formatCount(partialCount)} partial${(shadowNe.count ?? 0) > 0 ? ` · +${formatCount(shadowNe.count)} not evaluable` : ""}`,
+      whatItCounts: `${formatCount(shadowActionable)} shadowed or conflicting ${shadowActionable === 1 ? "finding" : "findings"} (${denom}: ${formatCount(redundantCount)} redundant, ${formatCount(conflictCount)} conflict, ${formatCount(partialCount)} partly shadowed)`,
+      notEvaluable: shadowNe,
+    },
+    {
+      slug: "unused",
+      title: `Unused ${days} d`,
+      count: noHitsCollected ? null : i10Actionable.length,
+      countBadge: noHitsCollected ? undefined : unusedGradeWord,
+      breakdown: noHitsCollected
+        ? `Hit counters not collected (${formatCount(unusedNe.count ?? 0)} missing)`
+        : `${unusedGradeWord ?? "INDICATED"} · +${formatCount(unusedNe.count ?? 0)} hits missing`,
+      whatItCounts: noHitsCollected
+        ? `Hit counters not collected for ${formatCount(unusedNe.count ?? 0)} enabled security rules (UNKNOWN unused count)`
+        : `${formatCount(i10Actionable.length)} ${i10Actionable.length === 1 ? "rule" : "rules"} with zero or old hits ≥ ${days} d (of ${formatCount(pageData?.counts?.hitsCollected ?? 0)} rules with stored counters; +${formatCount(unusedNe.count ?? 0)} hits missing)`,
+      notEvaluable: unusedNe,
+    },
+    {
+      slug: "broad",
+      title: "Broad scope",
+      count: broadNe.wholePackage && i6Actionable.length === 0 && i13Actionable.length === 0 ? null : i6Actionable.length + i13Actionable.length,
+      breakdown: `${formatCount(i6Actionable.length)} broad (I6) · +${formatCount(i13Actionable.length)} I13 members${(broadNe.count ?? 0) > 0 ? ` · +${formatCount(broadNe.count)} not evaluable` : ""}`,
+      whatItCounts: `${formatCount(i6Actionable.length)} high-permissiveness ${i6Actionable.length === 1 ? "rule" : "rules"} (${denom}) and ${formatCount(i13Actionable.length)} unused cell-member ${i13Actionable.length === 1 ? "finding" : "findings"}`,
+      notEvaluable: broadNe,
+    },
+    {
+      slug: "reorder",
+      title: "Reorder & merge",
+      count: reorderNe.wholePackage ? null : i7Proven.length + i5Proven.length,
+      breakdown: `${formatCount(i7Proven.length)} ${i7Proven.length === 1 ? "move" : "moves"} · ${formatCount(i5Proven.length)} ${i5Proven.length === 1 ? "merge" : "merges"}${(reorderNe.count ?? 0) > 0 ? ` · +${formatCount(reorderNe.count)} not evaluable` : ""}`,
+      whatItCounts: `${formatCount(i7Proven.length)} proven promote ${i7Proven.length === 1 ? "move" : "moves"} and ${formatCount(i5Proven.length)} adjacent ${i5Proven.length === 1 ? "merge" : "merges"} (${denom})`,
+      notEvaluable: reorderNe,
+    },
+  ];
+}
+
+/** Capped list formatter (UI Design Language v2 §6.3): prints the first `cap` items and `+N more` when truncated. */
+export function formatCappedItems<T>(items: readonly T[], cap: number, extraUnlisted = 0): { readonly shown: T[]; readonly hiddenCount: number; readonly moreLabel: string | null } {
+  const safeCap = Math.max(1, cap);
+  const shown = items.slice(0, safeCap);
+  const hiddenCount = Math.max(0, items.length - shown.length) + Math.max(0, extraUnlisted);
+  return {
+    shown,
+    hiddenCount,
+    moreLabel: hiddenCount > 0 ? `+${formatCount(hiddenCount)} more` : null,
+  };
+}
+
+/** Primary opaque rule key for basket de-duplication (§2.3 item 1 & §2.4.2). Never normalizes case or casts to int. */
+export function ruleKeyOf(insight: PolicyInsight): string {
+  if (typeof insight.counter?.ruleKey === "string" && insight.counter.ruleKey.trim() !== "") {
+    return insight.counter.ruleKey.trim();
+  }
+  const subject = insight.rules.find(r => r.insightRole === "subject") ?? insight.rules[0];
+  if (subject?.ruleId) return subject.ruleId;
+  return `object:${insight.insightType}:${insight.objectIds.join(",") || insight.insightId}`;
+}
+
+export function primaryRuleRef(insight: PolicyInsight): { ruleId: string; number: number; name: string } | null {
+  const subject = insight.rules.find(r => r.insightRole === "subject") ?? insight.rules[0];
+  if (!subject) return null;
+  return { ruleId: subject.ruleId, number: subject.number, name: subject.name };
+}
+
+/** Offered inline basket options for a rule insight (§2.2). Object-only insights (I11/I12) return `[]`. */
+export function offeredOptionsForInsight(insight: PolicyInsight): OptionKind[] {
+  if (insight.rules.length === 0) return [];
+  switch (insight.insightType) {
+    case "I9": return ["DISABLE_RULE", "DELETE_RULE", "KEEP_WITH_REASON"];
+    case "I8": return ["DELETE_RULE", "KEEP_WITH_REASON"];
+    case "I1":
+    case "I2":
+    case "I3":
+    case "I4": return ["DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "KEEP_WITH_REASON"];
+    case "I10": return ["DISABLE_RULE", "DELETE_RULE", "KEEP_WITH_REASON"];
+    case "I6":
+    case "I13": return ["KEEP_WITH_REASON", "DISABLE_RULE", "DELETE_RULE"];
+    case "I7": return ["REORDER_RULE", "KEEP_WITH_REASON"];
+    case "I5": return ["MERGE_RULES", "KEEP_WITH_REASON"];
+    default: return [];
+  }
+}
+
+/** Recommended default option when ticking a row checkbox or "Select all N matching in queue" (§2.2). */
+export function defaultOptionForInsight(insight: PolicyInsight, linkedI7?: PolicyInsight | null): OptionKind {
+  switch (insight.insightType) {
+    case "I9": return i9SubKind(insight) === "SCHEDULE_UNKNOWN" ? "KEEP_WITH_REASON" : "DISABLE_RULE";
+    case "I8": return "DELETE_RULE";
+    case "I1": return "DELETE_RULE";
+    case "I3": {
+      const ca = String(insight.counter?.coverAction ?? "");
+      return ca === "DIFFERENT" || ca === "INLINE_LAYER" ? "DISABLE_RULE" : "DELETE_RULE";
+    }
+    case "I2": return "DISABLE_RULE";
+    case "I4": return linkedI7 && linkedI7.evidenceGrade === "PROVEN" ? "REORDER_RULE" : "DISABLE_RULE";
+    case "I10": return "DISABLE_RULE";
+    case "I6":
+    case "I13": return "KEEP_WITH_REASON";
+    case "I7": return "REORDER_RULE";
+    case "I5": return "MERGE_RULES";
+    default: return "KEEP_WITH_REASON";
+  }
+}
+
+export interface BasketItem {
+  readonly ruleKey: string;
+  readonly ruleId: string;
+  readonly ruleNumber: number;
+  readonly ruleName: string;
+  readonly sectionName: string | null;
+  readonly insightId: string;
+  readonly insightType: InsightType;
+  readonly findingQueue: ActionQueueSlug | "all";
+  readonly evidenceGrade: InsightGrade;
+  readonly optionKind: OptionKind;
+  readonly targetRuleKey: string | null;
+  readonly targetRuleLabel: string | null;
+  readonly differingCell: string | null;
+  readonly effect: BasketEffect;
+  readonly policyWarnings: PolicyWarningCode[];
+  readonly warningText: string;
+  readonly caveat: string;
+  readonly decisionReason: string;
+  readonly plan: string;
+  readonly snapshotAt: string | null;
+  readonly addedAt: string;
+  readonly alsoInsightIds: string[];
+  readonly alsoInsightTypes: InsightType[];
+  readonly replaceNotice: string | null;
+}
+
+export interface BuildBasketItemOptions {
+  readonly snapshotAt?: string | null;
+  readonly vendor?: string;
+  readonly linkedI7?: PolicyInsight | null;
+  readonly decisionReason?: string;
+  readonly queue?: ActionQueueSlug | "all";
+  readonly now?: Date;
+}
+
+/**
+ * Builds one `BasketItem` for any `(insight, optionKind)` combination. Follows PO 2026-11-18 "warn, do not refuse":
+ * every option produces a valid item carrying structured `policyWarnings[]` and honest `effect` (`No behaviour change`
+ * only where proven by set semantics). Generates zero CLI or XML command fragments.
+ */
+export function buildBasketItem(insight: PolicyInsight, optionKind: OptionKind, opts: BuildBasketItemOptions = {}): BasketItem {
+  const { subject, covering, coverings, overlapping, above, merged } = insightParties(insight);
+  const key = ruleKeyOf(insight);
+  const ruleNum = subject?.number ?? 0;
+  const ruleName = subject?.name || "Unnamed rule";
+  const ruleLabel = ruleWords(subject);
+  const sectionName = typeof insight.counter?.sectionName === "string" ? insight.counter.sectionName
+    : typeof insight.counter?.layerName === "string" ? insight.counter.layerName : null;
+  const proven = insight.evidenceGrade === "PROVEN";
+  const warnings: PolicyWarningCode[] = [];
+  const addWarn = (code: PolicyWarningCode) => { if (!warnings.includes(code)) warnings.push(code); };
+  if (!proven && optionKind !== "KEEP_WITH_REASON") addWarn("GRADE_NOT_PROVEN");
+
+  let effect: BasketEffect = "Behaviour may change";
+  let caveat = "";
+  let plan = "";
+  let targetRuleKey: string | null = null;
+  let targetRuleLabel: string | null = null;
+  let differingCell: string | null = null;
+
+  if (optionKind === "KEEP_WITH_REASON") {
+    effect = "Retention note";
+    plan = `Keep ${ruleLabel} in place with recorded justification.`;
+  } else if (optionKind === "DELETE_RULE" || optionKind === "DISABLE_RULE") {
+    const verb = optionKind === "DELETE_RULE" ? "Delete" : "Disable";
+    if (insight.insightType === "I1") {
+      effect = proven ? "No behaviour change" : "Behaviour may change";
+      plan = `${verb} ${ruleLabel}: ${ruleWords(covering)} already decides every packet it matches with the same action.`;
+      if (optionKind === "DISABLE_RULE") caveat = HOLDING;
+    } else if (insight.insightType === "I3") {
+      const ca = String(insight.counter?.coverAction ?? "");
+      const set = ruleSetWords(coverings);
+      if (ca === "DIFFERENT" || ca === "INLINE_LAYER") {
+        effect = "Behaviour may change";
+        addWarn("CONFLICT_ACTION_DIFFERS");
+        plan = `${verb} ${ruleLabel} after confirming intent across ${set}.`;
+        caveat = COVER_ACTION_WORDS[ca] ?? "";
+      } else {
+        effect = proven ? "No behaviour change" : "Behaviour may change";
+        plan = `${verb} ${ruleLabel}: ${set} together already decide every packet it matches with the same action.`;
+        if (optionKind === "DISABLE_RULE") caveat = HOLDING;
+      }
+    } else if (insight.insightType === "I2") {
+      effect = "Behaviour may change";
+      addWarn("CONFLICT_ACTION_DIFFERS");
+      plan = `${verb} ${ruleLabel} (covered earlier by ${ruleWords(covering)} with a different action).`;
+      caveat = "Covering rule has a different action; confirm which rule expresses intended policy.";
+    } else if (insight.insightType === "I4") {
+      effect = "Behaviour may change";
+      addWarn("PARTIAL_SHADOW_REMAINDER");
+      const more = Number(insight.counter?.moreOverlapping ?? 0);
+      plan = `${verb} ${ruleLabel} (partly overlapped by ${ruleSetWords(overlapping, more)}).`;
+      caveat = "Rule still has a non-empty match remainder outside earlier overlapping rules.";
+    } else if (insight.insightType === "I8") {
+      effect = "Behaviour may change";
+      addWarn("HOLDING_PERIOD_CHECK");
+      plan = `${verb} disabled ${ruleLabel}.`;
+      caveat = HOLDING;
+    } else if (insight.insightType === "I9") {
+      effect = "Behaviour may change";
+      const sk = i9SubKind(insight);
+      if (sk === "EXPIRING_14D") {
+        addWarn("SCHEDULE_NOT_YET_EXPIRED");
+        plan = `${verb} ${ruleLabel} (stored schedule expires within 14 days).`;
+      } else if (sk === "SCHEDULE_UNKNOWN") {
+        addWarn("GRADE_NOT_PROVEN");
+        plan = `${verb} ${ruleLabel} (stored schedule evidence is incomplete).`;
+      } else {
+        addWarn("EXPIRED_SCHEDULE_RENEWAL_CHECK");
+        plan = `${verb} ${ruleLabel}: stored schedule has ended.`;
+      }
+      if (opts.vendor === "CP") caveat = "Check Point schedule expiry includes a 26 h timezone buffer.";
+    } else if (insight.insightType === "I10") {
+      effect = "Behaviour may change";
+      addWarn("COUNTER_WINDOW_DOES_NOT_PROVE_UNUSED");
+      plan = optionKind === "DISABLE_RULE"
+        ? `Disable ${ruleLabel} for one observation window with logging on.`
+        : `Delete ${ruleLabel} based on zero or old stored hit counters.`;
+      caveat = "Stored hit counters do not prove zero seasonal need.";
+    } else if (insight.insightType === "I6" || insight.insightType === "I13") {
+      effect = "Behaviour may change";
+      addWarn("BROAD_RULE_TRAFFIC_UNKNOWN");
+      plan = `${verb} broad-scope ${ruleLabel}.`;
+      caveat = "Residual traffic matched by this rule is not established without traffic logs.";
+    } else {
+      effect = "Behaviour may change";
+      plan = `${verb} ${ruleLabel}.`;
+    }
+  } else if (optionKind === "REORDER_RULE") {
+    const i7 = insight.insightType === "I7" ? insight : opts.linkedI7 ?? null;
+    const i7Above = i7 ? insightParties(i7).above : undefined;
+    const target = i7Above ?? above ?? covering ?? coverings[0] ?? overlapping[0];
+    targetRuleKey = target?.id ?? null;
+    targetRuleLabel = target ? (target.number > 0 ? `#${target.number} ${target.name}` : target.name) : null;
+    if (i7 && i7.evidenceGrade === "PROVEN") {
+      if (i7.counter?.reorderResult === "SAFE") {
+        effect = "No behaviour change";
+      } else {
+        effect = "Verdict-safe, inspection changes";
+        addWarn("INSPECTION_PROFILE_OR_LOG_CHANGES");
+      }
+      plan = `Promote ${ruleLabel} above ${ruleWords(target)}.`;
+      caveat = REORDER_CAVEAT;
+    } else {
+      effect = "Behaviour may change";
+      addWarn("REORDER_NOT_VERDICT_SAFE");
+      if (insight.insightType === "I2" || (insight.insightType === "I3" && String(insight.counter?.coverAction ?? "") !== "SAME")) {
+        addWarn("CONFLICT_ACTION_DIFFERS");
+      }
+      plan = `Move ${ruleLabel} above ${ruleWords(target)}.`;
+      caveat = "Not verdict-safe — behaviour may change; crossed rules and inspection profiles are not proven equivalent.";
+    }
+  } else if (optionKind === "MERGE_RULES") {
+    targetRuleKey = merged?.id ?? null;
+    targetRuleLabel = merged ? (merged.number > 0 ? `#${merged.number} ${merged.name}` : merged.name) : null;
+    differingCell = typeof insight.counter?.differingCell === "string" ? insight.counter.differingCell : null;
+    if (insight.insightType === "I5" && proven && insight.counter?.mergeResult === "MERGE_CANDIDATE") {
+      effect = "No behaviour change";
+    } else {
+      effect = "Behaviour may change";
+      addWarn("GRADE_NOT_PROVEN");
+    }
+    plan = `Merge ${ruleWords(merged)} into ${ruleLabel}.`;
+    caveat = mergeCaveat(opts.vendor);
+  }
+
+  const warningParts = warnings.map(code => code === "GRADE_NOT_PROVEN" && !proven ? gradeWarning(insight.evidenceGrade) : POLICY_WARNING_WORDS[code]);
+  const warningText = warningParts.join(" ");
+  const inferredQueue: ActionQueueSlug | "all" = opts.queue ?? (
+    insight.insightType === "I9" ? "expired"
+      : insight.insightType === "I8" ? "disabled"
+        : (insight.insightType === "I1" || insight.insightType === "I2" || insight.insightType === "I3" || insight.insightType === "I4") ? "shadowed"
+          : insight.insightType === "I10" ? "unused"
+            : (insight.insightType === "I6" || insight.insightType === "I13") ? "broad"
+              : (insight.insightType === "I5" || insight.insightType === "I7") ? "reorder" : "all");
+
+  return {
+    ruleKey: key,
+    ruleId: subject?.id ?? key,
+    ruleNumber: ruleNum,
+    ruleName,
+    sectionName,
+    insightId: insight.insightId,
+    insightType: insight.insightType,
+    findingQueue: inferredQueue,
+    evidenceGrade: insight.evidenceGrade,
+    optionKind,
+    targetRuleKey,
+    targetRuleLabel,
+    differingCell,
+    effect,
+    policyWarnings: warnings,
+    warningText,
+    caveat,
+    decisionReason: opts.decisionReason ?? "",
+    plan,
+    snapshotAt: opts.snapshotAt ?? null,
+    addedAt: (opts.now ?? new Date()).toISOString(),
+    alsoInsightIds: [],
+    alsoInsightTypes: [],
+    replaceNotice: null,
+  };
+}
+
+function formatRuleBadgeRef(ruleNumber: number, ruleName: string): string {
+  return ruleNumber > 0 ? `#${ruleNumber}` : (ruleName && ruleName !== "UNKNOWN" ? ruleName : "#?");
+}
+
+/**
+ * Upserts one or more `BasketItem`s into the basket, de-duplicating strictly by `ruleKey` (§2.3 item 1).
+ * When a rule already in the basket is updated from another finding (or has cross-finding history and changes option),
+ * attaches an explicit replace badge: e.g. `"Rule #108 also has expired schedule; replaced Disable with Delete"`.
+ */
+export function upsertBasketItems(current: readonly BasketItem[], incoming: readonly BasketItem[]): BasketItem[] {
+  const order: string[] = [];
+  const byKey = new Map<string, BasketItem>();
+  for (const item of current) {
+    if (!byKey.has(item.ruleKey)) order.push(item.ruleKey);
+    byKey.set(item.ruleKey, item);
+  }
+  for (const next of incoming) {
+    const prev = byKey.get(next.ruleKey);
+    if (!prev) {
+      order.push(next.ruleKey);
+      byKey.set(next.ruleKey, next);
+      continue;
+    }
+    const crossFinding = prev.insightId !== next.insightId;
+    const alsoIds = [...prev.alsoInsightIds];
+    const alsoTypes = [...prev.alsoInsightTypes];
+    if (crossFinding) {
+      if (!alsoIds.includes(prev.insightId)) alsoIds.push(prev.insightId);
+      if (!alsoTypes.includes(prev.insightType)) alsoTypes.push(prev.insightType);
+    }
+    const filteredIds = alsoIds.filter(id => id !== next.insightId);
+    const filteredTypes = alsoTypes.filter(t => t !== next.insightType || crossFinding);
+    const ruleRef = formatRuleBadgeRef(next.ruleNumber || prev.ruleNumber, next.ruleName || prev.ruleName);
+    let replaceNotice = prev.replaceNotice;
+    if (crossFinding) {
+      const noun = FINDING_SHORT_NOUN[prev.insightType] ?? prev.insightType;
+      const prevOpt = OPTION_SHORT_LABEL[prev.optionKind];
+      const nextOpt = OPTION_SHORT_LABEL[next.optionKind];
+      replaceNotice = prev.optionKind !== next.optionKind
+        ? `Rule ${ruleRef} also has ${noun}; replaced ${prevOpt} with ${nextOpt}`
+        : `Rule ${ruleRef} also has ${noun}; de-duplicated under ${nextOpt}`;
+    } else if (prev.optionKind !== next.optionKind && filteredTypes.length > 0) {
+      const noun = FINDING_SHORT_NOUN[filteredTypes[0]] ?? filteredTypes[0];
+      replaceNotice = `Rule ${ruleRef} also has ${noun}; replaced ${OPTION_SHORT_LABEL[prev.optionKind]} with ${OPTION_SHORT_LABEL[next.optionKind]}`;
+    }
+    byKey.set(next.ruleKey, {
+      ...next,
+      decisionReason: next.decisionReason || prev.decisionReason,
+      alsoInsightIds: filteredIds,
+      alsoInsightTypes: filteredTypes,
+      replaceNotice,
+    });
+  }
+  return order.map(k => byKey.get(k)!).slice(0, MAX_ITEMS);
+}
+
+export function removeBasketByRuleKeys(current: readonly BasketItem[], ruleKeys: ReadonlySet<string>): BasketItem[] {
+  return current.filter(item => !ruleKeys.has(item.ruleKey));
+}
+
+export function updateBasketItemReason(current: readonly BasketItem[], ruleKey: string, decisionReason: string): BasketItem[] {
+  return current.map(item => item.ruleKey === ruleKey ? { ...item, decisionReason } : item);
+}
+
+/**
+ * Bulk-updates all items in `current` (or the subset matching `onlyRuleKeys`) to `optionKind` when supported,
+ * recomputing warnings and behavioural effect from `insightsById` (warn, do not refuse).
+ */
+export function bulkSetBasketOption(
+  current: readonly BasketItem[],
+  optionKind: OptionKind,
+  insightsById: ReadonlyMap<string, PolicyInsight>,
+  linkedI7ByRuleId: ReadonlyMap<string, PolicyInsight>,
+  opts: { snapshotAt?: string | null; vendor?: string; onlyRuleKeys?: ReadonlySet<string>; now?: Date } = {},
+): BasketItem[] {
+  return current.map(item => {
+    if (opts.onlyRuleKeys && !opts.onlyRuleKeys.has(item.ruleKey)) return item;
+    const insight = insightsById.get(item.insightId);
+    if (!insight) return item;
+    const rebuilt = buildBasketItem(insight, optionKind, {
+      snapshotAt: opts.snapshotAt ?? item.snapshotAt,
+      vendor: opts.vendor,
+      linkedI7: linkedI7ByRuleId.get(item.ruleId) ?? null,
+      decisionReason: item.decisionReason,
+      queue: item.findingQueue,
+      now: opts.now,
+    });
+    const hasCross = item.alsoInsightTypes.length > 0;
+    const ruleRef = formatRuleBadgeRef(item.ruleNumber, item.ruleName);
+    const replaceNotice = hasCross && item.optionKind !== optionKind
+      ? `Rule ${ruleRef} also has ${FINDING_SHORT_NOUN[item.alsoInsightTypes[0]] ?? item.alsoInsightTypes[0]}; replaced ${OPTION_SHORT_LABEL[item.optionKind]} with ${OPTION_SHORT_LABEL[optionKind]}`
+      : item.replaceNotice;
+    return {
+      ...rebuilt,
+      alsoInsightIds: item.alsoInsightIds,
+      alsoInsightTypes: item.alsoInsightTypes,
+      replaceNotice,
+    };
+  });
+}
+
+export interface BasketSummaryCounts {
+  readonly total: number;
+  readonly byOption: Record<OptionKind, number>;
+  readonly provenNoChange: number;
+  readonly verdictSafeInspection: number;
+  readonly behaviourMayChange: number;
+  readonly retentionNote: number;
+  readonly replacedCount: number;
+}
+
+export function summarizeBasket(items: readonly BasketItem[]): BasketSummaryCounts {
+  const byOption: Record<OptionKind, number> = {
+    DISABLE_RULE: 0, DELETE_RULE: 0, REORDER_RULE: 0, MERGE_RULES: 0, KEEP_WITH_REASON: 0,
+  };
+  let provenNoChange = 0, verdictSafeInspection = 0, behaviourMayChange = 0, retentionNote = 0, replacedCount = 0;
+  for (const item of items) {
+    byOption[item.optionKind] = (byOption[item.optionKind] ?? 0) + 1;
+    if (item.effect === "No behaviour change") provenNoChange++;
+    else if (item.effect === "Verdict-safe, inspection changes") verdictSafeInspection++;
+    else if (item.effect === "Retention note") retentionNote++;
+    else behaviourMayChange++;
+    if (item.replaceNotice) replacedCount++;
+  }
+  return { total: items.length, byOption, provenNoChange, verdictSafeInspection, behaviourMayChange, retentionNote, replacedCount };
+}
+
+export const basketKey = (policy: string, masked: boolean) => `nx.policyInsights.basket.v2:${masked ? "masked" : "plain"}:${policy}`;
+export const savedProposalsKey = (policy: string, masked: boolean) => `nx.policyInsights.proposals.v1:${masked ? "masked" : "plain"}:${policy}`;
+
+const VALID_OPTION_KINDS: ReadonlySet<string> = new Set(["DELETE_RULE", "DISABLE_RULE", "REORDER_RULE", "MERGE_RULES", "KEEP_WITH_REASON"]);
+
+function isBasketItem(value: unknown): value is BasketItem {
+  const v = value as Record<string, unknown> | null;
+  return !!v && typeof v === "object"
+    && typeof v.ruleKey === "string" && v.ruleKey !== ""
+    && typeof v.ruleId === "string"
+    && typeof v.ruleNumber === "number"
+    && typeof v.ruleName === "string"
+    && typeof v.insightId === "string"
+    && typeof v.insightType === "string"
+    && typeof v.evidenceGrade === "string"
+    && typeof v.optionKind === "string" && VALID_OPTION_KINDS.has(v.optionKind)
+    && typeof v.effect === "string"
+    && typeof v.plan === "string"
+    && typeof v.addedAt === "string"
+    && Array.isArray(v.policyWarnings);
+}
+
+export function loadBasket(policy: string, masked: boolean): BasketItem[] {
+  try {
+    const parsed: unknown = JSON.parse(readPreference(basketKey(policy, masked)) ?? "[]");
+    if (!Array.isArray(parsed)) return [];
+    return upsertBasketItems([], parsed.filter(isBasketItem).slice(0, MAX_ITEMS));
+  } catch { return []; }
+}
+
+export function saveBasket(policy: string, masked: boolean, items: readonly BasketItem[]): void {
+  writePreference(basketKey(policy, masked), JSON.stringify(items.slice(0, MAX_ITEMS)));
+}
+
+export interface ClientSavedProposal {
+  readonly proposalId: string;
+  readonly policyId: string;
+  readonly title: string;
+  readonly state: "DRAFT";
+  readonly findingQueue: ActionQueueSlug | "all";
+  readonly snapshotAt: string | null;
+  readonly snapshotComplete: boolean | null;
+  readonly createdAt: string;
+  readonly updatedAt: string;
+  readonly items: BasketItem[];
+}
+
+const MAX_SAVED_PROPOSALS = 50;
+
+function isSavedProposal(value: unknown): value is ClientSavedProposal {
+  const v = value as Record<string, unknown> | null;
+  return !!v && typeof v === "object"
+    && typeof v.proposalId === "string"
+    && typeof v.policyId === "string"
+    && typeof v.title === "string"
+    && v.state === "DRAFT"
+    && typeof v.createdAt === "string"
+    && Array.isArray(v.items)
+    && v.items.every(isBasketItem);
+}
+
+export function loadSavedProposals(policy: string, masked: boolean): ClientSavedProposal[] {
+  try {
+    const parsed: unknown = JSON.parse(readPreference(savedProposalsKey(policy, masked)) ?? "[]");
+    return Array.isArray(parsed) ? parsed.filter(isSavedProposal).slice(0, MAX_SAVED_PROPOSALS) : [];
+  } catch { return []; }
+}
+
+export function saveSavedProposals(policy: string, masked: boolean, proposals: readonly ClientSavedProposal[]): void {
+  writePreference(savedProposalsKey(policy, masked), JSON.stringify(proposals.slice(0, MAX_SAVED_PROPOSALS)));
+}
+
+export function createClientDraftProposal(
+  policy: string,
+  items: readonly BasketItem[],
+  opts: { title?: string; queue?: ActionQueueSlug | "all"; snapshotAt?: string | null; snapshotComplete?: boolean | null; now?: Date; seq?: number } = {},
+): ClientSavedProposal {
+  const at = opts.now ?? new Date();
+  const summary = summarizeBasket(items);
+  const dominant = (Object.entries(summary.byOption) as [OptionKind, number][]).sort((a, b) => b[1] - a[1])[0];
+  const queueWord = opts.queue && opts.queue !== "all" ? opts.queue.charAt(0).toUpperCase() + opts.queue.slice(1) : "Policy Insights";
+  const defaultTitle = `${queueWord} · ${dominant && dominant[1] > 0 ? OPTION_SHORT_LABEL[dominant[0]] : "Draft"} (${items.length} ${items.length === 1 ? "rule" : "rules"})`;
+  const title = (opts.title ?? "").trim().slice(0, 120) || defaultTitle;
+  return {
+    proposalId: `draft-${at.getTime()}-${opts.seq ?? items.length}`,
+    policyId: policy,
+    title,
+    state: "DRAFT",
+    findingQueue: opts.queue ?? "all",
+    snapshotAt: opts.snapshotAt ?? items[0]?.snapshotAt ?? null,
+    snapshotComplete: opts.snapshotComplete ?? null,
+    createdAt: at.toISOString(),
+    updatedAt: at.toISOString(),
+    items: [...items],
+  };
+}
+
+export const BASKET_CSV_HEADER = ["#", "Rule #", "Rule name", "Rule key", "Queue", "Insight", "Grade", "Option", "Effect", "Warnings", "Reason", "Plan", "Replaced", "Snapshot collected"] as const;
+
+export function basketCsv(items: readonly BasketItem[], masked: boolean): string {
+  return toCsv([
+    BASKET_CSV_HEADER,
+    ...items.map((item, idx) => [
+      idx + 1,
+      item.ruleNumber > 0 ? item.ruleNumber : "UNKNOWN",
+      item.ruleName,
+      item.ruleKey,
+      item.findingQueue,
+      item.insightType,
+      item.evidenceGrade,
+      item.optionKind,
+      item.effect,
+      item.policyWarnings.join("; "),
+      masked ? (item.decisionReason.trim() ? "reason present" : "absent") : item.decisionReason,
+      item.plan,
+      item.replaceNotice ?? "",
+      item.snapshotAt ?? "UNKNOWN",
+    ]),
+  ]);
 }

@@ -80,7 +80,7 @@ it("opens the detail view with the rules, the evidence and the install-state cav
   expect(within(region).getByRole("note")).toHaveTextContent(INSTALL_CAVEAT);
   expect(INSTALL_CAVEAT).toContain("INSTALL_STATE_NOT_VERIFIED");
   fireEvent.click(within(region).getByRole("button", { name: /#1 · RULE-ALPHA-01/ }));
-  expect(openRule).toHaveBeenCalledWith("r1", 90);
+  expect(openRule).toHaveBeenCalledWith("r1", 180);
 });
 it("shows the counter evidence of a zero-hit insight with an unknown window and no install-state caveat", async () => {
   mount({ detail: { ...detail, insight: zero, rules: [rule("r3", 3, "RULE-ALPHA-03")] } });
@@ -249,19 +249,19 @@ it("exports the whole filtered list as policy-insights.csv for the current type,
   await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
-  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v2/policy/policies/p1/insights.csv?type=&grade=&days=90"), { credentials: "include" });
+  expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/api/v2/policy/policies/p1/insights.csv?type=&grade=&days=180"), { credentials: "include" });
   expect((anchorClick[0] as unknown as HTMLAnchorElement).download).toBe("policy-insights.csv");
   // A chip filter and a grade filter travel with the export; there is no page parameter.
   fireEvent.click(screen.getByText(/^I1 .*: 1$/));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/insights?page=0&type=I1&grade=&days=90"), expect.anything()));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("/insights?page=0&type=I1&grade=&days=180"), expect.anything()));
   fireEvent.mouseDown(screen.getByLabelText("Grade"));
   fireEvent.click(await screen.findByRole("option", { name: /^PROVEN/ }));
-  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("type=I1&grade=PROVEN&days=90"), expect.anything()));
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledWith(expect.stringContaining("type=I1&grade=PROVEN&days=180"), expect.anything()));
   await screen.findByRole("button", { name: "Export CSV" });
   await waitFor(() => expect(screen.getByRole("button", { name: "Export CSV" })).toBeEnabled());
   fireEvent.click(screen.getByRole("button", { name: "Export CSV" }));
   await waitFor(() => expect(click).toHaveBeenCalledTimes(2));
-  expect(fetchMock).toHaveBeenLastCalledWith("/api/v2/policy/policies/p1/insights.csv?type=I1&grade=PROVEN&days=90", { credentials: "include" });
+  expect(fetchMock).toHaveBeenLastCalledWith("/api/v2/policy/policies/p1/insights.csv?type=I1&grade=PROVEN&days=180", { credentials: "include" });
   expect(String(fetchMock.mock.calls.at(-1)![0])).not.toContain("page=");
 });
 it("shows no export button for an unsupported package", async () => {
