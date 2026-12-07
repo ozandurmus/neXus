@@ -862,9 +862,9 @@ class TopologyNameTextMaskerLeakOracleTest {
         }
         ConcurrentLinkedQueue<String> leaks = new ConcurrentLinkedQueue<>();
         AtomicInteger calls = new AtomicInteger();
-        runThreads(8, 700, t -> {
+        runThreads(8, t -> {
             int n = 0;
-            while (!Thread.currentThread().isInterrupted() && n < 25) {
+            while (n < 25) {
                 String name = "thr" + t + "-node-" + n++;
                 String masked = p.maskDeviceName(name, null);
                 String out = p.maskText("see " + name + " and pre-host-" + (n % 100) + ".example.invalid now");
@@ -873,7 +873,7 @@ class TopologyNameTextMaskerLeakOracleTest {
                 if (!out.startsWith("see " + masked + " and ")) leaks.add("thread " + t + " wrong replacement " + n);
             }
         });
-        assertThat(calls.get()).as("calls made").isGreaterThan(50);
+        assertThat(calls.get()).as("calls made").isEqualTo(8 * 25);
         assertThat(leaks).as("calls whose output still held a registered name").isEmpty();
     }
 
@@ -892,34 +892,41 @@ class TopologyNameTextMaskerLeakOracleTest {
         ConcurrentLinkedQueue<String> leaks = new ConcurrentLinkedQueue<>();
         AtomicInteger reads = new AtomicInteger();
         AtomicInteger writes = new AtomicInteger();
-        runThreads(8, 900, t -> {
-            int n = 0;
-            while (!Thread.currentThread().isInterrupted()) {
-                if (t == 0) {
-                    if (n >= 100) {
-                        Thread.onSpinWait();
-                        continue;
-                    }
-                    String name = "wr-" + n++ + "-node";
+        java.util.concurrent.atomic.AtomicBoolean writerDone = new java.util.concurrent.atomic.AtomicBoolean();
+        // Operation-count bound, not a wall-clock window: the writer makes 100 registrations, every reader keeps masking
+        // until the writer is done and it has itself made 50 reads.
+        runThreads(8, t -> {
+            if (t == 0) {
+                for (int n = 0; n < 100; n++) {
+                    String name = "wr-" + n + "-node";
                     p.maskDeviceName(name, null);
                     latest.set(name);
                     p.maskText("x " + name + " y");
                     writes.incrementAndGet();
-                } else {
-                    String name = latest.get();
-                    if (name == null) continue;
-                    String out = p.maskText("x " + name + " y");
-                    reads.incrementAndGet();
-                    if (out.contains(name)) leaks.add(name);
                 }
+                writerDone.set(true);
+                return;
+            }
+            int mine = 0;
+            while (!writerDone.get() || mine < 50) {
+                String name = latest.get();
+                if (name == null) {
+                    Thread.onSpinWait();
+                    continue;
+                }
+                String out = p.maskText("x " + name + " y");
+                reads.incrementAndGet();
+                mine++;
+                if (out.contains(name)) leaks.add(name);
             }
         });
-        assertThat(writes.get()).as("registrations made").isGreaterThan(5);
-        assertThat(reads.get()).as("reads made").isGreaterThan(100);
+        assertThat(writes.get()).as("registrations made").isEqualTo(100);
+        assertThat(reads.get()).as("reads made").isGreaterThanOrEqualTo(7 * 50);
         assertThat(leaks).as("registered names that a reader saw unmasked").isEmpty();
     }
 
-    private static void runThreads(int threads, long millis, java.util.function.IntConsumer body) throws Exception {
+    /** Runs {@code body} on {@code threads} threads released together; each body ends on its own (operation-count bound). */
+    private static void runThreads(int threads, java.util.function.IntConsumer body) throws Exception {
         ExecutorService pool = Executors.newFixedThreadPool(threads);
         CountDownLatch start = new CountDownLatch(1);
         List<java.util.concurrent.Future<?>> futures = new ArrayList<>();
@@ -936,9 +943,11 @@ class TopologyNameTextMaskerLeakOracleTest {
             }));
         }
         start.countDown();
-        Thread.sleep(millis);
-        pool.shutdownNow();
-        assertThat(pool.awaitTermination(20, TimeUnit.SECONDS)).isTrue();
+        pool.shutdown();
+        // The timeout only guards against a hang; it is not a work window.
+        boolean finished = pool.awaitTermination(120, TimeUnit.SECONDS);
+        if (!finished) pool.shutdownNow();
+        assertThat(finished).as("workers finished their fixed operation counts").isTrue();
         assertThat(failure.get()).as("a worker threw").isNull();
     }
 
