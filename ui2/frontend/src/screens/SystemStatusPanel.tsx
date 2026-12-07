@@ -117,7 +117,7 @@ export function SystemStatusPanel() {
         </Alert>
       )}
       <SecurityScanCard />
-      <Card sx={{ p: 2, borderRadius: "16px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
+      <Card sx={{ p: 2, boxShadow: "none", borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
         <Typography variant="overline" sx={{ color: m3.onSurfaceVar }}>Storage</Typography>
         <Typography variant="h6" sx={{ fontWeight: 600, mt: -0.5, mb: 1.5 }}>What the evidence takes</Typography>
         {(vol.quota_exceeded || vol.near_limit) && vol.quota_bytes !== undefined && (
@@ -182,7 +182,7 @@ export function SystemStatusPanel() {
           </>
         )}
       </Card>
-      <Card sx={{ p: 2, borderRadius: "16px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
+      <Card sx={{ p: 2, boxShadow: "none", borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
         <Box sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", mb: 1 }}>
           <Box>
             <Typography variant="overline" sx={{ color: m3.onSurfaceVar }}>Service view · observed {observedAt ? formatStamp(observedAt) : "UNKNOWN"} · refreshes every 15 s</Typography>

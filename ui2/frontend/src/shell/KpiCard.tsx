@@ -64,7 +64,7 @@ export function KpiCard({ label, value, unit, detail, sentence, state, reason, h
 /** Up to four KPI cards on one row above a table; at 1000 px they wrap two by two. */
 export function KpiRow({ children, ariaLabel, minCard = 230 }: { readonly children: ReactNode; readonly ariaLabel?: string; readonly minCard?: number }) {
   return (
-    <Box aria-label={ariaLabel} sx={{ display: "grid", gap: 2, gridTemplateColumns: `repeat(auto-fit, minmax(${minCard}px, 1fr))`, maxWidth: 1180 }}>
+    <Box aria-label={ariaLabel} sx={{ display: "grid", gap: 2, gridTemplateColumns: `repeat(auto-fit, minmax(${minCard}px, 1fr))` }}>
       {children}
     </Box>
   );

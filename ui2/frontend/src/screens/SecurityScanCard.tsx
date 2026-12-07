@@ -114,7 +114,7 @@ export function SecurityScanCard() {
   }, []);
 
   const shell = (children: React.ReactNode) => (
-    <Card data-testid="security-scans-card" sx={{ p: 2, borderRadius: "16px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
+    <Card data-testid="security-scans-card" sx={{ p: 2, boxShadow: "none", borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
       <Typography variant="overline" sx={{ color: m3.onSurfaceVar }}>Security scans</Typography>
       <Typography variant="h6" sx={{ fontWeight: 600, mt: -0.5, mb: 1.5 }}>Latest daily scan</Typography>
       {children}

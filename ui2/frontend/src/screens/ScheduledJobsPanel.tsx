@@ -356,7 +356,7 @@ export function ScheduledJobsPanel({ now }: { readonly now?: Date } = {}) {
   };
 
   return (
-    <Stack spacing={2} sx={{ maxWidth: 1040 }}>
+    <Stack spacing={2}>
       <Box sx={{ display: "flex", gap: 2, alignItems: "flex-start", justifyContent: "space-between", flexWrap: "wrap" }}>
         <Box sx={{ minWidth: 0, flex: 1, display: "flex", flexDirection: "column", gap: 1 }}>
           <Typography variant="body2" sx={{ color: m3.onSurfaceVar, maxWidth: 760 }}>

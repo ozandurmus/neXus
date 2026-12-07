@@ -26,6 +26,8 @@ import {
   type SupportBundleRequest, type SupportBundleUpload, type SupportBundleUploadDestination,
 } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
+import { m3, } from "../theme/m3Theme";
+import { RADIUS } from "../theme/tokens";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { StatePanel } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
@@ -274,7 +276,7 @@ function NewRequest({ kinds, devices, prefill, moduleDraining, windowOpen, windo
     } finally { setBusy(false); }
   };
   return <Box component="form" aria-label="New support bundle" onSubmit={(e) => { e.preventDefault(); void submit(); }}
-    sx={{ display: "flex", flexDirection: "column", gap: 2, maxWidth: 760, my: 2 }}>
+    sx={{ display: "flex", flexDirection: "column", gap: 2, maxWidth: 760, my: 2, p: 2, bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px` }}>
     <Typography variant="subtitle1" component="h2">New support bundle</Typography>
     {previousRequestId && <Alert severity="info" data-fact="prefill-banner"
       onClose={() => { setPreviousRequestId(null); setVsIds([]); setDomainRef(null); }}>
