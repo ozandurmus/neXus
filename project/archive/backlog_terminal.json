@@ -260,9 +260,9 @@
       "status": "done",
       "priority": "P1",
       "target": "docs/design/POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 8 step 2 (14-day pilot record); PO 2026-12-02 01:00 configurable-not-constant rule",
-        "note": ""
-      },
-      {
+      "note": ""
+    },
+    {
       "id": "zone_matrix_delivery__evidence_report_stable_order_and_inconsistent_findings",
       "category": "policy",
       "title": "Zone matrix evidence report: rows that tie on every sort key follow a fixed last key, and an open finding that carries a resolved-at date is listed UNDECIDABLE - done when oracle pins Z-18 and Z-19 are flipped and the notice counts them",
@@ -368,6 +368,15 @@
       "status": "done",
       "priority": "P1",
       "target": "PO priority 3; ui2 PolicyQueryService rules paths",
+      "note": ""
+    },
+    {
+      "id": "policy_schedule_objects__objects_tab_recurring_state",
+      "category": "engineering",
+      "title": "Time objects list: recurring flag on each schedule state and a Recurring filter on the Objects tab, CLI and API",
+      "status": "done",
+      "priority": "P1",
+      "target": "PO priority 3; ui2 PolicyScheduleState",
       "note": ""
     }
   ]

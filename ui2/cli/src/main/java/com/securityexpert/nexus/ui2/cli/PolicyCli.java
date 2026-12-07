@@ -69,8 +69,9 @@ final class PolicyCli {
     /** Query name of the time-object state filter of {@code policy-domain-objects}. */
     private static final String SCHEDULE_STATE = "scheduleState";
 
-    /** Closed value set of {@link #SCHEDULE_STATE}; the empty word means "no filter". Source: {@code PolicyController.objects}. */
-    private static final List<String> SCHEDULE_STATES = List.of("", "active", "upcoming", "expired", "expiring", "unknown");
+    /** Closed value set of {@link #SCHEDULE_STATE}; the empty word means "no filter". The service's {@code PolicyScheduleState.FILTERS}
+     *  is the one source (the CLI cannot import the service); {@code PolicyCliParityTest} fails when the two differ. */
+    static final List<String> SCHEDULE_STATES = List.of("", "active", "upcoming", "expired", "expiring", "unknown", "recurring");
 
     private static final List<Command> COMMANDS = List.of(
             new Command("policy-ha-pairs", "/ha-pairs", null, 0, NONE, "HA pair policy comparison: SAME, HA_POLICY_DIVERGENT or UNKNOWN per pair and context"),
@@ -92,7 +93,7 @@ final class PolicyCli {
             new Command("policy-show", "/policies/{id}", "policyId", 0, new String[] {"page", "q", "hitFilter", "days", "sort", "order", "logState"}, "one page of rules of a policy; logState=NOT_SEEN_IN_COVERED_PERIOD (or SEEN, NOT_EVALUABLE, NO_LEDGER_DAYS, UNKNOWN) keeps the rules the uploaded logs show in that state and adds logFilter {state, matched, evaluated, unreadable} to the answer"),
             new Command("policy-history", "/policies/{id}/history", "policyId", 0, new String[] {"rule", "page"}, "change history of a policy or one rule"),
             new Command("policy-object", "/objects/{id}", "objectId", 0, new String[] {"device", "policy"}, "one object (device or policy is required by the server)"),
-            new Command("policy-domain-objects", "/domains/{id}/objects", "domainId", 1, new String[] {"source", "page", "q", "type", "hygiene", "sort", "order", SCHEDULE_STATE}, "objects of a domain; the last argument filters time objects by state: active, upcoming, expired, expiring or unknown (like the Objects tab)"),
+            new Command("policy-domain-objects", "/domains/{id}/objects", "domainId", 1, new String[] {"source", "page", "q", "type", "hygiene", "sort", "order", SCHEDULE_STATE}, "objects of a domain; the last argument filters time objects by state: active, upcoming, expired, expiring, unknown or recurring (like the Objects tab)"),
             new Command("policy-domain-object-usage", "/domains/{id}/object-usage", "domainId", 2, new String[] {"source", "uid", "page", "sort", "order"}, "where one object is used"),
             new Command("policy-domain-duplicates", "/domains/{id}/objects/duplicates", "domainId", 1, new String[] {"source", "page", "q"}, "duplicate objects of a domain"),
             new Command("policy-domain-installation", "/domains/{id}/installation", "domainId", 1, new String[] {"source", "page", "q", "policy", "sort", "order"}, "installation targets of a domain"),

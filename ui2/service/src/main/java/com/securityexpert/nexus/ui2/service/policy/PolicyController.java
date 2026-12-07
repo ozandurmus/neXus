@@ -248,7 +248,7 @@ public final class PolicyController {
             @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String hygiene,
             @RequestParam(defaultValue = "") String sort, @RequestParam(defaultValue = "") String order,
             @RequestParam(defaultValue = "") String scheduleState, HttpServletRequest request) {
-        if (!validDomain(source, page, q) || !Set.of("", "active", "upcoming", "expired", "expiring", "unknown").contains(scheduleState)
+        if (!validDomain(source, page, q) || !PolicyScheduleState.validFilter(scheduleState)
                 || !Set.of("", "host", "network", "range", "group", "service", "service-group", "time", "access-role", "dynamic", "dns-domain", "zone").contains(type)
                 || !Set.of("", "unused", "duplicates", "empty", "single").contains(hygiene)
                 || !PolicyQueryService.validObjectSort(sort, order)) return error(HttpStatus.BAD_REQUEST);
