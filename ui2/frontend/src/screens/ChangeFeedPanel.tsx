@@ -21,7 +21,7 @@ import { EXPORT_SENTENCE, buildChangeFeedCsv, changeFeedCsvFileName, collectChan
 import { downloadText } from "./DeviceShared";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
 import {
-  CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, automaticReadWords, READ_ROWS_SHOWN, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
+  CONFIG_SOURCE, DETECTED_BETWEEN_COLLECTIONS, automaticReadWords, PARTIAL_READ_WORDS, READ_ROWS_SHOWN, isPartialSnapshot, plainTokens, STALE_AFTER_HOURS_DEFAULT, countsLine, failedReadsNote, moreWords, policyLink, readWords, sectionLineWord,
 } from "./changeFeedConfigModel";
 
 /**
@@ -67,16 +67,15 @@ export function sourceLabel(source: string): string {
 /** The mockup's palette mapped onto the role table: user = brand blue, neXus job = neutral slate, device event = its own state. */
 export function kindTone(event: Pick<ChangeFeedEvent, "kind" | "tone">): StateRole {
   if (event.kind === "USER") return event.tone === "BAD" ? "bad" : "brand";
-  if (event.kind === "NEXUS_JOB") return event.tone === "BAD" ? "bad" : event.tone === "WARN" ? "warn" : event.tone === "UNKNOWN" ? "unknown" : "neutral";
+  if (event.kind === "NEXUS_JOB") return event.tone === "UNKNOWN" ? "unknown" : "neutral";
   return event.tone === "BAD" ? "bad" : event.tone === "WARN" ? "warn" : event.tone === "UNKNOWN" ? "unknown" : "neutral";
 }
 export function kindLabel(kind: ChangeKind): string {
   return KINDS.find((k) => k.id === kind)?.label ?? kind;
 }
-/** A source's coverage state as a pill tone: OK green, PARTIAL amber, UNAVAILABLE hatched unknown, the rest neutral. */
+/** A source's coverage state as a pill tone: PARTIAL amber, UNAVAILABLE hatched unknown, the rest neutral (a read count is not a success colour). */
 export function coverageTone(state: string): StateRole {
   switch (state) {
-    case "OK": return "ok";
     case "PARTIAL": return "warn";
     case "UNAVAILABLE": return "unknown";
     default: return "neutral";
@@ -188,12 +187,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
     ?? (error instanceof Error && error.message !== "Could not load the change feed" ? error.message : null);
 
   return (
-    <Box role="region" aria-label="Change feed" data-testid="change-feed" sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
-      <Typography variant="body2" sx={{ color: m3.onSurfaceVar, maxWidth: 820 }}>
-        Who changed what, when: user changes with their stored diff, {PRODUCT_NAME}'s own jobs in grey, and device events, newest
-        first, from what {PRODUCT_NAME} already stores. The feed orders and shows; it does not say what caused what.
-      </Typography>
-
+    <Box role="region" aria-label="Change feed" data-testid="change-feed" sx={{ display: "flex", flexDirection: "column", gap: 1.5, minWidth: 0, maxWidth: "100%" }}>
       <Box component="form" aria-label="Change feed filters" onSubmit={(event) => { event.preventDefault(); apply(); }}>
         <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
           <Box role="group" aria-label="Time range" sx={{ display: "flex", gap: 0.75, alignItems: "center" }}>
@@ -242,9 +236,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
             body={errorReason} code={errorCode} action={<M3Button emphasis="outlined" onClick={() => setRevision((n) => n + 1)}>Retry</M3Button>} />
         )}
 
-        {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />}
-        {data && data.automatic_reads && <NextAutomaticReads block={data.automatic_reads} />}
-        {data && data.coverage_by_device && <LastReadPerDevice block={data.coverage_by_device} />}
+        {data && <ReadCoverage data={data} />}
 
         {data && data.events.length === 0 && (
           <StatePanel variant="empty" title="No stored change in this range"
@@ -252,13 +244,13 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
         )}
 
         {data && data.events.length > 0 && (
-          <Box component="ol" aria-label="Change timeline" sx={{ listStyle: "none", m: 0, p: 0, display: "grid" }}>
-            {foldBatches(data.events).map((entry) => entry.type === "batch"
+          <Box component="ol" aria-label="Change timeline" sx={{ listStyle: "none", m: 0, p: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minWidth: 0 }}>
+            {foldJobRuns(foldBatches(data.events)).map((entry) => entry.type === "batch"
               ? <BatchCard key={entry.key} batch={entry} />
+              : entry.type === "jobs" ? <JobRunCard key={entry.key} run={entry} />
               : <TimelineItem key={entry.event.key} event={entry.event} />)}
           </Box>
         )}
-
 
         {data && (
           <Stack direction="row" alignItems="center" gap={1}>
@@ -282,14 +274,37 @@ function Coverage({ coverage, orderingNote }: { readonly coverage: readonly Chan
             count={c.state === "OK" || c.state === "PARTIAL" ? c.events : null} title={c.note} dense fact={`coverage:${c.source}`} />
         ))}
       </PillRow>
-      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{orderingNote}</Typography>
+      <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{plainTokens(orderingNote)}</Typography>
     </Box>
   );
 }
 
 /** One collection batch of one policy: the stored rule revisions that one collection recorded together. */
 export interface BatchGroup { readonly type: "batch"; readonly key: string; readonly events: readonly ChangeFeedEvent[] }
-export type TimelineEntry = BatchGroup | { readonly type: "event"; readonly event: ChangeFeedEvent };
+/** Consecutive product jobs of one type, folded into one line so jobs do not dominate the feed. */
+export interface JobRun { readonly type: "jobs"; readonly key: string; readonly events: readonly ChangeFeedEvent[] }
+export type TimelineEntry = BatchGroup | JobRun | { readonly type: "event"; readonly event: ChangeFeedEvent };
+/** A run of this many consecutive jobs of one type folds. */
+export const JOB_RUN_MIN = 3;
+const isJob = (e: ChangeFeedEvent) => e.kind === "NEXUS_JOB" && e.source === "jobs" && Boolean(e.links.job_type);
+/** Folds runs of at least {@link JOB_RUN_MIN} consecutive product jobs of the same type; every other entry passes through. */
+export function foldJobRuns(entries: readonly TimelineEntry[]): TimelineEntry[] {
+  const out: TimelineEntry[] = [];
+  let run: ChangeFeedEvent[] = [];
+  const flush = () => {
+    if (run.length >= JOB_RUN_MIN) out.push({ type: "jobs", key: `jobs:${run[0].key}`, events: run });
+    else for (const event of run) out.push({ type: "event", event });
+    run = [];
+  };
+  for (const entry of entries) {
+    if (entry.type === "event" && isJob(entry.event) && (run.length === 0 || run[0].links.job_type === entry.event.links.job_type)) { run.push(entry.event); continue; }
+    flush();
+    if (entry.type === "event" && isJob(entry.event)) { run.push(entry.event); continue; }
+    out.push(entry);
+  }
+  flush();
+  return out;
+}
 /**
  * Folds the revisions that share a `(policy, collection)` batch key into one entry, placed where the batch first
  * appears; a batch of one stays a plain event. Only `policy_rule_history` carries a batch key, so nothing else folds.
@@ -322,7 +337,7 @@ function BatchCard({ batch }: { readonly batch: BatchGroup }) {
   const gateways = first.targets ?? [];
   const policyWord = first.what.split(" · policy ").slice(1).join(" · policy ");
   return (
-    <Box component="li" data-batch={batch.key} sx={{ display: "grid", gridTemplateColumns: "212px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
+    <Box component="li" data-batch={batch.key} sx={{ display: "grid", gridTemplateColumns: "168px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
       <Box sx={{ pt: 0.25, textAlign: "right" }}>
         <Timestamp at={first.time} seconds stacked />
         <Box component="span" sx={{ display: "block", fontSize: TYPE.label.fontSize, color: m3.onSurfaceVar }}>{timeBasisWord(first.changed_at_basis)}</Box>
@@ -342,8 +357,38 @@ function BatchCard({ batch }: { readonly batch: BatchGroup }) {
           <GatewayPill names={gateways} />
         </Box>
         {open && (
-          <Box component="ol" aria-label="Batch changes" sx={{ listStyle: "none", m: 0, p: 0, display: "grid" }}>
+          <Box component="ol" aria-label="Batch changes" sx={{ listStyle: "none", m: 0, p: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minWidth: 0 }}>
             {batch.events.map((event) => <TimelineItem key={event.key} event={event} />)}
+          </Box>
+        )}
+      </Box>
+    </Box>
+  );
+}
+function JobRunCard({ run }: { readonly run: JobRun }) {
+  const [open, setOpen] = useState(false);
+  const first = run.events[0];
+  const failed = run.events.filter((e) => e.tone === "BAD").length;
+  const label = jobTypeLabel(first.links.job_type ?? "", first.vendor ?? undefined);
+  return (
+    <Box component="li" data-job-run={run.key} sx={{ display: "grid", gridTemplateColumns: "168px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
+      <Box sx={{ pt: 0.25, textAlign: "right", minWidth: 0 }}><Timestamp at={first.time} seconds stacked /></Box>
+      <Box aria-hidden sx={{ position: "relative", alignSelf: "stretch", minHeight: 40 }}>
+        <Box sx={{ position: "absolute", left: 8, top: 0, bottom: 0, width: 2, bgcolor: m3.outlineVar }} />
+        <Box sx={{ position: "absolute", left: 3, top: 8, width: 12, height: 12, borderRadius: "50%", bgcolor: m3.onSurfaceVar, border: `2px solid ${m3.scLowest}` }} />
+      </Box>
+      <Box sx={{ pb: 1.75, minWidth: 0, display: "flex", flexDirection: "column", gap: 0.75 }}>
+        <Box sx={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 1 }}>
+          <Box component="button" type="button" aria-expanded={open} onClick={() => setOpen((on) => !on)}
+            sx={{ font: "inherit", fontWeight: 600, background: "none", border: 0, p: 0, cursor: "pointer", color: m3.onSurface, textAlign: "left",
+                  "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
+            {`${open ? "▾" : "▸"} ${label} · ${plural(run.events.length, "job")}`}
+          </Box>
+          {failed > 0 && <StatusPill tone="bad" word="Failed" count={failed} dense />}
+        </Box>
+        {open && (
+          <Box component="ol" aria-label="Folded jobs" sx={{ listStyle: "none", m: 0, p: 0, display: "grid", gridTemplateColumns: "minmax(0, 1fr)", minWidth: 0 }}>
+            {run.events.map((event) => <TimelineItem key={event.key} event={event} />)}
           </Box>
         )}
       </Box>
@@ -372,8 +417,8 @@ function NextAutomaticReads({ block }: { readonly block: ChangeFeedAutomaticRead
                 <StatusPill tone={words.tone} word={words.state} dense fact={`automatic:${item.family}`} />
                 <Box component="span">{words.text}</Box>
               </Box>
-              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{item.feeds}</Typography>
-              {words.reads && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{words.reads}</Typography>}
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{plainTokens(item.feeds)}</Typography>
+              {words.reads && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{plainTokens(words.reads)}</Typography>}
             </Box>
           );
         })}
@@ -437,6 +482,50 @@ function SectionLines({ lines }: { readonly lines: ChangeFeedEvent["diff"] }) {
   );
 }
 
+/** The sentence of one event: a job is named by its label, raw job tokens are words, an internal partial-read line is a plain sentence. */
+function eventWhat(event: ChangeFeedEvent): string {
+  if (isPartialSnapshot(event.what)) return PARTIAL_READ_WORDS;
+  const what = event.kind === "NEXUS_JOB" ? plainTokens(event.what) : event.what;
+  return event.source === "jobs" && event.links.job_type ? `${jobTypeLabel(event.links.job_type, event.vendor ?? undefined)} · ${what}` : what;
+}
+
+/** The detail line; an internal partial-read reason shows a sentence with the stored line behind a disclosure. */
+function EventDetail({ text }: { readonly text: string }) {
+  if (!isPartialSnapshot(text)) return <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{text}</Typography>;
+  return (
+    <Box component="details" sx={{ color: m3.onSurfaceVar, fontSize: TYPE.label.fontSize }}>
+      <Box component="summary" sx={{ cursor: "pointer" }}>{PARTIAL_READ_WORDS}</Box>
+      <Box component="span" sx={{ display: "block", overflowWrap: "anywhere" }}>{text}</Box>
+    </Box>
+  );
+}
+
+/** One "Read coverage" line (sources, automatic reads, last read per device) with the three blocks behind one disclosure. */
+function ReadCoverage({ data }: { readonly data: ChangeFeedPage }) {
+  const read = data.coverage.filter((c) => c.state === "OK").length;
+  const unknown = data.coverage.filter((c) => c.state === "UNAVAILABLE").length;
+  const partial = data.coverage.filter((c) => c.state === "PARTIAL").length;
+  const other = data.coverage.length - read - unknown - partial;
+  const parts = [`${read} of ${plural(data.coverage.length, "source")} read`];
+  if (partial > 0) parts.push(`${partial} partial`);
+  if (unknown > 0) parts.push(`${unknown} UNKNOWN`);
+  if (other > 0) parts.push(`${other} not read`);
+  const block = data.coverage_by_device;
+  if (block && block.state === "OK" && block.counts) parts.push(`${plural(block.total, "device")}, ${block.counts.never_read} never read, ${block.counts.stale} stale`);
+  return (
+    <Box component="details" data-testid="read-coverage" sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.pill}px`, bgcolor: m3.scLowest, px: 1.25, py: 0.5 }}>
+      <Box component="summary" sx={{ cursor: "pointer", fontSize: TYPE.label.fontSize, color: m3.onSurface, "&:focus-visible": { outline: `2px solid ${m3.primary}`, outlineOffset: 2 } }}>
+        <Box component="span" sx={{ fontWeight: 600 }}>Read coverage</Box>{` · ${parts.join(" · ")}`}
+      </Box>
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 1.25, mt: 1 }}>
+        <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />
+        {data.automatic_reads && <NextAutomaticReads block={data.automatic_reads} />}
+        {block && <LastReadPerDevice block={block} />}
+      </Box>
+    </Box>
+  );
+}
+
 function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
   const tone = kindTone(event);
   const dot = ROLE_COLORS[tone];
@@ -446,8 +535,8 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
   const isConfig = event.source === CONFIG_SOURCE;
   return (
     <Box component="li" data-kind={event.kind} data-source={event.source}
-      sx={{ display: "grid", gridTemplateColumns: "212px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
-      <Box sx={{ pt: 0.25, textAlign: "right" }}>
+      sx={{ display: "grid", gridTemplateColumns: "168px 18px minmax(0, 1fr)", gap: 1.25, alignItems: "start" }}>
+      <Box sx={{ pt: 0.25, textAlign: "right", minWidth: 0 }}>
         {event.time_basis === "DEVICE_LOCAL"
           ? <Box component="time" dateTime={event.time} title={`device clock; ordered as ${event.time} (Europe/Istanbul assumed)`}
               sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize, lineHeight: TYPE.mono.lineHeight, whiteSpace: "nowrap", display: "block" }}>
@@ -473,17 +562,18 @@ function TimelineItem({ event }: { readonly event: ChangeFeedEvent }) {
               : <Box component="span" sx={{ fontFamily: MONO, fontSize: TYPE.mono.fontSize }}>{deviceWord}</Box>}
           </>}
           {" · "}
-          {event.source === "jobs" && event.links.job_type ? `${jobTypeLabel(event.links.job_type, event.vendor ?? undefined)} · ${event.what}` : event.what}
+          {eventWhat(event)}
         </Typography>
         <PillRow>
           <StatusPill tone={tone} word={kindLabel(event.kind)} dense fact={`kind:${event.kind}`} />
-          <StatusPill tone="neutral" word={sourceLabel(event.source)} dense />
+          {event.kind === "NEXUS_JOB" && event.tone === "BAD" && <StatusPill tone="bad" word="Failed" dense />}
+          {!(event.kind === "NEXUS_JOB" && event.source === "jobs") && <StatusPill tone="neutral" word={sourceLabel(event.source)} dense />}
           {event.vendor && <StatusPill tone="neutral" word={vendorLabel(event.vendor)} dense />}
           {policy && <StatusPill tone="brand" word={policy.word} dense href={policy.href} />}
           {event.links.job_id && <StatusPill tone="brand" word="Job" dense href={`?screen=operations&tab=jobs&job=${encodeURIComponent(event.links.job_id)}`} />}
           {!event.links.job_id && event.links.job_type && <StatusPill tone="brand" word="Jobs of this type" dense href={`?screen=operations&tab=jobs&job_type=${encodeURIComponent(event.links.job_type)}`} />}
         </PillRow>
-        {event.detail && !event.actor_state && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{event.detail}</Typography>}
+        {event.detail && !event.actor_state && <EventDetail text={event.detail} />}
         {isConfig && <Typography variant="caption" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{DETECTED_BETWEEN_COLLECTIONS}</Typography>}
         {isConfig && event.diff.length > 0 && <SectionLines lines={event.diff} />}
         {!isConfig && event.diff.length > 0 && <RuleDiff lines={event.diff} readable={event.source === READABLE_DIFF_SOURCE} />}

@@ -1,5 +1,5 @@
 import type { ChangeFeedCoverage, ChangeFeedEvent, ChangeFeedPage, ChangeFeedQuery } from "../auth/adminApi";
-import { coverageTone, coverageWord, kindLabel, sourceLabel } from "./ChangeFeedPanel";
+import { coverageWord, kindLabel, sourceLabel } from "./ChangeFeedPanel";
 import { toCsv } from "./DeviceShared";
 
 /**
@@ -60,7 +60,7 @@ export function buildChangeFeedCsv(events: readonly ChangeFeedEvent[], envelope:
   const context = [word(envelope.rangeFrom), word(envelope.rangeTo), maskedWord(envelope.masked)];
   const rows: string[][] = [[...COLUMNS], ...events.map((event) => eventRow(event, context))];
   for (const c of envelope.coverage ?? []) {
-    if (coverageTone(c.state) !== "ok") rows.push(noteRow(`COVERAGE: ${sourceLabel(c.source)} ${coverageWord(c.state)}`, context));
+    if (c.state !== "OK") rows.push(noteRow(`COVERAGE: ${sourceLabel(c.source)} ${coverageWord(c.state)}`, context));
   }
   if (envelope.incompleteReason) rows.push(noteRow(`INCOMPLETE: ${envelope.incompleteReason}`, context));
   return toCsv(rows);
