@@ -1076,6 +1076,7 @@ public final class PolicyQueryService {
         body.put("supported", true); body.put("days", days); body.put("page", page); body.put("pageSize", 200); body.put("total", rows.size());
         body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
         body.put("counts", map(report.counts())); body.put("byType", report.byType()); body.put("byGrade", report.byGrade());
+        body.put("byScheduleSubKind", report.byScheduleSubKind());
         body.put("unionCover", map(report.unionCover())); body.put("partialShadow", map(report.partialShadow()));
         body.put("merge", map(report.merge())); body.put("safeReorder", map(report.safeReorder()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
@@ -1122,7 +1123,12 @@ public final class PolicyQueryService {
         var union = unionCover(snapshot, hygiene);
         var partial = partialShadow(snapshot, hygiene, union);
         return PolicyInsights.analyze(snapshot, hygiene, evidenceIndex(snapshot), Map.of(), days, union, partial, merge(snapshot), reorder(snapshot, partial),
-            unusedMembers(snapshot), panObjectsReader.apply(snapshot));
+            unusedMembers(snapshot), panObjectsReader.apply(snapshot), disabledRulesReader.apply(snapshot));
+    }
+    /** Test seam: the read of V120 disabled-since evidence and V208 actor attribution for I8 rules. */
+    volatile java.util.function.Function<PolicySnapshot, Map<String, PolicyInsights.DisabledFact>> disabledRulesReader = this::disabledRules;
+    private Map<String, PolicyInsights.DisabledFact> disabledRules(PolicySnapshot snapshot) {
+        return PolicyDisabledRuleFacts.read(transactionsForSearch, snapshot);
     }
     /**
      * The I13 inputs of one snapshot from the usage ledger (read only; {@link PolicyInsightsUnusedMemberFacts}). Without a

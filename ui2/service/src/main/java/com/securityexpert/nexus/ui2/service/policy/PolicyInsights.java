@@ -51,6 +51,12 @@ public final class PolicyInsights {
     public static final List<String> GRADES = List.of(PROVEN, SUPPORTED, INDICATED, NOT_ESTABLISHED, NOT_EVALUABLE);
     /** The insight types of phases P1, P2a, P2b, P2c-1 and P2c-2a (design section 4), in display order. */
     public static final List<String> TYPES = List.of("I1", "I2", "I3", "I4", "I5", "I6", "I7", "I8", "I9", "I10", "I11", "I12", "I13");
+    /** Closed I9 schedule sub-kinds (Part R lane R-1, POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md §2.2 row 1, §4.1). */
+    public static final String EXPIRED = "EXPIRED", EXPIRING_14D = "EXPIRING_14D", SCHEDULE_UNKNOWN = "SCHEDULE_UNKNOWN";
+    public static final List<String> I9_SUB_KINDS = List.of(EXPIRED, EXPIRING_14D, SCHEDULE_UNKNOWN);
+    /** Closed I8 disabled-since states (Part R lane R-1, §2.2 row 2, §4.1): never an invented duration when FIRST_COLLECTION or UNKNOWN. */
+    public static final String DISABLED_OBSERVED = "OBSERVED", DISABLED_FIRST_COLLECTION = "FIRST_COLLECTION", DISABLED_UNKNOWN = "UNKNOWN";
+    public static final Set<String> I8_DISABLED_STATES = Set.of(DISABLED_OBSERVED, DISABLED_FIRST_COLLECTION, DISABLED_UNKNOWN);
     /** The fixed I3 evidence, one per {@link PolicyUnionCover} cover action and one for an exhausted budget. */
     static final String I3_SAME = "Earlier enabled rules together cover this match; each has the same action.",
         I3_DIFFERENT = "Earlier enabled rules together cover this match; at least one has a different action.",
@@ -190,10 +196,19 @@ public final class PolicyInsights {
     record NotEvaluable(String insightType, String evidence, Integer rules, String raiseGrade, String needs, Integer objects) {
         NotEvaluable(String insightType, String evidence, Integer rules, String raiseGrade, String needs) { this(insightType, evidence, rules, raiseGrade, needs, null); }
     }
+    /** History-derived disabled-since evidence (V120/V150) and V208 actor attribution for one disabled security rule (I8). */
+    record DisabledFact(String disabledSinceState, String observedDisabledSince, Long observedDisabledDays,
+            String firstCollectionAt, String disabledSinceMarker, String attributionState, String actorName, String actorReason) {}
     /** {@code notEvaluable} is empty for Check Point (P1 behaviour unchanged) and lists the Palo Alto gaps above. */
     record Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
             UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
-            PanObjectInsights.Result panObjects) {
+            PanObjectInsights.Result panObjects, Map<String, Integer> byScheduleSubKind) {
+        Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
+                UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable,
+                PanObjectInsights.Result panObjects) {
+            this(counts, insights, byType, byGrade, complete, collectedAt, unionCover, partialShadow, merge, safeReorder, notEvaluable, panObjects,
+                    countScheduleSubKinds(insights));
+        }
         Report(Counts counts, List<Insight> insights, Map<String, Integer> byType, Map<String, Integer> byGrade, boolean complete, String collectedAt,
                 UnionCover unionCover, PartialShadow partialShadow, Merge merge, SafeReorder safeReorder, List<NotEvaluable> notEvaluable) {
             this(counts, insights, byType, byGrade, complete, collectedAt, unionCover, partialShadow, merge, safeReorder, notEvaluable, null);
@@ -253,7 +268,19 @@ public final class PolicyInsights {
     static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
             PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
             PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects) {
+        return analyze(snapshot, hygiene, index, windowDays, thresholdDays, union, partial, merge, reorder, members, panObjects, Map.of());
+    }
+    /**
+     * @param disabledFacts V120 disabled-since evidence and V208 actor attribution by rule id ({@link PolicyDisabledRuleFacts});
+     *                      an absent entry fails closed to {@code UNKNOWN} (falling back on Check Point only to the rule's own
+     *                      vendor-stamped {@code last-modifier} for {@code attributionState})
+     */
+    static Report analyze(PolicySnapshot snapshot, PolicyHygiene.Result hygiene, PolicyDomainIndex index, Map<String, Integer> windowDays, int thresholdDays,
+            PolicyUnionCover.Result union, PolicyPartialShadow.Result partial, PolicyMerge.Result merge, PolicyReorder.Result reorder,
+            PolicyInsightsUnusedMemberFacts.Result members, PanObjectInsights.Result panObjects, Map<String, DisabledFact> disabledFacts) {
         var meta = snapshot.metadata();
+        Map<String, PolicyObject> scheduleObjects = hygiene.objects() != null ? hygiene.objects() : snapshot.objects();
+        Map<String, DisabledFact> knownDisabled = disabledFacts == null ? Map.of() : disabledFacts;
         List<Insight> insights = new ArrayList<>();
         int rules = 0, decided = 0, notReadable = 0, waiting = 0, logs = 0, collection = 0, notResolvable = 0,
             hitsCollected = 0, hitsMissing = 0, disabled = 0, outside = 0;
@@ -267,7 +294,7 @@ public final class PolicyInsights {
             for (var rule : section.rules()) {
                 var a = hygiene.rules().get(rule.id());
                 if (a == null || Boolean.FALSE.equals(rule.enabled())) {
-                    if (a != null) insights.add(insight(meta, "I8", PROVEN, rule, List.of(), NONE, PROVEN, List.of("Rule is disabled."), Map.of()));
+                    if (a != null) disabledRule(meta, section, rule, knownDisabled.get(rule.id()), insights);
                     disabled++;
                     continue;
                 }
@@ -303,9 +330,7 @@ public final class PolicyInsights {
                 if ("High".equals(level)) overlyBroad(meta, rule, a.permissiveness(), insights);
                 else if ("Unknown".equals(level)) unknownBreadth[0]++;
                 for (var f : a.findings()) {
-                    if (f.findingClass().equals("expired")) insights.add(insight(meta, "I9", PROVEN, rule, List.of(), NONE, PROVEN, List.of(f.evidence()), Map.of()));
-                    else if (f.findingClass().equals("unknown") && f.evidence().equals("Schedule evidence is incomplete."))
-                        insights.add(insight(meta, "I9", NOT_EVALUABLE, rule, List.of(), NEW_COLLECTION, PROVEN, List.of(f.evidence()), Map.of()));
+                    scheduleInsight(meta, section, rule, f, scheduleObjects, insights);
                 }
                 unused(snapshot, rule, a, windowDays, thresholdDays, insights);
             }
@@ -353,7 +378,121 @@ public final class PolicyInsights {
                 PanObjectInsights.COLLECTION_REASONS.contains(reason) ? NEW_COLLECTION : NOT_RESOLVABLE_NEEDS, objects)));
         }
         return new Report(counts, List.copyOf(insights), byType, byGrade, snapshot.failures().isEmpty(), meta.collectedAt(), unionCover, partialShadow, mergeReport, safeReorder,
-            List.copyOf(notEvaluable), "PAN".equals(meta.vendor()) ? panObjects : null);
+            List.copyOf(notEvaluable), "PAN".equals(meta.vendor()) ? panObjects : null, countScheduleSubKinds(insights));
+    }
+
+    private static Map<String, Integer> countScheduleSubKinds(List<Insight> insights) {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        I9_SUB_KINDS.forEach(k -> counts.put(k, 0));
+        for (Insight i : insights) {
+            if ("I9".equals(i.type()) && i.counter() != null && i.counter().get("scheduleSubKind") instanceof String subKind && counts.containsKey(subKind)) {
+                counts.merge(subKind, 1, Integer::sum);
+            }
+        }
+        return Collections.unmodifiableMap(counts);
+    }
+
+    /**
+     * I8 (Part R lane R-1): disabled rule enriched with V120 observed-disabled-since timestamp or first-collection marker
+     * and V208 last-modifier attribution state. Never invents a duration when {@code FIRST_COLLECTION} or {@code UNKNOWN}.
+     */
+    private static void disabledRule(Metadata meta, Section section, Rule rule, DisabledFact supplied, List<Insight> out) {
+        DisabledFact fact = supplied != null ? supplied : PolicyDisabledRuleFacts.deriveFact(meta.vendor(), meta.collectedAt(), rule, null);
+        Map<String, Object> counter = new LinkedHashMap<>();
+        counter.put("sectionId", section.id());
+        counter.put("sectionName", section.name());
+        counter.put("disabledSinceState", fact.disabledSinceState());
+        counter.put("observedDisabledSince", fact.observedDisabledSince());
+        counter.put("observedDisabledDays", fact.observedDisabledDays());
+        counter.put("firstCollectionAt", fact.firstCollectionAt());
+        counter.put("disabledSinceMarker", fact.disabledSinceMarker());
+        counter.put("attributionState", fact.attributionState());
+        counter.put("actorName", fact.actorName());
+        counter.put("actorReason", fact.actorReason());
+        out.add(insight(meta, "I8", PROVEN, rule, List.of(), NONE, PROVEN, List.of("Rule is disabled."), Collections.unmodifiableMap(counter)));
+    }
+
+    /**
+     * I9 (Part R lane R-1): splits schedule findings into {@link #EXPIRED}, {@link #EXPIRING_14D}, and
+     * {@link #SCHEDULE_UNKNOWN}, attaching the pure stored end timestamp and timezone-margin metadata when every
+     * schedule leaf resolves with a finite end.
+     */
+    private static void scheduleInsight(Metadata meta, Section section, Rule rule, PolicyHygiene.Finding f,
+            Map<String, PolicyObject> objects, List<Insight> out) {
+        String subKind;
+        String grade;
+        String needs;
+        if ("expired".equals(f.findingClass())) {
+            subKind = "Stored schedule expires within 14 days.".equals(f.evidence()) ? EXPIRING_14D : EXPIRED;
+            grade = PROVEN;
+            needs = NONE;
+        } else if ("unknown".equals(f.findingClass()) && "Schedule evidence is incomplete.".equals(f.evidence())) {
+            subKind = SCHEDULE_UNKNOWN;
+            grade = NOT_EVALUABLE;
+            needs = NEW_COLLECTION;
+        } else {
+            return;
+        }
+        Map<String, Object> counter = new LinkedHashMap<>();
+        counter.put("scheduleSubKind", subKind);
+        counter.put("sectionId", section.id());
+        counter.put("sectionName", section.name());
+        String scheduleEnd = null;
+        Boolean timezoneKnown = null;
+        Integer expiryMarginHours = null;
+        if (!SCHEDULE_UNKNOWN.equals(subKind)) {
+            List<com.securityexpert.nexus.ui2.policy.PolicySchedule> leaves = new ArrayList<>();
+            if (resolveSchedules(rule, objects, leaves)) {
+                java.time.Instant latest = null;
+                boolean everyFinite = !leaves.isEmpty();
+                for (var s : leaves) {
+                    java.time.Instant end = s.endInstant();
+                    if (end == null) { everyFinite = false; break; }
+                    if (latest == null || end.isAfter(latest)) latest = end;
+                }
+                if (everyFinite && latest != null) {
+                    scheduleEnd = latest.toString();
+                }
+                if (!leaves.isEmpty()) {
+                    boolean known = leaves.stream().allMatch(com.securityexpert.nexus.ui2.policy.PolicySchedule::timezoneKnown);
+                    timezoneKnown = known;
+                    expiryMarginHours = known ? 0 : (int) com.securityexpert.nexus.ui2.policy.PolicySchedule.UNKNOWN_TIMEZONE_EXPIRY_MARGIN.toHours();
+                }
+            }
+        }
+        counter.put("scheduleEnd", scheduleEnd);
+        counter.put("timezoneKnown", timezoneKnown);
+        counter.put("expiryMarginHours", expiryMarginHours);
+        out.add(insight(meta, "I9", grade, rule, List.of(), needs, PROVEN, List.of(f.evidence()), Collections.unmodifiableMap(counter)));
+    }
+
+    private static boolean resolveSchedules(Rule rule, Map<String, PolicyObject> objects,
+            List<com.securityexpert.nexus.ui2.policy.PolicySchedule> out) {
+        List<String> refs = new ArrayList<>(rule.extras().getOrDefault("time", List.of()));
+        refs.addAll(rule.extras().getOrDefault("schedule", List.of()));
+        if (refs.isEmpty()) return false;
+        int[] budget = {PolicyRuleMetrics.RULE_BUDGET};
+        for (String id : refs) {
+            var o = objects.get(id);
+            if (o != null && "RESOLVED".equals(o.status()) && "any".equals(o.type())) return false;
+            if (!collectSchedules(id, objects, out, new HashSet<>(), budget)) return false;
+        }
+        return !out.isEmpty();
+    }
+
+    private static boolean collectSchedules(String id, Map<String, PolicyObject> objects,
+            List<com.securityexpert.nexus.ui2.policy.PolicySchedule> out, Set<String> path, int[] budget) {
+        var o = objects.get(id);
+        if (--budget[0] < 0 || o == null || !"RESOLVED".equals(o.status()) || !path.add(id) || path.size() > 32) return false;
+        boolean ok = true;
+        if (o.schedule() != null) out.add(o.schedule());
+        else if (!"time-group".equals(o.type()) || o.members().isEmpty()) ok = false;
+        for (String child : o.members()) {
+            if (budget[0] <= 0) { path.remove(id); return false; }
+            ok &= collectSchedules(child, objects, out, path, budget);
+        }
+        path.remove(id);
+        return ok;
     }
 
     /** The need that belongs to a blocking class (design 3.2): logs, a new collection, or nothing in this design. */
