@@ -103,7 +103,8 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
     }
     case "administration":
       // The address alone opens the Device registry page on its first tab, Device management (navigation redesign 2026-11-12).
-      await expect(page.getByRole("tabpanel", { name: "Device management" }).getByRole("checkbox", { name: /^Select / }).nth(1)).toBeVisible();
+      // The aiview role holds no Admin plane, so the registry draws no selection column; a populated estate shows device rows.
+      await expect(page.getByRole("tabpanel", { name: "Device management" }).getByRole("table", { name: "Device registry" }).getByRole("row").nth(1)).toBeVisible();
       break;
     case "trace":
       // Trace opens on the topology path; the old Path analysis form is its first mode.
