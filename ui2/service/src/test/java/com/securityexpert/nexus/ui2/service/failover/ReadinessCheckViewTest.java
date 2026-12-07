@@ -313,6 +313,19 @@ class ReadinessCheckViewTest {
         assertFalse(summary.matches(".*FGT.*"));
     }
 
+    /** Check 6 states why it is not evaluated; the other vendors' check 6 rows and the other FortiGate rows are untouched. */
+    @Test void fortigateSessionsRowStatesItsCauseAndNoOtherRowChanges() throws Exception {
+        String cause="Not evaluated - session continuity is not measured on FortiGate (non-blocking)";
+        for (String status:new String[]{"PASS","UNKNOWN","WARN"}) {
+            var row=vendorRow("fortinet",6,status,"{}");
+            assertEquals(cause,row.get("summary"));
+            assertEquals(false,row.get("blocking"));
+        }
+        assertFalse(((String)vendorRow("fortinet",5,"PASS","{}").get("summary")).contains("session continuity"));
+        assertFalse(((String)vendorRow("palo_alto",6,"PASS","{}").get("summary")).contains("FortiGate"));
+        assertFalse(((String)row(false,6,"PASS","{}").get("summary")).contains("FortiGate"));
+    }
+
     @Test void fortigateVersionParityShowsTheDerivationOnPassAndTheLimitOtherwise() throws Exception {
         assertEquals("Same software version on both members (derived: health OK and both in sync, as the primary reports)",
             vendorRow("fortinet",7,"PASS","{\"reason\":\"PARITY_DERIVED_FROM_HA_SYNC\"}").get("summary"));

@@ -54,6 +54,9 @@ public final class ReadinessCheckView {
         };
     }
 
+    /** Check 6 never decides (non-blocking): the row says why it is not evaluated, in the words of the shared run view. */
+    static final String FGT_SESSIONS_NOT_EVALUATED="Not evaluated - session continuity is not measured on FortiGate (non-blocking)";
+
     private static String fgtTitle(int no) {
         return switch(no) {
             case 1 -> "HA mode and members"; case 2 -> "Heartbeat links"; case 3 -> "Monitored interfaces";
@@ -136,7 +139,7 @@ public final class ReadinessCheckView {
                 : "UNKNOWN".equals(status) ? "Sync state or checksums missing or not recognised"
                 : "CHECKSUM_DIFFERS".equals(reason) ? "Cluster checksums differ" : "A member is out of sync";
             case 5 -> pass ? "Session pickup enabled" : "UNKNOWN".equals(status) ? "Session pickup setting missing" : "Session pickup is disabled";
-            case 6 -> "Not evaluated yet";
+            case 6 -> FGT_SESSIONS_NOT_EVALUATED;
             case 7 -> pass ? "Same software version on both members (derived: health OK and both in sync, as the primary reports)"
                 : "The primary cannot report its secondary's software version";
             case 8 -> pass && "UPTIME_MARGIN_NOT_ELAPSED".equals(d.path("warning").asText())
