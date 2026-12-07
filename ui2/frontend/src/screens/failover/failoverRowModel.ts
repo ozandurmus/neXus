@@ -92,6 +92,27 @@ export function segmentCounts(rows: ReadonlyArray<{ state: RowState }>): Record<
   for (const { state } of rows) for (const s of ["can", "blocked", "unknown", "readiness-only"] as const) if (inSegment(state, s)) counts[s]++;
   return counts;
 }
+/**
+ * Explains how Ready clusters split across failover eligibility (e.g. "36 ready: 31 can fail over now, 5 readiness only").
+ * Ready clusters blocked by a refusal/incident or unknown (unreadable incidents/summary) are named so parts always sum to total ready.
+ */
+export function readyBreakdownLine(
+  entries: ReadonlyArray<{ readonly item: Pick<ListItem, "status">; readonly state: RowState }>,
+): string | null {
+  const ready = entries.filter(e => e.item.status === "READY");
+  if (ready.length === 0) return null;
+  let can = 0, readinessOnly = 0, blocked = 0, unknown = 0;
+  for (const { state } of ready) {
+    if (state === "CAN_FAIL_OVER") can++;
+    else if (state === "READINESS_ONLY") readinessOnly++;
+    else if (state === "BLOCKED" || state === "INCIDENT") blocked++;
+    else unknown++;
+  }
+  const parts = [`${can} can fail over now`, `${readinessOnly} readiness only`];
+  if (blocked > 0) parts.push(`${blocked} blocked`);
+  if (unknown > 0) parts.push(`${unknown} unknown`);
+  return `${ready.length} ready: ${parts.join(", ")}`;
+}
 /** `?readiness=` from the Overview to the segment it opens on. */
 export function segmentFromReadiness(value: string | null | undefined): Segment | null {
   return value === "NOT_READY" ? "blocked" : value === "READY" ? "can" : value === "UNKNOWN" ? "unknown" : null;
@@ -146,6 +167,8 @@ export type ReasonLine = {
   title?: string; headline: string; where?: { text: string; kind: "member" | "both" | "unidentified" };
   /** Other blocking checks beyond the lead one. */
   more: number; code?: string; /** READY rows: the first warning, shown beside the passed count. */ warning?: string;
+  /** READY rows: titles of blocking checks whose result is NOT_EVALUATED, for hover/disclosure. */
+  notEvaluatedChecks?: readonly string[];
 };
 export const MEMBER_NOT_IDENTIFIED = "member not identified by this check";
 
@@ -212,11 +235,15 @@ export function reasonLine(row: CpFailoverSummary | undefined, members: readonly
     const blockingNos = [...new Set(checks.filter(c => c.blocking).map(c => c.checkNo))];
     const passed = blockingNos.filter(no => !checks.some(c => c.checkNo === no && (FAILING.includes(c.result) || c.result === "NOT_EVALUATED"))).length;
     // A Ready row read "9 of 10 blocking checks passed" when one check was not evaluated, as if one had failed (PO 2026-11-24).
-    const notEvaluated = blockingNos.filter(no => checks.some(c => c.checkNo === no && c.result === "NOT_EVALUATED")
-      && !checks.some(c => c.checkNo === no && FAILING.includes(c.result))).length;
+    const notEvaluatedNos = blockingNos.filter(no => checks.some(c => c.checkNo === no && c.result === "NOT_EVALUATED")
+      && !checks.some(c => c.checkNo === no && FAILING.includes(c.result)));
+    const notEvaluated = notEvaluatedNos.length;
+    const notEvaluatedChecks = notEvaluatedNos
+      .map(no => checks.find(c => c.checkNo === no && c.result === "NOT_EVALUATED")?.title?.trim())
+      .filter((title): title is string => Boolean(title));
     const warn = checks.find(c => c.result === "WARN");
     return { headline: blockingNos.length ? `${passed} of ${blockingNos.length} blocking checks passed${notEvaluated ? ` · ${notEvaluated} not evaluated` : ""}` : "No blocking conditions observed",
-      more: 0, ...(warn ? { warning: warn.title } : {}) };
+      more: 0, ...(warn ? { warning: warn.title } : {}), ...(notEvaluatedChecks.length ? { notEvaluatedChecks } : {}) };
   }
   if (stop) return { headline: `Pre-checks could not finish: ${stop}`, more: 0, code: row.readiness.stopCode ?? undefined };
   if (row.readiness.status === "NOT_READY") return { headline: row.readiness.failedCheck || "Blocking conditions observed", more: 0 };

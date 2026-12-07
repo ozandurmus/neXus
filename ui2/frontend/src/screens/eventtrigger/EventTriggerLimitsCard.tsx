@@ -100,7 +100,7 @@ function LimitsTable({ limits }: { readonly limits: EventTriggerLimits }) {
  * four caps. Only a security_admin (`may_write` from the server) sees the edit control, and it can only lower a cap: the input is
  * bounded 1 to the ceiling, which is the value the receiver ships with. A server without the route is "not reported".
  */
-export function EventTriggerLimitsCard({ now }: { readonly now?: Date }) {
+export function EventTriggerLimitsCard({ now, embedded = false }: { readonly now?: Date; readonly embedded?: boolean }) {
   const [limits, setLimits] = useState<EventTriggerLimits | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [editing, setEditing] = useState(false);
@@ -121,11 +121,11 @@ export function EventTriggerLimitsCard({ now }: { readonly now?: Date }) {
   }, [attempt]);
   const reread = useCallback(() => setAttempt((n) => n + 1), []);
 
-  return (
-    <Card role="region" aria-label="Receiver rate caps" data-testid="event-trigger-limits" sx={CARD_SX}>
+  const content = (
+    <>
       <Stack spacing={1}>
         <Stack direction="row" spacing={1.25} alignItems="center" flexWrap="wrap" useFlexGap>
-          <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Receiver rate caps</Typography>
+          {!embedded ? <Typography sx={{ ...TYPE.section, color: m3.onSurface }}>Receiver rate caps</Typography> : null}
           <Box sx={{ flex: 1 }} />
           {limits?.may_write === true ? <M3Button emphasis="outlined" onClick={() => { setNotice(null); setEditing(true); }}>Edit rate caps</M3Button> : null}
         </Stack>
@@ -150,6 +150,20 @@ export function EventTriggerLimitsCard({ now }: { readonly now?: Date }) {
         <EditLimitsDialog limits={limits} onClose={() => setEditing(false)}
           onSaved={(answer) => { setEditing(false); setNotice(answer); reread(); }} />
       ) : null}
+    </>
+  );
+
+  if (embedded) {
+    return (
+      <Box role="region" aria-label="Receiver rate caps" data-testid="event-trigger-limits" sx={{ pt: 1.25 }}>
+        {content}
+      </Box>
+    );
+  }
+
+  return (
+    <Card role="region" aria-label="Receiver rate caps" data-testid="event-trigger-limits" sx={CARD_SX}>
+      {content}
     </Card>
   );
 }

@@ -77,10 +77,16 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
       await expect(page.getByRole("checkbox", { name: /^Backup target / }).or(page.getByRole("img", { name: /^Backup target / })).first()).toBeVisible();
       break;
     case "operations": {
-      await expect(page.getByRole("group", { name: "Readiness segments" }).getByRole("button")).toHaveCount(5);
+      const segments = page.getByRole("group", { name: "Readiness segments" });
+      await expect(segments.getByRole("button")).toHaveCount(5);
       const table = page.getByRole("table", { name: "HA clusters", exact: true });
-      for (const name of ["Status", "Cluster", "Roles", "Reason", "Checked", "Action"]) {
+      for (const name of ["Status", "Cluster", "Roles", "Reason", "Checked"]) {
         await expect(table.getByRole("columnheader", { name, exact: true })).toBeVisible();
+      }
+      // Under aiview on "Can fail over now", failover execution is masked out so no visible row has an action and the
+      // empty Action column is omitted (UI review lane M, M2).
+      if (await segments.getByRole("button", { name: /^Can fail over now:/, pressed: true }).count() > 0) {
+        await expect(table.getByRole("columnheader", { name: "Action", exact: true })).toHaveCount(0);
       }
       const firstRow = table.locator("tbody tr[data-readiness-row]").first();
       await expect(firstRow).toBeVisible();
