@@ -64,6 +64,14 @@ vi.mock("../src/components/settings/logRetentionApi", () => ({
   }),
 }));
 
+vi.mock("../src/components/settings/logReviewSampleApi", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/components/settings/logReviewSampleApi")>();
+  return {
+    ...real,
+    listReviewSamples: vi.fn().mockResolvedValue({ samples: [], counts: "review samples", may_draw: false, may_label: false }),
+  };
+});
+
 const storedSettings: LogDetectionSettings = {
   enabled: true,
   shadow_until: null,

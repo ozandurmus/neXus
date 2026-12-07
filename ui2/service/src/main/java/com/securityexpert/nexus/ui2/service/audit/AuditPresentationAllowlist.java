@@ -389,6 +389,12 @@ public final class AuditPresentationAllowlist {
             // V282: a suppression's rule key, opaque device ids and dates; reason, revoke_reason and the actors are tier-2 redacted.
             Map.entry("log_finding_suppression", Set.of("created_at", "device_ids", "expires_at", "revoked_at", "rule_key", "rule_kind",
                     "suppression_id")),
+            // V331: a review sample's period, seed, counts, closed ordering key and the system-written shortfall sentence; the drawing
+            // administrator is tier-2 redacted. A label is the sample and finding ids, one of four words and its time; the labeller is
+            // tier-2 redacted.
+            Map.entry("log_review_sample", Set.of("created_at", "item_count", "ordering_rule", "period_from", "period_to", "pool_size",
+                    "sample_id", "seed", "shortfall_note")),
+            Map.entry("log_review_label", Set.of("finding_id", "label", "label_id", "labelled_at", "sample_id")),
             // V286: the ledger registry's ids, scope, day, opaque device ids, closed words and counts; the query label, digest and
             // uploader are tier-2 redacted. The audit rows themselves carry only the opaque upload id.
             Map.entry("rou_ledger_upload", Set.of("attributed_count", "collapse_prefix", "created_at", "day", "gateway_set",

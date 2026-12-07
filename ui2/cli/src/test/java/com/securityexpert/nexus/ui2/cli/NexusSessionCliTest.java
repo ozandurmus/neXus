@@ -279,6 +279,54 @@ class NexusSessionCliTest {
     }
 
     @Test
+    void logReviewSampleCommandsCallTheReviewSampleRoutesAndRefuseBadInputBeforeACall(@TempDir Path home) throws Exception {
+        java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> bodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] out = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            String id = "00000000-0000-0000-0000-000000000001";
+            String finding = "0123456789abcdef0123456789abcdef";
+            String base = "/api/v2/log-findings/review-samples";
+            assertEquals(0, cli.run(new String[] {"log-review-sample-draw", "2026-11-08", "2026-12-05", "seed=42"}));
+            assertEquals(0, cli.run(new String[] {"log-review-sample-draw", "2026-11-08", "2026-12-05"}));
+            assertEquals(0, cli.run(new String[] {"log-review-sample-list"}));
+            assertEquals(0, cli.run(new String[] {"log-review-sample", id}));
+            assertEquals(0, cli.run(new String[] {"log-review-sample-label", id, finding, "ACTIONABLE"}));
+            assertEquals(0, cli.run(new String[] {"log-review-sample-result", id}));
+            assertEquals(java.util.List.of("POST " + base, "POST " + base, "GET " + base, "GET " + base + "/" + id,
+                    "PUT " + base + "/" + id + "/label", "GET " + base + "/" + id + "/result"), calls);
+            assertEquals("{\"period_from\":\"2026-11-08\",\"period_to\":\"2026-12-05\",\"seed\":42}", bodies.get(0));
+            assertEquals("{\"period_from\":\"2026-11-08\",\"period_to\":\"2026-12-05\"}", bodies.get(1));
+            assertEquals("{\"finding_id\":\"" + finding + "\",\"label\":\"ACTIONABLE\"}", bodies.get(4));
+            calls.clear();
+            // a bad date, a bad seed, a bad id, a label word outside the four, a free text: usage, never a call
+            assertEquals(2, cli.run(new String[] {"log-review-sample-draw", "2026-11-08"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-draw", "yesterday", "2026-12-05"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-draw", "2026-11-08", "2026-12-05", "seed=many"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-draw", "2026-11-08", "2026-12-05", "42"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample", "../x"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-result", "not-an-id"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-label", id, finding, "MAYBE"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-label", id, "not-a-finding", "NOISE"}));
+            assertEquals(2, cli.run(new String[] {"log-review-sample-label", id, finding, "NOISE", "because"}));
+            assertTrue(calls.isEmpty(), calls.toString());
+        } finally {
+            server.stop(0);
+        }
+    }
+
+    @Test
     void logDetectionCommandsCallTheFindingRoutes(@TempDir Path home) throws Exception {
         java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
         java.util.List<String> bodies = new java.util.concurrent.CopyOnWriteArrayList<>();

@@ -155,6 +155,7 @@ final class NexusSessionCli {
         EventTriggerCli.printUsage();
         EventTriggerRetentionCli.printUsage();
         EventTriggerPilotCli.printUsage();
+        LogReviewSampleCli.printUsage();
         System.out.println("  log-detection | log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false]   the P1 switch, shadow period and P2 switch (security_admin, audited)");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, lines per day, chronic share, active suppressions, reclassified mark); default 100, at most 500");
@@ -397,6 +398,8 @@ final class NexusSessionCli {
                 case "event-trigger-event-retention", "event-trigger-event-retention-set" -> new EventTriggerRetentionCli(this).run(args);
                 case "event-trigger-pilot", "event-trigger-counter-retention", "event-trigger-counter-retention-set"
                         -> new EventTriggerPilotCli(this).run(args);
+                case "log-review-sample-draw", "log-review-sample-list", "log-review-sample", "log-review-sample-label",
+                        "log-review-sample-result" -> new LogReviewSampleCli(this).run(args);
                 case "log-coverage" -> {
                     require(args, 2, "log-coverage <deviceId>");
                     yield print(call("GET", LOG_FINDINGS + "/coverage?device_id=" + java.net.URLEncoder.encode(opaque(args[1]), StandardCharsets.UTF_8), null));

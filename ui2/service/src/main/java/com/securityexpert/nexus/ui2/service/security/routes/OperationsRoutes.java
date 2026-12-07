@@ -151,6 +151,14 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/log-suppressions", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("POST /api/v2/log-suppressions", ActionRegistry.LOG_FINDING_SUPPRESS),
             Map.entry("POST /api/v2/log-suppressions/*/revoke", ActionRegistry.LOG_FINDING_UNSUPPRESS),
+            // The review sample of the shadow period (design section 6.2 items 5 and 6): the list, one sample and its result are plain
+            // reads (aiview masked); the draw is security_admin; a label is operation_admin and above. A route carries at most one
+            // wildcard (GateChainInterceptor), so the labelled finding id travels in the body.
+            Map.entry("GET /api/v2/log-findings/review-samples", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("POST /api/v2/log-findings/review-samples", ActionRegistry.LOG_REVIEW_SAMPLE_DRAW),
+            Map.entry("GET /api/v2/log-findings/review-samples/*", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("GET /api/v2/log-findings/review-samples/*/result", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/log-findings/review-samples/*/label", ActionRegistry.LOG_REVIEW_SAMPLE_LABEL),
             Map.entry("GET /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
             Map.entry("PUT /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
             // Log detection engine P2 (design sections 6.5 and 9): the template catalog under the same two settings actions.

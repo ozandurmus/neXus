@@ -16,10 +16,12 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceReadRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogRetentionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogReviewSampleRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogReviewSampleRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogSuppressionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.service.privacy.HmacKeyProvider;
@@ -177,6 +179,17 @@ public class LogDetectionConfiguration {
     @Bean
     public LogSuppressionService logSuppressionService(LogSuppressionRepository suppressions) {
         return new LogSuppressionService(suppressions, Clock.systemUTC());
+    }
+
+    /** The review sample of the shadow period (design section 6.2 items 5 and 6): the draw, the labels and the precision proxy. */
+    @Bean
+    public LogReviewSampleRepository logReviewSampleRepository(TransactionBoundary transactions) {
+        return new JooqLogReviewSampleRepository(transactions);
+    }
+
+    @Bean
+    public ReviewSampleService reviewSampleService(LogReviewSampleRepository samples, LogDetectionRepository findings) {
+        return new ReviewSampleService(samples, findings, Clock.systemUTC());
     }
 
     @Bean
