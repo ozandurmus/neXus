@@ -324,4 +324,15 @@ describe("Policy installation error state", () => {
     const fgtRow = table.querySelector('tr[data-row-id="fgt:dev-fgt-1"]') as HTMLElement;
     expect(within(fgtRow).getAllByText("UNKNOWN").length).toBeGreaterThanOrEqual(2);
   });
+
+  it("displays 'All states' and 'All vendors' with shrunk floating labels so they never overlap", async () => {
+    stubPolicyInstallFetch();
+    const { container } = render(<PolicyInstallMonitoringPanel />);
+    await screen.findByRole("table", { name: "Policy installation status table" });
+    expect(screen.getByRole("combobox", { name: "State" })).toHaveTextContent("All states");
+    expect(screen.getByRole("combobox", { name: "Vendor" })).toHaveTextContent("All vendors");
+    const labels = Array.from(container.querySelectorAll("label")).filter((el) => el.textContent === "State" || el.textContent === "Vendor");
+    expect(labels).toHaveLength(2);
+    for (const label of labels) expect(label).toHaveClass("MuiInputLabel-shrink");
+  });
 });

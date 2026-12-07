@@ -79,6 +79,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
     const cases: ReadonlyArray<{
       readonly input: string | null | undefined;
       readonly expectedState: string;
+      readonly expectedLabel: string;
       readonly expectedTone: string;
       readonly expectedWording: string;
       readonly displayName: string;
@@ -86,6 +87,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "CONNECTED",
         expectedState: "CONNECTED",
+        expectedLabel: "Connected",
         expectedTone: "ok",
         expectedWording: "Live TLS session connected.",
         displayName: "DOM-TANGO-04",
@@ -93,6 +95,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "HEARTBEAT_OK",
         expectedState: "HEARTBEAT_OK",
+        expectedLabel: "Heartbeat OK",
         expectedTone: "ok",
         expectedWording: "Relay heartbeat healthy.",
         displayName: "CLS-ROMEO-01",
@@ -100,6 +103,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "DISCONNECTED",
         expectedState: "DISCONNECTED",
+        expectedLabel: "Disconnected",
         expectedTone: "bad",
         expectedWording: "TLS event stream disconnected; covered by 6h scheduled collection.",
         displayName: "FW-JULIET-06",
@@ -107,6 +111,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "HEARTBEAT_STALE",
         expectedState: "HEARTBEAT_STALE",
+        expectedLabel: "Heartbeat stale",
         expectedTone: "warn",
         expectedWording: "Event pipeline stalled (relay heartbeat or MDS Log Exporter unhealthy).",
         displayName: "DOM-ALPHA-01",
@@ -114,6 +119,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "PASSIVE_NO_HEARTBEAT",
         expectedState: "PASSIVE_NO_HEARTBEAT",
+        expectedLabel: "Passive (no heartbeat)",
         expectedTone: "neutral",
         expectedWording: "Passive event source configured; liveness between change events is not measurable.",
         displayName: "FW-BRAVO-02",
@@ -121,6 +127,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "DEGRADED",
         expectedState: "DEGRADED",
+        expectedLabel: "Degraded",
         expectedTone: "warn",
         expectedWording: "Event stream degraded (dropped or unmatched frames in last 7d); see source counters.",
         displayName: "DOM-CHARLIE-03",
@@ -128,6 +135,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "NOT_ENROLLED",
         expectedState: "NOT_ENROLLED",
+        expectedLabel: "Not enrolled",
         expectedTone: "neutral",
         expectedWording: "Not covered by change events; collected on schedule (6h policy / 00:00 daily config).",
         displayName: "CLS-DELTA-05",
@@ -135,6 +143,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: "UNEXPECTED_LIVENESS_TOKEN",
         expectedState: "UNKNOWN",
+        expectedLabel: "UNKNOWN",
         expectedTone: "unknown",
         expectedWording: "Event pipeline liveness unknown",
         displayName: "GAP",
@@ -142,6 +151,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
       {
         input: null,
         expectedState: "UNKNOWN",
+        expectedLabel: "UNKNOWN",
         expectedTone: "unknown",
         expectedWording: "Event pipeline liveness unknown",
         displayName: "FW-ECHO-07",
@@ -160,18 +170,23 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
 
     render(<EventTriggerStatusPanel projection={projection} killSwitch={ACTIVE_KILL_SWITCH} now={NOW} />);
 
+    // Plain words in fleet coverage copy, no raw CONNECTED or HEARTBEAT_OK tokens (M7).
+    expect(screen.getByTestId("event-trigger-fleet-coverage").textContent ?? "").not.toMatch(/CONNECTED|HEARTBEAT_OK/);
+
     const table = screen.getByRole("table", { name: "Event trigger unit status table" });
     cases.forEach((c, index) => {
       const meta = describeLiveness(c.input);
       expect(meta.state).toBe(c.expectedState);
+      expect(meta.label).toBe(c.expectedLabel);
       expect(meta.tone).toBe(c.expectedTone);
       expect(meta.wording).toBe(c.expectedWording);
 
       const rowEl = within(table).getByTestId(`event-trigger-row-${index}`);
       expect(rowEl).toHaveTextContent(c.displayName);
+      expect(rowEl.querySelector("td[data-liveness-state]")).toHaveAttribute("data-liveness-state", c.expectedState);
       const pill = rowEl.querySelector(`[data-pill="${c.expectedTone}"]`);
       expect(pill).not.toBeNull();
-      expect(pill).toHaveTextContent(c.expectedState);
+      expect(pill).toHaveTextContent(c.expectedLabel);
       expect(rowEl).toHaveTextContent(c.expectedWording);
     });
 
@@ -377,9 +392,9 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
     let banner = screen.getByTestId("event-trigger-kill-switch-banner");
     expect(banner).toHaveAttribute("data-kill-switch-state", "ACTIVE");
     expect(banner.querySelector("[data-pill='ok']")).not.toBeNull();
-    expect(banner).toHaveTextContent("ACTIVE");
+    expect(banner).toHaveTextContent("Active");
 
-    // 2. Globally halted
+    // 2. Globally off (M6, M7): neutral info state, never red, never contradictory "kill-switch is disabled", no raw trigger_window_exemption
     rerender(
       <EventTriggerStatusPanel
         projection={projection}
@@ -389,8 +404,10 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
     );
     banner = screen.getByTestId("event-trigger-kill-switch-banner");
     expect(banner).toHaveAttribute("data-kill-switch-state", "GLOBAL_HALTED");
-    expect(banner.querySelector("[data-pill='bad']")).not.toBeNull();
-    expect(banner).toHaveTextContent("GLOBAL HALTED");
+    expect(banner.querySelector("[data-pill='neutral']")).not.toBeNull();
+    expect(banner.querySelector("[data-pill='bad']")).toBeNull();
+    expect(banner).toHaveTextContent("Event-triggered collection is off");
+    expect(banner.textContent ?? "").not.toMatch(/GLOBAL HALTED|Global kill-switch is disabled|trigger_window_exemption/);
 
     // 3. Vendor + source halted (derived via summarizeKillSwitchSettings)
     const partialSummary = summarizeKillSwitchSettings({
@@ -402,7 +419,7 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
     banner = screen.getByTestId("event-trigger-kill-switch-banner");
     expect(banner).toHaveAttribute("data-kill-switch-state", "PARTIAL_HALTED");
     expect(banner.querySelector("[data-pill='warn']")).not.toBeNull();
-    expect(banner).toHaveTextContent("PARTIALLY HALTED");
+    expect(banner).toHaveTextContent("Partially halted");
     expect(banner).toHaveTextContent("Check Point");
     expect(banner).toHaveTextContent("00000000-0000-4000-8000-000000000101");
 
@@ -484,5 +501,20 @@ describe("EventTriggerStatusPanel (read-only operator & masked liveness panel)",
     const card = screen.getByTestId("fleet-coverage-checkpoint");
     expect(card.querySelector("[data-pill='unknown']")).not.toBeNull();
     expect(card).not.toHaveTextContent("live event-covered units");
+  });
+
+  it("collapses empty coverage and empty units into a single empty state when no event source is configured (M8)", () => {
+    render(
+      <EventTriggerStatusPanel
+        projection={makeProjection({ units: [], fleetCoverageByVendor: {} })}
+        killSwitch={{ globalEnabled: false, haltedVendors: [], haltedSources: [], failClosedUnknown: false }}
+        eventSources="NONE"
+        now={NOW}
+      />,
+    );
+    expect(screen.getByText("No event source configured")).toBeInTheDocument();
+    expect(screen.queryByTestId("event-trigger-fleet-coverage")).toBeNull();
+    expect(screen.queryByText("No vendor fleet coverage reported.")).toBeNull();
+    expect(screen.queryByText("No event-trigger units tracked.")).toBeNull();
   });
 });

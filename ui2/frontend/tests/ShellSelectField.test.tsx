@@ -29,4 +29,12 @@ describe("SelectField", () => {
     render(themed(<SelectField label="Usage filter" value="" options={options} onChange={() => {}} disabled />));
     expect(screen.getByRole("combobox", { name: "Usage filter" })).toHaveAttribute("aria-disabled", "true");
   });
+  it("shrinks the floating label and displays the empty-value option label without overlap", () => {
+    const { container } = render(themed(
+      <SelectField label="State" value="" options={[{ value: "", label: "All states" }, { value: "INSTALLED", label: "Installed" }]} onChange={() => {}} />
+    ));
+    const label = container.querySelector("label");
+    expect(label).toHaveClass("MuiInputLabel-shrink");
+    expect(screen.getByRole("combobox", { name: "State" })).toHaveTextContent("All states");
+  });
 });

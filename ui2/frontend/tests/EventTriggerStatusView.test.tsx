@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
@@ -87,9 +87,49 @@ describe("Operations > Event trigger", () => {
     const { container } = render(withTheme(<EventTriggerStatusView now={NOW} />));
     await screen.findByText(NO_SOURCE_SENTENCE);
     const banner = screen.getByTestId("event-trigger-kill-switch-banner");
-    expect(banner).toHaveTextContent("NO EVENT SOURCE");
+    expect(banner).toHaveTextContent("No event source");
+    expect(banner).toHaveTextContent("Event-triggered collection is off");
     expect(banner.querySelector("[data-pill='ok']")).toBeNull();
     expect(container.querySelector("[data-pill='ok']")).toBeNull();
+  });
+
+  it("unconfigured off state shows neutral banner, one empty state, and rate caps collapsed under the receiver card (M6, M8, M10)", async () => {
+    stubStatus(status({
+      killSwitch: { globalEnabled: false, haltedVendors: [], haltedVendorsMore: 0, haltedSources: [], haltedSourcesMore: 0, failClosedUnknown: false },
+      eventSourceConfigured: false,
+      emptyStateMessage: NO_SOURCE_SENTENCE,
+      sources: [],
+      projection: { masked: true, projectedAt: NOW.toISOString(), units: [], fleetCoverageByVendor: {} },
+      traffic: null,
+      receiver: { configured: { transport: null, port: null }, effective: { transport: null, port: null }, listening: false, problem: "NOT_CONFIGURED", warnings: [], mayWrite: false },
+    }));
+    render(withTheme(<EventTriggerStatusView now={NOW} />));
+    await screen.findByText(NO_SOURCE_SENTENCE);
+    const banner = screen.getByTestId("event-trigger-kill-switch-banner");
+    expect(banner).toHaveTextContent("Event-triggered collection is off");
+    expect(banner.querySelector("[data-pill='neutral']")).not.toBeNull();
+    expect(banner.querySelector("[data-pill='bad']")).toBeNull();
+    // M8: only the single "No event source" empty state is shown, not fleet coverage or units empty notices.
+    expect(screen.queryByTestId("event-trigger-fleet-coverage")).toBeNull();
+    expect(screen.queryByText("No vendor fleet coverage reported.")).toBeNull();
+    expect(screen.queryByText("No event-trigger units tracked.")).toBeNull();
+    // M10: rate caps table is collapsed inside a disclosure under the Event receiver card while not listening.
+    const receiverCard = screen.getByTestId("event-trigger-receiver");
+    const disclosure = within(receiverCard).getByTestId("receiver-rate-caps-disclosure") as HTMLDetailsElement;
+    expect(disclosure.open).toBe(false);
+    expect(screen.queryByTestId("event-trigger-limits")).toBeNull();
+    disclosure.open = true;
+    fireEvent(disclosure, new Event("toggle"));
+    expect(await within(receiverCard).findByTestId("event-trigger-limits")).toBeInTheDocument();
+  });
+
+  it("renders rate caps expanded as a standalone card when the receiver is listening (M10)", () => {
+    stubStatus({}, 404);
+    render(withTheme(<EventTriggerStatusBody data={status({
+      receiver: { configured: { transport: "UDP", port: 5514 }, effective: { transport: "UDP", port: 5514 }, listening: true, problem: "NONE", warnings: [], mayWrite: false },
+    })} now={NOW} />));
+    expect(screen.queryByTestId("receiver-rate-caps-disclosure")).toBeNull();
+    expect(screen.getByTestId("event-trigger-limits")).toBeInTheDocument();
   });
 
   it("an unreadable event source status is UNKNOWN: no 'not configured' claim and no green", async () => {
@@ -98,22 +138,30 @@ describe("Operations > Event trigger", () => {
     render(withTheme(<EventTriggerStatusView now={NOW} />));
     expect(await screen.findByText("Event source status unavailable")).toBeInTheDocument();
     expect(screen.queryByText(NO_SOURCE_SENTENCE)).toBeNull();
-    expect(screen.getByTestId("event-trigger-kill-switch-banner")).toHaveTextContent("SOURCE STATUS UNKNOWN");
+    expect(screen.getByTestId("event-trigger-kill-switch-banner")).toHaveTextContent("Source status unknown");
   });
 
   it("renders every liveness state of the event sources with its words and the age of the evidence", () => {
-    const states = ["CONNECTED", "HEARTBEAT_OK", "DISCONNECTED", "HEARTBEAT_STALE", "PASSIVE_NO_HEARTBEAT", "DEGRADED", "UNKNOWN"];
-    const sources = states.map((state, i) => ({
+    const states: ReadonlyArray<readonly [string, string]> = [
+      ["CONNECTED", "Connected"],
+      ["HEARTBEAT_OK", "Heartbeat OK"],
+      ["DISCONNECTED", "Disconnected"],
+      ["HEARTBEAT_STALE", "Heartbeat stale"],
+      ["PASSIVE_NO_HEARTBEAT", "Passive (no heartbeat)"],
+      ["DEGRADED", "Degraded"],
+      ["UNKNOWN", "UNKNOWN"],
+    ];
+    const sources = states.map(([state], i) => ({
       sourceRef: `EVSRC-00000000${i}`, vendor: "checkpoint", transport: "RELAY_HTTPS", livenessState: state,
       livenessHealthy: state === "CONNECTED" || state === "HEARTBEAT_OK",
       lastEventAt: "2026-12-01T11:00:00Z", lastHeartbeatAt: state === "HEARTBEAT_STALE" ? "2026-12-01T10:00:00Z" : null,
     }));
     render(withTheme(<EventTriggerStatusBody data={status({ sources })} now={NOW} />));
-    states.forEach((state, i) => {
+    states.forEach(([state, label], i) => {
       const row = screen.getByTestId(`event-trigger-source-${i}`);
       const cell = row.querySelector("td[data-liveness-state]");
       expect(cell).toHaveAttribute("data-liveness-state", state);
-      expect(cell).toHaveTextContent(state);
+      expect(cell).toHaveTextContent(label);
     });
     const stale = screen.getByTestId("event-trigger-source-3");
     expect(stale).toHaveTextContent("Event pipeline stalled");

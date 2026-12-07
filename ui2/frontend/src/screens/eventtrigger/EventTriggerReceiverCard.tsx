@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
@@ -60,11 +60,14 @@ function EditReceiverDialog({ receiver, onClose, onChanged }: {
  * the listener is bound, and the one sentence for a problem. A missing or null receiver is UNKNOWN, never "not
  * listening". The edit control exists only when the server says `mayWrite`.
  */
-export function EventTriggerReceiverCard({ receiver, onChanged }: {
+export function EventTriggerReceiverCard({ receiver, onChanged, collapsedRateCaps }: {
   readonly receiver: EventTriggerReceiver | null | undefined;
   readonly onChanged?: () => void;
+  /** When no receiver listens, rate caps collapse under the receiver card as a disclosure instead of a standalone card. */
+  readonly collapsedRateCaps?: ReactNode;
 }) {
   const [editing, setEditing] = useState(false);
+  const [capsOpen, setCapsOpen] = useState(false);
   const meta = describeReceiver(receiver);
   const warnings = receiverWarningLines(receiver);
   return (
@@ -96,6 +99,20 @@ export function EventTriggerReceiverCard({ receiver, onChanged }: {
               <Typography sx={{ ...TYPE.mono, color: m3.onSurface }}>{describeReceiverSetting(receiver.effective)}</Typography>
             </Box>
           </Stack>
+        ) : null}
+        {collapsedRateCaps ? (
+          <Box
+            component="details"
+            open={capsOpen}
+            onToggle={(e) => setCapsOpen(e.currentTarget.open)}
+            data-testid="receiver-rate-caps-disclosure"
+            sx={{ pt: 1, borderTop: `1px solid ${m3.outlineVar}` }}
+          >
+            <Box component="summary" sx={{ ...TYPE.label, fontWeight: 600, color: m3.onSurfaceVar, cursor: "pointer" }}>
+              Receiver rate caps
+            </Box>
+            {capsOpen ? collapsedRateCaps : null}
+          </Box>
         ) : null}
       </Stack>
       {editing && receiver ? (

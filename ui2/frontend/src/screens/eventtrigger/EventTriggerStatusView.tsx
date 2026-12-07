@@ -215,7 +215,7 @@ function SourcesCard({ data, now, onChanged }: { readonly data: EventTriggerStat
                     <TableCell><Typography sx={{ ...TYPE.label, color: m3.onSurface }}>{row.transport || "UNKNOWN"}</Typography></TableCell>
                     <TableCell data-liveness-state={liveness.state}>
                       <Stack spacing={0.5} alignItems="flex-start">
-                        <StatusPill tone={liveness.tone} word={liveness.label} dense />
+                        <StatusPill tone={liveness.tone} word={liveness.label} title={liveness.state} dense />
                         <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 320 }}>{liveness.wording}</Typography>
                       </Stack>
                     </TableCell>
@@ -296,6 +296,7 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
   const killSwitch: EventTriggerKillSwitchSummary = data.killSwitch;
   const projection = data.projection as unknown as EventTriggerProjection;
   const unitsMore = moreLine(data.unitsMore, "units");
+  const receiverListening = data.receiver?.listening === true;
   return (
     <EventTriggerStatusPanel
       projection={projection}
@@ -306,8 +307,12 @@ export function EventTriggerStatusBody({ data, now, onChanged }: {
       controlsSlot={data.receiver?.mayWrite === true ? <EventTriggerKillSwitchControls killSwitch={killSwitch} onChanged={onChanged} /> : null}
       sourcesSlot={
         <Stack spacing={2}>
-          <EventTriggerReceiverCard receiver={data.receiver} onChanged={onChanged} />
-          <EventTriggerLimitsCard now={now} />
+          <EventTriggerReceiverCard
+            receiver={data.receiver}
+            onChanged={onChanged}
+            collapsedRateCaps={receiverListening ? undefined : <EventTriggerLimitsCard now={now} embedded />}
+          />
+          {receiverListening ? <EventTriggerLimitsCard now={now} /> : null}
           <SourcesCard data={data} now={now} onChanged={onChanged} />
         </Stack>
       }

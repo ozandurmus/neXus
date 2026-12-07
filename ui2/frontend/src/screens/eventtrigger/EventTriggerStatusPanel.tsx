@@ -58,21 +58,30 @@ export interface EventTriggerStatusPanelProps {
  * says so in a neutral pill instead of the green ACTIVE. A halted or unknown kill switch is kept as it is.
  */
 function bannerWithSources(banner: KillSwitchBannerMeta, eventSources: "CONFIGURED" | "NONE" | "UNKNOWN"): KillSwitchBannerMeta {
+  if (banner.status === "GLOBAL_HALTED" && eventSources === "NONE") {
+    return {
+      ...banner,
+      pillLabel: "Off",
+      tone: "neutral",
+      title: "Event-triggered collection is off",
+      detail: "No event source is configured and the global switch is off; scheduled 6-hourly policy and daily configuration collection continue.",
+    };
+  }
   if (banner.status !== "ACTIVE" || eventSources === "CONFIGURED") {
     return banner;
   }
   if (eventSources === "NONE") {
     return {
       ...banner,
-      pillLabel: "NO EVENT SOURCE",
+      pillLabel: "No event source",
       tone: "neutral",
-      title: "Kill switch permits the trigger, but no event source is configured",
-      detail: "Nothing can start an event-triggered collection. Policy is collected by the schedule only.",
+      title: "Event-triggered collection is off",
+      detail: "The global switch allows event-triggered collection, but no event source is configured; policy is collected on schedule only.",
     };
   }
   return {
     ...banner,
-    pillLabel: "SOURCE STATUS UNKNOWN",
+    pillLabel: "Source status unknown",
     tone: "unknown",
     title: "Kill switch permits the trigger, but the event source status is unknown",
     detail: "The event source status is unavailable, so the trigger is not shown as active.",
@@ -98,6 +107,7 @@ export function EventTriggerStatusPanel({
   const coverageEntries = projection ? Object.values(projection.fleetCoverageByVendor ?? {}) : [];
   const units = projection?.units ?? [];
   const density = DENSITY.compact;
+  const unconfigured = eventSources === "NONE" && coverageEntries.length === 0 && units.length === 0;
 
   return (
     <Stack spacing={2} data-testid="event-trigger-status-panel">
@@ -108,7 +118,7 @@ export function EventTriggerStatusPanel({
         data-kill-switch-state={banner.status}
         sx={{
           p: 2,
-          bgcolor: banner.status === "GLOBAL_HALTED" ? m3.errorContainer : banner.status === "PARTIAL_HALTED" ? m3.warningContainer : m3.scLow,
+          bgcolor: banner.tone === "bad" ? m3.errorContainer : banner.tone === "warn" ? m3.warningContainer : m3.scLow,
           boxShadow: "none",
           border: `1px solid ${m3.outlineVar}`,
           borderRadius: `${RADIUS.card}px`,
@@ -145,6 +155,15 @@ export function EventTriggerStatusPanel({
           body="No operator projection snapshot has been provided."
           announce="status"
         />
+      ) : unconfigured ? (
+        sourcesSlot ? null : (
+          <StatePanel
+            variant="empty"
+            title="No event source configured"
+            body="No event source is configured; scheduled 6-hourly policy and daily configuration collection remain active."
+            announce="status"
+          />
+        )
       ) : (
         <>
           <Card
@@ -165,7 +184,7 @@ export function EventTriggerStatusPanel({
                   Event-trigger pipeline liveness &amp; fleet coverage (read-only)
                 </Typography>
                 <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
-                  Healthy live event-covered units (CONNECTED or HEARTBEAT_OK) out of total tracked units per vendor.
+                  Units with a healthy live event stream out of total tracked units per vendor.
                 </Typography>
               </Box>
 
@@ -274,7 +293,7 @@ export function EventTriggerStatusPanel({
 
                           <TableCell data-liveness-state={liveness.state}>
                             <Stack spacing={0.5} alignItems="flex-start">
-                              <StatusPill tone={liveness.tone} word={liveness.label} dense />
+                              <StatusPill tone={liveness.tone} word={liveness.label} title={liveness.state} dense />
                               <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 320 }}>
                                 {liveness.wording}
                               </Typography>

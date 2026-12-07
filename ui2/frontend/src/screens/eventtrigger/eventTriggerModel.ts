@@ -86,7 +86,7 @@ export interface EventTriggerKillSwitchSummary {
 
 export interface LivenessMeta {
   readonly state: LivenessState;
-  readonly label: LivenessState;
+  readonly label: string;
   readonly tone: Tone;
   readonly healthy: boolean;
   readonly wording: string;
@@ -95,49 +95,49 @@ export interface LivenessMeta {
 const LIVENESS_META: Readonly<Record<KnownLivenessState, LivenessMeta>> = {
   CONNECTED: {
     state: "CONNECTED",
-    label: "CONNECTED",
+    label: "Connected",
     tone: "ok",
     healthy: true,
     wording: "Live TLS session connected.",
   },
   HEARTBEAT_OK: {
     state: "HEARTBEAT_OK",
-    label: "HEARTBEAT_OK",
+    label: "Heartbeat OK",
     tone: "ok",
     healthy: true,
     wording: "Relay heartbeat healthy.",
   },
   DISCONNECTED: {
     state: "DISCONNECTED",
-    label: "DISCONNECTED",
+    label: "Disconnected",
     tone: "bad",
     healthy: false,
     wording: "TLS event stream disconnected; covered by 6h scheduled collection.",
   },
   HEARTBEAT_STALE: {
     state: "HEARTBEAT_STALE",
-    label: "HEARTBEAT_STALE",
+    label: "Heartbeat stale",
     tone: "warn",
     healthy: false,
     wording: "Event pipeline stalled (relay heartbeat or MDS Log Exporter unhealthy).",
   },
   PASSIVE_NO_HEARTBEAT: {
     state: "PASSIVE_NO_HEARTBEAT",
-    label: "PASSIVE_NO_HEARTBEAT",
+    label: "Passive (no heartbeat)",
     tone: "neutral",
     healthy: false,
     wording: "Passive event source configured; liveness between change events is not measurable.",
   },
   DEGRADED: {
     state: "DEGRADED",
-    label: "DEGRADED",
+    label: "Degraded",
     tone: "warn",
     healthy: false,
     wording: "Event stream degraded (dropped or unmatched frames in last 7d); see source counters.",
   },
   NOT_ENROLLED: {
     state: "NOT_ENROLLED",
-    label: "NOT_ENROLLED",
+    label: "Not enrolled",
     tone: "neutral",
     healthy: false,
     wording: "Not covered by change events; collected on schedule (6h policy / 00:00 daily config).",
@@ -444,16 +444,16 @@ export function describeKillSwitchBanner(
       pillLabel: "UNKNOWN",
       tone: "unknown",
       title: "Kill-switch settings unavailable: the trigger is fail-closed",
-      detail: "The kill-switch settings cannot be read, so the event trigger is failing closed: no event starts a collection and unclaimed exemption claims are halted. Scheduled 6h policy and 00:00 daily configuration runs remain unaffected.",
+      detail: "The kill-switch settings cannot be read, so the event trigger is failing closed and no event starts a collection. Scheduled 6-hourly policy and daily configuration collection continue.",
     };
   }
   if (!summary.globalEnabled) {
     return {
       status: "GLOBAL_HALTED",
-      pillLabel: "GLOBAL HALTED",
-      tone: "bad",
-      title: "Event-triggered collection globally halted",
-      detail: "Global kill-switch is disabled. New event-triggered submissions and unclaimed trigger_window_exemption claims are halted immediately; scheduled 6h policy and 00:00 daily configuration runs continue.",
+      pillLabel: "Off",
+      tone: "neutral",
+      title: "Event-triggered collection is off",
+      detail: "The global switch is off, so incoming events do not start collections; scheduled 6-hourly policy and daily configuration collection continue.",
     };
   }
   const haltedVendors = summary.haltedVendors ?? [];
@@ -470,17 +470,17 @@ export function describeKillSwitchBanner(
     }
     return {
       status: "PARTIAL_HALTED",
-      pillLabel: "PARTIALLY HALTED",
+      pillLabel: "Partially halted",
       tone: "warn",
       title: "Event-triggered collection halted for selected vendors or sources",
-      detail: `${parts.join(". ")}. Scheduled 6h policy and 00:00 daily configuration runs continue.`,
+      detail: `${parts.join(". ")}. Scheduled 6-hourly policy and daily configuration collection continue.`,
     };
   }
   return {
     status: "ACTIVE",
-    pillLabel: "ACTIVE",
+    pillLabel: "Active",
     tone: "ok",
-    title: "Event-trigger kill-switch active",
+    title: "Event-triggered collection is active",
     detail: "Global, vendor, and enrolled event-source switches permit event-triggered collection.",
   };
 }
