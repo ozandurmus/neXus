@@ -13,7 +13,7 @@ import type { Tone } from "../shell/tone";
 
 export function backupDisplayWord(value: string): string {
   return ({
-    V1: "Checked", FIRST: "First backup", CHANGED: "Changed since last", UNCHANGED: "Unchanged", "MAJOR DEVIATION": "Major change", "NOT EVALUATED": "Not evaluated",
+    V1: "Checked", FIRST: "First backup", CHANGED: "Changed", UNCHANGED: "Unchanged", "MAJOR DEVIATION": "Major change", "NOT EVALUATED": "Not evaluated",
   } as Record<string, string>)[value] ?? value;
 }
 
@@ -48,9 +48,9 @@ export function DeviationChip({ state, comparisonRun = false }: { readonly state
 /** The validation level remains an evidence grade; the UI uses a plain display word and a neutral tone. */
 export function ValidationChip({ level, withLevel = false }: { readonly level: string; readonly withLevel?: boolean }) {
   const word = backupDisplayWord(level);
-  const label = withLevel && word !== level ? `${word} (${level})` : word;
+  const label = word;
   return (
-    <LazyTooltip title={`Backup check: ${label}`}>
+    <LazyTooltip title={`Backup check: ${withLevel && word !== level ? `${word} (${level})` : word}`}>
       <Box component="span"><StatusChip tone="neutral" label={label} dense /></Box>
     </LazyTooltip>
   );

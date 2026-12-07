@@ -106,7 +106,7 @@ describe("attention rules: overview sources", () => {
       ], reasons: [{ reason: "timeout", count: 2, devices: 1, job_types: [], last_at: ago(2) }, { reason: "connect_failed", count: 5, devices: 2, job_types: [], last_at: ago(0.5) }] } },
     });
     const row = find(buildAttention(inputs(o), undefined).rows, "failed-jobs");
-    expect(row).toMatchObject({ severity: "serious", count: 7, names: ["FW-TANGO-01", "FW-MIKE-09"], detail: "most common cause: connect_failed (5)" });
+    expect(row).toMatchObject({ severity: "serious", count: 7, names: ["FW-TANGO-01", "FW-MIKE-09"], detail: "most common cause: Connection failed (5)" });
     expect(whereText(row)).toBe("latest on FW-TANGO-01, FW-MIKE-09");
     expect(row.href).toBe("?screen=operations&tab=jobs&state=FAILED&since_hours=24");
   });

@@ -104,15 +104,16 @@ describe("Reports screen (Reports R1)", () => {
     server();
     render(<ReportsScreen />);
     const tabs = screen.getByRole("tablist", { name: "Reports sections" });
-    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Catalogue", "Run & preview", "History"]);
+    expect(within(tabs).getAllByRole("tab").map(t => t.textContent)).toEqual(["Catalog", "Run & preview", "History"]);
     expect(await screen.findByText("Executive weekly summary")).toBeInTheDocument();
-    expect(screen.getByText("RPT-02 · Auditor")).toBeInTheDocument();
+    expect(screen.getAllByText("Auditor").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/RPT-02 ·/)).toBeNull();
     expect(screen.getByText("How do the firewalls comply?")).toBeInTheDocument();
     // a report whose underlying domain read is missing says so and cannot be opened
     expect(screen.getByText("Needs read access: cp_failover_read")).toBeInTheDocument();
     const rpt17Card = document.querySelector("[data-report-card='RPT-17']") as HTMLElement;
     expect(rpt17Card).not.toBeNull();
-    expect(within(rpt17Card).getByText("RPT-17 · Auditor")).toBeInTheDocument();
+    expect(within(rpt17Card).getByText("Auditor")).toBeInTheDocument();
     expect(within(rpt17Card).getByText("Lifecycle and licensing")).toBeInTheDocument();
   });
 

@@ -117,6 +117,12 @@ export const JOB_TYPE_LABELS: Readonly<Record<string, string>> = {
   data_sanitize_info: "Data sanitizer info",
   policy_offline_analysis: "Policy offline analysis",
   preflight_readiness: "Readiness pre-check",
+  discovery_run: "Discovery run",
+  cp_configuration_collect: "Check Point configuration read",
+  pan_configuration_collect: "Palo Alto configuration read",
+  support_bundle_collect: "Support bundle collection",
+  zone_matrix_evaluate: "Zone matrix evaluation",
+  rule_usage_import: "Rule usage import",
 };
 
 /** Object phrases for the `<vendor>_<suffix>` families. */
@@ -365,6 +371,10 @@ const STATUS_WORDS: Readonly<Record<string, string>> = {
   NOT_ENROLLED: "Not enrolled", NOT_SUPPORTED: "Not supported", PENDING_CONFIRMATION: "Pending confirmation",
   IN_PROGRESS: "In progress", OUTCOME_UNKNOWN: "Outcome UNKNOWN", INSUFFICIENT_EVIDENCE: "Insufficient evidence",
   COLLECTION_FAILED: "Collection failed", NON_COMPLIANT: "Non-compliant", COMPLIANT: "Compliant",
+  OUT_OF_DATE: "Out of date", NOT_INSTALLED: "Not installed",
+  NOT_STARTED_DEVICE_BUSY: "Not started: the device was busy",
+  CURRENT: "Current", COMPLETE: "Complete", INCOMPLETE: "Incomplete", STALE: "Stale",
+  DEVICE_LOCAL: "Device clock", CHANGED_ONLY: "Changed objects only", FULL: "Full read",
 };
 
 /**
@@ -495,4 +505,37 @@ export function gapKindLabel(kind: string): string {
     case "RETENTION_SHORTENED_BY_CAP": return "Retention shortened by the storage cap";
     default: return kind.replace(/_/g, " ").toLowerCase().replace(/^./, (c) => c.toUpperCase());
   }
+}
+
+// -------------------------------------------------------------------------------------------------------------------
+// Failure causes
+// -------------------------------------------------------------------------------------------------------------------
+
+/** Product and vendor names the worker writes in lower case inside a failure cause. */
+const CAUSE_NAMES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\bpalo alto\b/gi, "Palo Alto"], [/\bcheck point\b/gi, "Check Point"], [/\bfortigate\b/gi, "FortiGate"],
+  [/\bfortimanager\b/gi, "FortiManager"], [/\bcisco asa\b/gi, "Cisco ASA"], [/\bpanorama\b/gi, "Panorama"],
+];
+
+const CAUSE_CODES: Readonly<Record<string, string>> = {
+  connect_failed: "Connection failed", auth_failed: "Sign-in failed", timeout: "Timed out", parse_failed: "Output not understood",
+};
+
+/**
+ * A failed job's cause in words. `connect_failed: palo alto key generation failed (10)` becomes `Connection failed:
+ * Palo Alto key generation failed (10)`. A cause without a known code is returned as it came, with only the product
+ * names capitalised; an absent cause is UNKNOWN.
+ */
+export function failureCauseLabel(reason: string | null | undefined): string {
+  const value = (reason ?? "").trim();
+  if (!value) return "UNKNOWN";
+  const named = (text: string) => CAUSE_NAMES.reduce((acc, [re, name]) => acc.replace(re, name), text);
+  const m = /^([a-z][a-z0-9_]*)\s*:\s*(.+)$/.exec(value);
+  if (m) {
+    const head = CAUSE_CODES[m[1]] ?? (m[1].charAt(0).toUpperCase() + m[1].slice(1).replace(/_/g, " "));
+    const rest = named(m[2]);
+    return `${head}: ${rest.charAt(0).toUpperCase()}${rest.slice(1)}`;
+  }
+  if (/^[a-z][a-z0-9_]*$/.test(value)) return CAUSE_CODES[value] ?? (value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " "));
+  return named(value);
 }

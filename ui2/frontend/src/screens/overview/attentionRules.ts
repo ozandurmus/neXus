@@ -4,6 +4,7 @@ import type {
 import { planeGranted } from "../../shell/actionAccess";
 import { AGEING_UNTIL_MS, FRESH_UNDER_MS } from "../../shell/freshness";
 import { plural } from "../../shell/plural";
+import { failureCauseLabel } from "../../shell/presenters";
 import { groupClusters, haReadinessItems } from "../HaReadinessList";
 import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zoneMatrixAttention";
 
@@ -270,7 +271,7 @@ function overviewRows(o: OverviewView, controls: readonly ComplianceControlItem[
       return row("failed-jobs", [], `${plural(failed.total, "job", "jobs")} failed in the last 24 h`,
         o.attention?.failed_jobs_24h?.last_at ?? newest(rows.map((r) => r.finished_at)), "latest",
         { count: failed.total, names: labels.slice(0, MAX_NAMES), more: 0, namesLead: labels.length ? "latest on" : undefined,
-          detail: reasons[0] ? `most common cause: ${reasons[0].reason} (${reasons[0].count})` : null });
+          detail: reasons[0] ? `most common cause: ${failureCauseLabel(reasons[0].reason)} (${reasons[0].count})` : null });
     }));
   }
 

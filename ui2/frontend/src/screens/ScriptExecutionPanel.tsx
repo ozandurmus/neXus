@@ -223,12 +223,9 @@ function RunnerUnavailableBanner({ testId }: { readonly testId: string }) {
             Script runner unavailable
           </Typography>
           <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
-            No active runner broker heartbeat is present — Run now is disabled until the script runner is online. Stored run history remains readable in each script&apos;s detail view.
+            Scripts cannot be run right now because the script service is not responding. Stored run history remains readable in each script&apos;s detail view.
           </Typography>
         </Box>
-        <M3Button emphasis="outlined" disabled>
-          Run now
-        </M3Button>
       </Stack>
     </Card>
   );
@@ -1126,7 +1123,7 @@ export function ScriptExecutionPanel() {
                 Script execution
               </Typography>
               <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }}>
-                Operator-supplied scripts stored encrypted at rest (write-only; editing uploads a new version), executed in isolated per-run pods with five-field cron schedules ({scheduleZone}), declared egress, and versioned credential-store references.
+                Operator scripts, stored encrypted and run on a schedule ({scheduleZone}) or on demand. Editing a script uploads a new version.
               </Typography>
             </Box>
             {canEdit ? (
@@ -1164,7 +1161,7 @@ export function ScriptExecutionPanel() {
           >
             {[
               { key: "total", word: "Scripts", tone: "neutral" as const, count: scripts.length },
-              { key: "enabled", word: "Enabled", tone: "ok" as const, count: enabledCount },
+              { key: "enabled", word: "Enabled", tone: "neutral" as const, count: enabledCount },
               { key: "disabled", word: "Disabled", tone: "neutral" as const, count: disabledCount },
               {
                 key: "warnings",
@@ -1258,7 +1255,7 @@ export function ScriptExecutionPanel() {
         <StatePanel
           variant="empty"
           title="No scripts registered yet"
-          body="Upload or write an operator script (.sh, .bash, .py, .jar, .js, .mjs, .pl, .rb, or .bin) with an optional cron schedule, declared egress, and credential-store references."
+          body="Upload or write an operator script, with an optional schedule, the network destinations it may reach and the credentials it may use."
           action={
             canEdit ? (
               <M3Button emphasis="filled" onClick={() => setCreateOpen(true)}>

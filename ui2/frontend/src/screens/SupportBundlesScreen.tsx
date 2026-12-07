@@ -29,6 +29,7 @@ import { PRODUCT_NAME } from "../brand/product";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { StatePanel } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
+import { statusWord } from "../shell/presenters";
 import { displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time";
 
 /**
@@ -39,12 +40,12 @@ import { displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time
  * days with a warning first. An upload credential is typed per upload, held by the service for the transfer only, and never shown again.
  */
 const KIND_LABELS: Record<string, string> = {
-  cpdata_collector_present: "cpdata_collector installed? (read only, never run)",
+  cpdata_collector_present: "Data collector installed? (read only, never run)",
   cp_gaia_extras: "Gaia details (versions, assets, HA state, CPU, disk)",
   cp_hcp_latest: "Latest HCP health report",
   cp_hcp_run: "Run HCP now (replaces the device's own latest HCP report)",
   cp_cpinfo: "cpinfo (high load, can take up to two hours)",
-  cpdata_collector_run: "cpdata_collector run (optional, only if installed)",
+  cpdata_collector_run: "Data collector run (optional, only if installed)",
   pan_tsf: "Tech support file (management plane, can take up to 30 minutes)",
   asa_crashinfo: "Crash information (show crashinfo)",
   asa_show_tech: "Technical support report (show tech-support, long)",
@@ -299,7 +300,9 @@ function NewRequest({ kinds, devices, prefill, moduleDraining, windowOpen, windo
       inputProps={{ maxLength: 40 }} />
     <TextField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)} required disabled={busy}
       inputRef={reasonRef} inputProps={{ maxLength: 500 }} helperText="At least 8 characters. Kept in the audit trail." />
-    <Box><Button type="submit" variant="contained" disabled={busy || !deviceId || selected.size === 0 || reason.trim().length < 8}>Collect</Button></Box>
+    <Box><Button type="submit" variant="contained" disabled={busy || !deviceId || selected.size === 0 || reason.trim().length < 8}>Collect</Button>
+      {(busy || !deviceId || selected.size === 0 || reason.trim().length < 8) && <Typography variant="caption" component="div" color="text.secondary" sx={{ mt: 0.5 }}>
+        To collect: choose a device, tick at least one item and give a reason of 8 or more characters.</Typography>}</Box>
   </Box>;
 }
 
@@ -329,7 +332,7 @@ function Requests({ rows, onChange, onRequestAgain }: {
         return <TableRow key={r.id} id={`bundle-${r.id}`} data-bundle={r.id}>
           <TableCell sx={{ whiteSpace: "nowrap" }} title={r.device_pseudonym}>{r.device_pseudonym}</TableCell>
           <TableCell>
-            <StatusPill tone={r.state === "COMPLETED" ? "ok" : r.state === "FAILED" ? "bad" : "neutral"} word={r.state} />
+            <StatusPill tone={r.state === "COMPLETED" ? "ok" : r.state === "FAILED" ? "bad" : "neutral"} word={statusWord(r.state)} />
             {whyNotStarted && <Typography variant="caption" component="div" color="error" data-fact="not-started-reason" sx={{ mt: 0.5 }}>
               {whyNotStarted}</Typography>}
             {r.previous_request_id && <Typography variant="caption" component="div" data-fact="previous-request-link" sx={{ mt: 0.5 }}>
@@ -348,7 +351,7 @@ function Requests({ rows, onChange, onRequestAgain }: {
               Automatic retry skipped (business-hours confirmation required).</Typography>}
           </TableCell>
           <TableCell>{r.items.map((i) => <Box key={`${i.kind}-${i.ordinal}`} component="div" data-item={i.kind}>
-            {KIND_LABELS[i.kind] ?? i.kind}: {i.state}{i.outcome_code && i.outcome_code !== "COMPLETED" ? ` (${i.outcome_code})` : ""}
+            {KIND_LABELS[i.kind] ?? i.kind}: {statusWord(i.state)}{i.outcome_code && i.outcome_code !== "COMPLETED" ? ` (${statusWord(i.outcome_code)})` : ""}
             {i.size_bytes !== null ? ` ${sizeText(i.size_bytes)}` : ""}{i.digest_prefix ? ` ${i.digest_prefix}` : ""}</Box>)}</TableCell>
           <TableCell sx={{ whiteSpace: "nowrap" }}>{formatStamp(r.requested_at)}
             {r.run_mode === "AT" && r.state === "QUEUED" && <Typography variant="caption" component="div" color="text.secondary">
@@ -365,7 +368,7 @@ function Requests({ rows, onChange, onRequestAgain }: {
               && <Button size="small" color="warning" onClick={() => setCleaning(r)}>Remove leftover work directory</Button>}
             {r.state === "QUEUED" && <Button size="small" onClick={() => { void cancelSupportBundle(r.id, "Cancelled from the support bundles screen").then(onChange); }}>Cancel</Button>}
             <Button size="small" onClick={() => setInspecting(r)}>Details</Button>
-            {["COMPLETED", "PARTIAL", "FAILED", "CANCELLED", "EXPIRED"].includes(r.state) && <Button size="small" color="warning" onClick={() => setDeleting(r)}>Delete</Button>}
+            {["COMPLETED", "PARTIAL", "FAILED", "CANCELLED", "EXPIRED"].includes(r.state) && <Button size="small" onClick={() => setDeleting(r)}>Delete</Button>}
           </Stack></TableCell>
         </TableRow>;
       })}</TableBody>
@@ -394,7 +397,7 @@ function DetailDialog({ request, onClose, onSelectRequest, onRequestAgain }: {
       <Stack gap={1.5}>
         {whyNotStarted && <Alert severity="error" data-fact="detail-not-started">{whyNotStarted}</Alert>}
         <Typography variant="body2">Device: {request.device_pseudonym} ({request.vendor})</Typography>
-        <Typography variant="body2">State: {request.state}{request.outcome ? ` · ${request.outcome}` : ""}</Typography>
+        <Typography variant="body2">State: {statusWord(request.state)}{request.outcome ? ` · ${statusWord(request.outcome)}` : ""}</Typography>
         <Typography variant="body2">Requested: {formatStamp(request.requested_at)}</Typography>
         <Typography variant="body2">Scheduled start: {formatStamp(request.run_at)} ({request.run_mode})</Typography>
         {request.finished_at && <Typography variant="body2">Finished: {formatStamp(request.finished_at)}</Typography>}
@@ -466,7 +469,7 @@ function DeleteDialog({ request, afterDownload, onClose, onDone }: {
         : "The stored copy is removed. This cannot be undone."}</Typography>
     </DialogContent>
     <DialogActions><Button onClick={onClose} disabled={busy}>{afterDownload ? "Keep it" : "Cancel"}</Button>
-      <Button color="warning" variant="contained" onClick={() => void go()} disabled={busy}>Delete</Button></DialogActions>
+      <Button variant="contained" onClick={() => void go()} disabled={busy}>Delete</Button></DialogActions>
   </Dialog>;
 }
 

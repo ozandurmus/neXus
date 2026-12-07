@@ -70,12 +70,12 @@ describe("ScheduledJobsPanel", () => {
       expect(row(key).getByRole("heading", { name: LABELS[i] })).toBeInTheDocument();
       expect(row(key).getByText("Every 6 hours: 00:00, 06:00, 12:00, 18:00 GMT+3")).toBeInTheDocument();
       expect(screen.getByTestId(`scheduled-family-${key}`).querySelector("[data-fact='scheduled-family-state']"))
-        .toHaveTextContent(key === "configuration_refresh" ? "OFF" : key === "scheduled_backup" ? "ON, but idle" : "ON");
+        .toHaveTextContent(key === "configuration_refresh" ? "Off" : key === "scheduled_backup" ? "On, but idle" : "On");
     }
     // What runs next, at a glance: the OFF family is not counted and the earliest ON window is named.
     const summary = screen.getByTestId("scheduled-jobs-summary");
     expect(summary).toHaveTextContent("4 of 6 job families will run");
-    expect(summary).toHaveTextContent("ON, but idle: Scheduled backup");
+    expect(summary).toHaveTextContent("On, but idle: Scheduled backup");
     expect(summary).toHaveTextContent(/Next to run: Discovery refresh, HA readiness, System log collection · 2026-11-11 00:00 GMT\+3 · in 3 h/);
     expect(row("discovery_refresh").getByText(/admin-user/)).toBeInTheDocument();
     expect(row("discovery_refresh").getByTestId("scheduled-family-reason")).toHaveTextContent("Reason: PO: start data collection");
@@ -106,7 +106,7 @@ describe("ScheduledJobsPanel", () => {
     expect(screen.getByTestId("scheduled-jobs-summary")).toHaveTextContent("0 of 6 job families will run");
     expect(screen.getByTestId("scheduled-jobs-summary")).toHaveTextContent("Nothing is scheduled to run.");
     for (const key of KEYS) {
-      expect(screen.getByTestId(`scheduled-family-${key}`).querySelector("[data-fact='scheduled-family-state']")).toHaveTextContent("LOCKED");
+      expect(screen.getByTestId(`scheduled-family-${key}`).querySelector("[data-fact='scheduled-family-state']")).toHaveTextContent("Locked");
       expect(row(key).getByTestId("scheduled-family-lock")).toHaveTextContent(`Locked: ${lock}`);
       expect(row(key).getByText("Will not run while LOCKED")).toBeInTheDocument();
       expect(row(key).getByRole("switch")).toBeDisabled();

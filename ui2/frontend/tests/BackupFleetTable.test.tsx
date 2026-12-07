@@ -259,16 +259,16 @@ describe("the target toggle, the deviation pill and the KPI cards", () => {
     expect(screen.getByText("Not a target · locked")).toBeInTheDocument();
   });
 
-  it("says Bytes changed (neutral) until a comparison has run, then Changed since last", async () => {
+  it("says Bytes changed (neutral) until a comparison has run, then Changed", async () => {
     stub([device(1)], [artefact(1)], { active_major_deviations: [], total_deviations_checked: 0 });
     const { unmount } = render(as(adminPlanes, <BackupScreen />));
     const neutral = await screen.findByText("Bytes changed");
-    expect(screen.queryByText("Changed since last")).toBeNull();
+    expect(screen.queryByText("Changed")).toBeNull();
     const neutralBackground = getComputedStyle(neutral.closest("[data-pill]")!).backgroundColor;
     unmount();
     stub([device(1)], [artefact(1)], { active_major_deviations: [], total_deviations_checked: 3 });
     render(as(adminPlanes, <BackupScreen />));
-    const attention = await screen.findByText("Changed since last");
+    const attention = await screen.findByText("Changed");
     expect(screen.queryByText("Bytes changed")).toBeNull();
     expect(getComputedStyle(attention.closest("[data-pill]")!).backgroundColor).not.toBe(neutralBackground);
   });

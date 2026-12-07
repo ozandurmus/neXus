@@ -156,7 +156,7 @@ export function ZoneMatrixScreen() {
   return (
     <ScreenRoot screenType="tool">
       <ScreenHeader title="Zone matrix"
-        subtitle="Zones are sets of IP blocks the bank maintains. Statements and evaluations show policy intent as defined in management, not observed traffic." />
+        subtitle="Zones are sets of IP blocks your organization maintains. Statements and evaluations show policy intent as defined in management, not observed traffic." />
       {data === null || common === null
         ? (error === null ? <StatePanel variant="empty" title="Reading the zones…" announce="status" />
           : isRestricted(rawError) ? <RestrictedPanel area="Zone matrix" />

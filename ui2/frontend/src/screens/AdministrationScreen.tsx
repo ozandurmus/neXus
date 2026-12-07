@@ -187,7 +187,7 @@ function SectionBody({ section, locked }: { readonly section: AdminSectionDef; r
     <Box component="section" id={`admin-section-${section.slug}`} aria-label={section.label} data-locked={locked ? "true" : "false"}
       sx={{ display: "flex", flexDirection: "column", gap: 2, flex: 1, minWidth: 0 }}>
       {locked
-        ? <RestrictedPanel area={section.label} nextStep="The page is shown so its place in the product can be verified; its content is not available to this account." />
+        ? <RestrictedPanel area={section.label} nextStep="Ask an administrator to grant your account access to this page." />
         : <PanelErrorBoundary label={`Administration > ${section.label}`} resetKey={section.slug}>{section.panel}</PanelErrorBoundary>}
     </Box>
   );

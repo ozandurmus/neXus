@@ -186,3 +186,17 @@ describe("requestFailure", () => {
     expect(requestFailure(undefined)).toBe("Request failed");
   });
 });
+
+describe("failureCauseLabel and the label-map additions (UI review 2026-12-07, lane B)", () => {
+  it("words a failure cause and capitalises product names", async () => {
+    const { failureCauseLabel, statusWord, jobTypeLabel } = await import("../src/shell/presenters");
+    expect(failureCauseLabel("connect_failed: palo alto key generation failed")).toBe("Connection failed: Palo Alto key generation failed");
+    expect(failureCauseLabel("timeout")).toBe("Timed out");
+    expect(failureCauseLabel("")).toBe("UNKNOWN");
+    expect(statusWord("OUT_OF_DATE")).toBe("Out of date");
+    expect(statusWord("NOT_STARTED_DEVICE_BUSY")).toBe("Not started: the device was busy");
+    expect(statusWord("DEVICE_LOCAL")).toBe("Device clock");
+    expect(statusWord("UNKNOWN")).toBe("UNKNOWN");
+    expect(jobTypeLabel("discovery_run")).toBe("Discovery run");
+  });
+});
