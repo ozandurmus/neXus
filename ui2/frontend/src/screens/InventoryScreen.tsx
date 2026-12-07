@@ -1,7 +1,7 @@
 import { SshHostKeyPanel } from "./SshHostKeyPanel";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
 import { URL_CHANGE_EVENT, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
-import { inFreshnessBucket } from "../shell/freshness";
+import { freshnessOf, inFreshnessBucket } from "../shell/freshness";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
 import Drawer from "@mui/material/Drawer";
@@ -15,11 +15,13 @@ import Typography from "@mui/material/Typography";
 import { ScreenHeader, ListDetail, EmptyPanel, ScreenRoot } from "../shell/ScreenLayout";
 import { Icon } from "../shell/Icon";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
+import { SelectField } from "../shell/SelectField";
 import { PLANE_ADMIN, PLANE_COLLECT, planeGranted } from "../shell/actionAccess";
+import { formatCount, joinDot } from "../shell/format";
 import { plural } from "../shell/plural";
 import { MONO, m3 } from "../theme/m3Theme";
 import { RoleChip } from "../shell/States";
-import { FilterBar, FilterRow, ListSettingsMenu, contentVersionText, downloadText, isDeviceLive, knownHaRole, orderMembers, toCsv, vsListOf } from "./DeviceShared";
+import { FilterBar, ListSettingsMenu, contentVersionText, downloadText, isDeviceLive, knownHaRole, orderMembers, toCsv, vsListOf } from "./DeviceShared";
 export { isDeviceLive } from "./DeviceShared";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { useListSearch } from "../shell/listSearch";
@@ -992,6 +994,26 @@ function FlatDeviceList({
  * Enrolled means ENROLLED, as on the Overview ({@link estateDevicesLabel}: "133 enrolled devices"); every other
  * registered device (drafts included) is named, never folded in.
  */
+/**
+ * The left list's caption (UI review 2026-12-07, Lane J): counts evidenced devices plainly without calling stale
+ * devices "Live", and calls out devices whose latest inventory read is over 72 h old (or 24–72 h when none are over 72 h)
+ * so the list caption never contradicts the Fleet summary's freshness card.
+ */
+export function deviceListCaption(devices: readonly DeviceSummary[], now: number = Date.now()): string {
+  const withEvidence = devices.filter(isDeviceLive);
+  const staleOver72h = withEvidence.filter((d) => freshnessOf(d.inventory_collected_at, now) === "stale").length;
+  const ageing24_72h = withEvidence.filter((d) => freshnessOf(d.inventory_collected_at, now) === "ageing").length;
+  return joinDot([
+    `${formatCount(devices.length)} ${devices.length === 1 ? "device" : "devices"}`,
+    `${formatCount(withEvidence.length)} with evidence`,
+    staleOver72h > 0
+      ? `${formatCount(staleOver72h)} over 72 h`
+      : ageing24_72h > 0
+        ? `${formatCount(ageing24_72h)} aged 24–72 h`
+        : null,
+  ]);
+}
+
 export function registeredLabel(devices: ReadonlyArray<{ enrollment_state: string }>): string {
   const enrolled = devices.filter((d) => d.enrollment_state === "ENROLLED").length;
   return enrolled === devices.length
@@ -1203,7 +1225,6 @@ export function InventoryScreen() {
   const [listOverlay, setListOverlay] = useState(false);
 
   const devices = data;
-  const total = devices?.length ?? 0;
   const clusters = clusterCounts(devices ?? []);
   const vendorCounts = new Map<string, number>();
   devices?.forEach(d => vendorCounts.set(d.vendor_hint, (vendorCounts.get(d.vendor_hint) ?? 0) + 1));
@@ -1298,7 +1319,6 @@ export function InventoryScreen() {
   });
 
   const filteredCountLabel = `${filteredDevices.length} device${filteredDevices.length === 1 ? "" : "s"}`;
-  const liveCount = filteredDevices.filter(isDeviceLive).length;
   const sortedDevices = [...filteredDevices].sort((a, b) => {
     const nameCmp = deviceNameLabel(a.hostname).localeCompare(deviceNameLabel(b.hostname), undefined, { sensitivity: "base" });
     if (sortMode === "vendor") {
@@ -1331,27 +1351,47 @@ export function InventoryScreen() {
   const objectOpen = Boolean(selectedCluster || selectedDevice);
   const closeObject = () => { setSelectedDevice(null); setSelectedCluster(null); setSelectedDeviceVs(null); };
   const subtitle = devices === null ? "Loading…" : registeredLabel(devices);
-  // The same five fleet controls whether the landing or an object is open; only the chrome around them changes.
+  // Secondary actions stay outlined so only Add device carries the primary fill (UI review 2026-12-07, Lane J).
   const actions = (
     <>
-      <M3Button emphasis="tonal" onClick={() => showLifecycle(true)}>Lifecycle and security</M3Button>
-      <M3Button emphasis="tonal" icon="download" disabled={!devices || devices.length === 0}
+      <M3Button emphasis="outlined" onClick={() => showLifecycle(true)}>Lifecycle and security</M3Button>
+      <M3Button emphasis="outlined" icon="download" disabled={!devices || devices.length === 0}
         onClick={() => downloadText(`devices-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`, inventoryCsv(sortedDevices, logRowVisible ? logChips : undefined))}>
         Export inventory
       </M3Button>
       {/* A role that may not start collection does not see the two collect buttons at all; the one disabled
           "Add device" below carries the single role note (UI review 2026-12-07, X10). */}
       {planeGranted(session?.permissions, PLANE_COLLECT) && <>
-        <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="operations" disabled={bulkBusy} onClick={handleBulkCollect}>
+        <M3Button deviceJob plane={PLANE_COLLECT} emphasis="outlined" icon="operations" disabled={bulkBusy} onClick={handleBulkCollect}>
           {bulkBusy ? "Starting..." : "Bulk Collect"}
         </M3Button>
-        <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="config" disabled={configBulkBusy} onClick={handleConfigBulk}>
+        <M3Button deviceJob plane={PLANE_COLLECT} emphasis="outlined" icon="config" disabled={configBulkBusy} onClick={handleConfigBulk}>
           {configBulkBusy ? "Starting..." : "Read configuration, all"}
         </M3Button>
       </>}
       <M3Button emphasis="filled" icon="plus" href="?screen=administration" plane={PLANE_ADMIN}>Add device</M3Button>
     </>
   );
+
+  const filterSelectSx = (active: boolean) => ({
+    flex: "1 1 0",
+    minWidth: 0,
+    "& .MuiInputBase-root": {
+      minHeight: 38,
+      fontSize: 12,
+      borderRadius: "8px",
+      bgcolor: active ? m3.primaryContainer : m3.scLowest,
+    },
+    "& .MuiSelect-select": {
+      py: 0.75,
+      pl: 1,
+      pr: "24px !important",
+      fontWeight: active ? 600 : 500,
+      color: active ? m3.onPrimaryContainer : m3.onSurface,
+    },
+    "& .MuiInputLabel-root": { fontSize: 12 },
+    ...(active ? { "& .MuiOutlinedInput-notchedOutline": { borderColor: m3.primary } } : {}),
+  });
 
   // The list column: in its grid column, or over the page while the column is folded (the same list, the same handlers).
   const deviceListColumn = (overlay: boolean) => (
@@ -1387,39 +1427,45 @@ export function InventoryScreen() {
               </Box>
             )}
             <FilterBar settings={<ListSettingsMenu settings={[{ title: "View", options: [{ value: "flat", label: "Flat list" }, { value: "manager", label: "By manager" }], value: listView, onChange: (x: string) => setListView(x as typeof listView) }, { title: "Sort", options: [{ value: "name_asc", label: "Name (A→Z)" }, { value: "name_desc", label: "Name (Z→A)" }, { value: "vendor", label: "Vendor (A→Z)" }], value: sortMode, onChange: (x: string) => setSortMode(x as typeof sortMode) }]} />}>
-            <FilterRow
-              dimension="Vendor"
+            <SelectField
+              label="Vendor"
               value={vendorFilter}
+              minWidth={0}
+              sx={filterSelectSx(vendorFilter !== "all")}
               onChange={(v: string) => { dropUrlFilters(); setVendorFilter(v); }}
               options={[
-                { value: "all", label: "All", count: total },
+                { value: "all", label: "All" },
                 ...[...vendorCounts].sort(([a], [b]) => vendorLabel(a).localeCompare(vendorLabel(b)))
-                  .map(([value, count]) => ({ value, label: vendorLabel(value), count })),
+                  .map(([value, count]) => ({ value, label: `${vendorLabel(value)} · ${count}` })),
               ]}
             />
-            <FilterRow
-              dimension="Scope"
+            <SelectField
+              label="Scope"
               value={scopeFilter}
-              onChange={(v: FormFilter) => { dropUrlFilters(); setScopeFilter(v); }}
+              minWidth={0}
+              sx={filterSelectSx(scopeFilter !== "all")}
+              onChange={(v: string) => { dropUrlFilters(); setScopeFilter(v as FormFilter); }}
               options={[
-                { value: "all", label: "All", count: total },
-                { value: "cluster", label: "Clusters", count: `${clusters.enrolled} enrolled · ${clusters.active} active` },
-                { value: "standalone", label: "Standalone gateways", count: formCounts.standalone },
-                { value: "manager", label: "Management servers", count: formCounts.manager },
-                { value: "appliance", label: "Appliances", count: formCounts.appliance },
+                { value: "all", label: "All" },
+                { value: "cluster", label: `Clusters · ${clusters.enrolled} enrolled · ${clusters.active} active` },
+                { value: "standalone", label: `Standalone gateways · ${formCounts.standalone}` },
+                { value: "manager", label: `Management servers · ${formCounts.manager}` },
+                { value: "appliance", label: `Appliances · ${formCounts.appliance}` },
               ]}
             />
-            <FilterRow
-              dimension="State"
+            <SelectField
+              label="State"
               value={stateFilter}
-              onChange={setStateFilter}
+              minWidth={0}
+              sx={filterSelectSx(stateFilter !== "all")}
+              onChange={(v: string) => setStateFilter(v as typeof stateFilter)}
               options={[
-                { value: "all", label: "All", count: total },
-                { value: "draft", label: "Draft", count: draftCount },
+                { value: "all", label: "All" },
+                { value: "draft", label: `Draft · ${draftCount}` },
                 // "Latest job failed" on ANY registered device, drafts included; Administration's "Last collection failed
                 // (enrolled)" counts enrolled devices only -- two populations, both named (review 2026-09-23).
-                { value: "failed", label: "Latest job failed", count: failedCount },
-                { value: "stale", label: "Stale", count: staleCount },
+                { value: "failed", label: `Latest job failed · ${failedCount}` },
+                { value: "stale", label: `Stale · ${staleCount}` },
               ]}
             />
             </FilterBar>
@@ -1447,9 +1493,9 @@ export function InventoryScreen() {
               </Box>
             )}
             <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1, flexWrap: "wrap" }}>
-              <Typography variant="caption" sx={{ color: m3.onSurfaceVar, whiteSpace: "nowrap" }}
-                title="A device row shows a state chip only when the device is not Live">
-                {devices === null ? "" : `${filteredCountLabel} · ${liveCount} Live`}
+              <Typography variant="caption" data-testid="device-list-caption" sx={{ color: m3.onSurfaceVar }}
+                title="Enrolled devices with collected inventory evidence; devices without collected evidence or not enrolled show a state chip">
+                {devices === null ? "" : deviceListCaption(filteredDevices)}
               </Typography>
               {/* UI review 2026-11-05, C5: one click to the devices that need a look. */}
               <Box sx={{ display: "flex", gap: 0.75, flexWrap: "wrap" }}>
@@ -1539,7 +1585,11 @@ export function InventoryScreen() {
         // the title, its count, the way back to the landing and the five fleet controls share one 40 px row.
         ? <CompactScreenHeader title="Devices" subtitle={subtitle} actions={actions}
             back={<M3Button emphasis="text" onClick={closeObject}>← Fleet summary</M3Button>} />
-        : <ScreenHeader title="Devices" subtitle={subtitle} actions={actions} />}
+        : <ScreenHeader title="Devices" subtitle={subtitle} actions={
+            <Box data-testid="devices-header-actions" sx={{ display: "flex", alignItems: "center", gap: 0.75, flexWrap: "wrap", "& .MuiButton-root": { height: 34, px: 1.5, borderRadius: "8px", fontSize: 13 } }}>
+              {actions}
+            </Box>
+          } />}
       {bulkResult && (
         <Box sx={{ px: 3, pb: 2 }}>
           <Typography variant="body2" sx={{ color: m3.primary }}>

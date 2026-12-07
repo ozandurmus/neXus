@@ -11,7 +11,8 @@ import { PRODUCT_NAME } from "../brand/product";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { Icon, type IconName } from "../shell/Icon";
 import { StatusChip } from "../shell/M3Widgets";
-import { Donut, STATUS, STATUS_INK, StackedBar } from "../shell/Charts";
+import { Donut, STATUS, STATUS_INK, StackedBar, UNKNOWN_COLOR } from "../shell/Charts";
+import { formatCount } from "../shell/format";
 import { StatePanel, Ts, isRestricted } from "../shell/States";
 import { useDisplayMode } from "../shell/displayMode";
 import { DISPLAY_TZ_LABEL, formatStamp, formatUtc, relativeAge } from "../shell/time";
@@ -27,7 +28,7 @@ import { RankedBars, majorVersionVerdict, rankRows, reportedVersionVerdict } fro
 import { vendorDisplayName } from "../shell/States";
 import { jobTypeLabel } from "../shell/presenters";
 import { groupClusters, haReadinessItems, readinessCounts, readinessFreshness } from "./HaReadinessList";
-import { freshnessOf, FRESHNESS_COLOR, type FleetFreshness, type FreshnessLevel } from "../shell/freshness";
+import { freshnessOf, type FleetFreshness, type FreshnessLevel } from "../shell/freshness";
 import { StaleEvidenceBanner } from "../shell/StaleEvidenceBanner";
 import { evidencedShares, primaryFrameworksFirst } from "./overview/executiveHome";
 
@@ -254,7 +255,7 @@ function VendorVersions({ vendor, name, majorTitle, minorTitle, modelTitle, vers
           <Box sx={{ width: 9, height: 9, borderRadius: "2px", bgcolor: accent }} />
           <Typography sx={{ fontSize: 16, fontWeight: 600 }}>{name}</Typography>
         </Box>
-        <Link href={all} sx={{ fontSize: 13 }}>{figure(total)} devices</Link>
+        <Link href={all} sx={{ fontSize: 13 }}>{formatCount(total)} devices</Link>
       </Box>
       <Typography data-testid="version-verdict" sx={{ fontSize: 13.5, fontWeight: 600, color: m3.onSurface, mb: 1.5 }}>
         {majorVersionVerdict(vendor, versions?.major ?? [])}
@@ -346,13 +347,24 @@ function PolicyInstallCard({ p, hideOpenLink = false }: { readonly p: OverviewVi
             {buckets.map(([label, n]) => (
               <Box key={label} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: "8px", px: 1.5, py: 1 }}>
                 <Typography sx={{ fontSize: 12, color: m3.onSurfaceVar }}>{label}</Typography>
-                <Typography sx={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{figure(n)}</Typography>
+                <Typography sx={{ fontSize: 20, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{formatCount(n)}</Typography>
               </Box>
             ))}
           </Box>
-          <Typography variant="body2" sx={{ mt: 1.25, color: m3.onSurfaceVar }}>
-            {figure(p.of)} gateways · oldest install {p.oldest_at ? <Ts at={p.oldest_at} /> : "UNKNOWN"} · newest {p.newest_at ? <Ts at={p.newest_at} /> : "UNKNOWN"}
-          </Typography>
+          <Box data-testid="policy-install-meta" sx={{ mt: 1.5, pt: 1.25, borderTop: `1px solid ${m3.outlineVar}`, display: "flex", flexWrap: "wrap", columnGap: 3, rowGap: 0.75, alignItems: "baseline" }}>
+            <Box sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}>
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Gateways</Typography>
+              <Typography sx={{ fontSize: 13, fontWeight: 600, color: m3.onSurface, fontVariantNumeric: "tabular-nums" }}>{formatCount(p.of)}</Typography>
+            </Box>
+            <Box sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}>
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Oldest install</Typography>
+              <Ts at={p.oldest_at} />
+            </Box>
+            <Box sx={{ display: "inline-flex", alignItems: "baseline", gap: 0.75 }}>
+              <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Newest install</Typography>
+              <Ts at={p.newest_at} />
+            </Box>
+          </Box>
         </>
       )}
     </Card>
@@ -443,6 +455,22 @@ export function estateDevicesLabel(d: { active_devices: number; enrolled_devices
 /** The vendors whose versions come only from the device list (no platform donut): one bar each on the Fleet summary (1.5). */
 export const REPORTED_VERSION_VENDORS = ["fortinet", "cisco_asa", "bluecoat", "radware", "infoblox"] as const;
 
+/**
+ * Freshness donut colours (UI review 2026-12-07, Lane J & PO UD-2c):
+ * never green (freshness is an age, not corroborated health) and never red (stale over 72 h is `warn`, not a fault).
+ */
+export const FRESHNESS_DONUT_COLOR: Readonly<Record<FreshnessLevel, string>> = {
+  fresh: "#3b6ea5",
+  ageing: "#e8c468",
+  stale: "#d98200",
+  unknown: UNKNOWN_COLOR,
+};
+
+const OTHER_VENDOR_SWATCH: Readonly<Record<string, string>> = {
+  fortinet: m3.ftnt,
+  cisco_asa: m3.asa,
+};
+
 /** One population bar per vendor of the versions its enrolled devices report (managers included: a FortiManager is in service too). */
 function ReportedVersionBars({ fleet }: { readonly fleet: readonly DeviceSummary[] }) {
   const bars = REPORTED_VERSION_VENDORS.map((vendor) => ({ vendor, slices: reportedVersions(fleet, vendor, true) })).filter((b) => b.slices.length > 0);
@@ -450,20 +478,34 @@ function ReportedVersionBars({ fleet }: { readonly fleet: readonly DeviceSummary
   return (
     <Card sx={{ ...CARD, display: "flex", flexDirection: "column", gap: 1.75 }} data-reported-versions>
       <SectionTitle icon="grid" title="Other vendors · version as reported" hint="From the device list · enrolled devices · each slice opens the device list" />
-      {bars.map(({ vendor, slices }) => {
-        const total = slices.reduce((n, x) => n + x.count, 0);
-        return (
-          <Box key={vendor}>
-            <Typography sx={{ fontSize: 13, fontWeight: 600, mb: 0.25 }}>{vendorDisplayName(vendor)} · {total} {total === 1 ? "device" : "devices"}</Typography>
-            <Typography data-testid="version-verdict" sx={{ fontSize: 12.5, color: m3.onSurfaceVar, mb: 0.75 }}>{reportedVersionVerdict(slices)}</Typography>
-            <RankedBars title="Version as reported" rows={rankRows(
-              slices.map((x) => ({ label: x.label, count: x.count, href: x.label ? q({ screen: "inventory", vendor, sw_version: x.label }) : q({ screen: "inventory", vendor }) })),
-              { otherHref: q({ screen: "inventory", vendor }), unknownWord: "Unknown" })} />
-          </Box>
-        );
-      })}
+      <Box data-testid="reported-versions-grid" sx={{ display: "grid", gap: 2.5, gridTemplateColumns: { xs: "1fr", lg: "1fr 1fr" }, alignItems: "start" }}>
+        {bars.map(({ vendor, slices }) => {
+          const total = slices.reduce((n, x) => n + x.count, 0);
+          return (
+            <Box key={vendor} sx={{ minWidth: 0 }}>
+              <Box sx={{ display: "flex", alignItems: "center", gap: 1, mb: 0.25 }}>
+                <Box sx={{ width: 9, height: 9, borderRadius: "2px", bgcolor: OTHER_VENDOR_SWATCH[vendor] ?? m3.outline, flex: "none" }} />
+                <Typography sx={{ fontSize: 13, fontWeight: 600 }}>{vendorDisplayName(vendor)} · {formatCount(total)} {total === 1 ? "device" : "devices"}</Typography>
+              </Box>
+              <Typography data-testid="version-verdict" sx={{ fontSize: 12.5, color: m3.onSurfaceVar, mb: 0.75 }}>{reportedVersionVerdict(slices)}</Typography>
+              <RankedBars title="Version as reported" rows={rankRows(
+                slices.map((x) => ({ label: x.label, count: x.count, href: x.label ? q({ screen: "inventory", vendor, sw_version: x.label }) : q({ screen: "inventory", vendor }) })),
+                { otherHref: q({ screen: "inventory", vendor }), unknownWord: "Unknown" })} />
+            </Box>
+          );
+        })}
+      </Box>
     </Card>
   );
+}
+
+/** Running-jobs summary value: never claims "oldest none" when jobs are actually running. */
+export function runningJobsSummary(running: number | null | undefined, oldestSubmittedAt: string | null | undefined): string {
+  if (typeof running !== "number") return "UNKNOWN";
+  if (running === 0) return "0";
+  return oldestSubmittedAt
+    ? `${formatCount(running)} · oldest started ${relativeAge(oldestSubmittedAt)}`
+    : `${formatCount(running)} · oldest start UNKNOWN`;
 }
 
 export function EstateDetails({ data, onDevicesScreen = false, fleet }: { readonly data: OverviewView; readonly onDevicesScreen?: boolean;
@@ -472,7 +514,6 @@ export function EstateDetails({ data, onDevicesScreen = false, fleet }: { readon
   const age = readAges(data.inventory_age);
   const p = data.platform ?? {};
   const n = data.nexus ?? {};
-  const queueKnown = typeof n.running === "number";
   return (
       <Box sx={{ display: "flex", flexDirection: "column", gap: 2 }}>
       <PolicyInstallCard p={data.policy_install} hideOpenLink={onDevicesScreen} />
@@ -489,30 +530,44 @@ export function EstateDetails({ data, onDevicesScreen = false, fleet }: { readon
       </Box>
       {fleet && <ReportedVersionBars fleet={fleet} />}
 
-      {/* evidence age (the change and cluster lists are the facts above) */}
-      <Box sx={{ display: "grid", gap: 2, gridTemplateColumns: { xs: "1fr", md: "1fr 1fr" } }}>
-        <Card sx={CARD}>
-          <SectionTitle icon="devices" title="Data freshness per device" hint={age ? `${age.of} active devices · newest read per device` : "UNKNOWN active devices · newest read per device"} />
-          {/* The one freshness scale (B1): every age has the same colour on every screen. */}
-          {age ? (
-            <Donut title="Last successful inventory" centerLabel="devices" slices={[
-              { label: "under 24 h", display: "under 24 h", count: age.lt24h, color: FRESHNESS_COLOR.fresh, href: q({ screen: "inventory", inventory_age: "lt24h" }) },
-              { label: "24–72 h", display: "24–72 h", count: age.h24_72, color: FRESHNESS_COLOR.ageing, href: q({ screen: "inventory", inventory_age: "24h_72h" }) },
-              { label: "over 72 h", display: "over 72 h", count: age.gt72h, color: FRESHNESS_COLOR.stale, href: q({ screen: "inventory", inventory_age: "gt72h" }) },
-              { label: "never", display: "never", count: age.never, color: FRESHNESS_COLOR.unknown, href: q({ screen: "inventory", inventory_age: "never" }) },
-            ].filter((s) => s.count > 0)} />
-          ) : (
-            <Typography data-testid="read-ages-unknown" variant="body2" sx={{ color: m3.neutralInk }}>UNKNOWN — the read ages of the devices could not be read.</Typography>
-          )}
-          <Box sx={{ mt: 2, pt: 1.5, borderTop: `1px solid ${m3.outlineVar}` }}>
-            <Typography sx={{ fontSize: 12.5, color: m3.onSurfaceVar }}>
-              <Link href={q({ screen: "operations", tab: "jobs" })} underline="hover">{PRODUCT_NAME}</Link>: completed 24 h <b>{figure(n.completed_24h)}</b> · running <b>{figure(n.running)}</b> ·
-              oldest running {!queueKnown ? "UNKNOWN" : n.oldest_running_submitted_at ? `${relativeAge(n.oldest_running_submitted_at)} (since submitted)` : "none"} ·
-              last inventory: Check Point {relativeAge(n.last_inventory?.check_point)} · Palo Alto {relativeAge(n.last_inventory?.palo_alto)}
-            </Typography>
+      {/* Evidence age and collection activity: full-width balanced two-column card (UI review 2026-12-07, Lane J). */}
+      <Card sx={CARD} data-testid="freshness-card">
+        <SectionTitle icon="devices" title="Data freshness per device"
+          hint={age ? `${formatCount(age.of)} active devices · newest read per device` : "UNKNOWN active devices · newest read per device"}
+          right={<Link href={q({ screen: "operations", tab: "jobs" })} underline="hover" sx={{ fontSize: 13 }}>{PRODUCT_NAME} jobs →</Link>} />
+        <Box sx={{ display: "grid", gap: 3, gridTemplateColumns: { xs: "1fr", md: "minmax(0, 1.15fr) minmax(0, 1fr)" }, alignItems: "center" }}>
+          <Box sx={{ minWidth: 0 }}>
+            {age ? (
+              <Donut title="Last successful inventory" centerLabel="devices" slices={[
+                { label: "under 24 h", display: "under 24 h", count: age.lt24h, color: FRESHNESS_DONUT_COLOR.fresh, href: q({ screen: "inventory", inventory_age: "lt24h" }) },
+                { label: "24–72 h", display: "24–72 h", count: age.h24_72, color: FRESHNESS_DONUT_COLOR.ageing, href: q({ screen: "inventory", inventory_age: "24h_72h" }) },
+                { label: "over 72 h", display: "over 72 h", count: age.gt72h, color: FRESHNESS_DONUT_COLOR.stale, href: q({ screen: "inventory", inventory_age: "gt72h" }) },
+                { label: "never", display: "never", count: age.never, color: FRESHNESS_DONUT_COLOR.unknown, href: q({ screen: "inventory", inventory_age: "never" }) },
+              ].filter((s) => s.count > 0)} />
+            ) : (
+              <Typography data-testid="read-ages-unknown" variant="body2" sx={{ color: m3.neutralInk }}>UNKNOWN — the read ages of the devices could not be read.</Typography>
+            )}
           </Box>
-        </Card>
-      </Box>
+          <Box data-testid="collection-activity" sx={{ minWidth: 0, display: "flex", flexDirection: "column", gap: 0.75,
+            borderLeft: { xs: "none", md: `1px solid ${m3.outlineVar}` }, borderTop: { xs: `1px solid ${m3.outlineVar}`, md: "none" },
+            pl: { xs: 0, md: 3 }, pt: { xs: 1.5, md: 0 } }}>
+            <Typography variant="caption" sx={{ color: m3.onSurfaceVar, letterSpacing: "0.06em", fontWeight: 600 }}>COLLECTION ACTIVITY</Typography>
+            {[
+              ["Completed (24 h)", formatCount(n.completed_24h)],
+              ["Running now", runningJobsSummary(n.running, n.oldest_running_submitted_at)],
+              ["Last Check Point inventory", relativeAge(n.last_inventory?.check_point)],
+              ["Last Palo Alto inventory", relativeAge(n.last_inventory?.palo_alto)],
+            ].map(([label, value]) => (
+              <Box key={label} sx={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: 1.5 }}>
+                <Typography sx={{ fontSize: 12.5, color: m3.onSurfaceVar }}>{label}</Typography>
+                <Typography sx={{ fontSize: 12.5, fontWeight: 600, color: value === "UNKNOWN" ? m3.neutralInk : m3.onSurface, fontVariantNumeric: "tabular-nums", textAlign: "right" }}>
+                  {value}
+                </Typography>
+              </Box>
+            ))}
+          </Box>
+        </Box>
+      </Card>
       </Box>
   );
 }

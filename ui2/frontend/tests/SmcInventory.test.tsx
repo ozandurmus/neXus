@@ -63,6 +63,8 @@ it("includes collected vendors beyond Check Point and Palo Alto in the inventory
   vi.stubGlobal("fetch",vi.fn(async(input:RequestInfo|URL)=>new Response(JSON.stringify(String(input)==="/devices"
     ? {devices:[manager]} : {domains:[],counts:{}}))));
   render(<ThemeProvider theme={m3Theme}><InventoryScreen/></ThemeProvider>);
+  await screen.findByText("FW-DELTA-01");
+  fireEvent.mouseDown(screen.getByRole("combobox",{name:"Vendor"}));
   expect(await screen.findByRole("option",{name:/Symantec \/ Blue Coat/})).toBeInTheDocument();
 });
 it("hides Interfaces and Routing for a collected appliance that reports none",async()=>{

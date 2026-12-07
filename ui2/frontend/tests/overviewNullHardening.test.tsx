@@ -229,9 +229,9 @@ describe("Overview screen: a failed or null section reads UNKNOWN", () => {
     const { container } = render(<EstateDetails data={o} />);
     expect(screen.getByTestId("read-ages-unknown")).toBeInTheDocument();
     expect(screen.getAllByText("UNKNOWN devices").length).toBe(2);
-    expect(container.textContent).toContain("completed 24 h UNKNOWN");
-    expect(container.textContent).toContain("running UNKNOWN");
-    expect(container.textContent).toContain("oldest running UNKNOWN");
+    const activity = screen.getByTestId("collection-activity");
+    expect(activity.textContent).toContain("Completed (24 h)UNKNOWN");
+    expect(activity.textContent).toContain("Running nowUNKNOWN");
     expect(container.textContent).not.toMatch(/undefined|NaN/);
   });
 
@@ -239,7 +239,7 @@ describe("Overview screen: a failed or null section reads UNKNOWN", () => {
     const { container } = render(<EstateDetails data={overview([dev(1), dev(2)])} />);
     expect(screen.queryByTestId("read-ages-unknown")).toBeNull();
     expect(container.textContent).toContain("2 active devices");
-    expect(container.textContent).toContain("completed 24 h 3");
+    expect(screen.getByTestId("collection-activity").textContent).toContain("Completed (24 h)3");
   });
 });
 
