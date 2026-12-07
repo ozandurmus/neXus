@@ -7,6 +7,7 @@ import Typography from "@mui/material/Typography";
 
 import { getChangeFeed, listDevices, type ChangeFeedAutomaticReads, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
+import { Loadable, Skeleton } from "../shell/Loadable";
 import { M3Button } from "../shell/M3Widgets";
 import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
 import { PillRow, StatusPill } from "../shell/StatusPill";
@@ -233,39 +234,40 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
         </Typography>
       )}
 
-      {failed && isRestricted(error) && <RestrictedPanel area="Change feed" role="Security Administrator" nextStep="Policy > Changes is gated the same way." />}
-      {failed && !isRestricted(error) && (
-        <StatePanel variant="error" announce="status" title={timedOut ? "Could not load the change feed · the read timed out after 20 s" : "Could not load the change feed"}
-          body={errorReason} code={errorCode} action={<M3Button emphasis="outlined" onClick={() => setRevision((n) => n + 1)}>Retry</M3Button>} />
-      )}
-      {!data && !failed && (
-        <Typography role="status" variant="body2">{slow ? "Loading changes… the estate-wide read is still running (given up after 20 s)." : "Loading changes…"}</Typography>
-      )}
+      <Loadable loading={!data && !failed} label={slow ? "Loading changes… the estate-wide read is still running (given up after 20 s)." : "Loading changes…"}
+        skeleton={<Skeleton rows={5} />}>
+        {failed && isRestricted(error) && <RestrictedPanel area="Change feed" role="Security Administrator" nextStep="Policy > Changes is gated the same way." />}
+        {failed && !isRestricted(error) && (
+          <StatePanel variant="error" announce="status" title={timedOut ? "Could not load the change feed · the read timed out after 20 s" : "Could not load the change feed"}
+            body={errorReason} code={errorCode} action={<M3Button emphasis="outlined" onClick={() => setRevision((n) => n + 1)}>Retry</M3Button>} />
+        )}
 
-      {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />}
-      {data && data.automatic_reads && <NextAutomaticReads block={data.automatic_reads} />}
-      {data && data.coverage_by_device && <LastReadPerDevice block={data.coverage_by_device} />}
+        {data && <Coverage coverage={data.coverage} orderingNote={data.ordering_note} />}
+        {data && data.automatic_reads && <NextAutomaticReads block={data.automatic_reads} />}
+        {data && data.coverage_by_device && <LastReadPerDevice block={data.coverage_by_device} />}
 
-      {data && data.events.length === 0 && (
-        <StatePanel variant="empty" title="No stored change in this range"
-          body="Nothing the covered sources stored falls in the range and filters. A source listed above as UNKNOWN, Partial or Not permitted may still hold changes." />
-      )}
+        {data && data.events.length === 0 && (
+          <StatePanel variant="empty" title="No stored change in this range"
+            body="Nothing the covered sources stored falls in the range and filters. A source listed above as UNKNOWN, Partial or Not permitted may still hold changes." />
+        )}
 
-      {data && data.events.length > 0 && (
-        <Box component="ol" aria-label="Change timeline" sx={{ listStyle: "none", m: 0, p: 0, display: "grid" }}>
-          {foldBatches(data.events).map((entry) => entry.type === "batch"
-            ? <BatchCard key={entry.key} batch={entry} />
-            : <TimelineItem key={entry.event.key} event={entry.event} />)}
-        </Box>
-      )}
+        {data && data.events.length > 0 && (
+          <Box component="ol" aria-label="Change timeline" sx={{ listStyle: "none", m: 0, p: 0, display: "grid" }}>
+            {foldBatches(data.events).map((entry) => entry.type === "batch"
+              ? <BatchCard key={entry.key} batch={entry} />
+              : <TimelineItem key={entry.event.key} event={entry.event} />)}
+          </Box>
+        )}
 
-      {data && (
-        <Stack direction="row" alignItems="center" gap={1}>
-          <M3Button emphasis="text" disabled={cursors.length === 1} onClick={() => setCursors((c) => c.slice(0, -1))}>Newer changes</M3Button>
-          <M3Button emphasis="text" disabled={!data.next_cursor} onClick={() => setCursors((c) => [...c, data.next_cursor])}>Older changes</M3Button>
-          <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{data.events.length} on this page</Typography>
-        </Stack>
-      )}
+
+        {data && (
+          <Stack direction="row" alignItems="center" gap={1}>
+            <M3Button emphasis="text" disabled={cursors.length === 1} onClick={() => setCursors((c) => c.slice(0, -1))}>Newer changes</M3Button>
+            <M3Button emphasis="text" disabled={!data.next_cursor} onClick={() => setCursors((c) => [...c, data.next_cursor])}>Older changes</M3Button>
+            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{data.events.length} on this page</Typography>
+          </Stack>
+        )}
+      </Loadable>
     </Box>
   );
 }

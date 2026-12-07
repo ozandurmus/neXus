@@ -101,7 +101,7 @@ describe("segments", () => {
     vi.mocked(listCutoverSegments).mockResolvedValue({ segments: [segment], canManage: false });
     render(<CutoverScreen />);
     expect(await screen.findByRole("button", { name: "New segment" })).toBeDisabled();
-    expect(screen.getByText("Role: not permitted")).toBeInTheDocument();
+    expect(document.querySelector('[data-fact="role-lock"]')).toHaveTextContent("Role: not permitted");
   });
 
   it("says before the operator types that blocks are IPv4 only", async () => {
