@@ -582,7 +582,6 @@ function ComplianceClassic({ layoutToggle }: { readonly layoutToggle: ReactNode 
   return (
     <ScreenRoot screenType="list">
       <ScreenHeader
-        overline="Compliance Posture"
         title="Compliance"
         subtitle={subtitle}
         actions={

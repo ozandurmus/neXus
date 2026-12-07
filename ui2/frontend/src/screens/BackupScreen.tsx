@@ -572,7 +572,7 @@ export function BackupScreen() {
             : undefined}
           state={storeCounts ? "ok" : "unknown"} reason={listError ?? (listLoaded && !fleetDevices ? "The device list could not be read" : undefined)}
           note={listError ? "Store unreadable" : "Counted from the artefact store, not from inventory"} />
-        <Card sx={{ p: 2.25, borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, boxShadow: "none", display: "flex", flexDirection: "column", gap: 1 }}>
+        <Card sx={{ p: 2.25, minWidth: 0, borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, boxShadow: "none", display: "flex", flexDirection: "column", gap: 1 }}>
           <Box sx={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 1 }}>
             <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: m3.onSurfaceVar }}>Scheduled fleet backup</Typography>
             {staleWords && <StatusChip tone="warn" label={staleWords} dense />}
@@ -586,7 +586,7 @@ export function BackupScreen() {
               <StatusChip tone="warn" label="Not scheduled" />
             </Box>
           )}
-          <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+          <Typography variant="body2" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>
             {policy
               ? policy.schedule_enabled
                 ? <>GMT+3 · last run {policy.last_scheduled_run_at ? <Stamp at={policy.last_scheduled_run_at} /> : "never"}</>

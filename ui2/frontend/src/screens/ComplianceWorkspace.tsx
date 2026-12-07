@@ -298,7 +298,7 @@ export function ComplianceWorkspace({ layoutToggle }: { readonly layoutToggle: R
 
   return (
     <ScreenRoot screenType="list">
-      <ScreenHeader overline="Compliance Posture" title="Compliance" subtitle={subtitle}
+      <ScreenHeader title="Compliance" subtitle={subtitle}
         actions={
           <Stack direction="row" spacing={1.5} alignItems="center">
             {layoutToggle}

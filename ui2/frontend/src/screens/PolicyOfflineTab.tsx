@@ -168,7 +168,7 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
   const step = (n: number, label: string) => <Typography component="span" variant="caption" sx={{ color: m3.onSurfaceVar, fontWeight: 600, whiteSpace: "nowrap" }}>{n} {label}</Typography>;
   const picker = policyPicker ? <Box data-policy-picker sx={{ minWidth: 280, maxWidth: 420, flex: 1 }}>{policyPicker}</Box> : null;
   return <Box role="region" aria-label={effective === "rule" ? "One rule analysis" : "Whole policy analysis"} data-usage-mode={effective}>
-    <Typography variant="body2">Upload one log export for a period. Each row is matched to its rule in the stored policies, and every object of that rule is reported as used or not seen in the period. Nothing is sent to a device, and the file and its rows are never saved.</Typography>
+    <Typography variant="body2">Nothing is sent to a device, and the file and its rows are never saved.</Typography>
     {loading && <Typography role="status">Loading stored analyses…</Typography>}
     {error && <Alert severity="error">{error}</Alert>}
     {/* A role that cannot upload still sees where the upload goes, locked and saying why (UI review 2026-10-18, P0-4B);
