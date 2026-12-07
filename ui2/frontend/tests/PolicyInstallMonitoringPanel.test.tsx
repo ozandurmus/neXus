@@ -292,3 +292,36 @@ describe("Operations > Policy installation tab (Phase 1 read-only monitoring)", 
     expect(table.querySelector('[data-group-key="check_point|dom-1"]')).toHaveTextContent("1 Installed · 1 UNKNOWN");
   });
 });
+
+describe("Policy installation error state", () => {
+  it("shows reason and Retry, hides filters, and recovers on Retry", async () => {
+    let fail = true;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(
+          fail ? new Response(JSON.stringify({}), { status: 503 }) : new Response(JSON.stringify(SAMPLE_RESPONSE), { status: 200 }),
+        ),
+      ),
+    );
+    render(<PolicyInstallMonitoringPanel />);
+    await screen.findByText("Could not load policy installation status.");
+    expect(screen.getByText(/The server answered with an error \(HTTP 503\)/)).toBeTruthy();
+    expect(screen.queryByRole("combobox", { name: "State" })).toBeNull();
+    expect(screen.queryByRole("combobox", { name: "Vendor" })).toBeNull();
+    expect(screen.queryByTestId("policy-install-counts")).toBeNull();
+    fail = false;
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    await waitFor(() => expect(screen.getByTestId("policy-install-counts")).toBeTruthy());
+    expect(screen.getByRole("combobox", { name: "State" })).toBeTruthy();
+  });
+
+  it("prints UNKNOWN instead of dashes when optional fields are missing", async () => {
+    stubPolicyInstallFetch();
+    render(<PolicyInstallMonitoringPanel />);
+    const table = await screen.findByRole("table", { name: "Policy installation status table" });
+    expect(table.textContent).not.toContain("—");
+    const fgtRow = table.querySelector('tr[data-row-id="fgt:dev-fgt-1"]') as HTMLElement;
+    expect(within(fgtRow).getAllByText("UNKNOWN").length).toBeGreaterThanOrEqual(2);
+  });
+});

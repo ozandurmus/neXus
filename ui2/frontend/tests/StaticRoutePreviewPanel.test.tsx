@@ -261,3 +261,13 @@ describe("StaticRoutePreviewPanel (Phase R0)", () => {
     );
   });
 });
+
+describe("Static routes error state", () => {
+  it("shows the reason and a Retry button", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockImplementation(() => Promise.resolve(new Response(JSON.stringify({}), { status: 502 }))));
+    render(<StaticRoutePreviewPanel />);
+    await screen.findByText("Static routes could not be loaded");
+    expect(screen.getByText(/HTTP 502/)).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeTruthy();
+  });
+});
