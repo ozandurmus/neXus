@@ -189,8 +189,19 @@ finish_lane() {
   local s=$1 n out age
   n=$(basename "$s" .brief)
   out=$(lane_outcome "$L/q-$n.nohup")
-  [ "$out" = RUNNING ] && return 0
   age=$(( $(date +%s) - $(file_mtime "$s") ))
+  # Dead wrapper (2026-12-07 G1986-G1988): no exit line, but the recorded wrapper pid is gone -> treated as SIGNAL_KILLED.
+  # A lane without a pid file (started before this change) keeps the old behaviour.
+  local dead_note=""
+  if [ "$out" = RUNNING ] && [ -s "$L/q-$n.pid" ] && [ "$age" -gt 120 ]; then
+    local wpid; wpid=$(tr -dc '0-9' < "$L/q-$n.pid")
+    if [ -n "$wpid" ] && ! kill -0 "$wpid" 2>/dev/null; then
+      log "DEAD WRAPPER $n: no exit line and wrapper pid $wpid gone after ${age}s"
+      out=SIGNAL_KILLED; dead_note=" (dead wrapper, no exit line)"
+    fi
+  fi
+  [ "$out" = RUNNING ] && return 0
+  rm -f "$L/q-$n.pid"
   # AGY_ONLY planner: its briefs are in the worktree (planner-out/), not in the ops state; an agent that wrote them and made
   # no commit ends NO_CHANGE, which is as good as OK here.
   case "$out" in OK|NO_CHANGE) grep -q '^planner_out=1' "$Q/started/$n.meta" 2>/dev/null && collect_planner_out "$n";; esac
@@ -253,7 +264,7 @@ finish_lane() {
       fi
       cont_of=$(field continuation_of "$meta")
       if [ -n "$cont_of" ]; then
-        hold_lane "$n" "$s" "second signal death (exit=$rc, continuation of $cont_of)"; return 0
+        hold_lane "$n" "$s" "second signal death (exit=$rc$dead_note, continuation of $cont_of)"; return 0
       fi
       orig_base=$(field base "$meta"); orig_base=${orig_base:-origin/main}
       if [ "$WIP_SAVED" = 1 ]; then
@@ -618,17 +629,17 @@ start_next_lane() {
     touch "$Q/started/$n.brief"  # start time for the fast-fail guard
     printf 'label=%s\nall_time=%s\nqueued_as=%s\n' "$lbl" "$tot" "$desc" >> "$Q/started/$n.meta"
     if [ "${engine:-agy}" = qwen ]; then
-      ( nohup /bin/bash "$OPS_STATE/qwen_task.sh" "$wt" "$Q/started/$n.brief" "$model" "$adddir" > "$L/q-$n.nohup" 2>&1 & )
+      ( nohup /bin/bash "$OPS_STATE/qwen_task.sh" "$wt" "$Q/started/$n.brief" "$model" "$adddir" > "$L/q-$n.nohup" 2>&1 & echo $! > "$L/q-$n.pid" )
       log "started $lbl #$tot $n (local qwen, base $base)"
     elif [ "${engine:-agy}" = claude ]; then
       cmodel=$(grep -E '^claude_model=' "$Q/started/$n.meta" 2>/dev/null | cut -d= -f2-); cmodel=${cmodel:-haiku}
       ceffort=$(grep -E '^effort=' "$Q/started/$n.meta" 2>/dev/null | cut -d= -f2-); ceffort=${ceffort:-low}
-      ( nohup /bin/bash "$OPS_STATE/claude_task.sh" "$wt" "$Q/started/$n.brief" "$cmodel" "$adddir" "$ceffort" > "$L/q-$n.nohup" 2>&1 & )
+      ( nohup /bin/bash "$OPS_STATE/claude_task.sh" "$wt" "$Q/started/$n.brief" "$cmodel" "$adddir" "$ceffort" > "$L/q-$n.nohup" 2>&1 & echo $! > "$L/q-$n.pid" )
       log "started $lbl #$tot $n (claude $cmodel effort $ceffort, base $base)"
     else
       echo "agy_model=$model" >> "$Q/started/$n.meta"   # which Gemini model a 429 belongs to (agy_limited)
       ( cd "$REPO" && nohup python3 "$OPS_STATE/argon_task_neon.py" --worktree "$wt" --brief "$Q/started/$n.brief" \
-          --model "$model" --effort "${model##*-}" ${adddir:+--add-dir "$adddir"} --log "$L/q-$n.log" > "$L/q-$n.nohup" 2>&1 & )
+          --model "$model" --effort "${model##*-}" ${adddir:+--add-dir "$adddir"} --log "$L/q-$n.log" > "$L/q-$n.nohup" 2>&1 & echo $! > "$L/q-$n.pid" )
       log "started $lbl #$tot $n ($model, base $base)"
     fi
   else
