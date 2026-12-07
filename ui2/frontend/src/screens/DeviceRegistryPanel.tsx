@@ -27,6 +27,7 @@ import { Stamp } from "../shell/PresentedText";
 import { Icon } from "../shell/Icon";
 import { vendorLabel } from "../shell/presenters";
 import { m3 } from "../theme/m3Theme";
+import { PLANE_ADMIN, useRoleAllows } from "../shell/actionAccess";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { deleteDevice, listDevices, type ApiError, type BackupDisposition, type DeviceSummary } from "../auth/adminApi";
 import { deviceNameLabel, enrollmentStateLabel, enrollmentStateTone, missingHostnameReason, onboardingChip } from "../shell/deviceCopy";
@@ -273,8 +274,9 @@ function ConfirmDeleteDialog({
  * One registry row. Memoised on the device, whether it is selected and the table's stable handlers, so a header click, a
  * page step or a selection elsewhere does not draw the other rows again.
  */
-const RegistryRow = memo(function RegistryRow({ device, selected, onToggle, onChangeCredentials, onDelete }: {
+const RegistryRow = memo(function RegistryRow({ device, selected, canManage, onToggle, onChangeCredentials, onDelete }: {
   readonly device: DeviceSummary;
+  readonly canManage: boolean;
   readonly selected: boolean;
   readonly onToggle: (deviceId: string) => void;
   readonly onChangeCredentials: (device: DeviceSummary) => void;
@@ -282,15 +284,17 @@ const RegistryRow = memo(function RegistryRow({ device, selected, onToggle, onCh
 }) {
   return (
     <TableRow hover selected={selected}>
-      <TableCell padding="checkbox">
-        <Checkbox
-          checked={selected}
-          onChange={() => onToggle(device.device_id)}
-          size="small"
-          sx={{ p: 0.5 }}
-          inputProps={{ "aria-label": `Select ${deviceNameLabel(device.hostname)}` }}
-        />
-      </TableCell>
+      {canManage && (
+        <TableCell padding="checkbox">
+          <Checkbox
+            checked={selected}
+            onChange={() => onToggle(device.device_id)}
+            size="small"
+            sx={{ p: "2px" }}
+            inputProps={{ "aria-label": `Select ${deviceNameLabel(device.hostname)}` }}
+          />
+        </TableCell>
+      )}
       <TableCell sx={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
         <Typography variant="body2" title={device.vendor_hint} sx={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>
           {vendorLabel(device.vendor_hint)}
@@ -306,14 +310,16 @@ const RegistryRow = memo(function RegistryRow({ device, selected, onToggle, onCh
         })()}
       </TableCell>
       <TableCell sx={{ whiteSpace: "nowrap" }}><Stamp at={device.inventory_collected_at} /></TableCell>
-      <TableCell align="right">
-        <CapabilityMenu
-          ariaLabel={`${deviceNameLabel(device.hostname)} actions`}
-          items={[
-            { label: "Change credentials…", onSelect: () => onChangeCredentials(device) },
-            { label: "Delete", destructive: true, dividerBefore: true, onSelect: () => onDelete(device.device_id) },
-          ]}
-        />
+      <TableCell align="right" sx={{ "& .MuiIconButton-root": { p: 0.5 } }}>
+        {canManage && (
+          <CapabilityMenu
+            ariaLabel={`${deviceNameLabel(device.hostname)} actions`}
+            items={[
+              { label: "Change credentials…", onSelect: () => onChangeCredentials(device) },
+              { label: "Delete", destructive: true, dividerBefore: true, onSelect: () => onDelete(device.device_id) },
+            ]}
+          />
+        )}
       </TableCell>
     </TableRow>
   );
@@ -342,6 +348,8 @@ function DeviceRegistryCard({
   readonly onSearch: (value: string) => void;
   readonly onFilter: (filter: RegistryFilter) => void;
 }) {
+  // Presentation only (the server still decides): a role without the Admin plane gets no selection column and no row menu.
+  const canManage = useRoleAllows(PLANE_ADMIN);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [isDeleting, setIsDeleting] = useState(false);
   // Ids pending a named confirmation dialog -- either one row's Delete (from its overflow menu) or the bulk
@@ -427,20 +435,6 @@ function DeviceRegistryCard({
           onConfirm={() => void handleConfirmedDelete()}
         />
       )}
-      {total === 0 && (
-      <Box sx={{ display: "flex", justifyContent: "flex-end" }}>
-        <CapabilityMenu
-          ariaLabel="Device registry capabilities"
-          items={[
-            { label: "Export evidence bundle" },
-            { label: "Compare with a revision" },
-            { label: "Assign compliance framework" },
-            { label: "Exclude from inventory" },
-            { label: "Collect now", disabledReason: "console only", dividerBefore: true },
-          ]}
-        />
-      </Box>
-      )}
       {deleteError && (
         <Box role="alert" sx={{ mt: 1, px: 1.5, py: 1, border: "1px solid", borderColor: "error.main", borderRadius: 1.5 }}>
           <Typography color="error">Delete failed: {deleteError}</Typography>
@@ -493,34 +487,27 @@ function DeviceRegistryCard({
             <Typography variant="body2" color="text.secondary" role="status" sx={{ whiteSpace: "nowrap", flexShrink: 0 }}>
               {matching.length === total ? `${total} of ${total}` : `${matching.length} of ${total} match`}
             </Typography>
-        <CapabilityMenu
-          ariaLabel="Device registry capabilities"
-          items={[
-            { label: "Export evidence bundle" },
-            { label: "Compare with a revision" },
-            { label: "Assign compliance framework" },
-            { label: "Exclude from inventory" },
-            { label: "Collect now", disabledReason: "console only", dividerBefore: true },
-          ]}
-        />
           </Box>
         </Box>
       )}
       {total > 0 && (
-        <TableContainer sx={{ mt: 1, width: "100%", maxWidth: "100%", minWidth: 0, border: "1px solid", borderColor: m3.outlineVar, borderRadius: "10px", overflowX: "auto" }}>
-          <Table size="small" aria-label="Device registry" sx={{ tableLayout: "fixed", minWidth: 680, "& td, & th": { px: 1 } }}>
+        <TableContainer sx={{ mt: 1, width: "100%", maxWidth: "100%", minWidth: 0, overflowX: "auto" }}>
+          <Table size="small" aria-label="Device registry" data-density="compact"
+            sx={{ tableLayout: "fixed", minWidth: 680, "& td, & th": { px: 1, py: "4px" }, "& tbody tr": { height: 32 }, "& td.MuiTableCell-paddingCheckbox + td, & th.MuiTableCell-paddingCheckbox + th": { pl: 1.5 } }}>
             <TableHead>
               <TableRow sx={{ "& th": { color: "text.secondary", fontSize: "0.75rem", fontWeight: 600, whiteSpace: "nowrap" } }}>
-                <TableCell padding="checkbox" sx={{ width: 44 }}>
-                  <Checkbox
-                    checked={isAllSelected}
-                    indeterminate={isSomeSelected}
-                    onChange={handleToggleAll}
-                    size="small"
-                    sx={{ p: 0.5 }}
-                    inputProps={{ "aria-label": "Select all devices" }}
-                  />
-                </TableCell>
+                {canManage && (
+                  <TableCell padding="checkbox" sx={{ width: 40 }}>
+                    <Checkbox
+                      checked={isAllSelected}
+                      indeterminate={isSomeSelected}
+                      onChange={handleToggleAll}
+                      size="small"
+                      sx={{ p: "2px" }}
+                      inputProps={{ "aria-label": "Select all devices" }}
+                    />
+                  </TableCell>
+                )}
                 <SortHeaderCell state={sort.header("vendor")} label="VENDOR" sx={{ width: 160 }} />
                 <SortHeaderCell state={sort.header("hostname")} label="DEVICE / HOSTNAME" />
                 <SortHeaderCell state={sort.header("state")} label="ENROLLMENT STATE" sx={{ width: 170 }} />
@@ -530,11 +517,11 @@ function DeviceRegistryCard({
             </TableHead>
             <TableBody>
               {pageRows.map((device) => (
-                <RegistryRow key={device.device_id} device={device} selected={selectedIds.has(device.device_id)} onToggle={handleToggleRow}
+                <RegistryRow key={device.device_id} device={device} canManage={canManage} selected={selectedIds.has(device.device_id)} onToggle={handleToggleRow}
                   onChangeCredentials={setCredentialsFor} onDelete={deleteOne} />
               ))}
               {pageRows.length === 0 && (
-                <TableRow><TableCell colSpan={6}><Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>No device matches these filters.</Typography></TableCell></TableRow>
+                <TableRow><TableCell colSpan={canManage ? 6 : 5}><Typography variant="body2" color="text.secondary" sx={{ py: 1 }}>No device matches these filters.</Typography></TableCell></TableRow>
               )}
             </TableBody>
           </Table>

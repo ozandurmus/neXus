@@ -19,6 +19,7 @@ import { StatePanel, isRestricted } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
 import { Timestamp } from "../shell/Timestamp";
 import { vendorLabel } from "../shell/presenters";
+import { formatStamp } from "../shell/time";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { navigateTo } from "../shell/urlParams";
 import { m3 } from "../theme/m3Theme";
@@ -102,7 +103,7 @@ export function sparklineWords(d: SystemHealthDevice, windowDays: number): strin
 
 /**
  * The inline sparkline: one point per stored sar day on a 7-day axis (a missing day is a gap), the threshold as a dashed
- * line, the newest point marked, the stroke in the row's state ink. Plain SVG, `role="img"` with the words above.
+ * line, the newest point marked, the stroke in neutral ink. Plain SVG, `role="img"` with the words above.
  */
 export function Sparkline({ device, windowDays, today }: { readonly device: SystemHealthDevice; readonly windowDays: number; readonly today: string }) {
   const width = 120, height = 26, padX = 3, padY = 3;
@@ -114,7 +115,8 @@ export function Sparkline({ device, windowDays, today }: { readonly device: Syst
   const x = (i: number) => padX + (Math.max(0, Math.min(windowDays - 1, i)) / Math.max(1, windowDays - 1)) * (width - 2 * padX);
   const y = (v: number) => padY + (1 - Math.max(0, Math.min(100, v)) / 100) * (height - 2 * padY);
   const points = device.cpu.days.filter((d) => d.p95_percent !== null).map((d) => ({ x: x(dayIndex(d.day)), y: y(d.p95_percent as number) }));
-  const ink = device.state === "CRITICAL" ? m3.criticalInk : device.state === "ATTENTION" ? m3.warningInk : device.state === "NORMAL" ? m3.goodInk : m3.neutralInk;
+  // A CPU line is a measurement, not a verdict: neutral ink whatever the row's state (the State pill carries the state).
+  const ink = m3.neutralInk;
   return (
     <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={sparklineWords(device, windowDays)} data-sparkline={device.device_id}
       style={{ display: "block", overflow: "visible" }}>
@@ -135,7 +137,8 @@ export function sourceWord(source: "SNMP" | "SAR" | null | undefined): string | 
 }
 
 function SourceTag({ source }: { readonly source: "SNMP" | "SAR" | null | undefined }) {
-  const word = sourceWord(source);
+  // `sar` is the default for every Check Point row and is said once in the column header; only the exception is written per cell.
+  const word = source === "SNMP" ? sourceWord(source) : null;
   if (!word) return null;
   return <Box component="span" data-testid="metric-source" title={source === "SNMP" ? "from SNMP polls" : "from the stored sar texts"}
     sx={{ ...TYPE.label, color: m3.onSurfaceVar, ml: 0.75 }}>{word}</Box>;
@@ -143,7 +146,7 @@ function SourceTag({ source }: { readonly source: "SNMP" | "SAR" | null | undefi
 
 /** `UNKNOWN` hatched, `No source` neutral, else the value; one presentation for every fact cell. */
 function FactValue({ level, value, title }: { readonly level: string; readonly value: string; readonly title?: string }) {
-  if (level === "NOT_APPLICABLE") return <Box component="span" title={title ?? "this vendor has no source for this fact"} sx={{ color: m3.onSurfaceVar }}>No source</Box>;
+  if (level === "NOT_APPLICABLE") return <StatusPill tone="neutral" word="No source" dense title={title ?? "this vendor has no source for this fact"} />;
   if (level === "UNKNOWN" || value === "UNKNOWN") return <StatusPill tone="unknown" word="UNKNOWN" dense title={title} />;
   return <Box component="span" title={title}>{value}</Box>;
 }
@@ -290,7 +293,7 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
   const notComputedLabel = apiReason
     ?? (schedulingOff ? "not computed yet (scheduled computation is off)" : computationFailed ? "computation failed" : "not computed yet");
   const asOf = computedAt
-    ? `computed ${new Date(computedAt).toISOString().slice(11, 16)} UTC`
+    ? `computed ${formatStamp(computedAt)}`
     : notComputedYet ? notComputedLabel : "not computed yet";
   const noFigure = computing || stillComputing
     ? { state: "not_evaluated" as const, reason: "the first computation is running" }
@@ -305,7 +308,7 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
     { key: "state", header: "State", width: 128, title: (d) => `${d.state}${d.state_reason ? ` · ${d.state_reason}` : ""}`,
       render: (d) => <StatusPill tone={STATE_WORD[d.state].tone} word={STATE_WORD[d.state].word} dense fact="health-state"
         title={d.state_reason ? `${reasonWords(d.state_reason) ?? d.state_reason} (${d.state_reason})` : undefined} /> },
-    { key: "cpu", header: `CPU p95 (${data.window_days} d)`, width: 200, title: (d) => sparklineWords(d, data.window_days),
+    { key: "cpu", header: `CPU p95 (${data.window_days} d)`, width: 220, title: (d) => sparklineWords(d, data.window_days),
       render: (d) => d.cpu.level === "NOT_APPLICABLE"
         ? <FactValue level="NOT_APPLICABLE" value="" />
         : <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
@@ -314,7 +317,7 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
               ?? (d.cpu.dataplane_newest_p95_percent != null ? `management plane; data plane ${percent(d.cpu.dataplane_newest_p95_percent)}` : undefined)} />
             <SourceTag source={d.cpu.source} />
           </Box> },
-    { key: "memory", header: "Memory used p95", width: 128, align: "right",
+    { key: "memory", header: "Memory p95", width: 128, align: "right",
       render: (d) => <>
         <FactValue level={d.memory.level} value={percent(d.memory.newest_used_p95_percent)} title={reasonWords(d.memory.reason)
           ?? (d.memory.source === "SNMP" ? "SNMP memory used, newest day" : "sar %memused, newest stored day")} />
@@ -432,10 +435,14 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
           detail={k.collection_not_ok ? (byState || "every listed device collected") : undefined}
           sentence="newest run per source: failed, unsupported, off, or never run" />
       </KpiRow>
-      <Typography component="p" data-testid="health-rules" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0, maxWidth: 1180 }}>
-        State word, worst fact wins ({data.rules.state_order.join(" › ")}). Critical: {data.rules.critical.join("; ")}. Attention: {data.rules.attention.join("; ")}.
-        {" "}Normal: {data.rules.normal}. UNKNOWN: {data.rules.unknown}. p95: {data.rules.p95}. Restart rule {data.rules.restart_rule.id} ({data.rules.restart_rule.status}): {data.rules.restart_rule.text}.
-      </Typography>
+      <Box component="details" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, maxWidth: 1180 }}>
+        <Box component="summary" sx={{ cursor: "pointer", width: "fit-content" }}>How the state is decided</Box>
+        <Typography component="p" data-testid="health-rules" sx={{ ...TYPE.label, fontWeight: 400, color: m3.onSurfaceVar, m: 0, mt: 0.5 }}>
+          State word, worst fact wins ({data.rules.state_order.join(" › ")}). Critical: {data.rules.critical.join("; ")}. Attention: {data.rules.attention.join("; ")}.
+          {" "}Normal: {data.rules.normal}. UNKNOWN: {data.rules.unknown}. p95: {data.rules.p95}. Restart rule {data.rules.restart_rule.id} ({data.rules.restart_rule.status}): {data.rules.restart_rule.text}.
+          {" "}CPU and memory come from the stored sar texts unless a cell says SNMP.
+        </Typography>
+      </Box>
       <DataTable ariaLabel="Device health table" columns={columns} rows={data.devices} rowKey={(d) => d.device_id} maxHeight="calc(100vh - 420px)"
         emptyText={computing ? "No row until the first computation finishes." : notComputedYet ? `Not computed yet (${apiReason ?? "scheduled computation is off"}).` : "No Check Point or Palo Alto gateway is enrolled for system-log collection."}
         onRowClick={(d) => navigateTo(logsHref(d))} testId="system-health-table" />

@@ -304,8 +304,8 @@ describe("SystemHealthPanel", () => {
     expect(reasonWords("SNMP_NO_ANSWER")).toBe("the device did not answer SNMP polls");
     expect(reasonWords("SNMP_AUTH_REFUSED")).toContain("refused");
 
-    expect(cellsOf(2)[3]).toContain("sar");
-    expect(cellsOf(2)[4]).toBe("56 %sar");
+    expect(cellsOf(2)[3]).not.toContain("sar");
+    expect(cellsOf(2)[4]).toBe("56 %");
 
     expect(cellsOf(3)[3]).toBe("No source");
     expect(cellsOf(3)[4]).toBe("No source");
