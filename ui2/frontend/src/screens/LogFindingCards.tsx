@@ -1,3 +1,4 @@
+import { SeverityPill } from "../shell/severity";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
@@ -26,7 +27,7 @@ function Card({ card }: { readonly card: LogScenarioCard }) {
   return (
     <Box data-testid="log-finding-card" data-card={card.card_id} data-state={card.state} data-severity={card.severity ?? ""} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <StatusChip tone={cardTone(card)} label={cardStateWord(card)} dense />
+        {card.state === "RAISED" ? <SeverityPill severity={card.severity} label={cardStateWord(card)} dense /> : <StatusChip tone={cardTone(card)} label={cardStateWord(card)} dense />}
         <Typography sx={{ fontWeight: 650, fontSize: 14 }}>{card.name}</Typography>
         <Typography variant="caption" sx={{ fontFamily: MONO, color: m3.onSurfaceVar }}>{card.card_id}</Typography>
       </Stack>

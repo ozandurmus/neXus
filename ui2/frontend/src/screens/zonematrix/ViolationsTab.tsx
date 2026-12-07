@@ -1,3 +1,4 @@
+import { SeverityPill } from "../../shell/severity";
 import { useMemo, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
@@ -45,7 +46,6 @@ export interface ZonePairFilter {
 
 const ALL_ZONES = "ALL";
 
-const SEVERITY_TONE: Readonly<Record<string, Tone>> = { CRITICAL: "bad", HIGH: "warn", MEDIUM: "attn", LOW: "neutral" };
 const SEVERITIES = ["CRITICAL", "HIGH", "MEDIUM", "LOW"] as const;
 
 /** The policy viewer's own deep link (`?screen=policy&policy_id=..&rule=..`, also used by Trace and Changes). */
@@ -488,7 +488,7 @@ export function ViolationsTab({ summary, pair = null, onPairChange }: {
     {
       key: "severity", header: "Highest severity", width: 120,
       render: (f) => f.highest_severity
-        ? <StatusChip tone={SEVERITY_TONE[f.highest_severity] ?? "neutral"} label={severityWord(f.highest_severity)} />
+        ? <SeverityPill severity={f.highest_severity} label={severityWord(f.highest_severity)} />
         : <Unknown reason="No severity is stored for this finding" />,
     },
     { key: "reason", header: "Reason", width: 220, wrap: true, render: (f) => f.reason ?? <Unknown reason="The finding states no reason" /> },
