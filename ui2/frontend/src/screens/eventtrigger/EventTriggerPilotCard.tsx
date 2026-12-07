@@ -25,9 +25,12 @@ import {
   describePilotDay,
   describePilotError,
   describeTimeBasis,
+  formatPilotNote,
+  groupPilotDays,
   orderedOutcomes,
   pilotSourcesMore,
   readPilotMeasurement,
+  type PilotTableEntry,
 } from "./eventTriggerPilotModel";
 
 const CARD_SX = { p: 2, bgcolor: m3.scLowest, boxShadow: "none", border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px` } as const;
@@ -83,7 +86,7 @@ function DayRow({ day, open, onToggle }: { readonly day: EventTriggerPilotDay; r
         </TableCell>
         <TableCell>
           <Stack spacing={0.5} alignItems="flex-start">
-            <StatusPill tone={meta.tone} word={meta.stateWord} dense />
+            <StatusPill tone={meta.tone} word={meta.label} title={meta.stateWord} dense />
             {meta.detail ? <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 280 }} data-testid="pilot-day-detail">{meta.detail}</Typography> : null}
           </Stack>
         </TableCell>
@@ -110,10 +113,46 @@ function DayRow({ day, open, onToggle }: { readonly day: EventTriggerPilotDay; r
   );
 }
 
+function NotRecordedRunRow({ entry }: { readonly entry: Extract<PilotTableEntry, { kind: "not_recorded_run" }> }) {
+  return (
+    <TableRow
+      data-testid={`pilot-not-recorded-run-${entry.firstDate}-${entry.lastDate}`}
+      data-day-state="NOT_RECORDED"
+      data-day-count={entry.days.length}
+    >
+      <TableCell>
+        <Typography sx={{ ...TYPE.mono, fontWeight: 600, color: m3.onSurface, whiteSpace: "nowrap" }}>
+          {`${entry.firstDate} → ${entry.lastDate}`}
+        </Typography>
+        <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }}>
+          {`${entry.days.length} days${entry.includesPartial ? " · includes today so far" : ""}`}
+        </Typography>
+      </TableCell>
+      <TableCell>
+        <Stack spacing={0.5} alignItems="flex-start">
+          <StatusPill tone="unknown" word="Not recorded" title="NOT_RECORDED" dense />
+          <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar, maxWidth: 320 }} data-testid="pilot-day-detail">
+            {`Not recorded: ${entry.firstDate} → ${entry.lastDate}, unknown, not zero`}
+          </Typography>
+        </Stack>
+      </TableCell>
+      <TableCell>
+        <Typography sx={{ ...TYPE.label, color: m3.onSurface }} data-testid="pilot-day-share">—</Typography>
+      </TableCell>
+      <TableCell>
+        <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="pilot-day-frames">
+          Frames: unknown (not zero)
+        </Typography>
+      </TableCell>
+      <TableCell />
+    </TableRow>
+  );
+}
+
 function PilotHeader({ data, now }: { readonly data: EventTriggerPilotMeasurement; readonly now?: Date }) {
   return (
     <Stack spacing={0.25} data-testid="pilot-header">
-      <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="pilot-note">{data.frames_by_outcome_note}</Typography>
+      <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="pilot-note">{formatPilotNote(data.frames_by_outcome_note)}</Typography>
       <Typography sx={{ ...TYPE.label, color: m3.onSurfaceVar }} data-testid="pilot-basis">
         {`One row per ${describeTimeBasis(data.time_basis)}. Counts are kept for ${data.retention_days} days.`}
       </Typography>
@@ -198,7 +237,11 @@ export function EventTriggerPilotCard({ now }: { readonly now?: Date }) {
                   </TableRow>
                 </TableHead>
                 <TableBody>
-                  {data.days.map((day) => <DayRow key={day.date} day={day} open={open.has(day.date)} onToggle={() => toggle(day.date)} />)}
+                  {groupPilotDays(data.days).map((entry) =>
+                    entry.kind === "day"
+                      ? <DayRow key={entry.day.date} day={entry.day} open={open.has(entry.day.date)} onToggle={() => toggle(entry.day.date)} />
+                      : <NotRecordedRunRow key={`${entry.firstDate}:${entry.lastDate}`} entry={entry} />
+                  )}
                 </TableBody>
               </Table>
             </TableContainer>

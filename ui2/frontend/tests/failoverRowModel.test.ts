@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../src/auth/adminApi";
 import { haReadinessItems } from "../src/screens/HaReadinessList";
-import { allVirtualSystemsLabel, chassisRollup, incidentsUnreadableRow, failoverButtonLabel, groupChecks, reasonLine, rowState, segmentCounts, segmentFromReadiness, splitSummary } from "../src/screens/failover/failoverRowModel";
+import { allVirtualSystemsLabel, chassisRollup, incidentsUnreadableRow, failoverButtonLabel, groupChecks, readyBreakdownLine, reasonLine, rowState, segmentCounts, segmentFromReadiness, splitSummary } from "../src/screens/failover/failoverRowModel";
 
 const AT = "2026-11-20T09:00:00Z";
 const members: ReadinessMember[] = [
@@ -98,6 +98,17 @@ describe("rowState", () => {
     const vs = (n: number, status: "READY" | "NOT_READY" | null) => ({ ...summary("CLS-VICTOR-01", status), unitId: `vs-${n}`, unitKind: "VIRTUAL_SYSTEM" as const });
     expect(chassisRollup([summary("CLS-VICTOR-01", "READY"), vs(1, "READY"), vs(2, "READY"), vs(3, "NOT_READY"), vs(4, null)])).toBe("4 virtual systems: 2 ready, 1 not ready, 1 unknown");
   });
+  it("explains how Ready clusters split between Can fail over now and Readiness only (M1)", () => {
+    const entries = [
+      ...Array.from({ length: 31 }, () => ({ item: { status: "READY" as const }, state: "CAN_FAIL_OVER" as const })),
+      ...Array.from({ length: 5 }, () => ({ item: { status: "READY" as const }, state: "READINESS_ONLY" as const })),
+      { item: { status: "NOT_READY" as const }, state: "BLOCKED" as const },
+    ];
+    expect(readyBreakdownLine(entries)).toBe("36 ready: 31 can fail over now, 5 readiness only");
+    expect(readyBreakdownLine([{ item: { status: "READY" }, state: "CAN_FAIL_OVER" }, { item: { status: "READY" }, state: "BLOCKED" }, { item: { status: "READY" }, state: "UNKNOWN" }]))
+      .toBe("3 ready: 1 can fail over now, 0 readiness only, 1 blocked, 1 unknown");
+    expect(readyBreakdownLine([{ item: { status: "NOT_READY" }, state: "BLOCKED" }])).toBeNull();
+  });
 });
 
 describe("reasonLine", () => {
@@ -156,7 +167,9 @@ describe("reasonLine", () => {
   });
   it("a READY row names a blocking check that was not evaluated instead of counting it as failed", () => {
     const checks = [...roles, ...both(2, "Cluster IP table", ["NOT_EVALUATED", "NOT_EVALUATED"], "n/a")];
-    expect(reasonLine(summary("CLS-ALPHA-01", "READY", {}, checks), members).headline).toBe("1 of 2 blocking checks passed · 1 not evaluated");
+    const line = reasonLine(summary("CLS-ALPHA-01", "READY", {}, checks), members);
+    expect(line.headline).toBe("1 of 2 blocking checks passed · 1 not evaluated");
+    expect(line.notEvaluatedChecks).toEqual(["Cluster IP table"]);
   });
   it("keeps the server's refusal code beside its label", () => {
     const line = reasonLine(summary("CLS-ALPHA-01", "READY", { refusalReason: "OPEN_INCIDENT" }, roles), members);

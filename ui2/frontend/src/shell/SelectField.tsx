@@ -31,10 +31,18 @@ export function SelectField({ label, value, options, onChange, helperText, error
 }) {
   const invalid = Boolean(error);
   const help = typeof error === "string" && error ? error : helperText;
+  // When an option represents the empty value (e.g. "All states"), MUI's InputLabel treats `value === ""` as unfilled
+  // and keeps the label inside the field; force shrink + displayEmpty so the label notches cleanly above the option text.
+  const hasEmptyOption = options.some((option) => option.value === "");
   return (
     <TextField select id={id} name={name} label={label} size="small" value={value} disabled={disabled} required={required}
       error={invalid} helperText={help} fullWidth={fullWidth}
-      SelectProps={{ SelectDisplayProps: { "aria-invalid": invalid ? true : undefined } as object, MenuProps: { slotProps: { paper: { sx: { maxHeight: 360 } } } } }}
+      InputLabelProps={hasEmptyOption ? { shrink: true } : undefined}
+      SelectProps={{
+        displayEmpty: hasEmptyOption,
+        SelectDisplayProps: { "aria-invalid": invalid ? true : undefined } as object,
+        MenuProps: { slotProps: { paper: { sx: { maxHeight: 360 } } } },
+      }}
       FormHelperTextProps={invalid ? { role: "alert" } : undefined}
       sx={{ minWidth, flex: fullWidth ? undefined : "none", "& .MuiInputBase-root": { minHeight: SELECT_TARGET_PX }, ...sx }}
       onChange={(event) => onChange(event.target.value)}>

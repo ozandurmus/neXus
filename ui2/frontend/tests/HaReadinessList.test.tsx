@@ -93,9 +93,30 @@ it("a READY row has a Fail over button that calls onFailover with the cluster an
   expect(onOpen).not.toHaveBeenCalled();
 });
 
-it("has no failover button for a masked (aiview) row", () => {
+it("has no failover button and drops the empty Action column for a masked (aiview) row (M2)", () => {
   setup({ rows: { ...rows, "CLS-ALPHA-01": [{ ...rows["CLS-ALPHA-01"][0], masked: true }] } });
   expect(within(row("CLS-ALPHA-01")).queryByRole("button", { name: /Fail over/ })).toBeNull();
+  expect(within(table()).getAllByRole("columnheader").map(h => h.textContent)).toEqual(["Status", "Cluster", "Roles", "Reason", "Checked"]);
+  // Switching to Blocked restores the Action column because the blocked row has "See blockers".
+  fireEvent.click(segment("Blocked", 1));
+  expect(within(table()).getAllByRole("columnheader").map(h => h.textContent)).toEqual(["Status", "Cluster", "Roles", "Reason", "Checked", "Action"]);
+});
+
+it("shows the not-evaluated check name on hover/focus on a Ready row (M5)", () => {
+  const checks = [
+    check(1, "Cluster state", "CLS-ALPHA-01-m1", "PASS", "Active", true, { role: "ACTIVE" }),
+    check(1, "Cluster state", "CLS-ALPHA-01-m2", "PASS", "Standby", true, { role: "STANDBY" }),
+    check(6, "Session continuity", "CLS-ALPHA-01-m1", "NOT_EVALUATED", "n/a"),
+    check(6, "Session continuity", "CLS-ALPHA-01-m2", "NOT_EVALUATED", "n/a"),
+  ];
+  setup({ rows: { ...rows, "CLS-ALPHA-01": [summary("CLS-ALPHA-01", "READY", { readiness: { status: "READY", observedAt: at, failedCheck: "", checks: checks as never } })] } });
+  const alphaRow = row("CLS-ALPHA-01");
+  expect(alphaRow).toHaveTextContent("Ready");
+  expect(alphaRow).toHaveTextContent("1 of 2 blocking checks passed · 1 not evaluated");
+  const tipTarget = alphaRow.querySelector("[data-not-evaluated-checks]") as HTMLElement;
+  expect(tipTarget).not.toBeNull();
+  expect(tipTarget).toHaveAttribute("data-not-evaluated-checks", "Session continuity");
+  expect(tipTarget).toHaveAttribute("title", "Not evaluated: Session continuity");
 });
 
 it("a READY Cisco ASA pair says 'Readiness only' with an outline pill and no failover control", () => {
@@ -386,15 +407,22 @@ it("evaluates a FortiGate pair as readiness only, with the primary's roles", () 
   expect(within(row("CLS-DELTA-04")).queryByRole("button", { name: /Fail over/ })).toBeNull();
 });
 
-it("shows roles from the readiness read when it names every member, else the inventory roles, labelled as such", () => {
+it("shows roles from the readiness read when it names every member, else the inventory roles, one member per line without wrapping mid-name (M4)", () => {
   const checks = [check(1, "Cluster state", "CLS-ALPHA-01-m1", "PASS", "Standby", true, { role: "STANDBY" }), check(1, "Cluster state", "CLS-ALPHA-01-m2", "PASS", "Active", true, { role: "ACTIVE" })];
   setup({ rows: { ...rows, "CLS-ALPHA-01": [{ ...summary("CLS-ALPHA-01", "READY"), readiness: { status: "READY" as const, observedAt: at, failedCheck: "", checks: checks as never } }] } });
-  expect(row("CLS-ALPHA-01")).toHaveTextContent("Active: FW-CLS-ALPHA-01-M2 → Standby: FW-CLS-ALPHA-01-M1");
-  expect(row("CLS-ALPHA-01").querySelector("[data-role-source='readiness']")).toBeInTheDocument();
+  const rolesCell = row("CLS-ALPHA-01").querySelector("[data-roles-cell]") as HTMLElement;
+  expect(rolesCell.querySelector("[data-role-line='active']")).toHaveTextContent("Active: FW-CLS-ALPHA-01-M2");
+  expect(rolesCell.querySelector("[data-role-line='standby']")).toHaveTextContent("Standby: FW-CLS-ALPHA-01-M1");
+  expect(rolesCell.querySelector("[data-role-source='readiness']")).toBeInTheDocument();
+  for (const name of Array.from(rolesCell.querySelectorAll("[data-identity-name]"))) {
+    expect(getComputedStyle(name).whiteSpace).toBe("nowrap");
+  }
   cleanup();
   setup();
-  expect(row("CLS-ALPHA-01")).toHaveTextContent("Active: FW-CLS-ALPHA-01-M1 → Standby: FW-CLS-ALPHA-01-M2");
-  expect(row("CLS-ALPHA-01").querySelector("[data-role-source='inventory']")).toBeInTheDocument();
+  const invCell = row("CLS-ALPHA-01").querySelector("[data-roles-cell]") as HTMLElement;
+  expect(invCell.querySelector("[data-role-line='active']")).toHaveTextContent("Active: FW-CLS-ALPHA-01-M1");
+  expect(invCell.querySelector("[data-role-line='standby']")).toHaveTextContent("Standby: FW-CLS-ALPHA-01-M2");
+  expect(invCell.querySelector("[data-role-source='inventory']")).toBeInTheDocument();
 });
 
 // Post-release review 2026-10-20 (L1): the shared primary reason (the Overview and the Estate view use it) goes through the label map.

@@ -13,7 +13,6 @@ import Button from "@mui/material/Button";
 import Chip from "@mui/material/Chip";
 import CircularProgress from "@mui/material/CircularProgress";
 import IconButton from "@mui/material/IconButton";
-import MenuItem from "@mui/material/MenuItem";
 import Table from "@mui/material/Table";
 import TableBody from "@mui/material/TableBody";
 import TableCell from "@mui/material/TableCell";
@@ -25,6 +24,7 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident } from "../auth/adminApi";
 import { Icon, type IconName } from "../shell/Icon";
+import { SelectField } from "../shell/SelectField";
 import { StatePanel, VendorBadge, vendorDisplayName } from "../shell/States";
 import { formatStamp, relativeAge } from "../shell/time";
 import { isPastFresh } from "../shell/freshness";
@@ -261,6 +261,24 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
   const exportDisabled = !settled || visible.length === 0;
   const runError = typeof error === "string" ? { unitId: null, text: error, cancelled: false } : error;
   const toggleVs = (ref: string) => setOpenVs(current => { const next = new Set(current); if (next.has(ref)) next.delete(ref); else next.add(ref); return next; });
+  // Drop the Action column when no row in view offers an action (e.g. aiview on "Can fail over now").
+  const hasRowAction = (item: Item, row: CpFailoverSummary | undefined, nested: boolean): boolean => {
+    const status: Status = nested ? row?.readiness?.status ?? "UNKNOWN" : item.status;
+    const state = rowState(item, row, incidents, summaryFailed, incidentsFailed);
+    const unreadable = incidentsUnreadableRow(state, status, summaryFailed, incidentsFailed);
+    const isChassis = !nested && row?.unitKind === "VSX_CHASSIS";
+    if (state === "CAN_FAIL_OVER" && row && !row.masked) {
+      return !isChassis || chassisVs0Offered(row) || Boolean(row.sequenceAction);
+    }
+    if (state === "READINESS_ONLY" || state === "BLOCKED" || state === "INCIDENT") return true;
+    if (state === "UNKNOWN" && row && canRunReadiness(row) && hasActions && !unreadable) return true;
+    return false;
+  };
+  const showActionColumn = supported.some(({ item }) => {
+    if (hasRowAction(item, item.base, false)) return true;
+    if (!openVs.has(item.cluster.ref)) return false;
+    return item.units.some(unit => unit.unitId !== unit.clusterId && hasRowAction(item, unit, true));
+  });
   const renderRow = (item: Item, row: CpFailoverSummary | undefined, nested: boolean) => {
     const { cluster, vendor } = item;
     const title = nested ? `Virtual System ${row?.virtual_system ?? "Unknown"}` : cluster.title;
@@ -281,14 +299,21 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
     const rolesAt = (fromReadiness || fgtRoles) ? (readinessRolesAt ?? inventoryRolesAt) : inventoryRolesAt;
     const roleOf = (m: { device_id: string; ha_role?: string | null }) => (fromReadiness ? observed.get(m.device_id)?.role : m.ha_role)?.toLowerCase() ?? "";
     const hasInventoryRoles = !fromReadiness && !fgtRoles && roleMembers.some(m => isActiveRole(m.ha_role) || isStandbyRole(m.ha_role));
-    const roleNames = (match: (role: string) => boolean, activeSide: boolean) => fgtRoles
-      ? (activeSide ? roleMembers[0].hostname ?? "Unknown member" : "Secondary (as the primary reports)")
-      : roleMembers.filter(m => match(roleOf(m))).map(m => m.hostname ?? "Unknown member").join(", ") || "Not observed";
+    const roleMemberNames = (match: (role: string) => boolean, activeSide: boolean): readonly string[] => fgtRoles
+      ? [activeSide ? roleMembers[0].hostname ?? "Unknown member" : "Secondary (as the primary reports)"]
+      : (() => {
+          const names = roleMembers.filter(m => match(roleOf(m))).map(m => m.hostname ?? "Unknown member");
+          return names.length > 0 ? names : ["Not observed"];
+        })();
+    const activeNames = roleMemberNames(isActiveRole, true);
+    const standbyNames = roleMemberNames(isStandbyRole, false);
     const at = row?.readiness?.observedAt;
     const children = item.units.filter(unit => unit.unitId !== unit.clusterId);
-    const reason = summaryFailed ? { headline: "Readiness could not be read", more: 0, code: undefined, where: undefined, title: undefined, warning: undefined }
-      : unreadable ? { headline: `Readiness is Ready, but ${INCIDENTS_UNREADABLE}`, more: 0, code: undefined, where: undefined, title: undefined, warning: undefined }
+    const reason = summaryFailed ? { headline: "Readiness could not be read", more: 0, code: undefined, where: undefined, title: undefined, warning: undefined, notEvaluatedChecks: undefined }
+      : unreadable ? { headline: `Readiness is Ready, but ${INCIDENTS_UNREADABLE}`, more: 0, code: undefined, where: undefined, title: undefined, warning: undefined, notEvaluatedChecks: undefined }
       : reasonLine(row, roleMembers);
+    const notEvalTip = reason.notEvaluatedChecks?.length ? `Not evaluated: ${reason.notEvaluatedChecks.join(", ")}` : null;
+    const notEvalMatch = notEvalTip ? /^(.*? · )(\d+ not evaluated)$/.exec(reason.headline) : null;
     const isChassis = !nested && row?.unitKind === "VSX_CHASSIS";
     const rowError = runError && row && runError.unitId === row.unitId ? runError : null;
     const rowBusy = Boolean(row && running === row.unitId);
@@ -330,19 +355,32 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
         <TableCell component="th" scope="row" sx={{ pl: nested ? 4 : 2 }}>
           {!nested && children.length > 0 && <IconButton size="small" aria-label={`Virtual systems in ${cluster.title}`} aria-expanded={openVs.has(cluster.ref)}
             onClick={event => { event.stopPropagation(); toggleVs(cluster.ref); }}><span aria-hidden>{openVs.has(cluster.ref) ? "▾" : "▸"}</span></IconButton>}
-          <Box component="span" sx={{ fontWeight: 600, mr: 1 }}>{title}</Box><VendorBadge vendor={vendor} />
+          <Box component="span" data-identity-name sx={{ fontWeight: 600, mr: 1, whiteSpace: "nowrap", overflowWrap: "normal" }}>{title}</Box><VendorBadge vendor={vendor} />
           {isChassis && <Typography variant="caption" component="div" data-vsx-chassis sx={{ color: m3.onSurfaceVar }}
             title="The chassis is its own unit: its status and pre-checks are the chassis step; each Virtual System below has its own">
             VSX chassis{row?.chassisMode === "VSLS" ? " · VSLS" : row?.chassisMode === "HA" ? " · HA mode" : ""} · {chassisRollup(item.units)}</Typography>}
           {!isChassis && row?.mode && row.mode !== "UNKNOWN" && <Typography variant="caption" component="div" title={`Mode: ${row.mode}`}
             sx={{ color: m3.onSurfaceVar }}>{clusterModeLine(row.mode)}</Typography>}
         </TableCell>
-        <TableCell title={`Roles observed: ${rolesAt ? formatStamp(rolesAt) : "Not observed"}`}>
-          Active: {roleNames(isActiveRole, true)} <span aria-hidden>→</span> Standby: {roleNames(isStandbyRole, false)}
-          {(fromReadiness || fgtRoles) && readinessRolesAt && <Typography component="span" variant="caption" data-role-source="readiness"
-            sx={{ color: m3.onSurfaceVar }}> ({relativeAge(readinessRolesAt, now)})</Typography>}
-          {hasInventoryRoles && <Typography component="span" variant="caption" data-role-source="inventory"
-            sx={{ color: m3.onSurfaceVar }}> (inventory)</Typography>}
+        <TableCell data-roles-cell title={`Roles observed: ${rolesAt ? formatStamp(rolesAt) : "Not observed"}`}>
+          <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+            {activeNames.map((name, idx) => (
+              <Box key={`active-${idx}`} component="div" data-role-line="active">
+                {idx === 0 ? "Active: " : ""}
+                <Box component="span" data-identity-name sx={{ whiteSpace: "nowrap", overflowWrap: "normal" }}>{name}</Box>
+              </Box>
+            ))}
+            {standbyNames.map((name, idx) => (
+              <Box key={`standby-${idx}`} component="div" data-role-line="standby">
+                {idx === 0 ? "Standby: " : ""}
+                <Box component="span" data-identity-name sx={{ whiteSpace: "nowrap", overflowWrap: "normal" }}>{name}</Box>
+                {idx === standbyNames.length - 1 && (fromReadiness || fgtRoles) && readinessRolesAt && <Typography component="span" variant="caption" data-role-source="readiness"
+                  sx={{ color: m3.onSurfaceVar, whiteSpace: "nowrap" }}> ({relativeAge(readinessRolesAt, now)})</Typography>}
+                {idx === standbyNames.length - 1 && hasInventoryRoles && <Typography component="span" variant="caption" data-role-source="inventory"
+                  sx={{ color: m3.onSurfaceVar, whiteSpace: "nowrap" }}> (inventory)</Typography>}
+              </Box>
+            ))}
+          </Box>
           {/* ASA / FortiGate: the pair verdict and its reason beside the role words; never HEALTHY without the stored pair facts. */}
           <HaPairVerdict row={summaryFailed ? undefined : row} vendor={vendor} compact />
         </TableCell>
@@ -350,7 +388,18 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
           {rowError && <Typography variant="caption" component="div" role={rowError.cancelled ? "status" : "alert"} data-run-notice={rowError.cancelled ? "neutral" : "error"}
             sx={{ color: rowError.cancelled ? m3.onSurfaceVar : m3.criticalInk, mb: 0.25 }}>{rowError.cancelled ? `Pre-checks not started. ${rowError.text}` : rowError.text}</Typography>}
           <Box component="span">
-            {reason.title && <Box component="span" sx={{ fontWeight: 600 }}>{reason.title} – </Box>}{reason.headline}
+            {reason.title && <Box component="span" sx={{ fontWeight: 600 }}>{reason.title} – </Box>}
+            {notEvalTip && notEvalMatch ? (
+              <>
+                {notEvalMatch[1]}
+                <Tooltip title={notEvalTip}>
+                  <Box component="span" tabIndex={0} data-not-evaluated-checks={reason.notEvaluatedChecks!.join(", ")}
+                    title={notEvalTip} sx={{ textDecoration: "underline dotted", textUnderlineOffset: "2px", cursor: "help" }}>
+                    {notEvalMatch[2]}
+                  </Box>
+                </Tooltip>
+              </>
+            ) : reason.headline}
             {reason.where && <Box component="span" data-reason-where={reason.where.kind} sx={{ color: reason.where.kind === "unidentified" ? m3.onSurfaceVar : undefined }}> – {reason.where.text}</Box>}
             {reason.warning && <Box component="span" sx={{ color: m3.onSurfaceVar }}> · 1 warning: {reason.warning}</Box>}
             {reason.more > 0 && <Chip size="small" label={`+${reason.more} more`} sx={{ ml: 0.75, height: 20, fontSize: 11 }} />}
@@ -369,7 +418,7 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
             onClick={() => onRun(row)} sx={{ color: m3.primary, minWidth: 0, ml: 0.5 }}><Icon name="operations" size={16} /></JobButton></span></Tooltip>}
           {row && progress[row.unitId] && <Typography component="span" role="status" variant="caption" sx={{ ml: 0.75 }}>{progress[row.unitId]}</Typography>}
         </TableCell>
-        <TableCell onClick={event => event.stopPropagation()}>{action}</TableCell>
+        {showActionColumn && <TableCell onClick={event => event.stopPropagation()}>{action}</TableCell>}
       </TableRow>
       {!nested && openVs.has(cluster.ref) && children.map(unit => renderRow(item, unit, true))}
     </Fragment>;
@@ -401,10 +450,9 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
     </Box>
     <Box role="toolbar" aria-label="Readiness filters" sx={{ display: "flex", gap: 1.5, mb: 1.5, flexWrap: "wrap", alignItems: "center" }}>
       <TextField label="Search cluster or member" size="small" value={search} onChange={e => setSearch(e.target.value)} sx={{ flex: "1 1 280px" }} />
-      <TextField select label="Vendor" size="small" value={vendorFilter} onChange={e => setVendorFilter(e.target.value)} sx={{ minWidth: 190 }}>
-        <MenuItem value="">All vendors</MenuItem>
-        {[...new Set(items.map(item => item.vendor).filter(Boolean))].map(vendor => <MenuItem key={vendor} value={vendor}>{vendorDisplayName(vendor)}</MenuItem>)}
-      </TextField>
+      <SelectField label="Vendor" value={vendorFilter} minWidth={190} onChange={setVendorFilter}
+        options={[{ value: "", label: "All vendors" },
+          ...[...new Set(items.map(item => item.vendor).filter((v): v is string => Boolean(v)))].map(vendor => ({ value: vendor, label: vendorDisplayName(vendor) }))]} />
       <Box sx={{ ml: "auto", display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap" }}>
         <Tooltip title={exportDisabled ? "Nothing in view to export" : "The units in view as a CSV file, built from this list; nothing is run"}>
           <span><Button size="small" variant="outlined" data-testid="readiness-export" disabled={exportDisabled} onClick={exportCsv}
@@ -432,7 +480,8 @@ export function HaReadinessList({ clusters, rows, running, busy, progress, error
           <TableCell sx={{ width: 140 }}>Status</TableCell><TableCell sx={{ width: "22%" }}>Cluster</TableCell>
           <TableCell sx={{ width: "22%" }}>Roles</TableCell>
           <TableCell>Reason</TableCell>
-          <TableCell sx={{ width: 150 }}>Checked</TableCell><TableCell sx={{ width: 150 }}>Action</TableCell>
+          <TableCell sx={{ width: 150 }}>Checked</TableCell>
+          {showActionColumn && <TableCell sx={{ width: 150 }}>Action</TableCell>}
         </TableRow></TableHead>
         <TableBody>{supported.map(({ item }) => renderRow(item, item.base, false))}</TableBody>
       </Table>

@@ -1,5 +1,6 @@
 import { SshHostKeyPanel } from "./SshHostKeyPanel";
 import { canRunReadiness, haReadinessItems, HaReadinessList, type ReadinessError, type ReadinessProgress } from "./HaReadinessList";
+import { readyBreakdownLine, rowState, segmentCounts } from "./failover/failoverRowModel";
 import { CpFailoverPanel } from "./CpFailoverPanel";
 import { FailoverIncidentsPanel } from "./FailoverIncidentsPanel";
 import { useState, useEffect, useRef, useCallback } from "react";
@@ -160,6 +161,10 @@ export function OperationsScreen() {
   const runLock = useRef(false);
   const batchLock = useRef(false);
   const readinessItems = haReadinessItems(clusters ?? [], cpRows);
+  const haSettled = summaryRead && (incidents !== null || incidentsFailed);
+  const readinessEntries = readinessItems.map(item => ({ item, state: rowState(item, item.base, incidents?.incidents ?? [], summaryFailure !== null, incidentsFailed) }));
+  const readinessSegments = segmentCounts(readinessEntries);
+  const readyBreakdown = haSettled ? readyBreakdownLine(readinessEntries) : null;
   const readinessCounts = { ready: 0, notReady: 0, unknown: 0, unsupported: 0 };
   for (const item of readinessItems) {
     if (item.status === "READY") readinessCounts.ready++;
@@ -288,15 +293,29 @@ export function OperationsScreen() {
       </Card>
     </MetricGrid>
   );
+  const readinessDetail = clusters
+    ? (readyBreakdown
+      ? `${readyBreakdown} · ${readinessCounts.notReady} not ready · ${readinessCounts.unknown} unknown`
+      : `${readinessCounts.notReady} not ready · ${readinessCounts.unknown} unknown`)
+    : undefined;
   const readinessKpi = (
     <MetricGrid>
       <MetricCard
         title="Readiness checks"
         value={clusters ? readinessCounts.ready : null}
         unit={clusters ? `ready of ${clusters.length} clusters` : undefined}
-        detail={clusters ? `${readinessCounts.notReady} not ready · ${readinessCounts.unknown} unknown` : undefined}
+        detail={readinessDetail}
         note={clusters ? `${clusters.length} clusters enrolled · ${evaluatedCount} readiness records · ${readinessCounts.unsupported} not supported` : "reading enrolled clusters"}
       />
+      {clusters && haSettled && (
+        <MetricCard
+          title="Failover filter counts"
+          value={readinessSegments.can}
+          unit={`can fail over now of ${clusters.length} clusters`}
+          detail={`${readinessSegments.blocked} blocked · ${readinessSegments.unknown} unknown · ${readinessSegments["readiness-only"]} readiness only`}
+          note="Each cluster counts once in its current filter segment"
+        />
+      )}
     </MetricGrid>
   );
 
@@ -312,7 +331,7 @@ export function OperationsScreen() {
         body="Readiness needs enrolled cluster members and a current health read from each one; none is enrolled, so no cluster can be assessed." />
       : <HaReadinessList clusters={clusters} rows={cpRows} running={isRunning} busy={bulkRunning || isRunning !== null}
         progress={readinessProgress} error={readinessError} incidents={incidents?.incidents ?? []} summaryFailed={summaryFailure !== null} incidentsFailed={incidentsFailed}
-        settled={summaryRead && (incidents !== null || incidentsFailed)}
+        settled={haSettled}
         onOpen={(ref, unitId) => { setSelectedCluster(ref); setExpandedUnit(unitId); }}
         onFailover={(ref, unitId) => { setSelectedCluster(ref); setExpandedUnit(unitId); }}
         onRun={row => { if (!batchLock.current) void handleRunReadiness(row); }}

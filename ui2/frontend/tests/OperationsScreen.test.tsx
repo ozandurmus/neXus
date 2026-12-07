@@ -161,8 +161,11 @@ describe("OperationsScreen tabs", () => {
     stubFetch(MEMBERS, null);
     render(withTheme(<OperationsScreen />));
     await screen.findByText("1 clusters enrolled");
-    expect(screen.getByRole("table", { name: "HA clusters" })).toBeInTheDocument();
-    expect(screen.getByText(/Active: FW-ROMEO-01-M1/)).toHaveTextContent("Standby: FW-ROMEO-01-M2");
+    const tbl = screen.getByRole("table", { name: "HA clusters" });
+    expect(tbl).toBeInTheDocument();
+    const rolesCell = tbl.querySelector("[data-roles-cell]") as HTMLElement;
+    expect(rolesCell.querySelector("[data-role-line='active']")).toHaveTextContent("Active: FW-ROMEO-01-M1");
+    expect(rolesCell.querySelector("[data-role-line='standby']")).toHaveTextContent("Standby: FW-ROMEO-01-M2");
     expect(screen.getAllByText("UNKNOWN").length).toBeGreaterThan(0);
   });
 
@@ -415,14 +418,32 @@ it("counts clusters once per segment, beside a KPI that counts the same clusters
     { ...READY_SUMMARY[0], unitId: "opaque-vs", virtual_system: "VS-ROMEO-07" },
     { ...READY_SUMMARY[0], clusterId: "unsupported", unitId: "unsupported", cluster_member_ref: "CLS-CHARLIE-04" }]);
   render(withTheme(<OperationsScreen />));
-  expect(await screen.findByText("1 not ready · 1 unknown")).toBeInTheDocument();
+  expect(await screen.findByText(/1 ready: 1 can fail over now, 0 readiness only · 1 not ready · 1 unknown/)).toBeInTheDocument();
   const card = screen.getByText("Readiness checks", { selector: "p" }).closest("[data-kpi]") as HTMLElement;
   expect(card.querySelector("[data-kpi-figure]")).toHaveTextContent(/^1$/);
   expect(within(card).getByText("ready of 4 clusters")).toBeInTheDocument();
+  const filterCard = screen.getByText("Failover filter counts", { selector: "p" }).closest("[data-kpi]") as HTMLElement;
+  expect(filterCard.querySelector("[data-kpi-figure]")).toHaveTextContent(/^1$/);
+  expect(within(filterCard).getByText("1 blocked · 1 unknown · 0 readiness only")).toBeInTheDocument();
   for (const [name, n] of [["Can fail over now", 1], ["Blocked", 1], ["Unknown", 1], ["Readiness only", 0], ["All", 4]] as const)
     expect(screen.getByRole("button", { name: `${name}: ${n} clusters` })).toBeInTheDocument();
   expect(screen.queryByText("NOT EVALUATED")).toBeNull();
   expect(screen.queryByRole("button", { name: /Readiness records/ })).toBeNull();
+});
+
+it("states the ready-cluster breakdown across Can fail over now and Readiness only in the readiness card (M1, M3)", async () => {
+  const asaMembers = MEMBERS.map((member, m) => ({ ...member, device_id: `asa-${m}`, hostname: `FW-DELTA-04-M${m + 1}`, cluster_member_ref: "CLS-DELTA-04", vendor_hint: "cisco_asa" }));
+  stubFetch([...MEMBERS, ...asaMembers], [
+    READY_SUMMARY[0],
+    { ...READY_SUMMARY[0], clusterId: "opaque-asa", unitId: "opaque-asa", cluster_member_ref: "CLS-DELTA-04", vendor: "cisco_asa", readinessAvailable: true, members: asaMembers },
+  ]);
+  render(withTheme(<OperationsScreen />));
+  const card = (await screen.findByText(/2 ready: 1 can fail over now, 1 readiness only/)).closest("[data-kpi]") as HTMLElement;
+  expect(card.querySelector("[data-kpi-figure]")).toHaveTextContent(/^2$/);
+  expect(within(card).getByText("ready of 2 clusters")).toBeInTheDocument();
+  const filterCard = screen.getByText("Failover filter counts", { selector: "p" }).closest("[data-kpi]") as HTMLElement;
+  expect(filterCard.querySelector("[data-kpi-figure]")).toHaveTextContent(/^1$/);
+  expect(within(filterCard).getByText("0 blocked · 0 unknown · 1 readiness only")).toBeInTheDocument();
 });
 
 it("lets aiview re-check when the server allows it, and locks the controls when it does not; no failover button either way", async () => {

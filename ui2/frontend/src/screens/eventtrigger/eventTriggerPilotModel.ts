@@ -78,6 +78,8 @@ export function orderedOutcomes(frames: Readonly<Record<string, number>> | null 
 
 export interface PilotDayMeta {
   readonly stateWord: string;
+  /** Plain operator label for the day state pill (`Complete`, `Incomplete`, `Not recorded`). */
+  readonly label: string;
   readonly tone: Tone;
   /** The sentence under the state word; `null` for a complete day. */
   readonly detail: string | null;
@@ -90,21 +92,74 @@ export interface PilotDayMeta {
   readonly outcomes: ReadonlyArray<readonly [string, number]> | null;
 }
 
+/** Rewrites internal tokens (such as `FLUSH_TICK`) from the server's pilot note into plain operator wording. */
+export function formatPilotNote(note: string): string {
+  return note
+    .replace(/\s*\(FLUSH_TICK\)/g, "")
+    .replace(/\bFLUSH_TICK\b/g, "heartbeat")
+    .replace(/has null counts,\s*which is unknown,\s*never zero/g, "is unknown, never zero")
+    .replace(/\bnull counts\b/g, "unknown counts");
+}
+
+export type PilotTableEntry =
+  | { readonly kind: "day"; readonly day: EventTriggerPilotDay }
+  | {
+      readonly kind: "not_recorded_run";
+      readonly days: readonly EventTriggerPilotDay[];
+      readonly firstDate: string;
+      readonly lastDate: string;
+      readonly includesPartial: boolean;
+    };
+
+/**
+ * Collapses consecutive runs of 2 or more NOT_RECORDED days into one summary row
+ * (`Not recorded: <first> → <last>, unknown, not zero`). Single isolated days stay individual rows.
+ */
+export function groupPilotDays(days: readonly EventTriggerPilotDay[]): readonly PilotTableEntry[] {
+  const out: PilotTableEntry[] = [];
+  let run: EventTriggerPilotDay[] = [];
+  const flush = () => {
+    if (run.length === 0) return;
+    if (run.length === 1) {
+      out.push({ kind: "day", day: run[0] });
+    } else {
+      out.push({
+        kind: "not_recorded_run",
+        days: run,
+        firstDate: run[0].date,
+        lastDate: run[run.length - 1].date,
+        includesPartial: run.some((d) => d.partial),
+      });
+    }
+    run = [];
+  };
+  for (const day of days) {
+    if (day.state === "NOT_RECORDED") {
+      run.push(day);
+    } else {
+      flush();
+      out.push({ kind: "day", day });
+    }
+  }
+  flush();
+  return out;
+}
+
 export function describePilotDay(day: EventTriggerPilotDay): PilotDayMeta {
   const soFar = day.partial === true;
   const share = typeof day.accepted_share_percent === "number" ? `${day.accepted_share_percent}%` : null;
   if (day.state === "NOT_RECORDED") {
-    return { stateWord: "NOT_RECORDED", tone: "unknown", detail: PILOT_NOT_RECORDED, soFar, recorded: false, share: null, outcomes: null };
+    return { stateWord: "NOT_RECORDED", label: "Not recorded", tone: "unknown", detail: PILOT_NOT_RECORDED, soFar, recorded: false, share: null, outcomes: null };
   }
   const outcomes = orderedOutcomes(day.frames_by_outcome);
   if (day.state === "INCOMPLETE") {
     return {
-      stateWord: "INCOMPLETE", tone: "warn", soFar, recorded: true, share, outcomes,
+      stateWord: "INCOMPLETE", label: "Incomplete", tone: "warn", soFar, recorded: true, share, outcomes,
       detail: `${day.hours_recorded} of ${day.hours_expected} hours recorded; counts are a lower bound`,
     };
   }
   return {
-    stateWord: "COMPLETE", tone: "ok", soFar, recorded: true, share, outcomes,
+    stateWord: "COMPLETE", label: "Complete", tone: "ok", soFar, recorded: true, share, outcomes,
     detail: soFar ? `${day.hours_recorded} of ${day.hours_expected} hours so far recorded` : null,
   };
 }

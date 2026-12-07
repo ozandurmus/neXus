@@ -72,20 +72,28 @@ function mount() {
 }
 
 describe("Event trigger pilot table", () => {
-  it("prints one row per day with the state word, the hours, the share only when given, and today as 'so far'", async () => {
+  it("prints recorded days with plain labels, collapses consecutive not-recorded days, and marks today 'so far' (M7, M9)", async () => {
     const urls = stubPilot((days) => ({ status: 200, body: pilotBody(days) }));
     mount();
     await screen.findByTestId(`pilot-day-${dayOf(1)}`);
     expect(urls[0]).toBe("/api/v2/event-trigger/pilot-measurement?days=14");
-    expect(screen.getAllByTestId(/^pilot-day-\d{4}-\d{2}-\d{2}$/)).toHaveLength(14);
+    // 11 consecutive NOT_RECORDED days collapse into one summary row + 3 recorded days = 4 rows.
+    expect(screen.getAllByTestId(/^pilot-day-\d{4}-\d{2}-\d{2}$/)).toHaveLength(3);
+    const run = screen.getByTestId(`pilot-not-recorded-run-${dayOf(13)}-${dayOf(3)}`);
+    expect(run).toHaveAttribute("data-day-state", "NOT_RECORDED");
+    expect(run).toHaveAttribute("data-day-count", "11");
+    expect(run).toHaveTextContent(`Not recorded: ${dayOf(13)} → ${dayOf(3)}, unknown, not zero`);
+    expect(run.textContent ?? "").not.toContain("NOT_RECORDED");
 
     const complete = screen.getByTestId(`pilot-day-${dayOf(1)}`);
     expect(complete).toHaveAttribute("data-day-state", "COMPLETE");
+    expect(complete).toHaveTextContent("Complete");
     expect(within(complete).getByTestId("pilot-day-share")).toHaveTextContent("75.5%");
     expect(complete).not.toHaveTextContent("so far");
 
     const incomplete = screen.getByTestId(`pilot-day-${dayOf(2)}`);
     expect(incomplete).toHaveAttribute("data-day-state", "INCOMPLETE");
+    expect(incomplete).toHaveTextContent("Incomplete");
     expect(incomplete).toHaveTextContent("20 of 24 hours recorded; counts are a lower bound");
     expect(within(incomplete).getByTestId("pilot-day-share")).toHaveTextContent("—");
     expect(within(incomplete).getByTestId("pilot-day-frames")).toHaveTextContent("DUPLICATE: 0");
@@ -95,15 +103,34 @@ describe("Event trigger pilot table", () => {
     expect(within(today).getByTestId("pilot-day-share")).toHaveTextContent("—");
   });
 
-  it("a NOT_RECORDED day says unknown, never prints a zero and has no per-source expander", async () => {
-    stubPilot((days) => ({ status: 200, body: pilotBody(days) }));
+  it("collapses 14 identical NOT_RECORDED days into one row, never prints a zero, has no expander, and strips FLUSH_TICK from the note (M7, M9)", async () => {
+    const allUnrecorded = Array.from({ length: 14 }, (_, idx) => {
+      const i = 13 - idx;
+      return {
+        date: dayOf(i), partial: i === 0, hours_expected: i === 0 ? 12 : 24,
+        hours_recorded: 0, hours_missing: i === 0 ? 12 : 24, state: "NOT_RECORDED",
+        frames_by_outcome: null, accepted_share_percent: null,
+        source_frames_by_outcome: null, sources_omitted: null, unenrolled_frames_by_outcome: null,
+      };
+    });
+    stubPilot((days) => ({
+      status: 200,
+      body: pilotBody(days, {
+        days: allUnrecorded,
+        frames_by_outcome_note: "An hour counts as recorded only when its heartbeat (FLUSH_TICK) was stored; a day without one has null counts, which is unknown, never zero.",
+      }),
+    }));
     mount();
-    const row = await screen.findByTestId(`pilot-day-${dayOf(3)}`);
-    expect(row).toHaveAttribute("data-day-state", "NOT_RECORDED");
-    expect(row).toHaveTextContent("not recorded - unknown, not zero");
-    expect(row).not.toHaveTextContent(/: 0\b/);
-    expect(row).not.toHaveTextContent(/\b0\b/);
-    expect(within(row).queryByRole("button")).toBeNull();
+    const run = await screen.findByTestId(`pilot-not-recorded-run-${dayOf(13)}-${dayOf(0)}`);
+    expect(screen.getAllByRole("row")).toHaveLength(2); // header + 1 collapsed row
+    expect(run).toHaveAttribute("data-day-state", "NOT_RECORDED");
+    expect(run).toHaveAttribute("data-day-count", "14");
+    expect(run).toHaveTextContent(`Not recorded: ${dayOf(13)} → ${dayOf(0)}, unknown, not zero`);
+    expect(run).not.toHaveTextContent(/: 0\b/);
+    expect(run).not.toHaveTextContent(/\b0\b/);
+    expect(within(run).queryByRole("button")).toBeNull();
+    expect(screen.getByTestId("pilot-note").textContent ?? "").not.toContain("FLUSH_TICK");
+    expect(screen.getByTestId("pilot-note")).toHaveTextContent("An hour counts as recorded only when its heartbeat was stored; a day without one is unknown, never zero.");
   });
 
   it("orders the outcome words ACCEPTED first, then alphabetically, and prints a recorded zero as 0", async () => {
