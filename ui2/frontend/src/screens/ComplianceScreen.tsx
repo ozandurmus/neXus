@@ -6,6 +6,8 @@ import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { evidencedHeadline, evidencedShares, noEvidenceFromCoverage, primaryFrameworksFirst } from "./overview/executiveHome";
 import { StaleEvidenceBanner } from "../shell/StaleEvidenceBanner";
 import type { FleetFreshness } from "../shell/freshness";
+import { ComplianceLayoutToggle, useComplianceLayout } from "./ComplianceLayout";
+import { ComplianceWorkspace } from "./ComplianceWorkspace";
 
 /**
  * The one-line headline under the title (UI review 2026-11-05, B4 / Fable F-1): `37.5% of evidenced controls pass, 19.9%
@@ -207,7 +209,17 @@ const SEVERITY_SX = (severity: string) => ({
 
 const pctOrNull = (n: number | undefined | null) => (n === undefined || n === null ? null : `${n}%`);
 
+/**
+ * The Compliance screen: the Classic layout (below) or, beside it, the three-view workspace; a switch in the header
+ * chooses (default Classic, remembered, `?view=workspace`).
+ */
 export function ComplianceScreen() {
+  const [layout, chooseLayout] = useComplianceLayout();
+  const toggle = <ComplianceLayoutToggle layout={layout} onChange={chooseLayout} />;
+  return layout === "workspace" ? <ComplianceWorkspace layoutToggle={toggle} /> : <ComplianceClassic layoutToggle={toggle} />;
+}
+
+function ComplianceClassic({ layoutToggle }: { readonly layoutToggle: ReactNode }) {
   const [overview, setOverview] = useState<ComplianceOverview | null>(null);
   const [controls, setControls] = useState<readonly ComplianceControlItem[]>([]);
   const [firewalls, setFirewalls] = useState<ComplianceFirewallsResponse | null>(null);
@@ -574,7 +586,8 @@ export function ComplianceScreen() {
         title="Compliance"
         subtitle={subtitle}
         actions={
-          <Stack direction="row" spacing={1.5}>
+          <Stack direction="row" spacing={1.5} alignItems="center">
+            {layoutToggle}
             <M3Button emphasis="outlined" onClick={handleReEvaluate} disabled={reEvaluating || loading}>
               {reEvaluating ? "Checking..." : "Re-check"}
             </M3Button>
