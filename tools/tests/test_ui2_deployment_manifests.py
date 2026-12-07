@@ -1214,7 +1214,11 @@ def test_gitleaks_allowlists_only_the_approved_commit_and_seven_exact_test_paths
     config = tomllib.loads((REPO_ROOT / ".gitleaks.toml").read_text())
     assert config["extend"] == {"useDefault": True}
     assert "rules" not in config, "Keep the default detection rules intact"
-    synthetic, history, fixtures, syslog, asa_history, saml_signatures = config["allowlists"]
+    synthetic, history, fixtures, syslog, asa_history, saml_signatures, neon_consultation = config["allowlists"]
+    # 2026-12-07: one unaltered external consultation record, exact path, one rule, no other exemption.
+    assert neon_consultation["targetRules"] == ["generic-api-key"]
+    assert neon_consultation["paths"] == [r"^docs/design/PRODUCT_SUITE_ARCHITECTURE_NEON_2026_12_07\.md$"]
+    assert not {"commits", "regexes", "stopwords", "regexTarget"} & neon_consultation.keys()
     # 2026-11-16: Java signatures "PrivateKey key, X509Certificate" in the SAML code, exact match text only.
     assert saml_signatures["targetRules"] == ["generic-api-key"]
     assert saml_signatures["regexTarget"] == "match"

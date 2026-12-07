@@ -31,6 +31,20 @@ _EXAMPLE_PLACEHOLDERS = {
     ("LOCAL_RELAY_PROTOCOL.md", "SOME_CONTRACT.md"),
 }
 
+# Citations inside 2026-12-07 recovered external consultation records whose
+# *_BRIEF_2026_12_02.md targets lived only in the deleted worktree
+# nexus-design-policy-ux and were not recovered (commit 512c80709e).
+# Consultation bodies remain unaltered (AGENTS.md external consultation law),
+# so each lost target is exempted strictly by exact (citing, cited) pair.
+_RECOVERED_LOST_BRIEF_CITATIONS = {
+    ("CHANGES_ACTOR_AND_DIFF_UX_CARBON_2026_12_02.md", "CHANGES_ACTOR_AND_DIFF_UX_BRIEF_2026_12_02.md"),
+    ("CHANGES_ACTOR_AND_DIFF_UX_CARBON_2026_12_02.md", "POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md"),
+    ("CHANGES_ACTOR_AND_DIFF_UX_FABLE_2026_12_02.md", "COMPLIANCE_UX_SIMPLIFICATION_BRIEF_2026_12_02.md"),
+    ("COMPLIANCE_UX_SIMPLIFICATION_CARBON_2026_12_02.md", "POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md"),
+    ("OPERATIONS_POLICY_INSTALL_P2_P4_CARBON_2026_12_02.md", "OPERATIONS_POLICY_INSTALL_P2_P4_BRIEF_2026_12_02.md"),
+    ("POLICY_UX_TOPNAV_REDESIGN_CARBON_2026_12_02.md", "POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md"),
+}
+
 
 def _citations() -> list[tuple[str, str]]:
     found: list[tuple[str, str]] = []
@@ -51,10 +65,11 @@ def test_the_scan_finds_citations_at_all():
 
 
 def test_every_cited_design_document_exists():
+    exempt = _EXAMPLE_PLACEHOLDERS | _RECOVERED_LOST_BRIEF_CITATIONS
     broken = [
         f"{citing} -> docs/design/{cited}"
         for citing, cited in _citations()
-        if (citing, cited) not in _EXAMPLE_PLACEHOLDERS
+        if (citing, cited) not in exempt
         and not (DESIGN_DIR / cited).exists()
     ]
     assert broken == [], (

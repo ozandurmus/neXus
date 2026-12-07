@@ -9,6 +9,8 @@ import re
 import sys
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "tools" / "delivery"))
 import orchestrator as orch  # noqa: E402
@@ -209,13 +211,18 @@ def _repo_text_files(exclude_history: bool = True):
 # External consultation records are stored byte-for-byte (AGENTS.md, external model consultation law); a reviewer's
 # own SESSION headings inside them are quoted output, not a second session template.
 _UNALTERED_CONSULTATION = re.compile(r"\A<!-- [A-Za-z]+ consultation [^\n]*; unaltered output -->")
+# Recovered consultation records prepend a single provenance comment line before the external output
+# (AGENTS.md, external model consultation law), so their quoted SESSION headings are exempt for the same reason.
+_RECOVERED_CONSULTATION = re.compile(
+    r"\A<!-- RECOVERED (?:COMPLETE|PARTIAL) \d{4}-\d{2}-\d{2} from [^\n]* -->"
+)
 
 
 def test_exactly_one_session_start_and_session_close_heading_outside_history():
     start_hits, close_hits = [], []
     for path in _repo_text_files():
         text = path.read_text(encoding="utf-8", errors="ignore")
-        if _UNALTERED_CONSULTATION.match(text):
+        if _UNALTERED_CONSULTATION.match(text) or _RECOVERED_CONSULTATION.match(text):
             continue
         if _SESSION_START_HEADING.search(text):
             start_hits.append(path)
@@ -225,6 +232,22 @@ def test_exactly_one_session_start_and_session_close_heading_outside_history():
     assert len(close_hits) == 1, f"expected exactly one SESSION CLOSE heading, found: {close_hits}"
     assert start_hits[0].name == "AI_START_HERE.md"
     assert close_hits[0].name == "AI_START_HERE.md"
+
+
+def test_normal_design_doc_with_session_start_heading_still_fails_gate(tmp_path, monkeypatch):
+    (tmp_path / "AI_START_HERE.md").write_text(
+        "# AI_START_HERE\n\n## SESSION START\n\n## SESSION CLOSE\n",
+        encoding="utf-8",
+    )
+    design_dir = tmp_path / "docs" / "design"
+    design_dir.mkdir(parents=True)
+    (design_dir / "NORMAL_DESIGN_DOC.md").write_text(
+        "# Normal Design Doc\n\n**Status:** DRAFT\n\n## SESSION START\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(sys.modules[__name__], "ROOT", tmp_path)
+    with pytest.raises(AssertionError, match="expected exactly one SESSION START heading"):
+        test_exactly_one_session_start_and_session_close_heading_outside_history()
 
 
 # --- AC-C2: no "Codex is ... final reviewer" sentence -----------------------
