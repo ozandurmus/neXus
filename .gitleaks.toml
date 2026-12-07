@@ -66,3 +66,12 @@ description = "SAML Java signatures (PrivateKey ..., X509Certificate) misread as
 targetRules = ["generic-api-key"]
 regexTarget = "match"
 regexes = ['''(?i)key, X509Certificate''']
+
+# Unaltered external consultation output (NEON, 2026-12-07): a diagram node label reads as key=value; no secret exists.
+# The file must stay byte-identical, so the exemption is by exact path and this one rule; review 2026-12-31.
+[[allowlists]]
+description = "False positive in external consultation output, module structure NEON, 2026-12-07; review 2026-12-31"
+targetRules = ["generic-api-key"]
+paths = [
+    '''^docs/design/PRODUCT_SUITE_ARCHITECTURE_NEON_2026_12_07\.md$''',
+]
