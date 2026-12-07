@@ -403,6 +403,20 @@ describe("the sidebar folds to icons (PO 2026-10-20)", () => {
     expect(nav()).toHaveAttribute("data-nav-layout", "folded");
   });
 
+  it("pins the fold at 1366 px (Option C): 1366 and 1440 start expanded, 1365 folded, every link and group keeps an aria-label", () => {
+    expect(EXPANDED_BY_DEFAULT_PX).toBe(1366);
+    for (const [width, layout] of [[1365, "folded"], [1366, "expanded"], [1440, "expanded"]] as const) {
+      window.localStorage.removeItem(FOLD_KEY);
+      viewport(width);
+      const view = rail("overview");
+      expect(nav()).toHaveAttribute("data-nav-layout", layout);
+      const unnamed = Array.from(nav().querySelectorAll("a, button")).filter((el) => !el.getAttribute("aria-label"));
+      expect(unnamed).toHaveLength(0);
+      view.unmount();
+    }
+    window.localStorage.removeItem(FOLD_KEY);
+  });
+
   it("renders the expanded sidebar when the browser store is unusable, and still folds for the visit", () => {
     viewport(1680);
     const store = Object.getOwnPropertyDescriptor(window, "localStorage")!;
