@@ -48,7 +48,7 @@ class EstatePrincipalColumnSchemaTest {
                 "jobs.diagnostic_viewed_by", "ha_pair_identity.recorded_by", "ldap_settings.updated_by",
                 "lifecycle_catalog.imported_by", "lifecycle_catalog_upload.uploaded_by", "local_auth_mode_settings.updated_by",
                 "local_password_policy_settings.updated_by", "log_detection_settings.updated_by", "log_finding.review_by",
-                "log_finding_suppression.created_by", "log_finding_suppression.revoked_by", "log_template_catalog.created_by",
+                "log_finding_suppression.created_by", "log_finding_suppression.revoked_by", "log_review_sample.created_by", "log_template_catalog.created_by",
                 "log_template_catalog.frozen_by", "management_endpoint_pan_cert_trust.authorized_by",
                 "management_endpoint_ssh_trust.authorized_by", "notification_routes.updated_by", "notification_settings.updated_by",
                 "packet_analysis_capture.uploaded_by", "packet_analysis_case.created_by", "packet_analysis_host_telemetry.aligned_by",

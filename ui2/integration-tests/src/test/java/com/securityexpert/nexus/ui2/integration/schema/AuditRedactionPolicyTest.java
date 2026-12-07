@@ -416,6 +416,13 @@ class AuditRedactionPolicyTest {
             "log_finding_suppression.suppression_id", "log_finding_suppression.rule_kind", "log_finding_suppression.rule_key",
             "log_finding_suppression.device_ids", "log_finding_suppression.created_at", "log_finding_suppression.expires_at",
             "log_finding_suppression.revoked_at",
+            // log_review_sample and log_review_label (V331): a sample's period, seed, counts, closed ordering key and shortfall
+            // sentence; a label is one of four words with its ids and time; the actors are tier-2 redacted
+            "log_review_sample.sample_id", "log_review_sample.period_from", "log_review_sample.period_to", "log_review_sample.seed",
+            "log_review_sample.ordering_rule", "log_review_sample.pool_size", "log_review_sample.created_at",
+            "log_review_sample.item_count", "log_review_sample.shortfall_note",
+            "log_review_label.label_id", "log_review_label.sample_id", "log_review_label.finding_id", "log_review_label.label",
+            "log_review_label.labelled_at",
             // rou_ledger_upload and rou_ledger_gateway_alias (V286): ids, scope, dates, closed words, counts and opaque device ids;
             // the query label, digest, actors and the gateway log value are tier-2 redacted
             "rou_ledger_upload.upload_id", "rou_ledger_upload.scope", "rou_ledger_upload.day", "rou_ledger_upload.gateway_set",
@@ -936,6 +943,7 @@ class AuditRedactionPolicyTest {
             "advisory_fix_rule_decision.note", 2, "advisory_fix_rule_decision.actor", 2,
             "log_finding_suppression.reason", 2, "log_finding_suppression.revoke_reason", 2,
             "log_finding_suppression.created_by", 2, "log_finding_suppression.revoked_by", 2,
+            "log_review_sample.created_by", 2, "log_review_label.labeller", 2,
             // V304: the cohort scope's closed words, classified in the policy (tier 2) rather than in the presentation register
             "log_finding_suppression.scope", 2, "log_finding_suppression.cohort_vendor", 2, "log_finding_suppression.cohort_source_key", 2,
             "rou_ledger_upload.query_version", 2, "rou_ledger_upload.digest_sha256", 2, "rou_ledger_upload.uploader", 2,

@@ -362,6 +362,15 @@
       "note": ""
     },
     {
+      "id": "log_detection_p1_shadow_validation__review_sample_precision_proxy",
+      "category": "engineering",
+      "title": "Log detection: stratified review sample, two labellers and the precision proxy against the targets (design 6.2 items 5 and 6)",
+      "status": "done",
+      "priority": "P1",
+      "target": "docs/design/LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 6.2",
+      "note": ""
+    },
+    {
       "id": "failover_controlled_execution__run_release_incident_fgt_pan",
       "category": "engineering",
       "title": "Failover run view: security_admin can release the incident of a stopped FortiGate or Palo Alto run from the run itself; FortiGate check 6 says why it is not evaluated",

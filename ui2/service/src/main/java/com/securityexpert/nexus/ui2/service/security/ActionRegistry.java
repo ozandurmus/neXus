@@ -106,6 +106,10 @@ public final class ActionRegistry {
     public static final String EVENT_TRIGGER_RECEIVER_LIMITS_SET = "event_trigger_receiver_limits_set";
     /** Event trigger (PO rule 2026-12-02 01:00): sets how many days the hourly receiver counters are kept, 14 to 90 ({@code PUT /api/v2/event-trigger/counter-retention}); security_admin, audited, never aiview. */
     public static final String EVENT_TRIGGER_COUNTER_RETENTION_SET = "event_trigger_counter_retention_set";
+    /** Log detection engine (design section 6.2 item 5): draws the stratified review sample of findings; security_admin, audited, never aiview. */
+    public static final String LOG_REVIEW_SAMPLE_DRAW = "log_review_sample_draw";
+    /** Log detection engine (design section 6.2 item 5): labels one item of a review sample as the caller; operation_admin and security_admin, audited, never aiview. */
+    public static final String LOG_REVIEW_SAMPLE_LABEL = "log_review_sample_label";
     /** Administration > SNMP polling ({@code GET /api/v2/config/snmp-polling}); security_admin; aiview masked read-only via UI2_AIVIEW_READONLY_ADMIN. */
     public static final String SNMP_POLLING_SETTINGS_READ = "snmp_polling_settings_read";
     /** Writes SNMP polling settings ({@code PUT /api/v2/config/snmp-polling}); security_admin, never aiview. */
@@ -504,6 +508,9 @@ public final class ActionRegistry {
         register(new ActionDescriptor(EVENT_TRIGGER_KILL_SWITCH_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(EVENT_TRIGGER_RECEIVER_LIMITS_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(EVENT_TRIGGER_COUNTER_RETENTION_SET, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(LOG_REVIEW_SAMPLE_DRAW, true, Optional.of(RoleToken.SECURITY_ADMIN)));
+        register(new ActionDescriptor(LOG_REVIEW_SAMPLE_LABEL, true, Optional.of(RoleToken.OPERATION_ADMIN),
+                java.util.Set.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_LOG_SETTINGS_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11): security_admin, like the credentials.

@@ -181,6 +181,74 @@ class LogFindingSecurityRouteTest {
         assertEquals(403, response.getStatus());
     }
 
+    // ------------------------------------------------------------ the review sample (design section 6.2 items 5 and 6)
+
+    private static final String SAMPLES = BASE + "/review-samples";
+    private static final String SAMPLE_ID = "00000000-0000-0000-0000-000000000001";
+
+    @Test
+    void reviewSampleActionsAndRoutesMapAsTheDesignSays() throws Exception {
+        var registry = new ActionRegistry();
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN), registry.find(ActionRegistry.LOG_REVIEW_SAMPLE_DRAW).orElseThrow().requiredRoleTokens());
+        assertEquals(Set.of(RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
+                registry.find(ActionRegistry.LOG_REVIEW_SAMPLE_LABEL).orElseThrow().requiredRoleTokens());
+        var interceptor = new GateChainInterceptor(null, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE);
+        var method = GateChainInterceptor.class.getDeclaredMethod("actionIdFor", String.class, String.class);
+        method.setAccessible(true);
+        assertEquals(ActionRegistry.SYSTEM_LOG_READ, method.invoke(interceptor, "GET", SAMPLES));
+        assertEquals(ActionRegistry.SYSTEM_LOG_READ, method.invoke(interceptor, "GET", SAMPLES + "/" + SAMPLE_ID));
+        assertEquals(ActionRegistry.SYSTEM_LOG_READ, method.invoke(interceptor, "GET", SAMPLES + "/" + SAMPLE_ID + "/result"));
+        assertEquals(ActionRegistry.LOG_REVIEW_SAMPLE_DRAW, method.invoke(interceptor, "POST", SAMPLES));
+        assertEquals(ActionRegistry.LOG_REVIEW_SAMPLE_LABEL, method.invoke(interceptor, "PUT", SAMPLES + "/" + SAMPLE_ID + "/label"));
+        // nothing else resolves: no delete, no put on the collection, no post on one sample
+        assertNull(method.invoke(interceptor, "DELETE", SAMPLES + "/" + SAMPLE_ID));
+        assertNull(method.invoke(interceptor, "PUT", SAMPLES));
+        assertNull(method.invoke(interceptor, "POST", SAMPLES + "/" + SAMPLE_ID));
+        assertNull(method.invoke(interceptor, "PUT", SAMPLES + "/" + SAMPLE_ID + "/items/" + "a".repeat(32) + "/label"));
+    }
+
+    @Test
+    void onlySecurityAdminMayDrawAndOperationAdminAndAboveMayLabelAndNeverAiviewNorAMachineSession() throws Exception {
+        String label = SAMPLES + "/" + SAMPLE_ID + "/label";
+        assertTrue(interceptor(RoleToken.SECURITY_ADMIN, false).preHandle(request("POST", SAMPLES), new MockHttpServletResponse(), new Object()));
+        for (String role : new String[] {RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN,
+                RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN}) {
+            var response = new MockHttpServletResponse();
+            assertFalse(interceptor(role, false).preHandle(request("POST", SAMPLES), response, new Object()), "draw " + role);
+            assertEquals(403, response.getStatus(), "draw " + role);
+        }
+        for (String role : new String[] {RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN}) {
+            assertTrue(interceptor(role, false).preHandle(request("PUT", label), new MockHttpServletResponse(), new Object()), "label " + role);
+        }
+        for (String role : new String[] {RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN, RoleToken.BACKUP_ADMIN,
+                RoleToken.COMPLIANCE_ADMIN}) {
+            var response = new MockHttpServletResponse();
+            assertFalse(interceptor(role, false).preHandle(request("PUT", label), response, new Object()), "label " + role);
+            assertEquals(403, response.getStatus(), "label " + role);
+        }
+        for (String[] write : new String[][] {{"POST", SAMPLES}, {"PUT", label}}) {
+            var aiview = new MockHttpServletResponse();
+            assertFalse(interceptor(RoleToken.REPLAY_VIEWER, true).preHandle(request(write[0], write[1]), aiview, new Object()), "aiview " + write[1]);
+            assertEquals(403, aiview.getStatus());
+            var machine = new MockHttpServletResponse();
+            assertFalse(interceptor(RoleToken.SECURITY_ADMIN, true).preHandle(request(write[0], write[1]), machine, new Object()), "machine " + write[1]);
+            assertTrue(machine.getContentAsString().contains("MACHINE_SESSION_READ_ONLY"), machine.getContentAsString());
+        }
+    }
+
+    @Test
+    void theReviewSampleReadsAreOpenToOperatorAndAboveAndAiviewAndRefuseTheOtherRoles() throws Exception {
+        for (String path : new String[] {SAMPLES, SAMPLES + "/" + SAMPLE_ID, SAMPLES + "/" + SAMPLE_ID + "/result"}) {
+            for (String role : new String[] {RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN, RoleToken.REPLAY_VIEWER}) {
+                assertTrue(interceptor(role, role.equals(RoleToken.REPLAY_VIEWER)).preHandle(request(path), new MockHttpServletResponse(),
+                        new Object()), role + " " + path);
+            }
+            var response = new MockHttpServletResponse();
+            assertFalse(interceptor(RoleToken.VIEWER, false).preHandle(request(path), response, new Object()), path);
+            assertEquals(403, response.getStatus());
+        }
+    }
+
     private static GateChainInterceptor interceptor(String role, boolean machine) {
         Instant now = Instant.now();
         var sessions = mock(SessionRepository.class);
