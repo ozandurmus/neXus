@@ -6,7 +6,7 @@ export { m3 };
  * The neXus design language, Phase 3.1 (UI product review 2026-10-18 §6; `docs/design/UI_DESIGN_LANGUAGE.md`).
  * Everything a screen may pick from lives here: five type steps, a spacing scale, three radii, the colour-role table
  * and the two density modes. A screen never invents a sixth font size or a colour outside the role table; the
- * vendor identity swatches (`m3.cp`, `m3.vsx`, `m3.pan`) are identity, not state, and stay in `m3Theme`.
+ * vendor identity swatches (`m3.cp`, `m3.vsx`, `m3.pan`, `m3.asa`, `m3.ftnt`) are identity, not state, and stay in `m3Theme`.
  */
 
 // -------------------------------------------------------------------------------------------------------------------

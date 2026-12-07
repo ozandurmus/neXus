@@ -1,3 +1,4 @@
+import { severitySx } from "../shell/severity";
 import { Fragment, type ReactNode, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { ComplianceGuidance, observedValue } from "./ComplianceGuidance";
 import { PRODUCT_NAME } from "../brand/product";
@@ -201,11 +202,7 @@ function StripStat({ label, value, unit, help, children }: { readonly label: str
   );
 }
 
-const SEVERITY_SX = (severity: string) => ({
-  fontWeight: 600, fontSize: 11, height: 22,
-  bgcolor: severity === "CRITICAL" ? m3.errorContainer : severity === "HIGH" ? m3.attentionContainer : severity === "MEDIUM" ? m3.warningContainer : m3.scHigh,
-  color: severity === "CRITICAL" ? m3.onErrorContainer : severity === "HIGH" ? m3.onAttentionContainer : severity === "MEDIUM" ? m3.onWarningContainer : m3.onSurfaceVar,
-});
+const SEVERITY_SX = (severity: string) => ({ fontWeight: 600, fontSize: 11, height: 22, ...severitySx(severity) });
 
 const pctOrNull = (n: number | undefined | null) => (n === undefined || n === null ? null : `${n}%`);
 
@@ -892,21 +889,7 @@ function ComplianceClassic({ layoutToggle }: { readonly layoutToggle: ReactNode 
             <Stack direction="row" spacing={1.5} alignItems="center">
               <Chip
                 label={selectedControl.severity}
-                sx={{
-                  fontWeight: 600,
-                  bgcolor:
-                    selectedControl.severity === "CRITICAL"
-                      ? m3.errorContainer
-                      : selectedControl.severity === "HIGH"
-                      ? m3.attentionContainer
-                      : m3.warningContainer,
-                  color:
-                    selectedControl.severity === "CRITICAL"
-                      ? m3.onErrorContainer
-                      : selectedControl.severity === "HIGH"
-                      ? m3.onAttentionContainer
-                      : m3.onWarningContainer,
-                }}
+                sx={SEVERITY_SX(selectedControl.severity)}
               />
               <Chip
                 title={selectedControl.status}

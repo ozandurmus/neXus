@@ -1,3 +1,4 @@
+import { severitySx, severityTone } from "../shell/severity";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Checkbox, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from "@mui/material";
 import { relativeAge, formatTime, formatStamp, DISPLAY_TZ, DISPLAY_TZ_LABEL } from "../shell/time";
@@ -103,7 +104,7 @@ export function actionWord(action: string) {
   const spaced = action.replace(/-/g, " ").replace(/\bnat\b/i, "NAT");
   return spaced.charAt(0).toUpperCase() + spaced.slice(1);
 }
-function actionColor(action: string) { const tone = actionTone(action); return tone === "allow" ? m3.goodInk : m3.onSurfaceVar; }
+function actionColor(action: string) { const tone = actionTone(action); return m3.onSurfaceVar; }
 function actionGlyph(action: string) { return allowAction.test(action) ? "✓" : /reject|reset/i.test(action) ? "⊘" : /^(deny|drop|block)$/i.test(action) ? "✕" : natAction.test(action) ? "⇄" : "?"; }
 
 /* ---------------------------------------------------------------------------------------------------------------------
@@ -473,7 +474,7 @@ export function RuleMetrics({ rule, openRuleId, openHygiene, now = new Date(), v
       <Typography component="span" sx={cardTitle}>Permissiveness</Typography>
       <Typography sx={{ ...big, color: permissivenessColor(permissive.level) }}>{permissive.word}</Typography>
       <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, my: 0.5 }}>{permissive.known ? "Why this level" : "UNKNOWN because"}{rule.permissiveness?.score !== undefined ? ` · score ${rule.permissiveness.score}` : ""}</Typography>
-      <ReasonChips reasons={permissive.reasons} tone={permissive.level === "High" ? "bad" : permissive.level === "Medium" ? "warn" : "neutral"} />
+      <ReasonChips reasons={permissive.reasons} tone={severityTone(permissive.level) as "bad" | "warn" | "neutral"} />
     </Box></Tooltip>
     <Tooltip title={rule.hygiene?.shadowReason ?? "Stored-snapshot analysis"}><Box sx={cardSx} data-shadow-status={rule.hygiene?.shadowStatus ?? "UNKNOWN"}>
       <Typography component="span" sx={cardTitle}>Hygiene</Typography>
@@ -550,13 +551,12 @@ export function unknownFlagWords(hygiene: PolicyHygieneAssessment | undefined): 
   return null;
 }
 function Badge({ badge, onOpen }: { badge: HygieneBadge; onOpen?: (findingClass: string) => void }) {
-  const [bg, fg] = badge.severity === "HIGH" ? [m3.errorContainer, m3.onErrorContainer] : badge.severity === "MEDIUM" ? [m3.warningContainer, m3.onWarningContainer]
-    : badge.severity === "LOW" ? [m3.sc, m3.onSurface] : [m3.scLow, m3.neutralInk];
   const unknown = badge.severity === "UNKNOWN";
+  const look = unknown ? { bgcolor: m3.scLow, color: m3.neutralInk, border: `1px solid ${m3.outline}` } : severitySx(badge.severity);
   const title = `${unknown ? "UNKNOWN because" : `${badge.severity} ·`} ${badge.tip}${onOpen ? " · Open in Hygiene" : ""}`;
   return <Box component={onOpen ? "button" : "span"} type={onOpen ? "button" : undefined} onClick={onOpen ? () => onOpen(badge.key) : undefined} title={title} data-hygiene={badge.key}
     sx={{ display: "inline-flex", alignItems: "center", height: 20, px: 0.75, borderRadius: "6px", fontSize: 11, fontWeight: 600, lineHeight: 1, flex: "none", font: "inherit",
-      bgcolor: bg, color: fg, border: `1px solid ${unknown ? m3.outline : "transparent"}`, cursor: onOpen ? "pointer" : undefined,
+      ...look, cursor: onOpen ? "pointer" : undefined,
       // The product's UNKNOWN hatch (design language, status pill): a flag that makes no claim is not drawn like a finding.
       ...(unknown ? { backgroundImage: UNKNOWN_HATCH } : {}),
       "&:hover": onOpen ? { borderColor: m3.primary } : undefined, "&:focus-visible": { outline: `2px solid ${m3.primary}` } }}>{badge.label}</Box>;

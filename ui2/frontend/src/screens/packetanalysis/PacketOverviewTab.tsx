@@ -1,3 +1,4 @@
+import { SeverityPill } from "../../shell/severity";
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -116,13 +117,6 @@ const HEALTH_TONE: Record<string, Tone> = {
   minor: "attn",
   degraded: "bad",
   unknown: "neutral",
-};
-
-const SEVERITY_TONE: Record<string, Tone> = {
-  high: "bad",
-  critical: "bad",
-  medium: "attn",
-  low: "neutral",
 };
 
 export function InvestigationResultCard({
@@ -378,11 +372,7 @@ export function RankedFindingsAndSegments({
                         }}
                       >
                         <Stack direction="row" spacing={1.5} alignItems="center" sx={{ flexWrap: "wrap", gap: 1 }}>
-                          <StatusChip
-                            tone={SEVERITY_TONE[f.severity] ?? "neutral"}
-                            label={f.type.replaceAll("_", " ")}
-                            dense
-                          />
+                          <SeverityPill severity={f.severity} label={f.type.replaceAll("_", " ")} dense />
                           <Box>
                             <Typography variant="body2" sx={{ fontWeight: 600 }}>
                               {f.headline ?? f.summary}

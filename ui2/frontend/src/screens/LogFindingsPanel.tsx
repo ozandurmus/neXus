@@ -1,3 +1,4 @@
+import { SeverityPill } from "../shell/severity";
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
@@ -69,7 +70,7 @@ function FindingCard({ finding, onAcknowledged, clusterMember, mayWrite = false 
   return (
     <Box id={`log-finding-${finding.finding_id}`} data-finding={finding.finding_id} data-severity={finding.severity} data-layer={finding.layer} sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 2, p: 1.5 }}>
       <Stack direction="row" spacing={1} alignItems="center" flexWrap="wrap" useFlexGap>
-        <StatusChip tone={severityTone(finding.severity)} label={finding.severity} dense title={severityRuleWord(finding.severity_rule)} />
+        <SeverityPill severity={finding.severity} dense title={severityRuleWord(finding.severity_rule)} />
         {kinds.map((k) => <StatusChip key={k} tone="neutral" label={k} dense title={layerBKindWord(k)} />)}
         <Typography sx={{ fontFamily: MONO, fontWeight: 650, fontSize: 13.5 }}>{findingTitle(finding)}</Typography>
         <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>{sourceLabel(finding.source_key)}</Typography>
