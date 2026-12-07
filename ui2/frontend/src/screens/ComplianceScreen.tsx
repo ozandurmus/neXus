@@ -81,7 +81,7 @@ import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { Icon } from "../shell/Icon";
 import { M3Button } from "../shell/M3Widgets";
 import { StackedBar, STATUS } from "../shell/Charts";
-import { StatePanel, isRestricted } from "../shell/States";
+import { StatePanel, VendorBadge, isRestricted } from "../shell/States";
 import { formatUtc } from "../shell/time";
 import { Presented } from "../shell/PresentedText";
 import { FINANCIAL_BASELINE_NOTICE } from "../shell/frameworkNotice";
@@ -553,7 +553,7 @@ function ComplianceClassic({ layoutToggle }: { readonly layoutToggle: ReactNode 
           ) : c.pass_count + c.fail_count === 0 && c.data_unavailable_count > 0 ? (
             <Typography sx={{ fontSize: 13, color: m3.neutralInk }}>No evidence on {c.data_unavailable_count}</Typography>
           ) : (
-            <Typography sx={{ fontSize: 13, fontWeight: c.fail_count > 0 ? 700 : 400, color: c.fail_count > 0 ? m3.criticalInk : m3.onSurface }}>
+            <Typography sx={{ fontSize: 13, fontWeight: c.fail_count > 0 ? 700 : 400, color: m3.onSurface }}>
               {c.fail_count} / {c.target_device_count} fail
             </Typography>
           )}
@@ -800,7 +800,7 @@ function ComplianceClassic({ layoutToggle }: { readonly layoutToggle: ReactNode 
                   <TableRow key={f.device_id} hover data-device-id={f.device_id} sx={{ cursor: "pointer" }}
                     onClick={() => { setDeviceParam(f.device_id); writeUrlParams({ device: f.device_id, view: null }, "push"); setView("controls"); }}>
                     <TableCell sx={{ fontWeight: 600 }}>{f.hostname ?? "name UNKNOWN"}</TableCell>
-                    <TableCell>{vendorLabel(f.vendor)}</TableCell>
+                    <TableCell><VendorBadge vendor={f.vendor} size={22} fullName /></TableCell>
                     <TableCell>
                       <Chip size="small" label={f.status === "FAIL" ? "Failing" : f.status === "PASS" ? "Passing" : "No evidence"}
                         title={f.status === "DATA_UNAVAILABLE" ? "No check could be judged on this firewall; it is not compliant and not failing." : undefined}
@@ -846,7 +846,7 @@ function ComplianceClassic({ layoutToggle }: { readonly layoutToggle: ReactNode 
                   <TableCell align="right">{f.checks}</TableCell>
                   <TableCell><CheckBar pass={f.pass} fail={f.fail} gap={f.unavailable} width={200} /></TableCell>
                   <TableCell align="right">{f.checks > 0 ? `${Math.round((100 * (f.pass + f.fail)) / f.checks)}%` : "UNKNOWN"}</TableCell>
-                  <TableCell align="right" sx={{ fontWeight: 600, color: f.fail > 0 ? m3.criticalInk : m3.onSurfaceVar }}>{f.fail}</TableCell>
+                  <TableCell align="right" sx={{ fontWeight: 600, color: f.fail > 0 ? m3.onSurface : m3.onSurfaceVar }}>{f.fail}</TableCell>
                 </TableRow>
               ))}
             </TableBody>

@@ -93,6 +93,9 @@ describe("Overview -- what to look at today (OVERVIEW_ATTENTION_LIST_DESIGN_2026
     expect(links[0]).toHaveAttribute("href", "?screen=backups&artefact=none");
     // the header keeps the populated-data line the e2e suite reads (e2e/screens.spec.ts)
     expect(screen.getByText(/Estate assurance · [1-9]\d* (enrolled )?devices/)).toBeInTheDocument();
+    // freshness chip dot is neutral for a fresh age (never green)
+    const freshnessButton = screen.getByRole("button", { name: /Latest data/ });
+    expect(freshnessButton.querySelector("[data-freshness-dot]")).toHaveAttribute("data-freshness-dot", "neutral");
     // the fleet strip leads, then the list, then the framework bars
     const fleet = screen.getByTestId("fleet-summary");
     expect(fleet.compareDocumentPosition(list) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

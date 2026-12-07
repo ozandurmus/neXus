@@ -1,5 +1,5 @@
 import { JobButton, jobWindowUsable, useJobWindow } from "../shell/JobWindow";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { SelectField } from "../shell/SelectField";
 import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
 import { ScreenRoot, EmptyPanel } from "../shell/ScreenLayout";
@@ -291,14 +291,14 @@ export function oldestCollectedAt(policies: readonly Pick<PolicyMetadata, "colle
   return stamps.length ? new Date(Math.min(...stamps)).toISOString() : undefined;
 }
 /**
- * The tree's snapshot dot, coloured by the snapshot's age against the refresh schedule (green within a day, amber past
- * it, red past a week, grey without a collection time) instead of a fixed green that read "current" on a month-old
- * snapshot. The accessible name carries the state; the hover carries the collected sentence.
+ * The tree's snapshot dot, coloured by the snapshot's age against the refresh schedule (neutral within a day, amber past
+ * it, grey without a collection time) instead of a fixed green that read "current" on an age. The accessible name
+ * carries the state; the hover carries the collected sentence.
  */
 export function snapshotDot(collectedAt: string | null | undefined, now: Date): { color: string; state: FreshnessState; label: string; title: string } {
   const fresh = snapshotFreshness(collectedAt, now);
   const word = fresh.state === "fresh" ? "current" : fresh.state === "stale" ? "older than a day" : fresh.state === "old" ? "older than a week" : "age unknown";
-  return { color: freshnessColor(fresh.state) ?? m3.success, state: fresh.state, label: `Stored snapshot · ${word}`, title: fresh.label };
+  return { color: freshnessColor(fresh.state) ?? m3.neutralInk, state: fresh.state, label: `Stored snapshot · ${word}`, title: fresh.label };
 }
 /** The container table's columns and their share of the width at 1440; the two count columns keep their whole header. */
 const CONTAINER_COLUMNS: ReadonlyArray<readonly [string, string]> = [
@@ -331,8 +331,14 @@ function ContainerSummaryTable({ rows, sourceCount, now, open }: { rows: Contain
               {/* Installation as a column with its status (UI review 2026-11-05, C2): what the management server reports per
                   target, in one line; a target it made no claim about is "not reported", never a fault of the target. */}
               <TableCell>{(() => { const status = installationSummary(row.vendor, row.syncStates ?? []);
-                return <LazyTooltip title={status.reason}><Box component="span" data-installation={status.tone}
-                  sx={{ color: status.tone === "warn" ? m3.warning : status.tone === "good" ? m3.success : m3.onSurfaceVar, fontWeight: status.tone === "warn" ? 600 : undefined }}>{status.text}</Box></LazyTooltip>; })()}</TableCell>
+                return <LazyTooltip title={status.reason}><Box component="span" data-installation={status.tone} sx={{ color: m3.onSurfaceVar }}>
+                  {status.text.split(" · ").map((part, idx) => {
+                    const outMatch = /^(\d+\s+)(out of sync)$/i.exec(part);
+                    return <Fragment key={idx}>{idx > 0 ? " · " : ""}{outMatch
+                      ? <>{outMatch[1]}<Box component="span" data-installation-word="out-of-sync" sx={{ color: m3.warningInk, fontWeight: 600 }}>{outMatch[2]}</Box></>
+                      : part}</Fragment>;
+                  })}
+                </Box></LazyTooltip>; })()}</TableCell>
               {/* The age in freshness ink: a snapshot the refresh has not touched for a day, or a week, is visible before it is opened. */}
               <TableCell title={row.collectedAt ? `${row.collectedAt} · ${fresh.reason}` : undefined}>
                 <Box component="span" data-freshness={fresh.state} sx={{ color: freshnessColor(fresh.state), fontWeight: fresh.state === "old" ? 600 : undefined }}>

@@ -1,13 +1,15 @@
+import { m3 } from "../theme/m3Theme";
 import type { StateRole } from "../theme/tokens";
 import { STATUS } from "./Charts";
 
 /**
- * The product's one data-freshness scale (UI review 2026-11-05, B1; Argon R-01, Fable F-3). Every freshness pill, chip,
- * dot, bucket and banner takes its thresholds and colours from here, so the same age has the same colour on every screen.
+ * The product's one data-freshness scale (UI review 2026-11-05, B1; updated 2026-12-07 colour law). Every freshness
+ * pill, chip, dot, bucket and banner takes its thresholds and colours from here, so the same age has the same colour
+ * on every screen.
  *
- *   fresh    under 24 h            green   (`ok`)
+ *   fresh    under 24 h            neutral (`neutral`) — ages are never green
  *   ageing   24 h up to 72 h       amber   (`warn`)
- *   stale    over 72 h             red     (`bad`)
+ *   stale    over 72 h             amber   (`warn`) — stale is warn, never a red fault
  *   unknown  no read on record     grey    (`unknown`) -- never fresh, never zero
  *
  * The bucket edges are the server's (`OverviewService.inventoryAge`: `age < 1 d`, `age <= 3 d`, else older), so the
@@ -33,18 +35,18 @@ export const FRESHNESS_LABEL: Readonly<Record<FreshnessLevel, string>> = {
 };
 
 export const FRESHNESS_ROLE: Readonly<Record<FreshnessLevel, StateRole>> = {
-  fresh: "ok",
+  fresh: "neutral",
   ageing: "warn",
-  stale: "bad",
+  stale: "warn",
   unknown: "unknown",
 };
 
-/** The chart colour of each level (dots, donut slices, bars). */
+/** The chart colour of each level (dots, donut slices, bars): fresh neutral, ageing/stale warn (never red), never read light neutral. */
 export const FRESHNESS_COLOR: Readonly<Record<FreshnessLevel, string>> = {
-  fresh: STATUS.good,
+  fresh: m3.neutralInk,
   ageing: STATUS.warning,
-  stale: STATUS.critical,
-  unknown: STATUS.neutral,
+  stale: m3.warningInk,
+  unknown: m3.scHighest,
 };
 
 /** The level of an age in milliseconds; null (no read, unparseable time) is `unknown`. */

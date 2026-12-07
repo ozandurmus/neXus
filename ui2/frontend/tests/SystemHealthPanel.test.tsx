@@ -93,9 +93,13 @@ describe("SystemHealthPanel", () => {
     expect(screen.getByTestId("health-rules").textContent).toContain("cpwd-restart-v1 (PROVISIONAL)");
     expect(screen.getByTestId("health-rules").textContent).toContain("CRITICAL › ATTENTION › UNKNOWN › NORMAL");
 
-    // The hot row: state word with its reason on hover, the sparkline with words, restarts as a warn pill, crash as a bad pill.
+    // The hot row: Critical uses the filled severity pill, sparkline is neutral ink, restarts as a warn pill, crash as a bad pill.
     const hot = rows[0];
-    expect(within(hot).getByText("Critical")).toBeInTheDocument();
+    const critPill = within(hot).getByText("Critical");
+    expect(critPill).toBeInTheDocument();
+    expect(critPill).toHaveAttribute("data-severity", "CRITICAL");
+    expect(critPill).toHaveAttribute("data-emphasis", "filled");
+    expect(critPill).toHaveAttribute("data-pill", "bad");
     expect(within(hot).getByRole("img", { name: /CPU p95 over 7 days, 3 stored: 2026-10-17 90 %, 2026-10-18 91 %, 2026-10-19 92.4 %; threshold 85 %; 3 of 3 days over/ })).toBeInTheDocument();
     expect(within(hot).getByText("92 %")).toBeInTheDocument();
     expect(within(hot).getByText("4 in 1 h")).toBeInTheDocument();
@@ -120,6 +124,7 @@ describe("SystemHealthPanel", () => {
     const pan = rows[3];
     const panCells = within(pan).getAllByRole("cell").map((c) => c.textContent);
     expect(panCells[1]).toBe("Palo Alto");
+    expect(pan.querySelector('[data-vendor="pan"]')).not.toBeNull();
     expect(panCells[3]).toBe("No source");
     expect(panCells[4]).toBe("No source");
     expect(panCells[6]).toBe("No source");

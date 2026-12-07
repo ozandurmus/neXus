@@ -100,12 +100,12 @@ describe("the fact words", () => {
     // a virtual system's unit never stands in for the cluster's own
     const vs = { ...summaryRow("NOT_READY"), unitId: "vs-13" };
     expect(readinessFact([vs, summaryRow("READY")], "CLS-ROMEO-01")?.label).toBe("Readiness Ready · 4 h ago");
-    // R-04 / B1: a Ready evaluation takes the one freshness scale's colour: amber 24-72 h, red over 72 h
+    // R-04 / B1 / 2026-12-07: a Ready evaluation takes the one freshness scale's colour: warn past 24 h (never red on an age)
     const staleReady = readinessFact([summaryRow("READY", ago(31 * H))], "CLS-ROMEO-01")!;
     expect(staleReady).toMatchObject({ label: "Readiness Ready · 31 h ago", tone: "warn", href: "?screen=operations&cluster_ref=CLS-ROMEO-01" });
     expect(staleReady.title).toContain("Stale (over 24 h)");
     const veryStale = readinessFact([summaryRow("READY", ago(80 * H))], "CLS-ROMEO-01")!;
-    expect(veryStale).toMatchObject({ tone: "bad" });
+    expect(veryStale).toMatchObject({ tone: "warn" });
     expect(veryStale.title).toContain("Stale (over 72 h)");
   });
 

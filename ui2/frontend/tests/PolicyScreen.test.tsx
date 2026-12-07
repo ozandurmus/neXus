@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
-import { m3Theme } from "../src/theme/m3Theme";
+import { m3, m3Theme } from "../src/theme/m3Theme";
 import { PolicyScreen, collectionOutcome, progress, csvCell, collectedLabel, sourceStatusLabel, collectionStalled, runningLabel, collectionSummaryLine, usageRequest, oldestCollectedAt, snapshotDot } from "../src/screens/PolicyScreen";
 import { PolicyRuleTable, RULE_ROW_HEIGHT } from "../src/screens/PolicyRuleViewer";
 import { loadErrorText } from "../e2e/safety";
@@ -522,7 +522,7 @@ it("keeps the snapshot age and its warning visible on every tab, stronger past a
 it.each([
   ["2026-10-30T11:00:00Z", "fresh", false, "Default"],
   ["2026-10-29T06:00:00Z", "stale", true, "Warning"],
-  ["2026-10-20T06:00:00Z", "old", true, "Error"],
+  ["2026-10-20T06:00:00Z", "old", true, "Warning"],
 ])("colours the snapshot chip by age (%s → %s)", async (collectedAt, state, warned, colour) => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-10-30T12:00:00Z") });
   mockFetch({ ...page, metadata: { ...metadata, collectedAt } });
@@ -563,7 +563,9 @@ it("colours the tree's snapshot dots by age: a container as its stalest package,
   // The helpers behind the dots: the oldest stamp wins, an unreadable one is "age unknown".
   expect(oldestCollectedAt([metadata, fresh])).toBe("2026-10-01T12:00:00.000Z"); expect(oldestCollectedAt([{ collectedAt: "" }])).toBeUndefined();
   expect(snapshotDot(undefined, new Date())).toMatchObject({ state: "unknown", label: "Stored snapshot · age unknown" });
-  expect(snapshotDot("2026-10-29T06:00:00Z", new Date("2026-10-30T12:00:00Z"))).toMatchObject({ state: "stale", label: "Stored snapshot · older than a day" });
+  expect(snapshotDot("2026-10-29T06:00:00Z", new Date("2026-10-30T12:00:00Z"))).toMatchObject({ state: "stale", label: "Stored snapshot · older than a day", color: m3.warningInk });
+  expect(snapshotDot("2026-10-01T12:00:00Z", new Date("2026-10-30T12:00:00Z"))).toMatchObject({ state: "old", color: m3.warningInk });
+  expect(snapshotDot("2026-10-30T10:00:00Z", new Date("2026-10-30T12:00:00Z"))).toMatchObject({ state: "fresh", color: m3.neutralInk });
 });
 it("reads the bulkhead's 503 POLICY_BUSY as a wait on the catalog and on the rules read", async () => {
   const busy = () => new Response(JSON.stringify({ error: "POLICY_BUSY" }), { status: 503, headers: { "Retry-After": "5" } });
@@ -581,7 +583,8 @@ it("reads the bulkhead's 503 POLICY_BUSY as a wait on the catalog and on the rul
 });
 it("inks the container table's last-collected age by freshness", async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true, now: new Date("2026-10-30T12:00:00Z") });
-  const stale = { ...metadata, id: "policy-2", containerId: "container-2", containerName: "DOM-TANGO-02", collectedAt: "2026-10-28T12:00:00Z" };
+  const stale = { ...metadata, id: "policy-2", containerId: "container-2", containerName: "DOM-TANGO-02", collectedAt: "2026-10-28T12:00:00Z",
+    targets: [{ deviceId: "d1", name: "FW-TANGO-01", context: "", syncStatus: "IN_SYNC" }, { deviceId: "d2", name: "FW-TANGO-02", context: "", syncStatus: "OUT_OF_SYNC" }] };
   vi.stubGlobal("fetch", vi.fn(async (input: string) => new Response(JSON.stringify(input === "/api/v2/policy/sources"
     ? { canCollect: false, sources: [{ sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN" }] } : { policies: [metadata, stale], devices: [] }), { status: 200 })));
   mount();
@@ -589,6 +592,8 @@ it("inks the container table's last-collected age by freshness", async () => {
   expect(rows[1].querySelector("[data-freshness]")).toHaveAttribute("data-freshness", "old");
   expect(rows[2].querySelector("[data-freshness]")).toHaveAttribute("data-freshness", "stale");
   expect(rows[2].querySelector("[data-freshness]")).toHaveTextContent("2 d ago");
+  expect(rows[2].querySelector("[data-installation]")).toHaveTextContent("1 in sync · 1 out of sync");
+  expect(rows[2].querySelector('[data-installation-word="out-of-sync"]')).toHaveTextContent("out of sync");
 });
 it("ends an empty rule response with an explicit failure", async () => {
   const fetch = mockFetch();

@@ -34,6 +34,13 @@ it("shows the date, counts by tool and severity and the high/medium table with a
   expect(within(table).getByText("CVE-2026-0001")).toBeInTheDocument();
   expect(within(table).getByText("registry/app: libfoo")).toBeInTheDocument();
   expect(within(table).getByText("Yes")).toBeInTheDocument();
+  const highPill = within(table).getByText("HIGH");
+  expect(highPill).toHaveAttribute("data-severity", "HIGH");
+  expect(highPill).toHaveAttribute("data-emphasis", "outlined");
+  expect(highPill).toHaveAttribute("data-pill", "bad");
+  const medPill = within(table).getByText("MEDIUM");
+  expect(medPill).toHaveAttribute("data-severity", "MEDIUM");
+  expect(medPill).toHaveAttribute("data-pill", "warn");
   expect(screen.queryByTestId("security-scan-mail-warning")).not.toBeInTheDocument();
   expect(screen.queryByTestId("security-scan-stale")).not.toBeInTheDocument();
 });

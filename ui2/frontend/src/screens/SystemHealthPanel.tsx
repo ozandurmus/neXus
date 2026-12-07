@@ -15,8 +15,9 @@ import { DataTable, type DataColumn } from "../shell/DataTable";
 import { KpiCard, KpiRow } from "../shell/KpiCard";
 import { M3Button } from "../shell/M3Widgets";
 import { PLANE_OPERATIONS, useRoleAllows } from "../shell/actionAccess";
-import { StatePanel, isRestricted } from "../shell/States";
+import { StatePanel, VendorBadge, isRestricted } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
+import { SeverityPill } from "../shell/severity";
 import { Timestamp } from "../shell/Timestamp";
 import { vendorLabel } from "../shell/presenters";
 import { formatStamp } from "../shell/time";
@@ -304,10 +305,14 @@ export function SystemHealthPanel({ now = new Date() }: { readonly now?: Date })
   const columns: ReadonlyArray<DataColumn<SystemHealthDevice>> = [
     { key: "device", header: "Device", width: 220, mono: true, title: (d) => `${deviceName(d)} · ${vendorLabel(d.vendor_hint)}${d.cluster_member_ref ? ` · ${d.cluster_member_ref}` : ""}`,
       render: (d) => <Box component="a" href={logsHref(d)} onClick={(e) => e.stopPropagation()} sx={{ color: m3.primary, textDecoration: "none", "&:hover": { textDecoration: "underline" } }}>{deviceName(d)}</Box> },
-    { key: "vendor", header: "Vendor", width: 96, render: (d) => vendorLabel(d.vendor_hint) },
+    { key: "vendor", header: "Vendor", width: 132, render: (d) => <VendorBadge vendor={d.vendor_hint} size={22} fullName /> },
     { key: "state", header: "State", width: 128, title: (d) => `${d.state}${d.state_reason ? ` · ${d.state_reason}` : ""}`,
-      render: (d) => <StatusPill tone={STATE_WORD[d.state].tone} word={STATE_WORD[d.state].word} dense fact="health-state"
-        title={d.state_reason ? `${reasonWords(d.state_reason) ?? d.state_reason} (${d.state_reason})` : undefined} /> },
+      render: (d) => {
+        const reason = d.state_reason ? `${reasonWords(d.state_reason) ?? d.state_reason} (${d.state_reason})` : undefined;
+        return d.state === "CRITICAL"
+          ? <SeverityPill severity="CRITICAL" label="Critical" dense fact="health-state" title={reason} />
+          : <StatusPill tone={STATE_WORD[d.state].tone} word={STATE_WORD[d.state].word} dense fact="health-state" title={reason} />;
+      } },
     { key: "cpu", header: `CPU p95 (${data.window_days} d)`, width: 220, title: (d) => sparklineWords(d, data.window_days),
       render: (d) => d.cpu.level === "NOT_APPLICABLE"
         ? <FactValue level="NOT_APPLICABLE" value="" />

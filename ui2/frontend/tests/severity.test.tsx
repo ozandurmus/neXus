@@ -34,16 +34,27 @@ describe("one severity mapping (D3)", () => {
   });
 });
 
-describe("vendor swatches (D5)", () => {
-  it("defines ASA and FortiGate swatches in both modes, distinct from cp/vsx/pan", () => {
+describe("vendor swatches (D5 / Lane K)", () => {
+  it("defines distinct swatches for CP, VSX, PAN, ASA, FortiGate, Radware, Blue Coat and Infoblox in both modes", () => {
     for (const t of [LIGHT, DARK]) {
-      const all = [t.cp, t.vsx, t.pan, t.asa, t.ftnt];
-      expect(new Set(all).size).toBe(5);
+      const all = [t.cp, t.vsx, t.pan, t.asa, t.ftnt, t.rdw, t.bc, t.ibx];
+      expect(new Set(all).size).toBe(8);
     }
   });
-  it("draws the ASA and FortiGate marker with their own swatch", () => {
-    const { container } = render(<><VendorBadge vendor="cisco_asa" /><VendorBadge vendor="fortinet" /></>);
-    const squares = container.querySelectorAll("span[aria-label] > span");
-    expect(squares.length).toBe(2);
+  it("draws ASA, FortiGate, Radware, Blue Coat and Infoblox markers with their own swatches and supports fullName", () => {
+    const { container } = render(
+      <>
+        <VendorBadge vendor="cisco_asa" />
+        <VendorBadge vendor="fortinet" />
+        <VendorBadge vendor="radware" />
+        <VendorBadge vendor="bluecoat" />
+        <VendorBadge vendor="infoblox" />
+        <VendorBadge vendor="CHECKPOINT" fullName />
+      </>,
+    );
+    const squares = container.querySelectorAll("[data-vendor-swatch]");
+    expect(squares.length).toBe(6);
+    expect([...squares].map((el) => el.getAttribute("data-vendor-swatch"))).toEqual(["asa", "ftnt", "rdw", "bc", "ibx", "cp"]);
+    expect(screen.getByText("Check Point")).toBeInTheDocument();
   });
 });

@@ -3,6 +3,7 @@ import { Alert, Box, Checkbox, MenuItem, Stack, Table, TableBody, TableCell, Tab
 import { getLifecycle, getDeviceLifecycle, type LifecycleDevice, type LifecycleLicense } from "../auth/adminApi";
 import { useFetchOnMount } from "../shell/useFetchOnMount";
 import { M3Button, M3Tabs } from "../shell/M3Widgets";
+import { VendorBadge } from "../shell/States";
 import { useTableSort, type SortColumn } from "../shell/tableSort";
 import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
 import { downloadText, toCsv } from "./DeviceShared";
@@ -165,11 +166,11 @@ function VulnerabilityCards({ summary, devices }: { summary: Record<string, numb
   const uncovered = devices.filter(d => d.vulnerabilities?.state === "NOT_COVERED").length;
   const age = figure("vuln_oldest_source_age_days");
   const cards: [key: string, label: string, value: string, color: string | undefined, note: string | undefined][] = [
-    ["vuln_devices_exploited", "Devices with an exploited advisory", text("vuln_devices_exploited"), (figure("vuln_devices_exploited") ?? 0) > 0 ? m3.criticalInk : undefined, evaluated],
-    ["vuln_devices_affected", "Devices affected by an advisory", text("vuln_devices_affected"), (figure("vuln_devices_affected") ?? 0) > 0 ? m3.warningInk : undefined, evaluated],
+    ["vuln_devices_exploited", "Devices with an exploited advisory", text("vuln_devices_exploited"), undefined, evaluated],
+    ["vuln_devices_affected", "Devices affected by an advisory", text("vuln_devices_affected"), undefined, evaluated],
     ["vuln_devices_not_evaluated", "Devices not evaluated", text("vuln_devices_not_evaluated"), undefined, uncovered ? `${uncovered} more without an advisory source` : undefined],
     ["vuln_oldest_source_age_days", "Oldest advisory source load", age === null ? "UNKNOWN" : age <= 0 ? "today" : `${age} d ago`,
-      age === null ? undefined : age > 30 ? m3.criticalInk : age > 7 ? m3.warningInk : undefined, undefined],
+      age === null ? undefined : age > 7 ? m3.warningInk : undefined, undefined],
   ];
   return <Stack direction="row" spacing={2} sx={{ flexWrap: "wrap", gap: 1 }} role="group" aria-label="Vulnerability summary">
     {cards.map(([key, label, value, color, note]) => <Box key={key} data-vulnerability-card={key} sx={{ p: 2, border: "1px solid", borderColor: "divider", borderRadius: 2 }}>
@@ -280,7 +281,7 @@ export function LifecycleScreen() {
       ) : <TableCell key={h}>{h}</TableCell>)}</TableRow></TableHead><TableBody>
         {visible.map(d => <Fragment key={d.device_id}><TableRow>{lifecycleCells(d).map((cell, i) => <TableCell key={i} sx={i === COL.vendor ? { whiteSpace: "nowrap" } : undefined}>
           {i === COL.licenses ? <Typography variant="body2" component="span" color={d.license_problem ? "error" : "text.primary"}>{cell}</Typography>
-            : i === COL.vendor ? vendorWords(d.vendor)
+            : i === COL.vendor ? <VendorBadge vendor={d.vendor} size={22} fullName />
             : i === COL.vulnerabilities ? <VulnerabilityCell v={d.vulnerabilities} />
             : i === COL.vulnScore ? <VulnScoreCell v={d.vulnerabilities} />
             : i === COL.livePatch ? (d.live_patch ? <>{d.live_patch.missing ? <Typography variant="body2" component="span" sx={{ color: "warning.main" }}>{livePatchBase(d)}</Typography> : livePatchBase(d)}{notActive(d) && <Typography variant="body2" component="span" sx={{ color: "warning.main" }}>{` · ${d.live_patch.ready} not active`}</Typography>}</> : cell)

@@ -8,7 +8,7 @@ import Typography from "@mui/material/Typography";
 import { MONO, m3 } from "../theme/m3Theme";
 import { RADIUS, ROLE_COLORS, TYPE, UNKNOWN_HATCH } from "../theme/tokens";
 import { Icon } from "./Icon";
-import { statusWord, vendorLabel } from "./presenters";
+import { statusWord, vendorBadgeKind, vendorLabel, type VendorBadgeKind } from "./presenters";
 import { Timestamp } from "./Timestamp";
 
 /**
@@ -126,20 +126,57 @@ export function vendorDisplayName(vendor: string | null | undefined): string {
 
 export type VendorKind = "check_point" | "palo_alto" | "vsx" | string | null | undefined;
 
+const VENDOR_CODE: Readonly<Record<VendorBadgeKind, string>> = {
+  cp: "CP",
+  pan: "PAN",
+  vsx: "VSX",
+  rdw: "RDW",
+  ibx: "IBX",
+  bc: "BC",
+  asa: "ASA",
+  ftnt: "FTNT",
+  pls: "PLS",
+  unknown: "?",
+};
+
+const VENDOR_SWATCH: Readonly<Record<VendorBadgeKind, string>> = {
+  cp: m3.cp,
+  pan: m3.pan,
+  vsx: m3.vsx,
+  asa: m3.asa,
+  ftnt: m3.ftnt,
+  rdw: m3.rdw,
+  bc: m3.bc,
+  ibx: m3.ibx,
+  pls: m3.outline,
+  unknown: m3.outline,
+};
+
+const VENDOR_NAME: Readonly<Record<Exclude<VendorBadgeKind, "unknown">, string>> = {
+  cp: "Check Point",
+  pan: "Palo Alto",
+  vsx: "Check Point VSX",
+  rdw: "Radware",
+  ibx: "Infoblox",
+  bc: "Blue Coat",
+  asa: "Cisco ASA",
+  ftnt: "Fortinet",
+  pls: "Pulse Secure",
+};
+
 /** The vendor monogram used on every screen: an outlined chip with an identity swatch; never a status colour. */
-export function VendorBadge({ vendor, vsx = false, size = 28 }: { readonly vendor: VendorKind; readonly vsx?: boolean; readonly size?: number }) {
-  const kind = vsx ? "vsx" : vendor === "check_point" ? "cp" : vendor === "palo_alto" ? "pan"
-    : vendor === "radware" ? "rdw" : vendor === "infoblox" ? "ibx" : vendor === "bluecoat" ? "bc" : vendor === "cisco_asa" ? "asa" : vendor === "fortinet" ? "ftnt" : vendor === "pulse_secure" ? "pls" : "unknown";
-  const label = kind === "cp" ? "CP" : kind === "pan" ? "PAN" : kind === "vsx" ? "VSX" : kind === "rdw" ? "RDW" : kind === "ibx" ? "IBX" : kind === "bc" ? "BC" : kind === "asa" ? "ASA" : kind === "ftnt" ? "FTNT" : kind === "pls" ? "PLS" : "?";
-  const swatch = kind === "cp" ? m3.cp : kind === "pan" ? m3.pan : kind === "vsx" ? m3.vsx : kind === "asa" ? m3.asa : kind === "ftnt" ? m3.ftnt : m3.outline;
-  const name = kind === "vsx" ? "Check Point VSX" : kind === "unknown" ? "Vendor UNKNOWN" : vendorDisplayName(vendor);
+export function VendorBadge({ vendor, vsx = false, size = 28, fullName = false }: { readonly vendor: VendorKind; readonly vsx?: boolean; readonly size?: number; readonly fullName?: boolean }) {
+  const kind = vendorBadgeKind(vendor, vsx);
+  const name = kind === "unknown" ? "Vendor UNKNOWN" : VENDOR_NAME[kind];
+  const label = fullName ? (kind === "unknown" ? vendorLabel(vendor) : name) : VENDOR_CODE[kind];
+  const swatch = VENDOR_SWATCH[kind];
   return (
     <LazyTooltip title={name}>
-      <Box component="span" aria-label={name}
+      <Box component="span" aria-label={name} data-vendor={kind}
         sx={{ display: "inline-flex", alignItems: "center", gap: 0.6, height: size * 0.82, px: 0.9, borderRadius: `${RADIUS.pill}px`,
-              border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLowest, fontSize: TYPE.label.fontSize, fontWeight: 700,
-              letterSpacing: "0.04em", color: m3.onSurface, flex: "none" }}>
-        <Box component="span" sx={{ width: 7, height: 7, borderRadius: "2px", bgcolor: swatch }} />
+              border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLowest, fontSize: TYPE.label.fontSize, fontWeight: fullName ? 500 : 700,
+              letterSpacing: fullName ? 0 : "0.04em", color: m3.onSurface, flex: "none", whiteSpace: "nowrap" }}>
+        <Box component="span" data-vendor-swatch={kind} sx={{ width: 7, height: 7, borderRadius: "2px", bgcolor: swatch, flexShrink: 0 }} />
         {label}
       </Box>
     </LazyTooltip>

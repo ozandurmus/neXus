@@ -89,8 +89,8 @@ export function reportedVersions(devices: readonly DeviceSummary[], vendor: stri
   return [...counts.entries()].map(([label, count]) => ({ label, count }));
 }
 
-/** The chart tone of a read time on the product's one freshness scale (B1, `shell/freshness.ts`). */
-const FRESHNESS_STATUS: Record<FreshnessLevel, keyof typeof STATUS> = { fresh: "good", ageing: "warning", stale: "critical", unknown: "neutral" };
+/** The chart tone of a read time on the product's one freshness scale: neutral when fresh, warn when ageing/stale (never green, never red). */
+const FRESHNESS_STATUS: Record<FreshnessLevel, keyof typeof STATUS> = { fresh: "neutral", ageing: "warning", stale: "warning", unknown: "neutral" };
 function ageTone(iso: string | null | undefined): keyof typeof STATUS {
   return FRESHNESS_STATUS[freshnessOf(iso)];
 }
@@ -128,7 +128,7 @@ function EvidenceDot({ label, chip, href }: { readonly label: string; readonly c
     <Tooltip title={chip?.at ? `${formatUtc(chip.at)} ${DISPLAY_TZ_LABEL}` : text}>
       <Link href={href} underline="none" sx={{ color: "inherit" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 0.75, px: 1.25, py: 0.4, borderRadius: "999px", border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLowest }}>
-          <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: STATUS[tone] }} />
+          <Box data-freshness-dot={tone} sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: STATUS[tone] }} />
           <Typography sx={{ fontSize: 12, color: m3.onSurfaceVar }}>{label}</Typography>
           <Typography sx={{ fontSize: 12, fontWeight: 600, color: m3.onSurface }}>{text}</Typography>
         </Box>
@@ -152,7 +152,7 @@ function FreshnessChip({ evidence: raw }: { readonly evidence: OverviewView["evi
       <Box component="button" type="button" aria-expanded={open} onClick={() => setOpen(!open)}
         sx={{ display: "flex", alignItems: "center", gap: 0.75, px: 1.25, py: 0.5, borderRadius: "999px", cursor: "pointer",
               border: `1px solid ${m3.outlineVar}`, bgcolor: m3.scLowest, color: m3.onSurface, font: "inherit" }}>
-        <Box sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: STATUS[tone] }} />
+        <Box data-freshness-dot={tone} sx={{ width: 8, height: 8, borderRadius: "50%", bgcolor: STATUS[tone] }} />
         <Typography sx={{ fontSize: 12, fontWeight: 600 }}>{label}</Typography>
         <Typography sx={{ fontSize: 11, color: m3.onSurfaceVar }}>{open ? "hide" : "details"}</Typography>
       </Box>
