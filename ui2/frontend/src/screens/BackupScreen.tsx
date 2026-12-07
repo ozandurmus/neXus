@@ -1077,8 +1077,8 @@ const HIDDEN = { position: "absolute", width: 1, height: 1, overflow: "hidden", 
 const ONE_LINE = { whiteSpace: "nowrap" } as const;
 /** The fleet table's columns and their share of the width (R3): percentages, so the table fills the card at 1440 and scrolls below 1100. */
 export const FLEET_COLUMNS: ReadonlyArray<readonly [string, string]> = [
-  ["Device", "14%"], ["Model · version", "11%"], ["Cluster", "12%"], ["Target", "8%"], ["Latest archive", "11%"], ["Size", "8%"],
-  ["Validation", "10%"], ["Deviation", "10%"], ["Latest attempt", "13%"], ["Actions", "3%"],
+  ["Device", "19%"], ["Model · version", "10%"], ["Cluster", "10%"], ["Target", "8%"], ["Latest archive", "10%"], ["Size", "8%"],
+  ["Validation", "9%"], ["Deviation", "10%"], ["Latest attempt", "12%"], ["Actions", "4%"],
 ];
 
 /** One fleet row: the enrolled device, the newest archive the store holds for it, and the time of its latest backup attempt once read. */
@@ -1153,10 +1153,10 @@ const FleetTableRow = memo(function FleetTableRow({ summary, item, id, latest, l
   const modelVersion = modelVersionText(summary);
   return (
     <TableRow hover>
-      <TableCell>
+      <TableCell sx={{ overflow: "visible !important", textOverflow: "clip !important" }}>
         <Box sx={{ display: "flex", alignItems: "center", gap: 1 }}>
           <VendorBadge vendor={vendor} size={24} />
-          <Typography title={name} sx={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name}</Typography>
+          <Typography title={name} sx={{ fontFamily: MONO, fontSize: 12.5, fontWeight: 600, whiteSpace: "nowrap", flexShrink: 0 }}>{name}</Typography>
         </Box>
       </TableCell>
       <TableCell sx={{ color: m3.onSurfaceVar, fontSize: 12 }} title={modelVersion}>{modelVersion}</TableCell>

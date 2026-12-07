@@ -260,7 +260,7 @@ export function DiagnosticPanel() {
           </TableRow></TableHead>
           <TableBody>{history.filter(row => !deviceId || row.targetDeviceId === deviceId).map(row => <TableRow key={row.jobId} hover>
             <TableCell sx={{ whiteSpace: "nowrap" }}><Stamp at={row.submittedAt} /></TableCell><TableCell><ActorCell actor={row.actor} /></TableCell>
-            {!deviceId && <TableCell>{row.target}</TableCell>}<TableCell sx={{ maxWidth: 400, overflowWrap: "anywhere" }}>{row.description ?? row.command}</TableCell>
+            {!deviceId && <TableCell sx={{ whiteSpace: "nowrap" }} title={row.target}>{row.target}</TableCell>}<TableCell sx={{ maxWidth: 400, overflowWrap: "anywhere" }}>{row.description ?? row.command}</TableCell>
             <TableCell><StatusChip state={row.state} /></TableCell><TableCell sx={{ whiteSpace: "nowrap" }}>{duration(row.durationMs)}</TableCell>
             <TableCell><Button disabled={busy} onClick={() => openRun(row.jobId)}>View</Button></TableCell>
           </TableRow>)}</TableBody>
