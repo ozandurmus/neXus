@@ -1,10 +1,10 @@
+import { RestrictedDropZone } from "../shell/RestrictedDropZone";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
   confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
   type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerReadiness, type RuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary, type RuleUsageLedgerUpload,
 } from "../auth/adminApi";
-import { ROLE_LOCK_LABEL } from "../shell/actionAccess";
 import { plural } from "../shell/plural";
 import { m3 } from "../theme/m3Theme";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, gzipPreviewText, isCsvName, isGzipName, parsePreview } from "./offlineCsv";
@@ -273,7 +273,7 @@ export function RuleUsageLedgerPanel({ policy, targets }: { policy: string; targ
           <Button variant="outlined" disabled={busy || !aliasValue || !aliasDevice} onClick={() => void confirmAlias()}>Confirm alias</Button>
         </Stack>
       </Box>}
-      {!summary.canManage ? <Typography variant="body2" sx={{ mt: 2, color: m3.onSurfaceVar }} data-ledger-locked>Upload a day · {ROLE_LOCK_LABEL}</Typography>
+      {!summary.canManage ? <Box data-ledger-locked><RestrictedDropZone label="Upload one day" title="Upload a day" /></Box>
         : <Box role="group" aria-label="Upload one day" sx={{ mt: 2 }}>
           <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center">
             <Button component="label" variant="outlined" disabled={busy}>Choose the files of one day<input aria-label="Daily CSV files" type="file" multiple accept=".csv,.csv.gz,text/csv" hidden

@@ -2,7 +2,6 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, FormControlLabel, Stack, Switch, TextField, Typography } from "@mui/material";
 
 import { getCutoverSettings, putCutoverSettings, type CutoverSettings, type CutoverSettingsInput } from "../../auth/adminApi";
-import { ROLE_LOCK_LABEL } from "../../shell/actionAccess";
 import { formatStamp } from "../../shell/time";
 import { m3 } from "../../theme/m3Theme";
 import { cutoverFailureText } from "./cutoverErrors";
@@ -97,6 +96,6 @@ export function CutoverRetentionCard() {
         </Stack>}>{lowerRetentionWarning(parsed ?? settings.flow_retention_days)}</Alert>}
       {error && <Alert severity="error" data-fact="retention-error" sx={{ mt: 1.5 }}>{error}</Alert>}
       {saved && <Typography variant="body2" role="status" data-fact="retention-saved" sx={{ mt: 1 }}>Retention saved.</Typography>}
-    </Box> : <Typography variant="caption" display="block" data-fact="retention-role-lock" sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>{ROLE_LOCK_LABEL}</Typography>}
+    </Box> : null}
   </Box>;
 }

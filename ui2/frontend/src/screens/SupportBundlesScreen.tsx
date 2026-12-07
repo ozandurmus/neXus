@@ -29,6 +29,7 @@ import { PRODUCT_NAME } from "../brand/product";
 import { m3, } from "../theme/m3Theme";
 import { RADIUS } from "../theme/tokens";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { PLANE_COLLECT, ROLE_LOCK_LABEL, useRoleAllows } from "../shell/actionAccess";
 import { StatePanel } from "../shell/States";
 import { StatusPill } from "../shell/StatusPill";
 import { statusWord } from "../shell/presenters";
@@ -199,13 +200,18 @@ export function SupportBundlesScreen() {
       when: nextQuietHourLocal(),
     }));
   }, []);
+  const canCollect = useRoleAllows(PLANE_COLLECT);
   return (
     <ScreenRoot screenType="tool">
       <ScreenHeader title="Support bundles"
         subtitle={`Collect the files a vendor's support team usually asks for, then download them or send them to a vendor case. Nothing leaves ${PRODUCT_NAME} unless you start an upload.`} />
       {error && <Alert severity="error" data-fact="bundle-error">{error}</Alert>}
-      <NewRequest kinds={kinds} devices={devices} prefill={prefill}
-        moduleDraining={moduleDraining} windowOpen={windowOpen} windowEndsAt={windowEndsAt} onDone={reload} />
+      {canCollect
+        ? <NewRequest kinds={kinds} devices={devices} prefill={prefill}
+          moduleDraining={moduleDraining} windowOpen={windowOpen} windowEndsAt={windowEndsAt} onDone={reload} />
+        // One role note instead of a full form that can never be submitted (UI review 2026-12-07, X10).
+        : <Typography variant="body2" role="status" data-fact="bundle-role-lock" sx={{ color: m3.onSurfaceVar, my: 2 }}>
+          Your role can read support bundles but not request one. {ROLE_LOCK_LABEL}.</Typography>}
       <Requests rows={rows} onChange={reload} onRequestAgain={handleRequestAgain} />
     </ScreenRoot>
   );

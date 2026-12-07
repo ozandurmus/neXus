@@ -61,7 +61,7 @@ import { ScreenHeader, MetricGrid, MetricCard, ScreenRoot } from "../shell/Scree
 import { backupFleetCounts, isBackupFleetRow, retentionNote, type BackupFleetCounts } from "./backupCounts";
 import { largeBackupFlag, largeBackupTitle, vendorMedianSizes, type LargeBackupFlag } from "./backupSize";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { PLANE_OPERATIONS, ROLE_LOCK_LABEL, ROLE_REFUSAL, useRoleAllows } from "../shell/actionAccess";
+import { PLANE_OPERATIONS, ROLE_REFUSAL, useRoleAllows } from "../shell/actionAccess";
 import { Icon } from "../shell/Icon";
 import { plural } from "../shell/plural";
 import { VendorBadge } from "../shell/States";
@@ -1169,12 +1169,12 @@ const FleetTableRow = memo(function FleetTableRow({ summary, item, id, latest, l
               onChange={(e) => actions.toggle(summary, e.target.checked)}
               inputProps={{ "aria-label": `Backup target ${name}` }} />
           ) : (
-            // A role that cannot change the target sees the fact as a read-only pill, not a switch that looks live.
-            <Box component="span" role="img" aria-label={`Backup target ${name}: ${target ? "on" : "off"}, locked for your role`}
-              title={`Backup target: ${target ? "on" : "off"}. Locked · ${ROLE_LOCK_LABEL}`}>
-              {/* A neutral fact, not an achievement (R11): the pill is grey either way; the word carries the state. */}
-              <StatusChip tone="neutral" label={target ? "Target · locked" : "Not a target · locked"} dense />
-            </Box>
+            // A role that cannot change the target sees the fact as plain text (the role note sits once above the
+            // table), not a switch that looks live and not a "locked" pill on every row (UI review 2026-12-07, X10).
+            <Typography component="span" variant="caption" sx={{ color: m3.onSurfaceVar }} role="img"
+              aria-label={`Backup target ${name}: ${target ? "on" : "off"}`} title={`Backup target: ${target ? "on" : "off"}`}>
+              {target ? "Target" : "Not a target"}
+            </Typography>
           )
         ) : <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>Not a backup target</Typography>}
       </TableCell>

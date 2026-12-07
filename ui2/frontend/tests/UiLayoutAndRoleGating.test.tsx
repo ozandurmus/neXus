@@ -142,8 +142,8 @@ describe("read-only roles see locked controls with a role reason", () => {
       expect(screen.getByRole("status")).toHaveTextContent(ROLE_REFUSAL);
       // A role that cannot change the target sees a read-only pill, not a switch that looks live (F-4); no checkbox at all.
       expect(within(row).queryByRole("checkbox")).toBeNull();
-      expect(within(row).getByRole("img", { name: "Backup target FW-TANGO-04-M1: on, locked for your role" })).toBeInTheDocument();
-      expect(within(row).getByText("Target · locked")).toBeInTheDocument();
+      expect(within(row).getByRole("img", { name: "Backup target FW-TANGO-04-M1: on" })).toBeInTheDocument();
+      expect(within(row).queryByText(/· locked/)).toBeNull();
       // Backup Now stays in the row menu, disabled, with the role suffix and never the window wording.
       fireEvent.click(within(row).getByRole("button", { name: "Actions for FW-TANGO-04-M1" }));
       expect(await screen.findByRole("menuitem", { name: "Backup Now · Role: not permitted" })).toHaveAttribute("aria-disabled", "true");
@@ -224,9 +224,9 @@ describe("Packet Analysis and Sanitizer", () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => url.startsWith("/api/v2/packet-analysis/cases")
       ? jsonResponse(200, { cases: [], permissions: readOnly, limits }) : jsonResponse(200, {})));
     render(as(viewerPlanes, <PacketAnalysisScreen />));
-    const button = await screen.findByRole("button", { name: "New case" });
+    const button = await screen.findByRole("button", { name: "New case · Role: not permitted" });
     expect(button).toBeDisabled();
-    expect(screen.getByRole("status")).toHaveTextContent(ROLE_REFUSAL);
+    expect(screen.queryByText(ROLE_REFUSAL)).toBeNull(); // the button's suffix is the one role note
     expect(screen.queryByText("Masked view")).toBeNull();
   });
 

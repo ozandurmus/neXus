@@ -87,10 +87,10 @@ test("Operations Jobs: lists at least one job", async ({ page, safety }) => {
 test("Backups: lists at least one enabled backup target", async ({ page, safety }) => {
   await visit(page, "screen=backups", "Backups");
   await page.getByRole("button", { name: /^Targets · \d+$/ }).click();
-  // A role that cannot change the target (aiview) sees a read-only pill; a role that can sees the switch (UI review 2026-10-18, F-4).
-  const pill = page.getByRole("img", { name: /^Backup target .*: on, locked for your role$/ });
+  // A role that cannot change the target (aiview) sees plain target text (role="img"); a role that can sees the switch (UI review 2026-12-07, X10).
+  const readOnly = page.getByRole("img", { name: /^Backup target .*: on$/ });
   const toggle = page.getByRole("checkbox", { name: /^Backup target /, checked: true });
-  await expect(pill.or(toggle).first()).toBeVisible();
+  await expect(readOnly.or(toggle).first()).toBeVisible();
   await safety.checkpoint();
 });
 

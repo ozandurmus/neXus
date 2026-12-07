@@ -58,8 +58,10 @@ const STATE_TONE: Record<SanitizerState, Tone> = { RUNNING: "attn", SUCCEEDED: "
  * DATA_SANITIZE_REVERT: sanitize -- operator, operation_admin, security_admin; revert -- security_admin, and the user who
  * ran the sanitize job). The sentence is the same whichever mode is locked, so a reader learns both at once.
  */
-export const SANITIZER_ROLE_REFUSAL = "Your role does not allow this action · sanitize: Operator, Operation admin, Security admin · "
-  + "revert: Security admin (Operator and Operation admin on their own jobs)";
+export const SANITIZER_ROLE_REFUSAL = "Your role does not allow this action.";
+/** Who may do what, kept out of the sentence above and shown on hover (UI review 2026-12-07, lane F). */
+export const SANITIZER_ROLE_DETAIL = "Sanitize: Operator, Operation admin, Security admin · "
+  + "Revert: Security admin (Operator and Operation admin on their own jobs)";
 
 /** The tool's contract under the title (review §3 "Tool page"): sentence one what it does, sentence two what it never does. */
 export const SANITIZER_CONTRACT = "Replaces addresses, MAC addresses, host and domain names and e-mails in pcap/pcapng, log, CSV, XLSX and JSON files "
@@ -180,7 +182,8 @@ export function SanitizerScreen() {
             <ToggleButtonGroup exclusive size="small" value={mode} aria-label="Sanitizer mode"
               onChange={(_e, value: Mode | null) => { if (value) { setMode(value); setOutcome(null); setError(null); } }}>
               <ToggleButton value="sanitize" disabled={!permissions.run}>Sanitize</ToggleButton>
-              <ToggleButton value="revert" disabled={!permissions.revert}>Revert</ToggleButton>
+              <ToggleButton value="revert" disabled={!permissions.revert} title={permissions.revert ? undefined : `Revert is not available for your role. ${SANITIZER_ROLE_DETAIL}`}
+                sx={permissions.revert ? undefined : { "&.Mui-disabled": { pointerEvents: "auto" } }}>Revert</ToggleButton>
             </ToggleButtonGroup>
             {mode === "revert" && <>
               <TextField size="small" label="Sanitize job id (optional)" value={sourceJob} disabled={busy}
@@ -198,6 +201,7 @@ export function SanitizerScreen() {
             onClick={() => { if (!busy && allowed) document.getElementById("sanitizer-file")?.click(); }}
             onKeyDown={e => { if ((e.key === "Enter" || e.key === " ") && !busy && allowed) document.getElementById("sanitizer-file")?.click(); }}
             onDragOver={e => { e.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={onDrop}
+            title={allowed ? undefined : SANITIZER_ROLE_DETAIL}
             sx={{ mt: 2, p: 4, textAlign: "center", borderRadius: 2, cursor: busy || !allowed ? "default" : "pointer",
               border: `2px dashed ${dragging ? m3.primary : m3.outlineVar}`, bgcolor: dragging ? m3.scLow : "transparent" }}>
             <Typography role={allowed ? undefined : "status"}>{allowed ? (mode === "sanitize" ? "Drop a file to sanitize, or click to choose one" : "Drop a returned file to revert, or click to choose one")

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
+import { SessionContext } from "../src/auth/SessionContext";
 import { SupportBundlesScreen, bundleDevice, collisionHint, nextQuietHourLocal, notStartedSentence, waitWarning } from "../src/screens/SupportBundlesScreen";
 import {
   cleanupSupportBundleWorkDir, deleteSupportBundle, getSupportBundleCatalogue, getSupportBundleUploadDestinations, listDevices,
@@ -52,6 +53,14 @@ beforeEach(() => {
 });
 
 describe("support bundles screen", () => {
+  it("replaces the request form with one role note for a role that cannot collect", async () => {
+    render(<SessionContext.Provider value={{ displayName: "Synthetic user", roleTokens: [], permissions: ["Devices", "Compliance"], onSignOut: () => {} }}><SupportBundlesScreen /></SessionContext.Provider>);
+    expect(await screen.findByText("FW-TANGO-04", { selector: "td" })).toBeTruthy();
+    expect(screen.queryByRole("form", { name: "New support bundle" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Collect" })).toBeNull();
+    expect(document.querySelector('[data-fact="bundle-role-lock"]')).toHaveTextContent("Role: not permitted");
+  });
+
   it("lists a bundle with its items, size and digest prefix", async () => {
     render(<SupportBundlesScreen />);
     expect(await screen.findByText("FW-TANGO-04", { selector: "td" })).toBeTruthy();

@@ -353,7 +353,7 @@ describe("Packet Analysis screen", () => {
     vi.mocked(api.getPacketCase).mockResolvedValue(detail(maskedReadOnly));
     vi.mocked(api.getPacketReport).mockResolvedValue({ job_id: JOB, case_id: CASE, projection: "masked", summary });
     themed();
-    expect(await screen.findByRole("button", { name: "New case" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "New case · Role: not permitted" })).toBeDisabled();
     expect(screen.queryByText("Masked view")).toBeNull();
     expect(screen.queryByLabelText("Case title")).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "OBJ-TANGO-04" }));
