@@ -648,6 +648,9 @@ IMAGE_BAKED_PROJECT_PREFIXES = ("project/archive/",)
 # text, markdown anywhere, and test-only sources are not in any image the ship rolls out. The image-baked project files
 # above and the UI mockups stay baked (checked first). An unknown non-test runtime path still deploys every target.
 NO_RUNTIME_PREFIXES = ("tools/", "docs/", "project/", "relay/")
+# Gradle test modules nothing depends on and no image contains (module independence phase 2, step 1, D6; D20261206-40 rolled
+# 8 of 8 workloads for ui2/integration-tests/build.gradle.kts).
+NO_RUNTIME_TEST_MODULES = ("ui2/architecture-tests/", "ui2/integration-tests/")
 FASTPATH_MAX_FILES = 400
 # A full-regression check runs longer than 15 min (PR 705, 2026-11-03); NEXUS_CHECKS_TIMEOUT_S overrides.
 CHECKS_TIMEOUT_S = int(os.environ.get("NEXUS_CHECKS_TIMEOUT_S", str(45 * 60)))
@@ -678,10 +681,11 @@ def is_docs_path(path: str) -> bool:
 
 def is_no_runtime_path(path: str) -> bool:
     """True when `path` is in no image the ship rolls out: tools/, docs/, project/, relay/, any *.md, or test-only
-    sources (src/test/, frontend *.test.ts(x), tools/tests/). Callers check the image-baked project files first."""
+    sources (src/test/, frontend *.test.ts(x), tools/tests/), and the two Gradle test modules architecture-tests and
+    integration-tests (their build files too). Callers check the image-baked project files first."""
     if not path or path.startswith("/") or "\\" in path or any(part in ("", ".", "..") for part in path.split("/")):
         return False
-    if path.startswith(NO_RUNTIME_PREFIXES) or path.lower().endswith(".md"):
+    if path.startswith(NO_RUNTIME_PREFIXES + NO_RUNTIME_TEST_MODULES) or path.lower().endswith(".md"):
         return True
     if path.startswith("ui2/") and ("/src/test/" in path
                                     or (path.startswith("ui2/frontend/") and path.endswith((".test.ts", ".test.tsx")))):

@@ -192,11 +192,19 @@ VERDICT=$S/pretest-$LOG.verdict; rm -f $VERDICT
 # Structured failure record beside the ship log (lane G1616): jt.sh writes the failing tests there; the ship runner
 # completes it from the logs when the batch fails and names the culprit from it.
 export NEXUS_FAILURES_JSON=$S/$LOG.failures.json; rm -f "$NEXUS_FAILURES_JSON"
+ITEMS=${NEXUS_SHIP_ITEMS-$OPS_STATE/ship-queue/inflight/${LOG#ship-}}
 # Scoped tests for a narrow diff (module + dependents + architecture-tests); anything unusual selects the full suite.
-SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --branch HEAD 2>/dev/null)
+# The batch is scoped as the union of its lanes' scopes (module independence phase 2 step 1, PO D6 2026-12-07): every item's
+# own branch is named with --lane; pretest_scope.py adds a "(batch-only)" group for any path no lane diff has, and scopes the
+# whole batch diff instead when a lane's diff cannot be read. No item entries: the whole batch diff, as before.
+LANE_ARGS=()
+if [ -n "$ITEMS" ] && [ -d "$ITEMS" ]; then
+  for f in "$ITEMS"/*.ship; do [ -e "$f" ] || continue; lb=$(grep -E '^branch=' "$f" | tail -1 | cut -d= -f2-); [ -n "$lb" ] && LANE_ARGS+=(--lane "$lb"); done
+fi
+SCOPE=$(cd $W && python3 tools/delivery/pretest_scope.py --repo $W --base $M --branch HEAD ${LANE_ARGS[@]+"${LANE_ARGS[@]}"} 2>/dev/null)
 [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && SCOPE='{"scope": "full"}'
 # NEXUS_PRETEST_FULL=1 asks for the full suite: never reuse then.
-ITEMS=${NEXUS_SHIP_ITEMS-$OPS_STATE/ship-queue/inflight/${LOG#ship-}}; [ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && ITEMS=""
+[ "${NEXUS_PRETEST_FULL:-0}" = 1 ] && ITEMS=""
 pretest_decide $W "$ITEMS" $M >> $OUT
 ( if pretest_run_recorded $W "$SCOPE" "$M" $S/pretest-$LOG.out; then
     [ -n "$AFTER" ] && until grep -q "^DONE" "$AFTER" 2>/dev/null; do sleep 15; done

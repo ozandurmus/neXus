@@ -199,7 +199,7 @@ def test_scope_frontend_only_and_docs_only_run_no_java_module_tests():
 
 @pytest.mark.parametrize("path", [
     "ui2/build.gradle.kts", "ui2/settings-gradle.lockfile", "ui2/gradle/libs.versions.toml", "ui2/frontend/package.json",
-    "tools/delivery/x.py", "deploy/ui2/50-service-deployment.yaml", "scripts/x.py", "unknown.txt", "../etc/passwd",
+    "tools/../x.py", "deploy/ui2/50-service-deployment.yaml", "scripts/x.py", "unknown.txt", "../etc/passwd",
     "ui2/newmodule/src/A.java",
 ])
 def test_scope_fails_closed_to_full(path):
