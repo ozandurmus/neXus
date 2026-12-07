@@ -831,7 +831,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
   const cells: [string, PolicyCell][] = [["Source", rule.source], ["Destination", rule.destination], ["Service", rule.service], ["Application", rule.application]];
   const extraRefs = [...new Set((rule.extras.time ?? []).concat(rule.extras.schedule ?? []))];
   return <Box><Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
-      <Typography variant={inline ? "subtitle1" : "h6"} sx={{ fontWeight: 700 }}><Box component="span" sx={{ color: m3.onSurfaceVar, fontWeight: 600, mr: 1 }}>#{rule.number || "—"}</Box>{rule.name || "Unnamed rule"}</Typography>
+      <Typography variant={inline ? "subtitle1" : "h6"} sx={{ fontWeight: 700 }}><Box component="span" sx={{ color: m3.onSurfaceVar, fontWeight: 600, mr: 1 }}>#{rule.number || "—"}</Box>{rule.name || rule.uuid.slice(0, 8) || "Unnamed rule"}</Typography>
       <VendorBadge vendor={policyVendorKind(metadata.vendor)} size={24} />
       <ActionWord action={rule.action} size={13} />
       {rule.identityFallback && <Chip size="small" color="warning" label="Name identity fallback" />}

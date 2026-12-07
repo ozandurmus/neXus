@@ -1092,7 +1092,7 @@ function DetailTabsBody({ ariaLabel, tabs, initial }: {
   }), [tabs]);
   return (
     <DetailTabsContext.Provider value={nav}>
-      <M3Tabs ariaLabel={ariaLabel} tabs={tabs} value={value} onChange={setValue} />
+      <M3Tabs ariaLabel={ariaLabel} tabs={tabs} value={value} onChange={setValue} compact />
     </DetailTabsContext.Provider>
   );
 }

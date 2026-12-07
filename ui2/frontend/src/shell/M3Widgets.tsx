@@ -131,6 +131,7 @@ export function M3Tabs({
   value: controlledValue,
   onChange: onControlledChange,
   keepMounted = false,
+  compact = false,
 }: {
   readonly tabs: readonly M3TabDef[];
   readonly ariaLabel: string;
@@ -143,6 +144,8 @@ export function M3Tabs({
    * mounted, so a tab's read is still made only when asked for. Default: the active panel alone, remounted per switch.
    */
   readonly keepMounted?: boolean;
+  /** Narrower tabs (less padding, no minimum width) for a strip with many tabs, so the last one is not pushed behind the scroll arrow (N4). */
+  readonly compact?: boolean;
 }) {
   const [internalValue, setInternalValue] = useState(initial);
   const value = controlledValue !== undefined ? controlledValue : internalValue;
@@ -182,8 +185,9 @@ export function M3Tabs({
             {...(t.adornment ? { icon: <Box component="span" aria-hidden sx={{ display: "inline-flex" }}>{t.adornment}</Box>, iconPosition: "end" as const } : {})}
             sx={{
               minHeight: 48,
+              ...(compact ? { minWidth: 0, px: 1.5 } : {}),
               textTransform: "none",
-              fontSize: 14,
+              fontSize: compact ? 13.5 : 14,
               fontWeight: 500,
               letterSpacing: "0.1px",
               color: m3.onSurfaceVar,
