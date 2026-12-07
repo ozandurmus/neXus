@@ -1339,12 +1339,16 @@ export function InventoryScreen() {
         onClick={() => downloadText(`devices-${new Date().toISOString().replace(/[:.]/g, "-")}.csv`, inventoryCsv(sortedDevices, logRowVisible ? logChips : undefined))}>
         Export inventory
       </M3Button>
-      <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="operations" disabled={bulkBusy} onClick={handleBulkCollect}>
-        {bulkBusy ? "Starting..." : "Bulk Collect"}
-      </M3Button>
-      <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="config" disabled={configBulkBusy} onClick={handleConfigBulk}>
-        {configBulkBusy ? "Starting..." : "Read configuration, all"}
-      </M3Button>
+      {/* A role that may not start collection does not see the two collect buttons at all; the one disabled
+          "Add device" below carries the single role note (UI review 2026-12-07, X10). */}
+      {planeGranted(session?.permissions, PLANE_COLLECT) && <>
+        <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="operations" disabled={bulkBusy} onClick={handleBulkCollect}>
+          {bulkBusy ? "Starting..." : "Bulk Collect"}
+        </M3Button>
+        <M3Button deviceJob plane={PLANE_COLLECT} emphasis="tonal" icon="config" disabled={configBulkBusy} onClick={handleConfigBulk}>
+          {configBulkBusy ? "Starting..." : "Read configuration, all"}
+        </M3Button>
+      </>}
       <M3Button emphasis="filled" icon="plus" href="?screen=administration" plane={PLANE_ADMIN}>Add device</M3Button>
     </>
   );

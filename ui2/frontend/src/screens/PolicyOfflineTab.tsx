@@ -6,7 +6,8 @@ import { RuleUsagePicker, type RuleChoice } from "./RuleUsagePicker";
 import { RuleUsagePolicyResult } from "./RuleUsagePolicyResult";
 import { RuleUsageResult, ruleUsageCsv } from "./RuleUsageResult";
 import { BINDING_OUTCOME_WORDS, counted } from "./ruleUsageWords";
-import { PLANE_ADMIN, ROLE_LOCK_LABEL, useRoleAllows } from "../shell/actionAccess";
+import { PLANE_ADMIN, useRoleAllows } from "../shell/actionAccess";
+import { RestrictedDropZone } from "../shell/RestrictedDropZone";
 import { plural } from "../shell/plural";
 import { downloadText } from "./DeviceShared";
 import { isPolicyBusy, policyFailureText, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
@@ -173,14 +174,10 @@ export function PolicyOfflineTab({ policy, openRule, mode = "policy", onMode, po
     {error && <Alert severity="error">{error}</Alert>}
     {/* A role that cannot upload still sees where the upload goes, locked and saying why (UI review 2026-10-18, P0-4B);
         the same zone before a policy is chosen, so the tab never opens on an empty form. */}
-    {!loading && !canUpload && <Box role="group" aria-label="SIEM CSV upload" aria-disabled="true"
-      sx={{ my: 2, p: 2.5, border: "2px dashed", borderColor: "divider", borderRadius: 2, textAlign: "center", color: "text.disabled", bgcolor: "action.disabledBackground" }}>
-      <Typography>Drop a SIEM CSV here · {ROLE_LOCK_LABEL}</Typography>
-      <Typography variant="caption" display="block">
-        {!policy ? `${plural(0, "stored analysis", "stored analyses")} · select a stored policy to list its analyses.`
-          : analyses.length === 0 ? "No stored analysis for this policy." : `${plural(analyses.length, "stored analysis", "stored analyses")} for this policy; choose one below to read it.`}
-      </Typography>
-    </Box>}
+    {!loading && !canUpload && <RestrictedDropZone label="SIEM CSV upload" title="Drop a SIEM CSV here">
+      {!policy ? `${plural(0, "stored analysis", "stored analyses")} · select a stored policy to list its analyses.`
+        : analyses.length === 0 ? "No stored analysis for this policy." : `${plural(analyses.length, "stored analysis", "stored analyses")} for this policy; choose one below to read it.`}
+    </RestrictedDropZone>}
     {!loading && canUpload && <Box role="group" aria-label="New analysis" sx={{ my: 2, p: 2, border: `1px solid ${m3.outlineVar}`, borderRadius: 2 }}>
       {/* The whole upload in one line: file, columns, analyze. */}
       <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center" data-upload-line>

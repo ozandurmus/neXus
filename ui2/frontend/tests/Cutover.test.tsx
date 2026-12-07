@@ -100,7 +100,8 @@ describe("segments", () => {
   it("locks the write controls for a role that may not manage, and says so", async () => {
     vi.mocked(listCutoverSegments).mockResolvedValue({ segments: [segment], canManage: false });
     render(<CutoverScreen />);
-    expect(await screen.findByRole("button", { name: "New segment" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "New segment · Role: not permitted" })).toBeDisabled();
+    expect(document.querySelectorAll('[data-fact="role-lock"]')).toHaveLength(1);
     expect(document.querySelector('[data-fact="role-lock"]')).toHaveTextContent("Role: not permitted");
   });
 

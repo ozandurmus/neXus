@@ -214,11 +214,12 @@ describe("F-7: one suffix rule and one Collect now per device", () => {
     expect(await screen.findByRole("button", { name: "Collect" })).toBeEnabled();
   });
 
-  it("carries the same suffix on the two fleet buttons of the Devices screen", async () => {
+  it("hides the two collect buttons from a read-only role and keeps one disabled Add device with the role note", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => url === "/devices" ? json({ devices: [cp] }) : json({})));
     render(as(viewerPlanes, <InventoryScreen />));
-    expect(await screen.findByRole("button", { name: "Bulk Collect · Role: not permitted" })).toBeDisabled();
-    expect(screen.getByRole("button", { name: "Read configuration, all · Role: not permitted" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "Add device · Role: not permitted" })).toBeDisabled();
+    expect(screen.queryByRole("button", { name: /Bulk Collect/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Read configuration, all/ })).toBeNull();
   });
 
   it("keeps one Collect per cluster page: in the header with M1 / M2 pills, the last read age in the Members & Identity tab", async () => {

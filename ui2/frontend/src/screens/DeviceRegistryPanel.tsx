@@ -215,7 +215,7 @@ export function DeviceManagementPane() {
         </EmptyPanel>
         <EmptyPanel
           title="Collection scope"
-          body={`Inventory and configuration are read from every enrolled device (Bulk Collect, Collect All). Backups run only for the ${backupTargetCount} device${backupTargetCount === 1 ? "" : "s"} switched on as backup targets on the Backups screen.`}
+          body={`Inventory and configuration are read from every enrolled device (fleet-wide collection). Backups run only for the ${backupTargetCount} device${backupTargetCount === 1 ? "" : "s"} switched on as backup targets on the Backups screen.`}
         />
       </Box>
       <DeviceRegistryCard

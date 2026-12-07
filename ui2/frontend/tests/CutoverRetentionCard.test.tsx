@@ -53,7 +53,7 @@ describe("Retention card", () => {
     await screen.findByText(/Flow rows of an assessment are kept for/);
     expect(screen.queryByLabelText("Flow retention (days)")).toBeNull();
     expect(screen.queryByRole("button", { name: "Save retention" })).toBeNull();
-    expect(screen.getByText("Role: not permitted")).toBeInTheDocument();
+    expect(screen.queryByText("Role: not permitted")).toBeNull();
   });
 
   it("reads UNKNOWN when the setting cannot be read, never the default as if stored", async () => {
