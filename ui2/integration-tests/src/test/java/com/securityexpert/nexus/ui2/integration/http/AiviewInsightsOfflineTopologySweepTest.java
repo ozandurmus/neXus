@@ -121,6 +121,10 @@ class AiviewInsightsOfflineTopologySweepTest {
 
     /** The same route for the seeded Palo Alto package (a second response key, not a second route). */
     private static final String PROPOSAL_PAN = PROPOSAL + " [Palo Alto package]";
+    private static final String INSIGHTS_PAN = INSIGHTS + " [Palo Alto package]";
+    private static final String INSIGHT_CP_I8 = INSIGHT + " [Check Point I8]";
+    private static final String INSIGHT_CP_I9 = INSIGHT + " [Check Point I9]";
+    private static final String INSIGHT_PAN_I8 = INSIGHT + " [Palo Alto I8]";
 
     private static final List<String> COVERED = List.of(INSIGHTS, INSIGHT, PROPOSAL, OFFLINE_LIST, OFFLINE_ONE, VALIDATION, OVERRIDES,
             SOURCES, HCP, SPIKE, SANITIZE_JOBS);
@@ -404,6 +408,8 @@ class AiviewInsightsOfflineTopologySweepTest {
         String objectB = "obj-" + UUID.randomUUID();
         String objectNet = "obj-" + UUID.randomUUID();
         String objectWide = "obj-" + UUID.randomUUID();
+        String timeExpired = "obj-" + UUID.randomUUID();
+        String objectNonOverlap = "obj-" + UUID.randomUUID();
         Map<String, PolicySnapshot.PolicyObject> objects = new LinkedHashMap<>();
         objects.put("any", new PolicySnapshot.PolicyObject("any", "Any", "any", List.of(), List.of(), "RESOLVED"));
         objects.put(objectA, address(objectA, e.objectAName(), e.objectAddress()));
@@ -412,7 +418,13 @@ class AiviewInsightsOfflineTopologySweepTest {
                 List.of("ip-netmask: " + e.netAddress() + "/32"), "RESOLVED"));
         objects.put(objectWide, new PolicySnapshot.PolicyObject(objectWide, e.objectWideName(), "address", List.of(),
                 List.of("ip-netmask: " + e.wideAddress() + "/29"), "RESOLVED"));
+        objects.put(objectNonOverlap, new PolicySnapshot.PolicyObject(objectNonOverlap, e.objectAName() + "-sched", "address", List.of(),
+                List.of("ipv4-address: " + e.transit()), "RESOLVED"));
+        objects.put(timeExpired, new PolicySnapshot.PolicyObject(timeExpired, "sched-" + e.policyName(), "time", List.of(), List.of(), "RESOLVED",
+                new com.securityexpert.nexus.ui2.policy.PolicySchedule("one-time", null, "2026-01-15T00:00", List.of(), "UTC", true)));
         Map<String, List<String>> extras = Map.of("time", List.of("any"), "install-on", List.of("any"),
+                "layer-name", List.of(e.packageLayer()), "last-modifier", List.of(e.principal()));
+        Map<String, List<String>> expiredExtras = Map.of("time", List.of(timeExpired), "install-on", List.of("any"),
                 "layer-name", List.of(e.packageLayer()), "last-modifier", List.of(e.principal()));
         String comment = "requested by " + e.principal() + " for " + e.cpA().hostname() + " (" + e.v6() + ")";
         var r1 = new PolicySnapshot.Rule("rule-" + UUID.randomUUID(), UUID.randomUUID().toString(), 1, e.ruleOne(), true,
@@ -428,12 +440,17 @@ class AiviewInsightsOfflineTopologySweepTest {
         // yields an accepted SAFE move in GET /api/v2/policy/policies/{id}/proposal.
         var r5 = new PolicySnapshot.Rule("rule-" + UUID.randomUUID(), UUID.randomUUID().toString(), 5, e.ruleFive(), true,
                 cell(objectWide), cell("any"), cell("any"), cell("any"), "Accept", "Log", "subnet of " + e.objectWideName(), extras);
+        // r6 (disabled at first collection, vendor-stamped with planted principal) and r7 (expired schedule) exercise Lane R-1 I8 & I9 metadata.
+        var r6 = new PolicySnapshot.Rule("rule-" + UUID.randomUUID(), UUID.randomUUID().toString(), 6, e.ruleThree() + "-off", false,
+                cell(objectNonOverlap), cell("any"), cell("any"), cell("any"), "Drop", "Log", comment, extras);
+        var r7 = new PolicySnapshot.Rule("rule-" + UUID.randomUUID(), UUID.randomUUID().toString(), 7, e.ruleFour() + "-exp", true,
+                cell(objectNonOverlap), cell("any"), cell("any"), cell("any"), "Accept", "Log", comment, expiredExtras);
         var metadata = new PolicySnapshot.Metadata(e.policyId(), e.mgmt().id(), e.mgmt().hostname(), "CP", e.domainId(),
                 e.domainName(), e.policyName(), Instant.now().toString(), null,
                 List.of(new PolicySnapshot.Target(e.cpA().id(), e.cpA().hostname(), "", "IN_SYNC"),
                         new PolicySnapshot.Target(e.cpB().id(), e.cpB().hostname(), "", "IN_SYNC")));
         var snapshot = new PolicySnapshot(metadata,
-                List.of(new PolicySnapshot.Section("section-1", e.sectionName(), "CP access layer", null, List.of(r1, r2, r3, r4, r5))),
+                List.of(new PolicySnapshot.Section("section-1", e.sectionName(), "CP access layer", null, List.of(r1, r2, r3, r4, r5, r6, r7))),
                 objects);
         audited(c, e.principal(), Ui2Rows.ACTION, () -> exec(c,
                 "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values (?, now(), ?::jsonb, ?::jsonb)",
@@ -469,14 +486,42 @@ class AiviewInsightsOfflineTopologySweepTest {
         var deny = panRule(pre, 2, p.ruleDeny(), "deny", List.of(p.zoneUntrust()), List.of(p.zoneUntrust()), "any", service, p, comment);
         var r3 = panRule(pre, 3, p.ruleSpecific(), "allow", List.of(e.zoneA()), List.of(p.zoneUntrust()), objectNet, service, p, comment);
         var r4 = panRule(post, 1, p.rulePost(), "allow", List.of(e.zoneB()), List.of(p.zoneUntrust()), objectNet, service, p, comment);
+        // r5 transitions enabled -> disabled across two stored collections and carries a V208 MATCHED link naming the planted principal.
+        var r5Enabled = panRule(post, 2, p.rulePost() + "-off", "deny", List.of(e.zoneB()), List.of(p.zoneUntrust()), objectLo, service, p, comment);
+        var r5Disabled = new PolicySnapshot.Rule(r5Enabled.id(), r5Enabled.uuid(), r5Enabled.number(), r5Enabled.name(), false,
+                r5Enabled.source(), r5Enabled.destination(), r5Enabled.service(), r5Enabled.application(),
+                r5Enabled.action(), r5Enabled.log(), r5Enabled.comment(), r5Enabled.extras());
+        String dgId = "dg-" + UUID.randomUUID();
+        Instant now = Instant.now();
+        Instant t0 = now.minus(Duration.ofDays(90));
+        Instant t1 = now.minus(Duration.ofDays(45));
+        var initialMeta = new PolicySnapshot.Metadata(p.policyId(), e.pan().id(), e.pan().hostname(), "PAN",
+                dgId, p.deviceGroup(), p.policyName(), t0.toString(), null, List.of());
+        var initialSnapshot = new PolicySnapshot(initialMeta, List.of(
+                new PolicySnapshot.Section(pre, "Pre rules", p.deviceGroup(), null, List.of(r1, deny, r3)),
+                new PolicySnapshot.Section(post, "Post rules", p.parentGroup(), null, List.of(r4, r5Enabled))), objects);
+        var disabledMeta = new PolicySnapshot.Metadata(p.policyId(), e.pan().id(), e.pan().hostname(), "PAN",
+                dgId, p.deviceGroup(), p.policyName(), t1.toString(), null, List.of());
+        var disabledSnapshot = new PolicySnapshot(disabledMeta, List.of(
+                new PolicySnapshot.Section(pre, "Pre rules", p.deviceGroup(), null, List.of(r1, deny, r3)),
+                new PolicySnapshot.Section(post, "Post rules", p.parentGroup(), null, List.of(r4, r5Disabled))), objects);
         var metadata = new PolicySnapshot.Metadata(p.policyId(), e.pan().id(), e.pan().hostname(), "PAN",
-                "dg-" + UUID.randomUUID(), p.deviceGroup(), p.policyName(), Instant.now().toString(), null, List.of());
+                dgId, p.deviceGroup(), p.policyName(), now.toString(), null, List.of());
         var snapshot = new PolicySnapshot(metadata, List.of(
                 new PolicySnapshot.Section(pre, "Pre rules", p.deviceGroup(), null, List.of(r1, deny, r3)),
-                new PolicySnapshot.Section(post, "Post rules", p.parentGroup(), null, List.of(r4))), objects);
-        audited(c, e.principal(), Ui2Rows.ACTION, () -> exec(c,
-                "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values (?, now(), ?::jsonb, ?::jsonb)",
-                p.policyId(), JSON.writeValueAsString(metadata), JSON.writeValueAsString(snapshot)));
+                new PolicySnapshot.Section(post, "Post rules", p.parentGroup(), null, List.of(r4, r5Disabled))), objects);
+        audited(c, e.principal(), Ui2Rows.ACTION, () -> {
+            exec(c, "insert into policy_snapshot(policy_id, collected_at, metadata, snapshot) values (?, ?::timestamptz, ?::jsonb, ?::jsonb)",
+                    p.policyId(), t0.toString(), JSON.writeValueAsString(initialMeta), JSON.writeValueAsString(initialSnapshot));
+            exec(c, "update policy_snapshot set collected_at = ?::timestamptz, metadata = ?::jsonb, snapshot = ?::jsonb where policy_id = ?",
+                    t1.toString(), JSON.writeValueAsString(disabledMeta), JSON.writeValueAsString(disabledSnapshot), p.policyId());
+            exec(c, "insert into policy_change_actor_link(revision_id, state, admin_count, candidate_names, resolved_job_id) "
+                    + "select revision_id, 'MATCHED', 1, ?::jsonb, 'job-pan-actor' from policy_rule_history "
+                    + "where policy_id = ? and rule_id = ? and not initial_capture order by revision_id desc limit 1",
+                    JSON.writeValueAsString(List.of(e.principal())), p.policyId(), r5Disabled.id());
+            exec(c, "update policy_snapshot set collected_at = ?::timestamptz, metadata = ?::jsonb, snapshot = ?::jsonb where policy_id = ?",
+                    now.toString(), JSON.writeValueAsString(metadata), JSON.writeValueAsString(snapshot), p.policyId());
+        });
         ids.put("panMovedRuleId", r3.id());
     }
 
@@ -870,6 +915,47 @@ class AiviewInsightsOfflineTopologySweepTest {
         JsonNode detail = tree(responses.get(INSIGHT));
         assertFalse(detail.path("insight").isMissingNode() || detail.path("insight").isEmpty(), "insight detail is non-empty");
         assertTrue(detail.path("rules").size() > 0 && detail.path("ruleObjects").size() > 0, "insight detail names rules and objects");
+
+        // Lane R-1: verify Check Point I8 (FIRST_COLLECTION + VENDOR_STAMPED) and I9 (EXPIRED) and Palo Alto I8 (OBSERVED + V208 MATCHED)
+        // in both list and detail responses, and include every response in the planted-identity sweep below.
+        String cpI8Id = null;
+        String cpI9Id = null;
+        for (JsonNode row : insights.path("insights")) {
+            if ("I8".equals(row.path("insightType").asText())) {
+                cpI8Id = row.path("insightId").asText();
+                assertEquals("FIRST_COLLECTION", row.path("counter").path("disabledSinceState").asText());
+                assertTrue(row.path("counter").path("disabledSinceMarker").asText().startsWith("Disabled at first collection "));
+                assertTrue(row.path("counter").path("observedDisabledDays").isNull());
+                assertEquals("VENDOR_STAMPED", row.path("counter").path("attributionState").asText());
+            } else if ("I9".equals(row.path("insightType").asText())) {
+                cpI9Id = row.path("insightId").asText();
+                assertEquals("EXPIRED", row.path("counter").path("scheduleSubKind").asText());
+            }
+        }
+        assertTrue(cpI8Id != null && cpI9Id != null, "seeded Check Point package yields I8 and I9");
+        assertEquals(1, insights.path("byScheduleSubKind").path("EXPIRED").asInt());
+        responses.put(INSIGHT_CP_I8, get(policy + "/insight?insightId=" + url(cpI8Id), cookie));
+        assertEquals(200, responses.get(INSIGHT_CP_I8).status(), INSIGHT_CP_I8);
+        responses.put(INSIGHT_CP_I9, get(policy + "/insight?insightId=" + url(cpI9Id), cookie));
+        assertEquals(200, responses.get(INSIGHT_CP_I9).status(), INSIGHT_CP_I9);
+
+        String panPolicy = "/api/v2/policy/policies/" + url(e.panPackage().policyId());
+        responses.put(INSIGHTS_PAN, get(panPolicy + "/insights", cookie));
+        assertEquals(200, responses.get(INSIGHTS_PAN).status(), INSIGHTS_PAN);
+        JsonNode panInsights = tree(responses.get(INSIGHTS_PAN));
+        String panI8Id = null;
+        for (JsonNode row : panInsights.path("insights")) {
+            if ("I8".equals(row.path("insightType").asText())) {
+                panI8Id = row.path("insightId").asText();
+                assertEquals("OBSERVED", row.path("counter").path("disabledSinceState").asText());
+                assertTrue(row.path("counter").path("observedDisabledDays").asLong() >= 44L);
+                assertEquals("MATCHED", row.path("counter").path("attributionState").asText());
+                assertFalse(row.path("counter").path("actorName").asText().isBlank());
+            }
+        }
+        assertTrue(panI8Id != null, "seeded Palo Alto package yields I8");
+        responses.put(INSIGHT_PAN_I8, get(panPolicy + "/insight?insightId=" + url(panI8Id), cookie));
+        assertEquals(200, responses.get(INSIGHT_PAN_I8).status(), INSIGHT_PAN_I8);
 
         targets.put(PROPOSAL, policy + "/proposal");
         responses.put(PROPOSAL, get(targets.get(PROPOSAL), cookie));

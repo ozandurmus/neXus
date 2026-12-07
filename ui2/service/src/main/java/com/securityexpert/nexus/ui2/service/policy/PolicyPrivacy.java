@@ -36,6 +36,7 @@ public final class PolicyPrivacy {
         if (key.equals("mergesRefused")) return maskMergesRefused(value instanceof Map<?, ?> map ? map : Map.of());
         if (key.equals("coverageDayList")) return maskCoverageDays(value);
         if (key.equals("coverageWordCounts")) return maskCoverageWordCounts(value);
+        if (key.equals("byScheduleSubKind")) return maskScheduleSubKindCounts(value);
         if (key.equals("scheduleState")) return PolicyScheduleState.mask(value);
         // One closed-word state per schedule alternative of a rule (rule detail); no schedule text passes.
         if (key.equals("scheduleStates")) return value instanceof List<?> states ? states.stream().map(PolicyScheduleState::mask).toList() : List.of();
@@ -177,6 +178,9 @@ public final class PolicyPrivacy {
         if (key.equals("insightType")) return PolicyInsights.TYPES.contains(text) ? text : "UNKNOWN";
         if (key.equals("evidenceGrade")) return PolicyInsights.GRADES.contains(text) ? text : "NOT_EVALUABLE";
         if (key.equals("insightNeeds")) return PolicyInsights.NEEDS.contains(text) ? text : "NOT_RESOLVABLE";
+        if (key.equals("scheduleSubKind")) return PolicyInsights.I9_SUB_KINDS.contains(text) ? text : PolicyInsights.SCHEDULE_UNKNOWN;
+        if (key.equals("disabledSinceState")) return PolicyInsights.I8_DISABLED_STATES.contains(text) ? text : PolicyInsights.DISABLED_UNKNOWN;
+        if (key.equals("disabledSinceMarker")) return PolicyDisabledRuleFacts.validFirstCollectionMarker(text) ? text : "UNKNOWN";
         if (key.equals("coverAction")) return PolicyUnionCover.COVER_ACTIONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("unionReason")) return PolicyUnionCover.BUDGET.equals(text) || PolicyUnionCover.NOT_EVALUABLE_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("partialReason")) return PolicyPartialShadow.BUDGET.equals(text) || PolicyPartialShadow.NOT_EVALUABLE_REASONS.contains(text) ? text : "UNKNOWN";
@@ -226,7 +230,8 @@ public final class PolicyPrivacy {
         if (key.equals("reasonCode")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.UNKNOWN_PART_REASONS.contains(text) ? text : "UNKNOWN";
         if (key.equals("natUidProbe")) return com.securityexpert.nexus.ui2.policy.PolicySnapshot.NAT_UID_PROBE_OUTCOMES.contains(text) ? text : "UNKNOWN";
         if (key.equals("reason")) return text.equals("COLLECTION_SKIPPED") || text.equals(PolicyProposal.BUDGET) ? text : safeReason(text);
-        if (Set.of("firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd").contains(key)) {
+        if (Set.of("firstHit", "lastHit", "createdAt", "modifiedAt", "startedAt", "lastActivityAt", "publishTime", "hitsCollectedAt", "rangeStart", "rangeEnd",
+                "scheduleEnd", "observedDisabledSince", "firstCollectionAt").contains(key)) {
             try { return java.time.Instant.parse(text).toString(); } catch (RuntimeException invalid) { return null; }
         }
         if (key.equals("changedOn")) {
@@ -307,6 +312,17 @@ public final class PolicyPrivacy {
             if (!RouLedgerRuleDetail.COVERAGE_WORDS.contains(word)) return;
             out.put(word, v instanceof Number n ? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())) : 0);
         });
+        return out;
+    }
+
+    /** I9 schedule sub-kind histogram: only the three closed sub-kind words survive, each count clamped to a non-negative int. */
+    private static Map<String, Object> maskScheduleSubKindCounts(Object value) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (!(value instanceof Map<?, ?> counts)) return out;
+        for (String subKind : PolicyInsights.I9_SUB_KINDS) {
+            Object count = counts.get(subKind);
+            out.put(subKind, count instanceof Number n ? (int) Math.max(0L, Math.min(Integer.MAX_VALUE, n.longValue())) : 0);
+        }
         return out;
     }
 
