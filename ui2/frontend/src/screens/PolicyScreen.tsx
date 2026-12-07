@@ -1,5 +1,6 @@
 import { JobButton, jobWindowUsable, useJobWindow } from "../shell/JobWindow";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { SelectField } from "../shell/SelectField";
 import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
 import { ScreenRoot, EmptyPanel } from "../shell/ScreenLayout";
 import { ScopeBar } from "../shell/ScopeBar";
@@ -939,23 +940,22 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   ? <Box key={f.layerRef} role="status"><Typography variant="body2">{UNKNOWN_PART_SENTENCE}</Typography></Box>
                   : <Box key={f.layerRef} role="alert"><Typography variant="body2">{f.layerName || f.layerRef}{f.offset !== undefined ? ` · offset ${f.offset}` : ""}: {isMapperFailure(f.reason) ? `${failureText(f.reason)} (${f.reason})` : failureSentence(f.reason)}</Typography><FailureDetails reason={f.reason} allowed={canCollect} /></Box>)}</Box>}
             {selected && <Stack direction="row" flexWrap="wrap" gap={1} alignItems="flex-start">
-              <TextField select label="Usage filter" size="small" value={usage} disabled={!!hitsNotReadName} sx={{ minWidth: 200, flex: "none" }}
+              <SelectField label="Usage filter" value={usage} disabled={!!hitsNotReadName}
                 helperText={hitsNotReadName ? `Hit counters are not read for ${hitsNotReadName} in this phase, so usage filters cannot match` : undefined}
-                onChange={e => { setUsage(e.target.value as UsagePreset); setPage(0); }}>
-                <MenuItem value="">All usage evidence</MenuItem><MenuItem value="unused90">Unused 90 d</MenuItem><MenuItem value="inactive">Unused N days</MenuItem>
-                {/* The same words as the table cell: zero counted hits say nothing about before the counters' window, so never "never". */}
-                <MenuItem value="never">No hits recorded (0 hits)</MenuItem><MenuItem value="recent30">Hit in last 30 d</MenuItem>
-              </TextField>
-              <TextField select label="Time objects" size="small" value={schedule} disabled={!!scheduleNotReadName} sx={{ minWidth: 200, flex: "none" }}
+                onChange={value => { setUsage(value as UsagePreset); setPage(0); }}
+                options={[
+                  { value: "", label: "All usage evidence" }, { value: "unused90", label: "Unused 90 d" }, { value: "inactive", label: "Unused N days" },
+                  // The same words as the table cell: zero counted hits say nothing about before the counters' window, so never "never".
+                  { value: "never", label: "No hits recorded (0 hits)" }, { value: "recent30", label: "Hit in last 30 d" },
+                ]} />
+              <SelectField label="Time objects" value={schedule} disabled={!!scheduleNotReadName}
                 helperText={scheduleNotReadName ? scheduleNotReadSentence(scheduleNotReadName) : schedule ? SCHEDULE_PRESET_SENTENCES[schedule] : undefined}
-                onChange={e => { setSchedule(e.target.value as SchedulePreset); setPage(0); }}>
-                {SCHEDULE_PRESETS.map(preset => <MenuItem key={preset || "all"} value={preset}>{SCHEDULE_PRESET_LABELS[preset]}</MenuItem>)}
-              </TextField>
-              {ledgerVendor && <TextField select label={LOG_STATE_LABEL} size="small" value={logChoice} sx={{ minWidth: 220, flex: "none" }}
+                onChange={value => { setSchedule(value as SchedulePreset); setPage(0); }}
+                options={SCHEDULE_PRESETS.map(preset => ({ value: preset, label: SCHEDULE_PRESET_LABELS[preset] }))} />
+              {ledgerVendor && <SelectField label={LOG_STATE_LABEL} value={logChoice} minWidth={220}
                 helperText={logChoice === "NOT_SEEN_IN_COVERED_PERIOD" ? "From the uploaded logs; not proof that the rule is unused" : undefined}
-                onChange={e => { setLogChoice(e.target.value as LogStateChoice); setPage(0); }}>
-                {LOG_STATE_CHOICES.map(option => <MenuItem key={option.value || "any"} value={option.value}>{option.label}</MenuItem>)}
-              </TextField>}
+                onChange={value => { setLogChoice(value as LogStateChoice); setPage(0); }}
+                options={LOG_STATE_CHOICES.map(option => ({ value: option.value, label: option.label }))} />}
               {usage === "inactive" && <TextField label="Days without hits" type="number" size="small" value={hitDays} inputProps={{ min: 1, max: 36500 }} sx={{ width: 150, flex: "none" }}
                 onChange={e => { const n = Number(e.target.value); if (Number.isInteger(n) && n >= 1 && n <= 36500) { setHitDays(n); setPage(0); } }} />}
               <TextField label="Rule query" size="small" value={search} sx={{ flex: "1 1 320px", minWidth: 0 }}
