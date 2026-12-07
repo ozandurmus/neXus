@@ -6,7 +6,7 @@ import { createTheme, type Theme } from "@mui/material/styles";
  * already in force. Two token sets, light and dark; every screen reads a token through `m3.<name>`, which is a
  * CSS custom property, so the whole product switches mode without re-rendering a single colour decision.
  *
- * `cp`, `vsx` and `pan` are vendor identity, never state: nothing may infer a vendor, a state or a verdict
+ * `cp`, `vsx`, `pan`, `asa` (Cisco ASA) and `ftnt` (FortiGate) are vendor identity, never state: nothing may infer a vendor, a state or a verdict
  * from a colour. `*Ink` tokens are the status colours darkened (light) or lifted (dark) for text, because the
  * status fills fail as text on white (warning 1.9:1).
  *
@@ -24,7 +24,7 @@ type TokenName =
   | "member" | "memberContainer" | "onMemberContainer"
   | "attention" | "attentionContainer" | "onAttentionContainer"
   | "goodInk" | "warningInk" | "seriousInk" | "criticalInk" | "neutralInk"
-  | "cp" | "vsx" | "pan"
+  | "cp" | "vsx" | "pan" | "asa" | "ftnt"
   | "brandInk" | "brandTeal" | "brandBlue"
   | "e1" | "e2";
 
@@ -72,6 +72,8 @@ export const LIGHT: Record<TokenName, string> = {
   cp: "#c2338a",
   vsx: "#4a3aa7",
   pan: "#d9731a",
+  asa: "#1d6fa5",
+  ftnt: "#7a4e2d",
   brandInk: "#0c1a2b",
   brandTeal: "#0a7f96",
   brandBlue: "#1f5fe0",
@@ -123,6 +125,8 @@ export const DARK: Record<TokenName, string> = {
   cp: "#e06ab0",
   vsx: "#9a8fe0",
   pan: "#f0a060",
+  asa: "#7fb4e0",
+  ftnt: "#d2a27c",
   brandInk: "#eaf1f8",
   brandTeal: "#56c7dc",
   brandBlue: "#6f9bff",

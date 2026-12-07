@@ -2,6 +2,7 @@ import type { LogCoverageAnswer, LogCoverageSummary, LogFinding, LogFindingChipD
 import type { LogCohortPreview, LogSuppressionRequest } from "../auth/adminApi";
 import { actorLabel } from "../shell/presenters";
 import { formatStamp } from "../shell/time";
+import { severityTone as sharedSeverityTone } from "../shell/severity";
 import type { Tone } from "../shell/tone";
 
 /**
@@ -12,12 +13,7 @@ import type { Tone } from "../shell/tone";
 
 /** The state colour of a finding severity; INFO is quiet, UNKNOWN is the neutral unknown tone. */
 export function severityTone(severity: LogFindingSeverity): Tone {
-  switch (severity) {
-    case "CRITICAL": return "bad";
-    case "ATTENTION": return "warn";
-    case "INFO": return "neutral";
-    default: return "unknown";
-  }
+  return sharedSeverityTone(severity);
 }
 
 const COVERAGE_WORDS: Record<string, string> = {

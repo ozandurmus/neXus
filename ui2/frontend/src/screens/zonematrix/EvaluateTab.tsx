@@ -1,3 +1,4 @@
+import { SeverityPill } from "../../shell/severity";
 import { useEffect, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Checkbox from "@mui/material/Checkbox";
@@ -97,12 +98,6 @@ const OUTCOME_DISPLAY: Readonly<Record<EvaluationOutcome, { readonly label: stri
   UNKNOWN: { label: "Outcome unknown", tone: "unknown" },
 };
 
-const SEVERITY_TONE: Readonly<Record<string, Tone>> = {
-  CRITICAL: "bad",
-  HIGH: "warn",
-  MEDIUM: "attn",
-  LOW: "neutral",
-};
 
 /**
  * Zone matrix delivery step 3 (docs/design/ZONE_MATRIX_CONTRACT.md sections 5, 7.1-7.2 and 10.1 item 3): on-demand
@@ -230,7 +225,7 @@ export function EvaluateTab({ data, notify }: ZoneTabProps) {
       header: "Severity",
       width: 110,
       render: (r) => r.highest_severity
-        ? <StatusChip tone={SEVERITY_TONE[r.highest_severity] ?? "neutral"} label={severityWord(r.highest_severity)} />
+        ? <SeverityPill severity={r.highest_severity} label={severityWord(r.highest_severity)} />
         : "—",
     },
     {

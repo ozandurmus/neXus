@@ -131,7 +131,7 @@ export function VendorBadge({ vendor, vsx = false, size = 28 }: { readonly vendo
   const kind = vsx ? "vsx" : vendor === "check_point" ? "cp" : vendor === "palo_alto" ? "pan"
     : vendor === "radware" ? "rdw" : vendor === "infoblox" ? "ibx" : vendor === "bluecoat" ? "bc" : vendor === "cisco_asa" ? "asa" : vendor === "fortinet" ? "ftnt" : vendor === "pulse_secure" ? "pls" : "unknown";
   const label = kind === "cp" ? "CP" : kind === "pan" ? "PAN" : kind === "vsx" ? "VSX" : kind === "rdw" ? "RDW" : kind === "ibx" ? "IBX" : kind === "bc" ? "BC" : kind === "asa" ? "ASA" : kind === "ftnt" ? "FTNT" : kind === "pls" ? "PLS" : "?";
-  const swatch = kind === "cp" ? m3.cp : kind === "pan" ? m3.pan : kind === "vsx" ? m3.vsx : m3.outline;
+  const swatch = kind === "cp" ? m3.cp : kind === "pan" ? m3.pan : kind === "vsx" ? m3.vsx : kind === "asa" ? m3.asa : kind === "ftnt" ? m3.ftnt : m3.outline;
   const name = kind === "vsx" ? "Check Point VSX" : kind === "unknown" ? "Vendor UNKNOWN" : vendorDisplayName(vendor);
   return (
     <LazyTooltip title={name}>

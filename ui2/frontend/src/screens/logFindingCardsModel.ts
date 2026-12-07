@@ -1,3 +1,4 @@
+import { severityTone } from "../shell/severity";
 import type { LogFindingsAnswer, LogScenarioCard } from "../auth/adminApi";
 import type { Tone } from "../shell/tone";
 
@@ -37,8 +38,7 @@ export function cardKey(card: LogScenarioCard): string {
 
 export function cardTone(card: LogScenarioCard): Tone {
   if (card.state !== "RAISED") return "unknown";
-  if (card.severity === "CRITICAL") return "bad";
-  return card.severity === "ATTENTION" ? "warn" : "neutral";
+  return card.severity ? severityTone(card.severity) : "neutral";
 }
 
 export function cardStateWord(card: LogScenarioCard): string {
