@@ -4,6 +4,7 @@ import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerOperatorPro
 import com.securityexpert.nexus.ui2.service.eventtrigger.binding.EventSourceProfile.Transport;
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -27,6 +28,15 @@ public interface EventTriggerStatusSource {
     /** Traffic counters; empty when no counter source exists, which is "not measured", never zero. */
     Optional<TrafficCounters> traffic();
 
+    /**
+     * The direct syslog receiver of this pod: the configured and the effective listener setting, whether it listens and the
+     * one problem word. {@code null} (the default) = the receiver state cannot be read, which is UNKNOWN and never
+     * "not listening".
+     */
+    default ReceiverState receiver() {
+        return null;
+    }
+
     /** No event source configured, nothing tracked, no counters. */
     static EventTriggerStatusSource none() {
         return new EventTriggerStatusSource() {
@@ -45,6 +55,24 @@ public interface EventTriggerStatusSource {
                 return Optional.empty();
             }
         };
+    }
+
+    /**
+     * The receiver's state in closed words. {@code *Transport} is {@code UDP}, {@code TCP} or {@code null} (not set), and a
+     * null transport has a null port. {@code problem} is {@code NONE}, {@code NOT_CONFIGURED}, {@code BIND_FAILED} or
+     * {@code DEDUPE_KEY_MISSING}.
+     */
+    record ReceiverState(
+            String configuredTransport,
+            Integer configuredPort,
+            String effectiveTransport,
+            Integer effectivePort,
+            boolean listening,
+            String problem) {
+
+        public ReceiverState {
+            Objects.requireNonNull(problem, "problem");
+        }
     }
 
     /** Linked Check Point MDS Log Exporter health, when it is monitored (design §7.1 CONNECTED / HEARTBEAT_STALE). */
@@ -66,6 +94,9 @@ public interface EventTriggerStatusSource {
      * @param lastHeartbeatAt    newest heartbeat received; {@code null} = none received
      * @param degradedLast7d     dropped or unmatched frames in the last 7 days; {@code null} = not measured
      * @param lastEventAt        newest policy-install event received from this source; {@code null} = none
+     * @param domainLabel        the operator's domain label of the source; {@code null} = none (masked for aiview by the service)
+     * @param countsSinceStart   frames counted by closed outcome word since this pod started; {@code null} = not measured
+     * @param durable            what the durable event store holds for this source; {@code null} = no durable store (not reported)
      */
     record SourceStatus(
             String sourceId,
@@ -77,12 +108,70 @@ public interface EventTriggerStatusSource {
             Instant lastHeartbeatAt,
             ExporterHealth exporterHealth,
             Boolean degradedLast7d,
-            Instant lastEventAt) {
+            Instant lastEventAt,
+            String domainLabel,
+            Map<String, Long> countsSinceStart,
+            DurableEvidence durable) {
 
         public SourceStatus {
             Objects.requireNonNull(sourceId, "sourceId");
             Objects.requireNonNull(exporterHealth, "exporterHealth");
+            countsSinceStart = countsSinceStart == null ? null : Map.copyOf(countsSinceStart);
         }
+
+        /** A source with no durable store behind it. */
+        public SourceStatus(
+                String sourceId,
+                String vendor,
+                Transport transport,
+                Integer openSessions,
+                Instant noSessionSince,
+                boolean heartbeatConfigured,
+                Instant lastHeartbeatAt,
+                ExporterHealth exporterHealth,
+                Boolean degradedLast7d,
+                Instant lastEventAt,
+                String domainLabel,
+                Map<String, Long> countsSinceStart) {
+            this(sourceId, vendor, transport, openSessions, noSessionSince, heartbeatConfigured, lastHeartbeatAt,
+                    exporterHealth, degradedLast7d, lastEventAt, domainLabel, countsSinceStart, null);
+        }
+
+        /** A source with no domain label and no counters (every event source before the direct syslog feed). */
+        public SourceStatus(
+                String sourceId,
+                String vendor,
+                Transport transport,
+                Integer openSessions,
+                Instant noSessionSince,
+                boolean heartbeatConfigured,
+                Instant lastHeartbeatAt,
+                ExporterHealth exporterHealth,
+                Boolean degradedLast7d,
+                Instant lastEventAt) {
+            this(sourceId, vendor, transport, openSessions, noSessionSince, heartbeatConfigured, lastHeartbeatAt,
+                    exporterHealth, degradedLast7d, lastEventAt, null, null);
+        }
+    }
+
+    /**
+     * What the durable event store (V323) holds for one source, read at status time. {@code unknownReason} is a closed word and
+     * set only when the store could not be read: the other fields are then null, which is "not known", never zero.
+     *
+     * @param eventsStored24h stored event rows received in the last 24 hours
+     * @param lastEventAt     newest stored receive time; {@code null} = no stored event
+     * @param scope           the per-source debounce scope; {@code null} when the store was not readable
+     */
+    record DurableEvidence(Long eventsStored24h, Instant lastEventAt, ScopeView scope, String unknownReason) {
+
+        /** The store could not be read. */
+        public static DurableEvidence unreadable(String reason) {
+            return new DurableEvidence(null, null, null, Objects.requireNonNull(reason, "reason"));
+        }
+    }
+
+    /** The debounce scope of one source: {@code state} is IDLE or DEBOUNCING; due times are set only while debouncing. */
+    record ScopeView(String state, Instant triggerDueAt, Instant maxDueAt) {
     }
 
     /**

@@ -170,8 +170,8 @@ public final class WireSpeedShedder {
     }
 
     private final Clock clock;
-    private final Config config;
-    private final TokenBucket globalBucket;
+    private Config config;
+    private TokenBucket globalBucket;
     private final Map<String, TokenBucket> sourceBuckets = new HashMap<>();
     private final Map<String, FloodTracker> connectionFloodTrackers = new HashMap<>();
     private final Map<String, ActiveConnection> activeConnections = new HashMap<>();
@@ -196,8 +196,22 @@ public final class WireSpeedShedder {
         this.globalBucket = new TokenBucket(config.globalBurst(), config.globalRatePerSec(), clock.instant());
     }
 
-    public Config config() {
+    public synchronized Config config() {
         return config;
+    }
+
+    /**
+     * Applies a new configuration to the running shedder without a restart. The global bucket and every per-source bucket are
+     * rebuilt full from the new rate and burst (a tighter cap never lets more through than the burst of the new
+     * configuration); the per-source counters, flood trackers, cooldowns, connection bookkeeping and queue depth are kept, so
+     * the cumulative counts of the receiver survive the change. The very next {@link #admitFrame} frame is judged by the new
+     * configuration.
+     */
+    public synchronized void reconfigure(Config newConfig) {
+        Objects.requireNonNull(newConfig, "newConfig");
+        this.config = newConfig;
+        this.globalBucket = new TokenBucket(newConfig.globalBurst(), newConfig.globalRatePerSec(), clock.instant());
+        this.sourceBuckets.clear();
     }
 
     /**

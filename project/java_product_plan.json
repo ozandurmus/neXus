@@ -632,9 +632,15 @@
     "policy_change_event_trigger__receiver_settings_screen": "java_feature",
     "log_detection__devices_log_filter": "java_feature",
     "policy_time_objects__fleet_hygiene_csv": "java_feature",
-    "script_execution_module__unknown_extension_explicit_kind": "java_feature",
     "log_detection_p1_shadow_validation__backtest_replay_check": "java_feature",
-    "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature"
+    "log_detection_engine_design_open_questions__catalog_template_stats": "java_feature",
+    "policy_change_event_trigger__receiver_settings_backend": "java_feature",
+    "policy_change_event_trigger__event_retention_setting": "java_feature",
+    "policy_change_event_trigger__durable_intake_scope": "java_feature",
+    "policy_change_event_trigger__intake_counters": "java_feature",
+    "policy_change_event_trigger__receiver_rate_limit_settings": "java_feature",
+    "policy_change_event_trigger__counter_retention_setting": "java_feature",
+    "script_execution_module__unknown_extension_explicit_kind": "java_feature"
   },
   "converted_lessons": [
     {

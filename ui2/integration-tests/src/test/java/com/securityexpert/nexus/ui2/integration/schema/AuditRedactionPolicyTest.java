@@ -948,6 +948,16 @@ class AuditRedactionPolicyTest {
             "log_template_catalog.created_by", 2, "log_template_catalog.frozen_by", 2,
             "log_template_reclassification.reason", 2, "log_template_reclassification.actor", 2,
             "event_trigger_settings.reason", 2, "event_trigger_settings.updated_by", 2,
+            // V330: the direct syslog receiver's listener setting and enrolled sources (address, label, reason and actor are redacted).
+            "event_intake_listener_setting.reason", 2, "event_intake_listener_setting.updated_by", 2,
+            "event_intake_source.source_address", 2, "event_intake_source.domain_label", 2,
+            "event_intake_source.reason", 2, "event_intake_source.created_by", 2,
+            // V325: the event retention setting's reason and actor.
+            "event_intake_retention_setting.reason", 2, "event_intake_retention_setting.updated_by", 2,
+            // V324: the receiver's rate caps (the four numbers are audited in full; reason and actor are redacted).
+            "event_intake_limit_setting.reason", 2, "event_intake_limit_setting.updated_by", 2,
+            // V327: the counter retention setting (the reason and the actor are redacted; the number of days is audited in full).
+            "event_intake_counter_setting.reason", 2, "event_intake_counter_setting.updated_by", 2,
             // V297: the FortiGate failover execution switch reason and actor.
             "failover_vendor_execution_switch.reason", 2, "failover_vendor_execution_switch.updated_by", 2,
             // V161: keyed content identities are redacted like the anchors.

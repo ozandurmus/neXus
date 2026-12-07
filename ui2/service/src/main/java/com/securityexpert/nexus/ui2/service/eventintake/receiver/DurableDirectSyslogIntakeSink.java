@@ -1,0 +1,61 @@
+package com.securityexpert.nexus.ui2.service.eventintake.receiver;
+
+import java.util.Objects;
+import java.util.function.Supplier;
+
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.EventRecord;
+import com.securityexpert.nexus.ui2.persistence.eventtrigger.EventIntakeEventStore.Stored;
+import com.securityexpert.nexus.ui2.platform.eventtrigger.EventTriggerScopeStateMachine.KillSwitchState;
+import com.securityexpert.nexus.ui2.service.eventintake.receiver.DirectSyslogReceiver.IntakeSink;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.Checkpoint;
+import com.securityexpert.nexus.ui2.service.eventtrigger.EventTriggerKillSwitch.SettingsSnapshot;
+
+/**
+ * The durable {@link IntakeSink}: every event the receiver accepts is stored once in {@code policy_change_event}
+ * ({@code PO_DECISION_RECORD_2026_12_02_EVENT_TRIGGER_DIRECT_UDP_SYSLOG.md} section 2, controls 6 and 7), and a successful policy
+ * install moves the debounce scope of its enrolled source ({@code PO_DECISION_RECORD_2026_11_26_POLICY_CHANGE_EVENT_TRIGGER.md} Q6).
+ * Both happen in one store transaction, so the evidence survives a restart and "recorded once" holds across days.
+ *
+ * <p>The kill switch is read from {@code event_trigger_settings} through the same {@link EventTriggerKillSwitch} evaluation the
+ * status view and the submission checkpoints use: a switch that is OFF, missing or unreadable records the event as
+ * {@code NOT_TRIGGERED_KILL_SWITCH} and never marks a scope dirty. Nothing here submits a job, starts a collection or touches
+ * a device.</p>
+ *
+ * <p>A store failure is thrown as it came: the receiver counts it as {@code RECORD_FAILED} and logs the exception class only.
+ * The sink itself never logs and never holds an address, a label or a line.</p>
+ */
+public final class DurableDirectSyslogIntakeSink implements IntakeSink {
+
+    private static final KillSwitchState CLOSED = new KillSwitchState(false, false, false);
+
+    private final EventIntakeEventStore store;
+    private final Supplier<SettingsSnapshot> killSwitchSettings;
+
+    public DurableDirectSyslogIntakeSink(EventIntakeEventStore store, Supplier<SettingsSnapshot> killSwitchSettings) {
+        this.store = Objects.requireNonNull(store, "store");
+        this.killSwitchSettings = Objects.requireNonNull(killSwitchSettings, "killSwitchSettings");
+    }
+
+    @Override
+    public RecordResult record(DirectSyslogIntakeRecord intakeRecord) {
+        Objects.requireNonNull(intakeRecord, "intakeRecord");
+        KillSwitchState killSwitch = killSwitchFor(intakeRecord);
+        Stored stored = store.record(new EventRecord(
+                intakeRecord.sourceId(),
+                intakeRecord.vendor().name(),
+                intakeRecord.eventClass().name(),
+                intakeRecord.eventOutcome().name(),
+                intakeRecord.dedupeKey(),
+                intakeRecord.receivedAt()), killSwitch);
+        return stored.duplicate() ? RecordResult.DUPLICATE : RecordResult.RECORDED;
+    }
+
+    /** Open only when the global, the vendor and the source switch are all explicitly ON; anything else is closed. */
+    private KillSwitchState killSwitchFor(DirectSyslogIntakeRecord intakeRecord) {
+        EventTriggerKillSwitch.Decision decision = EventTriggerKillSwitch.evaluate(
+                killSwitchSettings, Checkpoint.NEW_SUBMISSION, intakeRecord.vendor().name(), intakeRecord.sourceId());
+        return decision.isPermitted() ? KillSwitchState.ALL_OPEN : CLOSED;
+    }
+}

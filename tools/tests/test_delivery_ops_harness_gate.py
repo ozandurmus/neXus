@@ -178,6 +178,103 @@ def test_held_for_po_goes_to_held(ops):
     assert f"HARNESS HELD {LANE}" in log
 
 
+CHECKER_STUB = """#!/usr/bin/env python3
+import sys
+print(open(sys.argv[0] + ".verdict").read().strip())
+sys.exit(0 if open(sys.argv[0] + ".verdict").read().startswith("RELEASE") else 1)
+"""
+
+
+def stub_checker(ops, verdict):
+    path = ops.stub_dir / "guarded_auto_release.py"
+    path.write_text(CHECKER_STUB)
+    (ops.stub_dir / "guarded_auto_release.py.verdict").write_text(verdict + "\n")
+    ops.env["NEXUS_GUARDED_AUTO_RELEASE"] = str(path)
+
+
+def test_a_guarded_only_hold_that_passes_the_checker_is_auto_released_to_the_ship_queue(ops):
+    done_lane(ops, meta="base=origin/main\ntitle=T\n")
+    set_codes(ops, 20)
+    stub_checker(ops, "RELEASE rules:r1-report,r2-registry-additions,r3-untouched,r4-migrations,r5-tools guarded:3")
+    log = gate(ops)
+    entry = fields(ops.sq / f"{LANE}.ship")
+    assert not (ops.sq / "held" / f"{LANE}.ship").exists()
+    assert entry["harness"] == "HELD" and entry["allow_paths"] == "1" and entry["title"] == "T"
+    assert entry["approved"] == "auto-guarded-release 2026-12-06 rules:r1-report,r2-registry-additions,r3-untouched,r4-migrations,r5-tools"
+    assert entry["harness_report"] == str(ops.logs / f"harness-{LANE}.json")
+    assert f"HARNESS AUTO-RELEASED {LANE} (guarded paths: 3)" in log
+
+
+def test_a_checker_hold_keeps_the_lane_held_and_logs_the_reasons(ops):
+    done_lane(ops)
+    set_codes(ops, 20)
+    stub_checker(ops, "HOLD r2: x adds a viewer/aiview token; r4: migration V9 not above origin/main's V10")
+    log = gate(ops)
+    entry = fields(ops.sq / "held" / f"{LANE}.ship")
+    assert entry["harness"] == "HELD" and "allow_paths" not in entry and "approved" not in entry
+    assert not (ops.sq / f"{LANE}.ship").exists()
+    assert f"HARNESS HELD {LANE}" in log and "auto-release: HOLD r2: x adds a viewer/aiview token" in log
+    assert "AUTO-RELEASED" not in log
+
+
+@pytest.mark.parametrize("verdict", ["", "garbage", "RELEASE", "release rules:x"])
+def test_only_a_well_formed_release_line_releases(ops, verdict):
+    done_lane(ops)
+    set_codes(ops, 20)
+    stub_checker(ops, verdict)
+    gate(ops)
+    assert (ops.sq / "held" / f"{LANE}.ship").exists() and not (ops.sq / f"{LANE}.ship").exists()
+
+
+def test_a_missing_checker_holds(ops):
+    done_lane(ops)
+    set_codes(ops, 20)
+    ops.env["NEXUS_GUARDED_AUTO_RELEASE"] = str(ops.stub_dir / "nowhere.py")
+    ops.env["NEXUS_OPS_DIR"] = str(ops.tmp / "empty-ops")   # no ../guarded_auto_release.py beside the scripts
+    (ops.tmp / "empty-ops").mkdir()
+    for f in OPS.iterdir():
+        if f.suffix in (".sh", ".py"):
+            (ops.tmp / "empty-ops" / f.name).write_text(f.read_text())
+    ops.env["NEXUS_OPS_REPO"] = str(ops.tmp / "no-ship-checkout")
+    log = gate(ops)
+    assert (ops.sq / "held" / f"{LANE}.ship").exists() and "checker not found" in log
+
+
+def test_an_infrastructure_hold_is_never_released(ops):
+    done_lane(ops)
+    set_codes(ops, 20)
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps({"infra_alert": "infra died twice"}))
+    stub_checker(ops, "RELEASE rules:r1 guarded:1")
+    log = gate(ops)
+    assert (ops.sq / "held" / f"{LANE}.ship").exists() and "ALERT HARNESS INFRA" in log
+
+
+def test_the_real_checker_releases_a_real_guarded_only_lane_end_to_end(ops):
+    done_lane(ops)
+    wt = ops.codo / f"nexus-q-{LANE}"
+    mig = "ui2/service/src/main/resources/db/migration"
+    ops.git_repo(wt, {"README.md": "x\n", f"{mig}/V1__a.sql": "select 1;\n"})
+    ops.git(wt, "update-ref", "refs/remotes/origin/main", "HEAD")
+    (wt / mig / "V2__b.sql").write_text("select 2;\n")
+    ops.git(wt, "add", "-A")
+    ops.git(wt, "commit", "-q", "-m", "lane")
+    head = ops.git(wt, "rev-parse", "HEAD")
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps({"head": head, "checks": [
+        {"id": "guarded_paths", "status": "held"}, {"id": "secret_scan", "status": "pass"}]}))
+    set_codes(ops, 20)
+    log = gate(ops)
+    entry = fields(ops.sq / f"{LANE}.ship")
+    assert entry["allow_paths"] == "1" and entry["approved"].startswith("auto-guarded-release 2026-12-06 rules:r1-report")
+    assert f"HARNESS AUTO-RELEASED {LANE} (guarded paths: 1)" in log
+    # the same lane with a failed secret scan stays held
+    (ops.sq / f"{LANE}.ship").unlink()
+    (ops.stub_dir / "report_extra.json").write_text(json.dumps({"head": head, "checks": [
+        {"id": "guarded_paths", "status": "held"}, {"id": "secret_scan", "status": "fail"}]}))
+    set_codes(ops, 20)
+    gate(ops)
+    assert (ops.sq / "held" / f"{LANE}.ship").exists() and not (ops.sq / f"{LANE}.ship").exists()
+
+
 def test_no_change_ships_nothing(ops):
     done_lane(ops)
     set_codes(ops, 30)

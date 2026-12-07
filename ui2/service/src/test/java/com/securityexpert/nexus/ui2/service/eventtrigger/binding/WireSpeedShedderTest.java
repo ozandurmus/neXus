@@ -335,4 +335,115 @@ class WireSpeedShedderTest {
             assertTrue(shedder.admitFrame("c-1", "src-b", 1) != FrameDecision.FLOOD_FUSE_TRIPPED);
         }
     }
+
+    private static WireSpeedShedder.Config withRates(double perSourceRate, int perSourceBurst, double globalRate, int globalBurst) {
+        WireSpeedShedder.Config d = WireSpeedShedder.Config.defaults();
+        return new WireSpeedShedder.Config(perSourceRate, perSourceBurst, globalRate, globalBurst, d.maxQueueSlots(),
+                d.floodMaxMsgsPerSec(), d.floodMaxBytesPerSec(), d.floodSustainedSeconds(), d.floodCooldown(),
+                d.maxTotalConnections(), d.maxConnectionsPerPeer());
+    }
+
+    @Test
+    void aConfiguredPerSourceCapAdmitsExactlyTheBurstThenTheRefillAndCountsTheRest() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-05T12:00:00Z"));
+        WireSpeedShedder shedder = new WireSpeedShedder(clock, withRates(5.0, 10, 2_000.0, 2_000));
+
+        for (int i = 0; i < 10; i++) {
+            assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+            shedder.releaseQueueSlot();
+        }
+        for (int i = 0; i < 3; i++) {
+            assertEquals(FrameDecision.RATE_DROPPED, shedder.admitFrame("conn-1", "src-1", 64));
+        }
+        clock.advance(Duration.ofSeconds(1));
+        for (int i = 0; i < 5; i++) {
+            assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+            shedder.releaseQueueSlot();
+        }
+        assertEquals(FrameDecision.RATE_DROPPED, shedder.admitFrame("conn-1", "src-1", 64));
+        SourceCounters counters = shedder.countersForSource("src-1");
+        assertEquals(15L, counters.admitted());
+        assertEquals(4L, counters.rateDropped());
+        assertEquals(0L, counters.globalRateDropped());
+    }
+
+    @Test
+    void aConfiguredGlobalCapCountsTheDropAsGlobalRateDropped() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-05T12:00:00Z"));
+        WireSpeedShedder shedder = new WireSpeedShedder(clock, withRates(50.0, 500, 3.0, 4));
+
+        for (int i = 0; i < 4; i++) {
+            assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-" + i, 64));
+            shedder.releaseQueueSlot();
+        }
+        assertEquals(FrameDecision.GLOBAL_RATE_DROPPED, shedder.admitFrame("conn-1", "src-9", 64));
+        assertEquals(1L, shedder.countersForSource("src-9").globalRateDropped());
+    }
+
+    @Test
+    void reconfigureAppliesATighterCapToTheVeryNextFrameAndKeepsTheCounters() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-05T12:00:00Z"));
+        WireSpeedShedder shedder = new WireSpeedShedder(clock);
+        for (int i = 0; i < 100; i++) {
+            assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+            shedder.releaseQueueSlot();
+        }
+        assertEquals(100L, shedder.countersForSource("src-1").admitted());
+
+        shedder.reconfigure(withRates(5.0, 10, 2_000.0, 2_000));
+        assertEquals(5.0, shedder.config().perSourceRatePerSec());
+        assertEquals(10, shedder.config().perSourceBurst());
+
+        for (int i = 0; i < 10; i++) {
+            assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+            shedder.releaseQueueSlot();
+        }
+        assertEquals(FrameDecision.RATE_DROPPED, shedder.admitFrame("conn-1", "src-1", 64), "the 11th frame meets the new burst");
+        SourceCounters counters = shedder.countersForSource("src-1");
+        assertEquals(110L, counters.admitted(), "the counters from before the change are kept");
+        assertEquals(1L, counters.rateDropped());
+        assertEquals(SourceStatus.DEGRADED, shedder.sourceStatus("src-1"));
+    }
+
+    @Test
+    void reconfigureKeepsConnectionsQueueDepthAndCooldownsAndTightensTheGlobalBudgetAtOnce() {
+        MutableClock clock = new MutableClock(Instant.parse("2026-12-05T12:00:00Z"));
+        WireSpeedShedder shedder = new WireSpeedShedder(clock);
+        assertEquals(ConnectionDecision.ACCEPTED, shedder.tryAcquireConnection("conn-1", "peer-1", "src-1"));
+        assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+        assertEquals(1, shedder.currentQueueDepth());
+
+        shedder.reconfigure(withRates(50.0, 500, 2.0, 2));
+        assertEquals(1, shedder.activeConnectionCount());
+        assertEquals(1, shedder.currentQueueDepth());
+        assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+        assertEquals(FrameDecision.ADMITTED, shedder.admitFrame("conn-1", "src-1", 64));
+        assertEquals(FrameDecision.GLOBAL_RATE_DROPPED, shedder.admitFrame("conn-1", "src-1", 64));
+    }
+
+    @Test
+    void aCeilingValuedConfigBehavesExactlyLikeTheDefaultConstants() {
+        WireSpeedShedder.Config ceilings = withRates(50, 500, 2_000, 2_000);
+        assertEquals(WireSpeedShedder.Config.defaults(), ceilings);
+
+        MutableClock firstClock = new MutableClock(Instant.parse("2026-12-05T12:00:00Z"));
+        MutableClock secondClock = new MutableClock(Instant.parse("2026-12-05T12:00:00Z"));
+        WireSpeedShedder viaDefaults = new WireSpeedShedder(firstClock);
+        WireSpeedShedder viaReconfigure = new WireSpeedShedder(secondClock, withRates(5.0, 10, 100.0, 100));
+        viaReconfigure.reconfigure(ceilings);
+
+        for (int second = 0; second < 5; second++) {
+            for (int i = 0; i < 700; i++) {
+                String source = "src-" + (i % 3);
+                assertEquals(viaDefaults.admitFrame("conn-1", source, 64), viaReconfigure.admitFrame("conn-1", source, 64));
+                viaDefaults.releaseQueueSlot();
+                viaReconfigure.releaseQueueSlot();
+            }
+            firstClock.advance(Duration.ofSeconds(1));
+            secondClock.advance(Duration.ofSeconds(1));
+        }
+        for (String source : new String[] {"src-0", "src-1", "src-2"}) {
+            assertEquals(viaDefaults.countersForSource(source), viaReconfigure.countersForSource(source));
+        }
+    }
 }
