@@ -733,3 +733,66 @@ def test_signal_killed_with_usage_limit_text_takes_class_15_path(ops):
     assert (ops.lq / "PAUSED_UNTIL").read_text().split()[0] == str(reset)
     assert len(list(ops.lq.glob("*.brief"))) == 1
     assert "WIP" not in ops.git(ops.repo, "log", "-1", "--pretty=%s")
+
+
+# ---- dead wrapper: no exit line and the recorded wrapper pid is gone (2026-12-07 G1986-G1988) ---------------------
+
+def _dead_pid():
+    import subprocess
+    p = subprocess.Popen(["true"])
+    p.wait()
+    return p.pid
+
+
+def test_dead_wrapper_without_exit_line_is_requeued_once(ops):
+    _make_lane_wt(ops)
+    brief_path = ops.write_lane(LANE, None, meta="base=main\nengine=claude\nclaude_model=opus\n", age_s=900)
+    brief_path.write_text("the brief\n")
+    past = time.time() - 900
+    os.utime(brief_path, (past, past))
+    pid = _dead_pid()
+    (ops.logs / f"q-{LANE}.pid").write_text(f"{pid}\n")
+    out = finish(ops)
+    assert f"DEAD WRAPPER {LANE}: no exit line and wrapper pid {pid} gone after" in out
+    queued = list(ops.lq.glob("*.brief"))
+    assert len(queued) == 1 and queued[0].read_text().startswith("CONTINUATION: the previous run was killed by a signal")
+    assert (ops.lq / "done" / f"{LANE}.outcome").read_text().strip() == "SIGNAL_KILLED_REQUEUED"
+    assert not (ops.logs / f"q-{LANE}.pid").exists() and gate_calls(ops) == []
+
+
+def test_live_wrapper_pid_keeps_the_lane_running(ops):
+    ops.write_lane(LANE, None, age_s=900)
+    (ops.logs / f"q-{LANE}.pid").write_text(f"{os.getpid()}\n")
+    assert finish(ops) == ""
+    assert (ops.lq / "started" / f"{LANE}.brief").exists() and (ops.logs / f"q-{LANE}.pid").exists()
+
+
+def test_no_pid_file_keeps_the_lane_running(ops):
+    ops.write_lane(LANE, None, age_s=900)
+    assert finish(ops) == ""
+    assert (ops.lq / "started" / f"{LANE}.brief").exists()
+
+
+def test_dead_wrapper_inside_120_seconds_is_left_alone(ops):
+    ops.write_lane(LANE, None, age_s=60)
+    (ops.logs / f"q-{LANE}.pid").write_text(f"{_dead_pid()}\n")
+    assert finish(ops) == ""
+    assert (ops.lq / "started" / f"{LANE}.brief").exists()
+
+
+def test_dead_wrapper_twice_in_a_row_is_held(ops):
+    _make_lane_wt(ops)
+    ops.write_lane(LANE, None, meta="base=main\nengine=claude\n", age_s=900)
+    (ops.logs / f"q-{LANE}.pid").write_text(f"{_dead_pid()}\n")
+    finish(ops)
+    new_lane = next(ops.lq.glob("*.brief")).stem
+    agy_env(ops, 0)
+    r = ops.source("lane-runner.sh", "MAX=3; start_next_lane")
+    assert r.returncode == 0, r.stderr
+    # the continuation's wrapper also died without an exit line
+    past = time.time() - 900
+    os.utime(ops.lq / "started" / f"{new_lane}.brief", (past, past))
+    (ops.logs / f"q-{new_lane}.pid").write_text(f"{_dead_pid()}\n")
+    out = finish(ops, name=new_lane)
+    assert f"ALERT HELD {new_lane}: second signal death" in out and "dead wrapper" in out
+    assert (ops.lq / "hold" / f"{new_lane}.brief").exists() and not list(ops.lq.glob("*.brief"))
