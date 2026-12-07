@@ -89,7 +89,7 @@ async function startFailover(page: Page, button: string, title = button) {
   await expect(dialog).toBeHidden();
 }
 
-test("VS0 run (HA mode): approve, start, the return completes and only then it is verified, on VS0 alone", async ({ page }) => {
+test("VS0 run (HA mode): approve, start, the return completes and only then it is verified, on VS0 alone", { tag: ["@module-operations"] }, async ({ page }) => {
   const mock = await serve(page);
   const detail = await openChassis(page);
   await expect(detail.getByText(/VS0 is its own failover unit \(VSX HA mode\)/)).toBeVisible();
@@ -116,7 +116,7 @@ test("VS0 run (HA mode): approve, start, the return completes and only then it i
   expect(mock.unknown).toEqual([]);
 });
 
-test("VS0 run (VSLS mode) stopped after the write: never 'Failover verified', the return is offered", async ({ page }) => {
+test("VS0 run (VSLS mode) stopped after the write: never 'Failover verified', the return is offered", { tag: ["@module-operations"] }, async ({ page }) => {
   const mock = await serve(page, { chassisMode: "VSLS", mode: "VSLS" });
   const detail = await openChassis(page);
   await expect(detail.getByText(/VS0 is its own failover unit \(VSLS mode\)/)).toBeVisible();
@@ -140,7 +140,7 @@ test("VS0 run (VSLS mode) stopped after the write: never 'Failover verified', th
   expect(mock.posts.find(p => p.path.endsWith("/resume-return"))!.body).toMatchObject({ expectedIncidentId: "incident-opaque", reason: "Return the former active" });
 });
 
-test("optional 'Fail over all virtual systems' runs the VSs one after another and stops at the first failed one", async ({ page }) => {
+test("optional 'Fail over all virtual systems' runs the VSs one after another and stops at the first failed one", { tag: ["@module-operations"] }, async ({ page }) => {
   const sequence = (over: Json = {}) => ({ sequenceId: "seq-opaque", state: "RUNNING", outcome: null, total: 3, started: 1, vsIds: ["1", "2", "3"],
     currentRunId: "run-opaque", failedVsId: null, requestedAt: iso(-60_000), finishedAt: null, ...over });
   const mock = await serve(page, { chassisMode: "VSLS", mode: "VSLS" });
@@ -177,7 +177,7 @@ test("optional 'Fail over all virtual systems' runs the VSs one after another an
   expect(mock.posts.filter(p => p.path.endsWith("/cp-failover/runs"))).toHaveLength(1);
 });
 
-test("refusal codes are shown in plain words, with the code kept on hover or beside the words", async ({ page }) => {
+test("refusal codes are shown in plain words, with the code kept on hover or beside the words", { tag: ["@module-operations"] }, async ({ page }) => {
   // A VS not ready refuses only the sequence; the VS0 run stays available (they are independent).
   const mock = await serve(page, { sequenceStartRefusal: "VIRTUAL_SYSTEM_NOT_READY" });
   let detail = await openChassis(page);

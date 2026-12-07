@@ -169,6 +169,23 @@ adds a `(batch-only)` group for any path no lane diff has, and scopes the whole 
 Anything no rule maps still selects the full suite. The remaining full-suite causes are in the lane report: shared paths
 (`persistence`, `platform-core`, migrations: steps 3 to 4b), `ui2/MODULE_MAP.yaml` itself and four unmapped tooling paths.
 
+Step 2 as built (lane `q-20261207-1921-G2023-D39-mi2-step2-module-affinity-batching-e2e`): `tools/delivery/module_affinity.py`
+classifies a changed path from `ui2/MODULE_MAP.yaml` as `neutral` (documentation, `project/**`, `docs/repo_inventory.csv`),
+`shared` (a shared or unmapped path, any `db/migration/`, `tools/`, `deploy/`, `scripts/`, `.github/`, the architecture and
+integration test trees, an unusual path, an unreadable diff or map) or `module` (a non-shared module path plus the modules a
+contract path names). Batching: `select_batch` in `tools/delivery/ops/ship-runner.sh` asks `affinity_of` (cached per branch tip;
+setting `module_affinity_batching=0` switches it off) and a plain batch never holds a `shared` and a `module` lane; the oldest
+eligible lane fixes the class, neutral lanes ride with either, the other class waits in queue order, and batch size, express,
+group and single handling are unchanged. e2e: every spec test carries `@smoke` and/or `@module-<module>` (`ui2/frontend/e2e/
+moduleTags.ts` for screens, literal tags elsewhere). The ship computes `e2e_select` from its diff and hands the production
+e2e `NEXUS_E2E_GREP` (a regular expression): smoke tests, the tests of the touched modules and every test with no known tag
+run; a shared, unmapped, tooling or `platform-shared` path, no paths, or an unreadable map select nothing and the quick set
+runs as before. `playwright.config.ts` reads the grep only outside full mode, so the nightly run stays whole; the grep reaches
+only the one-off Job, never the nightly CronJob. The selection only narrows the quick set (`screens` and `key-views`): the
+tagged `every-tab` and `night-batch` tests still run in the nightly full run only. Not done here: the isolated preview e2e
+still runs the whole quick set (its wrapper takes a fixed argument list and is covered by tests that pin it), and the per-step
+module e2e of `module_deploy.py` is unchanged.
+
 ## 5. Product Owner decisions
 
 The Product Owner answered D1-D7 on 2026-12-07. The engineering session received the answer from the PO assistant

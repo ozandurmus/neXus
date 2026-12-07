@@ -400,7 +400,10 @@ def test_a_prio_item_still_leads_an_express_item(ops):
 def test_frontend_build_config_is_not_express(ops):
     branch(ops, "lane/q-cfg", {"ui2/frontend/package.json": "{}\n"})
     branch(ops, "lane/q-be", {"ui2/service/src/main/java/A.java": "class A {}\n"})
-    assert select(ops, entry(ops, "be"), entry(ops, "cfg")) == ("batch", ["be", "cfg"])
+    # The build file is an unmapped (shared) path, so module affinity batching (test_module_affinity.py) ships it apart from
+    # the service lane; what this test pins is that it is a plain batch, never an express ship.
+    assert select(ops, entry(ops, "cfg")) == ("batch", ["cfg"])
+    assert select(ops, entry(ops, "be"), entry(ops, "cfg")) == ("batch", ["be"])
 
 
 def test_a_bisected_group_ships_whole_and_grouped_items_never_join_other_batches(ops):

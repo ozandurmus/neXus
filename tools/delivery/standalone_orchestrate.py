@@ -67,6 +67,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import orchestrator as orch  # noqa: E402  (reuse: git roots, frontend link, toolchains, pid liveness)
 from orchestrator_providers import CodexAdapter  # noqa: E402
 import pretest_scope  # noqa: E402  (ui2/MODULE_MAP.yaml loader: the deploy targets of a ship)
+import module_affinity  # noqa: E402  (module independence phase 2 step 2: the e2e tests of the touched modules)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 HOME = REPO_ROOT.parent / f"{REPO_ROOT.name}-standalone"
@@ -1913,6 +1914,15 @@ def _record_preview_failures(failed_tests: list, repo: Path, commit: str) -> Non
         pass
 
 
+def _e2e_env(selection: dict) -> dict:
+    """The environment of a ship's e2e run: NEXUS_E2E_GREP names the tests of the touched modules (module_affinity.py) only
+    when the selection narrows; any grep inherited from the caller is dropped so a stale one never narrows a run."""
+    env = {key: value for key, value in os.environ.items() if key != "NEXUS_E2E_GREP"}
+    if selection.get("mode") == "selected" and selection.get("grep"):
+        env["NEXUS_E2E_GREP"] = selection["grep"]
+    return env
+
+
 def _preview_e2e(repo: Path, commit: str) -> None:
     start = time.monotonic()
     try:
@@ -2085,6 +2095,7 @@ def _ship(args: argparse.Namespace) -> int:
     fast_path = False
     frontend_path = False
     module_plan = {"all": True, "targets": (), "modules": [], "why": "every target"}
+    e2e_selection = {"mode": "all", "modules": [], "grep": None, "why": "no narrowing"}
     if getattr(args, "full", False) or getattr(args, "no_fast_path", False):
         print(json.dumps({"ship_path": "full", "why": "--full requested" if getattr(args, "full", False)
                           else "--no-fast-path requested"}), flush=True)
@@ -2092,6 +2103,7 @@ def _ship(args: argparse.Namespace) -> int:
     else:
         verdict = _change_verdict(branch)
         module_plan = deploy_plan(verdict["paths"])
+        e2e_selection = module_affinity.e2e_select(verdict["paths"])
         if verdict["kind"] == "docs_only":
             fast_path = True
             paths = verdict["paths"]
@@ -2295,7 +2307,11 @@ def _ship(args: argparse.Namespace) -> int:
     print(f"TIMING ship_deploy {time.monotonic() - deploy_started:.0f}", flush=True)
     # The in-cluster e2e screen suite after every deploy (PO 2026-09-27); a failure is reported, not rolled back.
     e2e_started = time.monotonic()
-    e2e = subprocess.run(["bash", "tools/e2e/hosta_e2e.sh", "--full" if getattr(args, "full", False) else "--quick"], cwd=str(REPO_ROOT), capture_output=True, text=True)
+    if not getattr(args, "full", False):
+        print(json.dumps({"e2e_select": e2e_selection["mode"], "modules": e2e_selection["modules"],
+                          "why": e2e_selection["why"][:200]}), flush=True)
+    e2e = subprocess.run(["bash", "tools/e2e/hosta_e2e.sh", "--full" if getattr(args, "full", False) else "--quick"],
+                         cwd=str(REPO_ROOT), capture_output=True, text=True, env=_e2e_env(e2e_selection))
     print(f"TIMING ship_e2e {time.monotonic() - e2e_started:.0f}", flush=True)
     lines = [l for l in e2e.stdout.splitlines() if l.strip()]
     verdict = "pass" if e2e.returncode == 0 and "E2E: PASS" in e2e.stdout else "FAIL"
