@@ -97,9 +97,10 @@ function SegmentList({ openSegment }: { readonly openSegment: (id: string) => vo
     <Box sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: 1, px: 2, py: 1.5, mb: 2 }}>
       <Stack direction="row" gap={1} alignItems="center" justifyContent="space-between" flexWrap="wrap">
         <Typography variant="subtitle1" component="h2">Cutover segments</Typography>
-        <Button variant="contained" disabled={!data.canManage || creating} onClick={() => setCreating(true)}>New segment</Button>
+        {/* The one role note of the screen is this button's suffix (UI review 2026-12-07, X10). */}
+        <Button variant="contained" data-fact="role-lock" disabled={!data.canManage || creating} onClick={() => setCreating(true)}>
+          {data.canManage ? "New segment" : `New segment · ${ROLE_LOCK_LABEL}`}</Button>
       </Stack>
-      {!data.canManage && <Typography variant="caption" display="block" data-fact="role-lock" sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>{ROLE_LOCK_LABEL}</Typography>}
     </Box>
     <CutoverRetentionCard />
     {creating && <SegmentForm onCancel={() => setCreating(false)} onSaved={openSegment} />}
@@ -186,11 +187,12 @@ function SegmentPage({ segmentId, back, openAssessment }: { readonly segmentId: 
           <Box component="ul" sx={{ m: 0, pl: 2.5, maxHeight: 180, overflow: "auto", fontFamily: "monospace" }}>{values.map((v) => <li key={v}>{v}</li>)}</Box>
         </Box>)}
       </Stack>}
-    {!editing && <Stack direction="row" gap={1} alignItems="center">
-      <Button disabled={!data.canManage || busy} onClick={() => setEditing(true)}>Edit segment</Button>
-      <Button color="error" disabled={!data.canManage || busy} onClick={() => void remove()}>Delete segment</Button>
-      {!data.canManage && <Typography variant="caption">{ROLE_LOCK_LABEL}</Typography>}
-    </Stack>}
+    {!editing && (data.canManage
+      ? <Stack direction="row" gap={1} alignItems="center">
+        <Button disabled={busy} onClick={() => setEditing(true)}>Edit segment</Button>
+        <Button color="error" disabled={busy} onClick={() => void remove()}>Delete segment</Button>
+      </Stack>
+      : <Typography variant="caption" data-fact="role-lock" sx={{ color: m3.onSurfaceVar }}>Read only for your role · {ROLE_LOCK_LABEL}</Typography>)}
 
     <Typography variant="subtitle1" component="h3" sx={{ mt: 3 }}>Assessments</Typography>
     {data.assessments.length === 0 ? <Typography>No assessment of this segment yet.</Typography>
@@ -199,7 +201,6 @@ function SegmentPage({ segmentId, back, openAssessment }: { readonly segmentId: 
         <TableBody>{data.assessments.map((a) => <AssessmentRow key={a.assessmentId} head={a} onOpen={() => openAssessment(a.assessmentId)} />)}</TableBody>
       </Table></Box>}
 
-    {data.canManage ? <CutoverNewAssessment segmentId={segmentId} onDone={openAssessment} />
-      : <Typography variant="body2" sx={{ mt: 2 }} data-fact="new-assessment-locked">New assessment · {ROLE_LOCK_LABEL}</Typography>}
+    {data.canManage && <CutoverNewAssessment segmentId={segmentId} onDone={openAssessment} />}
   </Box>;
 }

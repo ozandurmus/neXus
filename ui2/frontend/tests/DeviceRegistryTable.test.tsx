@@ -4,6 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { DeviceManagementPane, registryMatches } from "../src/screens/DeviceRegistryPanel";
 import type { DeviceSummary } from "../src/auth/adminApi";
+import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { bodyRowsOf, getByAria, getSortButton } from "./fastQueries";
 
 afterEach(() => vi.unstubAllGlobals());
@@ -185,5 +186,17 @@ describe("column headers order the whole filtered registry, not the page (Produc
     // search still applies before the sort: the ordered list is the filtered one
     fireEvent.change(screen.getByRole("textbox", { name: "Search registry" }), { target: { value: "FW-ALPHA-11" } });
     expect(screen.getByText("1–10 of 10")).toBeInTheDocument();
+  });
+
+  it("offers no selection column to a role without the Admin plane, and keeps it for an administrator", async () => {
+    const session = (permissions: string[]): SessionInfo => ({ displayName: "Synthetic user", roleTokens: [], permissions, onSignOut: () => {} });
+    vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(url.startsWith("/devices") ? { devices: FLEET } : {}), { status: 200 }))));
+    const view = render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={session(["Devices", "Config"])}><DeviceManagementPane /></SessionContext.Provider></ThemeProvider>);
+    await screen.findByText("FW-ALPHA-001");
+    expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
+    view.unmount();
+    render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={session(["Devices", "Admin"])}><DeviceManagementPane /></SessionContext.Provider></ThemeProvider>);
+    await screen.findByText("FW-ALPHA-001");
+    expect(screen.getAllByRole("checkbox").length).toBe(1 + FLEET.length);
   });
 });

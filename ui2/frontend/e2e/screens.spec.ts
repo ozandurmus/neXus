@@ -72,7 +72,7 @@ async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Pr
       break;
     }
     case "backups":
-      // Switch for a role that can change the target, read-only pill for one that cannot.
+      // Switch for a role that can change the target, plain target text (role="img") for one that cannot.
       await expect(page.getByRole("checkbox", { name: /^Backup target / }).or(page.getByRole("img", { name: /^Backup target / })).first()).toBeVisible();
       break;
     case "operations": {

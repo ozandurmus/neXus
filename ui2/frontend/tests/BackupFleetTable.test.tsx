@@ -253,10 +253,11 @@ describe("the target toggle, the deviation pill and the KPI cards", () => {
     render(as(viewerPlanes, <BackupScreen />));
     await screen.findByText("FW-TANGO-001");
     expect(screen.queryAllByRole("checkbox")).toHaveLength(0);
-    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-001: on, locked for your role" })).toBeInTheDocument();
-    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-002: off, locked for your role" })).toBeInTheDocument();
-    expect(screen.getByText("Target · locked")).toBeInTheDocument();
-    expect(screen.getByText("Not a target · locked")).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-001: on" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-002: off" })).toBeInTheDocument();
+    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-001: on" })).toHaveTextContent("Target");
+    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-002: off" })).toHaveTextContent("Not a target");
+    expect(screen.queryByText(/· locked/)).toBeNull();
   });
 
   it("says Bytes changed (neutral) until a comparison has run, then Changed", async () => {
@@ -284,7 +285,7 @@ describe("the target toggle, the deviation pill and the KPI cards", () => {
 });
 
 describe("fixed column widths (post-release review 2026-10-18, R3 / R11)", () => {
-  it("lays the fleet table out with fixed columns so LATEST ATTEMPT keeps its room, ages with the exact stamp on hover, neutral locked pill", async () => {
+  it("lays the fleet table out with fixed columns so LATEST ATTEMPT keeps its room, ages with the exact stamp on hover, plain target text", async () => {
     stub([device(1)], [artefact(1)]);
     render(as(viewerPlanes, <BackupScreen />));
     const row = (await screen.findByText("FW-TANGO-001")).closest("tr")!;
@@ -297,10 +298,8 @@ describe("fixed column widths (post-release review 2026-10-18, R3 / R11)", () =>
     expect(ages.length).toBeGreaterThanOrEqual(1);
     for (const age of ages) expect(age).toHaveAttribute("title", expect.stringMatching(/^2026-10-18 \d\d:\d\d GMT\+3 · 2026-10-18T/));
     expect(await within(row).findByText("Completed")).toBeInTheDocument();
-    // "Target · locked" is a neutral fact, never green (R11)
-    const locked = screen.getByText("Target · locked").closest("[data-pill]") as HTMLElement;
-    expect(locked).toHaveStyle({ backgroundColor: TONE_COLORS.neutral.bg });
-    expect(locked).not.toHaveStyle({ backgroundColor: TONE_COLORS.ok.bg });
+    // the read-only target fact is plain text, not a per-row "locked" pill (UI review 2026-12-07, X10)
+    expect(screen.getByRole("img", { name: "Backup target FW-TANGO-001: on" }).closest("[data-pill]")).toBeNull();
   });
 });
 

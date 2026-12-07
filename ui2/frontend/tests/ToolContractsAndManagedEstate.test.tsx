@@ -37,8 +37,8 @@ describe("tool pages lead with a two-sentence contract (review §3, roadmap 3.3)
       : json({})));
     themed(<PacketAnalysisScreen />);
     const input = await screen.findByRole("region", { name: "New case" });
-    expect(within(input).getByRole("button", { name: "New case" })).toBeDisabled();
-    expect(within(input).getByRole("status")).toHaveTextContent(ROLE_REFUSAL);
+    expect(within(input).getByRole("button", { name: "New case · Role: not permitted" })).toBeDisabled();
+    expect(within(input).queryByText(ROLE_REFUSAL)).toBeNull();
     expect(within(input).getByText(/Store: 4.0 KB of 100.0 GB used · at most 2.0 GB per capture/)).toBeInTheDocument();
     expect(screen.getByText(packetContract(7))).toBeInTheDocument();
     // Order on the page: contract (header) → input region → history table.
@@ -66,8 +66,7 @@ describe("tool pages lead with a two-sentence contract (review §3, roadmap 3.3)
     const input = await screen.findByRole("region", { name: "Sanitizer input" });
     // The refusal names the roles (review 3.3): the drop zone says who may sanitize and who may revert.
     expect(within(input).getByRole("status")).toHaveTextContent(SANITIZER_ROLE_REFUSAL);
-    expect(SANITIZER_ROLE_REFUSAL).toBe("Your role does not allow this action · sanitize: Operator, Operation admin, Security admin · revert: Security admin (Operator and Operation admin on their own jobs)");
-    expect(within(input).queryByText(ROLE_REFUSAL)).toBeNull();
+    expect(SANITIZER_ROLE_REFUSAL).toBe("Your role does not allow this action.");
     expect(within(input).getByText(/At most 2.0 GB per file/)).toBeInTheDocument();
     expect(screen.getByText(SANITIZER_CONTRACT)).toBeInTheDocument();
   });

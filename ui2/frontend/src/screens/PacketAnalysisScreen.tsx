@@ -32,7 +32,7 @@ import {
 } from "../auth/adminApi";
 import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { ROLE_REFUSAL } from "../shell/actionAccess";
+import { ROLE_LOCK_LABEL } from "../shell/actionAccess";
 import { statusWord } from "../shell/presenters";
 import type { Tone } from "../shell/tone";
 import { m3, MONO } from "../theme/m3Theme";
@@ -167,9 +167,11 @@ export function PacketAnalysisScreen() {
                 control={<Checkbox checked={zeroing} onChange={e => setZeroing(e.target.checked)} disabled={busy} />} />
               <M3Button emphasis="filled" disabled={busy || !title.trim()} onClick={() => void create()}>Create case</M3Button>
             </Stack>
+            <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>
+              {title.trim() ? "Payload zeroing sets the payload bytes of stored captures to zero; this cannot be restored." : "Enter a case title to create the case. Payload zeroing sets the payload bytes of stored captures to zero; this cannot be restored."}
+            </Typography>
           </> : <Stack direction="row" spacing={2} alignItems="center" sx={{ flexWrap: "wrap", gap: 1 }}>
-            <M3Button emphasis="filled" icon="plus" disabled>New case</M3Button>
-            <Typography role="status" variant="body2" sx={{ color: m3.onSurfaceVar }}>{ROLE_REFUSAL}</Typography>
+            <M3Button emphasis="filled" icon="plus" lockedReason={ROLE_LOCK_LABEL}>New case</M3Button>
           </Stack>}
           {limits && <Typography variant="caption" sx={{ display: "block", mt: 1.5, color: m3.onSurfaceVar }}>
             Store: {packetBytes(limits.used_bytes)} of {packetBytes(limits.max_store_bytes)} used · at most {packetBytes(limits.max_file_bytes)} per capture
