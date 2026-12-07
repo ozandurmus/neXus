@@ -171,7 +171,7 @@ it("compares the rules side by side, marks who decides first and highlights the 
   for (const field of ["name", "log", "enabled", "comment"]) expect(comparisonCell(dialog, field, "subject")).not.toHaveAttribute("data-cover");
   expect(within(dialog).getByLabelText("Why the cover holds")).toHaveTextContent("Source, destination and service / application of #2 each contain those of #3.");
   fireEvent.click(within(table).getByRole("button", { name: /#2 · RULE-ALPHA-02/ }));
-  expect(openRule).toHaveBeenCalledWith("r2", 90);
+  expect(openRule).toHaveBeenCalledWith("r2", 180);
   fireEvent.click(within(comparisonCell(dialog, "source", "subject")).getByRole("button"));
   expect(openObject).toHaveBeenCalledWith("host");
 });

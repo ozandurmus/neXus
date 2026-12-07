@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
+import { Box, Button, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getPolicyInsight, type InsightCrossedProof, type InsightRuleRef, type InsightType, type PolicyInsight, type PolicyInsightDetail, type PolicyObject, type PolicyRule } from "../auth/adminApi";
 import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel } from "./PolicyRuleViewer";
-import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, coverReasons,
-  insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions,
-  type ChangeItem, type SuggestedAction } from "./policyInsightActions";
+import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
+  insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
+  type BasketItem, type ChangeItem, type OptionKind, type SuggestedAction } from "./policyInsightActions";
+import { StatusPill } from "../shell/StatusPill";
+import { formatCount } from "../shell/format";
 import { formatStamp } from "../shell/time";
+import { RADIUS } from "../theme/tokens";
 import { m3 } from "../theme/m3Theme";
 
 /**
@@ -148,8 +151,16 @@ export interface InsightDetailProps {
   planned: ChangeItem | undefined; changeCount: number;
   addChange: (insight: PolicyInsight, action: SuggestedAction, snapshotAt: string | undefined) => void; removeChange: (insightId: string) => void;
   showChanges: () => void; close: () => void;
+  /** Part R (Lane R-2): active de-duplicated basket entry for this insight's primary rule key, if any. */
+  basketItem?: BasketItem;
+  linkedI7?: PolicyInsight | null;
+  canPropose?: boolean;
+  onChooseBasketOption?: (insight: PolicyInsight, optionKind: OptionKind, snapshotAt: string | undefined) => void;
+  onUpdateBasketReason?: (ruleKey: string, reason: string) => void;
+  onClearBasketRule?: (ruleKey: string) => void;
 }
-export function InsightDetail({ policy, vendor, insightId, days, openRule, openObject, planned, changeCount, addChange, removeChange, showChanges, close }: InsightDetailProps) {
+export function InsightDetail({ policy, vendor, insightId, days, openRule, openObject, planned, changeCount, addChange, removeChange, showChanges, close,
+  basketItem, linkedI7, canPropose = true, onChooseBasketOption, onUpdateBasketReason, onClearBasketRule }: InsightDetailProps) {
   const [detail, setDetail] = useState<PolicyInsightDetail | null>(null), [error, setError] = useState("");
   useEffect(() => {
     let active = true;
@@ -161,13 +172,14 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
   }, [policy, insightId, days]);
   const header = (title: string, chip?: ReactNode) => <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
     <Typography component="h2" variant="h6" sx={{ mr: "auto" }}>{title}</Typography>{chip}
-    <Button size="small" variant="outlined" onClick={showChanges} aria-label={`Change list, ${changeCount} planned ${changeCount === 1 ? "change" : "changes"}`}>Change list · {changeCount}</Button>
+    {canPropose && <Button size="small" variant="outlined" onClick={showChanges} aria-label={`Change list, ${changeCount} planned ${changeCount === 1 ? "change" : "changes"}`}>Change list · {changeCount}</Button>}
     <Button size="small" onClick={close}>Close detail</Button>
   </Stack>;
   if (error) return <>{header("Insight")}<Typography role="alert" sx={{ mt: 2 }}>{error}</Typography></>;
   if (!detail) return <>{header("Insight")}<Typography role="status" sx={{ mt: 2 }}>Loading insight detail…</Typography></>;
   const insight = detail.insight, counter = insight.counter ?? {};
   const actions = suggestedActions(insight, detail, vendor);
+  const basketOptions = canPropose && onChooseBasketOption ? offeredOptionsForInsight(insight) : [];
   return <>
     {header(`${insight.insightType} · ${TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}`,
       <Chip size="small" color={insightGradeColor(insight.insightType, insight.evidenceGrade)} label={insight.evidenceGrade} title={GRADE_EXPLAIN[insight.evidenceGrade]} />)}
@@ -186,16 +198,47 @@ export function InsightDetail({ policy, vendor, insightId, days, openRule, openO
       </Table></Box>
     </>}
 
-    <Typography component="h3" sx={sectionTitle}>Suggested actions</Typography>
-    {actions.length === 0 && <Typography variant="body2" data-insight-suggestion>{insightSuggestion(insight)}</Typography>}
-    <Box component="ul" aria-label="Suggested actions" sx={{ m: 0, p: 0, listStyle: "none", display: "grid", gap: 1 }}>
-      {actions.map(action => <ActionCard key={action.kind} action={action} insight={insight} chosen={planned?.kind === action.kind}
-        add={() => addChange(insight, action, detail.collectedAt)} />)}
-    </Box>
-    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
-      <Typography variant="caption" data-change-notice sx={{ color: m3.onSurfaceVar }}>Each button adds the change to this package's change list. {CHANGE_LIST_NOTICE}</Typography>
-      {planned && <Button size="small" onClick={() => removeChange(insight.insightId)}>Remove from list</Button>}
-    </Stack>
+    {basketOptions.length > 0 && onChooseBasketOption && <Box aria-label="Proposal basket options" sx={{ mt: 2, p: 1.25, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, bgcolor: m3.scLowest }}>
+      <Typography component="h3" sx={{ ...sectionTitle, mt: 0 }}>Proposal basket decision</Typography>
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+        {basketOptions.map(opt => {
+          const preview = buildBasketItem(insight, opt, { snapshotAt: detail.collectedAt, vendor, linkedI7 });
+          const active = basketItem?.optionKind === opt;
+          return <Button key={opt} size="small" data-basket-option={opt} variant={active ? "contained" : "outlined"} aria-pressed={active}
+            onClick={() => onChooseBasketOption(insight, opt, detail.collectedAt)}
+            title={`${preview.plan} (${preview.effect})`}>
+            {active ? "✓ " : ""}{OPTION_SHORT_LABEL[opt]}
+          </Button>;
+        })}
+        {basketItem && onClearBasketRule && <Button size="small" onClick={() => onClearBasketRule(basketItem.ruleKey)}>Clear from basket</Button>}
+      </Stack>
+      {basketItem && <Box sx={{ mt: 1 }}>
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+          <StatusPill dense tone={basketItem.effect === "Behaviour may change" || basketItem.effect === "Verdict-safe, inspection changes" ? "warn" : "neutral"} word={basketItem.effect} />
+          {basketItem.replaceNotice && <Box component="span" data-replace-badge sx={{ fontSize: 12, fontWeight: 600, color: m3.onPrimaryContainer, bgcolor: m3.primaryContainer, px: 1, py: 0.25, borderRadius: `${RADIUS.pill}px` }}>
+            {basketItem.replaceNotice}</Box>}
+        </Stack>
+        <Typography variant="body2" sx={{ mt: 0.5 }}>{basketItem.plan}</Typography>
+        {basketItem.warningText && <Typography variant="caption" display="block" data-basket-warning sx={{ mt: 0.25, color: m3.warningInk, fontWeight: 600 }}>⚠ {basketItem.warningText}</Typography>}
+        {basketItem.optionKind === "KEEP_WITH_REASON" && onUpdateBasketReason && <TextField size="small" fullWidth sx={{ mt: 1 }}
+          label="Retention justification" placeholder="Business reason (e.g. seasonal window or DR standby)"
+          value={basketItem.decisionReason} onChange={e => onUpdateBasketReason(basketItem.ruleKey, e.target.value)} />}
+      </Box>}
+    </Box>}
+
+    {canPropose && <>
+      <Typography component="h3" sx={sectionTitle}>Suggested actions</Typography>
+      {actions.length === 0 && <Typography variant="body2" data-insight-suggestion>{insightSuggestion(insight)}</Typography>}
+      <Box component="ul" aria-label="Suggested actions" sx={{ m: 0, p: 0, listStyle: "none", display: "grid", gap: 1 }}>
+        {actions.map(action => <ActionCard key={action.kind} action={action} insight={insight} chosen={planned?.kind === action.kind}
+          add={() => addChange(insight, action, detail.collectedAt)} />)}
+      </Box>
+      <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1 }}>
+        <Typography variant="caption" data-change-notice sx={{ color: m3.onSurfaceVar }}>Each button adds the change to this package's change list. {CHANGE_LIST_NOTICE}</Typography>
+        {planned && <Button size="small" onClick={() => removeChange(insight.insightId)}>Remove from list</Button>}
+      </Stack>
+    </>}
+    {!canPropose && actions.length === 0 && <Typography variant="body2" data-insight-suggestion sx={{ mt: 1.5 }}>{insightSuggestion(insight)}</Typography>}
 
     <Typography component="h3" sx={sectionTitle}>Evidence</Typography>
     <Box component="ul" aria-label="Insight evidence" sx={{ m: 0, pl: 2.5 }}>
@@ -313,6 +356,64 @@ export function ChangeListPanel({ items, remove, exportText, exportCsv, back, cl
         <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>{item.effect} · Snapshot collected {formatStamp(item.snapshotAt)}</Typography>
         {item.caveat && <Typography variant="caption" display="block" sx={{ mt: 0.25, color: m3.warningInk }}>{item.caveat}</Typography>}
         {item.warning && <Typography variant="caption" display="block" sx={{ mt: 0.25, color: m3.warningInk, fontWeight: 600 }}>⚠ {item.warning}</Typography>}
+      </Box>)}
+    </Box>
+  </>;
+}
+
+/** Part R (Lane R-2): Detailed drawer view of the multi-select, rule-key de-duplicated proposal basket. */
+export function BasketDrawerPanel({ items, onUpdateReason, onRemoveRule, onSaveDraft, onExportCsv, onClearAll, close }: {
+  readonly items: readonly BasketItem[];
+  readonly onUpdateReason: (ruleKey: string, reason: string) => void;
+  readonly onRemoveRule: (ruleKey: string) => void;
+  readonly onSaveDraft: (title?: string) => void;
+  readonly onExportCsv: () => void;
+  readonly onClearAll: () => void;
+  readonly close: () => void;
+}) {
+  const [draftTitle, setDraftTitle] = useState("");
+  const summary = summarizeBasket(items);
+  return <>
+    <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+      <Typography component="h2" variant="h6" sx={{ mr: "auto" }}>Proposal basket · {formatCount(items.length)} {items.length === 1 ? "rule" : "rules"}</Typography>
+      <Button size="small" onClick={close}>Close basket</Button>
+    </Stack>
+    <Typography variant="body2" sx={{ mt: 1, color: m3.onSurfaceVar }}>
+      De-duplicated by opaque rule key (1 entry per rule). Stored in this browser until server proposal persistence (R-4/R-5). {CHANGE_LIST_NOTICE}
+    </Typography>
+    <Typography variant="caption" display="block" sx={{ mt: 0.5, color: m3.onSurfaceVar }}>
+      {formatCount(summary.byOption.DISABLE_RULE)} Disable · {formatCount(summary.byOption.DELETE_RULE)} Delete · {formatCount(summary.byOption.REORDER_RULE)} Reorder · {formatCount(summary.byOption.MERGE_RULES)} Merge · {formatCount(summary.byOption.KEEP_WITH_REASON)} Keep
+      {" · "}{formatCount(summary.provenNoChange)} PROVEN no-change · {formatCount(summary.behaviourMayChange + summary.verdictSafeInspection)} Behaviour or inspection may change
+    </Typography>
+    {items.length > 0 && <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap" sx={{ mt: 1.5 }}>
+      <TextField size="small" label="Draft proposal title (optional)" value={draftTitle} onChange={e => setDraftTitle(e.target.value)} sx={{ minWidth: 260 }} />
+      <Button size="small" variant="contained" onClick={() => { onSaveDraft(draftTitle); setDraftTitle(""); }}>Save draft proposal ({formatCount(items.length)})</Button>
+      <Button size="small" variant="outlined" onClick={onExportCsv}>Export basket (CSV)</Button>
+      <Button size="small" onClick={onClearAll}>Clear basket</Button>
+    </Stack>}
+    {items.length === 0 && <Typography role="status" sx={{ mt: 2 }}>Basket is empty. Select rules in an Action Queue to build a proposal.</Typography>}
+    <Box component="ol" aria-label="Basket items" sx={{ m: 0, mt: 1.5, p: 0, listStyle: "none", display: "grid", gap: 1 }}>
+      {items.map((item, idx) => <Box component="li" key={item.ruleKey} data-basket-item={item.ruleKey}
+        sx={{ border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.card}px`, p: 1.25, bgcolor: m3.scLowest }}>
+        <Stack direction="row" gap={1} alignItems="center" flexWrap="wrap">
+          <Typography variant="subtitle2" sx={{ mr: "auto", whiteSpace: "nowrap" }}>
+            {idx + 1}. #{item.ruleNumber > 0 ? item.ruleNumber : "?"} {item.ruleName} · {OPTION_SHORT_LABEL[item.optionKind]}
+          </Typography>
+          <StatusPill dense tone={item.effect === "Behaviour may change" || item.effect === "Verdict-safe, inspection changes" ? "warn" : "neutral"} word={item.effect} />
+          <Chip size="small" label={`${item.insightType} · ${item.evidenceGrade}`} color={insightGradeColor(item.insightType, item.evidenceGrade)} />
+          <Button size="small" aria-label={`Remove rule #${item.ruleNumber || "?"} ${item.ruleName} from basket`} onClick={() => onRemoveRule(item.ruleKey)}>Clear</Button>
+        </Stack>
+        {item.replaceNotice && <Typography variant="caption" display="block" data-replace-badge sx={{ mt: 0.5, fontWeight: 600, color: m3.onPrimaryContainer, bgcolor: m3.primaryContainer, px: 1, py: 0.25, borderRadius: `${RADIUS.pill}px`, width: "fit-content" }}>
+          {item.replaceNotice}</Typography>}
+        <Typography variant="body2" sx={{ mt: 0.5 }}>{item.plan}</Typography>
+        <Typography variant="caption" display="block" sx={{ mt: 0.25, color: m3.onSurfaceVar }}>
+          Snapshot collected {formatStamp(item.snapshotAt)}
+        </Typography>
+        {item.caveat && <Typography variant="caption" display="block" sx={{ mt: 0.25, color: m3.warningInk }}>{item.caveat}</Typography>}
+        {item.warningText && <Typography variant="caption" display="block" data-warn-badge sx={{ mt: 0.25, color: m3.warningInk, fontWeight: 600 }}>⚠ {item.warningText}</Typography>}
+        {item.optionKind === "KEEP_WITH_REASON" && <TextField size="small" fullWidth sx={{ mt: 1 }}
+          label={`Retention reason for #${item.ruleNumber || "?"} ${item.ruleName}`}
+          value={item.decisionReason} onChange={e => onUpdateReason(item.ruleKey, e.target.value)} />}
       </Box>)}
     </Box>
   </>;
