@@ -14,6 +14,7 @@ import {
   resetSharedApiCache,
   setBackupTarget,
 } from "../src/auth/adminApi";
+import { LAST_USED_MODULE_KEY } from "../src/app-shell/lastModule";
 import { handleInAppLinkClick, navigateTo } from "../src/app-shell/urlParams";
 import { targetSummariesOf } from "./targetSummaries";
 
@@ -33,11 +34,13 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
   vi.setSystemTime(PINNED_NOW);
   resetSharedApiCache();
+  window.localStorage.removeItem(LAST_USED_MODULE_KEY);
   window.history.replaceState(null, "", "/?screen=overview");
 });
 
 afterEach(() => {
   resetSharedApiCache();
+  window.localStorage.removeItem(LAST_USED_MODULE_KEY);
   vi.useRealTimers();
   vi.unstubAllGlobals();
   window.history.replaceState(null, "", "/");
@@ -97,9 +100,9 @@ describe("client-side pushState navigation", () => {
     expect(window.location.search).toBe("?screen=inventory");
     expect(await screen.findByText("FW-TANGO-04")).toBeInTheDocument();
 
-    // Clicking Backups in the left menu switches screens client-side
-    const backupsLink = within(rail).getByRole("link", { name: "Backups" });
-    fireEvent.click(backupsLink);
+    // Switching modules to Recovery via the rail header ModuleSwitcher navigates client-side to Backups
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-recovery"));
     expect(window.location.search).toBe("?screen=backups");
     expect(await screen.findByRole("heading", { name: "Backups" })).toBeInTheDocument();
   });
@@ -141,8 +144,8 @@ describe("client-side pushState navigation", () => {
     expect(window.location.search).toBe("?screen=inventory");
     expect(await screen.findByText("No device to show")).toBeInTheDocument();
 
-    if (!within(rail).queryByRole("link", { name: "HA and failover" })) fireEvent.click(within(rail).getByRole("button", { name: "Operations" }));
-    fireEvent.click(within(rail).getByRole("link", { name: "HA and failover" }));
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-operations"));
     expect(window.location.search).toBe("?screen=operations");
     expect(await screen.findByText("No HA pair or cluster enrolled")).toBeInTheDocument();
 
@@ -246,12 +249,12 @@ describe("client-side pushState navigation", () => {
     render(<App />);
     const rail = screen.getByRole("navigation", { name: "Primary" });
 
-    if (!within(rail).queryByRole("link", { name: "Compliance" })) fireEvent.click(within(rail).getByRole("button", { name: "Compliance and security" }));
     fireEvent.click(within(rail).getByRole("link", { name: "Compliance" }));
     // Screens are lazy chunks: the frame header appears once the chunk loads, before any fetch resolves
     expect(await screen.findByRole("heading", { name: "Compliance" })).toBeInTheDocument();
 
-    fireEvent.click(within(rail).getByRole("link", { name: "Backups" }));
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-recovery"));
     expect(await screen.findByRole("heading", { name: "Backups" })).toBeInTheDocument();
   });
 });
@@ -310,23 +313,24 @@ describe("shared shell-level cache deduplication, staleness and invalidation", (
     const devicesCallsAfterInventory = fetchMock.mock.calls.filter(([u]) => String(u) === "/devices").length;
     expect(devicesCallsAfterInventory).toBe(1);
 
-    // Navigate to Backups (which reads /api/v2/targets/summary, never /devices) within 30 s
-    const rail = screen.getByRole("navigation", { name: "Primary" });
+    // Navigate to Backups via ModuleSwitcher (which reads /api/v2/targets/summary, never /devices) within 30 s
     now += 10_000;
-    fireEvent.click(within(rail).getByRole("link", { name: "Backups" }));
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-recovery"));
     expect(await screen.findByRole("heading", { name: "Backups" })).toBeInTheDocument();
 
     // Navigate to Operations (its cluster list also reads the target summary) within 30 s
     now += 5_000;
-    if (!within(rail).queryByRole("link", { name: "HA and failover" })) fireEvent.click(within(rail).getByRole("button", { name: "Operations" }));
-    fireEvent.click(within(rail).getByRole("link", { name: "HA and failover" }));
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-operations"));
     expect(await screen.findByText("CLS-ROMEO-01")).toBeInTheDocument();
 
     expect(fetchMock.mock.calls.filter(([u]) => String(u) === "/devices")).toHaveLength(1);
 
-    // Advance past the 30 s staleness window; the next screen read re-fetches /devices
+    // Advance past the 30 s staleness window; switching back to Inventory re-fetches /devices
     now += DEVICES_STALE_MS + 1;
-    fireEvent.click(within(rail).getByRole("link", { name: "Devices" }));
+    fireEvent.click(screen.getByTestId("module-switcher"));
+    fireEvent.click(screen.getByTestId("module-switcher-option-inventory"));
     await waitFor(() =>
       expect(fetchMock.mock.calls.filter(([u]) => String(u) === "/devices")).toHaveLength(2),
     );

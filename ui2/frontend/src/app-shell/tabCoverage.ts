@@ -33,7 +33,7 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
 ];
 export const BACKUP_SECTIONS = ["Backup-capable", "Targets", "Targets without archive", "Failed", "Large backups"] as const;
 export const SCREEN_HEADINGS: Record<ScreenId, string> = {
-  policy: "Policy", overview: "Overview", reports: "Reports", inventory: "Devices", configuration: "Devices", compliance: "Compliance",
+  policy: "Policy", overview: "Home", reports: "Reports", inventory: "Devices", configuration: "Devices", compliance: "Compliance",
   backups: "Backups", operations: "Operations", administration: "Device registry", packet_analysis: "Packet analysis",
   sanitizer: "Data sanitizer", trace: "Trace", changes: "Changes", diagnostics: "Diagnostics", rule_usage: "Rule object usage", cutover: "Cutover impact",
   zone_matrix: "Zone matrix", support_bundles: "Support bundles",

@@ -28,13 +28,17 @@ export const PLANE_ADMIN = "Admin";
 export const PLANE_OPERATIONS = "Operations";
 export const PLANE_ENGINEERING = "Engineering";
 
-export function engineeringGranted(permissions: readonly string[] | undefined): boolean {
+export function engineeringGranted(
+  permissions: readonly string[] | undefined,
+  canViewEngineeringSurfaces?: boolean,
+): boolean {
+  if (typeof canViewEngineeringSurfaces === "boolean") return canViewEngineeringSurfaces;
   return Boolean(permissions && permissions.includes(PLANE_ENGINEERING));
 }
 
 export function useEngineeringSurfaces(): boolean {
   const session = useSession();
-  return engineeringGranted(session?.permissions);
+  return engineeringGranted(session?.permissions, session?.canViewEngineeringSurfaces);
 }
 
 export const ROLE_REFUSAL = "Your role does not allow this action.";

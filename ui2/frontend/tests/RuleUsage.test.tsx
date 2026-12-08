@@ -77,9 +77,9 @@ describe("Rule object usage: address and menu", () => {
     expect(activeLeafId("rule_usage", old)).toBe("rule-usage");
   });
 
-  it("lights Rule object usage, in Policy and changes, and nothing in Tools", () => {
+  it("lights Rule object usage, in Policy Manager, and nothing in Tools", () => {
     expect(activeLeafId("rule_usage", "?screen=rule_usage&mode=policy")).toBe("rule-usage");
-    expect(groupOfLeaf("rule-usage")!.label).toBe("Policy and changes");
+    expect(groupOfLeaf("rule-usage")!.label).toBe("Policy Manager");
     render(<App search="?screen=offline_analysis" />);
     const lit = within(screen.getByRole("navigation", { name: "Primary" })).getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page");
     expect(lit.map((a) => a.textContent)).toEqual(["Rule object usage"]);

@@ -21,6 +21,10 @@ export function isBusinessModuleId(value: string | null | undefined): value is B
   return typeof value === "string" && (BUSINESS_MODULE_IDS as readonly string[]).includes(value);
 }
 
+export function isActiveBusinessModuleId(value: string | null | undefined): value is ActiveBusinessModuleId {
+  return typeof value === "string" && (ACTIVE_BUSINESS_MODULE_IDS as readonly string[]).includes(value);
+}
+
 export const PRODUCT_MODULE_DISPLAY_NAMES: Readonly<Record<ProductModuleId, string>> = {
   inventory: "Overwatch Inventory",
   policy: "Overwatch Policy Manager",
@@ -28,6 +32,16 @@ export const PRODUCT_MODULE_DISPLAY_NAMES: Readonly<Record<ProductModuleId, stri
   recovery: "Overwatch Recovery",
   change: "Overwatch Change",
   shell: "Platform Shell",
+};
+
+/** Short switcher and breadcrumb labels per module (UI_DESIGN_LANGUAGE_V2.md section 3.1, contract section 6.2). */
+export const PRODUCT_MODULE_SHORT_NAMES: Readonly<Record<ProductModuleId, string>> = {
+  inventory: "Inventory",
+  policy: "Policy Manager",
+  operations: "Operations",
+  recovery: "Recovery",
+  change: "Change",
+  shell: "Home",
 };
 
 /** Mapped backend code-module API slices per product module (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md sections 4.2, 8.2, 8.3). */

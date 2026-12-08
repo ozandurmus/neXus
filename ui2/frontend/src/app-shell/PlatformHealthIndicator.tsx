@@ -167,7 +167,7 @@ const PLATFORM_STATUS_LEAF = NAV_LEAVES.find((leaf) => leaf.id === "admin-platfo
 /** Whether the session may open the Platform status page: the same checks the menu makes for that entry. */
 export function canOpenPlatformStatus(session: NavSessionGrants | null | undefined): boolean {
   if (!session) return false;
-  return leafShown(PLATFORM_STATUS_LEAF, session.permissions, "") && !leafLocked(PLATFORM_STATUS_LEAF, session);
+  return leafShown(PLATFORM_STATUS_LEAF, session, "") && !leafLocked(PLATFORM_STATUS_LEAF, session);
 }
 
 export const PLATFORM_STATUS_HREF = PLATFORM_STATUS_LEAF.href;

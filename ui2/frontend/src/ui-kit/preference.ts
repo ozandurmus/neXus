@@ -21,6 +21,14 @@ export function writePreference(key: string, value: string): void {
   }
 }
 
+export function removePreference(key: string): void {
+  try {
+    window.localStorage.removeItem(key);
+  } catch {
+    // preference only
+  }
+}
+
 /** A yes/no preference as React state that also lands in storage; `fallback` wins when nothing is stored. */
 export function usePreferenceFlag(key: string, fallback: boolean): [boolean, (next: boolean) => void] {
   const [value, setValue] = useState<boolean>(() => {

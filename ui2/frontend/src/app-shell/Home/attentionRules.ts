@@ -1,6 +1,7 @@
 import type {
   ChangeFeedPage, ComplianceControlItem, CpFailoverSummary, DeviceSummary, LifecycleDevice, LifecycleFleet, OverviewView,
 } from "../../auth/adminApi";
+import { parseEntitledModules, type ActiveBusinessModuleId } from "../../contracts/modules";
 import { planeGranted } from "../actionAccess";
 import { AGEING_UNTIL_MS, FRESH_UNDER_MS } from "../../ui-kit/freshness";
 import { plural } from "../../ui-kit/plural";
@@ -56,47 +57,48 @@ export type SourceKey = "overview" | "failover" | "lifecycle" | "changes" | "com
 interface RuleSpec {
   readonly rank: number;
   readonly severity: AttentionSeverity;
-  /** The product plane the target screen needs (the navigation's own check); null when the screen needs none. */
+  readonly module: ActiveBusinessModuleId;
+  /** The product plane the target screen needs (legacy fallback when `entitledModules` is absent); null when none. */
   readonly plane: string | null;
   readonly href: string;
   readonly linkLabel: string;
 }
 
-/** The rule table (design note §3), in rank order. */
+/** The rule table (design note §3), in rank order, each tagged with its owning Overwatch module. */
 export const RULES: Readonly<Record<RuleKey, RuleSpec>> = {
-  "ha-not-ready": { rank: 1, severity: "critical", plane: null, href: q({ screen: "operations", readiness: "NOT_READY" }), linkLabel: "Open HA readiness" },
-  "backup-missing": { rank: 2, severity: "critical", plane: null, href: q({ screen: "backups", artefact: "none" }), linkLabel: "Open Backups" },
-  "advisory-exploited": { rank: 3, severity: "critical", plane: PLANE_DEVICES, href: lifecycleHref("exploited"), linkLabel: "Open Lifecycle" },
-  "compliance-critical": { rank: 4, severity: "critical", plane: PLANE_COMPLIANCE, href: q({ screen: "compliance", severity: "critical", result: "fail" }), linkLabel: "Open Compliance" },
-  "advisory-critical-high": { rank: 5, severity: "serious", plane: PLANE_DEVICES, href: lifecycleHref("affected"), linkLabel: "Open Lifecycle" },
-  "backup-stale": { rank: 6, severity: "serious", plane: null, href: q({ screen: "backups" }), linkLabel: "Open Backups" },
-  "failed-jobs": { rank: 7, severity: "serious", plane: null, href: q({ screen: "operations", tab: "jobs", state: "FAILED", since_hours: "24" }), linkLabel: "Open Jobs" },
-  "not-read": { rank: 8, severity: "serious", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "stale" }), linkLabel: "Open Devices" },
-  "license-expired": { rank: 9, severity: "serious", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
-  "license-30": { rank: 10, severity: "serious", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
-  "license-60": { rank: 11, severity: "warning", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
-  "read-ageing": { rank: 12, severity: "warning", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "24h_72h" }), linkLabel: "Open Devices" },
-  "live-patch-missing": { rank: 13, severity: "warning", plane: PLANE_DEVICES, href: lifecycleHref("live_patch"), linkLabel: "Open Lifecycle" },
-  "ha-unknown": { rank: 14, severity: "warning", plane: null, href: q({ screen: "operations", readiness: "UNKNOWN" }), linkLabel: "Open HA readiness" },
-  "change-unknown-actor": { rank: 15, severity: "warning", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes" },
+  "ha-not-ready": { rank: 1, severity: "critical", module: "operations", plane: null, href: q({ screen: "operations", readiness: "NOT_READY" }), linkLabel: "Open HA readiness" },
+  "backup-missing": { rank: 2, severity: "critical", module: "recovery", plane: null, href: q({ screen: "backups", artefact: "none" }), linkLabel: "Open Backups" },
+  "advisory-exploited": { rank: 3, severity: "critical", module: "inventory", plane: PLANE_DEVICES, href: lifecycleHref("exploited"), linkLabel: "Open Lifecycle" },
+  "compliance-critical": { rank: 4, severity: "critical", module: "inventory", plane: PLANE_COMPLIANCE, href: q({ screen: "compliance", severity: "critical", result: "fail" }), linkLabel: "Open Compliance" },
+  "advisory-critical-high": { rank: 5, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: lifecycleHref("affected"), linkLabel: "Open Lifecycle" },
+  "backup-stale": { rank: 6, severity: "serious", module: "recovery", plane: null, href: q({ screen: "backups" }), linkLabel: "Open Backups" },
+  "failed-jobs": { rank: 7, severity: "serious", module: "operations", plane: null, href: q({ screen: "operations", tab: "jobs", state: "FAILED", since_hours: "24" }), linkLabel: "Open Jobs" },
+  "not-read": { rank: 8, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "stale" }), linkLabel: "Open Devices" },
+  "license-expired": { rank: 9, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
+  "license-30": { rank: 10, severity: "serious", module: "inventory", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
+  "license-60": { rank: 11, severity: "warning", module: "inventory", plane: PLANE_DEVICES, href: lifecycleHref("licenses"), linkLabel: "Open Lifecycle" },
+  "read-ageing": { rank: 12, severity: "warning", module: "inventory", plane: PLANE_DEVICES, href: q({ screen: "inventory", inventory_age: "24h_72h" }), linkLabel: "Open Devices" },
+  "live-patch-missing": { rank: 13, severity: "warning", module: "inventory", plane: PLANE_DEVICES, href: lifecycleHref("live_patch"), linkLabel: "Open Lifecycle" },
+  "ha-unknown": { rank: 14, severity: "warning", module: "operations", plane: null, href: q({ screen: "operations", readiness: "UNKNOWN" }), linkLabel: "Open HA readiness" },
+  "change-unknown-actor": { rank: 15, severity: "warning", module: "policy", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes" },
   // Zone matrix (contract 7.2). The severity here is the default; `zoneMatrixRows` sets critical / serious / unknown from the
   // stored headline. The mapping is an engineering default awaiting the Product Owner (design note section 3), never a warning.
-  "zone-matrix-violations": { rank: 16, severity: "serious", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix" },
+  "zone-matrix-violations": { rank: 16, severity: "serious", module: "policy", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix" },
 };
 
 /** One UNKNOWN row per source that could not be read; same shape as a rule, ranked by source. */
 const UNKNOWN_SOURCE: Readonly<Record<SourceKey, RuleSpec & { readonly label: string; readonly what: string; readonly detail: string }>> = {
-  overview: { rank: 19, severity: "unknown", plane: null, href: q({ screen: "operations" }), linkLabel: "Open Operations",
+  overview: { rank: 19, severity: "unknown", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open Operations",
     label: "Overview", what: "Parts of the overview could not be read", detail: "backup, device-read, compliance and failed-job rows are missing from this list" },
-  failover: { rank: 20, severity: "unknown", plane: null, href: q({ screen: "operations" }), linkLabel: "Open HA readiness",
+  failover: { rank: 20, severity: "unknown", module: "operations", plane: null, href: q({ screen: "operations" }), linkLabel: "Open HA readiness",
     label: "HA readiness", what: "HA readiness could not be read", detail: "clusters not ready for failover are missing from this list" },
-  compliance: { rank: 21, severity: "unknown", plane: PLANE_COMPLIANCE, href: q({ screen: "compliance" }), linkLabel: "Open Compliance",
+  compliance: { rank: 21, severity: "unknown", module: "inventory", plane: PLANE_COMPLIANCE, href: q({ screen: "compliance" }), linkLabel: "Open Compliance",
     label: "Compliance", what: "Compliance has not been evaluated", detail: "critical check failures are missing from this list" },
-  lifecycle: { rank: 22, severity: "unknown", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle",
+  lifecycle: { rank: 22, severity: "unknown", module: "inventory", plane: PLANE_DEVICES, href: LIFECYCLE_HREF, linkLabel: "Open Lifecycle",
     label: "Lifecycle", what: "Lifecycle facts could not be read", detail: "license, Live Patch and advisory rows are missing from this list" },
-  changes: { rank: 23, severity: "unknown", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes",
+  changes: { rank: 23, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "changes", view: "feed" }), linkLabel: "Open Changes",
     label: "Changes", what: "The change feed could not be read", detail: "changes without a known actor are missing from this list" },
-  zonematrix: { rank: 24, severity: "unknown", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix",
+  zonematrix: { rank: 24, severity: "unknown", module: "policy", plane: PLANE_POLICY, href: q({ screen: "zone_matrix" }), linkLabel: "Open Zone matrix",
     label: "Zone matrix", what: "The zone matrix summary could not be read", detail: "rules that violate the zone matrix are missing from this list" },
 };
 
@@ -122,6 +124,7 @@ export interface AttentionInputs {
 export interface AttentionRow {
   /** `unknown-<source>`: a source that could not be read. `unevaluated-<rule>`: the rule itself threw on the data it was given. */
   readonly key: RuleKey | `unknown-${SourceKey}` | `unevaluated-${RuleKey}`;
+  readonly module?: ActiveBusinessModuleId;
   readonly severity: AttentionSeverity;
   readonly rank: number;
   /** The finding with its count, in plain words. */
@@ -172,7 +175,7 @@ function row(key: RuleKey, items: readonly Affected[], what: string, at: string 
   extra: { detail?: string | null; atKind?: "age" | "date"; count?: number; namesLead?: string; names?: string[]; more?: number } = {}): AttentionRow {
   const spec = RULES[key];
   const listed = extra.names ? { names: extra.names, more: extra.more ?? 0 } : namesOf(items);
-  return { key, severity: spec.severity, rank: spec.rank, what, ...listed, namesLead: extra.namesLead, count: extra.count ?? items.length,
+  return { key, module: spec.module, severity: spec.severity, rank: spec.rank, what, ...listed, namesLead: extra.namesLead, count: extra.count ?? items.length,
     detail: extra.detail ?? null, at, atKind: extra.atKind ?? "age", atLabel, href: spec.href, linkLabel: spec.linkLabel };
 }
 
@@ -190,7 +193,7 @@ const CHECK_NAME: Readonly<Record<RuleKey, string>> = {
 /** The one row a rule that threw leaves behind: UNKNOWN, never the silence of "nothing found". */
 function unevaluatedRow(key: RuleKey): AttentionRow {
   const spec = RULES[key];
-  return { key: `unevaluated-${key}`, severity: "unknown", rank: spec.rank, what: `This check could not be evaluated: ${CHECK_NAME[key]}`,
+  return { key: `unevaluated-${key}`, module: spec.module, severity: "unknown", rank: spec.rank, what: `This check could not be evaluated: ${CHECK_NAME[key]}`,
     names: [], more: 0, count: 0, detail: "the rule failed on the data it was given; its findings are missing from this list",
     at: null, atKind: "age", atLabel: "—", href: spec.href, linkLabel: spec.linkLabel };
 }
@@ -473,14 +476,14 @@ function zoneMatrixRows(s: ZoneMatrixAttentionSummary): AttentionRow[] {
   const what = !h.exact && /^\s*0\b/.test(h.text) ? "no proven violations in evaluated rules" : h.text;
   const detail = zoneMatrixDetail(s, staleCount);
   const at = oldest(s.policies.map((p) => p.collected_at));
-  return [{ key: "zone-matrix-violations", severity, rank: spec.rank, what, names: [], more: 0, count: h.distinct_violating_rules,
+  return [{ key: "zone-matrix-violations", module: spec.module, severity, rank: spec.rank, what, names: [], more: 0, count: h.distinct_violating_rules,
     detail: detail.length ? detail.join("; ") : null, at, atKind: "age", atLabel: at ? "oldest policy snapshot" : "policy snapshot age",
     href: spec.href, linkLabel: spec.linkLabel }];
 }
 
 function unknownRow(source: SourceKey, what?: string): AttentionRow {
   const s = UNKNOWN_SOURCE[source];
-  return { key: `unknown-${source}`, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
+  return { key: `unknown-${source}`, module: s.module, severity: "unknown", rank: s.rank, what: what ?? s.what, names: [], more: 0, count: 0, detail: s.detail,
     at: null, atKind: "age", atLabel: "—", href: s.href, linkLabel: s.linkLabel };
 }
 
@@ -490,23 +493,56 @@ export function compareRows(a: AttentionRow, b: AttentionRow): number {
     || (time(b.at) ?? -Infinity) - (time(a.at) ?? -Infinity);
 }
 
-/** Whether a row's target screen is open to this session (presentation; the server decides every read). */
-export function rowAllowed(r: AttentionRow, permissions: readonly string[] | undefined): boolean {
-  const plane = r.key.startsWith("unknown-") ? UNKNOWN_SOURCE[r.key.slice("unknown-".length) as SourceKey].plane
-    : RULES[(r.key.startsWith("unevaluated-") ? r.key.slice("unevaluated-".length) : r.key) as RuleKey].plane;
-  return !plane || planeGranted(permissions, plane);
+function specOfRow(r: AttentionRow): RuleSpec {
+  return r.key.startsWith("unknown-")
+    ? UNKNOWN_SOURCE[r.key.slice("unknown-".length) as SourceKey]
+    : RULES[(r.key.startsWith("unevaluated-") ? r.key.slice("unevaluated-".length) : r.key) as RuleKey];
 }
 
 /**
- * Whether a source is worth reading for this session: the change feed (its endpoint needs POLICY_READ) and the zone matrix
- * summary (the Zone matrix screen's plane) only with the Policy plane. A read that would be refused is not issued.
+ * Whether a row's target module is entitled for this session.
+ * When `entitledModules` is defined (all live sessions through `AuthGate`), filters strictly by `entitled_modules`.
+ * Falls back to legacy plane check only when `entitledModules` is omitted in older unit tests.
  */
-export function sourceWanted(source: "lifecycle" | "changes" | "zonematrix", permissions: readonly string[] | undefined): boolean {
+export function rowAllowed(
+  r: AttentionRow,
+  permissions: readonly string[] | undefined,
+  entitledModules?: readonly string[] | undefined,
+): boolean {
+  const spec = specOfRow(r);
+  const mod = r.module ?? spec.module;
+  if (entitledModules !== undefined) {
+    return parseEntitledModules(entitledModules).includes(mod);
+  }
+  return !spec.plane || planeGranted(permissions, spec.plane);
+}
+
+/**
+ * Whether a cross-module attention source should be fetched for this session:
+ * checks `entitled_modules` when defined so unentitled module reads are never issued (avoiding 403 refusals).
+ */
+export function sourceWanted(
+  source: "failover" | "compliance" | "lifecycle" | "changes" | "zonematrix",
+  permissions: readonly string[] | undefined,
+  entitledModules?: readonly string[] | undefined,
+): boolean {
+  if (entitledModules !== undefined) {
+    const entitled = parseEntitledModules(entitledModules);
+    if (source === "failover") return entitled.includes("operations");
+    if (source === "changes" || source === "zonematrix") return entitled.includes("policy");
+    return entitled.includes("inventory");
+  }
+  if (source === "failover") return true;
+  if (source === "compliance") return planeGranted(permissions, PLANE_COMPLIANCE);
   return planeGranted(permissions, source === "changes" || source === "zonematrix" ? PLANE_POLICY : PLANE_DEVICES);
 }
 
-/** The attention list: every rule over the reads given, filtered to what this session may open, most severe first. */
-export function buildAttention(x: AttentionInputs, permissions: readonly string[] | undefined): AttentionResult {
+/** The cross-module attention list: every rule over the reads given, filtered to the session's entitled modules, most severe first. */
+export function buildAttention(
+  x: AttentionInputs,
+  permissions: readonly string[] | undefined,
+  entitledModules?: readonly string[] | undefined,
+): AttentionResult {
   const now = x.now.getTime();
   const rows: AttentionRow[] = [...overviewRows(x.overview, x.controls, now)];
   // A part of the overview the server could not build is UNKNOWN, not an empty result (the rules above skipped it).
@@ -514,7 +550,14 @@ export function buildAttention(x: AttentionInputs, permissions: readonly string[
   if (unreadable.length > 0) rows.push(unknownRow("overview", `The overview's ${unreadable.join(" and ")} could not be read`));
   const sources: SourceStatus[] = [{ key: "overview", label: "Overview", state: unreadable.length > 0 ? "failed" : "ok" }];
 
-  const compliance: SourceRead<unknown>["state"] = x.overview.estate?.compliance_state === "OK" ? "ok" : x.overview.estate ? "failed" : "skipped";
+  const wantCompliance = sourceWanted("compliance", permissions, entitledModules);
+  const compliance: SourceRead<unknown>["state"] = !wantCompliance
+    ? "skipped"
+    : x.overview.estate?.compliance_state === "OK"
+      ? "ok"
+      : x.overview.estate
+        ? "failed"
+        : "skipped";
   if (compliance === "failed") rows.push(unknownRow("compliance"));
   sources.push({ key: "compliance", label: "Compliance", state: compliance });
 
@@ -543,7 +586,7 @@ export function buildAttention(x: AttentionInputs, permissions: readonly string[
     } else if (read.state === "failed") rows.push(unknownRow("zonematrix"));
     sources.push({ key: "zonematrix", label: UNKNOWN_SOURCE.zonematrix.label, state });
   }
-  return { rows: rows.filter((r) => rowAllowed(r, permissions)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
+  return { rows: rows.filter((r) => rowAllowed(r, permissions, entitledModules)).sort(compareRows), sources, evaluatedAt: x.now.toISOString() };
 }
 
 /** The rows shown before "Show all": the first {@link VISIBLE_ROWS}, plus every UNKNOWN row after them. */

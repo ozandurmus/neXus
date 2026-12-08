@@ -5,9 +5,11 @@ import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
+import { PRODUCT_MODULE_SHORT_NAMES } from "../../contracts/modules";
 import { STATUS, STATUS_INK } from "../../ui-kit/Charts";
 import { DISPLAY_TZ_LABEL, formatUtc, relativeAge } from "../../ui-kit/time";
 import { MONO, m3 } from "../../theme/m3Theme";
+import { RADIUS } from "../../theme/tokens";
 import { SEVERITY_WORD, severityCounts, visibleRows, type AttentionResult, type AttentionRow, type AttentionSeverity } from "./attentionRules";
 
 /**
@@ -55,7 +57,30 @@ function Row({ r, first }: { readonly r: AttentionRow; readonly first: boolean }
     <Box component="li" data-attention={r.key} sx={{ display: "grid", gridTemplateColumns: { xs: "1fr", sm: "92px minmax(0, 1fr) auto" },
       columnGap: 1.75, rowGap: 0.5, py: 1.25, px: 0.75, alignItems: "start", borderTop: first ? "none" : `1px solid ${m3.outlineVar}`,
       "&:hover": { bgcolor: m3.scLow } }}>
-      <Box><SeverityWord severity={r.severity} /></Box>
+      <Box sx={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 0.5 }}>
+        <SeverityWord severity={r.severity} />
+        {r.module && (
+          <Box
+            component="span"
+            data-attention-module={r.module}
+            sx={{
+              display: "inline-block",
+              px: 0.75,
+              py: "1px",
+              borderRadius: `${RADIUS.pill}px`,
+              border: `1px solid ${m3.outlineVar}`,
+              bgcolor: m3.sc,
+              color: m3.onSurfaceVar,
+              fontSize: 11,
+              lineHeight: "15px",
+              fontWeight: 500,
+              whiteSpace: "nowrap",
+            }}
+          >
+            {PRODUCT_MODULE_SHORT_NAMES[r.module]}
+          </Box>
+        )}
+      </Box>
       <Box sx={{ minWidth: 0 }}>
         <Typography sx={{ fontSize: 14.5, fontWeight: 600, color: m3.onSurface }}>{r.what}</Typography>
         {where && <Typography data-where sx={{ fontSize: 12.5, fontFamily: MONO, color: m3.onSurface, overflowWrap: "anywhere" }}>{where}</Typography>}

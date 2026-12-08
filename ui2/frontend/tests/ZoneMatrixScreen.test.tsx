@@ -116,10 +116,10 @@ const openVersions = async () => { fireEvent.click(await screen.findByRole("tab"
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
 
 describe("Zone matrix: address and menu", () => {
-  it("routes ?screen=zone_matrix and lights Policy and changes > Zone matrix", () => {
+  it("routes ?screen=zone_matrix and lights Policy Manager > Zone matrix", () => {
     expect(screenFromSearch("?screen=zone_matrix")).toEqual({ screen: "zone_matrix", preview: false });
     expect(activeLeafId("zone_matrix", "?screen=zone_matrix")).toBe("zone-matrix");
-    expect(groupOfLeaf("zone-matrix")?.label).toBe("Policy and changes");
+    expect(groupOfLeaf("zone-matrix")?.label).toBe("Policy Manager");
   });
 });
 

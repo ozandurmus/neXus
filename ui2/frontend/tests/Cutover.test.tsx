@@ -93,9 +93,9 @@ afterEach(() => {
 });
 
 describe("navigation", () => {
-  it("is a screen of its own under Policy and changes, after Rule object usage", async () => {
+  it("is a screen of its own under Policy Manager, after Rule object usage", async () => {
     expect(activeLeafId("cutover", "?screen=cutover&segment=x")).toBe("cutover");
-    expect(groupOfLeaf("cutover")?.label).toBe("Policy and changes");
+    expect(groupOfLeaf("cutover")?.label).toBe("Policy Manager");
     render(<App search="?screen=cutover" />);
     expect(await screen.findByRole("heading", { name: "Cutover impact" })).toBeInTheDocument();
     expect(await screen.findByRole("button", { name: "SEG-ALPHA" })).toBeInTheDocument();
