@@ -22,8 +22,8 @@ final class CheckPointSchedule {
                 List<PolicySchedule.Window> daily = new ArrayList<>();
                 if (hours.isArray()) for (JsonNode range : hours) if (range.path("enabled").asBoolean(false))
                     daily.add(new PolicySchedule.Window(List.of(), List.of(), PolicySchedule.hour(range.path("from").asText()), PolicySchedule.hour(range.path("to").asText())));
-                if (!daily.isEmpty()) return new PolicySchedule("recurring", start, end, daily, "UTC", false);
-                return new PolicySchedule("one-time", start, end, List.of(), "UTC", false);
+                if (!daily.isEmpty()) return new PolicySchedule("recurring", start, end, daily, PolicySchedule.UNKNOWN_ZONE, false);
+                return new PolicySchedule("one-time", start, end, List.of(), PolicySchedule.UNKNOWN_ZONE, false);
             }
             String pattern = recurrence.path("pattern").asText().toLowerCase(Locale.ROOT);
             // "Interval" is deliberately unknown until its day/hour semantics are corroborated; its start/end bounds are not.
@@ -61,7 +61,7 @@ final class CheckPointSchedule {
                         PolicySchedule.hour(range.path("from").asText()), PolicySchedule.hour(range.path("to").asText()), months));
             }
             if (windows.isEmpty()) return PolicySchedule.unknown();
-            return new PolicySchedule("recurring", start, end, windows, "UTC", false);
+            return new PolicySchedule("recurring", start, end, windows, PolicySchedule.UNKNOWN_ZONE, false);
         } catch (RuntimeException invalid) { return PolicySchedule.unknown(); }
     }
     /**
@@ -72,7 +72,7 @@ final class CheckPointSchedule {
      */
     private static PolicySchedule boundsOnly(String start, String end) {
         if (start == null && end == null) return PolicySchedule.unknown();
-        return new PolicySchedule("recurring", start, end, List.of(), "UTC", false);
+        return new PolicySchedule("recurring", start, end, List.of(), PolicySchedule.UNKNOWN_ZONE, false);
     }
     private static String date(JsonNode node) {
         if (node.isMissingNode() || node.isNull()) return null;

@@ -337,8 +337,10 @@ public record RuleVersion(String ruleHash, String objectsHash, int hashVersion) 
         out.append("{\"kind\":"); nullable(out, schedule.kind());
         out.append(",\"start\":"); nullable(out, schedule.start());
         out.append(",\"end\":"); nullable(out, schedule.end());
-        out.append(",\"timezone\":"); nullable(out, schedule.timezone());
-        out.append(",\"timezoneKnown\":").append(schedule.timezoneKnown());
+        // The zone is evidence about the device (read from its stored configuration, and for Check Point stamped on at request time),
+        // not part of the rule's identity: it is always written in the form every stored schedule was hashed in before zones were
+        // read ("UTC", not known), so a rule version never depends on whether a zone has been loaded yet.
+        out.append(",\"timezone\":\"UTC\",\"timezoneKnown\":false");
         out.append(",\"windows\":[");
         List<PolicySchedule.Window> windows = schedule.windows();
         for (int i = 0; i < windows.size(); i++) {

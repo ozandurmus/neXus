@@ -285,6 +285,76 @@ class ZoneMatrixEvaluatorTest {
         assertTrue(marginRule.flags().contains("TIME_IGNORED"));
     }
 
+    /** PO 2026-11-30 B10: an UNKNOWN-zone schedule has ended only 26 h past its end; a known zone needs no margin. */
+    @Test
+    void unknownZoneScheduleNeedsTwentySixHoursPastEndKnownZoneNeedsNone() {
+        var fx = buildStandardMatrix(null);
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        objects.put("obj-any", OBJ_ANY);
+        objects.put("u1", addr("u1", "USER", "192.0.2.0/26"));
+        objects.put("d1", addr("d1", "DB", "203.0.113.0/26"));
+        objects.put("https", svc("https", "HTTPS", "tcp/443"));
+        String endTwentyHoursAgo = java.time.LocalDateTime.ofInstant(NOW.minus(java.time.Duration.ofHours(20)), ZoneOffset.UTC).toString();
+        String endTwentySevenHoursAgo = java.time.LocalDateTime.ofInstant(NOW.minus(java.time.Duration.ofHours(27)), ZoneOffset.UTC).toString();
+        objects.put("s-unknown-20h", new PolicyObject("s-unknown-20h", "OBJ-TIME-20", "schedule", List.of(), List.of(), "RESOLVED",
+                new PolicySchedule("one-time", null, endTwentyHoursAgo, List.of(), PolicySchedule.UNKNOWN_ZONE, false)));
+        objects.put("s-unknown-27h", new PolicyObject("s-unknown-27h", "OBJ-TIME-27", "schedule", List.of(), List.of(), "RESOLVED",
+                new PolicySchedule("one-time", null, endTwentySevenHoursAgo, List.of(), PolicySchedule.UNKNOWN_ZONE, false)));
+        objects.put("s-known-20h", new PolicyObject("s-known-20h", "OBJ-TIME-K20", "schedule", List.of(), List.of(), "RESOLVED",
+                new PolicySchedule("one-time", null, endTwentyHoursAgo, List.of(), "UTC", true)));
+        Map<String, List<String>> zones = Map.of("from", List.of("any"), "to", List.of("any"));
+        var number = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.function.BiFunction<String, String, Rule> ruleFor = (id, schedule) -> rule(id, number.incrementAndGet(), id, true,
+                new Cell(List.of("u1"), false), new Cell(List.of("d1"), false), new Cell(List.of("https"), false), ANY_CELL, "allow",
+                Map.of("from", zones.get("from"), "to", zones.get("to"), "schedule", List.of(schedule)));
+        PolicySnapshot snap = new PolicySnapshot(meta("pol-tz", "PAN", "PAN-Schedules"),
+                List.of(panSection("pol-tz", "pre-rulebase", "Pre rules", List.of(
+                        ruleFor.apply("r-unknown-20h", "s-unknown-20h"), ruleFor.apply("r-unknown-27h", "s-unknown-27h"),
+                        ruleFor.apply("r-known-20h", "s-known-20h")))), objects);
+
+        EvaluationResult res = ZoneMatrixEvaluator.evaluate(snap, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
+        assertEquals(2, res.notApplicable().scheduleEnded(), "the 27 h unknown-zone schedule and the known-zone schedule have ended");
+        assertTrue(res.notApplicable().endedSchedules().stream().anyMatch(e -> e.ruleId().equals("r-unknown-27h")));
+        assertTrue(res.notApplicable().endedSchedules().stream().anyMatch(e -> e.ruleId().equals("r-known-20h")));
+        RuleEvaluation within = res.rules().stream().filter(r -> "r-unknown-20h".equals(r.ruleId())).findFirst().orElseThrow();
+        assertTrue(within.flags().contains("TIME_IGNORED"), "an unknown-zone schedule 20 h past its end is not proven ended");
+    }
+
+    /** A zone claimed as known but blank or UNKNOWN is read as unknown: never as UTC with a zero margin. */
+    @Test
+    void aKnownFlagWithAnUnusableZoneIsReadAsUnknownNotAsUtc() {
+        var fx = buildStandardMatrix(null);
+        Map<String, PolicyObject> objects = new LinkedHashMap<>();
+        objects.put("obj-any", OBJ_ANY);
+        objects.put("u1", addr("u1", "USER", "192.0.2.0/26"));
+        objects.put("d1", addr("d1", "DB", "203.0.113.0/26"));
+        objects.put("https", svc("https", "HTTPS", "tcp/443"));
+        String endTwentyHoursAgo = java.time.LocalDateTime.ofInstant(NOW.minus(java.time.Duration.ofHours(20)), ZoneOffset.UTC).toString();
+        String endTwentySevenHoursAgo = java.time.LocalDateTime.ofInstant(NOW.minus(java.time.Duration.ofHours(27)), ZoneOffset.UTC).toString();
+        List<String> rules = new java.util.ArrayList<>();
+        var number = new java.util.concurrent.atomic.AtomicInteger();
+        List<Rule> built = new java.util.ArrayList<>();
+        for (String unusable : new String[]{"", " ", PolicySchedule.UNKNOWN_ZONE}) {
+            for (var end : Map.of("20h", endTwentyHoursAgo, "27h", endTwentySevenHoursAgo).entrySet()) {
+                String id = "s-" + built.size() + "-" + end.getKey();
+                objects.put(id, new PolicyObject(id, "OBJ-TIME-" + id, "schedule", List.of(), List.of(), "RESOLVED",
+                        new PolicySchedule("one-time", null, end.getValue(), List.of(), unusable, true)));
+                built.add(rule("r-" + id, number.incrementAndGet(), "r-" + id, true,
+                        new Cell(List.of("u1"), false), new Cell(List.of("d1"), false), new Cell(List.of("https"), false), ANY_CELL, "allow",
+                        Map.of("from", List.of("any"), "to", List.of("any"), "schedule", List.of(id))));
+                rules.add("r-" + id);
+            }
+        }
+        PolicySnapshot snap = new PolicySnapshot(meta("pol-tz2", "PAN", "PAN-Schedules"),
+                List.of(panSection("pol-tz2", "pre-rulebase", "Pre rules", built)), objects);
+        EvaluationResult res = ZoneMatrixEvaluator.evaluate(snap, fx.versionId(), fx.versionNumber(), fx.content(), NOW);
+        assertEquals(3, res.notApplicable().scheduleEnded(), "only the 27 h ends are proven ended, whatever the unusable zone text");
+        for (String id : rules) {
+            boolean ended = res.notApplicable().endedSchedules().stream().anyMatch(e -> e.ruleId().equals(id));
+            assertEquals(id.endsWith("-27h"), ended, id);
+        }
+    }
+
     @Test
     void zm14_paloAltoPublicDestinationNatToDenyAllServerNeverCompliantAndCpGroupWithExclusionFailsClosed() {
         var fx = buildStandardMatrix(null);

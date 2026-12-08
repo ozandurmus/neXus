@@ -60,7 +60,7 @@ it("prints the state word and the end of the window in the rule's own zone, with
   expect(cell(1).textContent).toBe("Active nowends 20 Dec 2026 18:30 · Europe/Istanbul");
   expect(cell(2).textContent).toBe("Not yet activeends 1 Feb 2027 08:00 · UTC");
   expect(cell(3).textContent).toBe("Endedended 30 Nov 2026 12:00 · UTC");
-  expect(cell(6).textContent).toBe("Endedended 29 Nov 2026 12:00 · UTC · time zone unknown");
+  expect(cell(6).textContent).toBe("Endedended 29 Nov 2026 12:00 · time zone unknown");
   // Two alternatives: the later end is the one that closes the rule.
   expect(cell(7).textContent).toBe("Active nowends 12 Dec 2026 17:45 · UTC");
 });
@@ -77,6 +77,13 @@ it("reads from the stored schedule as of this page load, with the page's own clo
   mount();
   expect(cell(1).firstElementChild!.getAttribute("title")).toContain("Read from the stored schedule as of this page load (5 Dec 2026 10:00 UTC)");
   expect(ruleTimeWords({ timeStatus: "always", schedules: [] }).title).toContain("Read from the stored schedule as of this page load.");
+});
+
+it("words an end in an unknown zone as time zone unknown, never as UTC or UNKNOWN, and an end in a configured zone by its name", () => {
+  const unknownZone = ruleTimeWords({ timeStatus: "expired", schedules: [schedule({ end: "2026-11-29T12:00", timezone: "UNKNOWN", timezoneKnown: false })] }).endLine!;
+  expect(unknownZone).toContain("time zone unknown");
+  expect(unknownZone).not.toMatch(/UTC|UNKNOWN/);
+  expect(ruleTimeWords({ timeStatus: "expired", schedules: [schedule({ end: "2026-11-29T12:00", timezone: "Europe/Istanbul" })] }).endLine).toMatch(/Europe\/Istanbul$/);
 });
 
 it("never turns a missing status into an unlimited rule", () => {

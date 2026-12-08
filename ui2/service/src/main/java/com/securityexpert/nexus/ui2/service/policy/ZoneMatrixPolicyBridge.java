@@ -217,7 +217,7 @@ public final class ZoneMatrixPolicyBridge {
         try {
             PolicyDomainIndex index = queryService.domainIndex(
                     snapshot.metadata().sourceId(), snapshot.metadata().containerId());
-            Map<String, PolicyObject> merged = PolicyQueryService.breadthObjects(snapshot, index);
+            Map<String, PolicyObject> merged = PolicyQueryService.breadthObjects(snapshot, index, queryService.scheduleZone(snapshot));
             return merged == snapshot.objects()
                     ? snapshot
                     : new PolicySnapshot(snapshot.metadata(), snapshot.sections(), merged, snapshot.failures());
@@ -763,12 +763,16 @@ public final class ZoneMatrixPolicyBridge {
                 continue;
             }
             PolicySchedule sched = obj.schedule();
+            // A zone claimed as known but blank or UNKNOWN is no zone: it is read as unknown (nominal UTC offset, 26 h margin),
+            // never as UTC with a zero margin.
+            boolean zoneKnown = sched.timezoneKnown() && !(sched.timezone() == null || sched.timezone().isBlank()
+                    || PolicySchedule.UNKNOWN_ZONE.equals(sched.timezone()));
             Instant endInstant = parseScheduleEnd(sched.end(), sched.timezone());
             if (endInstant == null) {
                 allEndedOneTime = false;
                 continue;
             }
-            Instant cutoff = sched.timezoneKnown() ? now : now.minus(SCHEDULE_TIMEZONE_MARGIN);
+            Instant cutoff = zoneKnown ? now : now.minus(SCHEDULE_TIMEZONE_MARGIN);
             if (!endInstant.isBefore(cutoff)) {
                 allEndedOneTime = false;
             } else {
@@ -784,9 +788,14 @@ public final class ZoneMatrixPolicyBridge {
         return new ScheduleCheck(anyNonAny, null);
     }
 
+    /** The zone a schedule's wall-clock end is read in; an UNKNOWN zone is read at a nominal UTC offset, bounded by the margin. */
+    private static ZoneId scheduleZone(String timezone) {
+        return timezone == null || timezone.isBlank() || PolicySchedule.UNKNOWN_ZONE.equals(timezone) ? ZoneOffset.UTC : ZoneId.of(timezone);
+    }
+
     private static Instant parseScheduleEnd(String endText, String timezone) {
         try {
-            ZoneId zone = timezone == null || timezone.isBlank() ? ZoneOffset.UTC : ZoneId.of(timezone);
+            ZoneId zone = scheduleZone(timezone);
             try { return OffsetDateTime.parse(endText).toInstant(); }
             catch (RuntimeException ignored) { return LocalDateTime.parse(endText).atZone(zone).toInstant(); }
         } catch (RuntimeException invalid) {
@@ -796,7 +805,7 @@ public final class ZoneMatrixPolicyBridge {
 
     private static LocalDate extractScheduleDate(String endText, String timezone) {
         try {
-            ZoneId zone = timezone == null || timezone.isBlank() ? ZoneOffset.UTC : ZoneId.of(timezone);
+            ZoneId zone = scheduleZone(timezone);
             try { return OffsetDateTime.parse(endText).atZoneSameInstant(zone).toLocalDate(); }
             catch (RuntimeException ignored) { return LocalDateTime.parse(endText).toLocalDate(); }
         } catch (RuntimeException invalid) {

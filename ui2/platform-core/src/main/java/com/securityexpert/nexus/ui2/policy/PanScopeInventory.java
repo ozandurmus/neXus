@@ -78,7 +78,9 @@ public final class PanScopeInventory {
             out.append(",\"months\":"); ints(out, window.months());
             out.append('}');
         }
-        out.append("],\"timezone\":"); string(out, schedule.timezone());
+        // An unknown zone is hashed in the form every stored inventory was hashed in before zones were read ("UTC", not known), so the
+        // first collection after that change does not read as a change of every schedule.
+        out.append("],\"timezone\":"); string(out, schedule.timezoneKnown() ? schedule.timezone() : "UTC");
         out.append(",\"timezoneKnown\":").append(schedule.timezoneKnown()).append('}');
     }
 

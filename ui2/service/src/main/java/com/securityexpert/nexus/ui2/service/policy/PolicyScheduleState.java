@@ -59,7 +59,8 @@ final class PolicyScheduleState {
     private static Boolean recurring(PolicySchedule s, Instant now) {
         boolean recurring = "recurring".equals(s.kind());
         if (!recurring && !"one-time".equals(s.kind())) return null;
-        var asIfZoneStored = new PolicySchedule(s.kind(), s.start(), s.end(), s.windows(), s.timezone(), true);
+        // A nominal UTC reading: the question is only whether the schedule itself reads, never which zone it is in.
+        var asIfZoneStored = new PolicySchedule(s.kind(), s.start(), s.end(), s.windows(), s.timezoneKnown() ? s.timezone() : "UTC", true);
         return asIfZoneStored.status(now).equals("unknown") ? null : recurring;
     }
 
@@ -69,7 +70,7 @@ final class PolicyScheduleState {
             return Math.max(0, (long) Math.ceil((end.getEpochSecond() - now.getEpochSecond()) / 86400.0));
         } catch (RuntimeException offsetless) {
             try {
-                var end = java.time.LocalDateTime.parse(s.end()).atZone(java.time.ZoneId.of(s.timezone())).toInstant();
+                var end = java.time.LocalDateTime.parse(s.end()).atZone(s.timezoneKnown() ? java.time.ZoneId.of(s.timezone()) : java.time.ZoneOffset.UTC).toInstant();
                 return Math.max(0, (long) Math.ceil((end.getEpochSecond() - now.getEpochSecond()) / 86400.0));
             } catch (RuntimeException unreadable) { return null; }
         }
