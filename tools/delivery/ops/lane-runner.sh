@@ -512,11 +512,17 @@ after_blocked() {
 
 # after_waits <brief file>: succeeds (the brief is skipped) while an after= lane has not shipped; also raises the blocked alerts.
 after_waits() {
-  local n d st u waits=1; n=$(basename "$1" .brief)
+  local n d st u m waits=1; n=$(basename "$1" .brief)
   [ -n "$(after_deps "${1%.brief}.meta")" ] || return 1
   after_waiting "${1%.brief}.meta" || { rm -f "$Q/.after-$n".*; return 1; }
   for d in $(after_deps "${1%.brief}.meta"); do
+    # Class 37: a value that is not a full lane name can never be met; alert at once (once), the brief stays queued.
+    # The check only adds an alert (for an unknown value); a known state still takes the normal path below.
     st=$(after_state "$d")
+    if ! after_wellformed "$d" && [ "$st" = unknown ]; then
+      m="$Q/.after-$n.malformed.$(printf '%s' "$d" | tr -c 'A-Za-z0-9._-' '_')"
+      [ -e "$m" ] || { touch "$m"; log "ALERT AFTER-MALFORMED $n $d"; }
+    fi
     case "$st" in
       shipped) ;;
       failed|superseded|reland) after_blocked "$n" "$d" "dependency-in-ship-queue-$st";;
@@ -531,7 +537,7 @@ after_waits() {
 
 # Pick the lowest-numbered brief whose engine has a free slot (qwen: 1 own slot; others: MAX) and start it.
 start_next_lane() {
-  local b next="" n meta base model adddir engine agy_now desc tot lbl n2 wt cmodel ceffort explicit_model
+  local b next="" n meta base model adddir engine agy_now desc tot lbl n2 wt cmodel ceffort explicit_model outside
   for b in $(ls "$Q"/*.brief 2>/dev/null | sort); do
     after_waits "$b" && continue   # after=<lane> not shipped yet: stays queued, not a failure
     if grep -q '^engine=qwen' "${b%.brief}.meta" 2>/dev/null; then
@@ -608,6 +614,11 @@ start_next_lane() {
     n2="$(date +%Y%m%d)-$(date +%H%M)-G${tot}-D${lbl##*-}-${desc}"
   fi
   wt=$OPS_CODO/nexus-q-$n2
+  # Class 38: headless agy auto-denies read_file outside the worktree, so a brief that cites such a path goes to Claude Sonnet.
+  if [ "${engine:-agy}" = agy ] && outside=$(brief_outside_path "$next" "$wt"); then
+    engine=claude; sed_inplace '/^claude_model=/d' "$meta" 2>/dev/null; printf 'claude_model=sonnet\n' >> "$meta"
+    log "NOTE AGY-PATH $n -> claude $outside"
+  fi
   # Fresh base (council 2026-11-23: stale bases caused most port lanes). A fetch can collide with the ship chain's fetch on the
   # ref lock (2026-11-20), so retry briefly and fall back to the refs already there.
   if [ "$base" = origin/main ]; then for _ in 1 2 3; do git -C "$REPO" fetch -q origin main 2>/dev/null && break; sleep 5; done; fi
