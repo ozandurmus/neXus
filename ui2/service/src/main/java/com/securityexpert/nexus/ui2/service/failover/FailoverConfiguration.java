@@ -34,9 +34,9 @@ public class FailoverConfiguration {
      * read on every request; changed only by a security_admin through CpFailoverService (audited).
      */
     @Bean
-    public com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch fgtFailoverExecutionSwitch(
+    public com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch fgtFailoverExecutionSwitch(
             com.securityexpert.nexus.ui2.persistence.TransactionBoundary transactionBoundary) {
-        return new com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch(transactionBoundary);
+        return new com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch(transactionBoundary);
     }
 
     @Bean

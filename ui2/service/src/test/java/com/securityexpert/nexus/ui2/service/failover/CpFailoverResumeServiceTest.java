@@ -14,7 +14,7 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.EndpointRecord;
@@ -42,11 +42,11 @@ class CpFailoverResumeServiceTest {
             new FailoverMutationSwitch(mutation), JobWindowPolicy.SYSTEM);
     }
     /** V260: the grant RbacEvaluator's (mocked) local binding gives each administrator role. */
-    private static final com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant SA_GRANT =
-        new com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
+    private static final com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant SA_GRANT =
+        new com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
             "binding-" + RoleToken.SECURITY_ADMIN, RoleToken.SECURITY_ADMIN);
-    private static final com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant OP_GRANT =
-        new com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
+    private static final com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant OP_GRANT =
+        new com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
             "binding-" + RoleToken.OPERATION_ADMIN, RoleToken.OPERATION_ADMIN);
     private void roles(String actor, Set<String> roles) {
         when(rbac.evaluate(eq(actor), any(), any())).thenAnswer(call -> {

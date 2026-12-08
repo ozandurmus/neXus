@@ -62,7 +62,7 @@ class FailoverMutationFenceTest {
     }
 
     @Test void bothWorkersUseCommonDurableAdmissionBeforeContactAndAtEachWrite() {
-        var repository=com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.class;
+        var repository=com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.class;
         mustCall(CpFailoverService.class,"request",repository,"requestBound");
         for (Class<?> worker:List.of(CpFailoverJobExecutor.class,PanFailoverJobExecutor.class)) {
             mustCall(worker,"execute",worker,"requireMutationAdmission");

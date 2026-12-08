@@ -25,7 +25,7 @@ import com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverReadinessSwitch;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 

@@ -6,7 +6,7 @@ import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
 
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 
 /** The three vendors' parsers of the information check "Traffic and ARP", and the shared status / comparison rules. Synthetic data only. */
 class TrafficArpParsersTest {

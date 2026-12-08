@@ -1,4 +1,4 @@
-package com.securityexpert.nexus.ui2.persistence;
+package com.securityexpert.nexus.ui2.persistence.failover;
 
 import java.time.Duration;
 import java.util.Objects;

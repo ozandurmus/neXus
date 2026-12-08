@@ -24,7 +24,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.Mockito.*;
 
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.*;
 import com.securityexpert.nexus.ui2.persistence.discovery.ManagementEndpointSshTrustRepository;
@@ -258,8 +258,8 @@ class CpFailoverServiceTest {
         assertEquals("OPEN_INCIDENT".equals(code)?"dispatch-a":null,refusal.dispatchRef());
     }
 
-    private static com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant grant(String role) {
-        return new com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
+    private static com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant grant(String role) {
+        return new com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
             "binding-"+role,role);
     }
     private void roles(String actor,java.util.Set<String> roles) {
@@ -275,7 +275,7 @@ class CpFailoverServiceTest {
         var root=mock(RbacEvaluator.class);
         when(root.evaluate(anyString(),any(),any())).thenReturn(new RbacEvaluator.Decision(
             AuthzOutcome.PERMITTED,Optional.of(RbacEvaluator.ROOT_AUTHORITY),Optional.empty(),Optional.empty()));
-        assertEquals(new com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant("ui2_root",null,
+        assertEquals(new com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant("ui2_root",null,
             com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN),CpFailoverService.adminGrant(root,"synthetic-root"));
         roles("principal-d",java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN));
         assertEquals(grant(com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN),CpFailoverService.adminGrant(rbac,"principal-d"));
@@ -1111,7 +1111,7 @@ class CpFailoverServiceTest {
         dir.enroll("dir-initiator", "uid=init,dc=example", true);
         dir.enroll("dir-approver", "uid=appr,dc=example", true);
         dir.reachable = false;
-        assertEquals(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_UNREACHABLE,
+        assertEquals(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_UNREACHABLE,
             assertThrows(CpFailoverService.Refusal.class, () -> directoryService.request(
                 CLUSTER_ID, CLUSTER_ID, null, "dir-initiator", "check_point", reqId, 1, "nonce-a", true)).code());
         verify(store, never()).requestBound(any(), any(), any(), any(), any(), anyBoolean(), any(), any(), any(), anyLong(), any(), anyBoolean(), any());
@@ -1120,14 +1120,14 @@ class CpFailoverServiceTest {
         dir.reachable = true;
         dir.enroll("dir-initiator", "uid=init,dc=example", false);
         dir.enroll("dir-approver", "uid=appr,dc=example", true);
-        assertEquals(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
+        assertEquals(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
             assertThrows(CpFailoverService.Refusal.class, () -> directoryService.request(
                 CLUSTER_ID, CLUSTER_ID, null, "dir-initiator", "check_point", reqId, 1, "nonce-a", true)).code());
 
         // 3. Initiator in group, second approver removed from AD group -> APPROVER_NOT_AUTHORIZED_AT_START.
         dir.enroll("dir-initiator", "uid=init,dc=example", true);
         dir.enroll("dir-approver", "uid=appr,dc=example", false);
-        assertEquals(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
+        assertEquals(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
             assertThrows(CpFailoverService.Refusal.class, () -> directoryService.request(
                 CLUSTER_ID, CLUSTER_ID, null, "dir-initiator", "check_point", reqId, 1, "nonce-a", true)).code());
 
@@ -1136,14 +1136,14 @@ class CpFailoverServiceTest {
         dir.enroll("dir-approver", "uid=appr,dc=example", true);
         assertEquals("run-ldap-ok", directoryService.request(
             CLUSTER_ID, CLUSTER_ID, null, "dir-initiator", "check_point", reqId, 1, "nonce-a", true));
-        var expectedGrant = new com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant(
+        var expectedGrant = new com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant(
             "ui2_ldap", FakeDirectory.BINDING, com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN);
         verify(store, atLeastOnce()).recordActorAuthority(
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.KIND_APPROVAL, reqId,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR, "dir-initiator", expectedGrant);
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.KIND_APPROVAL, reqId,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR, "dir-initiator", expectedGrant);
         verify(store, atLeastOnce()).recordActorAuthority(
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.KIND_APPROVAL, reqId,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER, "dir-approver", expectedGrant);
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.KIND_APPROVAL, reqId,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER, "dir-approver", expectedGrant);
 
         // 5. Scheduled start (startDue) and sequence advance (advanceSequences) refresh directory membership too.
         var dueRun = new JooqCpFailoverRepository.Run("run-due", CLUSTER, null, reqId, "dir-initiator",
@@ -1151,11 +1151,11 @@ class CpFailoverServiceTest {
         when(store.due()).thenReturn(List.of(dueRun));
         dir.reachable = false;
         directoryService.startDue();
-        verify(store).stopPlanned("run-due", com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_UNREACHABLE);
+        verify(store).stopPlanned("run-due", com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_UNREACHABLE);
         dir.reachable = true;
         dir.enroll("dir-approver", "uid=appr,dc=example", false);
         directoryService.startDue();
-        verify(store).stopPlanned("run-due", com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED);
+        verify(store).stopPlanned("run-due", com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED);
         dir.enroll("dir-approver", "uid=appr,dc=example", true);
         directoryService.startDue();
         verify(store).startDue("run-due", A);

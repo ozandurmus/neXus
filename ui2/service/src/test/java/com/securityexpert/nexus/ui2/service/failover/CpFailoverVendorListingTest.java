@@ -12,7 +12,7 @@ import static org.mockito.Mockito.*;
 
 import com.securityexpert.nexus.ui2.jobs.failover.AsaFailoverReadinessSwitch;
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
 import com.securityexpert.nexus.ui2.persistence.discovery.ManagementEndpointSshTrustRepository;

@@ -40,14 +40,14 @@ class CpFailoverControllerTest {
 
     /** PO 2026-12-01 item 3b: the answer keeps `revoked` and names why a withdrawal did not happen. */
     @ParameterizedTest
-    @org.junit.jupiter.params.provider.EnumSource(com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult.class)
-    void revokeAnswersTheClosedReasonBesideRevoked(com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult result) {
+    @org.junit.jupiter.params.provider.EnumSource(com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.RevokeResult.class)
+    void revokeAnswersTheClosedReasonBesideRevoked(com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.RevokeResult result) {
         for (String plane : new String[]{"cp-failover","pan-failover"}) {
             var service=mock(CpFailoverService.class);
             when(service.revoke("approval-a","synthetic-actor")).thenReturn(result);
             var answer=new CpFailoverController(service).revoke("approval-a",revokeRequest(plane));
             assertEquals(200,answer.getStatusCode().value());
-            assertEquals(Map.of("revoked",result==com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult.REVOKED,
+            assertEquals(Map.of("revoked",result==com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.RevokeResult.REVOKED,
                 "reason",result.name()),answer.getBody());
         }
     }
@@ -87,7 +87,7 @@ class CpFailoverControllerTest {
             var unit=new CpFailoverService.Unit("opaque-unit","opaque-unit","CLS-ROMEO-01",null,
                 java.util.List.of(member("opaque-1"),member("opaque-2")));
             String rows=c[0]==null?"[]":"["+recovery((String)c[0],(String)c[1])+"]";
-            var readiness=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+            var readiness=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.ReadinessStatus(
                 "CLS-ROMEO-01",null,"check_point","READY",java.time.Instant.EPOCH,null,rows);
             when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(new CpFailoverService.Summary(
                 unit,"check_point",false,null,null,null,readiness,false)));
@@ -148,7 +148,7 @@ class CpFailoverControllerTest {
             var unit=new CpFailoverService.Unit("opaque-unit","opaque-unit","CLS-ROMEO-02",null,java.util.List.of(
                 pairMember("opaque-1",(String)c[0],(String)c[1]),pairMember("opaque-2",(String)c[0],(String)c[2])));
             String checks="[{\"memberRef\":\"opaque-1\",\"checkNo\":"+c[3]+",\"status\":\""+c[4]+"\",\"derived\":{\"reason\":\""+c[5]+"\"}}]";
-            var readiness=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+            var readiness=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.ReadinessStatus(
                 "CLS-ROMEO-02",null,(String)c[0],"READY",java.time.Instant.parse("2026-11-30T10:15:00Z"),null,checks);
             when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(new CpFailoverService.Summary(
                 unit,(String)c[0],false,null,null,null,readiness,true,true)));
@@ -194,9 +194,9 @@ class CpFailoverControllerTest {
             +"\"active\":{\"enabled\":true,\"messages\":{\"session setup\":{\"enable\":true,\"sent\":0,\"recv\":0}}}}";
         String checks="[{\"memberRef\":\"pan-1\",\"checkNo\":5,\"status\":\"WARN\",\"derived\":"+facts+"},"
             +"{\"memberRef\":\"pan-2\",\"checkNo\":5,\"status\":\"WARN\",\"derived\":"+facts+"}]";
-        var ready=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+        var ready=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.ReadinessStatus(
             "CLS-ROMEO-02",null,"palo_alto","READY",java.time.Instant.EPOCH,null,checks,"READY");
-        var notReady=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+        var notReady=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.ReadinessStatus(
             "CLS-ROMEO-02",null,"palo_alto","NOT_READY",java.time.Instant.EPOCH,"Session synchronization",
             checks.replace("WARN","FAIL"),"CHECK_NOT_READY");
         when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(
@@ -264,12 +264,12 @@ class CpFailoverControllerTest {
             +"{\"memberRef\":\"opaque-2\",\"checkNo\":1,\"status\":\"PASS\",\"derived\":{\"reason\":\"ROLES_OK\",\"failoverOn\":true,\"oneActiveOneStandbyReady\":true}},"
             +"{\"memberRef\":\"opaque-1\",\"checkNo\":10,\"status\":\"NOT_EVALUATED\",\"derived\":{\"reason\":\"NOT_ACTIVE_MEMBER\"}},"
             +"{\"memberRef\":\"opaque-2\",\"checkNo\":10,\"status\":\"PASS\",\"derived\":{\"trafficBytesPerSecond\":1000,\"arpEntries\":12}}]";
-        var asaReadiness=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+        var asaReadiness=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.ReadinessStatus(
             "CLS-ROMEO-02",null,"cisco_asa","READY",java.time.Instant.EPOCH,null,asaChecks,"ALL_CHECKS_PASSED");
         var fgtUnit=new CpFailoverService.Unit("opaque-fgt","opaque-fgt","CLS-ROMEO-03",null,java.util.List.of(
             pairMember("fgt-1","fortinet","primary"),pairMember("fgt-2","fortinet","secondary")));
         String fgtChecks="[{\"memberRef\":\"fgt-1\",\"checkNo\":1,\"status\":\"PASS\",\"derived\":{\"reason\":\"HA_OK\",\"mode\":\"A-P\"}}]";
-        var fgtReadiness=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.ReadinessStatus(
+        var fgtReadiness=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.ReadinessStatus(
             "CLS-ROMEO-03",null,"fortinet","READY",java.time.Instant.EPOCH,null,fgtChecks,"ALL_CHECKS_PASSED");
         when(service.summary("synthetic-actor")).thenReturn(java.util.List.of(
             new CpFailoverService.Summary(asaUnit,"cisco_asa",false,null,null,null,asaReadiness,true,true),
@@ -291,15 +291,15 @@ class CpFailoverControllerTest {
         var fgtCheckRows=(java.util.List<?>)((Map<?,?>)fgtRow.get("readiness")).get("checks");
         assertEquals(null,((Map<?,?>)((Map<?,?>)fgtCheckRows.get(0)).get("derived")).get("role"), "no role is inferred for FortiGate");
 
-        var run=new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Run("run-asa","CLS-ROMEO-02",null,
+        var run=new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Run("run-asa","CLS-ROMEO-02",null,
             null,"synthetic-actor",java.time.Instant.EPOCH,"job-asa","DONE","DONE","READY",null,"ALL_CHECKS_PASSED","cisco_asa","READINESS");
         when(service.detail("run-asa","synthetic-actor")).thenReturn(java.util.Optional.of(
-            new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Detail(run,java.util.List.of(
-                new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Check("pre","opaque-1",null,1,"PASS",
+            new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Detail(run,java.util.List.of(
+                new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Check("pre","opaque-1",null,1,"PASS",
                     "{\"reason\":\"ROLES_OK\",\"failoverOn\":true,\"oneActiveOneStandbyReady\":true}",java.time.Instant.EPOCH),
-                new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Check("pre","opaque-2",null,1,"PASS",
+                new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Check("pre","opaque-2",null,1,"PASS",
                     "{\"reason\":\"ROLES_OK\",\"failoverOn\":true,\"oneActiveOneStandbyReady\":true}",java.time.Instant.EPOCH),
-                new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Check("pre","opaque-1",null,10,"NOT_EVALUATED",
+                new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Check("pre","opaque-1",null,10,"NOT_EVALUATED",
                     "{\"reason\":\"NOT_ACTIVE_MEMBER\"}",java.time.Instant.EPOCH)))));
         var detailReq=new MockHttpServletRequest();
         detailReq.setServletPath("/api/v2/asa-failover/runs/run-asa");
@@ -308,9 +308,9 @@ class CpFailoverControllerTest {
         assertEquals(Map.of("opaque-1","STANDBY","opaque-2","ACTIVE"),detail.get("lastConfirmedRoles"));
     }
 
-    private static com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Run listed(String id,String vendor,String kind,
+    private static com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Run listed(String id,String vendor,String kind,
             String state,Boolean mutationPossible) {
-        return new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Run(id,"CLS-ROMEO-01",null,"approval-a",
+        return new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Run(id,"CLS-ROMEO-01",null,"approval-a",
             "synthetic-actor",java.time.Instant.EPOCH,"job-"+id,state,state,null,null,null,vendor,kind,mutationPossible);
     }
 
@@ -344,7 +344,7 @@ class CpFailoverControllerTest {
         var service=mock(CpFailoverService.class);
         var run=listed("stopped-true","check_point","READINESS","STOPPED",true);
         when(service.detail("stopped-true","synthetic-actor")).thenReturn(java.util.Optional.of(
-            new com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.Detail(run,java.util.List.of())));
+            new com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.Detail(run,java.util.List.of())));
         var request=new MockHttpServletRequest();
         request.setServletPath("/api/v2/cp-failover/runs/stopped-true");
         request.setAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE,"synthetic-actor");

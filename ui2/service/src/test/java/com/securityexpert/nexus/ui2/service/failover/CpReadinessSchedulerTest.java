@@ -5,7 +5,7 @@ import java.time.Instant;
 import java.util.List;
 import org.junit.jupiter.api.Test;
 import static org.mockito.Mockito.*;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 
 class CpReadinessSchedulerTest {
     private static final Instant START = Instant.parse("2026-10-08T09:00:00Z");

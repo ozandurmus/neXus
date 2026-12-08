@@ -1,4 +1,7 @@
-package com.securityexpert.nexus.ui2.persistence;
+package com.securityexpert.nexus.ui2.persistence.failover;
+
+import com.securityexpert.nexus.ui2.persistence.AuditedTransactionBoundary;
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 import java.time.Instant;
 import java.time.OffsetDateTime;

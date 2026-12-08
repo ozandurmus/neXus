@@ -1,4 +1,6 @@
-package com.securityexpert.nexus.ui2.persistence;
+package com.securityexpert.nexus.ui2.persistence.failover;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

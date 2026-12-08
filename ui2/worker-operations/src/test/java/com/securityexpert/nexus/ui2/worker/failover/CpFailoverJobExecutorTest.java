@@ -23,7 +23,7 @@ import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
@@ -117,10 +117,10 @@ class CpFailoverJobExecutorTest {
      * sequence step) and a VS0 run of a VSX chassis; refused again before the first write if it changed during the reads.
      */
     @Test void actorAuthorityRefusalsStopEveryRunKindBeforeContact() {
-        for (String code:List.of(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_IS_INITIATOR,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
+        for (String code:List.of(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_IS_INITIATOR,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
             for (String vs:java.util.Arrays.asList(null,"12")) {
                 Store store=new Store(); store.vsId=vs; store.admission=code;
                 Script script=new Script(); run(store,script);

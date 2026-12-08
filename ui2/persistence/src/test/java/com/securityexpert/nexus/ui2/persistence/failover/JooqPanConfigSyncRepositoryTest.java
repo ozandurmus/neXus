@@ -1,4 +1,6 @@
-package com.securityexpert.nexus.ui2.persistence;
+package com.securityexpert.nexus.ui2.persistence.failover;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -92,7 +94,7 @@ class JooqPanConfigSyncRepositoryTest {
             // V260: no authority row (a pre-V260 record): the identity-only standing.
             if (sql.startsWith("select authority,binding_id from failover_actor_authority")) return none();
             if (sql.startsWith("select ui2_failover_actor_standing"))
-                return row(Map.of("standing", com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.NOT_RECORDED));
+                return row(Map.of("standing", com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.NOT_RECORDED));
             if (sql.startsWith("select job_id from jobs")) return row(Map.of("job_id", "job-1"));
             return new MockResult[]{new MockResult(1)};
         }), SQLDialect.POSTGRES);

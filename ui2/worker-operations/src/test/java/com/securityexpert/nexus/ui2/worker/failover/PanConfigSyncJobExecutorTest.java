@@ -21,7 +21,7 @@ import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
-import com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial;
@@ -215,8 +215,8 @@ class PanConfigSyncJobExecutorTest {
 
     /** V260: a requester who lost the role, was disabled or has stale directory authority ends the record before contact. */
     @Test void aRequesterWhoNoLongerHoldsTheRoleEndsTheRecordBeforeContact() {
-        for (String code : List.of(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
-                com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
+        for (String code : List.of(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
+                com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
             var script = new Script();
             var result = run(script, new FailoverMutationSwitch(true), code);
             assertTrue(script.calls.isEmpty());

@@ -64,7 +64,7 @@ class CpFgtFailoverControllerTest {
     @Test void revokeAndIncidentReleaseStayAvailableWhileTheFortiGateSwitchIsOff() throws Exception {
         var service = mock(CpFailoverService.class);
         when(service.executionOffered("fortinet")).thenReturn(false);
-        when(service.revoke("x", ACTOR)).thenReturn(com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.RevokeResult.REVOKED);
+        when(service.revoke("x", ACTOR)).thenReturn(com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.RevokeResult.REVOKED);
         when(service.releaseIncident("r", null, ACTOR)).thenReturn("RELEASED");
         var mvc = MockMvcBuilders.standaloneSetup(new CpFailoverController(service)).build();
         mvc.perform(post("/api/v2/fgt-failover/approvals/x/revoke").servletPath("/api/v2/fgt-failover/approvals/x/revoke").requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, ACTOR))
@@ -129,14 +129,14 @@ class CpFgtFailoverControllerTest {
             .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("UNKNOWN")).andExpect(jsonPath("$.executionOffered").value(false));
         var at = java.time.Instant.parse("2026-12-02T17:00:00Z");
         when(service.fgtExecutionSetting(ACTOR)).thenReturn(Optional.of(
-            new com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.Setting(true, "pilot", ACTOR, at)));
+            new com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch.Setting(true, "pilot", ACTOR, at)));
         when(service.mayReleaseIncident(ACTOR)).thenReturn(true);
         mvc.perform(get("/api/v2/fgt-failover/execution-switch").servletPath("/api/v2/fgt-failover/execution-switch")
                 .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, ACTOR))
             .andExpect(status().isOk()).andExpect(jsonPath("$.state").value("ON")).andExpect(jsonPath("$.canChange").value(true))
             .andExpect(jsonPath("$.reason").doesNotExist()).andExpect(jsonPath("$.updatedBy").doesNotExist());
         when(service.setFgtExecution(ACTOR, false, "pilot finished")).thenReturn(
-            new com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.Setting(false, "pilot finished", ACTOR, at));
+            new com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch.Setting(false, "pilot finished", ACTOR, at));
         mvc.perform(post("/api/v2/fgt-failover/execution-switch").servletPath("/api/v2/fgt-failover/execution-switch")
                 .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\":false,\"reason\":\"pilot finished\"}")
                 .requestAttr(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE, ACTOR))

@@ -10,8 +10,8 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
-import com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.JobWindowPolicy;
@@ -184,7 +184,7 @@ public final class PanConfigSyncService {
             if (revalidation == RbacEvaluator.DirectoryRevalidation.MEMBERSHIP_LOST
                     || (revalidation == RbacEvaluator.DirectoryRevalidation.REFRESHED && !mayRun(actor)))
                 throw new CpFailoverService.Refusal(
-                    com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED);
+                    com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED);
         }
         if (!mayRun(actor)) throw new CpFailoverService.Refusal("WRONG_ROLE");
         if (!mutationSwitch.enabled()) throw new CpFailoverService.Refusal(FailoverMutationSwitch.DISABLED);
