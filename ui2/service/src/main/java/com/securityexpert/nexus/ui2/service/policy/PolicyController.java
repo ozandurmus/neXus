@@ -67,7 +67,7 @@ public final class PolicyController {
             @RequestParam(defaultValue = "") String type, @RequestParam(defaultValue = "") String grade,
             @RequestParam(defaultValue = "90") int days) {
         if (page < 0 || !validInsight(type, grade, days)) return error(HttpStatus.BAD_REQUEST);
-        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(policies.insights(s, page, type, grade, days)))
+        return heavy.run(() -> policies.find(id).<ResponseEntity<?>>map(s -> ok(withHorizon(policies.insights(s, page, type, grade, days))))
             .orElseGet(() -> error(HttpStatus.NOT_FOUND)));
     }
     /** Policy Insights: the insight list as a CSV file for the same filters (no paging); the same validation, 400 and 404 as the list. */
@@ -144,6 +144,18 @@ public final class PolicyController {
         if (raw instanceof Integer i) return i;
         if (raw instanceof Long l && l >= Integer.MIN_VALUE && l <= Integer.MAX_VALUE) return l.intValue();
         return null;
+    }
+    /**
+     * The Insights page body plus the expiring horizon (days) its analysis ran with, so the browser words the "Expiring" sub-filter
+     * even when no expiring row is on the page. The same stored setting the analysis reads ({@code PolicyQueryService#horizon}).
+     */
+    private PolicyResponse withHorizon(PolicyResponse page) {
+        if (!Boolean.TRUE.equals(page.body().get("supported"))) return page;
+        int days = policies.expiringHorizonDays();
+        if (days < PolicyHygiene.MIN_EXPIRING_DAYS || days > PolicyHygiene.MAX_EXPIRING_DAYS) return page;
+        Map<String, Object> body = new java.util.LinkedHashMap<>(page.body());
+        body.put("expiringHorizonDays", days);
+        return new PolicyResponse(body);
     }
     private static boolean validInsight(String type, String grade, int days) {
         return (type.isEmpty() || PolicyInsights.TYPES.contains(type)) && (grade.isEmpty() || PolicyInsights.GRADES.contains(grade)) && days >= 1 && days <= 36500;

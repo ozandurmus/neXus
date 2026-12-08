@@ -165,6 +165,8 @@ export interface PolicyInsightsPage {
   /** Palo Alto only, and only when the chain's object inventory is RESOLVED: what I11 and I12 count, per scope, with the evidence age. Absent otherwise. */
   panObjects?: PolicyPanObjects;
   insights?: PolicyInsight[]; counts?: PolicyInsightCounts;
+  /** The expiring horizon (days, 1 to 90) the page was analysed with; absent from an older service. */
+  expiringHorizonDays?: number;
   byType?: Record<string, number>; byGrade?: Record<string, number>;
   /** Phase P2a: the I3 union-cover pass in numbers. Absent from an older service. */
   unionCover?: { evaluated: number; covered: number; notProven: number; notEvaluable: { unionReason: string; rules: number }[] };
