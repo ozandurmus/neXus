@@ -368,10 +368,48 @@ finish_isolation() {
   all_i=(); for i in "${!ok[@]}"; do all_i+=("$i"); done
   last_resort "$ID" "${all_i[@]}"
 }
+# renumber_requeue <entry> <name>: ship failure class 43 (2026-12-08). A lane whose migrations fell below main's top
+# ("not above main") is renumbered by renumber-migrations.sh in its own worktree (a temporary one when the lane worktree is
+# gone), committed on its branch ("Renumber migrations above main (failure class 43)"), and its ship record stays queued, so
+# the pretest runs again; no repair lane. 0 = renumbered and re-queued; 1 = nothing done (already tried once, refused, no
+# migration to move, no worktree), the caller falls back to the repair lane. The dry-run duty stays: allow_paths/approved
+# are dropped from the entry, so a changed db/migration path is held for the orchestrator again (GUARD).
+renumber_requeue() {
+  local f=$1 n=$2 br wt tmp=0 out rc an ae
+  grep -q '^renumbered_at=' "$f" && return 1
+  br=$(field branch "$f"); [ -n "$br" ] || return 1
+  wt=$OPS_CODO/nexus-q-$n
+  if [ ! -d "$wt" ] || [ "$(git -C "$wt" rev-parse --abbrev-ref HEAD 2>/dev/null)" != "$br" ]; then
+    wt=$OPS_CODO/nexus-renumber-$n; tmp=1
+    git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1
+    git -C "$REPO" worktree add -q "$wt" "$br" >/dev/null 2>&1 || { log "RENUMBER $n: no worktree for $br; repair lane instead"; return 1; }
+  fi
+  GIT_TERMINAL_PROMPT=0 git -C "$REPO" fetch -q origin main >/dev/null 2>&1 || true
+  out=$(bash "$OPS_DIR/renumber-migrations.sh" "$wt" "$n" 2>&1 </dev/null); rc=$?
+  if [ "$rc" -eq 0 ] && printf '%s\n' "$out" | grep -q '^RENUMBER '; then
+    an=$(git -C "$wt" config user.name 2>/dev/null || echo "nexus-ops"); ae=$(git -C "$wt" config user.email 2>/dev/null || echo "$OPS_NOREPLY")
+    if ( cd "$wt" && GIT_AUTHOR_NAME="$an" GIT_AUTHOR_EMAIL="$ae" GIT_COMMITTER_NAME="$an" GIT_COMMITTER_EMAIL="$ae" \
+         git commit -q --no-verify -m "Renumber migrations above main (failure class 43)" -m "$(printf '%s\n' "$out" | grep '^RENUMBER ')" \
+         -m "Co-Authored-By: Claude Sonnet 5.5 <$OPS_NOREPLY>" ); then
+      entry_drop_key "$f" group; entry_drop_key "$f" allow_paths; entry_drop_key "$f" approved
+      stamp_entry "$f" renumbered_at
+      log "RENUMBER $n: $(printf '%s\n' "$out" | grep '^RENUMBER ' | sed 's/^RENUMBER //' | tr '\n' ';') re-queued, pretest runs again (failure class 43)"
+      [ "$tmp" -eq 1 ] && git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1
+      return 0
+    fi
+    git -C "$wt" reset -q --hard HEAD >/dev/null 2>&1
+    out="commit failed"
+  fi
+  log "RENUMBER $n: not done (exit $rc: $(printf '%s' "$out" | tail -1 | cut -c1-200)); repair lane instead"
+  [ "$tmp" -eq 1 ] && git -C "$REPO" worktree remove --force "$wt" >/dev/null 2>&1
+  return 1
+}
 # fail_item <entry> <name> <ID>: the culprit goes to failed/ with one fix lane (pipeline fix lanes get no second fix).
-# Reads why, sec_pregate_blocked and sec_summary from the caller.
+# Reads why, ok[], sec_pregate_blocked and sec_summary from the caller.
 fail_item() {
   local f=$1 n=$2 ID=$3 br migfix secfix extra clean_why diag recorded
+  # Failure class 43: a single-lane batch that failed only because its migrations fell below main is renumbered, not repaired.
+  if [ "${#ok[@]}" -eq 1 ] && [[ "$why" == *"not above main"* ]] && renumber_requeue "$f" "$n"; then return 0; fi
   br=$(field branch "$f"); entry_drop_key "$f" group; mv "$f" "$SQ/failed/"
   # Pipeline fix lanes (NN-fix-<lane>) get no second fix; review-fix lanes (NN-fix-review-*) are new work and may.
   case "$n" in *[0-9]-port-[0-9]*|*[0-9]-fix-[0-9]*) log "ALERT no second fix for $n; left in failed/";;
