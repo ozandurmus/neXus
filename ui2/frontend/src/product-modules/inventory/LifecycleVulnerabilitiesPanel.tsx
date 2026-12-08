@@ -242,7 +242,8 @@ const FIX_RULE_ERRORS = new Map([
   ["ADVISORY_NOT_FOUND", "The advisory is no longer stored."],
   ["FIX_RULE_DECISION_INVALID", "The decision was not accepted."],
   ["FIX_RULE_DECISION_NOT_PERMITTED", "Your role does not allow this action."],
-  ["ACTION_REFUSED", "Your role does not allow this action."]]);
+  ["ACTION_REFUSED", "Your role does not allow this action."],
+  ["MODULE_ACCESS_DENIED", "Your role does not allow this action."]]);
 const fixRuleError = (error: unknown) => { const word = lifecycleError(error); return FIX_RULE_ERRORS.get(word) ?? word; };
 
 /**

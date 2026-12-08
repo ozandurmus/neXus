@@ -147,6 +147,91 @@ class SessionStatusControllerTest {
         assertEquals(List.of("role:security_admin"), response.getBody().get("role_tokens"));
     }
 
+    /** The status answer of a local session holding exactly {@code roles}; the rbac mock permits an action when it admits one. */
+    private static Map<String, Object> statusFor(List<String> roles) {
+        SessionRepository sessions = mock(SessionRepository.class);
+        LocalIdentityResolver identities = mock(LocalIdentityResolver.class);
+        LocalRoleTokenResolver resolver = mock(LocalRoleTokenResolver.class);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getCookies()).thenReturn(new Cookie[]{new Cookie("ui2_session", "synthetic-cookie")});
+        Instant now = Instant.now();
+        SessionRecord session = new SessionRecord(SessionHasher.hash("synthetic-cookie"), "synthetic-actor",
+                "synthetic-csrf", SessionState.ACTIVE, now.minusSeconds(10), now,
+                now.plusSeconds(600), now.plusSeconds(1800), Optional.empty(), Optional.empty(),
+                Optional.empty(), false);
+        when(sessions.findBySessionId(session.sessionId())).thenReturn(Optional.of(session));
+        when(identities.resolve("synthetic-actor")).thenReturn(Optional.of(new LocalCredentialRecord(
+                "synthetic-id", "synthetic-user", null, null, null, 0, 0, 0, 0,
+                Optional.empty(), now, now, true, "synthetic-actor", now, false)));
+        when(resolver.resolve("synthetic-id")).thenReturn(roles);
+        var controller = new SessionStatusController(sessions, identities, resolver, false);
+        var rbac = mock(com.securityexpert.nexus.ui2.service.security.RbacEvaluator.class);
+        var permitted = new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                com.securityexpert.nexus.ui2.platform.AuthzOutcome.PERMITTED, Optional.empty(), Optional.empty(), Optional.empty());
+        var denied = new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                com.securityexpert.nexus.ui2.platform.AuthzOutcome.DENIED, Optional.empty(), Optional.empty(), Optional.empty());
+        when(rbac.evaluate(anyString(), org.mockito.ArgumentMatchers.any(), org.mockito.ArgumentMatchers.any())).thenReturn(denied);
+        when(rbac.evaluateAny(anyString(), org.mockito.ArgumentMatchers.anySet(), org.mockito.ArgumentMatchers.any()))
+                .thenAnswer(call -> ((java.util.Set<?>) call.getArgument(1)).stream().anyMatch(roles::contains) ? permitted : denied);
+        controller.setRbacEvaluator(rbac);
+        return controller.status(request).getBody();
+    }
+
+    @Test
+    void entitledModulesAndShellFlagsAreDerivedFromTheActionsNotFromRoleNames() {
+        // The ratified matrix (contract section 4.4): backup_admin holds recovery only, policy_engineer policy only.
+        assertEquals(List.of("recovery"), statusFor(List.of(RoleToken.BACKUP_ADMIN)).get("entitled_modules"));
+        assertEquals(List.of("policy"), statusFor(List.of(RoleToken.POLICY_ENGINEER)).get("entitled_modules"));
+        assertEquals(List.of("inventory", "operations"), statusFor(List.of(RoleToken.OPERATOR)).get("entitled_modules"));
+        assertEquals(List.of("inventory", "policy", "operations", "recovery"),
+                statusFor(List.of(RoleToken.REPLAY_VIEWER)).get("entitled_modules"));
+        assertEquals(List.of(), statusFor(List.of()).get("entitled_modules"));
+        // Reports are open to every authenticated role; the engineering surfaces are the aiview persona's alone (UD-6).
+        assertEquals(true, statusFor(List.of(RoleToken.BACKUP_ADMIN)).get("can_read_reports"));
+        assertEquals(false, statusFor(List.of(RoleToken.BACKUP_ADMIN)).get("can_view_engineering_surfaces"));
+        assertEquals(false, statusFor(List.of(RoleToken.SECURITY_ADMIN)).get("can_view_engineering_surfaces"));
+        assertEquals(true, statusFor(List.of(RoleToken.REPLAY_VIEWER)).get("can_view_engineering_surfaces"));
+    }
+
+    @Test
+    void thePlaneListIsDerivedFromTheRegistryAndTheRoleSuffixFallbackIsGone() {
+        // role:replay_viewer used to match the "viewer" suffix; it now holds exactly the planes its actions admit.
+        var aiview = (List<?>) statusFor(List.of(RoleToken.REPLAY_VIEWER)).get("permissions");
+        assertTrue(aiview.containsAll(List.of("Devices", "Config", "Compliance", "Policy", "PacketAnalysis", "Engineering")));
+        assertFalse(aiview.contains("Admin"));
+        assertFalse(aiview.contains("Sanitizer"));
+        // operation_admin had no branch in the old fallback and so no Operations plane; it now has one.
+        var operationAdmin = (List<?>) statusFor(List.of(RoleToken.OPERATION_ADMIN)).get("permissions");
+        assertTrue(operationAdmin.contains("Operations"));
+        assertTrue(operationAdmin.contains("Devices"));
+        assertFalse(operationAdmin.contains("Admin"));
+        // compliance_admin holds the zone matrix and cutover reads: it now gets the Policy plane.
+        var compliance = (List<?>) statusFor(List.of(RoleToken.COMPLIANCE_ADMIN)).get("permissions");
+        assertTrue(compliance.contains("Policy"));
+        assertTrue(compliance.contains("Compliance"));
+        assertTrue(compliance.contains("Admin"));
+        assertFalse(compliance.contains("Operations"));
+        // policy_engineer owns the policy writes onboarding_admin used to hold (Option P1) and no inventory plane.
+        var policyEngineer = (List<?>) statusFor(List.of(RoleToken.POLICY_ENGINEER)).get("permissions");
+        assertTrue(policyEngineer.contains("Policy"));
+        assertTrue(policyEngineer.contains("Admin"));
+        assertFalse(policyEngineer.contains("Devices"));
+        // backup_admin keeps the Operations and Admin planes the Recovery screens lock their buttons by.
+        var backup = (List<?>) statusFor(List.of(RoleToken.BACKUP_ADMIN)).get("permissions");
+        assertTrue(backup.containsAll(List.of("Operations", "Admin")));
+        assertFalse(backup.contains("Devices"));
+        // A token no action admits (an unknown or custom role) holds no plane from the registry.
+        assertEquals(List.of(), statusFor(List.of("role:synthetic_custom")).get("permissions"));
+    }
+
+    @Test
+    void theSessionStatusSourceHoldsNoRoleSuffixFallback() throws Exception {
+        String source = java.nio.file.Files.readString(java.nio.file.Path.of(
+                "src/main/java/com/securityexpert/nexus/ui2/service/api/SessionStatusController.java"));
+        assertFalse(source.contains(".endsWith(\"viewer\")"));
+        assertFalse(source.contains("endsWith(\"security_admin\")"));
+    }
+
     private static final String PROFILE = "synthetic-profile";
     private static final String BIND_DN = "CN=Synthetic Person,OU=People,DC=example,DC=local";
 

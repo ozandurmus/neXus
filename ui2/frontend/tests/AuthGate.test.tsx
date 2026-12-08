@@ -2,7 +2,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { useSession } from "../src/auth/SessionContext";
+import { useEntitledModules, useSession } from "../src/auth/SessionContext";
 import { AuthGate } from "../src/auth/AuthGate";
 import { listDevices, resetSharedApiCache, responsesAreMasked } from "../src/auth/adminApi";
 import { RailFooter } from "../src/app-shell/RailFooter";
@@ -72,6 +72,34 @@ describe("AuthGate", () => {
     render(<AuthGate><ReadAffordance /></AuthGate>);
     expect(await screen.findByText(permitted === true ? "Read allowed" : "Read unavailable")).toBeInTheDocument();
   });
+  it("carries the modules and shell capability flags the server derived, and reads no role token for them", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, {
+      authenticated: true,
+      role_tokens: ["role:synthetic_unknown_role"],
+      entitled_modules: ["recovery", "inventory", "inventory", "change", "shell", "synthetic", 7],
+      can_read_reports: true,
+      can_view_engineering_surfaces: false,
+    })));
+    function Modules() {
+      const session = useSession();
+      const modules = useEntitledModules();
+      return <div>{`modules=${modules.join(",")} reports=${String(session?.canReadReports)} engineering=${String(session?.canViewEngineeringSurfaces)}`}</div>;
+    }
+    render(<AuthGate><Modules /></AuthGate>);
+    // Contract order, deduplicated; the reserved change module, the shell and anything unknown are never an entitlement.
+    expect(await screen.findByText("modules=inventory,recovery reports=true engineering=false")).toBeInTheDocument();
+  });
+
+  it("entitles a session to no module when the server sent no list", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(jsonResponse(200, { authenticated: true })));
+    function Modules() {
+      const session = useSession();
+      return <div>{`modules=${useEntitledModules().length} reports=${String(session?.canReadReports)}`}</div>;
+    }
+    render(<AuthGate><Modules /></AuthGate>);
+    expect(await screen.findByText("modules=0 reports=false")).toBeInTheDocument();
+  });
+
   it("never renders its children until the session check resolves as authenticated", async () => {
     let resolveStatus: (response: Response) => void = () => {};
     const statusPromise = new Promise<Response>((resolve) => {

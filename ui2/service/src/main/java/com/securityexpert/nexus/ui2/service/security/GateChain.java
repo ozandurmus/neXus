@@ -12,6 +12,8 @@ import com.securityexpert.nexus.ui2.persistence.identity.LocalCredentialsReposit
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRecord;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionState;
+import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
+import com.securityexpert.nexus.ui2.platform.ProductModuleId;
 
 /**
  * The {@code E1}-{@code E6} chain, run as one ordered pipeline no route can
@@ -75,6 +77,13 @@ public final class GateChain {
         return this;
     }
 
+    /**
+     * The chain for one request. When the request names a {@link GateRequest#domainModule() domain module}
+     * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 3.3) and E4 refuses an actor that holds no entitlement to it, the refusal is
+     * {@code 403 MODULE_ACCESS_DENIED} naming the module instead of the action's own refusal; the {@code authz_decisions} row of
+     * the refused decision is written either way. A permitted request is never touched by the module check: the entitlement is
+     * derived from the actions of the module's routes, so an actor an action admits is entitled by construction.
+     */
     public GateOutcome evaluate(GateRequest request, Instant now) {
         // E1: session authenticity.
         if (request.sessionCookieRawValue().isEmpty()) {
@@ -156,6 +165,13 @@ public final class GateChain {
                 request.targetRef(), decision.outcome(), decision.authority(), decision.reasonCode(),
                 decision.bindingId());
         if (!decision.outcome().proceeds()) {
+            if (request.domainModule() != null && decision.outcome() == AuthzOutcome.DENIED
+                    && moduleDenied(actorFingerprint, request.domainModule(), now)) {
+                Map<String, Object> denied = new LinkedHashMap<>();
+                denied.put("error", "MODULE_ACCESS_DENIED");
+                denied.put("module", request.domainModule().wire());
+                return new GateOutcome.Refused("MODULE", 403, denied);
+            }
             Map<String, Object> body = new LinkedHashMap<>();
             body.put("error", "ACTION_REFUSED");
             body.put("action_id", action.actionId());
@@ -172,6 +188,29 @@ public final class GateChain {
         // check here without changing this chain's shape.
 
         return new GateOutcome.Proceed(sessionId, actorFingerprint);
+    }
+
+    private volatile Map<ProductModuleId, java.util.Set<String>> rolesByModule;
+
+    /**
+     * True when the actor's role bindings positively deny every role entitled to the business module (outcome
+     * {@code DENIED}): it holds no entitlement to it. A stale or missing group set ({@code AUTHZ_NOT_EVALUATED}) is not a denial
+     * of the module and keeps the action's own refusal. Fails closed to the action refusal when the derivation or the
+     * evaluation cannot be made; the caller only asks after E4 has already refused.
+     */
+    private boolean moduleDenied(String actorFingerprint, ProductModuleId module, Instant now) {
+        try {
+            Map<ProductModuleId, java.util.Set<String>> roles = rolesByModule;
+            if (roles == null) {
+                roles = ModuleEntitlements.rolesByModuleId(actionRegistry);
+                rolesByModule = roles;
+            }
+            java.util.Set<String> admitted = roles.get(module);
+            return admitted != null && !admitted.isEmpty()
+                    && rbacEvaluator.evaluateAny(actorFingerprint, admitted, now).outcome() == AuthzOutcome.DENIED;
+        } catch (RuntimeException e) {
+            return false;
+        }
     }
 
     public boolean isReplayViewer(String actorFingerprint) {

@@ -4,16 +4,16 @@ anonymous | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 401 applicati
 unknown-cookie | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+no-role | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-viewer | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operator | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
-role-backup_admin | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-backup_admin | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-compliance_admin | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-security_admin | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operation_admin | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-replay_viewer | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
-role-policy_engineer | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-policy_engineer | GET /api/v2/compliance/controls/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 root | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/compliance/controls/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
@@ -23,16 +23,16 @@ anonymous | GET /api/v2/compliance/firewalls | REFUSE 401 application/json {"err
 unknown-cookie | GET /api/v2/compliance/firewalls | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/compliance/firewalls | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/compliance/firewalls | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/compliance/firewalls | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+no-role | GET /api/v2/compliance/firewalls | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-viewer | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operator | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
-role-backup_admin | GET /api/v2/compliance/firewalls | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-backup_admin | GET /api/v2/compliance/firewalls | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-compliance_admin | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-security_admin | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operation_admin | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-replay_viewer | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
-role-policy_engineer | GET /api/v2/compliance/firewalls | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-policy_engineer | GET /api/v2/compliance/firewalls | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 root | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/compliance/firewalls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
@@ -42,16 +42,16 @@ anonymous | GET /compliance | REFUSE 401 application/json {"error":"SESSION_INVA
 unknown-cookie | GET /compliance | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /compliance | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /compliance | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /compliance | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+no-role | GET /compliance | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-viewer | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operator | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-onboarding_admin | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
-role-backup_admin | GET /compliance | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-backup_admin | GET /compliance | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-compliance_admin | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-security_admin | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operation_admin | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-replay_viewer | GET /compliance | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
-role-policy_engineer | GET /compliance | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-policy_engineer | GET /compliance | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 root | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 machine-replay-viewer | GET /compliance | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
 viewer-no-csrf | GET /compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
@@ -61,16 +61,16 @@ anonymous | GET /compliance/controls | REFUSE 401 application/json {"error":"SES
 unknown-cookie | GET /compliance/controls | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /compliance/controls | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /compliance/controls | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /compliance/controls | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+no-role | GET /compliance/controls | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-viewer | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operator | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-onboarding_admin | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
-role-backup_admin | GET /compliance/controls | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-backup_admin | GET /compliance/controls | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-compliance_admin | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-security_admin | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operation_admin | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-replay_viewer | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
-role-policy_engineer | GET /compliance/controls | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-policy_engineer | GET /compliance/controls | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 root | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 machine-replay-viewer | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
 viewer-no-csrf | GET /compliance/controls | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
@@ -80,16 +80,16 @@ anonymous | GET /compliance/overview | REFUSE 401 application/json {"error":"SES
 unknown-cookie | GET /compliance/overview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /compliance/overview | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /compliance/overview | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /compliance/overview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+no-role | GET /compliance/overview | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-viewer | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operator | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-onboarding_admin | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
-role-backup_admin | GET /compliance/overview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-backup_admin | GET /compliance/overview | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-compliance_admin | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-security_admin | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operation_admin | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-replay_viewer | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
-role-policy_engineer | GET /compliance/overview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-policy_engineer | GET /compliance/overview | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 root | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 machine-replay-viewer | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
 viewer-no-csrf | GET /compliance/overview | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
@@ -99,16 +99,16 @@ anonymous | GET /devices/synthetic-ref/compliance | REFUSE 401 application/json 
 unknown-cookie | GET /devices/synthetic-ref/compliance | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/compliance | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref/compliance | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref/compliance | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+no-role | GET /devices/synthetic-ref/compliance | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-viewer | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref/compliance | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref/compliance | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref/compliance | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref/compliance | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_read:DENIED]
 root | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref/compliance | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_read:PERMITTED]
@@ -232,16 +232,16 @@ anonymous | POST /compliance/evaluate | REFUSE 401 application/json {"error":"SE
 unknown-cookie | POST /compliance/evaluate | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /compliance/evaluate | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /compliance/evaluate | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
+no-role | POST /compliance/evaluate | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_evaluate:DENIED]
 role-viewer | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
 role-operator | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
 role-onboarding_admin | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
-role-backup_admin | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
+role-backup_admin | POST /compliance/evaluate | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_evaluate:DENIED]
 role-compliance_admin | POST /compliance/evaluate | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_evaluate:PERMITTED]
 role-security_admin | POST /compliance/evaluate | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_evaluate:PERMITTED]
 role-operation_admin | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
 role-replay_viewer | POST /compliance/evaluate | PERMIT actor=match session=match replay-viewer=true | authz=[compliance_evaluate:PERMITTED]
-role-policy_engineer | POST /compliance/evaluate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"compliance_evaluate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[compliance_evaluate:DENIED]
+role-policy_engineer | POST /compliance/evaluate | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[compliance_evaluate:DENIED]
 root | POST /compliance/evaluate | PERMIT actor=match session=match replay-viewer=- | authz=[compliance_evaluate:PERMITTED]
 machine-replay-viewer | POST /compliance/evaluate | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /compliance/evaluate | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}

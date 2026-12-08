@@ -4,6 +4,7 @@ import Box from "@mui/material/Box";
 import CssBaseline from "@mui/material/CssBaseline";
 import { ThemeProvider } from "@mui/material/styles";
 
+import { parseEntitledModules, type EntitleableModuleId } from "../contracts/modules";
 import { m3Theme } from "../theme/m3Theme";
 import { LoginScreen } from "./LoginScreen";
 import { PasswordChangeScreen } from "./PasswordChangeScreen";
@@ -17,6 +18,9 @@ interface SessionStatus {
   readonly displayName: string | null;
   readonly roleTokens: readonly string[];
   readonly canReadAdministration: boolean;
+  readonly entitledModules: readonly EntitleableModuleId[];
+  readonly canReadReports: boolean;
+  readonly canViewEngineeringSurfaces: boolean;
   readonly permissions: readonly string[];
   readonly mustChangePassword: boolean;
 }
@@ -27,6 +31,9 @@ const UNAUTHENTICATED_STATUS: SessionStatus = {
   roleTokens: [],
   permissions: [],
   canReadAdministration: false,
+  entitledModules: [],
+  canReadReports: false,
+  canViewEngineeringSurfaces: false,
   mustChangePassword: false,
 };
 
@@ -39,6 +46,9 @@ async function checkSession(force = false): Promise<SessionStatus> {
       displayName: typeof body.display_name === "string" ? body.display_name : null,
       roleTokens: Array.isArray(body.role_tokens) ? body.role_tokens : [],
       canReadAdministration: body.can_read_administration === true,
+      entitledModules: parseEntitledModules(body.entitled_modules),
+      canReadReports: body.can_read_reports === true,
+      canViewEngineeringSurfaces: body.can_view_engineering_surfaces === true,
       permissions: Array.isArray(body.permissions) ? body.permissions : [],
       mustChangePassword: body.must_change_password === true,
     };
@@ -110,6 +120,9 @@ export function AuthGate({ children }: { readonly children: ReactNode }) {
           roleTokens: session.roleTokens,
           permissions: session.permissions,
           canReadAdministration: session.canReadAdministration,
+          entitledModules: session.entitledModules,
+          canReadReports: session.canReadReports,
+          canViewEngineeringSurfaces: session.canViewEngineeringSurfaces,
           onSignOut: handleSignOut,
         }}
       >

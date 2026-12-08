@@ -83,6 +83,23 @@ public final class SessionStatusController {
         this.rbacEvaluator = evaluator;
     }
 
+    private com.securityexpert.nexus.ui2.service.security.ModuleEntitlements moduleEntitlements;
+
+    /** Optional: the derived business-module entitlement behind {@code entitled_modules} and the shell capability flags. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setModuleEntitlements(com.securityexpert.nexus.ui2.service.security.ModuleEntitlements entitlements) {
+        this.moduleEntitlements = entitlements;
+    }
+
+    private com.securityexpert.nexus.ui2.service.security.ActionRegistry actionRegistry =
+            new com.securityexpert.nexus.ui2.service.security.ActionRegistry();
+
+    /** Optional: the action registry the plane list is derived from (a standalone controller builds its own). */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setActionRegistry(com.securityexpert.nexus.ui2.service.security.ActionRegistry registry) {
+        this.actionRegistry = registry;
+    }
+
     private com.securityexpert.nexus.ui2.service.security.LocalPasswordPolicyService passwordPolicyService;
 
     /** Optional: with the configurable policy on and a maximum age set, an over-age password is reported as must-change. */
@@ -192,48 +209,92 @@ public final class SessionStatusController {
             }
         }
         body.put("can_read_administration", canReadAdministration);
+        // Module structure step 3 (contract sections 3.2 and 4.1): the modules the server derives for this actor from
+        // ActionRegistry and the route map, and the shell capability flags. The frontend reads these and nothing else.
+        String actor = session.get().actorFingerprint();
+        var entitlements = moduleEntitlements != null ? moduleEntitlements
+                : rbacEvaluator != null ? new com.securityexpert.nexus.ui2.service.security.ModuleEntitlements(actionRegistry, rbacEvaluator)
+                : null;
+        List<String> entitledModules = List.of();
+        boolean canReadReports = false;
+        boolean canViewEngineeringSurfaces = false;
+        if (entitlements != null) {
+            try {
+                entitledModules = List.copyOf(entitlements.entitledModules(actor));
+                canReadReports = entitlements.admits(actor, com.securityexpert.nexus.ui2.service.security.ActionRegistry.REPORT_READ);
+                canViewEngineeringSurfaces = entitlements.admits(actor,
+                        com.securityexpert.nexus.ui2.service.security.ActionRegistry.PROJECT_PLAN_READ);
+            } catch (RuntimeException e) {
+                // Presentation only (the server decides every request): a derivation that cannot be made shows no module
+                // rather than failing the status answer the whole shell waits for.
+                entitledModules = List.of();
+                canReadReports = false;
+                canViewEngineeringSurfaces = false;
+            }
+        }
+        body.put("entitled_modules", entitledModules);
+        body.put("can_read_reports", canReadReports);
+        body.put("can_view_engineering_surfaces", canViewEngineeringSurfaces);
         body.put("permissions", new java.util.ArrayList<>(planes));
         return ResponseEntity.ok()
                 .cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(body);
     }
 
+    /**
+     * The legacy product-plane list the navigation rail and the action affordances still filter by (a plane is a presentation
+     * hint; the server decides every request). Module structure step 3 removed the hand-coded role-suffix fallback: each plane
+     * is now derived from the roles the {@code ActionRegistry} admits on the plane's anchor actions, so a role change in the
+     * registry reaches the plane list with no second list to edit. A custom role's configured plane permissions are added.
+     * The plane list is replaced by {@code entitled_modules} rails in module step 6.
+     */
     private void collectPlanes(List<String> roleTokens, java.util.Set<String> planes) {
         for (String token : roleTokens) {
-            // Module structure step 2 (Option P1): the roles policy_read admits, no longer onboarding_admin.
-            if (com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_READ_ROLES.contains(token)) planes.add("Policy");
-            // Packet Analysis: the roles PACKET_ANALYSIS_READ admits (aiview sees the masked projection only).
-            if (java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.OPERATOR,
-                    com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN,
-                    com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN,
-                    com.securityexpert.nexus.ui2.platform.RoleToken.REPLAY_VIEWER).contains(token)) planes.add("PacketAnalysis");
-            // Engineering surfaces (PO 2026-12-07): the Security scans card, the Delivery plan tab and the CI/test pods are for
-            // the aiview persona alone, the same role the SECURITY_SCAN_SUMMARY_READ and PROJECT_PLAN_READ actions admit.
-            if (com.securityexpert.nexus.ui2.platform.RoleToken.REPLAY_VIEWER.equals(token)) planes.add("Engineering");
-            // Data Sanitizer: the roles DATA_SANITIZE_RUN admits (never the replay viewer).
-            if (com.securityexpert.nexus.ui2.service.security.ActionRegistry.DATA_SANITIZE_RUN_ROLES.contains(token)) planes.add("Sanitizer");
-            if (rbacRoleRepository != null) {
-                var role = rbacRoleRepository.findByTokenString(token);
-                if (role.isPresent() && role.get().permissions() != null && !role.get().permissions().isEmpty()) {
-                    planes.addAll(role.get().permissions());
-                    continue;
+            for (var plane : PLANE_ANCHOR_ACTIONS.entrySet()) {
+                for (String action : plane.getValue()) {
+                    if (admittedRoles(action).contains(token)) {
+                        planes.add(plane.getKey());
+                        break;
+                    }
                 }
             }
-            if (token.endsWith("security_admin")) {
-                planes.addAll(List.of("Devices", "Config", "Compliance", "Operations", "Admin"));
-            } else if (token.endsWith("operator")) {
-                planes.addAll(List.of("Devices", "Config", "Compliance", "Operations"));
-            } else if (token.endsWith("viewer")) {
-                planes.addAll(List.of("Devices", "Config", "Compliance"));
-            } else if (token.endsWith("onboarding_admin")) {
-                planes.addAll(List.of("Devices", "Config", "Admin"));
-            } else if (token.endsWith("compliance_admin")) {
-                planes.addAll(List.of("Compliance", "Admin"));
-            } else if (token.endsWith("backup_admin")) {
-                planes.addAll(List.of("Operations", "Admin"));
+            if (rbacRoleRepository != null) {
+                var role = rbacRoleRepository.findByTokenString(token);
+                if (role.isPresent() && role.get().permissions() != null) {
+                    planes.addAll(role.get().permissions());
+                }
             }
         }
     }
+
+    private java.util.Set<String> admittedRoles(String actionId) {
+        return actionRegistry.find(actionId)
+                .map(descriptor -> descriptor.requiredRoleToken().isEmpty() ? java.util.Set.<String>of() : descriptor.requiredRoleTokens())
+                .orElse(java.util.Set.of());
+    }
+
+    /**
+     * Plane to the actions whose admitted roles hold it (any one is enough). Engineering is the aiview persona's alone
+     * (PO 2026-12-07), exactly the roles the Delivery plan read admits; Admin and Operations are the coarse write affordances
+     * the screens lock their buttons by.
+     */
+    private static final java.util.Map<String, List<String>> PLANE_ANCHOR_ACTIONS = java.util.Map.ofEntries(
+            java.util.Map.entry("Devices", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_READ)),
+            java.util.Map.entry("Config", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_READ)),
+            java.util.Map.entry("Compliance", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.COMPLIANCE_READ)),
+            java.util.Map.entry("Policy", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_READ,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.ZONE_MATRIX_READ,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.CUTOVER_ASSESSMENT_READ)),
+            java.util.Map.entry("PacketAnalysis", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.PACKET_ANALYSIS_READ)),
+            java.util.Map.entry("Sanitizer", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.DATA_SANITIZE_RUN)),
+            java.util.Map.entry("Engineering", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.PROJECT_PLAN_READ)),
+            java.util.Map.entry("Operations", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.SCRIPT_RUN,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.SYSTEM_LOG_COLLECT_START,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_BACKUP_COLLECT)),
+            java.util.Map.entry("Admin", List.of(com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_REGISTER,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_OFFLINE_WRITE,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.ZONE_MATRIX_REFERENCE_CONFIRM,
+                    com.securityexpert.nexus.ui2.service.security.ActionRegistry.DEVICE_BACKUP_TARGET_SET)));
 
     private Optional<SessionRecord> activeSession(String rawCookieValue) {
         String sessionId = SessionHasher.hash(rawCookieValue);

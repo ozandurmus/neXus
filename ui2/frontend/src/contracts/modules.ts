@@ -78,3 +78,24 @@ export interface ModuleManifest {
   readonly codeModules: readonly string[];
   readonly railEntries: readonly ModuleRailEntry[];
 }
+
+/** The active business modules a session can be entitled to today, in contract order (the same set as ACTIVE_BUSINESS_MODULE_IDS). */
+export const ENTITLEABLE_MODULE_IDS = ACTIVE_BUSINESS_MODULE_IDS;
+
+export type EntitleableModuleId = ActiveBusinessModuleId;
+
+/**
+ * The session's entitled modules from the server's answer (`entitled_modules`, contract section 4.1). Anything that is not an
+ * active business module is dropped, and the result is deduplicated and in contract order; a missing or malformed list is an
+ * empty list (fail closed: nothing is entitled).
+ */
+export function parseEntitledModules(value: unknown): readonly EntitleableModuleId[] {
+  if (!Array.isArray(value)) return [];
+  const present = new Set(value.filter((v): v is string => typeof v === "string"));
+  return ENTITLEABLE_MODULE_IDS.filter((id) => present.has(id));
+}
+
+/** True when the server entitled the session to the module. A session without a list (a preview, a test) is entitled to none. */
+export function isEntitled(entitled: readonly string[] | undefined, module: EntitleableModuleId): boolean {
+  return Boolean(entitled && entitled.includes(module));
+}

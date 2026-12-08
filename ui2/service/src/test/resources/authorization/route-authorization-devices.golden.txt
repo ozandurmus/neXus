@@ -4,16 +4,16 @@ anonymous | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSIO
 unknown-cookie | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/lifecycle | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/lifecycle | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/lifecycle | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/lifecycle | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/lifecycle | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/lifecycle | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/lifecycle | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -23,16 +23,16 @@ anonymous | GET /api/v2/lifecycle/advisories | REFUSE 401 application/json {"err
 unknown-cookie | GET /api/v2/lifecycle/advisories | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle/advisories | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/lifecycle/advisories | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/lifecycle/advisories | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/lifecycle/advisories | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/lifecycle/advisories | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/lifecycle/advisories | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/lifecycle/advisories | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/lifecycle/advisories | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/lifecycle/advisories | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -42,16 +42,16 @@ anonymous | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 401 applicat
 unknown-cookie | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/lifecycle/advisories/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/lifecycle/advisories/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -61,16 +61,16 @@ anonymous | GET /api/v2/lifecycle/advisory-sources | REFUSE 401 application/json
 unknown-cookie | GET /api/v2/lifecycle/advisory-sources | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle/advisory-sources | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/lifecycle/advisory-sources | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/lifecycle/advisory-sources | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/lifecycle/advisory-sources | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/lifecycle/advisory-sources | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/lifecycle/advisory-sources | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/lifecycle/advisory-sources | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/lifecycle/advisory-sources | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/lifecycle/advisory-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -80,16 +80,16 @@ anonymous | GET /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error"
 unknown-cookie | GET /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -99,16 +99,16 @@ anonymous | GET /api/v2/lifecycle/catalog-sources | REFUSE 401 application/json 
 unknown-cookie | GET /api/v2/lifecycle/catalog-sources | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/lifecycle/catalog-sources | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/lifecycle/catalog-sources | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/lifecycle/catalog-sources | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/lifecycle/catalog-sources | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/lifecycle/catalog-sources | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/lifecycle/catalog-sources | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/lifecycle/catalog-sources | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/lifecycle/catalog-sources | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/lifecycle/catalog-sources | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -118,16 +118,16 @@ anonymous | GET /api/v2/software-history/changes | REFUSE 401 application/json {
 unknown-cookie | GET /api/v2/software-history/changes | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /api/v2/software-history/changes | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /api/v2/software-history/changes | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/software-history/changes | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /api/v2/software-history/changes | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /api/v2/software-history/changes | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /api/v2/software-history/changes | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /api/v2/software-history/changes | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /api/v2/software-history/changes | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/software-history/changes | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -137,16 +137,16 @@ anonymous | GET /clusters/synthetic-ref/inventory | REFUSE 401 application/json 
 unknown-cookie | GET /clusters/synthetic-ref/inventory | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /clusters/synthetic-ref/inventory | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /clusters/synthetic-ref/inventory | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /clusters/synthetic-ref/inventory | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /clusters/synthetic-ref/inventory | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /clusters/synthetic-ref/inventory | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /clusters/synthetic-ref/inventory | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /clusters/synthetic-ref/inventory | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /clusters/synthetic-ref/inventory | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /clusters/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -156,16 +156,16 @@ anonymous | GET /devices | REFUSE 401 application/json {"error":"SESSION_INVALID
 unknown-cookie | GET /devices | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -175,16 +175,16 @@ anonymous | GET /devices/synthetic-ref | REFUSE 401 application/json {"error":"S
 unknown-cookie | GET /devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -194,16 +194,16 @@ anonymous | GET /devices/synthetic-ref/https-certificate | REFUSE 401 applicatio
 unknown-cookie | GET /devices/synthetic-ref/https-certificate | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/https-certificate | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref/https-certificate | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref/https-certificate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/synthetic-ref/https-certificate | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref/https-certificate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref/https-certificate | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref/https-certificate | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref/https-certificate | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref/https-certificate | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -213,16 +213,16 @@ anonymous | GET /devices/synthetic-ref/inventory | REFUSE 401 application/json {
 unknown-cookie | GET /devices/synthetic-ref/inventory | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/inventory | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref/inventory | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref/inventory | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/synthetic-ref/inventory | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref/inventory | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref/inventory | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref/inventory | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref/inventory | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref/inventory | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -232,16 +232,16 @@ anonymous | GET /devices/synthetic-ref/lifecycle | REFUSE 401 application/json {
 unknown-cookie | GET /devices/synthetic-ref/lifecycle | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/lifecycle | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref/lifecycle | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref/lifecycle | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/synthetic-ref/lifecycle | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref/lifecycle | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref/lifecycle | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref/lifecycle | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref/lifecycle | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref/lifecycle | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -251,16 +251,16 @@ anonymous | GET /devices/synthetic-ref/management-tree | REFUSE 401 application/
 unknown-cookie | GET /devices/synthetic-ref/management-tree | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/management-tree | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref/management-tree | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref/management-tree | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/synthetic-ref/management-tree | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref/management-tree | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref/management-tree | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref/management-tree | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref/management-tree | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref/management-tree | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -270,16 +270,16 @@ anonymous | GET /devices/synthetic-ref/software-history | REFUSE 401 application
 unknown-cookie | GET /devices/synthetic-ref/software-history | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/synthetic-ref/software-history | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/synthetic-ref/software-history | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/synthetic-ref/software-history | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/synthetic-ref/software-history | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
@@ -574,16 +574,16 @@ anonymous | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | 
 unknown-cookie | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+no-role | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[advisory_fix_rule_decide:DENIED]
 role-viewer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
 role-operator | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
 role-onboarding_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
-role-backup_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-backup_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[advisory_fix_rule_decide:DENIED]
 role-compliance_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
 role-security_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | PERMIT actor=match session=match replay-viewer=- | authz=[advisory_fix_rule_decide:PERMITTED]
 role-operation_admin | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
 role-replay_viewer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
-role-policy_engineer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"advisory_fix_rule_decide","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[advisory_fix_rule_decide:DENIED]
+role-policy_engineer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[advisory_fix_rule_decide:DENIED]
 root | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | PERMIT actor=match session=match replay-viewer=- | authz=[advisory_fix_rule_decide:PERMITTED]
 machine-replay-viewer | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /api/v2/lifecycle/advisories/synthetic-ref/fix-rule-decision | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -593,16 +593,16 @@ anonymous | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error
 unknown-cookie | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+no-role | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-viewer | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-operator | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-onboarding_admin | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-backup_admin | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-backup_admin | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-compliance_admin | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-security_admin | POST /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 role-operation_admin | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-replay_viewer | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-policy_engineer | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-policy_engineer | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 root | POST /api/v2/lifecycle/catalog | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 machine-replay-viewer | POST /api/v2/lifecycle/catalog | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /api/v2/lifecycle/catalog | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -612,16 +612,16 @@ anonymous | POST /api/v2/lifecycle/catalog/import | REFUSE 401 application/json 
 unknown-cookie | POST /api/v2/lifecycle/catalog/import | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/lifecycle/catalog/import | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /api/v2/lifecycle/catalog/import | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+no-role | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-viewer | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-operator | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-onboarding_admin | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-backup_admin | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-backup_admin | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-compliance_admin | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-security_admin | POST /api/v2/lifecycle/catalog/import | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 role-operation_admin | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-replay_viewer | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-policy_engineer | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-policy_engineer | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 root | POST /api/v2/lifecycle/catalog/import | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 machine-replay-viewer | POST /api/v2/lifecycle/catalog/import | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /api/v2/lifecycle/catalog/import | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -631,16 +631,16 @@ anonymous | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 401 app
 unknown-cookie | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+no-role | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-viewer | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-operator | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-onboarding_admin | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-backup_admin | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-backup_admin | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-compliance_admin | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-security_admin | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 role-operation_admin | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-replay_viewer | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-policy_engineer | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-policy_engineer | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 root | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 machine-replay-viewer | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /api/v2/lifecycle/catalog/synthetic-ref/delete | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -650,16 +650,16 @@ anonymous | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 401 application/
 unknown-cookie | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+no-role | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-viewer | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-operator | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-onboarding_admin | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-backup_admin | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-backup_admin | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-compliance_admin | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-security_admin | POST /api/v2/lifecycle/catalog/vendor-page | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 role-operation_admin | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-replay_viewer | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-policy_engineer | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-policy_engineer | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 root | POST /api/v2/lifecycle/catalog/vendor-page | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 machine-replay-viewer | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /api/v2/lifecycle/catalog/vendor-page | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -669,16 +669,16 @@ anonymous | POST /devices/inventory/collect-all | REFUSE 401 application/json {"
 unknown-cookie | POST /devices/inventory/collect-all | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/inventory/collect-all | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /devices/inventory/collect-all | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
+no-role | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_inventory_collect:DENIED]
 role-viewer | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-operator | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-onboarding_admin | POST /devices/inventory/collect-all | PERMIT actor=match session=match replay-viewer=- | authz=[device_inventory_collect:PERMITTED]
-role-backup_admin | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
+role-backup_admin | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_inventory_collect:DENIED]
 role-compliance_admin | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-security_admin | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-operation_admin | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-replay_viewer | POST /devices/inventory/collect-all | PERMIT actor=match session=match replay-viewer=true | authz=[device_inventory_collect:PERMITTED]
-role-policy_engineer | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
+role-policy_engineer | POST /devices/inventory/collect-all | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_inventory_collect:DENIED]
 root | POST /devices/inventory/collect-all | PERMIT actor=match session=match replay-viewer=- | authz=[device_inventory_collect:PERMITTED]
 machine-replay-viewer | POST /devices/inventory/collect-all | PERMIT actor=match session=match replay-viewer=true | authz=[device_inventory_collect:PERMITTED]
 viewer-no-csrf | POST /devices/inventory/collect-all | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -688,16 +688,16 @@ anonymous | POST /devices/synthetic-ref/confirm | REFUSE 401 application/json {"
 unknown-cookie | POST /devices/synthetic-ref/confirm | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/synthetic-ref/confirm | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /devices/synthetic-ref/confirm | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+no-role | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_register:DENIED]
 role-viewer | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-operator | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-onboarding_admin | POST /devices/synthetic-ref/confirm | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
-role-backup_admin | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-backup_admin | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_register:DENIED]
 role-compliance_admin | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-security_admin | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-operation_admin | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-replay_viewer | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
-role-policy_engineer | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-policy_engineer | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_register:DENIED]
 root | POST /devices/synthetic-ref/confirm | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
 machine-replay-viewer | POST /devices/synthetic-ref/confirm | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /devices/synthetic-ref/confirm | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -707,16 +707,16 @@ anonymous | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 401 ap
 unknown-cookie | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
+no-role | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[https_certificate_accept:DENIED]
 role-viewer | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
 role-operator | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
 role-onboarding_admin | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
-role-backup_admin | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
+role-backup_admin | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[https_certificate_accept:DENIED]
 role-compliance_admin | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
 role-security_admin | POST /devices/synthetic-ref/https-certificate/accept | PERMIT actor=match session=match replay-viewer=- | authz=[https_certificate_accept:PERMITTED]
 role-operation_admin | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
 role-replay_viewer | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
-role-policy_engineer | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_accept","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_accept:DENIED]
+role-policy_engineer | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[https_certificate_accept:DENIED]
 root | POST /devices/synthetic-ref/https-certificate/accept | PERMIT actor=match session=match replay-viewer=- | authz=[https_certificate_accept:PERMITTED]
 machine-replay-viewer | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /devices/synthetic-ref/https-certificate/accept | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -726,16 +726,16 @@ anonymous | POST /devices/synthetic-ref/inventory/collect | REFUSE 401 applicati
 unknown-cookie | POST /devices/synthetic-ref/inventory/collect | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/synthetic-ref/inventory/collect | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /devices/synthetic-ref/inventory/collect | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
+no-role | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_inventory_collect:DENIED]
 role-viewer | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-operator | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-onboarding_admin | POST /devices/synthetic-ref/inventory/collect | PERMIT actor=match session=match replay-viewer=- | authz=[device_inventory_collect:PERMITTED]
-role-backup_admin | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
+role-backup_admin | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_inventory_collect:DENIED]
 role-compliance_admin | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-security_admin | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-operation_admin | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
 role-replay_viewer | POST /devices/synthetic-ref/inventory/collect | PERMIT actor=match session=match replay-viewer=true | authz=[device_inventory_collect:PERMITTED]
-role-policy_engineer | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_inventory_collect","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_inventory_collect:DENIED]
+role-policy_engineer | POST /devices/synthetic-ref/inventory/collect | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_inventory_collect:DENIED]
 root | POST /devices/synthetic-ref/inventory/collect | PERMIT actor=match session=match replay-viewer=- | authz=[device_inventory_collect:PERMITTED]
 machine-replay-viewer | POST /devices/synthetic-ref/inventory/collect | PERMIT actor=match session=match replay-viewer=true | authz=[device_inventory_collect:PERMITTED]
 viewer-no-csrf | POST /devices/synthetic-ref/inventory/collect | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -745,16 +745,16 @@ anonymous | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 401
 unknown-cookie | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
+no-role | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[discovery_acknowledge:DENIED]
 role-viewer | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
 role-operator | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
 role-onboarding_admin | POST /devices/synthetic-ref/management-tree/acknowledge | PERMIT actor=match session=match replay-viewer=- | authz=[discovery_acknowledge:PERMITTED]
-role-backup_admin | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
+role-backup_admin | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[discovery_acknowledge:DENIED]
 role-compliance_admin | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
 role-security_admin | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
 role-operation_admin | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
 role-replay_viewer | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
-role-policy_engineer | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"discovery_acknowledge","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[discovery_acknowledge:DENIED]
+role-policy_engineer | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[discovery_acknowledge:DENIED]
 root | POST /devices/synthetic-ref/management-tree/acknowledge | PERMIT actor=match session=match replay-viewer=- | authz=[discovery_acknowledge:PERMITTED]
 machine-replay-viewer | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /devices/synthetic-ref/management-tree/acknowledge | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -764,16 +764,16 @@ anonymous | POST /devices/synthetic-ref/onboarding/retry | REFUSE 401 applicatio
 unknown-cookie | POST /devices/synthetic-ref/onboarding/retry | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /devices/synthetic-ref/onboarding/retry | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | POST /devices/synthetic-ref/onboarding/retry | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+no-role | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_register:DENIED]
 role-viewer | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-operator | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-onboarding_admin | POST /devices/synthetic-ref/onboarding/retry | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
-role-backup_admin | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-backup_admin | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_register:DENIED]
 role-compliance_admin | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-security_admin | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-operation_admin | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
 role-replay_viewer | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
-role-policy_engineer | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_register","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_register:DENIED]
+role-policy_engineer | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_register:DENIED]
 root | POST /devices/synthetic-ref/onboarding/retry | PERMIT actor=match session=match replay-viewer=- | authz=[device_register:PERMITTED]
 machine-replay-viewer | POST /devices/synthetic-ref/onboarding/retry | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /devices/synthetic-ref/onboarding/retry | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -783,16 +783,16 @@ anonymous | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 401 application
 unknown-cookie | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+no-role | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-viewer | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-operator | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-onboarding_admin | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-backup_admin | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-backup_admin | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 role-compliance_admin | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-security_admin | PUT /api/v2/lifecycle/catalog/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 role-operation_admin | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
 role-replay_viewer | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
-role-policy_engineer | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"lifecycle_catalog_write","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[lifecycle_catalog_write:DENIED]
+role-policy_engineer | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[lifecycle_catalog_write:DENIED]
 root | PUT /api/v2/lifecycle/catalog/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[lifecycle_catalog_write:PERMITTED]
 machine-replay-viewer | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | PUT /api/v2/lifecycle/catalog/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -802,16 +802,16 @@ anonymous | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 401 app
 unknown-cookie | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
+no-role | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[https_certificate_strict:DENIED]
 role-viewer | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
 role-operator | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
 role-onboarding_admin | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
-role-backup_admin | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
+role-backup_admin | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[https_certificate_strict:DENIED]
 role-compliance_admin | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
 role-security_admin | PUT /devices/synthetic-ref/https-certificate/strict | PERMIT actor=match session=match replay-viewer=- | authz=[https_certificate_strict:PERMITTED]
 role-operation_admin | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
 role-replay_viewer | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
-role-policy_engineer | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"https_certificate_strict","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[https_certificate_strict:DENIED]
+role-policy_engineer | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[https_certificate_strict:DENIED]
 root | PUT /devices/synthetic-ref/https-certificate/strict | PERMIT actor=match session=match replay-viewer=- | authz=[https_certificate_strict:PERMITTED]
 machine-replay-viewer | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | PUT /devices/synthetic-ref/https-certificate/strict | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -821,16 +821,16 @@ anonymous | GET /devices/ | REFUSE 401 application/json {"error":"SESSION_INVALI
 unknown-cookie | GET /devices/ | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /devices/ | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /devices/ | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /devices/ | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+no-role | GET /devices/ | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-viewer | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operator | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-onboarding_admin | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
-role-backup_admin | GET /devices/ | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-backup_admin | GET /devices/ | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 role-compliance_admin | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-security_admin | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-operation_admin | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 role-replay_viewer | GET /devices/ | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
-role-policy_engineer | GET /devices/ | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"device_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[device_read:DENIED]
+role-policy_engineer | GET /devices/ | REFUSE 403 application/json {"error":"MODULE_ACCESS_DENIED","module":"inventory"} | authz=[device_read:DENIED]
 root | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]
 machine-replay-viewer | GET /devices/ | PERMIT actor=match session=match replay-viewer=true | authz=[device_read:PERMITTED]
 viewer-no-csrf | GET /devices/ | PERMIT actor=match session=match replay-viewer=- | authz=[device_read:PERMITTED]

@@ -74,12 +74,12 @@ export function StatePanel({ variant, title, body, code, action, announce, nextS
   );
 }
 
-/** What an API failure means for the viewer: a 403 or ACTION_REFUSED is a restriction, anything else an error. */
+/** What an API failure means for the viewer: a 403, ACTION_REFUSED or MODULE_ACCESS_DENIED is a restriction, anything else an error. */
 export function isRestricted(error: unknown): boolean {
   if (!error) return false;
   const e = error as { status?: number; message?: string; code?: string };
   const text = `${e.code ?? ""} ${e.message ?? ""} ${typeof error === "string" ? error : ""}`;
-  return e.status === 403 || /ACTION_REFUSED|forbidden|do not have permission|not permitted/i.test(text);
+  return e.status === 403 || /ACTION_REFUSED|MODULE_ACCESS_DENIED|forbidden|do not have permission|not permitted/i.test(text);
 }
 
 /** The refusal copy for one area, in the LDAP tab's pattern (the one the review called right). */
