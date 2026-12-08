@@ -3538,8 +3538,8 @@ role-operator | GET /api/v2/security/scan-summary/latest | REFUSE 403 applicatio
 role-onboarding_admin | GET /api/v2/security/scan-summary/latest | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"security_scan_summary_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[security_scan_summary_read:DENIED]
 role-backup_admin | GET /api/v2/security/scan-summary/latest | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"security_scan_summary_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[security_scan_summary_read:DENIED]
 role-compliance_admin | GET /api/v2/security/scan-summary/latest | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"security_scan_summary_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[security_scan_summary_read:DENIED]
-role-security_admin | GET /api/v2/security/scan-summary/latest | PERMIT actor=match session=match replay-viewer=- | authz=[security_scan_summary_read:PERMITTED]
-role-operation_admin | GET /api/v2/security/scan-summary/latest | PERMIT actor=match session=match replay-viewer=- | authz=[security_scan_summary_read:PERMITTED]
+role-security_admin | GET /api/v2/security/scan-summary/latest | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"security_scan_summary_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[security_scan_summary_read:DENIED]
+role-operation_admin | GET /api/v2/security/scan-summary/latest | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"security_scan_summary_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[security_scan_summary_read:DENIED]
 role-replay_viewer | GET /api/v2/security/scan-summary/latest | PERMIT actor=match session=match replay-viewer=true | authz=[security_scan_summary_read:PERMITTED]
 root | GET /api/v2/security/scan-summary/latest | PERMIT actor=match session=match replay-viewer=- | authz=[security_scan_summary_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/security/scan-summary/latest | PERMIT actor=match session=match replay-viewer=true | authz=[security_scan_summary_read:PERMITTED]
@@ -4612,19 +4612,19 @@ anonymous | GET /project-plan | REFUSE 401 application/json {"error":"SESSION_IN
 unknown-cookie | GET /project-plan | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | GET /project-plan | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
 revoked | GET /project-plan | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-viewer | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-operator | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-onboarding_admin | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-backup_admin | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-compliance_admin | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-security_admin | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-operation_admin | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-role-replay_viewer | GET /project-plan | PERMIT actor=match session=match replay-viewer=true | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
+no-role | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-viewer | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-operator | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-onboarding_admin | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-backup_admin | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-compliance_admin | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-security_admin | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-operation_admin | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+role-replay_viewer | GET /project-plan | PERMIT actor=match session=match replay-viewer=true | authz=[project_plan_read:PERMITTED]
 root | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:PERMITTED]
-machine-replay-viewer | GET /project-plan | PERMIT actor=match session=match replay-viewer=true | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-viewer-no-csrf | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
-viewer-no-origin | GET /project-plan | PERMIT actor=match session=match replay-viewer=- | authz=[project_plan_read:NO_APPLICABLE_AUTHORITY]
+machine-replay-viewer | GET /project-plan | PERMIT actor=match session=match replay-viewer=true | authz=[project_plan_read:PERMITTED]
+viewer-no-csrf | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
+viewer-no-origin | GET /project-plan | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"project_plan_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[project_plan_read:DENIED]
 must-change | GET /project-plan | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | GET /readyz | PERMIT actor=- session=- replay-viewer=-
 unknown-cookie | GET /readyz | PERMIT actor=- session=- replay-viewer=-

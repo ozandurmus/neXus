@@ -7,11 +7,11 @@ import { SessionContext } from "../src/auth/SessionContext";
 
 afterEach(() => vi.unstubAllGlobals());
 
-function mountBar(displayName = "aiview") {
+function mountBar(displayName = "aiview", permissions: readonly string[] = ["Engineering"]) {
   vi.stubGlobal("fetch", vi.fn(async (url: string) => new Response(JSON.stringify(url === "/project-plan"
     ? { deployed_commit: "0123456789abcdef", deployed_at: new Date().toISOString() } : url === "/notifications" ? { notifications: [] } : {}), { status: 200 })));
   return render(<ThemeProvider theme={m3Theme}><SessionContext.Provider value={{ displayName, roleTokens: ["role:compliance_admin", "role:replay_viewer"],
-    permissions: [], onSignOut: vi.fn() }}><RailFooter compact={false} /></SessionContext.Provider></ThemeProvider>);
+    permissions, onSignOut: vi.fn() }}><RailFooter compact={false} /></SessionContext.Provider></ThemeProvider>);
 }
 
 it("shows the aiview persona by its own word, not as Compliance Admin (B7)", () => {
@@ -30,6 +30,16 @@ it("keeps the time-zone note and the build stamp out of the footer row and in th
   expect(await within(menu).findByText(/^Build 0123456/)).toBeInTheDocument();
   expect(within(menu).getByText(/aiview · read-only/)).toBeInTheDocument();
   expect(within(menu).getByRole("button", { name: "Sign out" })).toBeInTheDocument();
+});
+
+it("shows no build stamp, and never reads the project plan, for a customer session (PO 2026-12-07)", async () => {
+  const view = mountBar("operator", ["Devices", "Admin"]);
+  fireEvent.click(screen.getByRole("button", { name: "Account menu" }));
+  const menu = await screen.findByRole("menu", { name: "Account" });
+  expect(within(menu).getByText("Times in GMT+3")).toBeInTheDocument();
+  expect(within(menu).queryByText(/^Build /)).toBeNull();
+  expect((fetch as unknown as { mock: { calls: unknown[][] } }).mock.calls.map(([url]) => String(url))).not.toContain("/project-plan");
+  view.unmount();
 });
 
 it("holds the colour mode and the wall display in the account menu (shell redesign 2026-12-05)", async () => {

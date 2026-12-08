@@ -80,6 +80,9 @@ class AiviewDiagnosticReadOnlyTest {
                 // latest daily security scan summary (counts, rule ids, paths; no device data), read-only, through the masking
                 // advice (PO request 2026-11-18: the daily HIGH/MEDIUM findings reach aiview too)
                 ActionRegistry.SECURITY_SCAN_SUMMARY_READ,
+                // the Delivery plan read: an engineering surface for aiview alone, every customer role refused with 403
+                // (PO 2026-12-07, UI review lane C); read-only. SECURITY_SCAN_SUMMARY_READ above is now aiview-only too.
+                ActionRegistry.PROJECT_PLAN_READ,
                 // Operations static route phase R0 (OPERATIONS_STATIC_ROUTE_R0_READ_COMMANDS_2026_11_18.md, APPROVED 2026-11-18):
                 // CLASS_0 read-only preview and preview read, always masked; no write route or action exists
                 ActionRegistry.STATIC_ROUTE_PREVIEW, ActionRegistry.STATIC_ROUTE_READ)), held);
@@ -103,5 +106,9 @@ class AiviewDiagnosticReadOnlyTest {
         // the data sanitizer (a different run action) stays closed to the replay viewer
         assertFalse(all.get(ActionRegistry.DATA_SANITIZE_RUN).requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));
         assertFalse(all.get(ActionRegistry.DATA_SANITIZE_REVERT).requiredRoleTokens().contains(RoleToken.REPLAY_VIEWER));
+        // the engineering surfaces (PO 2026-12-07): aiview alone, no customer role
+        for (String engineering : new String[]{ActionRegistry.PROJECT_PLAN_READ, ActionRegistry.SECURITY_SCAN_SUMMARY_READ}) {
+            assertEquals(Set.of(RoleToken.REPLAY_VIEWER), all.get(engineering).requiredRoleTokens(), engineering);
+        }
     }
 }

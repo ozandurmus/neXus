@@ -12,6 +12,25 @@ import { useSession } from "../auth/SessionContext";
 export const PLANE_ADMIN = "Admin";
 export const PLANE_OPERATIONS = "Operations";
 
+/**
+ * Engineering surfaces (PO 2026-12-07): the product's own CI scan card, the Delivery plan and the CI/test pods are for the
+ * aiview persona alone. The server grants this plane to that persona only and refuses the matching routes with 403 for every
+ * other role; this only stops the UI from asking. Unlike every other plane, an absent or empty plane list does NOT grant it:
+ * a session that carries no plane list (a preview, a test, an older server) is a customer session and sees none of them.
+ */
+export const PLANE_ENGINEERING = "Engineering";
+
+/** True only when the session's plane list names the Engineering plane (fail-closed, see {@link PLANE_ENGINEERING}). */
+export function engineeringGranted(permissions: readonly string[] | undefined): boolean {
+  return Boolean(permissions && permissions.includes(PLANE_ENGINEERING));
+}
+
+/** True when this session may see the engineering surfaces. */
+export function useEngineeringSurfaces(): boolean {
+  const session = useSession();
+  return engineeringGranted(session?.permissions);
+}
+
 /** The one short role reason, worded as the Sanitizer and Packet Analysis refusals already are. */
 export const ROLE_REFUSAL = "Your role does not allow this action.";
 /** The compact form appended to a locked button's label (the window-gated buttons append "Next window: 00:00"). */
