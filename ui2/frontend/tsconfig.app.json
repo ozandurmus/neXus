@@ -1,0 +1,49 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "./src",
+    "outDir": ".cache/tsc/out",
+    "tsBuildInfoFile": "./.cache/tsc/app.tsbuildinfo"
+  },
+  "include": [
+    "./src/App.tsx",
+    "./src/main.tsx",
+    "./src/preview/**/*.ts",
+    "./src/preview/**/*.tsx"
+  ],
+  "references": [
+    {
+      "path": "./src/contracts"
+    },
+    {
+      "path": "./src/ui-kit"
+    },
+    {
+      "path": "./src/modules"
+    },
+    {
+      "path": "./src/app-shell/tsconfig.core.json"
+    },
+    {
+      "path": "./src/shared-domain"
+    },
+    {
+      "path": "./src/app-shell"
+    },
+    {
+      "path": "./src/product-modules/inventory"
+    },
+    {
+      "path": "./src/product-modules/policy"
+    },
+    {
+      "path": "./src/product-modules/operations"
+    },
+    {
+      "path": "./src/product-modules/recovery"
+    },
+    {
+      "path": "./src/product-modules/change"
+    }
+  ]
+}

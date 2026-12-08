@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { OperationsScreen } from "../src/screens/OperationsScreen";
-import { HaReadinessList } from "../src/screens/HaReadinessList";
+import { OperationsScreen } from "../src/product-modules/operations/OperationsScreen";
+import { HaReadinessList } from "../src/product-modules/operations/HaReadinessList";
 import { setBusinessHoursConfirm, type CpFailoverSummary, type DeviceSummary } from "../src/auth/adminApi";
 import { targetSummariesOf } from "./targetSummaries";
 
@@ -217,7 +217,7 @@ describe("job totals reconcile (review 2026-09-23)", () => {
   it("shows every terminal state of the 24 h window and the success-rate denominator", async () => {
     const { render, screen } = await import("@testing-library/react");
     const { vi } = await import("vitest");
-    const { OperationsScreen } = await import("../src/screens/OperationsScreen");
+    const { OperationsScreen } = await import("../src/product-modules/operations/OperationsScreen");
     vi.stubGlobal("fetch", vi.fn((url: string) => Promise.resolve(new Response(JSON.stringify(
       url.includes("/api/v2/jobs/stats")
         ? { total: 5000, total_24h: 1018, completed_24h: 971, failed_24h: 45, outcome_unknown_24h: 2, rejected_24h: 0, cancelled_24h: 0, submitted_24h: 1018, running: 0 }

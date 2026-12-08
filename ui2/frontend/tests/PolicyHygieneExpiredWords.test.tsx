@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyHygieneTab } from "../src/screens/PolicyHygieneTab";
-import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "../src/screens/PolicyHygieneSummaryTable";
-import { PolicyContainerPrompt } from "../src/screens/PolicyContainerPrompt";
+import { PolicyHygieneTab } from "../src/product-modules/policy/PolicyHygieneTab";
+import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "../src/product-modules/policy/PolicyHygieneSummaryTable";
+import { PolicyContainerPrompt } from "../src/product-modules/policy/PolicyContainerPrompt";
 import type { PolicyHygienePage } from "../src/auth/adminApi";
-import type { ContainerSummary } from "../src/screens/PolicyScreen";
+import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
 
 const LABEL = "expired or expiring (schedule ended or ends within 14 days)";
 const TITLE = "Rules whose stored schedule has ended, and rules whose schedule ends within 14 days. A rule counted here may still be active.";

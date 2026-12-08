@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { CHANGES_HEADLINE, INSPECTION_HEADLINE, NOT_PROVEN_HEADLINE, namesById, orderRows, proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord,
   stepSentence, mergeSentence, MERGE_REFUSAL_WORDS, MERGE_EMPTY_REASON_WORDS, mergeCountsLine, mergeEmptySentence, mergeRefusalItems, mergeResultWord,
-  REFUSAL_WORDS, unsupportedText, refusalWords, mergeRefusalWords, scopeCaption, scopeHeading } from "../src/screens/policyProposalModel";
+  REFUSAL_WORDS, unsupportedText, refusalWords, mergeRefusalWords, scopeCaption, scopeHeading } from "../src/product-modules/policy/policyProposalModel";
 import type { PolicyProposalResponse, ProposalStep } from "../src/auth/adminApi";
 
 const ref = (id: string, number: number, name: string) => ({ ruleId: id, ruleName: name, ruleNumber: number });

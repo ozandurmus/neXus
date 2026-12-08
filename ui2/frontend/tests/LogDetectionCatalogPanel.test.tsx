@@ -11,8 +11,8 @@ import type {
   LogDetectionSettings,
   LogTemplateReclassifyAnswer,
 } from "../src/auth/adminApi";
-import { LogDetectionCatalogPanel } from "../src/components/settings/LogDetectionCatalogPanel";
-import { AdministrationScreen } from "../src/screens/AdministrationScreen";
+import { LogDetectionCatalogPanel } from "../src/app-shell/admin/settings/LogDetectionCatalogPanel";
+import { AdministrationScreen } from "../src/app-shell/admin/AdministrationScreen";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -45,7 +45,7 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => {
   };
 });
 
-vi.mock("../src/components/settings/logBudgetApi", () => ({
+vi.mock("../src/app-shell/admin/settings/logBudgetApi", () => ({
   getLogAlertBudget: vi.fn().mockResolvedValue({
     enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], p2_enabled: false, time_basis: "DEVICE_LOCAL",
     window_days: 28, counts: "findings of ATTENTION or higher (not suppressed) per device-week and fleet-day, over devices with coverage",
@@ -54,7 +54,7 @@ vi.mock("../src/components/settings/logBudgetApi", () => ({
   }),
 }));
 
-vi.mock("../src/components/settings/logRetentionApi", () => ({
+vi.mock("../src/app-shell/admin/settings/logRetentionApi", () => ({
   getLogRetention: vi.fn().mockResolvedValue({
     time_basis: "DEVICE_LOCAL", kept: "Kept: synthetic retention sentence", pass_runs: true, counts: "rows per table now", state: "READ",
     tables: [{
@@ -64,8 +64,8 @@ vi.mock("../src/components/settings/logRetentionApi", () => ({
   }),
 }));
 
-vi.mock("../src/components/settings/logReviewSampleApi", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/components/settings/logReviewSampleApi")>();
+vi.mock("../src/app-shell/admin/settings/logReviewSampleApi", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/app-shell/admin/settings/logReviewSampleApi")>();
   return {
     ...real,
     listReviewSamples: vi.fn().mockResolvedValue({ samples: [], counts: "review samples", may_draw: false, may_label: false }),

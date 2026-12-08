@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { downloadBackupArtefact } from "../src/auth/adminApi";
-import { formatBytes } from "../src/screens/BackupScreen";
+import { formatBytes } from "../src/product-modules/recovery/BackupScreen";
 
 /**
  * PO decision record 2026-09-22: the browser downloads the archive through

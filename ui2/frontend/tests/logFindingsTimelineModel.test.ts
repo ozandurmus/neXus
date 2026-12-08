@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { LogCoverageAnswer, LogFinding } from "../src/auth/adminApi";
-import { findingTitle } from "../src/screens/logFindingsModel";
-import { addDays, buildTimeline, clock, parseLocal, serverToday } from "../src/screens/logFindingsTimelineModel";
+import { findingTitle } from "../src/product-modules/inventory/logFindingsModel";
+import { addDays, buildTimeline, clock, parseLocal, serverToday } from "../src/product-modules/inventory/logFindingsTimelineModel";
 
 /** The device timeline's pure part: lane placement, clipping at midnight, boot anchors, and UNKNOWN days. Synthetic state only. */
 const TODAY = "2026-11-24";

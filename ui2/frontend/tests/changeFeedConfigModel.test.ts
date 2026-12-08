@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   ageWords, countsLine, failedReadsNote, isStale, moreWords, policyLink, readWords, sectionLineWord, thresholdWords, DETECTED_BETWEEN_COLLECTIONS,
-} from "../src/screens/changeFeedConfigModel";
+} from "../src/product-modules/policy/changeFeedConfigModel";
 import { loadErrorText } from "../e2e/safety";
 
 const NOW = Date.parse("2026-12-01T09:00:00Z");

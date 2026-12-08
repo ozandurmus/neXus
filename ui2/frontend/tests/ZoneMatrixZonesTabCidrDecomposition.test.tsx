@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import type { ZoneMatrixCan } from "../src/screens/zonematrix/zoneMatrixApi";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import type { ZoneMatrixCan } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 const HASH_ACTIVE = "a".repeat(64);
 const HASH_DRAFT = "b".repeat(64);

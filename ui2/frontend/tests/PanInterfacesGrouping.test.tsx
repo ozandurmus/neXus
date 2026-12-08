@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { InterfacesPanel } from "../src/screens/InventoryPanels";
+import { InterfacesPanel } from "../src/product-modules/inventory/InventoryPanels";
 
 /**
  * Palo Alto interfaces grouped by VSYS, the physical group collapsed by default, with a "With address only" chip (UI review

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { filterProjection, projectAsa, projectCheckPoint, projectCluster, projectFortiGate, projectPaloAlto, projectProxySg } from "../src/screens/configurationProjection";
+import { filterProjection, projectAsa, projectCheckPoint, projectCluster, projectFortiGate, projectPaloAlto, projectProxySg } from "../src/product-modules/inventory/configurationProjection";
 
 describe("FortiGate projection", () => {
   it("closes a final VDOM with one end and restores global context", () => {

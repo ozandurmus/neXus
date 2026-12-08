@@ -1,0 +1,43 @@
+// Module structure step 5: the per-layer project references, built with `tsc -b tsconfig.refs.json`. They stay out of
+// tsconfig.json so a plain `tsc --noEmit -p .` (lane harness, npm run build) checks the whole tree without prebuilt outputs.
+{
+  "files": [],
+  "references": [
+    {
+      "path": "./src/contracts"
+    },
+    {
+      "path": "./src/ui-kit"
+    },
+    {
+      "path": "./src/modules"
+    },
+    {
+      "path": "./src/app-shell/tsconfig.core.json"
+    },
+    {
+      "path": "./src/shared-domain"
+    },
+    {
+      "path": "./src/app-shell"
+    },
+    {
+      "path": "./src/product-modules/inventory"
+    },
+    {
+      "path": "./src/product-modules/policy"
+    },
+    {
+      "path": "./src/product-modules/operations"
+    },
+    {
+      "path": "./src/product-modules/recovery"
+    },
+    {
+      "path": "./src/product-modules/change"
+    },
+    {
+      "path": "./tsconfig.app.json"
+    }
+  ]
+}

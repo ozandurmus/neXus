@@ -3,14 +3,14 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "../src/auth/adminApi";
-import { ScriptRunsSection } from "../src/screens/ScriptRunsSection";
+import { ScriptRunsSection } from "../src/product-modules/operations/ScriptRunsSection";
 import {
   NO_STORED_OUTPUT_SENTENCE,
   OUTPUT_CHECKSUM_LABEL,
   scriptRunDownloadSizeNote,
   scriptRunStoredOutput,
   scriptRunTriggerLine,
-} from "../src/screens/scriptRunIntegrityLines";
+} from "../src/product-modules/operations/scriptRunIntegrityLines";
 import { formatStamp } from "../src/ui-kit/time";
 import { m3Theme } from "../src/theme/m3Theme";
 

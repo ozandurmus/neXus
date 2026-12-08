@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { AuditLogsPanel } from "../src/screens/AuditLogsPanel";
+import { AuditLogsPanel } from "../src/app-shell/admin/AuditLogsPanel";
 
 /** The audit trail is the one data table with the shared column sort: the whole trail is ordered, then paged at 10. */
 afterEach(() => vi.unstubAllGlobals());

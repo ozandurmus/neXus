@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within, waitFor } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DeviceManagementPane, registryMatches } from "../src/screens/DeviceRegistryPanel";
+import { DeviceManagementPane, registryMatches } from "../src/app-shell/admin/DeviceRegistryPanel";
 import type { DeviceSummary } from "../src/auth/adminApi";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { bodyRowsOf, getByAria, getSortButton } from "./fastQueries";

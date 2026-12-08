@@ -1,4 +1,4 @@
-import { ResultView } from "../screens/PacketAnalysisScreen";
+import { ResultView } from "../product-modules/operations/PacketAnalysisScreen";
 import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { StatusChip } from "../ui-kit/M3Widgets";
 

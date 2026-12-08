@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { downloadText } from "../src/screens/DeviceShared";
+import { downloadText } from "../src/ui-kit/csv";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { LEDGER_ROW_STEP, RuleLedgerObjectUsage } from "../src/screens/RuleLedgerObjectUsage";
-import { RuleDetailPanel } from "../src/screens/PolicyRuleViewer";
-import { dayText, ledgerReasonWords, ledgerStateWords, observationLine } from "../src/screens/ledgerObjectWords";
+import { LEDGER_ROW_STEP, RuleLedgerObjectUsage } from "../src/product-modules/policy/RuleLedgerObjectUsage";
+import { RuleDetailPanel } from "../src/product-modules/policy/PolicyRuleViewer";
+import { dayText, ledgerReasonWords, ledgerStateWords, observationLine } from "../src/product-modules/policy/ledgerObjectWords";
 import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySection, RuleLedgerDetail, RuleLedgerMember } from "../src/auth/adminApi";
 
 const member = (over: Partial<RuleLedgerMember>): RuleLedgerMember => ({
@@ -27,7 +27,7 @@ const detail = (over: Partial<RuleLedgerDetail> = {}): RuleLedgerDetail => ({
   ],
   membersNotShown: 0, membersNotShownIsLowerBound: false, removedMembers: [], ...over,
 });
-vi.mock("../src/screens/DeviceShared", async importOriginal => ({ ...(await importOriginal<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async importOriginal => ({ ...(await importOriginal<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 function mount(element: React.ReactNode) { return render(<ThemeProvider theme={m3Theme}>{element}</ThemeProvider>); }
 const answer = (body: unknown, status = 200) => vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(body), { status })));
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); vi.mocked(downloadText).mockClear(); });

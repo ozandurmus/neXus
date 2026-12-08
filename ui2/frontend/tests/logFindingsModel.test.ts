@@ -6,7 +6,7 @@ import {
   layerBKindWord, layerBKinds, layerBStatsLine, normalizeLogChipsAnswer, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed,
   LOG_CSV_HEADERS, LOG_FILTER_ROW_LABEL, LOG_FILTER_WORDS, logCsvCells, logFilterCounts, logFilterFromUrl, matchesLogFilter, type LogFilter,
   suppressedCountLine, suppressionConfirmText, suppressionInputError, suppressionLine, suppressionNotOffered, suppressionRuleKey,
-} from "../src/screens/logFindingsModel";
+} from "../src/product-modules/inventory/logFindingsModel";
 
 const summary = (total: number, evaluated: number) => ({ windows_total: total, windows_evaluated: evaluated, by_state: {}, counts: "recorded windows" });
 const chip = (over: Partial<LogFindingChipData> = {}): LogFindingChipData => ({

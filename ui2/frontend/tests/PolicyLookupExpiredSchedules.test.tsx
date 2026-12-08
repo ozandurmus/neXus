@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ExpiredScheduleNotes } from "../src/screens/PolicyLookupTab";
+import { ExpiredScheduleNotes } from "../src/product-modules/policy/PolicyLookupTab";
 
 const row = (n: number) => ({ ruleId: `rule-${n}`, number: n, name: `OBJ-RULE-${n}` });
 

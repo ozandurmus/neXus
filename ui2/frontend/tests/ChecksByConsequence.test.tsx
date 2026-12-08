@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { ReadinessCheck, ReadinessMember } from "../src/auth/adminApi";
-import { ChecksByConsequence } from "../src/screens/failover/ChecksByConsequence";
+import { ChecksByConsequence } from "../src/product-modules/operations/failover/ChecksByConsequence";
 
 afterEach(cleanup);
 const AT = "2026-11-20T09:00:00Z";

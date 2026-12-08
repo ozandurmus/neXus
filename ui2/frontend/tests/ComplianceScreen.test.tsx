@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ComplianceScreen } from "../src/screens/ComplianceScreen";
+import { ComplianceScreen } from "../src/product-modules/inventory/ComplianceScreen";
 
 // The control drawer writes `?control=<id>`; jsdom keeps the URL between tests, so it is reset here.
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
@@ -254,7 +254,7 @@ describe("control families", () => {
     expect(screen.getByText("Control c3")).toBeInTheDocument();
   });
   it("groups by the NIST SP 800-53 family when the catalog carries no category", async () => {
-    const { familyOf } = await import("../src/screens/ComplianceScreen");
+    const { familyOf } = await import("../src/product-modules/inventory/ComplianceScreen");
     const base = { control_id: "x", title: "t", description: "d", severity: "HIGH", status: "PASS", compliance_pct: 0, target_device_count: 0,
       pass_count: 0, fail_count: 0, data_unavailable_count: 0, affected_devices: [] } as const;
     expect(familyOf({ ...base, category: "null", frameworks: [{ framework: "CIS", reference: "2.1.1" }, { framework: "NIST_800_53", reference: "IA-5(1)" }] } as never))

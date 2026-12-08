@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { EventTriggerStatus } from "../src/auth/adminApi";
-import { EventTriggerStatusBody } from "../src/screens/eventtrigger/EventTriggerStatusView";
+import { EventTriggerStatusBody } from "../src/product-modules/operations/eventtrigger/EventTriggerStatusView";
 import {
   describeEventsStored,
   describePilotDay,
@@ -12,7 +12,7 @@ import {
   describeTimeBasis,
   orderedOutcomes,
   readPilotMeasurement,
-} from "../src/screens/eventtrigger/eventTriggerPilotModel";
+} from "../src/product-modules/operations/eventtrigger/eventTriggerPilotModel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const NOW = new Date("2026-12-05T12:00:00Z");

@@ -4,8 +4,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { resetSharedApiCache } from "../src/auth/adminApi";
-import { OUTPUT_RETENTION_WARNING } from "../src/screens/ScriptOutputRetentionControl";
-import { ScriptExecutionPanel } from "../src/screens/ScriptExecutionPanel";
+import { OUTPUT_RETENTION_WARNING } from "../src/product-modules/operations/ScriptOutputRetentionControl";
+import { ScriptExecutionPanel } from "../src/product-modules/operations/ScriptExecutionPanel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution: the output retention is a security_admin setting (default 30 days, 1 to 365). Synthetic values only.

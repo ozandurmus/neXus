@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ScheduledJobsPanel, savedSentence, untilText } from "../src/screens/ScheduledJobsPanel";
+import { ScheduledJobsPanel, savedSentence, untilText } from "../src/app-shell/admin/ScheduledJobsPanel";
 import { setBusinessHoursConfirm, type ScheduledJobFamily, type ScheduledJobsView } from "../src/auth/adminApi";
 
 const NOW = new Date("2026-11-10T18:30:00Z"); // 21:30 GMT+3
@@ -338,7 +338,7 @@ describe("ScheduledJobsPanel", () => {
 
 describe("changedByLabel", () => {
   it("shows a schema migration as system provenance and leaves people alone", async () => {
-    const { changedByLabel } = await import("../src/screens/ScheduledJobsPanel");
+    const { changedByLabel } = await import("../src/app-shell/admin/ScheduledJobsPanel");
     expect(changedByLabel("migration:V203")).toBe("System migration");
     expect(changedByLabel("USR-0a1b2c3d4e")).toBe("USR-0a1b2c3d4e");
     expect(changedByLabel(null)).toBe("UNKNOWN");

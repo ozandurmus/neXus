@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { JobStatusIndicator, latestJobSentence } from "../src/app-shell/JobStatusIndicator";
-import { liveBasis } from "../src/screens/DeviceShared";
+import { liveBasis } from "../src/product-modules/inventory/DeviceShared";
 
 /**
  * The green tick beside every device name is gone (post-release review 2026-10-18, §3): with the identity badge bound

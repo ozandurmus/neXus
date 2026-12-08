@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyHygieneTab, hygieneCoverage, hygieneReasonBreakdown } from "../src/screens/PolicyHygieneTab";
-import { RuleMetrics } from "../src/screens/PolicyRuleViewer";
+import { PolicyHygieneTab, hygieneCoverage, hygieneReasonBreakdown } from "../src/product-modules/policy/PolicyHygieneTab";
+import { RuleMetrics } from "../src/product-modules/policy/PolicyRuleViewer";
 import type { PolicyHygieneAssessment, PolicyHygienePage, PolicyRuleDetail } from "../src/auth/adminApi";
 const hygiene: PolicyHygieneAssessment = { shadowStatus: "CONFLICT", shadowReason: null, coveringRuleId: "r1",
   findings: [{ findingClass: "conflict", severity: "HIGH", evidence: "Earlier enabled rule fully covers this match with a different action." }],

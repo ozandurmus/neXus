@@ -751,7 +751,7 @@ class RuleObjectUsageOracleTest {
         for (Path dir = root; dir != null; dir = dir.getParent()) {
             var j = dir.resolve("src/main/java/com/securityexpert/nexus/ui2/service/policy/OfflineCsv.java");
             if (java == null && Files.exists(j)) java = j;
-            var f = dir.resolve("frontend/src/screens/offlineCsv.ts");
+            var f = dir.resolve("frontend/src/product-modules/policy/offlineCsv.ts");
             if (frontend == null && Files.exists(f)) frontend = f;
             var d = dir.resolve("docs/design");
             if (design == null && Files.isDirectory(d)) design = d;

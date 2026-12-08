@@ -1,6 +1,6 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { JobButton, JobWindowContext, JobWindowProvider, jobWindowUsable, windowView } from "../src/ui-kit/JobWindow";
+import { JobButton, JobWindowContext, JobWindowProvider, jobWindowUsable, windowView } from "../src/app-shell/JobWindow";
 import { M3Button } from "../src/ui-kit/M3Widgets";
 import { getJobWindow } from "../src/auth/adminApi";
 vi.mock("../src/auth/adminApi", () => ({ getJobWindow: vi.fn() }));

@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext } from "../src/auth/SessionContext";
-import { TopologyPanel } from "../src/screens/pathanalysis/TopologyPanel";
+import { TopologyPanel } from "../src/product-modules/policy/pathanalysis/TopologyPanel";
 import * as api from "../src/auth/adminApi";
 import type { ApiError, TopologyConflictView, TopologyOverrideView, TopologySnapshotView } from "../src/auth/adminApi";
 

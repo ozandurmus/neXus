@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { PolicyOfflineTab } from "../src/screens/PolicyOfflineTab";
-import { RuleUsagePolicyResult, cellSummary, cellText, policyRuleRow, policyRulesCsv } from "../src/screens/RuleUsagePolicyResult";
-import { NOT_SEEN_WORDING, treeOrder } from "../src/screens/RuleUsageResult";
-import { RuleUsageScreen } from "../src/screens/RuleUsageScreen";
-import { headerDigest, rememberMapping, rememberedMapping, suggestMapping } from "../src/screens/offlineCsv";
-import { flowReasonWords, objectReasonWords, shareText } from "../src/screens/ruleUsageWords";
+import { PolicyOfflineTab } from "../src/product-modules/policy/PolicyOfflineTab";
+import { RuleUsagePolicyResult, cellSummary, cellText, policyRuleRow, policyRulesCsv } from "../src/product-modules/policy/RuleUsagePolicyResult";
+import { NOT_SEEN_WORDING, treeOrder } from "../src/product-modules/policy/RuleUsageResult";
+import { RuleUsageScreen } from "../src/product-modules/policy/RuleUsageScreen";
+import { headerDigest, rememberMapping, rememberedMapping, suggestMapping } from "../src/product-modules/policy/offlineCsv";
+import { flowReasonWords, objectReasonWords, shareText } from "../src/product-modules/policy/ruleUsageWords";
 import { formatStamp } from "../src/ui-kit/time";
 import { getOfflineAnalysis, listOfflineAnalyses, listPolicies, uploadBoundOfflineAnalysis, uploadOfflineAnalysis,
   type OfflineAnalysisResult, type OfflineBoundUpload, type OfflineRule, type RuleObjectUsage } from "../src/auth/adminApi";

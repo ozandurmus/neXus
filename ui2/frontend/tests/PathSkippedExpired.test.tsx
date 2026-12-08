@@ -2,8 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PathResultView } from "../src/screens/pathanalysis/PathResultView";
-import { SKIPPED_EXPIRED_NAMED, skippedExpiredNote } from "../src/screens/pathanalysis/pathWords";
+import { PathResultView } from "../src/product-modules/policy/pathanalysis/PathResultView";
+import { SKIPPED_EXPIRED_NAMED, skippedExpiredNote } from "../src/product-modules/policy/pathanalysis/pathWords";
 import { PATH_ALLOWED, tangoHop } from "../src/preview/pathPreviewData";
 import type { PathHop, PathResult, PathSkippedRule } from "../src/auth/adminApi";
 

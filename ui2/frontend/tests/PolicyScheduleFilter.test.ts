@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { SCHEDULE_PRESETS, SCHEDULE_PRESET_LABELS, SCHEDULE_PRESET_SENTENCES, SCHEDULE_UNKNOWN_SENTENCE, scheduleClause, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause } from "../src/screens/policyScheduleFilter";
-import { usageRequest } from "../src/screens/PolicyScreen";
+import { SCHEDULE_PRESETS, SCHEDULE_PRESET_LABELS, SCHEDULE_PRESET_SENTENCES, SCHEDULE_UNKNOWN_SENTENCE, scheduleClause, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause } from "../src/product-modules/policy/policyScheduleFilter";
+import { usageRequest } from "../src/product-modules/policy/PolicyScreen";
 
 it.each([
   ["", ""], ["bound", "time='bound'"], ["active", "schedule='active'"], ["upcoming", "schedule='upcoming'"],

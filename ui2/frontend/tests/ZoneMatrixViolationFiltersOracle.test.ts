@@ -4,9 +4,9 @@ import {
   ALL_ZONES_FILTER, NO_REASON_VALUE, UNKNOWN_VENDOR_VALUE,
   buildDeviceOptions, buildPolicySourceOptions, buildPolicyVendorByRunId, buildReasonOptions, buildVendorOptions,
   matchesFirstObserved, matchesViolationFilters, normalizePolicyStaleness, parseObservedInstantMs, reasonLabel,
-} from "../src/screens/zonematrix/violationFilters";
-import type { FirstObservedRange, ViolationFilters } from "../src/screens/zonematrix/violationFilters";
-import type { SummaryFinding, SummaryPolicy } from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/violationFilters";
+import type { FirstObservedRange, ViolationFilters } from "../src/product-modules/policy/zonematrix/violationFilters";
+import type { SummaryFinding, SummaryPolicy } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Seeded oracle for the Violations tab filter predicate and the first-observed date logic (contract 7.1; ZM-34, ZM-35).

@@ -1,13 +1,13 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { StatementShape } from "../src/screens/zonematrix/MatrixCellDetail";
-import { cellSummaryLabel } from "../src/screens/zonematrix/MatrixTab";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { StatementShape } from "../src/product-modules/policy/zonematrix/MatrixCellDetail";
+import { cellSummaryLabel } from "../src/product-modules/policy/zonematrix/MatrixTab";
 import type {
   MatrixCellView, MatrixSeverity, MatrixStatement, SummaryCellCount, SummaryFinding, SummaryHeadline, SummaryPolicy,
   ZoneMatrixCan, ZoneMatrixSummaryResponse, ZoneMatrixView, ZoneVersionDetail, ZoneVersionSummary,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Contract 7.1 conformance pins for the Matrix tab (docs/design/ZONE_MATRIX_CONTRACT.md sections 7.1, 7.2, 3.3, 4.1).

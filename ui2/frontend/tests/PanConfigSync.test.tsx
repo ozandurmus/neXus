@@ -6,10 +6,10 @@ import type { CpFailoverSummary, DeviceSummary, PanConfigSyncFacts, PanConfigSyn
 const api = vi.hoisted(() => ({ request: vi.fn(), get: vi.fn(), run: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (original) => ({ ...(await original<typeof import("../src/auth/adminApi")>()),
   requestPanConfigSync: api.request, getPanConfigSync: api.get, getCpFailoverRun: api.run }));
-import { PanConfigSyncAction, CONFIG_SYNC_COMMAND, configSyncSettlingText } from "../src/screens/PanConfigSyncAction";
-import { HaReadinessList } from "../src/screens/HaReadinessList";
-import { ReadinessChecksTable } from "../src/screens/ReadinessChecksTable";
-import { ChecksByConsequence } from "../src/screens/failover/ChecksByConsequence";
+import { PanConfigSyncAction, CONFIG_SYNC_COMMAND, configSyncSettlingText } from "../src/product-modules/operations/PanConfigSyncAction";
+import { HaReadinessList } from "../src/product-modules/operations/HaReadinessList";
+import { ReadinessChecksTable } from "../src/product-modules/operations/ReadinessChecksTable";
+import { ChecksByConsequence } from "../src/product-modules/operations/failover/ChecksByConsequence";
 import { formatStamp } from "../src/ui-kit/time";
 
 const at = new Date().toISOString();

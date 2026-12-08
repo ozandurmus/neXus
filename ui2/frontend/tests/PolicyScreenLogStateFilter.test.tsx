@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyScreen } from "../src/screens/PolicyScreen";
+import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
 import { expandByText, findButtonByText, findByAria } from "./fastQueries";
-import { LOG_STATE_CHOICES, NOT_SEEN_SENTENCE, hasRuleLedger, logFilterSentence, logStateRequest } from "../src/screens/ruleLedgerWords";
+import { LOG_STATE_CHOICES, NOT_SEEN_SENTENCE, hasRuleLedger, logFilterSentence, logStateRequest } from "../src/product-modules/policy/ruleLedgerWords";
 import type { PolicyMetadata, PolicyPage } from "../src/auth/adminApi";
 
 /** The rule table's "Seen in logs" filter (usage ledger state). Synthetic data only; the clock is pinned. */

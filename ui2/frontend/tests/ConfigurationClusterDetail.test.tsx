@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ClusterConfigurationDetail, DeviceConfigurationDetail, clusterEvidenceCsv } from "../src/screens/ConfigurationDetail";
-import { projectCheckPoint, projectCluster } from "../src/screens/configurationProjection";
+import { ClusterConfigurationDetail, DeviceConfigurationDetail, clusterEvidenceCsv } from "../src/product-modules/inventory/ConfigurationDetail";
+import { projectCheckPoint, projectCluster } from "../src/product-modules/inventory/configurationProjection";
 import type { DeviceSummary } from "../src/auth/adminApi";
 
 function jsonResponse(status: number, body: unknown): Response {

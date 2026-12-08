@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { HttpsCertificatePanel } from "../src/screens/HttpsCertificatePanel";
+import { HttpsCertificatePanel } from "../src/product-modules/inventory/HttpsCertificatePanel";
 import * as api from "../src/auth/adminApi";
 vi.mock("../src/auth/adminApi", () => ({ getHttpsCertificate: vi.fn(), acceptHttpsCertificate: vi.fn(), setHttpsCertificateStrict: vi.fn() }));
 afterEach(() => { cleanup(); vi.resetAllMocks(); });

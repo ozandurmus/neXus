@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { CALENDAR_MAX_GATEWAYS, RuleUsageLedgerCalendar, ratioLine } from "../src/screens/RuleUsageLedgerCalendar";
+import { CALENDAR_MAX_GATEWAYS, RuleUsageLedgerCalendar, ratioLine } from "../src/product-modules/policy/RuleUsageLedgerCalendar";
 import { getRuleUsageLedgerCalendar, type RuleUsageLedgerCalendar as Calendar, type RuleUsageLedgerCalendarDay } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({

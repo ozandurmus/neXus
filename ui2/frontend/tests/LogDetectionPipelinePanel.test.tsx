@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogPipelineStatus } from "../src/auth/adminApi";
-import { LogDetectionPipelinePanel } from "../src/components/settings/LogDetectionPipelinePanel";
+import { LogDetectionPipelinePanel } from "../src/app-shell/admin/settings/LogDetectionPipelinePanel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**

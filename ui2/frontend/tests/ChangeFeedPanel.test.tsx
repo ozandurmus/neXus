@@ -2,8 +2,8 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { batchCounts, foldBatches, foldJobRuns, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
-import { automaticReadWords } from "../src/screens/changeFeedConfigModel";
+import { batchCounts, foldBatches, foldJobRuns, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/product-modules/policy/ChangeFeedPanel";
+import { automaticReadWords } from "../src/product-modules/policy/changeFeedConfigModel";
 import { loadErrorText } from "../e2e/safety";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
 

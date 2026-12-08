@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneDefinitionGaps } from "../src/screens/zonematrix/ZoneDefinitionGaps";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import type { ZoneSummaryHandle } from "../src/screens/zonematrix/zoneMatrixSummaryUi";
+import { ZoneDefinitionGaps } from "../src/product-modules/policy/zonematrix/ZoneDefinitionGaps";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import type { ZoneSummaryHandle } from "../src/product-modules/policy/zonematrix/zoneMatrixSummaryUi";
 import type {
   SummaryFinding, SummaryZoneDefinitionGap, ZoneMatrixSummaryResponse,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Zone matrix Zones tab, contract 3.3 and 7.1: the "Zone definition gaps" section reads the stored summary the screen

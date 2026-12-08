@@ -5,9 +5,9 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { TONE_COLORS } from "../src/ui-kit/tone";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
 import { getByAria } from "./fastQueries";
-import { BACKUP_PAGE_SIZE, BackupScreen, FLEET_COLUMNS } from "../src/screens/BackupScreen";
+import { BACKUP_PAGE_SIZE, BackupScreen, FLEET_COLUMNS } from "../src/product-modules/recovery/BackupScreen";
 import { targetSummariesOf } from "./targetSummaries";
 
 /**

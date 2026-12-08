@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
+import { SystemStatusPanel } from "../src/app-shell/admin/SystemStatusPanel";
 import * as api from "../src/auth/adminApi";
 import { SessionContext } from "../src/auth/SessionContext";
 

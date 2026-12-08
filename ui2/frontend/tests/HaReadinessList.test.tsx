@@ -1,11 +1,11 @@
 import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck } from "../src/auth/adminApi";
-import { HaReadinessList, primaryReasonWord } from "../src/screens/HaReadinessList";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
-import { downloadText } from "../src/screens/DeviceShared";
+import { HaReadinessList, primaryReasonWord } from "../src/product-modules/operations/HaReadinessList";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
+import { downloadText } from "../src/ui-kit/csv";
 
-vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async original => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 
 const at = "2026-10-02T09:00:00Z";
 const cluster = (title: string, vendor = "check_point") => ({ ref: title, title, members: [

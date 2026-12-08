@@ -2,11 +2,11 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { InventoryScreen, registeredLabel } from "../src/screens/InventoryScreen";
-import { deriveClusterTitle } from "../src/screens/InventoryPanels";
+import { InventoryScreen, registeredLabel } from "../src/product-modules/inventory/InventoryScreen";
+import { deriveClusterTitle } from "../src/product-modules/inventory/InventoryPanels";
 import { GlobalSearch } from "../src/app-shell/GlobalSearch";
 import { setListSearchTerm } from "../src/ui-kit/listSearch";
-import { navigateTo } from "../src/ui-kit/urlParams";
+import { navigateTo } from "../src/app-shell/urlParams";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });

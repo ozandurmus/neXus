@@ -3,10 +3,13 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme, m3 } from "../src/theme/m3Theme";
-import { DeviceInventoryPanels, ClusterDetailPanels, ClusterLogsPanel, HeaderReadAges, headerConfigRead, configurationNotApplicable, identityBadge, IDENTITY_VERIFIED_BASIS, oldestRead, platformPillLabel, policyLink } from "../src/screens/InventoryPanels";
-import { DeviceConfigurationDetail, identityTiles } from "../src/screens/ConfigurationDetail";
-import { identitySummaryLine } from "../src/screens/PlatformIdentity";
+import { DeviceInventoryPanels, ClusterDetailPanels, ClusterLogsPanel, HeaderReadAges, headerConfigRead, configurationNotApplicable, identityBadge, IDENTITY_VERIFIED_BASIS, oldestRead, platformPillLabel, policyLink } from "../src/product-modules/inventory/InventoryPanels";
+import { DeviceConfigurationDetail, identityTiles } from "../src/product-modules/inventory/ConfigurationDetail";
+import { identitySummaryLine } from "../src/product-modules/inventory/PlatformIdentity";
 import type { DeviceSummary, IdentityCheckView } from "../src/auth/adminApi";
+import { registerClusterFailoverPanel } from "../src/shared-domain/moduleSlots";
+import { CpFailoverPanel as RegisteredCpFailoverPanel } from "../src/product-modules/operations/CpFailoverPanel";
+registerClusterFailoverPanel(RegisteredCpFailoverPanel);
 
 /**
  * The device header (UI review 2026-10-18, F-9) and the identity badge (PO decision 2026-10-18). Synthetic ids and

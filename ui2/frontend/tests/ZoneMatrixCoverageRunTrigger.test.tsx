@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CoverageTab } from "../src/screens/zonematrix/CoverageTab";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { startZoneMatrixRun, type SummaryHeadline, type SummaryPolicy, type ZoneMatrixCan, type ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
-import type { ZoneSummaryHandle } from "../src/screens/zonematrix/zoneMatrixSummaryUi";
+import { CoverageTab } from "../src/product-modules/policy/zonematrix/CoverageTab";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { startZoneMatrixRun, type SummaryHeadline, type SummaryPolicy, type ZoneMatrixCan, type ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
+import type { ZoneSummaryHandle } from "../src/product-modules/policy/zonematrix/zoneMatrixSummaryUi";
 
 /** Zone matrix step 4b-2: Coverage tab on-demand durable run trigger (`POST /api/v2/zone-matrix/runs`). Synthetic values only. */
 const HASH = "a".repeat(64);

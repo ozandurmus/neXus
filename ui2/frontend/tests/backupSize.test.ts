@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import {
   LARGE_BACKUP_MIN_BYTES, compareBySize, largeBackupFlag, largeBackupTitle, nextSizeSort, vendorMedianSizes, type SizeSort,
-} from "../src/screens/backupSize";
+} from "../src/product-modules/recovery/backupSize";
 
 /**
  * The large-backup rule (Product Owner, 2026-11-02): per vendor, the median of each device's latest archive over the

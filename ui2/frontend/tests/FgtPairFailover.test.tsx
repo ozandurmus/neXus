@@ -9,8 +9,8 @@ const api = vi.hoisted(() => ({
   getFgtExecutionSwitch: vi.fn(), setFgtExecutionSwitch: vi.fn(), resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn(),
 }));
 vi.mock("../src/auth/adminApi", () => api);
-const { FailoverRunView, runOutcomeSentence } = await import("../src/screens/failover/FailoverRunView");
-const { fortigatePairUnit, memberColumns } = await import("../src/screens/failover/failoverRowModel");
+const { FailoverRunView, runOutcomeSentence } = await import("../src/product-modules/operations/failover/FailoverRunView");
+const { fortigatePairUnit, memberColumns } = await import("../src/product-modules/operations/failover/failoverRowModel");
 const { runStopLabel } = await import("../src/ui-kit/presenters");
 
 afterEach(cleanup);

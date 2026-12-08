@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { PolicyLookupTab } from "../src/screens/PolicyLookupTab";
+import { PolicyLookupTab } from "../src/product-modules/policy/PolicyLookupTab";
 import type { PolicyLookupResult, PolicyMetadata } from "../src/auth/adminApi";
 
 const asaPolicy: PolicyMetadata = {

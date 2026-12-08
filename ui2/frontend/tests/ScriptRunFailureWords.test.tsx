@@ -3,8 +3,8 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "../src/auth/adminApi";
-import { ScriptRunsSection } from "../src/screens/ScriptRunsSection";
-import { scriptRunFailureParts, startAttemptRefused } from "../src/screens/scriptRunFailureWords";
+import { ScriptRunsSection } from "../src/product-modules/operations/ScriptRunsSection";
+import { scriptRunFailureParts, startAttemptRefused } from "../src/product-modules/operations/scriptRunFailureWords";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution run detail: the stored failure reason is read as a cause, the token stays visible.

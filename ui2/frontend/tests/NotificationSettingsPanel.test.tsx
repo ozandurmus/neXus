@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NotificationSettingsPanel } from "../src/components/settings/NotificationSettingsPanel";
+import { NotificationSettingsPanel } from "../src/app-shell/admin/settings/NotificationSettingsPanel";
 import type { CredentialView, NotificationRouteView, NotificationSettingsView } from "../src/auth/adminApi";
 
 const api = vi.hoisted(() => ({

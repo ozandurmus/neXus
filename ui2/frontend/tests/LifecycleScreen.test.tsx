@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { LIFECYCLE_PAGE, LifecycleScreen, DeviceLifecycleLine, lifecycleCells, lifecycleSentence, lifecycleCsv, livePatchCell, licenseLine, LifecycleDetail } from "../src/screens/LifecycleScreen";
-import { LifecycleCatalogPanel } from "../src/screens/LifecycleCatalogPanel";
+import { LIFECYCLE_PAGE, LifecycleScreen, DeviceLifecycleLine, lifecycleCells, lifecycleSentence, lifecycleCsv, livePatchCell, licenseLine, LifecycleDetail } from "../src/product-modules/inventory/LifecycleScreen";
+import { LifecycleCatalogPanel } from "../src/product-modules/inventory/LifecycleCatalogPanel";
 import * as api from "../src/auth/adminApi";
 import type { LifecycleDevice } from "../src/auth/adminApi";
 

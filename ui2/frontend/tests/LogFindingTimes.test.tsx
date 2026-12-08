@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
-import { LogFindingsPanel } from "../src/screens/LogFindingsPanel";
-import { findingTimeLine } from "../src/screens/logFindingTimes";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
+import { LogFindingsPanel } from "../src/product-modules/inventory/LogFindingsPanel";
+import { findingTimeLine } from "../src/product-modules/inventory/logFindingTimes";
 import type { LogCoverageAnswer, LogFinding, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /** The finding card's time line: first raised, last updated, reviewed. Masked synthetic state only (FW-TANGO-04). */

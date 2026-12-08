@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DiagnosticPanel } from "../src/screens/DiagnosticPanel";
+import { DiagnosticPanel } from "../src/product-modules/operations/DiagnosticPanel";
 
 afterEach(() => vi.unstubAllGlobals());
 const row = { jobId: "prior-job", targetDeviceId: "device-1", target: "FW-TANGO-04", command: "get system status",
@@ -100,7 +100,7 @@ it("honors server canExecute while retaining masked history and has no client ro
   await waitFor(() => expect(screen.getByRole("button", { name: "View" })).toBeEnabled());
   fireEvent.click(await screen.findByRole("button", { name: "View" }));
   expect(await screen.findByText("Masked")).toBeInTheDocument();
-  const source = readFileSync("src/screens/DiagnosticPanel.tsx", "utf8");
+  const source = readFileSync("src/product-modules/operations/DiagnosticPanel.tsx", "utf8");
   expect(source).not.toMatch(/security_admin|replay_viewer|role:/);
 });
 

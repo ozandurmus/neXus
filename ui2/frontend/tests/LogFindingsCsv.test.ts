@@ -4,7 +4,7 @@ import type { LogRareAnswer, LogRareTemplate } from "../src/auth/adminApi";
 import type { LogFleetFinding, LogFleetFindingsAnswer } from "../src/auth/logFleetFindingsApi";
 import {
   exportTitle, fleetFindingsCsv, fleetFindingsFileName, rareEventsCsv, rareEventsFileName,
-} from "../src/screens/logFindingsCsv";
+} from "../src/app-shell/admin/settings/logFindingsCsv";
 
 /** Pure CSV of the Rare log events and Fleet log findings screens. Synthetic data only: opaque ids and vocabulary forms. */
 

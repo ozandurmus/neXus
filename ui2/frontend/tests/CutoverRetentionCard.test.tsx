@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { getCutoverSettings, putCutoverSettings, type CutoverSettings } from "../src/auth/adminApi";
-import { CutoverRetentionCard, lowerRetentionWarning } from "../src/screens/cutover/CutoverRetentionCard";
+import { CutoverRetentionCard, lowerRetentionWarning } from "../src/product-modules/policy/cutover/CutoverRetentionCard";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
   ...(await original<typeof import("../src/auth/adminApi")>()),

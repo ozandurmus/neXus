@@ -1,7 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it } from "vitest";
 import type { CpFailoverSummary, HaPairViewFacts } from "../src/auth/adminApi";
-import { HaPairLine } from "../src/screens/HaPairLine";
+import { HaPairLine } from "../src/product-modules/operations/HaPairLine";
 
 afterEach(cleanup);
 

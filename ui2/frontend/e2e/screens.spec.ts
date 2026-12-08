@@ -1,9 +1,9 @@
-import { SCREEN_IDS, type ScreenId } from "../src/ui-kit/types";
+import { SCREEN_IDS, type ScreenId } from "../src/contracts/screens";
 import { test, expect, visit } from "./fixtures";
 import { screenTag } from "./moduleTags";
 import type { Page } from "@playwright/test";
 
-import { SCREEN_HEADINGS as headings } from "../src/ui-kit/tabCoverage";
+import { SCREEN_HEADINGS as headings } from "../src/app-shell/tabCoverage";
 
 async function screenHasData(page: Page, screen: ScreenId, settleReads: () => Promise<void>) {
   switch (screen) {

@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyScreen } from "../src/screens/PolicyScreen";
-import { reportPolicyLoadError } from "../src/screens/PolicyRuleViewer";
+import { PolicyScreen } from "../src/product-modules/policy/PolicyScreen";
+import { reportPolicyLoadError } from "../src/product-modules/policy/PolicyRuleViewer";
 import { expandByText, findButtonByText, findByAria, getButtonsMatching, getByAria, getColumnHeader } from "./fastQueries";
 import responses from "./fixtures/policy-live/aiview-responses.json";
 

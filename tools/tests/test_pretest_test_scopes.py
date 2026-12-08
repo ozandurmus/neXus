@@ -23,7 +23,7 @@ ARCH = [":architecture-tests:test"]
 SERVICE_POLICY = "ui2/service/src/main/java/" + J + "service/policy/PolicyQueryService.java"
 WORKER_POLICY = "ui2/worker-policy/src/main/java/" + J + "worker/policy/CheckPointPolicyRuleParser.java"
 PERSISTENCE_SHARED = "ui2/persistence/src/main/java/" + J + "persistence/Synthetic.java"
-FRONTEND = "ui2/frontend/src/screens/PolicyScreen.tsx"
+FRONTEND = "ui2/frontend/src/product-modules/policy/PolicyScreen.tsx"
 
 
 def scoped(paths):

@@ -1,9 +1,9 @@
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { RUN_FAILURE_REASONS, runFailureWords } from "../src/screens/zonematrix/zoneMatrixRunFailureWords";
-import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { RUN_FAILURE_REASONS, runFailureWords } from "../src/product-modules/policy/zonematrix/zoneMatrixRunFailureWords";
+import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /** Zone matrix Coverage tab: a FAILED run says why (backlog zone_matrix_step_4b2). Synthetic values only. */
 const HASH = "a".repeat(64);

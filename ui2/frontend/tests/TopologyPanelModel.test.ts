@@ -2,8 +2,8 @@ import { describe, expect, it } from "vitest";
 import type { TopologyConflictView, TopologyOverrideView } from "../src/auth/adminApi";
 import {
   endLabel, groupConflicts, headerModel, resolutionWord, splitOverrides, topologyReadable,
-} from "../src/screens/pathanalysis/topologyPanelModel";
-import { overrideStatusSentence, revokeFailureWord, UNKNOWN_KIND_WORDS } from "../src/screens/pathanalysis/topologyPanelWords";
+} from "../src/product-modules/policy/pathanalysis/topologyPanelModel";
+import { overrideStatusSentence, revokeFailureWord, UNKNOWN_KIND_WORDS } from "../src/product-modules/policy/pathanalysis/topologyPanelWords";
 
 const conflict = (id: string, kind: string, resolution = "OPEN"): TopologyConflictView =>
   ({ conflict_id: id, conflict_kind: kind, resolution, device_id: "dev-1", network: "192.0.2.0/24" });

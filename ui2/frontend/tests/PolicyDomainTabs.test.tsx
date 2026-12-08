@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyDomainTab, installedUnknownReason, whereUsedLabel } from "../src/screens/PolicyDomainTabs";
+import { PolicyDomainTab, installedUnknownReason, whereUsedLabel } from "../src/product-modules/policy/PolicyDomainTabs";
 import type { PolicyInventoryObject, PolicyMetadata, PolicyObjectPage } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "p1", name: "POL-ALPHA-01", sourceId: "src1", sourceName: "MGR-BRAVO-01", vendor: "PAN",

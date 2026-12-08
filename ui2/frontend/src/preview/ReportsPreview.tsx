@@ -1,7 +1,7 @@
 import { Stack, Typography } from "@mui/material";
 import type { ReportDocumentView } from "../auth/adminApi";
 import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
-import { ReportDocumentPanel } from "../screens/ReportDocumentPanel";
+import { ReportDocumentPanel } from "../app-shell/reports/ReportDocumentPanel";
 
 /**
  * Design preview of the Reports screen (REPORTS_R1_CONTRACT.md "UI": masked fixtures and previews only). Every name is

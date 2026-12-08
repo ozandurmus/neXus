@@ -4,8 +4,8 @@ import type { ChangeFeedPage, CpFailoverSummary, DeviceSummary, LifecycleDevice,
 import {
   actorUnknown, buildAttention, compareRows, licenseState, RULES, severityCounts, visibleRows, VISIBLE_ROWS,
   type AttentionInputs, type AttentionRow, type SourceRead,
-} from "../src/screens/overview/attentionRules";
-import { sinceText, whereText } from "../src/screens/overview/AttentionList";
+} from "../src/app-shell/Home/attentionRules";
+import { sinceText, whereText } from "../src/app-shell/Home/AttentionList";
 
 /** Synthetic fleet; names are masked pseudonyms only. */
 const NOW = new Date("2026-11-13T09:00:00Z");

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { CapabilityMenu, M3Button, M3Tabs, StatusChip, ToggleRow } from "../src/ui-kit/M3Widgets";
-import { AddDeviceDialogTrigger } from "../src/screens/DeviceAddDialog";
+import { AddDeviceDialogTrigger } from "../src/shared-domain/AddDeviceDialog";
 
 /**
  * The `M3Components` states the six screens now draw from as shared

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ResumeReturn, resumePolls, resumeStep } from "../src/screens/CpFailoverPanel";
+import { ResumeReturn, resumePolls, resumeStep } from "../src/product-modules/operations/CpFailoverPanel";
 import type { CpFailoverResume, CpFailoverRunDetail } from "../src/auth/adminApi";
 
 /** "Resume return step" on the failover panel (docs/design/CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6). */

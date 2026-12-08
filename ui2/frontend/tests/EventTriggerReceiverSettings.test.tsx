@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { EventTriggerReceiver, EventTriggerStatus } from "../src/auth/adminApi";
-import { EventTriggerStatusBody, EventTriggerStatusView, isEventTriggerStatus } from "../src/screens/eventtrigger/EventTriggerStatusView";
-import { describeCounts } from "../src/screens/eventtrigger/eventTriggerModel";
+import { EventTriggerStatusBody, EventTriggerStatusView, isEventTriggerStatus } from "../src/product-modules/operations/eventtrigger/EventTriggerStatusView";
+import { describeCounts } from "../src/product-modules/operations/eventtrigger/eventTriggerModel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const NOW = new Date("2026-12-01T12:00:00Z");

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackupStoreQuotas } from "../src/auth/adminApi";
-import { BackupStoreQuotaCard, gibToBytes, quotaSummary, quotaToGib } from "../src/screens/BackupStoreQuotaCard";
+import { BackupStoreQuotaCard, gibToBytes, quotaSummary, quotaToGib } from "../src/product-modules/recovery/BackupStoreQuotaCard";
 
 const GIB = 1024 ** 3;
 

@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@mui/material/styles';
 import { m3Theme } from '../src/theme/m3Theme';
-import { DeviceConfigurationDetail } from '../src/screens/ConfigurationDetail';
+import { DeviceConfigurationDetail } from '../src/product-modules/inventory/ConfigurationDetail';
 import type { DeviceSummary } from '../src/auth/adminApi';
 afterEach(()=>vi.unstubAllGlobals());
 it('reloads the projected configuration after Read configuration finishes',async()=>{

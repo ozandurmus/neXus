@@ -1,7 +1,7 @@
 import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import type { ClusterMemberDiff } from "../src/auth/adminApi";
-import { ClusterMemberDiffView } from "../src/screens/ClusterMemberDiffPanel";
+import { ClusterMemberDiffView } from "../src/product-modules/inventory/ClusterMemberDiffPanel";
 
 const labels = { "dev-a": "FW-ALPHA-M1", "dev-b": "FW-ALPHA-M2" };
 const base: ClusterMemberDiff = {

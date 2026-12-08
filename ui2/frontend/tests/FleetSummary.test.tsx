@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { FleetSummary } from "../src/screens/FleetSummary";
-import { InventoryScreen } from "../src/screens/InventoryScreen";
-import { OverviewScreen } from "../src/screens/OverviewScreen";
+import { FleetSummary } from "../src/product-modules/inventory/FleetSummary";
+import { InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
+import { OverviewScreen } from "../src/app-shell/Home/OverviewScreen";
 import type { DeviceSummary, OverviewView } from "../src/auth/adminApi";
 
 /**

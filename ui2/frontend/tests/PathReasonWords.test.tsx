@@ -2,8 +2,8 @@ import { render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PathResultView, buildPathDiagramModel } from "../src/screens/pathanalysis/PathResultView";
-import { branchEndCode, explain } from "../src/screens/pathanalysis/pathWords";
+import { PathResultView, buildPathDiagramModel } from "../src/product-modules/policy/pathanalysis/PathResultView";
+import { branchEndCode, explain } from "../src/product-modules/policy/pathanalysis/pathWords";
 import { PATH_ALLOWED, PATH_ALLOWED_TO_EDGE, bravoHop, tangoHop } from "../src/preview/pathPreviewData";
 import type { PathResult } from "../src/auth/adminApi";
 

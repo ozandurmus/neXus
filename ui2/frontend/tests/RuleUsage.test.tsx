@@ -2,10 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App, screenFromSearch } from "../src/App";
-import { PolicyOfflineTab, ruleRefusalText } from "../src/screens/PolicyOfflineTab";
+import { PolicyOfflineTab, ruleRefusalText } from "../src/product-modules/policy/PolicyOfflineTab";
 import { formatStamp } from "../src/ui-kit/time";
-import { NOT_SEEN_WORDING, RuleUsageResult, ruleUsageCsv } from "../src/screens/RuleUsageResult";
-import { RuleUsageScreen, ruleUsageModeFromUrl } from "../src/screens/RuleUsageScreen";
+import { NOT_SEEN_WORDING, RuleUsageResult, ruleUsageCsv } from "../src/product-modules/policy/RuleUsageResult";
+import { RuleUsageScreen, ruleUsageModeFromUrl } from "../src/product-modules/policy/RuleUsageScreen";
 import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 import { deleteOfflineAnalysis, getOfflineAnalysis, getPolicy, listOfflineAnalyses, listPolicies, uploadOfflineAnalysis,
   type OfflineAnalysisResult, type RuleObjectUsage } from "../src/auth/adminApi";

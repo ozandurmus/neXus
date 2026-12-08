@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import type { ChangeFeedPage, CpFailoverSummary, DeviceSummary, LifecycleFleet, OverviewView } from "../src/auth/adminApi";
-import { buildAttention, RULES, sourceWanted, type AttentionInputs, type SourceRead } from "../src/screens/overview/attentionRules";
-import { parseZoneMatrixAttention } from "../src/screens/overview/zoneMatrixAttention";
+import { buildAttention, RULES, sourceWanted, type AttentionInputs, type SourceRead } from "../src/app-shell/Home/attentionRules";
+import { parseZoneMatrixAttention } from "../src/app-shell/Home/zoneMatrixAttention";
 
 /**
  * The zone matrix row of the Overview attention list (docs/design/ZONE_MATRIX_CONTRACT.md 7.2, ZM-26, ZM-35).

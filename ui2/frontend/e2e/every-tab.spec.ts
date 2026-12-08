@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { DeviceSummary } from "../src/auth/adminApi";
-import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/ui-kit/tabCoverage";
-import { SCREEN_IDS } from "../src/ui-kit/types";
+import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/app-shell/tabCoverage";
+import { SCREEN_IDS } from "../src/contracts/screens";
 import { test, expect, visit, browserGet, assertPlatformStatus } from "./fixtures";
 import { SCREEN_TAGS } from "./moduleTags";
 
@@ -63,7 +63,7 @@ for (const screen of SCREEN_IDS) {
 // The Lifecycle and security view of the Devices screen, at its own address under its own heading (tabCoverage.ts).
 const lifecycle = TAB_COVERAGE.find(row => row.tabList === "Lifecycle view")!;
 for (const label of lifecycle.labels) {
-  test(`full: inventory / Lifecycle / ${label}`, { tag: ["@module-devices"] }, async ({ page, safety }) => {
+  test(`full: inventory / Lifecycle / ${label}`, { tag: ["@mod-inventory", "@module-devices"] }, async ({ page, safety }) => {
     await visit(page, lifecycle.query!, lifecycle.heading!);
     await page.getByRole("tablist", { name: lifecycle.tabList, exact: true }).getByRole("tab", { name: label, exact: true }).click();
     await safety.checkpoint();
@@ -96,7 +96,7 @@ for (const { screen, tabList, labels, query, heading } of TAB_COVERAGE.filter(ro
 // Administration's seven pages (navigation redesign 2026-11-12, PO amendment 2026-11-13): each is its own screen under its own heading; a page the
 // persona may not read shows the Restricted state, which is content.
 for (const { query, heading } of ADMIN_PAGES) {
-  test(`full: administration page / ${heading}`, { tag: ["@module-platform-shared", "@module-devices"] }, async ({ page, safety }) => {
+  test(`full: administration page / ${heading}`, { tag: ["@shell", "@module-platform-shared", "@module-devices"] }, async ({ page, safety }) => {
     await visit(page, query, heading);
     await safety.checkpoint();
     await content(page);
@@ -106,7 +106,7 @@ for (const { query, heading } of ADMIN_PAGES) {
   });
 }
 for (const label of BACKUP_SECTIONS) {
-  test(`full: backups / ${label}`, { tag: ["@module-backup"] }, async ({ page, safety }) => {
+  test(`full: backups / ${label}`, { tag: ["@mod-recovery", "@module-backup"] }, async ({ page, safety }) => {
     await visit(page, "screen=backups", "Backups");
     await page.getByRole("button", { name: new RegExp(`^${label} · \\d+$`) }).click();
     await safety.checkpoint();
@@ -114,7 +114,7 @@ for (const label of BACKUP_SECTIONS) {
   });
 }
 
-test("full: every listed inventory entity and its nested tabs", { tag: ["@module-devices", "@module-configuration"] }, async ({ page, safety }) => {
+test("full: every listed inventory entity and its nested tabs", { tag: ["@mod-inventory", "@module-devices", "@module-configuration"] }, async ({ page, safety }) => {
   test.setTimeout(30 * 60_000);
   await visit(page, "screen=inventory", "Devices");
   const response = await browserGet<{ devices: DeviceSummary[] }>(page, "/devices");

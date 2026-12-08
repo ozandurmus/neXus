@@ -2,10 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { TraceScreen, traceModeFromUrl } from "../src/screens/TraceScreen";
-import { ChangesScreen, changesViewFromUrl } from "../src/screens/ChangesScreen";
-import { DiagnosticsScreen } from "../src/screens/DiagnosticsScreen";
-import { RuleUsageScreen } from "../src/screens/RuleUsageScreen";
+import { TraceScreen, traceModeFromUrl } from "../src/product-modules/policy/TraceScreen";
+import { ChangesScreen, changesViewFromUrl } from "../src/product-modules/policy/ChangesScreen";
+import { DiagnosticsScreen } from "../src/product-modules/operations/DiagnosticsScreen";
+import { RuleUsageScreen } from "../src/product-modules/policy/RuleUsageScreen";
 import type { PolicyMetadata } from "../src/auth/adminApi";
 
 const policy: PolicyMetadata = { id: "p1", sourceId: "s1", sourceName: "MGR-ALPHA-01", vendor: "PAN", containerId: "c1", containerName: "DG-ALPHA-01", name: "POL-ALPHA-01",

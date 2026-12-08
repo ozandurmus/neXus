@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SystemLogSettingsPanel, SYSTEM_LOG_SETTING_ROWS } from "../src/components/settings/SystemLogSettingsPanel";
+import { SystemLogSettingsPanel, SYSTEM_LOG_SETTING_ROWS } from "../src/app-shell/admin/settings/SystemLogSettingsPanel";
 import type { SystemLogSettingsView } from "../src/auth/adminApi";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));
