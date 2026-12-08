@@ -167,6 +167,7 @@ public final class ReportService {
         ProjectionMode mode = authorize(actor, replayViewer, template, parameters, requested);
         ReportBuilder.Caller caller = caller(actor, replayViewer, template, mode);
         requireStoredAssessment(template, parameters);
+        requireStoredPolicyTarget(template, parameters);
         if (!writer.available()) {
             throw new Refusal(503, "STORE_UNAVAILABLE", "The service has no artefact store mounted");
         }
@@ -193,6 +194,24 @@ public final class ReportService {
             throw new Refusal(503, "ASSESSMENTS_UNAVAILABLE", "The cutover assessment service is unavailable");
         }
         if (!stored) throw CutoverImpactReportBuilder.notFound();
+    }
+
+    /**
+     * POL-01 only: an unknown proposal or policy is refused with its named reason before a run row exists. The policy
+     * services' own failure is an unavailable source (503), never a missing proposal.
+     */
+    private void requireStoredPolicyTarget(ReportTemplate template, ReportParameters parameters) {
+        if (!template.policyProposalParameters()) return;
+        boolean stored;
+        try {
+            PolicyProposalReportBuilder.Source source = data.policyProposals();
+            stored = parameters.proposalMode() ? source.proposalExists(parameters.proposalId())
+                    : source.policyExists(parameters.policyId());
+        } catch (IllegalStateException e) {
+            throw new Refusal(503, "POLICY_UNAVAILABLE", "The policy service is unavailable");
+        }
+        if (!stored) throw parameters.proposalMode() ? PolicyProposalReportBuilder.proposalNotFound()
+                : PolicyProposalReportBuilder.policyNotFound();
     }
 
     /** One file build; every failure ends the run FAILED with a code (the terminal transition is the audit row). */

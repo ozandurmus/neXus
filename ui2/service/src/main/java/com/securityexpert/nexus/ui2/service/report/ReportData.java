@@ -69,4 +69,12 @@ public interface ReportData {
     default CutoverImpactReportBuilder.Source cutoverImpact() {
         throw new IllegalStateException("Cutover assessments are unavailable; the assessment report cannot be built");
     }
+
+    /**
+     * The stored policy proposals and policy snapshot analyses for POL-01. Without a source the build fails closed: an
+     * absent source is never printed as "no findings".
+     */
+    default PolicyProposalReportBuilder.Source policyProposals() {
+        throw new IllegalStateException("Policy proposals are unavailable; the proposal report cannot be built");
+    }
 }

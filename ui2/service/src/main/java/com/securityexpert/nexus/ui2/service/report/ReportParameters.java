@@ -24,9 +24,21 @@ import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSummaryView;
  *
  * <p>ACI-01 (pre-cutover impact assessment) takes exactly one {@code assessmentId}, the opaque UUID of a stored cutover
  * assessment, and no date range, framework or zone matrix parameter. Every other template refuses it.</p>
+ *
+ * <p>POL-01 (Policy Insights cleanup and change proposal, Part R lane R-6) takes either one {@code proposalId} (the opaque
+ * UUID of a stored proposal) or one {@code policyId} with a {@code findingQueue} and an optional {@code unusedDays}
+ * (1..36500, default 180, PO Q-R1), and no date range, framework or zone matrix parameter. Every other template refuses
+ * the proposal id, the finding queue and the unused days (fail closed, like the ACI-01 assessment id).</p>
  */
 public record ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
-        boolean includeBlocksAppendix, String assessmentId, String licenseScope) {
+        boolean includeBlocksAppendix, String assessmentId, String licenseScope, String proposalId, String findingQueue,
+        Integer unusedDays) {
+
+    /** Every parameter but the POL-01 ones. */
+    public ReportParameters(LocalDate from, LocalDate to, String framework, String policyId, String outcome,
+            boolean includeBlocksAppendix, String assessmentId, String licenseScope) {
+        this(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope, null, null, null);
+    }
 
     /** The R1 parameters without any zone matrix parameter. */
     public ReportParameters(LocalDate from, LocalDate to, String framework) {
@@ -61,6 +73,16 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     /** The closed LIC-01 license scopes; {@link #DEFAULT_LICENSE_SCOPE} when omitted. */
     public static final List<String> LICENSE_SCOPES = List.of("EXPIRED", "EXPIRING_30", "EXPIRING_90", "ALL");
     public static final String DEFAULT_LICENSE_SCOPE = "EXPIRED";
+    /** The {@code parameters_json} keys of POL-01. */
+    public static final String PROPOSAL_ID = "proposal_id";
+    public static final String POLICY_ID = "policy_id";
+    public static final String FINDING_QUEUE = "finding_queue";
+    public static final String UNUSED_DAYS = "unused_days";
+    /** The closed POL-01 finding queues: the six Insights Action Queues and every insight of the policy. */
+    public static final List<String> FINDING_QUEUES = List.of("expired", "disabled", "shadowed", "unused", "broad", "reorder", "all");
+    /** PO Q-R1 (2026-12-07): the Unused queue defaults to 180 days. */
+    public static final int DEFAULT_UNUSED_DAYS = 180;
+    public static final int MAX_UNUSED_DAYS = 36500;
     private static final java.util.regex.Pattern UUID_SHAPE = java.util.regex.Pattern
             .compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
@@ -111,6 +133,22 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     public static ReportParameters parse(ReportTemplate template, String from, String to, String framework,
             String policyId, String outcome, Boolean includeBlocksAppendix, String assessmentId, String licenseScope,
             Instant now) {
+        return parse(template, from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, licenseScope,
+                null, null, null, now);
+    }
+
+    /**
+     * As above, with the POL-01 parameters: one {@code proposalId}, or {@code policyId} with a {@code findingQueue} and an
+     * optional {@code unusedDays} ({@code null}: 180). Only POL-01 accepts them; any other template refuses each of them with
+     * {@code INVALID_PARAMETER}. Whether the proposal or the policy is stored is decided by the report service
+     * ({@code PROPOSAL_NOT_FOUND}, {@code POLICY_NOT_FOUND}).
+     */
+    public static ReportParameters parse(ReportTemplate template, String from, String to, String framework,
+            String policyId, String outcome, Boolean includeBlocksAppendix, String assessmentId, String licenseScope,
+            String proposalId, String findingQueue, Integer unusedDays, Instant now) {
+        if (!template.policyProposalParameters() && (proposalId != null || findingQueue != null || unusedDays != null)) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no proposal id, finding queue or unused days");
+        }
         String scope = null;
         if (template.licenseScopeParameter()) {
             scope = licenseScope == null || licenseScope.isBlank() ? DEFAULT_LICENSE_SCOPE : licenseScope.strip();
@@ -133,6 +171,10 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
             if (!UUID_SHAPE.matcher(id).matches()) throw new Invalid("INVALID_ASSESSMENT_ID", "Assessment ids are opaque UUIDs");
             LocalDate today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
             return new ReportParameters(today, today, null, null, null, false, id);
+        }
+        if (template.policyProposalParameters()) {
+            return policyProposal(from, to, framework, policyId, outcome, includeBlocksAppendix, assessmentId, proposalId,
+                    findingQueue, unusedDays, now);
         }
         if (assessmentId != null) {
             throw new Invalid("INVALID_PARAMETER", "This report takes no assessment id");
@@ -170,6 +212,46 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
         return new ReportParameters(start, end, fw, query.policyId(), query.outcome(), appendix);
     }
 
+    /** POL-01: one stored proposal, or one policy with one finding queue; never a date range, framework or zone matrix parameter. */
+    private static ReportParameters policyProposal(String from, String to, String framework, String policyId, String outcome,
+            Boolean includeBlocksAppendix, String assessmentId, String proposalId, String findingQueue, Integer unusedDays,
+            Instant now) {
+        if (from != null && !from.isBlank() || to != null && !to.isBlank()) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no date range, only one proposal or one policy queue");
+        }
+        if (framework != null && !framework.isBlank()) throw new Invalid("INVALID_FRAMEWORK", "This report takes no framework");
+        if (outcome != null || Boolean.TRUE.equals(includeBlocksAppendix) || assessmentId != null) {
+            throw new Invalid("INVALID_PARAMETER", "This report takes no zone matrix or assessment parameter");
+        }
+        LocalDate today = now.atZone(JobWindowPolicy.ZONE_ID).toLocalDate();
+        String proposal = proposalId == null ? "" : proposalId.strip();
+        String policy = policyId == null ? "" : policyId.strip();
+        if (!proposal.isEmpty()) {
+            if (!policy.isEmpty() || findingQueue != null || unusedDays != null) {
+                throw new Invalid("INVALID_PARAMETER", "A proposal report takes no policy id, finding queue or unused days");
+            }
+            if (!UUID_SHAPE.matcher(proposal).matches()) throw new Invalid("INVALID_PROPOSAL_ID", "Proposal ids are opaque UUIDs");
+            return new ReportParameters(today, today, null, null, null, false, null, null, proposal, null, null);
+        }
+        if (proposalId != null) throw new Invalid("INVALID_PROPOSAL_ID", "Proposal ids are opaque UUIDs");
+        if (policy.isEmpty()) {
+            throw new Invalid("POLICY_REPORT_TARGET_REQUIRED", "This report needs one proposal id, or a policy id with a finding queue");
+        }
+        if (policy.length() > 200 || policy.chars().anyMatch(Character::isISOControl)) {
+            throw new Invalid("INVALID_POLICY_ID", "Policy ids are opaque identifiers");
+        }
+        String queue = findingQueue == null ? "" : findingQueue.strip();
+        if (!FINDING_QUEUES.contains(queue)) throw new Invalid("INVALID_FINDING_QUEUE", "Unknown finding queue");
+        int days = unusedDays == null ? DEFAULT_UNUSED_DAYS : unusedDays;
+        if (days < 1 || days > MAX_UNUSED_DAYS) throw new Invalid("INVALID_UNUSED_DAYS", "Unused days are 1 to " + MAX_UNUSED_DAYS);
+        return new ReportParameters(today, today, null, policy, null, false, null, null, null, queue, days);
+    }
+
+    /** True when this POL-01 run names one stored proposal (otherwise one policy queue). */
+    public boolean proposalMode() {
+        return proposalId != null;
+    }
+
     private static Optional<LocalDate> date(String value) {
         if (value == null || value.isBlank()) return Optional.empty();
         try {
@@ -192,6 +274,17 @@ public record ReportParameters(LocalDate from, LocalDate to, String framework, S
     /** Stable key order for {@code parameters_json} and every rendered header. */
     public Map<String, String> asMap() {
         Map<String, String> m = new LinkedHashMap<>();
+        // POL-01 is one stored proposal, or one policy queue as stored now: no date range is part of its run.
+        if (proposalId != null) {
+            m.put(PROPOSAL_ID, proposalId);
+            return m;
+        }
+        if (findingQueue != null) {
+            m.put(POLICY_ID, policyId);
+            m.put(FINDING_QUEUE, findingQueue);
+            m.put(UNUSED_DAYS, Integer.toString(unusedDays == null ? DEFAULT_UNUSED_DAYS : unusedDays));
+            return m;
+        }
         // ACI-01 is the stored assessment as it is: no date range is part of its run.
         if (assessmentId != null) {
             m.put(ASSESSMENT_ID, assessmentId);

@@ -63,6 +63,7 @@ public interface ReportBuilder {
             case ACI_01 -> new CutoverImpactReportBuilder();
             case ADM_01 -> new AdminAccountsReportBuilder();
             case LIC_01 -> new LicenseExpiryReportBuilder();
+            case POL_01 -> new PolicyProposalReportBuilder();
         };
     }
 

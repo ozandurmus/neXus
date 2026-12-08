@@ -12,7 +12,9 @@ import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
  * matrix evidence report ZM-01 (V277; ZONE_MATRIX_CONTRACT.md 7.3) and the pre-cutover impact assessment export ACI-01 (ACI segmentation
  * design 4.7; PO decision record 2026-11-14) and the administrator accounts report ADM-01 (V287; PO 2026-11-30,
  * docs/design/ADMIN_ACCOUNTS_REPORT_2026_11_30.md) and the standalone firewall licenses and expirations report LIC-01
- * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only). Nothing else is generatable
+ * (PO 2026-12-02; a {@code licenseScope} parameter, stored evidence only) and the Policy Insights cleanup and change proposal
+ * report POL-01 (V353; Policy Insights Part R lane R-6, PO 2026-12-07: PDF, CSV and XLSX; one stored proposal, or one queue
+ * of one policy). Nothing else is generatable
  * ({@code report_run.template_id} check). Each template names the read action of every underlying domain it uses
  * (contract "Masking and RBAC": generating a report also requires those reads). Module structure step 2
  * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4): those reads are also the template's source modules -- the
@@ -57,7 +59,12 @@ public enum ReportTemplate {
     LIC_01("LIC-01", "Firewall licenses and expirations", "Operations / Auditor",
             "Which licenses, subscriptions and support contracts of the firewalls are expired, and which expire within 30 "
                     + "or 90 days, per device and vendor, and which devices have no stored license evidence?",
-            List.of(ActionRegistry.DEVICE_READ), false);
+            List.of(ActionRegistry.DEVICE_READ), false),
+    POL_01("POL-01", "Policy Insights cleanup and change proposal", "Security / Change Board / Auditor",
+            "Which rules does one stored Policy Insights proposal (or one Insights queue of one policy) name, with which "
+                    + "finding, evidence grade and chosen option, how current is the stored policy snapshot behind it, and "
+                    + "what does the report not cover?",
+            List.of(ActionRegistry.POLICY_READ), false);
 
     private final String id;
     private final String title;
@@ -134,6 +141,14 @@ public enum ReportTemplate {
     /** True for the template that takes one stored cutover assessment id and no date range or framework. */
     public boolean assessmentParameter() {
         return this == ACI_01;
+    }
+
+    /**
+     * True for the template that takes one stored proposal id, or one policy id with a finding queue (POL-01), and no date
+     * range or framework.
+     */
+    public boolean policyProposalParameters() {
+        return this == POL_01;
     }
 
     /** Fail-closed lookup by the persisted id; an unknown id is empty, never a default template. */

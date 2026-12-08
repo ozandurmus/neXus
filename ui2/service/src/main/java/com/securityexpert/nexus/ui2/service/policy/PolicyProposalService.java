@@ -115,6 +115,40 @@ public class PolicyProposalService {
         return ok(detail(found.get(), true));
     }
 
+    /**
+     * POL-01 (Part R lane R-6): one stored proposal as the report reads it, unmasked: the {@link #get} body plus, on every
+     * reorder or merge item, {@code targetRule} (id, number and name of the target as the latest stored snapshot of the policy
+     * has it; absent when the snapshot, the rule or an unambiguous key is not there: the report then prints UNKNOWN). Empty when
+     * no proposal has this id. Read only; nothing is stored.
+     */
+    public Optional<Map<String, Object>> reportDetail(String proposalId) {
+        Optional<Proposal> found = load(proposalId);
+        if (found.isEmpty()) return Optional.empty();
+        Map<String, Object> view = detail(found.get(), true);
+        Optional<PolicySnapshot> latest = snapshots.find(found.get().header().policyId());
+        Snapshot index = latest.isPresent() ? Snapshot.of(latest.get()) : null;
+        List<?> items = (List<?>) view.get("items");
+        for (int i = 0; i < found.get().items().size(); i++) {
+            String targetKey = found.get().items().get(i).targetRuleKey();
+            if (targetKey == null || index == null || index.refusal != null) continue;
+            Located target = index.byKey.get(targetKey);
+            if (target == null || target.ambiguous()) continue;
+            Map<String, Object> row = new LinkedHashMap<>();
+            row.put("ruleId", target.rule().id());
+            row.put("number", target.rule().number());
+            row.put("name", target.rule().name());
+            @SuppressWarnings("unchecked")
+            Map<String, Object> item = (Map<String, Object>) items.get(i);
+            item.put("targetRule", row);
+        }
+        return Optional.of(view);
+    }
+
+    /** True when a proposal with this id is stored (existence only). */
+    public boolean proposalExists(String proposalId) {
+        return load(proposalId).isPresent();
+    }
+
     // --------------------------------------------------------------- writes
 
     /** A new DRAFT proposal of the policy, version-pinned to the latest stored snapshot. */

@@ -28,6 +28,7 @@ import {
   type OptionKind,
   type ParsedProposalDriftError,
 } from "./policyInsightActions";
+import { PolicyReportButtons } from "./PolicyReportButtons";
 
 const MAX_INLINE_PROPOSAL_ITEMS = 10;
 const MAX_INLINE_DRIFT_ITEMS = 5;
@@ -380,6 +381,12 @@ function ProposalActionsRow({
           </Button>
         )}
       </Stack>
+
+      {/* Lane R-6: the one-click POL-01 report of this stored proposal (PDF, CSV, Excel) with the Reports History link. */}
+      <Box sx={{ mt: 1 }} data-proposal-report={proposal.proposalId}>
+        <PolicyReportButtons scope={`proposal-${proposal.proposalId}`} label="Report of this proposal"
+          target={{ kind: "proposal", proposalId: proposal.proposalId, correlationId: proposal.correlationId }} />
+      </Box>
 
       {rejectOpen && isSubmitted && mayApprove && (
         <Box

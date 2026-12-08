@@ -1084,6 +1084,38 @@ public final class PolicyQueryService {
         body.put("insights", rows.stream().skip((long) page * 200).limit(200).map(this::insightRow).toList());
         return new PolicyResponse(body);
     }
+    /** The cap of the insight rows one POL-01 report lists; the rest is counted ({@code total}), never listed. */
+    public static final int REPORT_MAX_INSIGHTS = 5000;
+
+    /**
+     * POL-01 (Part R lane R-6): the stored facts of one policy for the report, unmasked, in the shape of {@link #insights}:
+     * {@code package} (name, source), {@code collectedAt}, {@code complete}, the package {@code counts}, the {@code notEvaluable}
+     * reasons, {@code total} (insights of {@code types}; every type when empty) and at most {@code cap} of them in the list's
+     * own order as {@code insights}. Another vendor answers {@code supported=false}, never an empty list. Built from the same
+     * cached analysis the Insights screen reads; nothing is stored and no device is contacted.
+     */
+    public Map<String, Object> reportFacts(PolicySnapshot snapshot, int days, Set<String> types, int cap) {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("vendor", snapshot.metadata().vendor());
+        Map<String, Object> pkg = new LinkedHashMap<>();
+        pkg.put("name", snapshot.metadata().name()); pkg.put("sourceId", snapshot.metadata().sourceId());
+        pkg.put("sourceName", snapshot.metadata().sourceName());
+        body.put("package", pkg);
+        if (!PolicyInsights.VENDORS.contains(snapshot.metadata().vendor())) { body.put("supported", false); return body; }
+        var report = insightReport(snapshot, days);
+        var rows = report.insights().stream().filter(i -> types.isEmpty() || types.contains(i.type())).toList();
+        body.put("supported", true); body.put("days", days); body.put("total", rows.size());
+        body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        body.put("counts", map(report.counts()));
+        body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
+        body.put("insights", rows.stream().limit(Math.max(0, cap)).map(this::insightRow).toList());
+        return body;
+    }
+    /** The screen route's projection of a report facts or proposal body for a masked view (the aiview projection). */
+    @SuppressWarnings("unchecked")
+    public Map<String, Object> maskedForReport(Map<String, Object> body) {
+        return (Map<String, Object>) PolicyPrivacy.mask(body, "", names, ips);
+    }
     /**
      * One insight with the rules and objects behind it, for the detail view; empty when the id is not one of this package's
      * insights. {@code objects} are the insight's own objects (I11, I12); {@code ruleObjects} are the objects the involved

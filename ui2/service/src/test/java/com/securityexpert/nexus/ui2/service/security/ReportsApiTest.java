@@ -167,15 +167,15 @@ class ReportsApiTest {
         // Module structure step 2 (contract section 4.4): every built-in role reads the catalogue; a session with no role
         // is refused. Each role sees only the templates whose domain reads it holds (its entitled modules).
         Map<String, List<String>> visible = new java.util.LinkedHashMap<>();
-        visible.put("synthetic-secadmin", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
-        visible.put("synthetic-viewer", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
-        visible.put("synthetic-aiview", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
+        visible.put("synthetic-secadmin", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01", "POL-01"));
+        visible.put("synthetic-viewer", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01", "POL-01"));
+        visible.put("synthetic-aiview", List.of("RPT-01", "RPT-02", "RPT-03", "RPT-05", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01", "POL-01"));
         visible.put("synthetic-operator", List.of("RPT-02", "RPT-05", "RPT-17", "ADM-01", "LIC-01"));
         visible.put("synthetic-opadmin", List.of("RPT-02", "RPT-05", "RPT-17", "ADM-01", "LIC-01"));
         visible.put("synthetic-onboarding", List.of("RPT-02", "RPT-17", "ADM-01", "LIC-01"));
-        visible.put("synthetic-compliance", List.of("RPT-02", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01"));
+        visible.put("synthetic-compliance", List.of("RPT-02", "RPT-17", "ZM-01", "ACI-01", "ADM-01", "LIC-01", "POL-01"));
         visible.put("synthetic-backup", List.of("RPT-03"));
-        visible.put("synthetic-policy", List.of("ZM-01", "ACI-01"));
+        visible.put("synthetic-policy", List.of("ZM-01", "ACI-01", "POL-01"));
         for (var entry : visible.entrySet()) {
             JsonNode catalogue = jsonOf(mvc.perform(read(BASE + "/catalogue", entry.getKey())).andExpect(status().isOk()).andReturn());
             List<String> ids = new java.util.ArrayList<>();
@@ -191,7 +191,7 @@ class ReportsApiTest {
         JsonNode aiview = jsonOf(mvc.perform(read(BASE + "/catalogue", "synthetic-aiview")).andReturn());
         assertTrue(aiview.path("permissions").path("masked").asBoolean());
         assertFalse(aiview.path("permissions").path("raw_view").asBoolean());
-        assertEquals(9, aiview.path("templates").size());
+        assertEquals(10, aiview.path("templates").size());
         JsonNode zm01 = aiview.path("templates").get(5);
         assertEquals("ZM-01", zm01.path("template_id").asText());
         assertEquals("[\"PDF\",\"CSV\"]", zm01.path("formats").toString(), "ZM-01 is CSV and PDF only (contract 7.3)");

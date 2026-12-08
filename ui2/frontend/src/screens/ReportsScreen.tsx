@@ -47,6 +47,10 @@ export function reportError(err: unknown): string {
 /** What a failed run's closed error code means for the user (the code itself stays visible). */
 export function reportRunErrorText(code: string | null | undefined): { readonly label: string; readonly hint: string } | null {
   switch (code) {
+    case "PROPOSAL_NOT_FOUND":
+      return { label: "Proposal not found", hint: "No stored proposal has that id; it may belong to another environment." };
+    case "POLICY_NOT_FOUND":
+      return { label: "Policy snapshot not found", hint: "No stored policy snapshot has that id." };
     case "STORE_QUOTA_EXCEEDED":
       return {
         label: "Report store quota exceeded",
@@ -94,6 +98,14 @@ const LICENSE_SCOPE_LABELS: Readonly<Record<string, string>> = {
   ALL: "All stored licenses",
 };
 const LICENSE_SCOPES = ["EXPIRED", "EXPIRING_30", "EXPIRING_90", "ALL"];
+
+/** POL-01 (Policy Insights Part R lane R-6): the finding queues the server accepts, and the proposal id shape. */
+const POLICY_QUEUES: readonly { readonly id: string; readonly label: string }[] = [
+  { id: "expired", label: "Expired" }, { id: "disabled", label: "Disabled" }, { id: "shadowed", label: "Shadowed" },
+  { id: "unused", label: "Unused" }, { id: "broad", label: "Broad" }, { id: "reorder", label: "Reorder and merge" },
+  { id: "all", label: "All insights" },
+];
+const PROPOSAL_ID = RUN_ID;
 
 export function ReportsScreen() {
   const catalogue = useFetchOnMount(getReportCatalogue, reportError);
@@ -156,10 +168,14 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   const [framework, setFramework] = useState("ALL");
   const [projection, setProjection] = useState<ReportProjection>("MASKED");
   const [assessmentId, setAssessmentId] = useState(() => urlParam("assessment_id") ?? "");
-  const [policyId, setPolicyId] = useState("");
+  const [policyId, setPolicyId] = useState(() => urlParam("policy_id") ?? "");
   const [outcome, setOutcome] = useState("");
   const [appendix, setAppendix] = useState(false);
   const [licenseScope, setLicenseScope] = useState("EXPIRED");
+  // POL-01: one stored proposal id, or a policy id with a finding queue and the unused window (links from Policy > Insights prefill them).
+  const [proposalId, setProposalId] = useState(() => urlParam("proposal_id") ?? "");
+  const [findingQueue, setFindingQueue] = useState(() => urlParam("finding_queue") ?? "unused");
+  const [unusedDays, setUnusedDays] = useState(() => urlParam("unused_days") ?? "180");
   const [doc, setDoc] = useState<ReportDocumentView | null>(null);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
@@ -185,10 +201,20 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
   // ACI-01 only: one stored assessment id instead of a date range; the server refuses either on the other kind of template.
   const byAssessment = card.assessment_parameter === true;
   const assessmentValid = ASSESSMENT_ID.test(assessmentId.trim());
+  // POL-01 only: one proposal, or a policy queue; no date range (the server refuses every other combination).
+  const byPolicy = card.policy_proposal_parameters === true;
+  const proposalValid = PROPOSAL_ID.test(proposalId.trim());
+  const policyValid = policyId.trim() !== "" && POLICY_QUEUES.some(q => q.id === findingQueue)
+    && Number.isInteger(Number(unusedDays)) && Number(unusedDays) >= 1 && Number(unusedDays) <= 36500;
+  const policyTargetValid = proposalId.trim() !== "" ? proposalValid : policyValid;
+  const policyKeys = (): Partial<ReportRequest> => proposalId.trim() !== "" ? { proposal_id: proposalId.trim() } : {
+    policy_id: policyId.trim(), finding_queue: findingQueue, unused_days: Number(unusedDays),
+  };
   const request = (format?: ReportFormat): ReportRequest => ({
-    template_id: card.template_id, ...(byAssessment ? { assessment_id: assessmentId.trim() } : { from, to }),
+    template_id: card.template_id,
+    ...(byAssessment ? { assessment_id: assessmentId.trim() } : byPolicy ? policyKeys() : { from, to }),
     projection: effectiveProjection,
-    ...(card.framework_parameter ? { framework } : {}), ...zoneMatrixKeys(), ...(format ? { format } : {}),
+    ...(card.framework_parameter ? { framework } : {}), ...(byPolicy ? {} : zoneMatrixKeys()), ...(format ? { format } : {}),
     // LIC-01 only: the server refuses a license scope on every other template.
     ...(card.license_scope_parameter ? { license_scope: licenseScope } : {}),
   });
@@ -227,7 +253,24 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
               error={assessmentId.trim() !== "" && !assessmentValid} sx={{ minWidth: 340 }}
               helperText="The id of one stored cutover assessment (Cutover screen, or cutover-assessment in the CLI)."
               inputProps={{ "data-assessment-id": true }} />
-          : <>
+          : byPolicy
+            ? <>
+                <TextField label="Proposal id" size="small" value={proposalId} onChange={e => setProposalId(e.target.value)}
+                  error={proposalId.trim() !== "" && !proposalValid} sx={{ minWidth: 340 }}
+                  helperText="One stored proposal (Policy > Insights > Saved proposals); leave empty to report a policy queue instead."
+                  inputProps={{ "data-proposal-id": true }} />
+                {proposalId.trim() === "" && <>
+                  <TextField label="Policy id" size="small" value={policyId} onChange={e => setPolicyId(e.target.value)}
+                    error={policyId.trim() === ""} sx={{ minWidth: 260 }} inputProps={{ "data-policy-id": true }} />
+                  <TextField label="Finding queue" select size="small" value={findingQueue} onChange={e => setFindingQueue(e.target.value)} sx={{ minWidth: 190 }}>
+                    {POLICY_QUEUES.map(q => <MenuItem key={q.id} value={q.id}>{q.label}</MenuItem>)}
+                  </TextField>
+                  <TextField label="Unused window (days)" type="number" size="small" value={unusedDays} onChange={e => setUnusedDays(e.target.value)}
+                    error={!Number.isInteger(Number(unusedDays)) || Number(unusedDays) < 1 || Number(unusedDays) > 36500}
+                    inputProps={{ min: 1, max: 36500 }} sx={{ width: 190 }} />
+                </>}
+              </>
+            : <>
               <TextField label="From" type="date" size="small" value={from} onChange={e => setFrom(e.target.value)} InputLabelProps={{ shrink: true }} />
               <TextField label="To" type="date" size="small" value={to} onChange={e => setTo(e.target.value)} InputLabelProps={{ shrink: true }} />
             </>}
@@ -249,9 +292,9 @@ function RunPanel({ catalogue, error, template, onTemplate, onGenerated }: {
         outcome={outcome} onOutcome={setOutcome} appendix={appendix && appendixAllowed} onAppendix={setAppendix}
         appendixAllowed={appendixAllowed} rawAllowed={rawAllowed} />}
       <Stack direction="row" spacing={1} sx={{ flexWrap: "wrap", gap: 1 }}>
-        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid)}
+        <M3Button emphasis="filled" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid)}
           onClick={runPreview}>Preview</M3Button>
-        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid)}
+        {card.formats.map(f => <M3Button key={f} emphasis="tonal" disabled={busy || card.missing_reads.length > 0 || (byAssessment && !assessmentValid) || (byPolicy && !policyTargetValid)}
           onClick={() => runGenerate(f)}>Generate {f}</M3Button>)}
       </Stack>
       {card.missing_reads.length > 0 && <Alert severity="warning">This report needs read access to: {card.missing_reads.join(", ")}</Alert>}
