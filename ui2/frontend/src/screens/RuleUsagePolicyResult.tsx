@@ -1,8 +1,10 @@
 import { useCallback, useMemo, useState, type ReactNode } from "react";
-import { Alert, Box, Button, Drawer, Stack, TextField, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
+import { Alert, Box, Button, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 
 import type { OfflineAnalysisResult, OfflineRule, RuleObjectDimension } from "../auth/adminApi";
 import { DataTable, sortColumnsOf, type DataColumn } from "../shell/DataTable";
+import { DetailDrawer, useDrawerItem } from "../shell/DetailDrawer";
+import { FilterToolbar, type ToolbarFilter } from "../shell/FilterToolbar";
 import { useTableSort } from "../shell/tableSort";
 import { formatStamp } from "../shell/time";
 import { m3 } from "../theme/m3Theme";
@@ -172,7 +174,7 @@ function ResultHeader({ result, policyName }: { readonly result: OfflineAnalysis
 }
 
 /** One rule's objects, cell by cell, with what the analysis knows about the rule's traffic. */
-function RuleDetail({ row, result, openRule, onClose }: { readonly row: PolicyRuleRow; readonly result: OfflineAnalysisResult; readonly openRule: (id: string) => void; readonly onClose: () => void }) {
+function RuleDetail({ row, result }: { readonly row: PolicyRuleRow; readonly result: OfflineAnalysisResult }) {
   const [show, setShow] = useState<"all" | "notSeen">("all");
   const { rule } = row;
   const usage = Array.isArray(rule.objectUsage) ? rule.objectUsage : null;
@@ -180,13 +182,7 @@ function RuleDetail({ row, result, openRule, onClose }: { readonly row: PolicyRu
   const ruleReasons = (rule.unknownStats ?? []).filter((s) => (s.count ?? 0) > 0);
   const objectReasons = (rule.objectUnknownReasons ?? []).filter((s) => (s.count ?? 0) > 0);
   const unseen = rule.unseenMembers ?? [];
-  const title = `Rule ${rule.number} · ${rule.name || "Unnamed rule"}`;
-  return <Box role="dialog" aria-label={`${title} objects`} data-rule-detail={rule.ruleId} sx={{ p: 2.5 }}>
-    <Stack direction="row" gap={1} alignItems="baseline" flexWrap="wrap">
-      <Typography variant="h6" component="h2" sx={{ flex: 1, minWidth: 0, overflowWrap: "anywhere" }}>{title}</Typography>
-      <Button size="small" onClick={() => openRule(rule.ruleId)}>Open rule in Policy</Button>
-      <Button size="small" onClick={onClose}>Close</Button>
-    </Stack>
+  return <Box data-rule-detail={rule.ruleId}>
     <Typography data-fact="rule-header">Section {rule.sectionName || "UNKNOWN"} · Action {rule.action || "UNKNOWN"}</Typography>
     <Stack component="dl" direction="row" flexWrap="wrap" gap={3} aria-label="This rule in the uploaded period" sx={{ my: 2 }}>
       <Fact fact="rule-flows" label="Flows attributed to this rule" value={countText(rule.flowCount)} />
@@ -239,7 +235,8 @@ export function RuleUsagePolicyResult({ result, policyName = "", openRule, onDel
   readonly onExportAll?: () => void; readonly busy?: boolean;
 }) {
   const [search, setSearch] = useState(""), [shown, setShown] = useState<"all" | "notSeen">("all");
-  const [offset, setOffset] = useState(0), [idleOffset, setIdleOffset] = useState(0), [open, setOpen] = useState<string | null>(null);
+  const [offset, setOffset] = useState(0), [idleOffset, setIdleOffset] = useState(0);
+  const { id: open, open: setOpen, close: closeDetail } = useDrawerItem("usage_rule");
   const all = useMemo(() => (result.rules ?? []).map(policyRuleRow), [result.rules]);
   const term = search.trim().toLowerCase();
   const found = useMemo(() => all.filter((row) => matches(row.rule, term)), [all, term]);
@@ -280,22 +277,24 @@ export function RuleUsagePolicyResult({ result, policyName = "", openRule, onDel
   const idleOrdered = useMemo(() => idleSort.apply(idle), [idleSort, idle]);
   const at = Math.min(offset, Math.max(0, Math.floor((ordered.length - 1) / PAGE) * PAGE));
   const idleAt = Math.min(idleOffset, Math.max(0, Math.floor((idleOrdered.length - 1) / PAGE) * PAGE));
+  const applySearch = useCallback((value: string) => { setSearch(value); setOffset(0); setIdleOffset(0); }, []);
+  const toolbarFilters = useMemo<ToolbarFilter[]>(() => [{
+    id: "shown", label: "Show", kind: "chips", value: shown, defaultValue: "all",
+    options: [{ value: "all", label: "All with traffic" }, { value: "notSeen", label: "With objects not seen" }],
+    onChange: (value) => { setShown(value === "notSeen" ? "notSeen" : "all"); setOffset(0); },
+  }], [shown]);
   const detail = open ? all.find((row) => row.rule.ruleId === open) ?? null : null;
   const withTraffic = all.filter((row) => row.rule.flowCount > 0).length;
   const withNotSeen = all.filter((row) => row.rule.flowCount > 0 && (row.notSeen ?? 0) > 0).length;
   return <Box role="region" aria-label="Whole policy result" data-result-mode="WHOLE_POLICY">
     <ResultHeader result={result} policyName={policyName} />
-    <Stack direction="row" gap={1.5} flexWrap="wrap" alignItems="center" sx={{ mt: 2, mb: 1 }}>
-      <TextField size="small" label="Search rules" placeholder="Number, name or section" value={search} sx={{ minWidth: 260 }}
-        onChange={(e) => { setSearch(e.target.value); setOffset(0); setIdleOffset(0); }} />
-      <ToggleButtonGroup exclusive size="small" value={shown} aria-label="Rules shown" onChange={(_e, value: "all" | "notSeen" | null) => { if (value) { setShown(value); setOffset(0); } }}>
-        <ToggleButton value="all">All with traffic</ToggleButton>
-        <ToggleButton value="notSeen">With objects not seen</ToggleButton>
-      </ToggleButtonGroup>
-      <Button onClick={() => downloadText("rule-object-usage-rules.csv", `﻿${policyRulesCsv(result, policyName)}`)} disabled={all.length === 0}>Export rule table CSV</Button>
-      {onExportAll && <Button onClick={onExportAll}>Export every figure CSV</Button>}
-      {onDelete && <Button disabled={busy} color="error" onClick={onDelete}>Delete stored analysis</Button>}
-    </Stack>
+    <FilterToolbar ariaLabel="Rule filters" search={{ label: "Search rules", placeholder: "Number, name or section", value: search, onChange: applySearch }} filters={toolbarFilters}
+      onClearAll={() => { applySearch(""); setShown("all"); setOffset(0); }}
+      trailing={<>
+        <Button onClick={() => downloadText("rule-object-usage-rules.csv", `\ufeff${policyRulesCsv(result, policyName)}`)} disabled={all.length === 0}>Export rule table CSV</Button>
+        {onExportAll && <Button onClick={onExportAll}>Export every figure CSV</Button>}
+        {onDelete && <Button disabled={busy} color="error" onClick={onDelete}>Delete stored analysis</Button>}
+      </>} />
     <Typography variant="body2" data-fact="rule-counts" sx={{ mb: 1 }}>
       {counted(withTraffic, "rule")} carried traffic in this period, {countText(withNotSeen)} of them with objects that were never seen. {counted(all.length - withTraffic, "rule")} carried none. Choose a rule to see its objects.
     </Typography>
@@ -310,8 +309,9 @@ export function RuleUsagePolicyResult({ result, policyName = "", openRule, onDel
         onRowClick={(row) => setOpen(row.rule.ruleId)} selectedKey={open} emptyText={term ? "No rule without traffic matches the search." : "Every rule of this policy carried traffic in the uploaded period."}
         page={{ offset: idleAt, size: PAGE, total: idleOrdered.length, onPage: setIdleOffset, noun: "rules" }} />
     </Box>
-    <Drawer anchor="right" open={detail !== null} onClose={() => setOpen(null)} PaperProps={{ sx: { width: { xs: "100%", md: 760 }, bgcolor: m3.surface } }}>
-      {detail && <RuleDetail key={detail.rule.ruleId} row={detail} result={result} openRule={openRule} onClose={() => setOpen(null)} />}
-    </Drawer>
+    <DetailDrawer open={detail !== null} onClose={closeDetail} width="triage" title={detail ? `Rule ${detail.rule.number} · ${detail.rule.name || "Unnamed rule"}` : ""}
+      actions={detail ? <Button size="small" onClick={() => openRule(detail.rule.ruleId)}>Open rule in Policy</Button> : undefined}>
+      {detail && <RuleDetail key={detail.rule.ruleId} row={detail} result={result} />}
+    </DetailDrawer>
   </Box>;
 }
