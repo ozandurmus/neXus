@@ -633,8 +633,10 @@ class NexusSessionCliTest {
             cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
             assertEquals(0, cli.run(new String[] {"changes"}));
             assertEquals(0, cli.run(new String[] {"changes", "from=2026-10-16T00:00:00Z", "kinds=USER,DEVICE_EVENT", "vendor=palo_alto", "limit=20"}));
+            assertEquals(0, cli.run(new String[] {"changes", "actor=unknown"}));
             assertEquals(java.util.List.of("GET /api/v2/changes/feed",
-                    "GET /api/v2/changes/feed?from=2026-10-16T00%3A00%3A00Z&kinds=USER%2CDEVICE_EVENT&vendor=palo_alto&limit=20"), calls);
+                    "GET /api/v2/changes/feed?from=2026-10-16T00%3A00%3A00Z&kinds=USER%2CDEVICE_EVENT&vendor=palo_alto&limit=20",
+                    "GET /api/v2/changes/feed?actor=unknown"), calls);
         } finally {
             server.stop(0);
         }

@@ -26,6 +26,8 @@ export interface ChangeFeedCsvEnvelope {
   readonly incompleteReason?: string | null;
   /** The coverage list of the first page; a source that is not read is named in the file. */
   readonly coverage?: readonly ChangeFeedCoverage[];
+  /** The actor filter the server applied (`unknown`, `known`); the file then says it lists user changes of that kind only. */
+  readonly actor?: string | null;
 }
 
 const COLUMNS = [
@@ -62,6 +64,7 @@ export function buildChangeFeedCsv(events: readonly ChangeFeedEvent[], envelope:
   for (const c of envelope.coverage ?? []) {
     if (c.state !== "OK") rows.push(noteRow(`COVERAGE: ${sourceLabel(c.source)} ${coverageWord(c.state)}`, context));
   }
+  if (envelope.actor) rows.push(noteRow(`FILTER: actor ${envelope.actor}; user changes only, not a count of all changes`, context));
   if (envelope.incompleteReason) rows.push(noteRow(`INCOMPLETE: ${envelope.incompleteReason}`, context));
   return toCsv(rows);
 }
@@ -114,6 +117,6 @@ export async function collectChangeFeedExport(
   return {
     events,
     envelope: { rangeFrom: head.range_start ?? null, rangeTo: head.range_end ?? null, masked: typeof head.masked === "boolean" ? head.masked : null,
-      incompleteReason: open ? EXPORT_INCOMPLETE_REASON : null, coverage: head.coverage },
+      incompleteReason: open ? EXPORT_INCOMPLETE_REASON : null, coverage: head.coverage, actor: head.actor ?? null },
   };
 }

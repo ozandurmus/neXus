@@ -39,7 +39,7 @@ class ChangeFeedEventTriggerSummaryTest {
         summary.put("active_sources_count", 2);
         when(eventTrigger.changeFeedSummary()).thenReturn(summary);
         var controller = new ChangeFeedController(feed(), new ActionRegistry(), mock(RbacEvaluator.class), eventTrigger);
-        var body = controller.feed("", "", "", "", "", "", 0, new MockHttpServletRequest()).getBody().body();
+        var body = controller.feed("", "", "", "", "", "", 0, "", new MockHttpServletRequest()).getBody().body();
         assertEquals(List.of("events"), body.keySet().stream().filter(k -> !k.equals("event_trigger_summary")).toList());
         assertEquals(summary, body.get("event_trigger_summary"));
         assertEquals(List.of("enabled", "halted", "active_sources_count"),
@@ -49,7 +49,7 @@ class ChangeFeedEventTriggerSummaryTest {
     @Test
     void withoutTheStatusServiceTheSummaryIsUnknownNotEnabled() {
         var controller = new ChangeFeedController(feed(), new ActionRegistry(), mock(RbacEvaluator.class));
-        var summary = (Map<?, ?>) controller.feed("", "", "", "", "", "", 0, new MockHttpServletRequest()).getBody().body()
+        var summary = (Map<?, ?>) controller.feed("", "", "", "", "", "", 0, "", new MockHttpServletRequest()).getBody().body()
                 .get("event_trigger_summary");
         Map<String, Object> unknown = new LinkedHashMap<>();
         unknown.put("enabled", null);
