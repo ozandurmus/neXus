@@ -29,9 +29,10 @@ class GlobalSearchControllerTest {
     }
 
     @Test
-    void readActionHasTheSameRoleAsConfigurationText() {
+    void theReadActionAdmitsEveryBuiltInRole() {
+        // Module structure step 2 (contract section 4.4): every role searches; the service keeps each to its modules.
         var actions = new ActionRegistry();
-        assertEquals(actions.find(ActionRegistry.DEVICE_CONFIGURATION_TEXT_READ).orElseThrow().requiredRoleToken(),
-                actions.find(ActionRegistry.GLOBAL_SEARCH_READ).orElseThrow().requiredRoleToken());
+        assertEquals(java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.values()),
+                actions.find(ActionRegistry.GLOBAL_SEARCH_READ).orElseThrow().requiredRoleTokens());
     }
 }

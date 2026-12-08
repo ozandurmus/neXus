@@ -18,6 +18,8 @@ export * from "../modules/configuration/api";
 export * from "../modules/compliance/api";
 export * from "../modules/operations/api";
 export * from "../modules/tools/api";
+export * from "../modules/sanitizer/api";
+export * from "../modules/reporting/api";
 export * from "../modules/platform-shared/api";
 export * from "./lifecycleApi";
 export * from "./packetAnalysisApi";

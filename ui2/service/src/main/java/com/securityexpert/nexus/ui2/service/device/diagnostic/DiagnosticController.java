@@ -137,9 +137,21 @@ public final class DiagnosticController {
                 java.time.Instant.now()).outcome() == AuthzOutcome.PERMITTED;
     }
 
+    /**
+     * Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4 row 8): the diagnostic reads belong to
+     * every role {@code fmg_diagnostic_read} admits (security_admin, operation_admin, operator, viewer, and aiview with the
+     * masked projection); running a diagnostic stays security_admin or aiview ({@code canExecute}).
+     */
+    private boolean holdsDiagnosticRead(HttpServletRequest request) {
+        String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        return actor != null && rbac.evaluateAny(actor,
+                com.securityexpert.nexus.ui2.service.security.ActionRegistry.OPERATIONS_READ_ROLES,
+                java.time.Instant.now()).outcome() == AuthzOutcome.PERMITTED;
+    }
+
     private void requireReadAccess(HttpServletRequest request) {
         if (request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE) == null
-                || (!isMasked(request) && !isAdministrator(request))) {
+                || (!isMasked(request) && !isAdministrator(request) && !holdsDiagnosticRead(request))) {
             throw new ResponseStatusException(HttpStatus.FORBIDDEN, "DIAGNOSTIC_ACCESS_REQUIRED");
         }
     }

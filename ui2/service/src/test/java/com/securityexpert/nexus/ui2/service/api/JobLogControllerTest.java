@@ -35,7 +35,7 @@ class JobLogControllerTest {
                 null, Instant.parse("2026-09-27T10:00:00Z"), null, null, true);
         var absent = new JobEvent("job-no-transcript", "backup", "device-synthetic", null, "COMPLETED", null,
                 null, Instant.parse("2026-09-27T10:00:00Z"), null, null, false);
-        when(jobs.query(any())).thenReturn(new JobPage(List.of(existing, absent), 1, 50, 2));
+        when(jobs.query(any(), any())).thenReturn(new JobPage(List.of(existing, absent), 1, 50, 2));
         for (String actor : List.of("viewer-only", "replay-viewer", "backup-admin", "security-admin")) {
             boolean granted = actor.endsWith("admin");
             when(rbac.evaluateAny(eq(actor), anySet(), any())).thenReturn(new RbacEvaluator.Decision(
@@ -61,9 +61,9 @@ class JobLogControllerTest {
         var rbac = mock(RbacEvaluator.class);
         var controller = new JobLogController(jobs, mock(PrivacyMaskingResponseBodyAdvice.class),
                 new ActionRegistry(), rbac);
-        when(jobs.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
-        when(jobs.exportCsv(any())).thenReturn("");
-        when(jobs.exportRows(any())).thenReturn(List.of());
+        when(jobs.query(any(), any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        when(jobs.exportCsv(any(), any())).thenReturn("");
+        when(jobs.exportRows(any(), any())).thenReturn(List.of());
         var request = new MockHttpServletRequest();
 
         org.junit.jupiter.api.Assertions.assertEquals(400,
@@ -91,7 +91,7 @@ class JobLogControllerTest {
                 new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(key));
         var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
         Instant at = Instant.parse("2026-11-05T10:00:00Z");
-        when(jobs.exportRows(any())).thenReturn(List.of(
+        when(jobs.exportRows(any(), any())).thenReturn(List.of(
                 new JobEvent("j-cls", "pan_failover_readiness", "dev-1", "csv-raw-cluster-zulu", "COMPLETED", "READY",
                         null, at, null, null, false, null, "cluster", "csv-raw-cluster-zulu"),
                 new JobEvent("j-dom", "cp_policy_collect", "mgr-1", "csv-raw-domain-yankee", "COMPLETED", "SUCCESS",
@@ -116,7 +116,7 @@ class JobLogControllerTest {
         assertTrue(csv.contains("CLS-"), csv);
         assertTrue(csv.contains("DOM-"), csv);
         assertTrue(csv.lines().count() == 6, csv);
-        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).exportCsv(any());
+        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).exportCsv(any(), any());
     }
 
     @Test
@@ -124,7 +124,7 @@ class JobLogControllerTest {
         var jobs = mock(JobLogQueryService.class);
         var masking = mock(PrivacyMaskingResponseBodyAdvice.class);
         var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
-        when(jobs.exportCsv(any())).thenReturn("job_id\r\n");
+        when(jobs.exportCsv(any(), any())).thenReturn("job_id\r\n");
 
         var response = controller.exportCsv(null, null, null, null, null, null, null, null, new MockHttpServletRequest());
 
@@ -140,8 +140,8 @@ class JobLogControllerTest {
         var masking = mock(PrivacyMaskingResponseBodyAdvice.class);
         when(masking.maskObject(any(), any())).thenAnswer(invocation -> invocation.getArgument(0));
         var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
-        when(jobs.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
-        when(jobs.exportRows(any())).thenReturn(List.of());
+        when(jobs.query(any(), any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        when(jobs.exportRows(any(), any())).thenReturn(List.of());
         var replay = new MockHttpServletRequest();
         replay.setAttribute(GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE, true);
 
@@ -160,21 +160,21 @@ class JobLogControllerTest {
         org.junit.jupiter.api.Assertions.assertEquals(200,
                 controller.listJobs(null, null, null, null, null, "edge", 1, 50, "state", "asc", replay).getStatusCode().value());
         controller.exportCsv(null, null, null, null, null, "edge", null, null, replay);
-        org.mockito.Mockito.verify(jobs).query(captor.capture());
+        org.mockito.Mockito.verify(jobs).query(captor.capture(), any());
         assertTrue(captor.getValue().masked());
         var exportCaptor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
-        org.mockito.Mockito.verify(jobs).exportRows(exportCaptor.capture());
+        org.mockito.Mockito.verify(jobs).exportRows(exportCaptor.capture(), any());
         assertTrue(exportCaptor.getValue().masked());
 
         // Not masked: the target sort stays, and the query is not marked.
         var other = mock(JobLogQueryService.class);
-        when(other.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        when(other.query(any(), any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
         var unmasked = new JobLogController(other, mock(PrivacyMaskingResponseBodyAdvice.class), new ActionRegistry(),
                 mock(RbacEvaluator.class));
         org.junit.jupiter.api.Assertions.assertEquals(200, unmasked.listJobs(null, null, null, null, null, null, 1, 50,
                 "device", "asc", new MockHttpServletRequest()).getStatusCode().value());
         var plainCaptor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
-        org.mockito.Mockito.verify(other).query(plainCaptor.capture());
+        org.mockito.Mockito.verify(other).query(plainCaptor.capture(), any());
         assertFalse(plainCaptor.getValue().masked());
     }
 
@@ -188,7 +188,7 @@ class JobLogControllerTest {
                 null, Instant.parse("2026-11-14T02:00:00Z"), null, null, true);
         var absent = new JobEvent("job-d2", "pan_device_state_backup", "d2", null, "FAILED", null,
                 "Synthetic failure", Instant.parse("2026-11-14T02:01:00Z"), null, null, false);
-        when(jobs.latestPerDevice(any())).thenReturn(
+        when(jobs.latestPerDevice(any(), any())).thenReturn(
                 new JobPage(List.of(existing, absent), 1, JobLogQueryService.MAX_LATEST_PER_DEVICE_ROWS, 2));
 
         for (String actor : List.of("viewer-only", "replay-viewer", "backup-admin", "security-admin")) {
@@ -205,7 +205,7 @@ class JobLogControllerTest {
             else assertFalse(page.items().get(0).hasTranscript(), actor);
             assertFalse(page.items().get(1).hasTranscript(), actor);
         }
-        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).query(any());
+        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).query(any(), any());
     }
 
     @Test
@@ -213,16 +213,16 @@ class JobLogControllerTest {
         var jobs = mock(JobLogQueryService.class);
         var masking = mock(PrivacyMaskingResponseBodyAdvice.class);
         var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
-        when(jobs.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
-        when(jobs.exportCsv(any())).thenReturn("");
-        when(jobs.exportRows(any())).thenReturn(List.of());
+        when(jobs.query(any(), any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        when(jobs.exportCsv(any(), any())).thenReturn("");
+        when(jobs.exportRows(any(), any())).thenReturn(List.of());
         var request = new MockHttpServletRequest();
 
         // A valid id, even an unknown one, is a normal page (never 404) and reaches the query as given.
         org.junit.jupiter.api.Assertions.assertEquals(200, controller.listJobs("failed", null, null, "2026-11-20T10:00:00Z",
                 null, null, 1, 50, null, null, false, "script-synthetic-1", request).getStatusCode().value());
         var captor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
-        org.mockito.Mockito.verify(jobs).query(captor.capture());
+        org.mockito.Mockito.verify(jobs).query(captor.capture(), any());
         org.junit.jupiter.api.Assertions.assertEquals(Optional.of("script-synthetic-1"), captor.getValue().scriptId());
         org.junit.jupiter.api.Assertions.assertEquals(Optional.of("failed"), captor.getValue().state());
         assertTrue(captor.getValue().since().isPresent());
@@ -234,14 +234,14 @@ class JobLogControllerTest {
             org.junit.jupiter.api.Assertions.assertEquals(400, controller.exportCsv(null, null, null, null, null, null,
                     null, null, bad, request).getStatusCode().value(), bad);
         }
-        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.times(1)).query(any());
-        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).exportCsv(any());
+        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.times(1)).query(any(), any());
+        org.mockito.Mockito.verify(jobs, org.mockito.Mockito.never()).exportCsv(any(), any());
 
         // The export takes the same filter.
         org.junit.jupiter.api.Assertions.assertEquals(200, controller.exportCsv(null, null, null, null, null, null, null,
                 null, "script-synthetic-1", request).getStatusCode().value());
         var exportCaptor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
-        org.mockito.Mockito.verify(jobs).exportCsv(exportCaptor.capture());
+        org.mockito.Mockito.verify(jobs).exportCsv(exportCaptor.capture(), any());
         org.junit.jupiter.api.Assertions.assertEquals(Optional.of("script-synthetic-1"), exportCaptor.getValue().scriptId());
     }
 
@@ -254,7 +254,7 @@ class JobLogControllerTest {
                 new com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer(key));
         var controller = new JobLogController(jobs, masking, new ActionRegistry(), mock(RbacEvaluator.class));
         Instant at = Instant.parse("2026-11-20T10:00:00Z");
-        when(jobs.exportRows(any())).thenReturn(List.of(
+        when(jobs.exportRows(any(), any())).thenReturn(List.of(
                 new JobEvent("j-scr", "script_run", null, "script-raw-name-quebec", "COMPLETED", "SUCCESS", null, at,
                         null, null, false, null, "script", "script-synthetic-1@1")));
         var replay = new MockHttpServletRequest();
@@ -267,12 +267,12 @@ class JobLogControllerTest {
         assertFalse(csv.contains("script-raw-name-quebec"), "raw script name reached the aiview CSV: " + csv);
         assertFalse(csv.contains("script-synthetic-1"), "the filter value is not echoed: " + csv);
         var captor = org.mockito.ArgumentCaptor.forClass(JobLogQueryService.JobQuery.class);
-        org.mockito.Mockito.verify(jobs).exportRows(captor.capture());
+        org.mockito.Mockito.verify(jobs).exportRows(captor.capture(), any());
         assertTrue(captor.getValue().masked());
         org.junit.jupiter.api.Assertions.assertEquals(Optional.of("script-synthetic-1"), captor.getValue().scriptId());
 
         // The JSON page for aiview: the same masked page object, the request filter is not part of its fields.
-        when(jobs.query(any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
+        when(jobs.query(any(), any())).thenReturn(new JobPage(List.of(), 1, 50, 0));
         var page = controller.listJobs(null, null, null, null, null, null, 1, 50, null, null, false,
                 "script-synthetic-1", replay).getBody();
         assertFalse(String.valueOf(page).contains("script-synthetic-1"), String.valueOf(page));

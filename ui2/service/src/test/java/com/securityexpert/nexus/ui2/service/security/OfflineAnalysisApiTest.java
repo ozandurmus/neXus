@@ -18,7 +18,7 @@ import java.util.*;
 class OfflineAnalysisApiTest {
     @Test void registeredRoutesAreSingleWildcardAndWritesRequireAdmin() {
         var registry = new ActionRegistry();
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN), registry.find(ActionRegistry.POLICY_OFFLINE_WRITE).orElseThrow().requiredRoleTokens());
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER), registry.find(ActionRegistry.POLICY_OFFLINE_WRITE).orElseThrow().requiredRoleTokens());
         for (String route : List.of("POST /api/v2/policy/policies/*/offline-analyses", "POST /api/v2/policy/offline-analyses", "DELETE /api/v2/policy/offline-analyses/*"))
             assertEquals(ActionRegistry.POLICY_OFFLINE_WRITE, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get(route));
         for (String route : List.of("GET /api/v2/policy/policies/*/offline-analyses", "GET /api/v2/policy/offline-analyses", "GET /api/v2/policy/offline-analyses/*"))

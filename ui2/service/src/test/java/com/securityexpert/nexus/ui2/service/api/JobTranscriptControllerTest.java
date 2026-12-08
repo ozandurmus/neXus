@@ -85,15 +85,15 @@ class JobTranscriptControllerTest {
         var missing = controller(null, null);
         assertEquals(HttpStatus.CONFLICT, missing.transcript(JOB_ID, new MockHttpServletRequest()).getStatusCode());
         assertEquals(Map.of("error", "TRANSCRIPT_MISSING"), missing.transcript(JOB_ID, new MockHttpServletRequest()).getBody());
-        assertFalse(missing.health(JOB_ID).getBody().present());
+        assertFalse(missing.health(JOB_ID, new org.springframework.mock.web.MockHttpServletRequest()).getBody().present());
 
         for (String bytes : List.of("{broken", JSONL + "{broken", "[{}] {}", "[null]")) {
             var bad = stored(root, bytes.getBytes(StandardCharsets.UTF_8), true);
             var response = bad.transcript(JOB_ID, new MockHttpServletRequest());
             assertEquals(HttpStatus.INTERNAL_SERVER_ERROR, response.getStatusCode());
             assertEquals(Map.of("error", "TRANSCRIPT_PARSE_FAILED"), response.getBody());
-            assertTrue(bad.health(JOB_ID).getBody().decrypts());
-            assertNull(bad.health(JOB_ID).getBody().entries());
+            assertTrue(bad.health(JOB_ID, new org.springframework.mock.web.MockHttpServletRequest()).getBody().decrypts());
+            assertNull(bad.health(JOB_ID, new org.springframework.mock.web.MockHttpServletRequest()).getBody().entries());
         }
         var invalidRef = controller(mock(ArtefactStore.class), new JobRecordDao.BackupTranscriptRef("", new byte[] {1}));
         assertEquals(Map.of("error", "TRANSCRIPT_DECRYPT_FAILED"), invalidRef.transcript(JOB_ID, new MockHttpServletRequest()).getBody());
@@ -102,15 +102,15 @@ class JobTranscriptControllerTest {
         var badKey = controller(store, new JobRecordDao.BackupTranscriptRef("synthetic/ref", new byte[] {1}));
         assertEquals(Map.of("error", "TRANSCRIPT_DECRYPT_FAILED"), badKey.transcript(JOB_ID, new MockHttpServletRequest()).getBody());
         assertEquals(new JobTranscriptController.TranscriptHealth(true, false, null, "UNKNOWN", "TRANSCRIPT_DECRYPT_FAILED"),
-                badKey.health(JOB_ID).getBody());
+                badKey.health(JOB_ID, new org.springframework.mock.web.MockHttpServletRequest()).getBody());
         var mvc = MockMvcBuilders.standaloneSetup(badKey).build();
         mvc.perform(get("/jobs/{id}/transcript", JOB_ID)).andExpect(status().isInternalServerError())
                 .andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json("{\"error\":\"TRANSCRIPT_DECRYPT_FAILED\"}", true));
         // Restubbing with when(...) would invoke the previous throwing stub during test setup.
         doThrow(new java.nio.file.NoSuchFileException("synthetic/ref")).when(store).retrieve(any(), any(), eq(false));
-        assertEquals("TRANSCRIPT_MISSING", badKey.health(JOB_ID).getBody().errorCode());
-        assertFalse(badKey.health(JOB_ID).getBody().present());
+        assertEquals("TRANSCRIPT_MISSING", badKey.health(JOB_ID, new org.springframework.mock.web.MockHttpServletRequest()).getBody().errorCode());
+        assertFalse(badKey.health(JOB_ID, new org.springframework.mock.web.MockHttpServletRequest()).getBody().present());
     }
 
     @Test
@@ -152,7 +152,9 @@ class JobTranscriptControllerTest {
                 .andExpect(status().isOk()).andExpect(header().string("Cache-Control", "no-store"))
                 .andExpect(content().json("{\"present\":true,\"decrypts\":true,\"entries\":2,\"format\":\"JSON_LINES\",\"errorCode\":null}", true));
         assertEquals(ActionRegistry.JOB_LOG_READ, SecurityWebMvcConfigTestAccess.actionIdFor("GET /api/v2/jobs/*/transcript/health"));
-        assertTrue(new ActionRegistry().find(ActionRegistry.JOB_LOG_READ).orElseThrow().requiredRoleTokens().isEmpty());
+        // Module structure step 2 (contract section 4.4 row 10): every built-in role holds job_log_read explicitly.
+        assertEquals(java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.values()),
+                new ActionRegistry().find(ActionRegistry.JOB_LOG_READ).orElseThrow().requiredRoleTokens());
         assertEquals(java.util.Set.of("role:security_admin", "role:backup_admin"),
                 new ActionRegistry().find(ActionRegistry.JOB_TRANSCRIPT_READ).orElseThrow().requiredRoleTokens());
     }

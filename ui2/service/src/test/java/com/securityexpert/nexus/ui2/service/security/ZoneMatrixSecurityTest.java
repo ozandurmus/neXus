@@ -44,14 +44,17 @@ class ZoneMatrixSecurityTest {
             assertEquals(route.getValue(), resolve.invoke(interceptor, parts[0], parts[1]), route.getKey());
         }
         var registry = new ActionRegistry();
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.VIEWER,
-                RoleToken.REPLAY_VIEWER), registry.find(ActionRegistry.ZONE_MATRIX_READ).orElseThrow().requiredRoleTokens());
+        // Module structure step 2 (contract section 4.4, Option P1): policy_engineer replaces onboarding_admin.
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER), registry.find(ActionRegistry.ZONE_MATRIX_READ).orElseThrow().requiredRoleTokens());
         for (String action : new String[]{ActionRegistry.ZONE_MATRIX_ZONES_READ, ActionRegistry.ZONE_MATRIX_EDIT,
-                ActionRegistry.ZONE_MATRIX_PUBLISH, ActionRegistry.ZONE_MATRIX_EVALUATE}) {
+                ActionRegistry.ZONE_MATRIX_EVALUATE}) {
             var tokens = registry.find(action).orElseThrow().requiredRoleTokens();
-            assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN), tokens, action);
+            assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER), tokens, action);
             assertFalse(tokens.contains(RoleToken.REPLAY_VIEWER), action);
         }
+        // Publishing stays with the two administrators (the matrix gives policy_engineer read, zones, edit and evaluate).
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN),
+                registry.find(ActionRegistry.ZONE_MATRIX_PUBLISH).orElseThrow().requiredRoleTokens());
         // step 4b-2b: the stored summary is the existing read action; viewer, onboarding, compliance and security roles read it,
         // replay_viewer reads it masked (controller), no other role reads it.
         assertEquals(ActionRegistry.ZONE_MATRIX_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/zone-matrix/summary"));
@@ -75,7 +78,8 @@ class ZoneMatrixSecurityTest {
         assertEquals(ActionRegistry.ZONE_MATRIX_ZONES_READ,
                 SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("GET /api/v2/zone-matrix/findings/*/witness"));
         var witnessRoles = registry.find(ActionRegistry.ZONE_MATRIX_ZONES_READ).orElseThrow().requiredRoleTokens();
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN), witnessRoles);
+        // Module structure step 2 (contract section 4.4, Option P1): policy_engineer holds zone_matrix_zones_read too.
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.POLICY_ENGINEER), witnessRoles);
         for (String role : new String[]{RoleToken.REPLAY_VIEWER, RoleToken.VIEWER, RoleToken.ONBOARDING_ADMIN, RoleToken.OPERATOR,
                 RoleToken.OPERATION_ADMIN, RoleToken.BACKUP_ADMIN}) {
             assertFalse(witnessRoles.contains(role), role);

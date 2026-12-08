@@ -1,0 +1,29 @@
+package com.securityexpert.nexus.ui2.service.security.routes;
+
+import java.util.Map;
+
+import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
+
+/**
+ * The reporting module's part of the route-to-action map: the Reports routes (a shell surface; templates are filtered to the caller's domain reads). Module structure step 2
+ * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 9 row 2) split it out of the tools module.
+ * {@link ModuleRoutes} merges every module's map at startup and refuses a route two modules both declare;
+ * {@code ModuleRoutesTest} checks each route against its owning module in ui2/MODULE_MAP.yaml. A new route of this module
+ * is added here, and its decision rows land in {@code route-authorization-reporting.golden.txt}.
+ */
+public final class ReportingRoutes {
+
+    public static final String MODULE = "reporting";
+
+    public static final Map<String, String> ACTION_ID_BY_ROUTE = Map.ofEntries(
+            // Reports R1 (REPORTS_R1_CONTRACT.md): catalogue, preview and history read; generate and download.
+            Map.entry("GET /api/v2/reports/catalogue", ActionRegistry.REPORT_READ),
+            Map.entry("POST /api/v2/reports/preview", ActionRegistry.REPORT_READ),
+            Map.entry("GET /api/v2/reports/runs", ActionRegistry.REPORT_READ),
+            Map.entry("GET /api/v2/reports/runs/*", ActionRegistry.REPORT_READ),
+            Map.entry("POST /api/v2/reports/runs", ActionRegistry.REPORT_GENERATE),
+            Map.entry("GET /api/v2/reports/runs/*/download", ActionRegistry.REPORT_GENERATE));
+
+    private ReportingRoutes() {
+    }
+}

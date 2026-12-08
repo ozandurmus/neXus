@@ -18,6 +18,11 @@ class SoftwareVersionHistorySecurityTest {
         for (String method : List.of("POST", "PUT", "DELETE")) {
             assertNotEquals(ActionRegistry.DEVICE_READ, resolve.invoke(interceptor, method, "/api/v2/software-history/changes"));
         }
-        assertTrue(new ActionRegistry().find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens().isEmpty());
+        // Module structure step 2 (contract section 4.4 row 1, Option N2): the inventory read is explicit, seven roles.
+        assertEquals(java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN,
+                com.securityexpert.nexus.ui2.platform.RoleToken.ONBOARDING_ADMIN, com.securityexpert.nexus.ui2.platform.RoleToken.COMPLIANCE_ADMIN,
+                com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN, com.securityexpert.nexus.ui2.platform.RoleToken.OPERATOR,
+                com.securityexpert.nexus.ui2.platform.RoleToken.VIEWER, com.securityexpert.nexus.ui2.platform.RoleToken.REPLAY_VIEWER),
+                new ActionRegistry().find(ActionRegistry.DEVICE_READ).orElseThrow().requiredRoleTokens());
     }
 }

@@ -200,9 +200,8 @@ public final class SessionStatusController {
 
     private void collectPlanes(List<String> roleTokens, java.util.Set<String> planes) {
         for (String token : roleTokens) {
-            if (java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.SECURITY_ADMIN,
-                    com.securityexpert.nexus.ui2.platform.RoleToken.ONBOARDING_ADMIN,
-                    com.securityexpert.nexus.ui2.platform.RoleToken.REPLAY_VIEWER).contains(token)) planes.add("Policy");
+            // Module structure step 2 (Option P1): the roles policy_read admits, no longer onboarding_admin.
+            if (com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_READ_ROLES.contains(token)) planes.add("Policy");
             // Packet Analysis: the roles PACKET_ANALYSIS_READ admits (aiview sees the masked projection only).
             if (java.util.Set.of(com.securityexpert.nexus.ui2.platform.RoleToken.OPERATOR,
                     com.securityexpert.nexus.ui2.platform.RoleToken.OPERATION_ADMIN,

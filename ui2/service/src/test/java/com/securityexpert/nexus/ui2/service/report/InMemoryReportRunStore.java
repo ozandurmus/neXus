@@ -99,6 +99,7 @@ final class InMemoryReportRunStore implements ReportRunStore {
             if (q.maskedOnly() && !"MASKED".equals(r.projectionMode())) continue;
             if (q.templateId() != null && !q.templateId().equals(r.templateId())) continue;
             if (q.state() != null && !q.state().equals(r.state())) continue;
+            if (q.visibleTemplateIds() != null && !q.visibleTemplateIds().contains(r.templateId())) continue;
             if (withCursor && q.beforeRequestedAt() != null && q.beforeRunId() != null) {
                 int c = r.requestedAt().compareTo(q.beforeRequestedAt());
                 if (c > 0 || (c == 0 && r.runId().toString().compareTo(q.beforeRunId().toString()) <= 0)) continue;

@@ -23,7 +23,7 @@ import { SystemHealthPanel } from "./SystemHealthPanel";
 import { EventTriggerStatusView } from "./eventtrigger/EventTriggerStatusView";
 import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
 import { useJobWindow } from "../ui-kit/JobWindow";
-import { getJobStats, getCpFailoverRun, listDevices, listCpFailoverSummary, listFailoverIncidents, newBusinessHoursAckScope, runCpFailoverReadiness, type BusinessHoursAckScope, type CpFailoverSummary, type DeviceSummary, type FailoverIncidents } from "../auth/adminApi";
+import { getJobStats, getCpFailoverRun, listCpFailoverSummary, listTargetSummaries, listFailoverIncidents, newBusinessHoursAckScope, runCpFailoverReadiness, targetSummaryAsDevice, type BusinessHoursAckScope, type CpFailoverSummary, type DeviceSummary, type FailoverIncidents } from "../auth/adminApi";
 import { deriveClusterTitle } from "./InventoryPanels";
 import { readinessReasonLabel, requestFailure } from "../ui-kit/presenters";
 import Button from "@mui/material/Button";
@@ -100,7 +100,8 @@ export function OperationsScreen() {
   const [baseClusters, setClusters] = useState<ReadonlyArray<{ ref: string; title: string; members: DeviceSummary[] }> | null>(null);
   const [fgtDevices, setFgtDevices] = useState<DeviceSummary[]>([]);
   useEffect(() => {
-    listDevices()
+    listTargetSummaries()
+      .then((r) => ({ devices: (r.targets ?? []).map(targetSummaryAsDevice) }))
       .then(({ devices }) => {
         const byRef = new Map<string, DeviceSummary[]>();
         setFgtDevices((devices ?? []).filter(d => d.vendor_hint === "fortinet" && !d.cluster_member_ref && d.ha_peer_unconfirmed === true));

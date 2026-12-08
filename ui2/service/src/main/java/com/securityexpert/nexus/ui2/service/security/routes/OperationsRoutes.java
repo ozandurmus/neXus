@@ -91,9 +91,10 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/diagnostics/ports", ActionRegistry.FMG_DIAGNOSTIC_READ),
             Map.entry("POST /api/v2/diagnostics", ActionRegistry.FMG_DIAGNOSTIC_RUN),
             Map.entry("GET /api/v2/diagnostics/*", ActionRegistry.FMG_DIAGNOSTIC_READ),
-            // System-log programme phase A (M3/M4): summaries are a policy-grade read (masked for aiview); starting
+            // System-log programme phase A (M3/M4): summaries are a diagnostic read (masked for aiview; module structure step 2,
+            // contract section 4.4 row 8, moved them off policy_read onto fmg_diagnostic_read); starting
             // the measurement for every enrolled Palo Alto firewall is an administrator action.
-            Map.entry("GET /api/v2/diagnostics/system-log-measurements", ActionRegistry.POLICY_READ),
+            Map.entry("GET /api/v2/diagnostics/system-log-measurements", ActionRegistry.FMG_DIAGNOSTIC_READ),
             Map.entry("POST /api/v2/diagnostics/system-log-measurements/start", ActionRegistry.SYSTEM_LOG_MEASURE_START),
             // The one-off Spike Detective layout review (phase B contract section 8.3; PO approval 2026-10-19): one Check
             // Point gateway, two read-only listings, a summary row only -- the same read-only measurement action.
@@ -122,28 +123,6 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/log-findings/backtest", ActionRegistry.LOG_BACKTEST_READ),
             Map.entry("GET /api/v2/log-findings/*", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("POST /api/v2/log-findings/*/acknowledge", ActionRegistry.LOG_FINDING_ACKNOWLEDGE),
-            // Operations > Event trigger (POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7): the read-only status of the
-            // policy-change event trigger (kill switch, pipeline liveness, per-unit state); the existing read action, aiview masked.
-            Map.entry("GET /api/v2/event-trigger/status", ActionRegistry.SYSTEM_LOG_READ),
-            // The 14-day pilot measurement of the receiver's hourly counts (same read action; aiview masked).
-            Map.entry("GET /api/v2/event-trigger/pilot-measurement", ActionRegistry.SYSTEM_LOG_READ),
-            // How long the hourly receiver counters are kept (PO rule 2026-12-02 01:00): the read is the status route's read action (aiview masked); the write is security_admin only.
-            Map.entry("GET /api/v2/event-trigger/counter-retention", ActionRegistry.SYSTEM_LOG_READ),
-            Map.entry("PUT /api/v2/event-trigger/counter-retention", ActionRegistry.EVENT_TRIGGER_COUNTER_RETENTION_SET),
-            // Event trigger writes (PO 2026-12-02 sections 2 and 2.1): the receiver's transport and port, the enrolled sources and the
-            // kill switch; security_admin only, audited, never aiview and never a machine session.
-            Map.entry("PUT /api/v2/event-trigger/receiver", ActionRegistry.EVENT_TRIGGER_RECEIVER_SET),
-            Map.entry("POST /api/v2/event-trigger/sources", ActionRegistry.EVENT_TRIGGER_SOURCE_ADD),
-            Map.entry("POST /api/v2/event-trigger/sources/*/remove", ActionRegistry.EVENT_TRIGGER_SOURCE_REMOVE),
-            Map.entry("PUT /api/v2/event-trigger/kill-switch", ActionRegistry.EVENT_TRIGGER_KILL_SWITCH_SET),
-            // How long the durable syslog events and idle scopes are kept (PO rule 2026-12-02): the read is the status route's action
-            // (aiview masked); the write is security_admin only, audited, never aiview.
-            Map.entry("GET /api/v2/event-trigger/event-retention", ActionRegistry.SYSTEM_LOG_READ),
-            Map.entry("PUT /api/v2/event-trigger/event-retention", ActionRegistry.EVENT_TRIGGER_RETENTION_SET),
-            // The receiver's rate caps (PO 2026-12-02 section 2 control 4): the read is the status route's read action (aiview masked);
-            // the write only tightens, is security_admin only and audited.
-            Map.entry("GET /api/v2/event-trigger/receiver-limits", ActionRegistry.SYSTEM_LOG_READ),
-            Map.entry("PUT /api/v2/event-trigger/receiver-limits", ActionRegistry.EVENT_TRIGGER_RECEIVER_LIMITS_SET),
             // Log detection engine P2, the fleet rare-events view (design section 9): two reads of system_log_read, no write.
             Map.entry("GET /api/v2/log-templates", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-templates/*", ActionRegistry.SYSTEM_LOG_READ),
@@ -159,23 +138,6 @@ public final class OperationsRoutes {
             Map.entry("GET /api/v2/log-findings/review-samples/*", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("GET /api/v2/log-findings/review-samples/*/result", ActionRegistry.SYSTEM_LOG_READ),
             Map.entry("PUT /api/v2/log-findings/review-samples/*/label", ActionRegistry.LOG_REVIEW_SAMPLE_LABEL),
-            Map.entry("GET /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
-            Map.entry("PUT /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
-            // Log detection engine P2 (design sections 6.5 and 9): the template catalog under the same two settings actions.
-            Map.entry("GET /api/v2/config/log-detection/catalogs", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
-            Map.entry("GET /api/v2/config/log-detection/catalogs/*", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
-            Map.entry("POST /api/v2/config/log-detection/catalogs", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
-            Map.entry("POST /api/v2/config/log-detection/catalogs/*/freeze", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
-            // Reclassify one template in a DRAFT version (design section 7.3): the list reads like the catalog, the change is a settings
-            // write. A route carries at most one wildcard (GateChainInterceptor), so the template id travels in the body.
-            Map.entry("GET /api/v2/config/log-detection/catalogs/*/templates", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
-            Map.entry("POST /api/v2/config/log-detection/catalogs/*/reclassify", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
-            // Phase B settings (section 14): the one row of retention, caps and the two switches; security_admin only.
-            Map.entry("GET /api/v2/config/system-logs", ActionRegistry.SYSTEM_LOG_SETTINGS_READ),
-            Map.entry("PUT /api/v2/config/system-logs", ActionRegistry.SYSTEM_LOG_SETTINGS_WRITE),
-            // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11); security_admin only.
-            Map.entry("GET /api/v2/config/snmp-polling", ActionRegistry.SNMP_POLLING_SETTINGS_READ),
-            Map.entry("PUT /api/v2/config/snmp-polling", ActionRegistry.SNMP_POLLING_SETTINGS_WRITE),
             // WORKER.md (movement NXS-LOCAL-0174): body-only, no path variable,
             // same shape as /notifications' own route.
             // Support bundle collection (SUPPORT_BUNDLE_COLLECTION_DESIGN_2026_11_14.md 5.10.1).

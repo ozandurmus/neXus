@@ -4,7 +4,7 @@ import type {
   EventTriggerPilotDay,
   EventTriggerPilotMeasurement,
   EventTriggerStatusScope,
-} from "../../modules/operations/api";
+} from "../../modules/platform-shared/api";
 import { isRecord } from "../../ui-kit/malformedResponse";
 import type { Tone } from "../../ui-kit/tone";
 

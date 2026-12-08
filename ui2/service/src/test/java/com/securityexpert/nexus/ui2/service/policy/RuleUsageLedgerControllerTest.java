@@ -132,9 +132,9 @@ class RuleUsageLedgerControllerTest {
         verify(intake, never()).ingest(anyString(), anyString(), any(), anyMap());
     }
 
-    @Test void theUploadRoleSetIsSecurityAdminAndOnboardingAdmin() throws Exception {
+    @Test void theUploadRoleSetIsSecurityAdminAndPolicyEngineer() throws Exception {
         controller.upload(POLICY, upload(false, "synthetic-day.csv", CSV.getBytes(StandardCharsets.UTF_8)));
-        verify(rbac).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN)), any());
+        verify(rbac).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER)), any());
     }
 
     @Test void everyOutcomeWordHasItsStatusAndKeepsTheWordInTheBody() throws Exception {
@@ -225,10 +225,10 @@ class RuleUsageLedgerControllerTest {
         verify(admin).deleteUpload("synthetic-actor", POLICY, UPLOAD_ID);
     }
 
-    @Test void theDeleteRoleSetIsTheUploadRoleSetSecurityAdminAndOnboardingAdmin() {
+    @Test void theDeleteRoleSetIsTheUploadRoleSetSecurityAdminAndPolicyEngineer() {
         when(admin.deleteUpload(anyString(), anyString(), anyString())).thenReturn(new RouLedgerAdmin.Deletion(DeleteOutcome.DELETED, false));
         controller.deleteUpload(POLICY, Map.of("uploadId", UPLOAD_ID), request("POST", "/x", false));
-        verify(rbac).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN)), any());
+        verify(rbac).evaluateAny(eq("synthetic-actor"), eq(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER)), any());
     }
 
     @Test void aMaskedViewerAndARoleWithoutTheManageRightCannotDelete() {

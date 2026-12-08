@@ -5,7 +5,7 @@ import java.util.Map;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
- * The platform module's part of the route-to-action map (FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3): every route no other module declares a prefix for (sessions, roles, identities, settings, jobs, system, search, audit, project plan).
+ * The platform module's part of the route-to-action map (FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3): every route no other module declares a prefix for (sessions, roles, identities, settings, jobs, system, search, audit, project plan, target summary), plus, since module structure step 2, the Administration routes of the device registry and of collection and intake.
  * {@link ModuleRoutes} merges every module's map at startup and refuses a route two modules both declare;
  * {@code ModuleRoutesTest} checks each route against its owning module in ui2/MODULE_MAP.yaml. A new route of this module
  * is added here, and its decision rows land in {@code route-authorization-platform-shared.golden.txt}.
@@ -15,7 +15,7 @@ public final class PlatformRoutes {
     public static final String MODULE = "platform-shared";
 
     public static final Map<String, String> ACTION_ID_BY_ROUTE = Map.ofEntries(
-            Map.entry("GET /api/v2/job-window", ActionRegistry.DEVICE_READ),
+            Map.entry("GET /api/v2/job-window", ActionRegistry.ESTATE_SHELL_READ),
             Map.entry("POST /role-bindings/selections", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("GET /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
             Map.entry("POST /role-bindings", ActionRegistry.ROLE_BINDING_CREATE),
@@ -47,7 +47,7 @@ public final class PlatformRoutes {
             Map.entry("POST /api/v2/config/notifications/test-mail", ActionRegistry.NOTIFICATION_CONFIG_WRITE),
             Map.entry("GET /api/v2/system/pods", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/overview", ActionRegistry.SYSTEM_STATUS_READ),
-            Map.entry("GET /api/v2/estate/as-of", ActionRegistry.DEVICE_READ),
+            Map.entry("GET /api/v2/estate/as-of", ActionRegistry.ESTATE_SHELL_READ),
             Map.entry("GET /api/v2/search", ActionRegistry.GLOBAL_SEARCH_READ),
             Map.entry("GET /api/v2/system/storage", ActionRegistry.SYSTEM_STATUS_READ),
             Map.entry("GET /api/v2/security/scan-summary/latest", ActionRegistry.SECURITY_SCAN_SUMMARY_READ),
@@ -67,7 +67,84 @@ public final class PlatformRoutes {
             Map.entry("POST /local-identities/set-password", ActionRegistry.LOCAL_IDENTITY_SET_PASSWORD),
             Map.entry("POST /local-identities/disable", ActionRegistry.LOCAL_IDENTITY_DISABLE),
             Map.entry("POST /local-identities/enable", ActionRegistry.LOCAL_IDENTITY_ENABLE),
-            Map.entry("GET /project-plan", ActionRegistry.PROJECT_PLAN_READ));
+            Map.entry("GET /project-plan", ActionRegistry.PROJECT_PLAN_READ),
+            // Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.5 item 1): the narrow target-picker projection
+            // for every role entitled to inventory, operations or recovery; masked for aiview.
+            Map.entry("GET /api/v2/targets/summary", ActionRegistry.TARGET_SUMMARY_READ),
+            // Module structure step 2 (contract sections 4.3 item 6 and 4.5 item 3): Administration > Fleet setup > Collection and
+            // intake -- the event-trigger, log-detection, system-log and SNMP settings routes, moved from the operations module.
+            // Operations > Event trigger (POLICY_CHANGE_EVENT_TRIGGER_DESIGN_2026_11_26.md section 7): the read-only status of the
+            // policy-change event trigger (kill switch, pipeline liveness, per-unit state); the existing read action, aiview masked.
+            Map.entry("GET /api/v2/event-trigger/status", ActionRegistry.SYSTEM_LOG_READ),
+            // The 14-day pilot measurement of the receiver's hourly counts (same read action; aiview masked).
+            Map.entry("GET /api/v2/event-trigger/pilot-measurement", ActionRegistry.SYSTEM_LOG_READ),
+            // How long the hourly receiver counters are kept (PO rule 2026-12-02 01:00): the read is the status route's read action (aiview masked); the write is security_admin only.
+            Map.entry("GET /api/v2/event-trigger/counter-retention", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/counter-retention", ActionRegistry.EVENT_TRIGGER_COUNTER_RETENTION_SET),
+            // Event trigger writes (PO 2026-12-02 sections 2 and 2.1): the receiver's transport and port, the enrolled sources and the
+            // kill switch; security_admin only, audited, never aiview and never a machine session.
+            Map.entry("PUT /api/v2/event-trigger/receiver", ActionRegistry.EVENT_TRIGGER_RECEIVER_SET),
+            Map.entry("POST /api/v2/event-trigger/sources", ActionRegistry.EVENT_TRIGGER_SOURCE_ADD),
+            Map.entry("POST /api/v2/event-trigger/sources/*/remove", ActionRegistry.EVENT_TRIGGER_SOURCE_REMOVE),
+            Map.entry("PUT /api/v2/event-trigger/kill-switch", ActionRegistry.EVENT_TRIGGER_KILL_SWITCH_SET),
+            // How long the durable syslog events and idle scopes are kept (PO rule 2026-12-02): the read is the status route's action
+            // (aiview masked); the write is security_admin only, audited, never aiview.
+            Map.entry("GET /api/v2/event-trigger/event-retention", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/event-retention", ActionRegistry.EVENT_TRIGGER_RETENTION_SET),
+            // The receiver's rate caps (PO 2026-12-02 section 2 control 4): the read is the status route's read action (aiview masked);
+            // the write only tightens, is security_admin only and audited.
+            Map.entry("GET /api/v2/event-trigger/receiver-limits", ActionRegistry.SYSTEM_LOG_READ),
+            Map.entry("PUT /api/v2/event-trigger/receiver-limits", ActionRegistry.EVENT_TRIGGER_RECEIVER_LIMITS_SET),
+            Map.entry("GET /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
+            Map.entry("PUT /api/v2/config/log-detection", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
+            // Log detection engine P2 (design sections 6.5 and 9): the template catalog under the same two settings actions.
+            Map.entry("GET /api/v2/config/log-detection/catalogs", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
+            Map.entry("GET /api/v2/config/log-detection/catalogs/*", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
+            Map.entry("POST /api/v2/config/log-detection/catalogs", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
+            Map.entry("POST /api/v2/config/log-detection/catalogs/*/freeze", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
+            // Reclassify one template in a DRAFT version (design section 7.3): the list reads like the catalog, the change is a settings
+            // write. A route carries at most one wildcard (GateChainInterceptor), so the template id travels in the body.
+            Map.entry("GET /api/v2/config/log-detection/catalogs/*/templates", ActionRegistry.LOG_DETECTION_SETTINGS_READ),
+            Map.entry("POST /api/v2/config/log-detection/catalogs/*/reclassify", ActionRegistry.LOG_DETECTION_SETTINGS_WRITE),
+            // Phase B settings (section 14): the one row of retention, caps and the two switches; security_admin only.
+            Map.entry("GET /api/v2/config/system-logs", ActionRegistry.SYSTEM_LOG_SETTINGS_READ),
+            Map.entry("PUT /api/v2/config/system-logs", ActionRegistry.SYSTEM_LOG_SETTINGS_WRITE),
+            // SNMP polling settings (SNMP_DEVICE_METRICS_DESIGN_2026_11_24.md section 11); security_admin only.
+            Map.entry("GET /api/v2/config/snmp-polling", ActionRegistry.SNMP_POLLING_SETTINGS_READ),
+            Map.entry("PUT /api/v2/config/snmp-polling", ActionRegistry.SNMP_POLLING_SETTINGS_WRITE),
+            // Module structure step 2 (contract section 4.3 item 6): Administration > Device registry -- registration, removal,
+            // credentials, SSH trust and discovery, moved from the devices module.
+            Map.entry("POST /devices/add-single", ActionRegistry.DEVICE_REGISTER),
+            Map.entry("POST /devices/*/delete", ActionRegistry.DEVICE_DELETE),
+            // PO, 2026-09-24: a device's login credential can be changed after it is added.
+            Map.entry("PUT /devices/*/credential", ActionRegistry.DEVICE_REGISTER),
+            Map.entry("GET /api/v2/ssh-trust", ActionRegistry.SSH_TRUST_READ),
+            Map.entry("PUT /api/v2/ssh-trust/mode", ActionRegistry.SSH_TRUST_MANAGE),
+            Map.entry("POST /api/v2/ssh-trust/observations/*/accept", ActionRegistry.SSH_TRUST_MANAGE),
+            Map.entry("POST /api/v2/ssh-trust/observations/*/reject", ActionRegistry.SSH_TRUST_MANAGE),
+            // 2026-09-14 CS-1..CS-5: one resource, body-only (no path
+            // variable), matching /local-identities' own shape.
+            Map.entry("POST /credentials", ActionRegistry.CREDENTIAL_CREATE),
+            Map.entry("GET /credentials", ActionRegistry.CREDENTIAL_LIST),
+            Map.entry("POST /credentials/replace-secret", ActionRegistry.CREDENTIAL_REPLACE_SECRET),
+            Map.entry("POST /credentials/delete", ActionRegistry.CREDENTIAL_DELETE),
+            // 14F section 3: body-only start (no path variable, matching
+            // /devices/add-single's own shape), a single-segment wildcard
+            // read, and a two-segment-deep wildcard import (the run id is
+            // not the route's last segment, matching /devices/*/inventory/
+            // collect's own wildcard shape above).
+            Map.entry("POST /discovery/ssh-trust/enroll", ActionRegistry.DISCOVERY_SSH_TRUST_ENROLL),
+            Map.entry("POST /discovery/ssh-trust/re-enroll", ActionRegistry.DISCOVERY_SSH_TRUST_RE_ENROLL),
+            Map.entry("POST /discovery/pan-trust/enroll", ActionRegistry.DISCOVERY_PAN_TRUST_ENROLL),
+            Map.entry("POST /discovery/pan-trust/re-enroll", ActionRegistry.DISCOVERY_PAN_TRUST_RE_ENROLL),
+            Map.entry("POST /discovery/runs", ActionRegistry.DISCOVERY_RUN_START),
+            Map.entry("GET /discovery/runs/*", ActionRegistry.DISCOVERY_RUN_READ),
+            Map.entry("POST /discovery/runs/*/import", ActionRegistry.DISCOVERY_RUN_IMPORT),
+            // Module structure step 2: the two enrollment secret-reference routes (device registry), moved from the backup module.
+            // V64: a device's second secret (a credential-store reference, never a value)
+            // One wildcard per route: the interceptor matches a single "*" segment (V64 shipped "secrets/*" and every call was refused).
+            Map.entry("POST /devices/*/secrets/export_passphrase", ActionRegistry.DEVICE_REGISTER),
+            Map.entry("POST /devices/*/secrets/backup_receiver", ActionRegistry.DEVICE_REGISTER));
 
     private PlatformRoutes() {
     }

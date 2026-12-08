@@ -79,6 +79,38 @@ public final class EventTriggerStatusService {
     }
 
     /**
+     * The identity-free intake badge for Policy Manager &gt; Changes (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.5
+     * item 3): three fields, so the policy module shows the event trigger's state without calling an Operations route.
+     * {@code enabled}: the global kill switch allows the trigger; {@code halted}: it is off globally or for at least one
+     * vendor or source; {@code active_sources_count}: how many enrolled event sources have a healthy liveness. A value
+     * the server could not read is null (UNKNOWN), never false or 0. Built from the masked status, so no name or
+     * address is ever read for it.
+     */
+    public java.util.Map<String, Object> changeFeedSummary() {
+        java.util.Map<String, Object> out = new java.util.LinkedHashMap<>();
+        EventTriggerStatusResponse status;
+        try {
+            status = status(true, false);
+        } catch (RuntimeException unreadable) {
+            LOG.log(Level.WARNING, "[EVENT_TRIGGER_STATUS] change feed summary unreadable ("
+                    + unreadable.getClass().getSimpleName() + "); reporting UNKNOWN");
+            out.put("enabled", null);
+            out.put("halted", null);
+            out.put("active_sources_count", null);
+            return out;
+        }
+        Summary kill = status.killSwitch();
+        boolean known = kill != null && !kill.failClosedUnknown();
+        out.put("enabled", known ? kill.globalEnabled() : null);
+        out.put("halted", known ? (!kill.globalEnabled() || !kill.haltedVendors().isEmpty() || kill.haltedVendorsMore() > 0
+                || !kill.haltedSources().isEmpty() || kill.haltedSourcesMore() > 0) : null);
+        // The rows are capped; the count covers the shown rows plus the capped ones only when every row is shown.
+        out.put("active_sources_count", status.sourceStatusAvailable() && status.sourcesMore() == 0
+                ? (int) status.sources().stream().filter(SourceRow::livenessHealthy).count() : null);
+        return out;
+    }
+
+    /**
      * @param mayWrite whether this session may change the receiver and the kill switch, decided by the caller with the check the
      *                 write routes make
      */

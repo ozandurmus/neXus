@@ -1,85 +1,12 @@
 /**
- * Devices (inventory, discovery, enrollment, credentials, SSH and HTTPS trust): this module's API client
+ * Devices (inventory, management tree, enrollment confirmation, lifecycle, HTTPS trust): this module's API client
  * (ui2/MODULE_MAP.yaml; FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3).
  * Split out of adminApi.ts unchanged; adminApi.ts re-exports this file, so existing importers keep working.
  */
 import { DEVICES_STALE_MS, call, invalidateDevicesAfter, readSharedCache } from "../../auth/apiClient";
 
 /**
- * 2026-09-14 PO decision record CS-1..CS-5: credential store administration.
- * `secret`/`passphrase` are write-only on every call below -- no function
- * here, and no server response it reads, ever returns one back.
- */
-export interface SnmpSettings {
-  readonly securityLevel: "noAuthNoPriv" | "authNoPriv" | "authPriv";
-  readonly authProtocol: string | null;
-  readonly privProtocol: string | null;
-}
-
-export interface CredentialView {
-  readonly credential_id: string;
-  readonly credential_reference_id: string;
-  readonly display_name: string;
-  readonly kind: "ssh_password" | "ssh_private_key" | "api_password" | "snmp_v1_v2c" | "snmp_v3";
-  readonly snmp?: SnmpSettings;
-  readonly community?: "set" | "not set";
-  readonly auth_secret?: "set" | "not set";
-  readonly priv_secret?: "set" | "not set";
-  readonly username: string;
-  readonly allows_check_point: boolean;
-  readonly allows_palo_alto: boolean;
-  readonly created_at: string;
-  readonly secret_set_at: string;
-}
-
-export function listCredentials(): Promise<{ credentials: CredentialView[] }> {
-  return call("/credentials", "GET");
-}
-
-export function createCredential(
-  displayName: string,
-  kind: string,
-  username: string,
-  allowsCheckPoint: boolean,
-  allowsPaloAlto: boolean,
-  secret: string,
-  passphrase: string,
-  snmp?: SnmpSettings,
-): Promise<CredentialView> {
-  return call("/credentials", "POST", {
-    display_name: displayName,
-    kind,
-    username,
-    allows_check_point: allowsCheckPoint,
-    allows_palo_alto: allowsPaloAlto,
-    secret,
-    passphrase: passphrase || undefined,
-    snmp,
-  });
-}
-
-export function replaceCredentialSecret(
-  credentialId: string,
-  secret: string,
-  passphrase: string,
-  snmp?: SnmpSettings,
-  usernameOverride?: string,
-): Promise<CredentialView> {
-  return call("/credentials/replace-secret", "POST", {
-    credential_id: credentialId,
-    username: usernameOverride,
-    secret,
-    passphrase: passphrase || undefined,
-    snmp,
-  });
-}
-
-export function deleteCredential(credentialId: string): Promise<{ credential_id: string; deleted: boolean }> {
-  return call("/credentials/delete", "POST", { credential_id: credentialId });
-}
-
-/**
- * Device enrollment (NXS-LOCAL-0157). `add-single` is the one write path;
+ * Device enrollment (NXS-LOCAL-0157). `add-single` (platform-shared module) is the one write path;
  * every other function here is a read against a device the backend already
  * knows about. `job.state` is a C2 job state machine -- callers must treat
  * an unrecognized value as `OUTCOME_UNKNOWN`-shaped rather than throwing.
@@ -98,12 +25,6 @@ export interface DeviceFacts {
   readonly model: string | null;
   readonly software_version: string | null;
   readonly ha_role: string | null;
-}
-
-export interface AddDeviceSingleResult {
-  readonly device_id: string;
-  readonly job_id: string;
-  readonly enrollment_state: "DRAFT";
 }
 
 /** V77 onboarding flow (DEVICE_ONBOARDING_FLOW_CONTRACT): identity, then inventory, then configuration. */
@@ -204,28 +125,6 @@ export interface DeviceSummary {
 
 export type DeviceRole = "gateway" | "management_server" | "appliance";
 
-export function addDeviceSingle(
-  address: string,
-  role: DeviceRole,
-  vendor: Vendor,
-  credentialReferenceId: string,
-  exportPassphraseCredentialReferenceId?: string,
-): Promise<AddDeviceSingleResult> {
-  // One call, one transaction: the device, its export passphrase (Radware) and its confirm job, or none of them.
-  return invalidateDevicesAfter(call("/devices/add-single", "POST", {
-    address,
-    role,
-    vendor,
-    credential_reference_id: credentialReferenceId,
-    ...(exportPassphraseCredentialReferenceId ? { export_passphrase_credential_reference_id: exportPassphraseCredentialReferenceId } : {}),
-  }));
-}
-
-/** Replace a device's login credential (a reference, never a value); the next job uses it. */
-export function setDeviceCredential(deviceId: string, credentialReferenceId: string): Promise<{ ok: boolean; changed: boolean }> {
-  return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/credential`, "PUT", { credential_reference_id: credentialReferenceId }));
-}
-
 export function getDevice(deviceId: string): Promise<DeviceDetail> {
   return call(`/devices/${encodeURIComponent(deviceId)}`, "GET");
 }
@@ -246,13 +145,6 @@ export function listDevices(): Promise<{ devices: DeviceSummary[] }> {
         return state === "EXECUTING" || state === "CLAIMED" || state === "REQUESTED";
       }),
   );
-}
-
-export type BackupDisposition = "KEEP" | "REMOVE";
-
-export function deleteDevice(deviceId: string, backupDisposition?: BackupDisposition): Promise<{ deleted: boolean; device_id: string; backup_artefact_count: number }> {
-  return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/delete`, "POST",
-    backupDisposition ? { backup_disposition: backupDisposition } : undefined));
 }
 
 export interface TransportEntry {
@@ -537,88 +429,6 @@ export function requestBulkInventoryCollect(): Promise<{ enrolled_devices: numbe
   return invalidateDevicesAfter(call(`/devices/inventory/collect-all`, "POST", {}));
 }
 
-/**
- * Discovery from the UI (14F section 3): the management-server toggle's own
- * three routes. `outcome_summary` is counts-only (PR-3); a candidate row's
- * `own_address`/`management_address`/`display_name` are CLASS 2 and shown
- * only here, never logged. `import_outcome` is `null` until import runs.
- */
-export type DiscoveryRunState = "REQUESTED" | "RUNNING" | "FINISHED" | "FAILED";
-
-export interface DiscoveryCandidate {
-  readonly candidate_id: string;
-  readonly kind: string;
-  readonly importable: boolean;
-  readonly display_name: string | null;
-  readonly own_address: string | null;
-  readonly management_address: string | null;
-  readonly cluster_reference: string | null;
-  readonly parent_candidate_id: string | null;
-  readonly model: string | null;
-  readonly software_version: string | null;
-  readonly connection_state: string | null;
-  readonly import_outcome: "new" | "already_imported" | "conflicting" | null;
-  /**
-   * The read-time RD-5 projection (NXS-LOCAL-0173 AC-1): what the device
-   * registry says right now, computed on every read -- distinct from
-   * `import_outcome` above, which stays `null` until an import runs and then
-   * records what that import actually did.
-   */
-  readonly registry_state: "new" | "already_imported" | "conflicting";
-  readonly existing_device_id: string | null;
-}
-
-export interface DiscoveryRunView {
-  readonly run_id: string;
-  readonly vendor: Vendor;
-  readonly state: DiscoveryRunState;
-  readonly job_id: string | null;
-  readonly outcome_summary: Record<string, number>;
-  readonly candidates: DiscoveryCandidate[];
-}
-
-export interface StartDiscoveryRunResult {
-  readonly run_id: string;
-  readonly job_id: string;
-}
-
-export function startDiscoveryRun(
-  managementAddress: string,
-  vendor: Vendor,
-  credentialReferenceId: string,
-): Promise<StartDiscoveryRunResult> {
-  return call("/discovery/runs", "POST", {
-    management_address: managementAddress,
-    vendor,
-    credential_reference_id: credentialReferenceId,
-  });
-}
-
-export function getDiscoveryRun(runId: string): Promise<DiscoveryRunView> {
-  return call(`/discovery/runs/${encodeURIComponent(runId)}`, "GET");
-}
-
-export interface DiscoveryImportResult {
-  readonly candidate_id: string;
-  readonly outcome: "new" | "already_imported" | "conflicting" | "refused";
-  readonly device_id: string | null;
-  readonly job_id: string | null;
-  readonly reason: string | null;
-}
-
-export function importDiscoveryCandidates(
-  runId: string,
-  candidateIds: string[],
-  credentialReferenceId?: string,
-  exportPassphraseCredentialReferenceId?: string,
-): Promise<{ results: DiscoveryImportResult[] }> {
-  return invalidateDevicesAfter(call(`/discovery/runs/${encodeURIComponent(runId)}/import`, "POST", {
-    candidate_ids: candidateIds,
-    credential_reference_id: credentialReferenceId,
-    // Radware discovery (2026-09-24): Radware DefensePro imports carry the export passphrase credential (one for the selection)
-    ...(exportPassphraseCredentialReferenceId ? { export_passphrase_credential_reference_id: exportPassphraseCredentialReferenceId } : {}),
-  }));
-}
 
 export interface HttpsCertificateView {
   readonly available: boolean;
@@ -647,27 +457,3 @@ export function acceptHttpsCertificate(deviceId: string, trustEntryId: string): 
 export function setHttpsCertificateStrict(deviceId: string, strict: boolean): Promise<unknown> {
   return invalidateDevicesAfter(call(`/devices/${encodeURIComponent(deviceId)}/https-certificate/strict`, "PUT", { strict }));
 }
-
-export interface SshHostKeyObservation {
-  observation_id: string; device_id: string | null; hostname: string;
-  key_algorithm: string; presented_fingerprint: string; expected_fingerprint_prefix: string;
-  first_seen: string; last_seen: string; seen_count: number; status: "OPEN" | "ACCEPTED" | "REJECTED";
-  strict_refusal: boolean; ssh_identity_unverified: boolean; model: string | null; software_version: string | null;
-  serial_number: string | null; management_source: string;
-}
-
-export interface SshHostKeyView { mode: "WARN" | "STRICT"; observations: SshHostKeyObservation[] }
-
-export async function getSshHostKeyView(deviceId?: string): Promise<SshHostKeyView> {
-  const view = await call<SshHostKeyView>(`/api/v2/ssh-trust${deviceId ? `?device_id=${encodeURIComponent(deviceId)}` : ""}`, "GET");
-  if (!Array.isArray(view.observations) || !["WARN", "STRICT"].includes(view.mode)) throw new Error("INVALID_SSH_TRUST_RESPONSE");
-  return view;
-}
-
-export const setSshTrustMode = (mode: "WARN" | "STRICT") => call("/api/v2/ssh-trust/mode", "PUT", { mode });
-
-export const acceptSshHostKey = (id: string, confirmation: string) => invalidateDevicesAfter(call(
-  `/api/v2/ssh-trust/observations/${encodeURIComponent(id)}/accept`, "POST", { confirmation }));
-
-export const rejectSshHostKey = (id: string) => invalidateDevicesAfter(call(
-  `/api/v2/ssh-trust/observations/${encodeURIComponent(id)}/reject`, "POST"));

@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { BackupScreen, toFleetRows } from "../src/screens/BackupScreen";
 import type { BackupArtefact } from "../src/auth/adminApi";
+import { targetSummariesOf } from "./targetSummaries";
 
 function artefact(overrides: Partial<BackupArtefact> & Pick<BackupArtefact, "device_id" | "collected_at">): BackupArtefact {
   return {
@@ -65,7 +66,8 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
 
   function stub(policy: object | null, deviations: object | null, backupRows: object[] = backups) {
     vi.stubGlobal("fetch", vi.fn((url: string) => {
-      const body = url.startsWith("/devices") ? { devices }
+      const body = url.startsWith("/api/v2/targets/summary") ? targetSummariesOf(devices)
+        : url.startsWith("/devices") ? { devices }
         : url.startsWith("/api/v2/backups/policies") ? policy
         : url.startsWith("/api/v2/backups/deviations") ? deviations
         : url.startsWith("/backups") ? { backups: backupRows, baselines: {} } : {};
@@ -163,7 +165,7 @@ describe("the Backups screen (UI review 2026-09-23)", () => {
 
   it("says UNKNOWN for the target count when the device list cannot be read", async () => {
     vi.stubGlobal("fetch", vi.fn((url: string) => {
-      if (url.startsWith("/devices")) return Promise.resolve(new Response("{}", { status: 500 }));
+      if (url.startsWith("/api/v2/targets/summary")) return Promise.resolve(new Response("{}", { status: 500 }));
       const body = url.startsWith("/backups") ? { backups, baselines: {} } : {};
       return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
     }));

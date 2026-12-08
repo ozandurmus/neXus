@@ -62,7 +62,7 @@ class JobTranscriptWorkerWriterTest {
             assertEquals(jobType, entries.get(0).get("text").asText());
             assertEquals("COMPLETED", entries.get(1).get("text").asText());
             assertEquals(new JobTranscriptController.TranscriptHealth(true, true, 2, "JSON_LINES", null),
-                    controller.health(JOB_ID).getBody());
+                    controller.health(JOB_ID, new MockHttpServletRequest()).getBody());
         }
     }
 }

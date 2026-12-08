@@ -46,6 +46,7 @@ import {
   jobFacets,
   listDevices,
   listJobs,
+  listTargetSummaries,
   responsesAreMasked,
   type ApiError,
   type JobEventView,
@@ -610,9 +611,18 @@ export function JobLogsPanel({
           ]),
         ));
       })
-      // The identifier is the record; a name we could not read stays unknown
-      // rather than blanking the log or failing the panel.
-      .catch(() => setDevices({}));
+      // A role without the inventory read (backup_admin; module structure step 2) reads the names from the narrow target
+      // summary instead. The identifier is the record; a name we could not read stays unknown rather than blanking the log
+      // or failing the panel.
+      .catch((err: unknown) => {
+        if (!isRestricted(err)) { setDevices({}); return; }
+        listTargetSummaries()
+          .then(({ targets }) => setDevices(Object.fromEntries((targets ?? []).map((t) => [
+            t.device_id,
+            { name: cleanTargetWord(t.display_name) ?? undefined, cluster: cleanTargetWord(t.cluster_member_ref) ?? undefined, vendor: t.vendor_hint },
+          ]))))
+          .catch(() => setDevices({}));
+      });
   }, []);
 
   useEffect(() => {

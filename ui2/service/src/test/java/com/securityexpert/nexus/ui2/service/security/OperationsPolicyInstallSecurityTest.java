@@ -60,10 +60,9 @@ class OperationsPolicyInstallSecurityTest {
         ActionRegistry registry = new ActionRegistry();
         ActionDescriptor readDescriptor = registry.find(ActionRegistry.POLICY_INSTALL_READ).orElseThrow();
         assertTrue(readDescriptor.consoleSubmittable());
-        assertTrue(
-                readDescriptor.requiredRoleTokens().isEmpty(),
-                "policy_install_read must be open to any authenticated role at E4"
-        );
+        // Module structure step 2 (contract section 4.4 row 6): the policy roles, explicitly.
+        assertEquals(ActionRegistry.POLICY_READ_ROLES, readDescriptor.requiredRoleTokens(),
+                "policy_install_read admits exactly the policy read roles");
 
         Set<String> forbiddenWriteActions = Set.of(
                 "policy_verify_start",

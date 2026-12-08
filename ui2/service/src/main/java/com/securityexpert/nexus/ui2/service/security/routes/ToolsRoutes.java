@@ -5,7 +5,7 @@ import java.util.Map;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 
 /**
- * The tools module's part of the route-to-action map (FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3): the route prefixes ui2/MODULE_MAP.yaml gives this module.
+ * The tools module's part of the route-to-action map (FABLE_MODULE_INDEPENDENCE_REVIEW_2026_12_02.md section 3.3): the route prefixes ui2/MODULE_MAP.yaml gives this module (Packet Analysis; the sanitizer and the reports left for {@link SanitizerRoutes} and {@link ReportingRoutes} in module structure step 2).
  * {@link ModuleRoutes} merges every module's map at startup and refuses a route two modules both declare;
  * {@code ModuleRoutesTest} checks each route against its owning module in ui2/MODULE_MAP.yaml. A new route of this module
  * is added here, and its decision rows land in {@code route-authorization-tools.golden.txt}.
@@ -52,22 +52,7 @@ public final class ToolsRoutes {
             Map.entry("PUT /api/v2/packet-analysis/cases/*/topology", ActionRegistry.PACKET_ANALYSIS_RUN),
             Map.entry("GET /api/v2/packet-analysis/runs/*", ActionRegistry.PACKET_ANALYSIS_READ),
             Map.entry("GET /api/v2/packet-analysis/runs/*/report", ActionRegistry.PACKET_ANALYSIS_READ),
-            Map.entry("GET /api/v2/packet-analysis/captures/*/download", ActionRegistry.PACKET_ANALYSIS_RAW_VIEW),
-            // Data Sanitizer (DATA_SANITIZER_CONTRACT.md §3.1). One id segment per route (single wildcard).
-            Map.entry("POST /api/v2/sanitize", ActionRegistry.DATA_SANITIZE_RUN),
-            Map.entry("GET /api/v2/sanitize/jobs", ActionRegistry.DATA_SANITIZE_INFO),
-            Map.entry("GET /api/v2/sanitize/jobs/*", ActionRegistry.DATA_SANITIZE_RUN),
-            Map.entry("GET /api/v2/sanitize/jobs/*/download", ActionRegistry.DATA_SANITIZE_RUN),
-            Map.entry("POST /api/v2/sanitize/revert", ActionRegistry.DATA_SANITIZE_REVERT),
-            Map.entry("GET /api/v2/sanitize/reverts/*", ActionRegistry.DATA_SANITIZE_REVERT),
-            Map.entry("GET /api/v2/sanitize/reverts/*/download", ActionRegistry.DATA_SANITIZE_REVERT),
-            // Reports R1 (REPORTS_R1_CONTRACT.md): catalogue, preview and history read; generate and download.
-            Map.entry("GET /api/v2/reports/catalogue", ActionRegistry.REPORT_READ),
-            Map.entry("POST /api/v2/reports/preview", ActionRegistry.REPORT_READ),
-            Map.entry("GET /api/v2/reports/runs", ActionRegistry.REPORT_READ),
-            Map.entry("GET /api/v2/reports/runs/*", ActionRegistry.REPORT_READ),
-            Map.entry("POST /api/v2/reports/runs", ActionRegistry.REPORT_GENERATE),
-            Map.entry("GET /api/v2/reports/runs/*/download", ActionRegistry.REPORT_GENERATE));
+            Map.entry("GET /api/v2/packet-analysis/captures/*/download", ActionRegistry.PACKET_ANALYSIS_RAW_VIEW));
 
     private ToolsRoutes() {
     }

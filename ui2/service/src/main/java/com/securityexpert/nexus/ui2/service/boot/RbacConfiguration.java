@@ -59,6 +59,13 @@ public class RbacConfiguration {
         return new ActionRegistry();
     }
 
+    /** Module structure step 2: the business-module entitlement derived from ActionRegistry and ModuleRoutes. */
+    @Bean
+    public com.securityexpert.nexus.ui2.service.security.ModuleEntitlements moduleEntitlements(ActionRegistry actionRegistry,
+            RbacEvaluator rbacEvaluator) {
+        return new com.securityexpert.nexus.ui2.service.security.ModuleEntitlements(actionRegistry, rbacEvaluator);
+    }
+
     @Bean
     public AuthzDecisionRepository authzDecisionRepository(TransactionBoundary transactionBoundary) {
         return new JooqAuthzDecisionRepository(transactionBoundary);

@@ -71,6 +71,8 @@ public final class ReportsController {
         boolean masked = masked(request);
         List<Map<String, Object>> templates = new ArrayList<>();
         for (ReportTemplate t : ReportTemplate.values()) {
+            // Module structure step 2: a template whose domain reads the caller lacks is outside its modules; not listed.
+            if (!service.missingDomainReads(actor, t).isEmpty()) continue;
             Map<String, Object> m = new LinkedHashMap<>();
             m.put("template_id", t.id());
             m.put("title", t.title());

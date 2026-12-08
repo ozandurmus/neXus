@@ -30,6 +30,10 @@ class DiagnosticControllerTest {
                 new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
                         com.securityexpert.nexus.ui2.platform.AuthzOutcome.DENIED,
                         java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty()));
+        when(rbac.evaluateAny(eq("synthetic-actor"), any(), any())).thenReturn(
+                new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                        com.securityexpert.nexus.ui2.platform.AuthzOutcome.DENIED,
+                        java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty()));
         assertThrows(org.springframework.web.server.ResponseStatusException.class, () -> controller.targets(request));
         verifyNoInteractions(service);
         when(request.getAttribute(com.securityexpert.nexus.ui2.service.security.GateChainInterceptor.IS_REPLAY_VIEWER_ATTRIBUTE))
@@ -39,6 +43,32 @@ class DiagnosticControllerTest {
         assertEquals(200, response.getStatusCode().value());
         assertEquals(true, ((Map<?, ?>)response.getBody()).get("canExecute"));
         verify(service).targets(true);
+    }
+
+    @Test
+    void aRoleHoldingTheDiagnosticReadReadsTheTargetsWithoutRunning() {
+        // Module structure step 2 (contract section 4.4 row 8): operation_admin, operator and viewer read the diagnostics
+        // (fmg_diagnostic_read) unmasked; running one stays security_admin or aiview.
+        DiagnosticService service = mock(DiagnosticService.class);
+        var rbac = mock(com.securityexpert.nexus.ui2.service.security.RbacEvaluator.class);
+        var controller = new DiagnosticController(service, rbac);
+        var request = mock(HttpServletRequest.class);
+        when(request.getAttribute(com.securityexpert.nexus.ui2.service.security.GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE))
+                .thenReturn("synthetic-operator");
+        var denied = new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                com.securityexpert.nexus.ui2.platform.AuthzOutcome.DENIED,
+                java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty());
+        var permitted = new com.securityexpert.nexus.ui2.service.security.RbacEvaluator.Decision(
+                com.securityexpert.nexus.ui2.platform.AuthzOutcome.PERMITTED,
+                java.util.Optional.empty(), java.util.Optional.empty(), java.util.Optional.empty());
+        when(rbac.evaluate(eq("synthetic-operator"), any(), any())).thenReturn(denied);
+        when(rbac.evaluateAny(eq("synthetic-operator"), eq(com.securityexpert.nexus.ui2.service.security.ActionRegistry.OPERATIONS_READ_ROLES), any()))
+                .thenReturn(permitted);
+        when(service.targets(false)).thenReturn(java.util.List.of());
+        var response = controller.targets(request);
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(false, ((Map<?, ?>) response.getBody()).get("canExecute"));
+        verify(service).targets(false);
     }
 
     @Test

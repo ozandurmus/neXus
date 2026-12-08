@@ -17,6 +17,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.http.HttpStatus;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 
@@ -50,7 +51,9 @@ class ScriptExecutionSecurityRouteTest {
                 registry.find(ActionRegistry.SCRIPT_WRITE).orElseThrow().requiredRoleTokens());
         assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
                 registry.find(ActionRegistry.SCRIPT_RUN).orElseThrow().requiredRoleTokens());
-        assertTrue(registry.find(ActionRegistry.SCRIPT_READ).orElseThrow().requiredRoleTokens().isEmpty());
+        // Module structure step 2 (contract section 4.4 row 9): the script metadata read is explicit, Operations roles only.
+        assertEquals(java.util.Set.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER),
+                registry.find(ActionRegistry.SCRIPT_READ).orElseThrow().requiredRoleTokens());
         assertTrue(registry.find(ActionRegistry.SCRIPT_READ).orElseThrow().consoleSubmittable());
         assertTrue(registry.find(ActionRegistry.SCRIPT_WRITE).orElseThrow().consoleSubmittable());
         assertTrue(registry.find(ActionRegistry.SCRIPT_RUN).orElseThrow().consoleSubmittable());
@@ -114,8 +117,19 @@ class ScriptExecutionSecurityRouteTest {
     }
 
     @Test
-    void everyAuthenticatedRoleMayReadScriptMetadata() throws Exception {
-        for (String role : RoleToken.values()) {
+    void theOperationsRolesMayReadScriptMetadataAndTheOthersAreRefused() throws Exception {
+        // Module structure step 2 (contract section 4.4 row 9): security_admin, operation_admin, operator, viewer and aiview.
+        for (String role : List.of(RoleToken.ONBOARDING_ADMIN, RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN,
+                RoleToken.POLICY_ENGINEER)) {
+            for (String route : List.of(LIST_ROUTE, ONE_ROUTE, RUNS_ROUTE, ONE_RUN_ROUTE)) {
+                var response = new MockHttpServletResponse();
+                assertFalse(interceptor(role, false).preHandle(request("GET", route), response, new Object()), role + " " + route);
+                // The refusal status by name: this line checks one response, not a count over the route registry.
+                assertEquals(HttpStatus.FORBIDDEN.value(), response.getStatus(), role + " " + route);
+            }
+        }
+        for (String role : List.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN, RoleToken.OPERATOR, RoleToken.VIEWER,
+                RoleToken.REPLAY_VIEWER)) {
             assertTrue(interceptor(role, false)
                     .preHandle(request("GET", LIST_ROUTE), new MockHttpServletResponse(), new Object()), role);
             assertTrue(interceptor(role, false)

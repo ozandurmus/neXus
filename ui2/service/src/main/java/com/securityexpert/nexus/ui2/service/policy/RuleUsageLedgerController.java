@@ -238,7 +238,7 @@ public final class RuleUsageLedgerController {
     private boolean canManage(HttpServletRequest request) {
         String actor = actor(request);
         return actor != null && !PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)
-            && rbac.evaluateAny(actor, Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN), Instant.now()).outcome() == AuthzOutcome.PERMITTED;
+            && rbac.evaluateAny(actor, com.securityexpert.nexus.ui2.service.security.ActionRegistry.POLICY_OFFLINE_WRITE_ROLES, Instant.now()).outcome() == AuthzOutcome.PERMITTED;
     }
     private boolean canConfirm(HttpServletRequest request) {
         String actor = actor(request);

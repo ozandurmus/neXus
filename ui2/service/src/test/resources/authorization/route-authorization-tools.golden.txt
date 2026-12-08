@@ -1,4 +1,4 @@
-# route authorization decision table, module tools; kinds=18 routes=83 rows=1494
+# route authorization decision table, module tools; kinds=19 routes=61 rows=1159
 # columns: kind | METHOD path | PERMIT attributes | REFUSE status content-type body ; then authz rows and machine audits
 anonymous | DELETE /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | DELETE /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
@@ -13,6 +13,7 @@ role-compliance_admin | DELETE /api/v2/packet-analysis/cases/synthetic-ref | REF
 role-security_admin | DELETE /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | DELETE /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | DELETE /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | DELETE /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | DELETE /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | DELETE /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | DELETE /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -31,6 +32,7 @@ role-compliance_admin | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref |
 role-security_admin | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | DELETE /api/v2/packet-analysis/telemetry/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -49,6 +51,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/captures/synthetic-ref/downl
 role-security_admin | GET /api/v2/packet-analysis/captures/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_raw_view:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 role-replay_viewer | GET /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
+role-policy_engineer | GET /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 root | GET /api/v2/packet-analysis/captures/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_raw_view:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 viewer-no-csrf | GET /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
@@ -67,6 +70,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases | REFUSE 403 applicati
 role-security_admin | GET /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -85,6 +89,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref | REFUSE
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -103,6 +108,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/charts |
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -121,6 +127,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/correlat
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -139,6 +146,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/device-e
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -157,6 +165,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosi
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -175,6 +184,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | RE
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -193,6 +203,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/events |
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/events | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/events | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/events | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/events | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/events | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -211,6 +222,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/d
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_raw_view:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_raw_view:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
@@ -229,6 +241,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/e
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -247,6 +260,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/f
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -265,6 +279,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/field-di
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_raw_view:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_raw_view:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_raw_view","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_raw_view:DENIED]
@@ -283,6 +298,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/findings
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -301,6 +317,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | 
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -319,6 +336,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/frames |
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -337,6 +355,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder |
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -355,6 +374,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/referenc
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -373,6 +393,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -391,6 +412,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/state | 
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/state | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/state | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/state | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/state | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/state | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -409,6 +431,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseri
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -427,6 +450,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/topology
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -445,6 +469,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/topology
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -463,6 +488,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfal
 role-security_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -481,6 +507,7 @@ role-compliance_admin | GET /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 
 role-security_admin | GET /api/v2/packet-analysis/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
@@ -499,173 +526,12 @@ role-compliance_admin | GET /api/v2/packet-analysis/runs/synthetic-ref/report | 
 role-security_admin | GET /api/v2/packet-analysis/runs/synthetic-ref/report | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | GET /api/v2/packet-analysis/runs/synthetic-ref/report | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | GET /api/v2/packet-analysis/runs/synthetic-ref/report | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | GET /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | GET /api/v2/packet-analysis/runs/synthetic-ref/report | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | GET /api/v2/packet-analysis/runs/synthetic-ref/report | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
 viewer-no-csrf | GET /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 viewer-no-origin | GET /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 must-change | GET /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/reports/catalogue | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/reports/catalogue | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/reports/catalogue | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/reports/catalogue | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-viewer | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-operator | GET /api/v2/reports/catalogue | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-onboarding_admin | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-backup_admin | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-compliance_admin | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-security_admin | GET /api/v2/reports/catalogue | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-operation_admin | GET /api/v2/reports/catalogue | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-replay_viewer | GET /api/v2/reports/catalogue | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-root | GET /api/v2/reports/catalogue | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-machine-replay-viewer | GET /api/v2/reports/catalogue | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-viewer-no-csrf | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-viewer-no-origin | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-must-change | GET /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-viewer | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-operator | GET /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-onboarding_admin | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-backup_admin | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-compliance_admin | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-security_admin | GET /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-operation_admin | GET /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-replay_viewer | GET /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-root | GET /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-machine-replay-viewer | GET /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-viewer-no-csrf | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-viewer-no-origin | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-must-change | GET /api/v2/reports/runs | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/reports/runs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/reports/runs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/reports/runs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/reports/runs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-viewer | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-operator | GET /api/v2/reports/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-onboarding_admin | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-backup_admin | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-compliance_admin | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-security_admin | GET /api/v2/reports/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-operation_admin | GET /api/v2/reports/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-replay_viewer | GET /api/v2/reports/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-root | GET /api/v2/reports/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-machine-replay-viewer | GET /api/v2/reports/runs/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-viewer-no-csrf | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-viewer-no-origin | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-must-change | GET /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-viewer | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-operator | GET /api/v2/reports/runs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-role-onboarding_admin | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-backup_admin | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-compliance_admin | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-security_admin | GET /api/v2/reports/runs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-role-operation_admin | GET /api/v2/reports/runs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-role-replay_viewer | GET /api/v2/reports/runs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=true | authz=[report_generate:PERMITTED]
-root | GET /api/v2/reports/runs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-machine-replay-viewer | GET /api/v2/reports/runs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=true | authz=[report_generate:PERMITTED]
-viewer-no-csrf | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-viewer-no-origin | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-must-change | GET /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/sanitize/jobs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/sanitize/jobs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/sanitize/jobs | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/sanitize/jobs | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_info","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_info:DENIED]
-role-viewer | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-operator | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-onboarding_admin | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-backup_admin | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-compliance_admin | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-security_admin | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-operation_admin | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-role-replay_viewer | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=true | authz=[data_sanitize_info:PERMITTED]
-root | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-machine-replay-viewer | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=true | authz=[data_sanitize_info:PERMITTED]
-viewer-no-csrf | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-viewer-no-origin | GET /api/v2/sanitize/jobs | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_info:PERMITTED]
-must-change | GET /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-viewer | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-operator | GET /api/v2/sanitize/jobs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-onboarding_admin | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-backup_admin | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-compliance_admin | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-security_admin | GET /api/v2/sanitize/jobs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-operation_admin | GET /api/v2/sanitize/jobs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-replay_viewer | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-root | GET /api/v2/sanitize/jobs/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-machine-replay-viewer | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-viewer-no-csrf | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-viewer-no-origin | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-must-change | GET /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-viewer | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-operator | GET /api/v2/sanitize/jobs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-onboarding_admin | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-backup_admin | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-compliance_admin | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-security_admin | GET /api/v2/sanitize/jobs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-operation_admin | GET /api/v2/sanitize/jobs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-replay_viewer | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-root | GET /api/v2/sanitize/jobs/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-machine-replay-viewer | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-viewer-no-csrf | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-viewer-no-origin | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-must-change | GET /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-viewer | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-operator | GET /api/v2/sanitize/reverts/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-onboarding_admin | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-backup_admin | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-compliance_admin | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-security_admin | GET /api/v2/sanitize/reverts/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-operation_admin | GET /api/v2/sanitize/reverts/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-replay_viewer | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-root | GET /api/v2/sanitize/reverts/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-machine-replay-viewer | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-viewer-no-csrf | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-viewer-no-origin | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-must-change | GET /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-viewer | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-operator | GET /api/v2/sanitize/reverts/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-onboarding_admin | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-backup_admin | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-compliance_admin | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-security_admin | GET /api/v2/sanitize/reverts/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-operation_admin | GET /api/v2/sanitize/reverts/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-replay_viewer | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-root | GET /api/v2/sanitize/reverts/synthetic-ref/download | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-machine-replay-viewer | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-viewer-no-csrf | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-viewer-no-origin | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-must-change | GET /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 unknown-cookie | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 expired | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -679,6 +545,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/captures/synthetic-ref/down
 role-security_admin | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/captures/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -697,6 +564,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases | REFUSE 403 applicat
 role-security_admin | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -715,6 +583,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUS
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -733,6 +602,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts 
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/charts | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -751,6 +621,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correla
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/correlation | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -769,6 +640,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/device-events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -787,6 +659,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnos
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/diagnosis | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -805,6 +678,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | R
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/dns | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -823,6 +697,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events 
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/events | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -841,6 +716,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -859,6 +735,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/expert-report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -877,6 +754,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/export/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -895,6 +773,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-d
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/field-diff | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -913,6 +792,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/finding
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/findings | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -931,6 +811,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows |
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/flows | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -949,6 +830,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames 
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/frames | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -967,6 +849,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder 
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/ladder | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -985,6 +868,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/referen
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/reference/template | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1003,6 +887,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/session
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/sessions/evidence | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1021,6 +906,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state |
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/state | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1039,6 +925,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeser
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/timeseries | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1057,6 +944,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topolog
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/inspect | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1075,6 +963,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topolog
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/topology/overlay | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1093,6 +982,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfa
 role-security_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/cases/synthetic-ref/waterfall | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1111,6 +1001,7 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE
 role-security_admin | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
@@ -1129,173 +1020,12 @@ role-compliance_admin | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report |
 role-security_admin | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-operation_admin | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 role-replay_viewer | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
+role-policy_engineer | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 root | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 machine-replay-viewer | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-csrf | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 viewer-no-origin | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 must-change | HEAD /api/v2/packet-analysis/runs/synthetic-ref/report | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/reports/catalogue | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/reports/runs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/reports/runs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/sanitize/jobs | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/sanitize/jobs/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/sanitize/jobs/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/sanitize/reverts/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-anonymous | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-unknown-cookie | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-expired | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-revoked | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-no-role | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-viewer | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operator | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-onboarding_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-backup_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-compliance_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-security_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-operation_admin | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-role-replay_viewer | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-root | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-machine-replay-viewer | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-csrf | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-viewer-no-origin | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
-must-change | HEAD /api/v2/sanitize/reverts/synthetic-ref/download | REFUSE 403 application/json {"error":"ACTION_MAPPING_REQUIRED"}
 anonymous | POST /api/v2/packet-analysis/cases | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | POST /api/v2/packet-analysis/cases | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | POST /api/v2/packet-analysis/cases | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -1309,6 +1039,7 @@ role-compliance_admin | POST /api/v2/packet-analysis/cases | REFUSE 403 applicat
 role-security_admin | POST /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | POST /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | POST /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | POST /api/v2/packet-analysis/cases | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | POST /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | POST /api/v2/packet-analysis/cases | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
 viewer-no-csrf | POST /api/v2/packet-analysis/cases | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -1327,6 +1058,7 @@ role-compliance_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze
 role-security_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
 viewer-no-csrf | POST /api/v2/packet-analysis/cases/synthetic-ref/analyze | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -1345,6 +1077,7 @@ role-compliance_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/capture
 role-security_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
 viewer-no-csrf | POST /api/v2/packet-analysis/cases/synthetic-ref/captures | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -1363,6 +1096,7 @@ role-compliance_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/compare
 role-security_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-operation_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 role-replay_viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_read:PERMITTED]
+role-policy_engineer | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_read:DENIED]
 root | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_read:PERMITTED]
 machine-replay-viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | POST /api/v2/packet-analysis/cases/synthetic-ref/compare | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -1381,83 +1115,12 @@ role-compliance_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/telemet
 role-security_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
 viewer-no-csrf | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
 viewer-no-origin | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
 must-change | POST /api/v2/packet-analysis/cases/synthetic-ref/telemetry | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | POST /api/v2/reports/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | POST /api/v2/reports/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | POST /api/v2/reports/preview | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | POST /api/v2/reports/preview | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/reports/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-viewer | POST /api/v2/reports/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-operator | POST /api/v2/reports/preview | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-onboarding_admin | POST /api/v2/reports/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-backup_admin | POST /api/v2/reports/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-compliance_admin | POST /api/v2/reports/preview | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_read","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_read:DENIED]
-role-security_admin | POST /api/v2/reports/preview | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-operation_admin | POST /api/v2/reports/preview | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-role-replay_viewer | POST /api/v2/reports/preview | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-root | POST /api/v2/reports/preview | PERMIT actor=match session=match replay-viewer=- | authz=[report_read:PERMITTED]
-machine-replay-viewer | POST /api/v2/reports/preview | PERMIT actor=match session=match replay-viewer=true | authz=[report_read:PERMITTED]
-viewer-no-csrf | POST /api/v2/reports/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
-viewer-no-origin | POST /api/v2/reports/preview | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
-must-change | POST /api/v2/reports/preview | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | POST /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | POST /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | POST /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | POST /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-viewer | POST /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-operator | POST /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-role-onboarding_admin | POST /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-backup_admin | POST /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-compliance_admin | POST /api/v2/reports/runs | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"report_generate","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[report_generate:DENIED]
-role-security_admin | POST /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-role-operation_admin | POST /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-role-replay_viewer | POST /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=true | authz=[report_generate:PERMITTED]
-root | POST /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=- | authz=[report_generate:PERMITTED]
-machine-replay-viewer | POST /api/v2/reports/runs | PERMIT actor=match session=match replay-viewer=true | authz=[report_generate:PERMITTED]
-viewer-no-csrf | POST /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
-viewer-no-origin | POST /api/v2/reports/runs | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
-must-change | POST /api/v2/reports/runs | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | POST /api/v2/sanitize | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | POST /api/v2/sanitize | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | POST /api/v2/sanitize | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | POST /api/v2/sanitize | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-viewer | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-operator | POST /api/v2/sanitize | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-onboarding_admin | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-backup_admin | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-compliance_admin | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-role-security_admin | POST /api/v2/sanitize | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-operation_admin | POST /api/v2/sanitize | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-role-replay_viewer | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_run:DENIED]
-root | POST /api/v2/sanitize | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_run:PERMITTED]
-machine-replay-viewer | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
-viewer-no-csrf | POST /api/v2/sanitize | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
-viewer-no-origin | POST /api/v2/sanitize | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
-must-change | POST /api/v2/sanitize | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
-anonymous | POST /api/v2/sanitize/revert | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
-unknown-cookie | POST /api/v2/sanitize/revert | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
-expired | POST /api/v2/sanitize/revert | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
-revoked | POST /api/v2/sanitize/revert | REFUSE 401 application/json {"error":"SESSION_REVOKED","reason":"session is not ACTIVE: REVOKED"}
-no-role | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-viewer | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-operator | POST /api/v2/sanitize/revert | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-onboarding_admin | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-backup_admin | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-compliance_admin | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-role-security_admin | POST /api/v2/sanitize/revert | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-operation_admin | POST /api/v2/sanitize/revert | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-role-replay_viewer | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"data_sanitize_revert","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[data_sanitize_revert:DENIED]
-root | POST /api/v2/sanitize/revert | PERMIT actor=match session=match replay-viewer=- | authz=[data_sanitize_revert:PERMITTED]
-machine-replay-viewer | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
-viewer-no-csrf | POST /api/v2/sanitize/revert | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
-viewer-no-origin | POST /api/v2/sanitize/revert | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"request origin missing on a state-changing method"}
-must-change | POST /api/v2/sanitize/revert | REFUSE 403 application/json {"error":"PASSWORD_CHANGE_REQUIRED"}
 anonymous | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no session cookie presented"}
 unknown-cookie | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"no matching session row"}
 expired | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | REFUSE 401 application/json {"error":"SESSION_EXPIRED","reason":"idle_deadline_at elapsed"}
@@ -1471,6 +1134,7 @@ role-compliance_admin | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology
 role-security_admin | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | PUT /api/v2/packet-analysis/cases/synthetic-ref/topology | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}
@@ -1489,6 +1153,7 @@ role-compliance_admin | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | RE
 role-security_admin | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-operation_admin | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 role-replay_viewer | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=true | authz=[packet_analysis_run:PERMITTED]
+role-policy_engineer | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | REFUSE 403 application/json {"error":"ACTION_REFUSED","action_id":"packet_analysis_run","outcome":"DENIED","authority":"ui2_local","reason_code":"actor_not_in_required_group","decision_id":1} | authz=[packet_analysis_run:DENIED]
 root | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | PERMIT actor=match session=match replay-viewer=- | authz=[packet_analysis_run:PERMITTED]
 machine-replay-viewer | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | REFUSE 403 application/json {"error":"MACHINE_SESSION_READ_ONLY","reason":"machine session attempted a write"} | machine-audits=1
 viewer-no-csrf | PUT /api/v2/packet-analysis/telemetry/synthetic-ref | REFUSE 401 application/json {"error":"SESSION_INVALID","reason":"CSRF token missing or mismatched"}

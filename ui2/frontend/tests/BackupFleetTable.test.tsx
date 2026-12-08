@@ -8,6 +8,7 @@ import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { JobWindowContext } from "../src/ui-kit/JobWindow";
 import { getByAria } from "./fastQueries";
 import { BACKUP_PAGE_SIZE, BackupScreen, FLEET_COLUMNS } from "../src/screens/BackupScreen";
+import { targetSummariesOf } from "./targetSummaries";
 
 /**
  * Backups fleet table (UI review 2026-10-18, F-4): one line per row, LATEST ATTEMPT as its own column, every action in
@@ -40,6 +41,7 @@ function stub(devices: object[], backups: object[], deviations = { active_major_
     if (url.startsWith("/api/v2/jobs")) {
       return json({ items: [{ job_id: "job-1", job_type: "backup", target_device_id: "d1", submitted_at: "2026-10-18T02:03:11Z", state: "COMPLETED", terminal_reason: "COMPLETED", has_transcript: false }], total: 1, page: 1, page_size: 1 });
     }
+    if (url.startsWith("/api/v2/targets/summary")) return json(targetSummariesOf(devices as never));
     if (url.startsWith("/devices")) return json({ devices });
     if (url.startsWith("/api/v2/backups/policies")) return json({ schedule_enabled: true, daily_backup_cron: "0 2 * * *", backup_retention_days: 7, snapshot_retention_depth: 1 });
     if (url.startsWith("/api/v2/backups/deviations")) return json(deviations);

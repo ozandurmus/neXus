@@ -74,6 +74,10 @@ class AiviewMaskingLeakAuditTest {
             // Event trigger operator status (reviewed 2026-12-03): unit names and source ids projected to FW-/DOM-/EVSRC-
             // pseudonyms/tokens in EventTriggerStatusService, no address/key fields; the advice refuses an unmasked body
             "EventTriggerStatusResponse",
+            // Target summary (module structure step 2, reviewed 2026-12-08): each row's name and cluster reference go
+            // through the GET /devices record masking in TargetSummaryController, no address/serial/model fields; the
+            // advice refuses an unmasked body
+            "TargetSummaryResponse",
             // counts and closed vocabularies only (no names, addresses, serials or users)
             "Stats", "Facets", "TranscriptHealth");
 

@@ -15,6 +15,7 @@ import {
   setBackupTarget,
 } from "../src/auth/adminApi";
 import { handleInAppLinkClick, navigateTo } from "../src/ui-kit/urlParams";
+import { targetSummariesOf } from "./targetSummaries";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {
@@ -23,7 +24,14 @@ function jsonResponse(status: number, body: unknown): Response {
   });
 }
 
+// The fixtures carry fixed dates (the pods read_at below, the screens' own date-relative labels): pin the clock so the
+// file reads the same on any day, also under the lane harness's +30 day time_shift run (ship failure class 1). Only Date
+// is faked and it keeps advancing, so the screens' real timers and the testing-library waits behave as before.
+const PINNED_NOW = new Date("2026-11-14T09:05:00Z");
+
 beforeEach(() => {
+  vi.useFakeTimers({ toFake: ["Date"], shouldAdvanceTime: true });
+  vi.setSystemTime(PINNED_NOW);
   resetSharedApiCache();
   window.history.replaceState(null, "", "/?screen=overview");
 });
@@ -253,34 +261,33 @@ describe("shared shell-level cache deduplication, staleness and invalidation", (
     let now = 1_000_000;
     vi.spyOn(Date, "now").mockImplementation(() => now);
 
+    const devices = [
+      {
+        device_id: "dev-synthetic-1",
+        vendor_hint: "check_point",
+        enrollment_state: "ENROLLED",
+        hostname: "FW-TANGO-04",
+        model: "Quantum",
+        software_version: "R81.20",
+        ha_role: null,
+        cluster_member_ref: null,
+      },
+      {
+        device_id: "dev-synthetic-2",
+        vendor_hint: "check_point",
+        enrollment_state: "ENROLLED",
+        hostname: "FW-JULIET-06",
+        model: "Quantum",
+        software_version: "R81.20",
+        ha_role: "active",
+        cluster_member_ref: "CLS-ROMEO-01",
+      },
+    ];
     const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
       const url = String(input);
-      if (url === "/devices") {
-        return jsonResponse(200, {
-          devices: [
-            {
-              device_id: "dev-synthetic-1",
-              vendor_hint: "check_point",
-              enrollment_state: "ENROLLED",
-              hostname: "FW-TANGO-04",
-              model: "Quantum",
-              software_version: "R81.20",
-              ha_role: null,
-              cluster_member_ref: null,
-            },
-            {
-              device_id: "dev-synthetic-2",
-              vendor_hint: "check_point",
-              enrollment_state: "ENROLLED",
-              hostname: "FW-JULIET-06",
-              model: "Quantum",
-              software_version: "R81.20",
-              ha_role: "active",
-              cluster_member_ref: "CLS-ROMEO-01",
-            },
-          ],
-        });
-      }
+      if (url === "/devices") return jsonResponse(200, { devices });
+      // Backups and Operations read the narrow target summary, not the inventory list (module structure step 2)
+      if (url === "/api/v2/targets/summary") return jsonResponse(200, targetSummariesOf(devices));
       if (url === "/backups") return jsonResponse(200, { backups: [] });
       if (url === "/api/v2/backups/policies") {
         return jsonResponse(200, {
@@ -303,13 +310,13 @@ describe("shared shell-level cache deduplication, staleness and invalidation", (
     const devicesCallsAfterInventory = fetchMock.mock.calls.filter(([u]) => String(u) === "/devices").length;
     expect(devicesCallsAfterInventory).toBe(1);
 
-    // Navigate to Backups (which calls listDevices() twice in BackupScreen + BackupDeviationsSection) within 30 s
+    // Navigate to Backups (which reads /api/v2/targets/summary, never /devices) within 30 s
     const rail = screen.getByRole("navigation", { name: "Primary" });
     now += 10_000;
     fireEvent.click(within(rail).getByRole("link", { name: "Backups" }));
     expect(await screen.findByRole("heading", { name: "Backups" })).toBeInTheDocument();
 
-    // Navigate to Operations (which also calls listDevices() on mount) within 30 s
+    // Navigate to Operations (its cluster list also reads the target summary) within 30 s
     now += 5_000;
     if (!within(rail).queryByRole("link", { name: "HA and failover" })) fireEvent.click(within(rail).getByRole("button", { name: "Operations" }));
     fireEvent.click(within(rail).getByRole("link", { name: "HA and failover" }));

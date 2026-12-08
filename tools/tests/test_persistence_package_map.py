@@ -90,8 +90,12 @@ def test_each_package_rule_names_the_gradle_module_that_holds_it():
             rule = MAP.rule_for(_path(module, pkg))
             assert rule.prefix.startswith("ui2/%s/" % module) and rule.prefix != "ui2/%s/" % module, (module, pkg)
             assert rule.prefix == "ui2/%s/%s%s/" % (module, J, pkg), (module, pkg)
+    # Module structure step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 9 row 2): the sanitizer and the reports left
+    # tools for their own modules; packet analysis stays in tools.
+    owners = {"packetanalysis": "tools", "sanitizer": "sanitizer", "report": "reporting"}
+    assert set(owners) == CORE_TOOLS
     for pkg in CORE_TOOLS:
-        assert MAP.rule_for(_path(CORE, pkg)).module == "tools", pkg
+        assert MAP.rule_for(_path(CORE, pkg)).module == owners[pkg], pkg
 
 
 def test_the_failover_classes_sit_in_the_failover_slice_and_no_other_module_has_any():

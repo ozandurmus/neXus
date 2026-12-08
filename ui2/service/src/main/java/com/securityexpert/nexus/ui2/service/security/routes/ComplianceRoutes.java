@@ -15,13 +15,13 @@ public final class ComplianceRoutes {
     public static final String MODULE = "compliance";
 
     public static final Map<String, String> ACTION_ID_BY_ROUTE = Map.ofEntries(
-            Map.entry("GET /compliance", ActionRegistry.DEVICE_READ),
-            Map.entry("GET /compliance/overview", ActionRegistry.DEVICE_READ),
-            Map.entry("GET /compliance/controls", ActionRegistry.DEVICE_READ),
-            Map.entry("GET /api/v2/compliance/controls/*", ActionRegistry.DEVICE_READ),
-            Map.entry("GET /api/v2/compliance/firewalls", ActionRegistry.DEVICE_READ),
-            Map.entry("GET /devices/*/compliance", ActionRegistry.DEVICE_READ),
-            Map.entry("POST /compliance/evaluate", ActionRegistry.DEVICE_READ));
+            Map.entry("GET /compliance", ActionRegistry.COMPLIANCE_READ),
+            Map.entry("GET /compliance/overview", ActionRegistry.COMPLIANCE_READ),
+            Map.entry("GET /compliance/controls", ActionRegistry.COMPLIANCE_READ),
+            Map.entry("GET /api/v2/compliance/controls/*", ActionRegistry.COMPLIANCE_READ),
+            Map.entry("GET /api/v2/compliance/firewalls", ActionRegistry.COMPLIANCE_READ),
+            Map.entry("GET /devices/*/compliance", ActionRegistry.COMPLIANCE_READ),
+            Map.entry("POST /compliance/evaluate", ActionRegistry.COMPLIANCE_EVALUATE));
 
     private ComplianceRoutes() {
     }

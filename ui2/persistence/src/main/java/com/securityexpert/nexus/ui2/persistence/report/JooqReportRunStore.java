@@ -120,6 +120,18 @@ public final class JooqReportRunStore implements ReportRunStore {
             args.add(q.state());
             parts.add("state = {" + (args.size() - 1) + "}");
         }
+        if (q.visibleTemplateIds() != null) {
+            if (q.visibleTemplateIds().isEmpty()) {
+                parts.add("false");
+            } else {
+                List<String> marks = new java.util.ArrayList<>();
+                for (String id : new java.util.TreeSet<>(q.visibleTemplateIds())) {
+                    args.add(id);
+                    marks.add("{" + (args.size() - 1) + "}");
+                }
+                parts.add("template_id in (" + String.join(", ", marks) + ")");
+            }
+        }
         if (withCursor && q.beforeRequestedAt() != null && q.beforeRunId() != null) {
             args.add(Timestamp.from(q.beforeRequestedAt()));
             int t = args.size() - 1;

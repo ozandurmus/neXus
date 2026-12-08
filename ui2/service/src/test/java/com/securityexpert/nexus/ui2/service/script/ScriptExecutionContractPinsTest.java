@@ -1167,8 +1167,12 @@ class ScriptExecutionContractPinsTest {
         var scriptRun = registry.find(ActionRegistry.SCRIPT_RUN).orElseThrow();
         var scriptOutputRead = registry.find(ActionRegistry.SCRIPT_OUTPUT_READ).orElseThrow();
 
-        assertEquals(jobLogRead.requiredRoleTokens(), scriptRead.requiredRoleTokens(),
-                "contract 3.6: read is open to everyone with job_log_read");
+        // Contract 3.6 tied the script read to job_log_read while both were open to every session. Module structure
+        // step 2 (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4 rows 9-10, FROZEN) makes both explicit: job_log_read
+        // every role (filtered to entitled job families), script_read the Operations roles only -- a subset of it.
+        assertTrue(jobLogRead.requiredRoleTokens().containsAll(scriptRead.requiredRoleTokens()),
+                "every script reader also reads the job log");
+        assertEquals(ActionRegistry.OPERATIONS_READ_ROLES, scriptRead.requiredRoleTokens());
         assertEquals(Set.of(RoleToken.SECURITY_ADMIN), scriptWrite.requiredRoleTokens());
         assertEquals(Set.of(RoleToken.OPERATOR, RoleToken.OPERATION_ADMIN, RoleToken.SECURITY_ADMIN),
                 scriptRun.requiredRoleTokens());

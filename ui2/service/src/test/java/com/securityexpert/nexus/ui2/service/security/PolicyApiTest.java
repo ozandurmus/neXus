@@ -25,10 +25,12 @@ class PolicyApiTest {
     }
     @Test void policyRoutesAllowMaskedCollectionWithoutOtherWrites() throws Exception {
         var action = new ActionRegistry().find(ActionRegistry.POLICY_READ).orElseThrow();
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER), action.requiredRoleTokens());
+        // Module structure step 2 (contract section 4.4, Options P1 + matrix): policy_engineer replaces onboarding_admin;
+        // compliance_admin and viewer read policy read-only.
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER, RoleToken.REPLAY_VIEWER), action.requiredRoleTokens());
         for (String route : List.of("GET /api/v2/policy/changes", "GET /api/v2/policy/changes.csv", "GET /api/v2/policy/changes/actor-candidates", "GET /api/v2/policy/tree", "GET /api/v2/policy/collections/*", "GET /api/v2/policy/devices", "GET /api/v2/policy/devices/*", "GET /api/v2/policy/policies/*", "GET /api/v2/policy/policies/*/history", "GET /api/v2/policy/policies/*/hygiene", "GET /api/v2/policy/policies/*/hygiene.csv", "GET /api/v2/policy/policies/*/insights", "GET /api/v2/policy/policies/*/insights.csv", "GET /api/v2/policy/policies/*/insight", "GET /api/v2/policy/policies/*/proposal", "POST /api/v2/policy/policies/*/proposals/preview", "GET /api/v2/policy/policies/*/rules", "GET /api/v2/policy/policies/*/rules.csv", "GET /api/v2/policy/objects/*", "GET /api/v2/policy/domains/*/objects", "GET /api/v2/policy/domains/*/unused", "GET /api/v2/policy/domains/*/gateways", "GET /api/v2/policy/domains/*/hits", "GET /api/v2/policy/domains/*/object-usage", "GET /api/v2/policy/domains/*/objects/duplicates", "GET /api/v2/policy/domains/*/installation"))
             assertEquals(ActionRegistry.POLICY_READ, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get(route));
-        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER),
+        assertEquals(Set.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER),
                 new ActionRegistry().find(ActionRegistry.POLICY_COLLECT).orElseThrow().requiredRoleTokens());
         assertEquals(ActionRegistry.POLICY_COLLECT, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE.get("POST /api/v2/policy/sources/*/collect"));
         // The request cannot carry a command, endpoint, credential or arbitrary transport parameters.
@@ -90,14 +92,15 @@ class PolicyApiTest {
         var mvc = MockMvcBuilders.standaloneSetup(new PolicyController(query), new com.securityexpert.nexus.ui2.service.policy.PolicyCollectionController(collections, rbac)).setControllerAdvice(advice)
                 .addInterceptors(new GateChainInterceptor(gate, SecurityWebMvcConfig.ACTION_ID_BY_ROUTE)).build();
         mvc.perform(get("/api/v2/policy/policies/policy-1").servletPath("/api/v2/policy/policies/policy-1")).andExpect(status().isUnauthorized());
-        for (String role : List.of(RoleToken.SECURITY_ADMIN, RoleToken.ONBOARDING_ADMIN, RoleToken.REPLAY_VIEWER, RoleToken.VIEWER)) {
+        // Module structure step 2 (Option P1): policy_engineer reads and collects; onboarding_admin no longer reads policy.
+        for (String role : List.of(RoleToken.SECURITY_ADMIN, RoleToken.POLICY_ENGINEER, RoleToken.REPLAY_VIEWER, RoleToken.ONBOARDING_ADMIN)) {
             String cookie = "synthetic-session-" + role;
             String actor = "synthetic-actor-" + role;
             Instant now = Instant.now();
             var session = new SessionRecord(SessionHasher.hash(cookie), actor, "synthetic-csrf", SessionState.ACTIVE,
                     now, now, now.plusSeconds(3600), now.plusSeconds(7200), Optional.empty(), Optional.empty(), Optional.empty());
             when(sessions.findBySessionId(eq(session.sessionId()), any(Instant.class))).thenReturn(Optional.of(session));
-            boolean allowed = !role.equals(RoleToken.VIEWER);
+            boolean allowed = !role.equals(RoleToken.ONBOARDING_ADMIN);
             var decision = new RbacEvaluator.Decision(allowed ? AuthzOutcome.PERMITTED : AuthzOutcome.DENIED,
                     Optional.of("test"), Optional.empty(), Optional.empty());
             when(rbac.evaluateAny(eq(actor), eq(new ActionRegistry().find(ActionRegistry.POLICY_READ).orElseThrow().requiredRoleTokens()), any())).thenReturn(decision);

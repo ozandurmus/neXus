@@ -189,7 +189,7 @@ export function RailFooter({ compact }: { readonly compact: boolean }) {
 
   let displayedRoles: string[] = [];
   if (session) {
-    const roleOrder = ["security_admin", "compliance_admin", "backup_admin", "onboarding_admin", "operator", "viewer"];
+    const roleOrder = ["security_admin", "compliance_admin", "policy_engineer", "backup_admin", "onboarding_admin", "operator", "viewer"];
     displayedRoles = [...session.roleTokens].sort((a, b) => {
       const indexA = roleOrder.findIndex(r => a.endsWith(r));
       const indexB = roleOrder.findIndex(r => b.endsWith(r));

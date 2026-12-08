@@ -41,10 +41,13 @@ public final class LdapSettingsService {
     /** Creator of the system-managed DIRECTORY_GROUP bindings; hand-made bindings are never touched. */
     public static final String SYNC_ACTOR = "system:ldap-settings";
 
-    /** PO decision record 2026-11-11, role mapping. */
+    /**
+     * PO decision record 2026-11-11, role mapping; module structure step 2 (Option P1, PO 2026-12-07) adds
+     * role:policy_engineer, which took over the policy grants of role:onboarding_admin.
+     */
     public static final List<String> ADMIN_GROUP_ROLES = List.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN,
             RoleToken.OPERATOR, RoleToken.ONBOARDING_ADMIN, RoleToken.BACKUP_ADMIN, RoleToken.COMPLIANCE_ADMIN,
-            RoleToken.VIEWER);
+            RoleToken.VIEWER, RoleToken.POLICY_ENGINEER);
     public static final List<String> USERS_GROUP_ROLES = List.of(RoleToken.VIEWER);
 
     public static final String SERVER_TYPE = "ACTIVE_DIRECTORY";

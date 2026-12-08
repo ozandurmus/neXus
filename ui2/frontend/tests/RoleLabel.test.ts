@@ -14,4 +14,9 @@ describe("the role words under the signed-in name", () => {
     expect(primaryRoleLabel([])).toBe("No Role");
     expect(roleTokenLabel("role:something_new")).toBe("Something New");
   });
+  it("words the policy engineer role", () => {
+    expect(roleTokenLabel("role:policy_engineer")).toBe("Policy Engineer");
+    expect(primaryRoleLabel(["role:viewer", "role:policy_engineer"])).toBe("Policy Engineer");
+    expect(primaryRoleLabel(["role:policy_engineer", "role:replay_viewer"])).toBe("aiview · read-only");
+  });
 });

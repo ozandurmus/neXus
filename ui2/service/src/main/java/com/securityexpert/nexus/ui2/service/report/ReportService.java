@@ -289,7 +289,8 @@ public final class ReportService {
         }
         int bounded = Math.max(1, Math.min(limit, HISTORY_MAX_LIMIT));
         boolean maskedOnly = !access.mayRaw(actor, replayViewer);
-        ReportRunStore.RunQuery query = new ReportRunStore.RunQuery(templateId, state, maskedOnly, beforeAt, beforeId);
+        ReportRunStore.RunQuery query = new ReportRunStore.RunQuery(templateId, state, maskedOnly, beforeAt, beforeId,
+                visibleTemplateIds(actor));
         List<RunRow> fetched = runs.search(query, bounded + 1);
         boolean more = fetched.size() > bounded;
         List<RunRow> rows = more ? List.copyOf(fetched.subList(0, bounded)) : List.copyOf(fetched);
@@ -308,7 +309,23 @@ public final class ReportService {
             // Not even its existence: a RAW run is invisible to a session that may not download it.
             throw new Refusal(404, "RUN_NOT_FOUND", "No such report run");
         }
+        if (!visibleTemplateIds(actor).contains(r.templateId())) {
+            // Module structure step 2: a run of a template outside the caller's modules is not even listed.
+            throw new Refusal(404, "RUN_NOT_FOUND", "No such report run");
+        }
         return r;
+    }
+
+    /**
+     * The templates this actor may see (module structure step 2, OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.4):
+     * those whose every domain read it holds, so the template's source modules are all among its entitled modules.
+     */
+    public java.util.Set<String> visibleTemplateIds(String actor) {
+        java.util.Set<String> out = new java.util.TreeSet<>();
+        for (ReportTemplate t : ReportTemplate.values()) {
+            if (access.missingDomainReads(actor, t).isEmpty()) out.add(t.id());
+        }
+        return out;
     }
 
     public boolean downloadable(RunRow r) {

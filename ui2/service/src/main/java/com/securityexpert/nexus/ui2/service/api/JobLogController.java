@@ -8,6 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.ExceptionHandler;
@@ -15,6 +16,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import com.securityexpert.nexus.ui2.service.audit.JobFamilies;
 import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService;
 import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService.Facets;
 import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService.JobEvent;
@@ -23,6 +25,7 @@ import com.securityexpert.nexus.ui2.service.audit.JobLogQueryService.JobQuery;
 import com.securityexpert.nexus.ui2.service.privacy.PrivacyMaskingResponseBodyAdvice;
 import com.securityexpert.nexus.ui2.service.security.ActionRegistry;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
+import com.securityexpert.nexus.ui2.service.security.ModuleEntitlements;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 
 import jakarta.servlet.http.HttpServletRequest;
@@ -30,7 +33,9 @@ import jakarta.servlet.http.HttpServletRequest;
 /**
  * Jobs screen (Product Owner P0, 2026-09-22): the whole history, filtered
  * and paged on the server, plus a CSV export of the same filter. All three
- * routes are {@code job_log_read} posture reads.
+ * routes are {@code job_log_read} posture reads. Module structure step 2
+ * (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.5 item 2): every role
+ * reads them, each kept to the job families of its entitled modules.
  */
 @RestController
 public final class JobLogController {
@@ -80,9 +85,10 @@ public final class JobLogController {
         if (query.isEmpty()) {
             return ResponseEntity.badRequest().build();
         }
+        Optional<JobLogQueryService.Where> scope = scope(request);
         JobPage result = latestPerDevice
-                ? jobLogQueryService.latestPerDevice(query.get())
-                : jobLogQueryService.query(query.get());
+                ? jobLogQueryService.latestPerDevice(query.get(), scope)
+                : jobLogQueryService.query(query.get(), scope);
         return ResponseEntity.ok(applySessionAccess(result, request));
     }
 
@@ -99,13 +105,25 @@ public final class JobLogController {
     }
 
     @GetMapping("/api/v2/jobs/stats")
-    public JobLogQueryService.Stats stats() {
-        return jobLogQueryService.stats();
+    public JobLogQueryService.Stats stats(HttpServletRequest request) {
+        return jobLogQueryService.stats(scope(request));
     }
 
     @GetMapping("/api/v2/jobs/facets")
-    public Facets facets() {
-        return jobLogQueryService.facets();
+    public Facets facets(HttpServletRequest request) {
+        return jobLogQueryService.facets(scope(request));
+    }
+
+    /**
+     * The job families this caller sees (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 4.5 item 2): those of its
+     * entitled business modules; a caller entitled to all four (security_admin, viewer, aiview) sees every family, a
+     * caller with no actor none.
+     */
+    private Optional<JobLogQueryService.Where> scope(HttpServletRequest request) {
+        String actor = (String) request.getAttribute(GateChainInterceptor.ACTOR_FINGERPRINT_ATTRIBUTE);
+        var entitlements = new ModuleEntitlements(actionRegistry, rbacEvaluator);
+        Set<String> entitled = entitlements.entitledModules(actor);
+        return JobFamilies.filter(entitled, entitlements.entitledToAll(entitled));
     }
 
     public ResponseEntity<byte[]> exportCsv(String state, String jobType, String deviceId, String since, String until,
@@ -135,14 +153,15 @@ public final class JobLogController {
         // The body advice masks objects, not a byte body: the AIView persona's CSV is masked here. Each row goes through
         // the same record masking as the JSON page first (the target label may be a cluster, container, policy source or
         // packet case name that text masking has never registered), then the rendered text is masked once more.
+        Optional<JobLogQueryService.Where> scope = scope(request);
         if (PrivacyMaskingResponseBodyAdvice.isReplayViewer(request)) {
             List<JobEvent> masked = new ArrayList<>();
-            for (JobEvent row : jobLogQueryService.exportRows(query.get())) {
+            for (JobEvent row : jobLogQueryService.exportRows(query.get(), scope)) {
                 masked.add((JobEvent) masking.maskObject(row, null));
             }
             csv = (String) masking.maskObject(JobLogQueryService.toCsv(masked), null);
         } else {
-            csv = jobLogQueryService.exportCsv(query.get());
+            csv = jobLogQueryService.exportCsv(query.get(), scope);
         }
         byte[] body = csv.getBytes(StandardCharsets.UTF_8);
         return ResponseEntity.ok()

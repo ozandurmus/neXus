@@ -12,6 +12,7 @@ const LABELS: ReadonlyArray<readonly [suffix: string, label: string]> = [
   ["compliance_admin", "Compliance Admin"],
   ["backup_admin", "Backup Admin"],
   ["onboarding_admin", "Onboarding Admin"],
+  ["policy_engineer", "Policy Engineer"],
   ["operation_admin", "Operation Admin"],
   ["operator", "Operator"],
   ["viewer", "Viewer"],
