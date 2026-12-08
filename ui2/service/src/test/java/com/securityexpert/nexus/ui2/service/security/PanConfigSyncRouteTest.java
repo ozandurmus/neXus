@@ -16,7 +16,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 
-import com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.AuthzDecisionRepository;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRecord;
 import com.securityexpert.nexus.ui2.persistence.identity.SessionRepository;

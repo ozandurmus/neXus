@@ -13,7 +13,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.service.schedule.FamilySwitch;
 import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobFamily;
 

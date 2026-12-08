@@ -20,7 +20,7 @@ import com.securityexpert.nexus.ui2.capability.GateRegistryPort;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
 import com.securityexpert.nexus.ui2.worker.transport.xmlapi.PanCredentialMaterial;
@@ -341,10 +341,10 @@ class PanFailoverJobExecutorTest {
     }
     /** V260: initiator disabled, approver demoted or one person on both sides -- refused before any call or write. */
     @Test void actorAuthorityRefusalsStopBeforeAnyCallOrWrite() {
-        for (String code:List.of(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_IS_INITIATOR,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
+        for (String code:List.of(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_IS_INITIATOR,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
             Script start=new Script(); start.admission=code;
             assertEquals(code,run(start).outcome()); assertEquals(0,start.callCount);
             Script beforeWrite=new Script(); beforeWrite.writeAdmission=code;

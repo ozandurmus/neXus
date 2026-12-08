@@ -23,7 +23,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRecord;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;

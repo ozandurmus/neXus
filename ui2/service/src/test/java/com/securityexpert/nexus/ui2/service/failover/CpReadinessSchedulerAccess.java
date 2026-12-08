@@ -2,7 +2,7 @@ package com.securityexpert.nexus.ui2.service.failover;
 
 import java.time.Clock;
 
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.service.schedule.FamilySwitch;
 
 /** Test access to the package-private {@link CpReadinessScheduler} constructor (V203 family gate tests). */

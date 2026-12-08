@@ -20,7 +20,7 @@ import com.securityexpert.nexus.ui2.jobs.transport.ApiTarget;
 import com.securityexpert.nexus.ui2.jobs.transport.DeviceTransport;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiResult;
 import com.securityexpert.nexus.ui2.jobs.transport.XmlApiSpec;
-import com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.platform.ActionClass;

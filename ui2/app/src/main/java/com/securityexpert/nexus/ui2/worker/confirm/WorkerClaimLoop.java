@@ -44,12 +44,12 @@ public final class WorkerClaimLoop {
     /** FortiGate (FGCP) failover readiness (readiness only; no execution capability exists for FortiGate). */
     public static final String FGT_FAILOVER_READINESS = "fgt_failover_readiness";
     /** FortiGate failover execution (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md, FROZEN); its own executor. */
-    public static final String FGT_FAILOVER_EXECUTION = com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository.FGT_FAILOVER_JOB;
+    public static final String FGT_FAILOVER_EXECUTION = com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository.FGT_FAILOVER_JOB;
     private static final List<String> ALL_CAPABILITY_IDS = List.of(
             "cp_policy_collect", "pan_policy_collect",
             "cp_cluster_failover", "pan_cluster_failover", "cp_failover_readiness", "pan_failover_readiness",
             ASA_FAILOVER_READINESS, FGT_FAILOVER_READINESS, FGT_FAILOVER_EXECUTION,
-            com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository.JOB_TYPE,
+            com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository.JOB_TYPE,
             com.securityexpert.nexus.ui2.jobs.diagnostic.DiagnosticRead.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.PanSyslogMeasure.CAPABILITY,
             com.securityexpert.nexus.ui2.jobs.diagnostic.PanSystemLogCollect.CAPABILITY,
@@ -406,7 +406,7 @@ public final class WorkerClaimLoop {
      * outcome would leave quarantined (Argon review 2026-10-24 P0-1; PAN_CONFIG_SYNC_REMEDIATION_2026_10_24.md §5).
      */
     public static String purposeOf(String capability) {
-        if (com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository.JOB_TYPE.equals(capability)) return "CONFIGURATION_WRITE";
+        if (com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository.JOB_TYPE.equals(capability)) return "CONFIGURATION_WRITE";
         if (ASA_FAILOVER_READINESS.equals(capability) || FGT_FAILOVER_READINESS.equals(capability)) return "FAILOVER_READINESS";
         return capability.contains("policy") ? "POLICY"
             : capability.contains("backup") || BACKUP_CAPABILITY_IDS.contains(capability) ? "BACKUP"
@@ -669,7 +669,7 @@ public final class WorkerClaimLoop {
                 } else panFailoverExecutor.execute(claimed.jobId(),claimed.leaseEpoch());
                 return true;
             }
-            if (com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository.JOB_TYPE.equals(job.capabilityId())) {
+            if (com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository.JOB_TYPE.equals(job.capabilityId())) {
                 if (panConfigSyncExecutor == null) leaseRepository.transitionState(claimed.jobId(),claimed.leaseEpoch(),
                     com.securityexpert.nexus.ui2.jobs.JobState.CLAIMED,com.securityexpert.nexus.ui2.jobs.JobState.REJECTED,
                     "system:worker","pan_config_sync_claim_check","EXECUTOR_UNAVAILABLE");

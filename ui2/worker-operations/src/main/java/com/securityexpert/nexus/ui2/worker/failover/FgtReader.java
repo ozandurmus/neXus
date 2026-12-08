@@ -15,7 +15,7 @@ import com.securityexpert.nexus.ui2.jobs.transport.DeviceTransport;
 import com.securityexpert.nexus.ui2.jobs.transport.ExecResult;
 import com.securityexpert.nexus.ui2.jobs.transport.ExecSpec;
 import com.securityexpert.nexus.ui2.jobs.transport.TransportSession;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.worker.backup.fortinet.FortiGatePlan;
 import com.securityexpert.nexus.ui2.worker.failover.FgtFailoverChecks.Observation;

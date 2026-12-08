@@ -1,4 +1,6 @@
-package com.securityexpert.nexus.ui2.persistence;
+package com.securityexpert.nexus.ui2.persistence.failover;
+
+import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -137,7 +139,7 @@ class FailoverBusinessHoursRecheckTest {
 
     @Test void theRecheckRunsInsideTheMutationFenceBeforeTheDispatchIsAuthorized() throws Exception {
         String source = Files.readString(Path.of(System.getProperty("user.dir"))
-                .resolve("src/main/java/com/securityexpert/nexus/ui2/persistence/JooqCpFailoverRepository.java"));
+                .resolve("src/main/java/com/securityexpert/nexus/ui2/persistence/failover/JooqCpFailoverRepository.java"));
         int fence = source.indexOf("public String mutationAdmission(String id,String cluster");
         int owner = source.indexOf("if (owner==null) return \"OWNERSHIP_LOST\";", fence);
         int recheck = source.indexOf("businessHoursRefusal(dsl,jobId)", fence);

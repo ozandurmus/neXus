@@ -23,7 +23,7 @@ import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
 import com.securityexpert.nexus.ui2.jobs.stepattempt.JobStepAttemptRepository;
 import com.securityexpert.nexus.ui2.jobs.transport.*;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.*;
 import com.securityexpert.nexus.ui2.platform.DeviceEnrollmentState;
@@ -335,10 +335,10 @@ class CpFailoverResumeExecutorTest {
 
     /** V260: the resume's requester or approver lost the role, or both are one person: refused at start, no contact. */
     @Test void actorAuthorityRefusalsAtStartSendNothing() {
-        for (String code:List.of(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.APPROVER_IS_INITIATOR,
-            com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
+        for (String code:List.of(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_NOT_AUTHORIZED,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.APPROVER_IS_INITIATOR,
+            com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_AUTHORITY_STALE)) {
             Store atStart=new Store(); atStart.admissions=new ArrayList<>(List.of(code));
             Script none=new Script(); run(atStart,none);
             assertEquals(code,atStart.outcome); assertEquals(0,none.connectCount); assertTrue(none.commands.isEmpty());

@@ -22,7 +22,7 @@ import com.securityexpert.nexus.ui2.capability.GateRow;
 import com.securityexpert.nexus.ui2.jobs.JobState;
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
 import com.securityexpert.nexus.ui2.jobs.lease.JobLeaseRepository;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 
 /**
  * FortiGate failover on a two-member pair (FAILOVER_EXECUTION_FORTIGATE_CONTRACT_2026_12_02.md Amendment A1): each member on its

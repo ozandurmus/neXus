@@ -17,8 +17,8 @@ import java.util.stream.Collectors;
 
 import org.springframework.stereotype.Service;
 
-import com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.inventory.DeviceInventoryRepository;
@@ -117,7 +117,7 @@ public final class CpFailoverService {
      * switch, read on every call; OFF until wired and until a security_admin turns it on. The global mutation switch must
      * allow as well, and FortiGate readiness must be on (the unit exists only then).
      */
-    private com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch fgtExecutionStore;
+    private com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch fgtExecutionStore;
     private com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch fgtExecution =
         com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch.OFF;
     public static final String FGT_SCHEDULE_NOT_OFFERED = "FGT_SCHEDULE_NOT_OFFERED";
@@ -125,7 +125,7 @@ public final class CpFailoverService {
 
     /** Spring wiring of the FortiGate execution switch (and tests). */
     @org.springframework.beans.factory.annotation.Autowired(required = false)
-    public void setFgtExecutionSwitch(com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch store) {
+    public void setFgtExecutionSwitch(com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch store) {
         this.fgtExecutionStore = store;
         this.fgtExecution = store == null ? com.securityexpert.nexus.ui2.jobs.failover.FgtFailoverExecutionSwitch.OFF : store::enabled;
     }
@@ -175,16 +175,16 @@ public final class CpFailoverService {
         catch (RuntimeException unreadable) { return false; }
     }
     /** The FortiGate execution switch as stored (any reader); empty when it cannot be read or is not wired. */
-    public Optional<com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.Setting> fgtExecutionSetting(String actor) {
+    public Optional<com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch.Setting> fgtExecutionSetting(String actor) {
         requireReader(actor);
         return fgtExecutionStore == null ? Optional.empty() : fgtExecutionStore.read();
     }
     /** security_admin only (never the replay viewer); the reason is mandatory (8 to 500 characters); audited by the store. */
-    public com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.Setting setFgtExecution(String actor, boolean enabled, String reason) {
+    public com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch.Setting setFgtExecution(String actor, boolean enabled, String reason) {
         requireAdmin(actor);
         String text = reason == null ? "" : reason.strip();
-        if (text.length() < com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.REASON_MIN
-                || text.length() > com.securityexpert.nexus.ui2.persistence.JooqFgtFailoverExecutionSwitch.REASON_MAX)
+        if (text.length() < com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch.REASON_MIN
+                || text.length() > com.securityexpert.nexus.ui2.persistence.failover.JooqFgtFailoverExecutionSwitch.REASON_MAX)
             throw new Refusal(FGT_SWITCH_REASON_REQUIRED);
         if (fgtExecutionStore == null) throw new Refusal("SETTING_UNAVAILABLE");
         return fgtExecutionStore.set(actor, enabled, text).orElseThrow(() -> new Refusal("SETTING_UNAVAILABLE"));

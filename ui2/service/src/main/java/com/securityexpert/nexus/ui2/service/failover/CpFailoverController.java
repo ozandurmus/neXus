@@ -10,7 +10,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
 import com.securityexpert.nexus.ui2.service.failover.CpFailoverService;
 import com.securityexpert.nexus.ui2.service.failover.ReadinessCheckView;
 import com.securityexpert.nexus.ui2.service.security.GateChainInterceptor;
@@ -451,7 +451,7 @@ public final class CpFailoverController {
         m.put("latest",v.latest()==null ? null : syncRecord(v.latest()));
         return m;
     }
-    private static Map<String,Object> syncRecord(com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository.ConfigSync s) {
+    private static Map<String,Object> syncRecord(com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository.ConfigSync s) {
         Map<String,Object> m=new LinkedHashMap<>();
         m.put("syncId",s.id()); m.put("state",s.state()); m.put("outcome",s.outcome());
         m.put("deviceStatus",s.deviceStatus()); m.put("sourceRef",s.sourceRef()); m.put("targetRef",s.targetRef());

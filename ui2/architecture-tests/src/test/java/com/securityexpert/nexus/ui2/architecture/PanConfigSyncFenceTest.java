@@ -6,7 +6,7 @@ import com.tngtech.archunit.core.domain.JavaClass;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
-import com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository;
 import com.securityexpert.nexus.ui2.service.failover.PanConfigSyncService;
 import com.securityexpert.nexus.ui2.worker.failover.PanConfigSyncJobExecutor;
 

@@ -15,8 +15,8 @@ import java.util.Set;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.jobs.failover.FailoverMutationSwitch;
-import com.securityexpert.nexus.ui2.persistence.JooqCpFailoverRepository;
-import com.securityexpert.nexus.ui2.persistence.JooqPanConfigSyncRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqCpFailoverRepository;
+import com.securityexpert.nexus.ui2.persistence.failover.JooqPanConfigSyncRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.platform.AuthzOutcome;
 import com.securityexpert.nexus.ui2.platform.BusinessHours;
@@ -54,8 +54,8 @@ class PanConfigSyncServiceTest {
         return new JooqCpFailoverRepository.ReadinessStatus(CLUSTER, null, "palo_alto", "NOT_READY", at, "Configuration sync",
             checks(sync, roleA, roleB));
     }
-    private static final com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant SA_GRANT =
-        new com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
+    private static final com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant SA_GRANT =
+        new com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.Grant(RbacEvaluator.LOCAL_AUTHORITY,
             "binding-" + RoleToken.SECURITY_ADMIN, RoleToken.SECURITY_ADMIN);
     private static JooqCpFailoverRepository.ReadinessStatus readinessWithDerived(String sync, Instant at, String syncDerived) {
         return new JooqCpFailoverRepository.ReadinessStatus(CLUSTER, null, "palo_alto", "NOT_READY", at, "Configuration sync",
@@ -185,12 +185,12 @@ class PanConfigSyncServiceTest {
         var s = new PanConfigSyncService(store, units, rbac, new FailoverMutationSwitch(true));
         when(rbac.revalidateDirectoryActor(eq(ACTOR), any()))
             .thenReturn(RbacEvaluator.DirectoryRevalidation.DIRECTORY_UNREACHABLE);
-        assertEquals(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.DIRECTORY_UNREACHABLE,
+        assertEquals(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.DIRECTORY_UNREACHABLE,
             assertThrows(CpFailoverService.Refusal.class,
                 () -> s.request("cluster-a", "unit-a", A, B, ACTOR, "palo_alto")).code());
         when(rbac.revalidateDirectoryActor(eq(ACTOR), any()))
             .thenReturn(RbacEvaluator.DirectoryRevalidation.MEMBERSHIP_LOST);
-        assertEquals(com.securityexpert.nexus.ui2.persistence.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
+        assertEquals(com.securityexpert.nexus.ui2.persistence.failover.FailoverActorAuthority.INITIATOR_NOT_AUTHORIZED,
             assertThrows(CpFailoverService.Refusal.class,
                 () -> s.request("cluster-a", "unit-a", A, B, ACTOR, "palo_alto")).code());
         verifyNoInteractions(store, units);
