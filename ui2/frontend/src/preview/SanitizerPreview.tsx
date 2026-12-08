@@ -1,5 +1,5 @@
 import { OutcomeView } from "../screens/SanitizerScreen";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 
 /** Synthetic: the summary a sanitized firewall log produces -- counts per kind only, never a value. */
 export function SanitizerPreview() {

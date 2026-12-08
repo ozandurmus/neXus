@@ -4,8 +4,8 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { JobWindowContext } from "../src/shell/JobWindow";
-import { plural } from "../src/shell/plural";
+import { JobWindowContext } from "../src/ui-kit/JobWindow";
+import { plural } from "../src/ui-kit/plural";
 import {
   ClusterDetailPanels, DeviceInventoryPanels, InterfacesPanel, RoutesPanel, haStatement, interfaceRouteCounts, interfaceRouteLabel, ROUTES_PAGE_SIZE,
 } from "../src/screens/InventoryPanels";

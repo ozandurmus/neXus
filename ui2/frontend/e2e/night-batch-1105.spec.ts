@@ -52,7 +52,7 @@ test("Operations Device health and the Changes timeline reach a settled state (n
 // offered a switch. The aiview persona must see the six families, no control, and no change reason.
 test("aiview: Administration > Scheduled jobs is read-only and withholds the change reason", { tag: ["@module-platform-shared"] }, async ({ page, safety }) => {
   // PO 2026-11-13 amendment of F2: its own Administration page, unlocked; the old Operations and Platform addresses are
-  // rewritten to this one (shell/legacyRoutes.ts).
+  // rewritten to this one (ui-kit/legacyRoutes.ts).
   await visit(page, "screen=administration&tab=scheduled-jobs", "Scheduled jobs");
   const section = page.getByRole("region", { name: "Scheduled jobs", exact: true });
   const families = section.getByRole("list", { name: "Scheduled job families" });

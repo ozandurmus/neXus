@@ -11,8 +11,8 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { M3Button } from "../../shell/M3Widgets";
-import { RestrictedPanel } from "../../shell/States";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel } from "../../ui-kit/States";
 import {
   getNotificationSettings,
   listCredentials,

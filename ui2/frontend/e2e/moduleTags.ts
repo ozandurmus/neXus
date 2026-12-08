@@ -1,4 +1,4 @@
-import type { ScreenId } from "../src/shell/types";
+import type { ScreenId } from "../src/ui-kit/types";
 
 // Module tags of the e2e specs (module independence phase 2, step 2; PO decision D6, 2026-12-07). A ship runs the smoke tests,
 // the tests tagged with a module its change touches and every test with no known tag; the nightly run is the full suite.

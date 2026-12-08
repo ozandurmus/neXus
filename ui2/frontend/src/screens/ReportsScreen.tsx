@@ -5,11 +5,11 @@ import {
   type ApiError, type ReportCatalogue, type ReportDocumentView, type ReportFormat, type ReportProjection,
   type ReportPermissions, type ReportRequest, type ReportRunView, type ReportTemplateCard,
 } from "../auth/adminApi";
-import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { formatStamp } from "../shell/time";
-import { urlParam } from "../shell/urlParams";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { M3Button, M3Tabs, StatusChip } from "../ui-kit/M3Widgets";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { formatStamp } from "../ui-kit/time";
+import { urlParam } from "../ui-kit/urlParams";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
 import { FRAMEWORK_LABELS, ReportDocumentPanel, parameterLabel, parametersSummary, planeLine, toneOf } from "./ReportDocumentPanel";
 import { listZoneMatrixPolicies, type ZoneMatrixPolicyItem } from "./zonematrix/zoneMatrixApi";

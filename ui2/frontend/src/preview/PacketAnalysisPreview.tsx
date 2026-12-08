@@ -1,6 +1,6 @@
 import { ResultView } from "../screens/PacketAnalysisScreen";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { StatusChip } from "../shell/M3Widgets";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { StatusChip } from "../ui-kit/M3Widgets";
 
 /** Synthetic, masked: the result a stub-engine analysis produces, under pseudonymous names only. */
 export function PacketAnalysisPreview() {

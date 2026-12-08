@@ -3,11 +3,11 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import { listSessions, revokeSession, type ApiError, type SessionView } from "../auth/adminApi";
-import { DataTable } from "../shell/DataTable";
-import { Timestamp } from "../shell/Timestamp";
-import { M3Button } from "../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../shell/States";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { DataTable } from "../ui-kit/DataTable";
+import { Timestamp } from "../ui-kit/Timestamp";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../ui-kit/States";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 
 function duration(seconds: number): string {
   if (seconds % 3600 === 0) return `${seconds / 3600} hours`;

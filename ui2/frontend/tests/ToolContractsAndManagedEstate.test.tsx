@@ -6,7 +6,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { packetContract, PacketAnalysisScreen } from "../src/screens/PacketAnalysisScreen";
 import { SANITIZER_CONTRACT, SANITIZER_ROLE_REFUSAL, SanitizerScreen } from "../src/screens/SanitizerScreen";
 import { ManagementTreePanel } from "../src/screens/ManagementTreePanel";
-import { ROLE_REFUSAL } from "../src/shell/actionAccess";
+import { ROLE_REFUSAL } from "../src/ui-kit/actionAccess";
 import type { ManagementTree, ManagementTreeNode } from "../src/auth/adminApi";
 
 afterEach(() => vi.unstubAllGlobals());

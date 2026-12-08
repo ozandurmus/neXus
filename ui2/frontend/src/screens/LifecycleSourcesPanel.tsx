@@ -2,8 +2,8 @@ import { useState } from "react";
 import { Alert, Box, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getLifecycleCatalogSources, uploadLifecycleVendorPage } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
-import { M3Button } from "../shell/M3Widgets";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { lifecycleError } from "./LifecycleCatalogPanel";
 
 const ageColor = (state: string) => state === "RED" ? "error.main" : state === "AMBER" ? "warning.main" : "text.primary";

@@ -902,7 +902,7 @@ export function getOverview(): Promise<OverviewView> {
 }
 
 /** Server-owned device job policy; no local timezone or duration guess. */
-export function getJobWindow(): Promise<import("../../shell/JobWindow").JobWindowStatus> {
+export function getJobWindow(): Promise<import("../../ui-kit/JobWindow").JobWindowStatus> {
   return readSharedCache("job-window", JOB_WINDOW_STALE_MS, () => call("/api/v2/job-window", "GET"));
 }
 

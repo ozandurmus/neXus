@@ -1,8 +1,8 @@
 import { expect, it } from "vitest";
 import ts from "typescript";
-import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/shell/tabCoverage";
-import { NAV_ENTRIES } from "../src/shell/navModel";
-import { SCREEN_IDS } from "../src/shell/types";
+import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/ui-kit/tabCoverage";
+import { NAV_ENTRIES } from "../src/app-shell/navModel";
+import { SCREEN_IDS } from "../src/ui-kit/types";
 
 const sources = import.meta.glob("../src/screens/**/*.tsx", { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
 function labels(expression: ts.Node): string[] {

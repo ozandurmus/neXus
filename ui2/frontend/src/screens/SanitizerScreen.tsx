@@ -26,12 +26,12 @@ import {
   type SanitizerInfo,
   type SanitizerState,
 } from "../auth/adminApi";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { PRODUCT_NAME } from "../brand/product";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import type { Tone } from "../shell/tone";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import type { Tone } from "../ui-kit/tone";
 import { m3, MONO } from "../theme/m3Theme";
-import { statusWord } from "../shell/presenters";
+import { statusWord } from "../ui-kit/presenters";
 
 /** Byte counts as an operator reads them (files run to 2 GB). */
 export function sanitizerBytes(bytes: number | null | undefined): string {

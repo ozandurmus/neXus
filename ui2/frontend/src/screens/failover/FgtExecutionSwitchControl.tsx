@@ -7,8 +7,8 @@ import DialogTitle from "@mui/material/DialogTitle";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { getFgtExecutionSwitch, setFgtExecutionSwitch, type FgtExecutionSwitch } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { relativeAge } from "../../shell/time";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { relativeAge } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import { errorText } from "./failoverShared";
 

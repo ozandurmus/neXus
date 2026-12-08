@@ -14,10 +14,10 @@ import {
   type DeviceAdminAccounts,
   type DeviceConfiguration,
 } from "../auth/adminApi";
-import { describeApiError } from "../shell/apiErrorText";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { formatUtc } from "../shell/time";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { formatUtc } from "../ui-kit/time";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { MONO } from "../theme/m3Theme";
 
 /** The one word for a YES / NO / UNKNOWN flag; UNKNOWN stays its own state (the configuration does not say), never "no". */

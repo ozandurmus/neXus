@@ -12,8 +12,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import type { ApiError } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { BACKTEST_DEFAULT_DAYS, BACKTEST_MAX_DAYS, getLogBacktest, type BacktestVendor, type LogBacktestAnswer } from "./logBacktestApi";
 import {

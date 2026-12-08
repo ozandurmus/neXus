@@ -3,8 +3,8 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
 import { getLogFinding, type LogFindingPeer } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { describeApiError } from "../shell/apiErrorText";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
 import { MONO, m3 } from "../theme/m3Theme";
 import { sourceLabel } from "./DeviceLogsPanel";
 

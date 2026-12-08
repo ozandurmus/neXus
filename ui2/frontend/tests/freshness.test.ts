@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import {
   AGEING_UNTIL_MS, FRESHNESS_COLOR, FRESHNESS_LABEL, FRESHNESS_ROLE, FRESH_UNDER_MS, STALE_BANNER_MIN_FRESH_SHARE,
   evidenceIsStale, freshnessOf, freshnessOfAge, inFreshnessBucket, isPastFresh, staleSentence,
-} from "../src/shell/freshness";
-import { STATUS } from "../src/shell/Charts";
+} from "../src/ui-kit/freshness";
+import { STATUS } from "../src/ui-kit/Charts";
 
 const NOW = new Date("2026-11-05T12:00:00Z");
 const ago = (h: number) => new Date(NOW.getTime() - h * 3_600_000).toISOString();

@@ -9,11 +9,11 @@ import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 import Drawer from "@mui/material/Drawer";
 import IconButton from "@mui/material/IconButton";
-import { Icon } from "../shell/Icon";
+import { Icon } from "../ui-kit/Icon";
 
-import { ScreenHeader, MetricGrid, MetricCard, ScreenRoot } from "../shell/ScreenLayout";
-import { M3Button, M3Tabs } from "../shell/M3Widgets";
-import { StatePanel } from "../shell/States";
+import { ScreenHeader, MetricGrid, MetricCard, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { M3Button, M3Tabs } from "../ui-kit/M3Widgets";
+import { StatePanel } from "../ui-kit/States";
 import { m3 } from "../theme/m3Theme";
 import { JobLogsPanel, type JobPill } from "./JobLogsPanel";
 import { PolicyInstallMonitoringPanel } from "./PolicyInstallMonitoringPanel";
@@ -21,11 +21,11 @@ import { StaticRoutePreviewPanel } from "./StaticRoutePreviewPanel";
 import { ScriptExecutionPanel } from "./ScriptExecutionPanel";
 import { SystemHealthPanel } from "./SystemHealthPanel";
 import { EventTriggerStatusView } from "./eventtrigger/EventTriggerStatusView";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
-import { useJobWindow } from "../shell/JobWindow";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
+import { useJobWindow } from "../ui-kit/JobWindow";
 import { getJobStats, getCpFailoverRun, listDevices, listCpFailoverSummary, listFailoverIncidents, newBusinessHoursAckScope, runCpFailoverReadiness, type BusinessHoursAckScope, type CpFailoverSummary, type DeviceSummary, type FailoverIncidents } from "../auth/adminApi";
 import { deriveClusterTitle } from "./InventoryPanels";
-import { readinessReasonLabel, requestFailure } from "../shell/presenters";
+import { readinessReasonLabel, requestFailure } from "../ui-kit/presenters";
 import Button from "@mui/material/Button";
 
 /**

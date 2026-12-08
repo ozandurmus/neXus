@@ -4,12 +4,12 @@ import { downloadPolicyChanges, getPolicyActorCandidates, getPolicyChanges, type
 import { m3 } from "../theme/m3Theme";
 import { withFirewallNames } from "./policyFirewalls";
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";
-import { KpiCard } from "../shell/KpiCard";
-import { StatePanel } from "../shell/States";
-import { Stamp } from "../shell/PresentedText";
-import { RuleDiff } from "../shell/RuleDiff";
+import { KpiCard } from "../ui-kit/KpiCard";
+import { StatePanel } from "../ui-kit/States";
+import { Stamp } from "../ui-kit/PresentedText";
+import { RuleDiff } from "../ui-kit/RuleDiff";
 import { ActorBadge, GatewayPill, timeBasisWord } from "./changeProvenance";
-import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time";
+import { DISPLAY_TZ_LABEL, displayInputToIso, formatStamp, isoToDisplayInput } from "../ui-kit/time";
 
 const fields = ["name", "number", "enabled", "source", "destination", "service", "application", "action", "log", "comment", "extras", "container", "section", "parentRuleId"];
 const initialFilters: PolicyChangeFilters = { from: "", to: "", policy: "", device: "", actor: "", changeType: "", field: "", q: "", includeInitial: false };

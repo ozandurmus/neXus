@@ -18,8 +18,8 @@ import {
 } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
 import { LogCatalogTemplateExample } from "../../screens/LogTemplateExamples";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { StatePanel } from "../../shell/States";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { StatePanel } from "../../ui-kit/States";
 import { MONO, m3 } from "../../theme/m3Theme";
 
 const CLASSES: readonly LogTemplateClass[] = ["MARKER", "VENDOR_SEVERITY", "UNCLASSED"];

@@ -18,11 +18,11 @@ import {
   type ScriptRunSummary,
   type ScriptSummary,
 } from "../auth/adminApi";
-import { formatBytes } from "../shell/bytes";
-import { M3Button } from "../shell/M3Widgets";
-import { actorLabel } from "../shell/presenters";
-import { StatusPill } from "../shell/StatusPill";
-import { Timestamp } from "../shell/Timestamp";
+import { formatBytes } from "../ui-kit/bytes";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { actorLabel } from "../ui-kit/presenters";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { Timestamp } from "../ui-kit/Timestamp";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";

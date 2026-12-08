@@ -11,7 +11,7 @@ const api = vi.hoisted(() => ({
 vi.mock("../src/auth/adminApi", () => api);
 const { FailoverRunView, runOutcomeSentence } = await import("../src/screens/failover/FailoverRunView");
 const { fortigatePairUnit, memberColumns } = await import("../src/screens/failover/failoverRowModel");
-const { runStopLabel } = await import("../src/shell/presenters");
+const { runStopLabel } = await import("../src/ui-kit/presenters");
 
 afterEach(cleanup);
 

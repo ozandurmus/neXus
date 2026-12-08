@@ -12,10 +12,10 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
 import type { ApiError } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { Timestamp } from "../../shell/Timestamp";
-import type { Tone } from "../../shell/tone";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { Timestamp } from "../../ui-kit/Timestamp";
+import type { Tone } from "../../ui-kit/tone";
 import { getLogRetention, type LogRetentionAnswer, type LogRetentionTable } from "./logRetentionApi";
 
 const STORE_WORDS: Readonly<Record<string, string>> = {

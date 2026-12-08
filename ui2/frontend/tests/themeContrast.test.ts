@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { LIGHT, DARK } from "../src/theme/m3Theme";
-import { STATUS } from "../src/shell/Charts";
+import { STATUS } from "../src/ui-kit/Charts";
 
 function luminance(hex: string): number {
   const channels = [1, 3, 5].map((index) => {

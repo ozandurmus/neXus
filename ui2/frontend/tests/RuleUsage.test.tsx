@@ -3,10 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { App, screenFromSearch } from "../src/App";
 import { PolicyOfflineTab, ruleRefusalText } from "../src/screens/PolicyOfflineTab";
-import { formatStamp } from "../src/shell/time";
+import { formatStamp } from "../src/ui-kit/time";
 import { NOT_SEEN_WORDING, RuleUsageResult, ruleUsageCsv } from "../src/screens/RuleUsageResult";
 import { RuleUsageScreen, ruleUsageModeFromUrl } from "../src/screens/RuleUsageScreen";
-import { activeLeafId, groupOfLeaf } from "../src/shell/navModel";
+import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 import { deleteOfflineAnalysis, getOfflineAnalysis, getPolicy, listOfflineAnalyses, listPolicies, uploadOfflineAnalysis,
   type OfflineAnalysisResult, type RuleObjectUsage } from "../src/auth/adminApi";
 

@@ -57,7 +57,7 @@ describe("the forbidden set", () => {
 const SURFACES: Record<string, string> = {
   ...(import.meta.glob("../src/screens/zonematrix/*.{ts,tsx}", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
   ...(import.meta.glob("../src/screens/overview/{attentionRules,zoneMatrixAttention}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
-  ...(import.meta.glob("../src/shell/{navModel,tabCoverage}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
+  ...(import.meta.glob("../src/{app-shell/navModel,ui-kit/tabCoverage}.ts", { eager: true, query: "?raw", import: "default" }) as Record<string, string>),
 };
 
 /** Source text without comments (a comment is not shown to anyone); string literals and JSX text stay. */

@@ -1,4 +1,4 @@
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { DiagnosticPanel } from "./DiagnosticPanel";
 
 /**

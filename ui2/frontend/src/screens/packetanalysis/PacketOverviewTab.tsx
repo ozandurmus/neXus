@@ -1,4 +1,4 @@
-import { SeverityPill } from "../../shell/severity";
+import { SeverityPill } from "../../ui-kit/severity";
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -20,9 +20,9 @@ import {
   type PacketSegment,
   type PacketTopology,
 } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { statusWord } from "../../shell/presenters";
-import type { Tone } from "../../shell/tone";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { statusWord } from "../../ui-kit/presenters";
+import type { Tone } from "../../ui-kit/tone";
 import { m3, MONO } from "../../theme/m3Theme";
 import { CoverageChart, paNum, paTime } from "./PacketCharts";
 

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/shell/JobWindow";
+import { JobWindowContext } from "../src/ui-kit/JobWindow";
 import { LogFindingPeerLine, peerLineText } from "../src/screens/LogFindingPeerLine";
 import { LogFindingsPanel } from "../src/screens/LogFindingsPanel";
 import type { LogFinding, LogFindingPeer } from "../src/auth/adminApi";

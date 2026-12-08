@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Box, Button, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 
 import { getPolicyObjects, type PolicyInventoryObject } from "../auth/adminApi";
-import { StatePanel } from "../shell/States";
-import { plural } from "../shell/plural";
+import { StatePanel } from "../ui-kit/States";
+import { plural } from "../ui-kit/plural";
 import { m3 } from "../theme/m3Theme";
 import { scheduleLabel } from "./PolicyRuleViewer";
 import { ScheduleStateLine } from "./ScheduleStateLine";

@@ -1,7 +1,7 @@
 import type { Locator, Page } from "@playwright/test";
 import type { DeviceSummary } from "../src/auth/adminApi";
-import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/shell/tabCoverage";
-import { SCREEN_IDS } from "../src/shell/types";
+import { TAB_COVERAGE, BACKUP_SECTIONS, SCREEN_HEADINGS, ADMIN_PAGES } from "../src/ui-kit/tabCoverage";
+import { SCREEN_IDS } from "../src/ui-kit/types";
 import { test, expect, visit, browserGet, assertPlatformStatus } from "./fixtures";
 import { SCREEN_TAGS } from "./moduleTags";
 

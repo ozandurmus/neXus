@@ -3,9 +3,9 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { isRestricted } from "../../shell/States";
-import { vendorLabel } from "../../shell/presenters";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { isRestricted } from "../../ui-kit/States";
+import { vendorLabel } from "../../ui-kit/presenters";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
 import { Hint } from "./zoneMatrixUi";

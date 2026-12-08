@@ -1,15 +1,15 @@
-import { JobButton, jobWindowUsable, useJobWindow } from "../shell/JobWindow";
+import { JobButton, jobWindowUsable, useJobWindow } from "../ui-kit/JobWindow";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { SelectField } from "../shell/SelectField";
+import { SelectField } from "../ui-kit/SelectField";
 import { Box, Button, Tabs, Tab, Checkbox, Chip, Drawer, IconButton, InputAdornment, Menu, MenuItem, type MenuItemProps, Popover, Popper, ClickAwayListener, Paper, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, FormControl, InputLabel, Select, Stack, TextField, Typography } from "@mui/material";
-import { ScreenRoot, EmptyPanel } from "../shell/ScreenLayout";
-import { ScopeBar } from "../shell/ScopeBar";
+import { ScreenRoot, EmptyPanel } from "../ui-kit/ScreenLayout";
+import { ScopeBar } from "../ui-kit/ScopeBar";
 import { PRODUCT_NAME } from "../brand/product";
-import { Ts, VendorBadge } from "../shell/States";
-import { Icon } from "../shell/Icon";
-import { LazyTooltip } from "../shell/LazyTooltip";
-import { formatStamp, relativeAge } from "../shell/time";
-import { useServerTableSort } from "../shell/tableSort";
+import { Ts, VendorBadge } from "../ui-kit/States";
+import { Icon } from "../ui-kit/Icon";
+import { LazyTooltip } from "../ui-kit/LazyTooltip";
+import { formatStamp, relativeAge } from "../ui-kit/time";
+import { useServerTableSort } from "../ui-kit/tableSort";
 import { JobTranscriptDrawer } from "./JobTranscriptDrawer";
 import { m3 } from "../theme/m3Theme";
 import { cancelJob, listPolicies, getPolicyCollectionStatus, type PolicyCollectionMode, type PolicyCollectionStatus, listPolicySources, collectPolicies, type PolicyCollectionSource, getPolicy, downloadPolicyRules, getPolicyObject, type PolicyTarget, type PolicyMetadata, type PolicyObject, type PolicyRule, type PolicyCell, type PolicyPage, getPolicyRule, type PolicyRuleDetail } from "../auth/adminApi";
@@ -19,7 +19,7 @@ import { LOG_FILTER_UNAVAILABLE_SENTENCE, LOG_STATE_CHOICES, LOG_STATE_LABEL, ha
 import { PolicyRuleTable, RuleDetailPanel, policyVendorKind, RuleHistory, SnapshotFreshnessChip, freshnessColor, scheduleLabel, sectionLabel, snapshotFreshness, reportPolicyLoadError, policyFailureText, hitsNotReadVendorName, type FreshnessState } from "./PolicyRuleViewer";
 import { installationSummary, syncStatusWords } from "./policyFirewalls";
 export { collectedLabel, snapshotFreshness } from "./PolicyRuleViewer";
-import { TableFooterBar } from "../shell/DataTable";
+import { TableFooterBar } from "../ui-kit/DataTable";
 
 /**
  * Usage presets over the existing hit filter and query grammar (frontend only): `unused90` and `inactive` are the server's
@@ -47,11 +47,11 @@ import { PolicyDomainTab } from "./PolicyDomainTabs";
 import { PolicyContainerPrompt } from "./PolicyContainerPrompt";
 import { PolicyHygieneFleet } from "./PolicyHygieneFleet";
 import { PolicyObjectSearch } from "./PolicyObjectSearch";
-import { changesHref, lookupInPolicyHref } from "../shell/legacyRoutes";
-import { useUrlParamSync, writeUrlParams } from "../shell/urlParams";
-import { statusWord } from "../shell/presenters";
+import { changesHref, lookupInPolicyHref } from "../ui-kit/legacyRoutes";
+import { useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
+import { statusWord } from "../ui-kit/presenters";
 import { csvCell } from "./offlineCsv";
-import { plural } from "../shell/plural";
+import { plural } from "../ui-kit/plural";
 import { NOT_ITEMISED, failureLines, failureProblem, failureText, isMapperFailure } from "./policyCollectionFailureWords";
 
 // The policy page API returns a fixed 200 rules per page (PolicyQueryService.page); the client does not choose it.

@@ -1,6 +1,6 @@
 import type { ApiError, JobReconcileOutcome } from "../auth/adminApi";
-import { ROLE_REFUSAL } from "../shell/actionAccess";
-import { requestFailure } from "../shell/presenters";
+import { ROLE_REFUSAL } from "../ui-kit/actionAccess";
+import { requestFailure } from "../ui-kit/presenters";
 
 /** The status a job in OUTCOME_UNKNOWN shows to everyone, whatever their role. */
 export const RECONCILE_STATUS_WORD = "Outcome unknown - needs reconciliation";

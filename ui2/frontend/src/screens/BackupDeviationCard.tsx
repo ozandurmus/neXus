@@ -12,10 +12,10 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { acceptBackupSize, type BackupDeviations, type BackupMajorDeviation, type BackupSizeAnomaly } from "../auth/adminApi";
-import { MetricCard } from "../shell/ScreenLayout";
-import { Stamp } from "../shell/PresentedText";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { requestFailure } from "../shell/presenters";
+import { MetricCard } from "../ui-kit/ScreenLayout";
+import { Stamp } from "../ui-kit/PresentedText";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { requestFailure } from "../ui-kit/presenters";
 import { m3 } from "../theme/m3Theme";
 
 /**

@@ -11,12 +11,12 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
 import { getEventTriggerStatus, type EventTriggerStatus, type EventTriggerStatusSourceRow, type EventTriggerStatusTraffic } from "../../auth/adminApi";
-import { isRecord, malformedResponse } from "../../shell/malformedResponse";
-import { M3Button } from "../../shell/M3Widgets";
-import { StatePanel, isRestricted } from "../../shell/States";
-import { StatusPill } from "../../shell/StatusPill";
-import { Timestamp } from "../../shell/Timestamp";
-import { useFetchOnMount } from "../../shell/useFetchOnMount";
+import { isRecord, malformedResponse } from "../../ui-kit/malformedResponse";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { StatePanel, isRestricted } from "../../ui-kit/States";
+import { StatusPill } from "../../ui-kit/StatusPill";
+import { Timestamp } from "../../ui-kit/Timestamp";
+import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { m3 } from "../../theme/m3Theme";
 import { DENSITY, LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { EventTriggerKillSwitchControls } from "./EventTriggerKillSwitchControls";

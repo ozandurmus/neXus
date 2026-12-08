@@ -24,14 +24,14 @@ import {
   type ScriptNotifyMode,
   type ScriptSummary,
 } from "../auth/adminApi";
-import { formatBytes } from "../shell/bytes";
+import { formatBytes } from "../ui-kit/bytes";
 import {
   ScriptSchedulePreview,
   scheduleHelperText,
   scheduleRefusedByPreview,
   useScriptSchedulePreview,
 } from "./ScriptSchedulePreview";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { m3, MONO } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import {

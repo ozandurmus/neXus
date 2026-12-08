@@ -4,9 +4,9 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
 import type { EstateCondition, EstateConditionReason, EstateViewRead } from "../../auth/adminApi";
-import { STATUS, UNKNOWN_HATCH_CSS } from "../../shell/Charts";
-import { vendorDisplayName } from "../../shell/States";
-import { relativeAge } from "../../shell/time";
+import { STATUS, UNKNOWN_HATCH_CSS } from "../../ui-kit/Charts";
+import { vendorDisplayName } from "../../ui-kit/States";
+import { relativeAge } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 
 /** One meaning per colour across the screen (EXEC_OVERVIEW_DESIGN_2026_09_25_FABLE.md §2). */

@@ -1,5 +1,5 @@
 import type { TopologyConflictView, TopologyCountsView, TopologyOverrideView, TopologySnapshotView } from "../../auth/adminApi";
-import { relativeAge } from "../../shell/time";
+import { relativeAge } from "../../ui-kit/time";
 import {
   CONFLICT_KIND_WORDS, CONFLICT_ROW_CAP, OVERRIDE_ROW_CAP, OVERRIDDEN_WORDS, OPEN_WORDS, UNKNOWN_KIND_WORDS,
 } from "./topologyPanelWords";

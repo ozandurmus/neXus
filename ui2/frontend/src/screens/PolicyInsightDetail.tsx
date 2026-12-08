@@ -5,9 +5,9 @@ import { CellEntries, ObjectChip, actionWord, policyFailureText, scheduleLabel }
 import { CHANGE_LIST_NOTICE, COVER_ACTION_WORDS, CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN, INSTALL_CAVEAT, OPTION_SHORT_LABEL, OVERLAP_NOT_COMPUTED, OVERLAP_SCOPE_NOTE, REORDER_CAVEAT, REORDER_RESULT_WORDS, TYPE_LABEL, buildBasketItem, coverReasons,
   insightGradeColor, insightHeadline, insightSuggestion, mergeCaveat, offeredOptionsForInsight, overlapRegionText, overlapRows, profileNote, raiseText, suggestedActions, summarizeBasket,
   type BasketItem, type ChangeItem, type OptionKind, type SuggestedAction } from "./policyInsightActions";
-import { StatusPill } from "../shell/StatusPill";
-import { formatCount } from "../shell/format";
-import { formatStamp } from "../shell/time";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { formatCount } from "../ui-kit/format";
+import { formatStamp } from "../ui-kit/time";
 import { RADIUS } from "../theme/tokens";
 import { m3 } from "../theme/m3Theme";
 

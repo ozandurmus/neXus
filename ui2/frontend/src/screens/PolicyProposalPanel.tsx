@@ -11,9 +11,9 @@ import {
   proposalBasketItems, proposalChangeItems, proposalCountsLine, proposalHeadline, refusalItems, resultWord, scopeCaption,
   scopeHeading, stepSentence, unsupportedText,
 } from "./policyProposalModel";
-import { StatusPill } from "../shell/StatusPill";
-import { formatCount } from "../shell/format";
-import { formatStamp } from "../shell/time";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { formatCount } from "../ui-kit/format";
+import { formatStamp } from "../ui-kit/time";
 import { RADIUS } from "../theme/tokens";
 import { m3 } from "../theme/m3Theme";
 

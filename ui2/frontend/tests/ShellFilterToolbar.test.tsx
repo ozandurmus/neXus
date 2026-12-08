@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { useState } from "react";
 import { m3Theme } from "../src/theme/m3Theme";
-import { FILTER_SEARCH_DEBOUNCE_MS, FILTER_TOOLBAR_MAX_INLINE, FilterToolbar, activeFilters, splitFilters, type ToolbarFilter } from "../src/shell/FilterToolbar";
+import { FILTER_SEARCH_DEBOUNCE_MS, FILTER_TOOLBAR_MAX_INLINE, FilterToolbar, activeFilters, splitFilters, type ToolbarFilter } from "../src/ui-kit/FilterToolbar";
 
 const make = (id: string, more: Partial<ToolbarFilter> = {}): ToolbarFilter => ({
   id, label: `Filter ${id}`, kind: "select", value: "", defaultValue: "", onChange: () => {},

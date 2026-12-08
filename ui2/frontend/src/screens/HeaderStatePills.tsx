@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 
-import type { Tone } from "../shell/tone";
-import { StatusPill } from "../shell/StatusPill";
-import { formatStamp, relativeAge } from "../shell/time";
-import { readinessReasonLabel } from "../shell/presenters";
+import type { Tone } from "../ui-kit/tone";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { formatStamp, relativeAge } from "../ui-kit/time";
+import { readinessReasonLabel } from "../ui-kit/presenters";
 import { backupDisplayWord } from "./backupWords";
-import { FRESHNESS_ROLE, freshnessOf } from "../shell/freshness";
+import { FRESHNESS_ROLE, freshnessOf } from "../ui-kit/freshness";
 import {
   getDeviceCompliance,
   getDeviceConfiguration,

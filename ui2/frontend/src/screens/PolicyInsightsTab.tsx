@@ -19,11 +19,11 @@ import {
   type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsViewSlug,
   type OptionKind, type SuggestedAction,
 } from "./policyInsightActions";
-import { PLANE_ADMIN, useRoleAllows } from "../shell/actionAccess";
-import { SelectField } from "../shell/SelectField";
-import { StatusPill } from "../shell/StatusPill";
-import { formatCount } from "../shell/format";
-import { formatStamp } from "../shell/time";
+import { PLANE_ADMIN, useRoleAllows } from "../ui-kit/actionAccess";
+import { SelectField } from "../ui-kit/SelectField";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { formatCount } from "../ui-kit/format";
+import { formatStamp } from "../ui-kit/time";
 import { RADIUS } from "../theme/tokens";
 import { m3 } from "../theme/m3Theme";
 

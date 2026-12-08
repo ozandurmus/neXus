@@ -11,8 +11,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { getEventTriggerLimits, putEventTriggerLimits, type EventTriggerLimitKey, type EventTriggerLimits } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { EventTriggerWriteDialog } from "./EventTriggerWriteDialog";

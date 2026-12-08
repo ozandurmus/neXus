@@ -4,7 +4,7 @@ import Box from "@mui/material/Box";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { LazyTooltip } from "../src/shell/LazyTooltip";
+import { LazyTooltip } from "../src/ui-kit/LazyTooltip";
 
 const mount = (node: React.ReactElement) => render(<ThemeProvider theme={m3Theme}>{node}</ThemeProvider>);
 

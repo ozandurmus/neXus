@@ -1,8 +1,8 @@
 import { Alert, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import { getDeviceSoftwareHistory, getSoftwareChanges, type CpInstallEvent, type SoftwareChange, type SoftwareStretch } from "../auth/adminApi";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
-import { M3Button } from "../shell/M3Widgets";
-import { formatStamp } from "../shell/time";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { formatStamp } from "../ui-kit/time";
 import { PRODUCT_NAME } from "../brand/product";
 
 const SOURCE_WORDS: Record<SoftwareStretch["source"], string> = { inventory: "Inventory", discovery_backfill: "Discovery history", platform_facts: "Platform facts" };

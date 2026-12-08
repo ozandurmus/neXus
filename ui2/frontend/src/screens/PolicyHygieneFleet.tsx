@@ -7,11 +7,11 @@ import { PolicyHygieneSummaryTable, type PolicyHygieneSummaryWithHa } from "./Po
 import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "./policyHygieneFleetCsv";
 import { downloadText } from "./DeviceShared";
 
-import { KpiCard, KpiRow } from "../shell/KpiCard";
-import { plural } from "../shell/plural";
-import { relativeAge } from "../shell/time";
+import { KpiCard, KpiRow } from "../ui-kit/KpiCard";
+import { plural } from "../ui-kit/plural";
+import { relativeAge } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 import type { ContainerSummary } from "./PolicyScreen";
 import { snapshotFreshness } from "./PolicyRuleViewer";
 

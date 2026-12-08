@@ -1,12 +1,12 @@
-import { severitySx } from "../shell/severity";
+import { severitySx } from "../ui-kit/severity";
 import { Fragment, type ReactNode, useState, useMemo, useEffect, useCallback, useRef } from "react";
 import { ComplianceGuidance, observedValue } from "./ComplianceGuidance";
 import { PRODUCT_NAME } from "../brand/product";
 import { downloadRemediationReport } from "./complianceReport";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
 import { evidencedHeadline, evidencedShares, noEvidenceFromCoverage, primaryFrameworksFirst } from "./overview/executiveHome";
-import { StaleEvidenceBanner } from "../shell/StaleEvidenceBanner";
-import type { FleetFreshness } from "../shell/freshness";
+import { StaleEvidenceBanner } from "../ui-kit/StaleEvidenceBanner";
+import type { FleetFreshness } from "../ui-kit/freshness";
 import { ComplianceLayoutToggle, useComplianceLayout } from "./ComplianceLayout";
 import { ComplianceWorkspace } from "./ComplianceWorkspace";
 
@@ -77,15 +77,15 @@ import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 import { LABEL_UPPER, ROLE_COLORS, TYPE, UNKNOWN_HATCH } from "../theme/tokens";
 
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { Icon } from "../shell/Icon";
-import { M3Button } from "../shell/M3Widgets";
-import { StackedBar, STATUS } from "../shell/Charts";
-import { StatePanel, VendorBadge, isRestricted } from "../shell/States";
-import { formatUtc } from "../shell/time";
-import { Presented } from "../shell/PresentedText";
-import { FINANCIAL_BASELINE_NOTICE } from "../shell/frameworkNotice";
-import { vendorLabel } from "../shell/presenters";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { Icon } from "../ui-kit/Icon";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { StackedBar, STATUS } from "../ui-kit/Charts";
+import { StatePanel, VendorBadge, isRestricted } from "../ui-kit/States";
+import { formatUtc } from "../ui-kit/time";
+import { Presented } from "../ui-kit/PresentedText";
+import { FINANCIAL_BASELINE_NOTICE } from "../ui-kit/frameworkNotice";
+import { vendorLabel } from "../ui-kit/presenters";
 import { MONO, m3 } from "../theme/m3Theme";
 import { responsesAreMasked } from "../auth/adminApi";
 import {

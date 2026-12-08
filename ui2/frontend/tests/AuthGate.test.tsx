@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { useSession } from "../src/auth/SessionContext";
 import { AuthGate } from "../src/auth/AuthGate";
 import { listDevices, resetSharedApiCache, responsesAreMasked } from "../src/auth/adminApi";
-import { RailFooter } from "../src/shell/RailFooter";
+import { RailFooter } from "../src/app-shell/RailFooter";
 import { m3Theme } from "../src/theme/m3Theme";
 
 function jsonResponse(status: number, body: unknown, headers?: HeadersInit): Response {

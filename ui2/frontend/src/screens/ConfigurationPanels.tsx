@@ -8,14 +8,14 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { describeApiError } from "../shell/apiErrorText";
-import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
-import { jobPhaseLabel, isTerminalJobState } from "../shell/deviceCopy";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { M3Button, M3Tabs, StatusChip } from "../ui-kit/M3Widgets";
+import { jobPhaseLabel, isTerminalJobState } from "./DeviceCopy";
 import { MONO, m3 } from "../theme/m3Theme";
-import { RoleChip } from "../shell/States";
-import { PLANE_COLLECT } from "../shell/actionAccess";
-import { formatUtc } from "../shell/time";
+import { RoleChip } from "../ui-kit/States";
+import { PLANE_COLLECT } from "../ui-kit/actionAccess";
+import { formatUtc } from "../ui-kit/time";
 import {
   getDevice,
   getDeviceConfiguration,
@@ -27,10 +27,10 @@ import {
   type DeviceDetail,
   ConfigurationDeviationSummary,
 } from "../auth/adminApi";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { InventoryEntityHeader } from "./InventoryPanels";
 import { FORTIGATE_SECTIONS } from "./configurationProjection";
-import { statusWord } from "../shell/presenters";
+import { statusWord } from "../ui-kit/presenters";
 import { categoryWord } from "./BackupDeviationCard";
 import { AdminAccountsSection } from "./AdminAccountsSection";
 

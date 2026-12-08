@@ -25,8 +25,8 @@ import {
   type PathValidation,
   type TopologySnapshotView,
 } from "../../auth/adminApi";
-import { VendorBadge } from "../../shell/States";
-import { StatusPill } from "../../shell/StatusPill";
+import { VendorBadge } from "../../ui-kit/States";
+import { StatusPill } from "../../ui-kit/StatusPill";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { HopDeviceBadge } from "./PathValidationPanel";

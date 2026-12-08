@@ -7,12 +7,12 @@ import Paper from "@mui/material/Paper";
 import Typography from "@mui/material/Typography";
 
 import { MONO, m3 } from "../theme/m3Theme";
-import { Icon } from "./Icon";
-import { StatePanel, isRestricted, VendorBadge } from "./States";
-import { setListSearchTerm, useListSearchState } from "./listSearch";
+import { Icon } from "../ui-kit/Icon";
+import { StatePanel, isRestricted, VendorBadge } from "../ui-kit/States";
+import { setListSearchTerm, useListSearchState } from "../ui-kit/listSearch";
 import { NAV_LEAVES, groupOfLeaf, leafLocked, leafShown, type NavSessionGrants } from "./navModel";
 import { useSession } from "../auth/SessionContext";
-import { handleInAppLinkClick, navigateTo } from "./urlParams";
+import { handleInAppLinkClick, navigateTo } from "../ui-kit/urlParams";
 import { globalSearch, listDevices, type DeviceSummary, type GlobalSearchResponse, type IpSearchGroup } from "../auth/adminApi";
 
 /** The device and screen shortcuts stay immediate; stored settings and evidence arrive after the typing pause. */

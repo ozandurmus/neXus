@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { JobLogsPanel, JOB_PILLS, pillCount, pillForState, resultWords } from "../src/screens/JobLogsPanel";
 import { operationsHeadline, tabFromUrl } from "../src/screens/OperationsScreen";
-import { jobOutcomeWord, outcomeEchoesState } from "../src/shell/presenters";
+import { jobOutcomeWord, outcomeEchoesState } from "../src/ui-kit/presenters";
 
 /** The Failed state opens on the last seven days (UI review 2026-11-05, B6): its page request carries a `since`. */
 const failedWindowRequest = (url: string) => /^\/api\/v2\/jobs\?state=FAILED&since=[^&]+&page=1&page_size=50$/.test(url);

@@ -2,7 +2,7 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { SelectField } from "../src/shell/SelectField";
+import { SelectField } from "../src/ui-kit/SelectField";
 
 const options = [{ value: "", label: "All" }, { value: "a", label: "Alpha" }, { value: "b", label: "Beta", disabled: true }];
 const themed = (node: React.ReactNode) => <ThemeProvider theme={m3Theme}>{node}</ThemeProvider>;

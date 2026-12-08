@@ -7,10 +7,10 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import type { PathBranch, PathHop, PathResult, PathReturnHop, PathRoute, PathSecurity, PathTuple, PathValidation, TopologySnapshotView } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { VendorBadge } from "../../shell/States";
-import { PillRow, StatusPill } from "../../shell/StatusPill";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { VendorBadge } from "../../ui-kit/States";
+import { PillRow, StatusPill } from "../../ui-kit/StatusPill";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import {

@@ -11,11 +11,11 @@ import StepLabel from "@mui/material/StepLabel";
 import Stepper from "@mui/material/Stepper";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { M3Button } from "../../shell/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { PRODUCT_NAME } from "../../brand/product";
 import { approveCpFailoverResume, resumeCpFailoverReturn, type CpFailoverResumeState, type CpFailoverRunDetail, type CpFailoverUnit } from "../../auth/adminApi";
-import { RETURN_STOP_WORDS } from "../../shell/presenters";
-import { formatStamp } from "../../shell/time";
+import { RETURN_STOP_WORDS } from "../../ui-kit/presenters";
+import { formatStamp } from "../../ui-kit/time";
 import { WORK_LOG_NOTE_LABEL, WORK_LOG_NOTE_MAX } from "./failoverShared";
 
 /** "Resume return step" (docs/design/CP_FAILOVER_MEMBER_RECOVERY_CONTRACT.md §6): stepper of the resumed return. */

@@ -6,7 +6,7 @@ import { PolicyChangesTab } from "../src/screens/PolicyChangesTab";
 import { PolicyHygieneTab } from "../src/screens/PolicyHygieneTab";
 import { PolicyContainerPrompt } from "../src/screens/PolicyContainerPrompt";
 import { PolicyLookupTab } from "../src/screens/PolicyLookupTab";
-import { GlobalSearch, matchingDeviceCount } from "../src/shell/GlobalSearch";
+import { GlobalSearch, matchingDeviceCount } from "../src/app-shell/GlobalSearch";
 import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
 import { ProjectPlanPanel } from "../src/screens/ProjectPlanPanel";
 import { JobLogsPanel } from "../src/screens/JobLogsPanel";
@@ -301,12 +301,12 @@ describe("the search term a 'See all devices' link carries", () => {
     const { renderHook } = await import("@testing-library/react");
     window.history.replaceState(null, "", "/?screen=inventory&device_search=APOLLO");
     vi.resetModules();
-    const devicesPage = await import("../src/shell/listSearch");
+    const devicesPage = await import("../src/ui-kit/listSearch");
     expect(renderHook(() => devicesPage.useListSearchState()).result.current.term).toBe("APOLLO");
 
     window.history.replaceState(null, "", "/?screen=compliance&device_search=APOLLO");
     vi.resetModules();
-    const elsewhere = await import("../src/shell/listSearch");
+    const elsewhere = await import("../src/ui-kit/listSearch");
     expect(renderHook(() => elsewhere.useListSearchState()).result.current.term).toBe("");
   });
 });

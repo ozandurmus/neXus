@@ -2,11 +2,11 @@ import { useCallback, useMemo, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Stack, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 
 import type { OfflineAnalysisResult, OfflineRule, RuleObjectDimension } from "../auth/adminApi";
-import { DataTable, sortColumnsOf, type DataColumn } from "../shell/DataTable";
-import { DetailDrawer, useDrawerItem } from "../shell/DetailDrawer";
-import { FilterToolbar, type ToolbarFilter } from "../shell/FilterToolbar";
-import { useTableSort } from "../shell/tableSort";
-import { formatStamp } from "../shell/time";
+import { DataTable, sortColumnsOf, type DataColumn } from "../ui-kit/DataTable";
+import { DetailDrawer, useDrawerItem } from "../ui-kit/DetailDrawer";
+import { FilterToolbar, type ToolbarFilter } from "../ui-kit/FilterToolbar";
+import { useTableSort } from "../ui-kit/tableSort";
+import { formatStamp } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { downloadText } from "./DeviceShared";
 import { csvText } from "./offlineCsv";

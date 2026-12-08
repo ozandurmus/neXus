@@ -24,7 +24,7 @@ import {
   type PacketRef,
   type PacketTopology,
 } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { m3, MONO } from "../../theme/m3Theme";
 import { paNum, paTime } from "./PacketCharts";
 

@@ -10,9 +10,9 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { StatePanel } from "../../shell/States";
-import { StatusPill } from "../../shell/StatusPill";
-import { Timestamp } from "../../shell/Timestamp";
+import { StatePanel } from "../../ui-kit/States";
+import { StatusPill } from "../../ui-kit/StatusPill";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { m3 } from "../../theme/m3Theme";
 import { DENSITY, LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import {

@@ -2,11 +2,11 @@ import { useCallback, useEffect, useState } from "react";
 import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { m3 } from "../theme/m3Theme";
-import { vendorLabel } from "../shell/presenters";
+import { vendorLabel } from "../ui-kit/presenters";
 import { failoverVendorLabel } from "./failover/failoverRowModel";
-import { formatStamp } from "../shell/time";
+import { formatStamp } from "../ui-kit/time";
 import { ReleaseIncidentDialog } from "./failover/ReleaseIncidentDialog";
 import { listFailoverIncidents, type FailoverIncident, type FailoverIncidents } from "../auth/adminApi";
 

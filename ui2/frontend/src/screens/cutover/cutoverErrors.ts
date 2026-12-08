@@ -1,5 +1,5 @@
 import { isPolicyBusy, POLICY_BUSY_MESSAGE } from "../PolicyRuleViewer";
-import { ROLE_REFUSAL } from "../../shell/actionAccess";
+import { ROLE_REFUSAL } from "../../ui-kit/actionAccess";
 
 /** The server's fixed-form refusal (`CODE: sentence`), shown as it is; anything else is the caller's sentence. */
 export function cutoverFailureText(failure: unknown, fallback: string): string {

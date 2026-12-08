@@ -1,7 +1,7 @@
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
-import { useServerTableSort } from "../src/shell/tableSort";
+import { useServerTableSort } from "../src/ui-kit/tableSort";
 
 /**
  * Server-paged sort state (night batch 2026-11-05): the same asc -> desc -> default cycle as the client sort, but the

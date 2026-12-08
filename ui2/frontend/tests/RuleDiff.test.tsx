@@ -3,7 +3,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { RuleDiff } from "../src/shell/RuleDiff";
+import { RuleDiff } from "../src/ui-kit/RuleDiff";
 import type { ChangeFeedEvent } from "../src/auth/adminApi";
 
 /** Synthetic, masked-shaped data only: pseudonym-style names, RFC 5737 addresses, made-up object IDs. */
@@ -263,8 +263,8 @@ describe("RuleDiff", () => {
 
   it("is the one diff component of the three places that show a stored rule diff", () => {
     const read = (path: string) => readFileSync(`src/${path}`, "utf8");
-    expect(read("screens/ChangeFeedPanel.tsx")).toContain('from "../shell/RuleDiff"');
-    expect(read("screens/PolicyChangesTab.tsx")).toContain('from "../shell/RuleDiff"');
+    expect(read("screens/ChangeFeedPanel.tsx")).toContain('from "../ui-kit/RuleDiff"');
+    expect(read("screens/PolicyChangesTab.tsx")).toContain('from "../ui-kit/RuleDiff"');
     // Policy > Changes and Changes > Policy rule revisions are both PolicyChangesTab
     expect(read("screens/PolicyScreen.tsx")).toContain("<PolicyChangesTab");
     expect(read("screens/ChangesScreen.tsx")).toContain("<PolicyChangesTab");

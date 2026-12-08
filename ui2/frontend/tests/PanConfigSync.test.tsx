@@ -10,7 +10,7 @@ import { PanConfigSyncAction, CONFIG_SYNC_COMMAND, configSyncSettlingText } from
 import { HaReadinessList } from "../src/screens/HaReadinessList";
 import { ReadinessChecksTable } from "../src/screens/ReadinessChecksTable";
 import { ChecksByConsequence } from "../src/screens/failover/ChecksByConsequence";
-import { formatStamp } from "../src/shell/time";
+import { formatStamp } from "../src/ui-kit/time";
 
 const at = new Date().toISOString();
 const ids = ["opaque-" + "a1", "opaque-" + "b2"];

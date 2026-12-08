@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { STATUS } from "../src/shell/Charts";
+import { STATUS } from "../src/ui-kit/Charts";
 import { EstateDetails, FRESHNESS_DONUT_COLOR, runningJobsSummary } from "../src/screens/OverviewScreen";
 import { CATEGORICAL_SERIES, RankedBars, majorVersionVerdict, reportedVersionVerdict } from "../src/screens/overview/RankedBars";
 import { InventoryScreen, deviceListCaption } from "../src/screens/InventoryScreen";

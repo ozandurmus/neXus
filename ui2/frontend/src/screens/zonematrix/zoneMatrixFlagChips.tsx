@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import Stack from "@mui/material/Stack";
 
-import { StatusChip } from "../../shell/M3Widgets";
+import { StatusChip } from "../../ui-kit/M3Widgets";
 import {
   OUTSIDE_HEADLINE_LABEL, OUTSIDE_HEADLINE_SENTENCE, anyOutsideHeadline, flagMeaning,
 } from "./zoneMatrixFlagMeanings";

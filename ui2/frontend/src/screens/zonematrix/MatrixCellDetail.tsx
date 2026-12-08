@@ -7,10 +7,10 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { DataTable, type DataColumn } from "../../shell/DataTable";
-import { M3Button } from "../../shell/M3Widgets";
-import { Ts } from "../../shell/States";
-import { actorLabel } from "../../shell/presenters";
+import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { Ts } from "../../ui-kit/States";
+import { actorLabel } from "../../ui-kit/presenters";
 import { m3 } from "../../theme/m3Theme";
 import { TYPE } from "../../theme/tokens";
 import type { ZoneNotice } from "./ZoneMatrixScreen";

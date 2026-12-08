@@ -6,9 +6,9 @@ import TextField from "@mui/material/TextField";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import { DataTable, type DataColumn } from "../../shell/DataTable";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { StatePanel, Ts, Unknown } from "../../shell/States";
+import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { StatePanel, Ts, Unknown } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { Hint, SectionTitle, panelSx } from "./zoneMatrixUi";
 import { stalenessHeadlineText } from "./ViolationsTab";

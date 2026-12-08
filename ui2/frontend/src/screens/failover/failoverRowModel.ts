@@ -4,8 +4,8 @@
  * start, approve or run anything (the server's `canStart`, `canApprove`, `refusalReason` ... are rendered as sent).
  */
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck, ReadinessMember } from "../../auth/adminApi";
-import { readinessReasonLabel } from "../../shell/presenters";
-import { formatStamp } from "../../shell/time";
+import { readinessReasonLabel } from "../../ui-kit/presenters";
+import { formatStamp } from "../../ui-kit/time";
 import { configSyncSettlingText, panConfigSyncPhase } from "../PanConfigSyncAction";
 import { SECONDARY_NOT_ACTIVE, TRAFFIC_ARP_CHECK, checkRows, isActiveRole, isStandbyRole, observedRoles, primaryReportsPeer,
   primaryRolesConfirmed, readinessStopReason } from "../ReadinessChecksTable";

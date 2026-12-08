@@ -1,8 +1,8 @@
 import Box from "@mui/material/Box";
-import { LazyTooltip } from "../shell/LazyTooltip";
+import { LazyTooltip } from "../ui-kit/LazyTooltip";
 
-import { StatusChip } from "../shell/M3Widgets";
-import type { Tone } from "../shell/tone";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import type { Tone } from "../ui-kit/tone";
 
 /**
  * The words the backup screens use for a stored archive's validation level, its byte-digest deviation state and a

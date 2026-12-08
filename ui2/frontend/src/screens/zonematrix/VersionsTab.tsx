@@ -4,12 +4,12 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { DataTable, type DataColumn } from "../../shell/DataTable";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../../shell/States";
-import { plural } from "../../shell/plural";
-import { actorLabel } from "../../shell/presenters";
-import type { Tone } from "../../shell/tone";
+import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../../ui-kit/States";
+import { plural } from "../../ui-kit/plural";
+import { actorLabel } from "../../ui-kit/presenters";
+import type { Tone } from "../../ui-kit/tone";
 import { m3 } from "../../theme/m3Theme";
 import { CONFIRM_PARTICIPANT_NOTE, HIDDEN_MASKED_TEXT, StatementShape } from "./MatrixCellDetail";
 import type { ZoneNotice, ZoneTabProps } from "./ZoneMatrixScreen";

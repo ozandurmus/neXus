@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
 
-import { ScreenHeader, ScreenRoot } from "../../shell/ScreenLayout";
-import { M3Button, M3Tabs, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../../shell/States";
-import { actorLabel } from "../../shell/presenters";
-import { useFetchOnMount } from "../../shell/useFetchOnMount";
+import { ScreenHeader, ScreenRoot } from "../../ui-kit/ScreenLayout";
+import { M3Button, M3Tabs, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../../ui-kit/States";
+import { actorLabel } from "../../ui-kit/presenters";
+import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
 import { MatrixTab } from "./MatrixTab";

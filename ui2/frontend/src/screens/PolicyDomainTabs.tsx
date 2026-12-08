@@ -2,9 +2,9 @@ import { useCallback, useEffect, useState } from "react";
 import { Box, Button, Chip, Drawer, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Tooltip, Typography } from "@mui/material";
 import { getPolicyObjects, getPolicyUsage, getPolicyInstallations, type PolicyInventoryObject, type PolicyMetadata, type PolicyObjectPage, type PolicyInstallationPage, type PolicyUsage } from "../auth/adminApi";
 import { scheduleLabel, reportPolicyLoadError, policyFailureText } from "./PolicyRuleViewer";
-import { statusWord } from "../shell/presenters";
+import { statusWord } from "../ui-kit/presenters";
 import { PolicyDuplicateSetButton, ObjectEvidenceAge, PanScopeInventoryNote } from "./PolicyDuplicateSets";
-import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
+import { SortHeaderCell, useServerTableSort } from "../ui-kit/tableSort";
 import { ScheduleStateLine } from "./ScheduleStateLine";
 import { SCHEDULE_STATE_FILTERS, scheduleStateCountSentence } from "./scheduleStateWords";
 

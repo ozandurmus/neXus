@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DataTable, TableFooterBar, type DataColumn } from "../src/shell/DataTable";
-import { COMPACT_WIDTH, fitColumns } from "../src/shell/fitColumns";
+import { DataTable, TableFooterBar, type DataColumn } from "../src/ui-kit/DataTable";
+import { COMPACT_WIDTH, fitColumns } from "../src/ui-kit/fitColumns";
 
 interface Row { readonly id: string; readonly name: string; readonly zone: string; readonly note: string }
 const rows: Row[] = [{ id: "r1", name: "FW-TANGO-04", zone: "ZONE-A", note: "NOTE-ONE" }, { id: "r2", name: "FW-JULIET-06", zone: "ZONE-B", note: "NOTE-TWO" }];

@@ -15,9 +15,9 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { M3Button } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import {
   getSnmpPolling,
   listDevices,

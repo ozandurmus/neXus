@@ -17,10 +17,10 @@ import { sourceLabel } from "../../screens/DeviceLogsPanel";
 import { downloadText } from "../../screens/DeviceShared";
 import { exportTitle, fleetFindingsCsv, fleetFindingsFileName } from "../../screens/logFindingsCsv";
 import { evidenceAge, scoreWord, stateTone, stateWord } from "../../screens/logRareEventsModel";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { describeApiError } from "../../shell/apiErrorText";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { useFetchOnMount } from "../../shell/useFetchOnMount";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { describeApiError } from "../../ui-kit/apiErrorText";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
 
 const VENDOR_WORDS: Record<string, string> = { check_point: "Check Point", palo_alto: "Palo Alto" };

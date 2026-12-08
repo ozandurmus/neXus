@@ -6,7 +6,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext } from "../src/auth/SessionContext";
 import { ASA_BACKUP_LABEL, BACKUP_ATTEMPTS_SHOWN, BackupPanel } from "../src/screens/InventoryPanels";
 import { CREDENTIALS_HREF, CREDENTIALS_LABEL, attemptWords, isArchiveManifestComplete } from "../src/screens/backupWords";
-import { bytesTitle, formatBytes } from "../src/shell/bytes";
+import { bytesTitle, formatBytes } from "../src/ui-kit/bytes";
 import type { JobEventView } from "../src/auth/adminApi";
 
 /** Device Backup tab (UI review 2026-10-18, F-16 / P1-2B): archives first, five attempts then "Show all", MB, one status word. */

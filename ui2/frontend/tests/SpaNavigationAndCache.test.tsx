@@ -14,7 +14,7 @@ import {
   resetSharedApiCache,
   setBackupTarget,
 } from "../src/auth/adminApi";
-import { handleInAppLinkClick, navigateTo } from "../src/shell/urlParams";
+import { handleInAppLinkClick, navigateTo } from "../src/ui-kit/urlParams";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), {

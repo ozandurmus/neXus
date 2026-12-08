@@ -2,7 +2,7 @@ import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { RailFooter } from "../src/shell/RailFooter";
+import { RailFooter } from "../src/app-shell/RailFooter";
 import { SessionContext } from "../src/auth/SessionContext";
 
 afterEach(() => vi.unstubAllGlobals());

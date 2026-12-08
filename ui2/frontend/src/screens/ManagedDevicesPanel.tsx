@@ -7,11 +7,11 @@ import TableContainer from "@mui/material/TableContainer";
 import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { statusWord } from "../shell/presenters";
-import { Tone } from "../shell/tone";
-import { StatusChip } from "../shell/M3Widgets";
-import { plural } from "../shell/plural";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { statusWord } from "../ui-kit/presenters";
+import { Tone } from "../ui-kit/tone";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import { plural } from "../ui-kit/plural";
 import { MONO } from "../theme/m3Theme";
 import type { GridMemberView } from "../auth/adminApi";
 

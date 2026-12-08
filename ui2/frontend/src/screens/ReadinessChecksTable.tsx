@@ -11,12 +11,12 @@ import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import Button from "@mui/material/Button";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Icon } from "../shell/Icon";
+import { Icon } from "../ui-kit/Icon";
 import type { ReadinessCheck, ReadinessMember } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { readinessReasonLabel } from "../shell/presenters";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { readinessReasonLabel } from "../ui-kit/presenters";
 import { m3 } from "../theme/m3Theme";
-import { formatStamp, relativeAge } from "../shell/time";
+import { formatStamp, relativeAge } from "../ui-kit/time";
 import { readyWord } from "./readinessWarnings";
 
 /** Check 10 (traffic and ARP) is read on the active member only. */

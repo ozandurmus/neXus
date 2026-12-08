@@ -3,7 +3,7 @@ import Typography from "@mui/material/Typography";
 
 import { PathResultView } from "../screens/pathanalysis/PathResultView";
 import type { PathVerification } from "../screens/pathanalysis/usePathValidation";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { TYPE } from "../theme/tokens";
 import { PATH_ALLOWED, PATH_DENIED, PATH_PARTIAL, PATH_TOPOLOGY_PREVIEW, PATH_VALIDATION_COMPLETE } from "./pathPreviewData";
 

@@ -30,11 +30,11 @@ import {
   type PacketAnalysisWindow,
   type PacketRunSummary,
 } from "../auth/adminApi";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { ROLE_LOCK_LABEL } from "../shell/actionAccess";
-import { statusWord } from "../shell/presenters";
-import type { Tone } from "../shell/tone";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { ROLE_LOCK_LABEL } from "../ui-kit/actionAccess";
+import { statusWord } from "../ui-kit/presenters";
+import type { Tone } from "../ui-kit/tone";
 import { m3, MONO } from "../theme/m3Theme";
 import { PacketCaseWorkspace } from "./packetanalysis/PacketCaseWorkspace";
 import { PacketHostTelemetry } from "./packetanalysis/PacketHostTelemetry";

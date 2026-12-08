@@ -8,8 +8,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { createLogSuppression, getLogCohortPreview, revokeLogSuppression, type LogCohortPreview, type LogFinding } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { describeApiError } from "../shell/apiErrorText";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
 import { m3 } from "../theme/m3Theme";
 import {
   SUPPRESSION_MAX_DAYS, SUPPRESSION_MAX_REASON, cohortChoiceLabel, cohortOffered, suppressionConfirmText, suppressionInputError,

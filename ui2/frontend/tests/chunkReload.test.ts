@@ -1,5 +1,5 @@
 import { expect, it, vi } from "vitest";
-import { isStaleChunkError, reloadOnceForStaleChunk } from "../src/shell/chunkReload";
+import { isStaleChunkError, reloadOnceForStaleChunk } from "../src/app-shell/chunkReload";
 
 const store = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); } }; };
 const stale = new TypeError("Failed to fetch dynamically imported module: /assets/RuleUsageScreen-abc.js");

@@ -1,10 +1,10 @@
 import type {
   ChangeFeedPage, ComplianceControlItem, CpFailoverSummary, DeviceSummary, LifecycleDevice, LifecycleFleet, OverviewView,
 } from "../../auth/adminApi";
-import { planeGranted } from "../../shell/actionAccess";
-import { AGEING_UNTIL_MS, FRESH_UNDER_MS } from "../../shell/freshness";
-import { plural } from "../../shell/plural";
-import { failureCauseLabel } from "../../shell/presenters";
+import { planeGranted } from "../../ui-kit/actionAccess";
+import { AGEING_UNTIL_MS, FRESH_UNDER_MS } from "../../ui-kit/freshness";
+import { plural } from "../../ui-kit/plural";
+import { failureCauseLabel } from "../../ui-kit/presenters";
 import { groupClusters, haReadinessItems } from "../HaReadinessList";
 import { parseZoneMatrixAttention, type ZoneMatrixAttentionSummary } from "./zoneMatrixAttention";
 

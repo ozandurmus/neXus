@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, within, waitFor } from "@testing-li
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CpFailoverSummary, DeviceSummary, FailoverIncident, ReadinessCheck } from "../src/auth/adminApi";
 import { HaReadinessList, primaryReasonWord } from "../src/screens/HaReadinessList";
-import { JobWindowContext } from "../src/shell/JobWindow";
+import { JobWindowContext } from "../src/ui-kit/JobWindow";
 import { downloadText } from "../src/screens/DeviceShared";
 
 vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));

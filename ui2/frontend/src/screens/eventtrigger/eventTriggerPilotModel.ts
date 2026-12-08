@@ -5,8 +5,8 @@ import type {
   EventTriggerPilotMeasurement,
   EventTriggerStatusScope,
 } from "../../modules/operations/api";
-import { isRecord } from "../../shell/malformedResponse";
-import type { Tone } from "../../shell/tone";
+import { isRecord } from "../../ui-kit/malformedResponse";
+import type { Tone } from "../../ui-kit/tone";
 
 /**
  * Words and validators of the Event trigger pilot table, the per-source stored events and debounce scope, and the receiver rate caps

@@ -7,7 +7,7 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { StatusChip } from "../../shell/M3Widgets";
+import { StatusChip } from "../../ui-kit/M3Widgets";
 import type { LogAlertBudgetAnswer, LogBudgetSpread, LogBudgetVendor } from "./logBudgetApi";
 
 /** Words for the states the server may answer; a vendor or layer that cannot be counted is never shown as 0. */

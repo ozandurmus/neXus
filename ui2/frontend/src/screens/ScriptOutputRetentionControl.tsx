@@ -11,8 +11,8 @@ import {
   setScriptOutputRetentionDays,
   type ScriptSettings,
 } from "../modules/operations/scriptSettingsApi";
-import { M3Button } from "../shell/M3Widgets";
-import { Timestamp } from "../shell/Timestamp";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { Timestamp } from "../ui-kit/Timestamp";
 import { m3 } from "../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { describeApiError } from "./ScriptFormHelpers";

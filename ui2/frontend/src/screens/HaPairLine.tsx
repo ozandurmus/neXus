@@ -1,6 +1,6 @@
 import { Box, Chip, Typography } from "@mui/material";
 import type { CpFailoverSummary } from "../auth/adminApi";
-import { Ts } from "../shell/States";
+import { Ts } from "../ui-kit/States";
 import { m3 } from "../theme/m3Theme";
 
 const STATE_WORD = { HEALTHY: "Pair healthy", DEGRADED: "Pair degraded", UNKNOWN: "Pair state unknown" } as const;

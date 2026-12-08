@@ -1,5 +1,5 @@
 import type { LogCoverageAnswer, LogFinding } from "../auth/adminApi";
-import type { Tone } from "../shell/tone";
+import type { Tone } from "../ui-kit/tone";
 import { coverageEvaluated, coverageWord, layerBKinds, severityTone } from "./logFindingsModel";
 
 /**

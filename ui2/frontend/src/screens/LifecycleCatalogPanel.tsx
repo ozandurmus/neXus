@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Alert, Box, Button, MenuItem, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getLifecycleCatalog, saveLifecycleCatalog, importLifecycleCatalog, deleteLifecycleCatalog, type ApiError, type LifecycleCatalogInput } from "../auth/adminApi";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
-import { M3Button } from "../shell/M3Widgets";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { LifecycleSourcesPanel } from "./LifecycleSourcesPanel";
 
 const vendors = ["CHECKPOINT", "PALOALTO", "FORTINET", "BLUECOAT", "INFOBLOX", "RADWARE", "CISCO_ASA", "PULSE_SECURE"];

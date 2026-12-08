@@ -16,11 +16,11 @@ import Typography from "@mui/material/Typography";
 
 import { MONO, m3 } from "../theme/m3Theme";
 import { PRODUCT_NAME } from "../brand/product";
-import { RoleChip, Ts, Unknown } from "../shell/States";
-import { StatusChip } from "../shell/M3Widgets";
-import { Icon } from "../shell/Icon";
-import { deviceNameLabel } from "../shell/deviceCopy";
-import { statusWord } from "../shell/presenters";
+import { RoleChip, Ts, Unknown } from "../ui-kit/States";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import { Icon } from "../ui-kit/Icon";
+import { deviceNameLabel } from "./DeviceCopy";
+import { statusWord } from "../ui-kit/presenters";
 import type { DeviceSummary } from "../auth/adminApi";
 
 /**

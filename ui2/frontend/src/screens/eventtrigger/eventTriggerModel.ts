@@ -1,5 +1,5 @@
-import { vendorLabel } from "../../shell/presenters";
-import type { Tone } from "../../shell/tone";
+import { vendorLabel } from "../../ui-kit/presenters";
+import type { Tone } from "../../ui-kit/tone";
 
 /**
  * Pure read-only types and view helpers for the policy-change event-trigger operator

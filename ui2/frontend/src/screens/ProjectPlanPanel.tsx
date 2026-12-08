@@ -5,12 +5,12 @@ import Card from "@mui/material/Card";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { Stamp } from "../shell/PresentedText";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { Stamp } from "../ui-kit/PresentedText";
 import { m3 } from "../theme/m3Theme";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import {
   getProjectPlan,
   type ProjectPlanBacklogItem,
@@ -19,8 +19,8 @@ import {
   type ProjectPlanTrack,
   type ProjectPlanView,
 } from "../auth/adminApi";
-import { describeApiError } from "../shell/apiErrorText";
-import type { Tone } from "../shell/tone";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import type { Tone } from "../ui-kit/tone";
 
 // Automated and real-environment validation remain open until delivery is closed.
 const TERMINAL_BACKLOG_STATUSES = new Set(["done", "complete", "complete_with_followup", "deferred"]);

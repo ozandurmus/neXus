@@ -11,7 +11,7 @@ import {
   scriptRunStoredOutput,
   scriptRunTriggerLine,
 } from "../src/screens/scriptRunIntegrityLines";
-import { formatStamp } from "../src/shell/time";
+import { formatStamp } from "../src/ui-kit/time";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution run detail: trigger and slot, the stored output's recorded size and checksum. Synthetic values only.

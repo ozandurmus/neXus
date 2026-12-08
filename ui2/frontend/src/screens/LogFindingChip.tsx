@@ -1,5 +1,5 @@
 import type { LogFindingChipData } from "../auth/adminApi";
-import { StatusChip } from "../shell/M3Widgets";
+import { StatusChip } from "../ui-kit/M3Widgets";
 import { chipLabel, chipTone, coverageLine } from "./logFindingsModel";
 
 /**

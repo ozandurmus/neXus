@@ -1,5 +1,5 @@
-import { evidenceIsStale, staleSentence, type FleetFreshness } from "../../shell/freshness";
-import { relativeAge } from "../../shell/time";
+import { evidenceIsStale, staleSentence, type FleetFreshness } from "../../ui-kit/freshness";
+import { relativeAge } from "../../ui-kit/time";
 
 /**
  * The executive home's logic (UI review 2026-11-05, C1; Argon §3 amended by Fable): the verdict word, the freshness

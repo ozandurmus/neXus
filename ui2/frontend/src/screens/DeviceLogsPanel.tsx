@@ -13,18 +13,18 @@ import {
   getSystemLogText, listJobs, requestSystemLogCollect, type ApiError, type SystemLogChunk, type SystemLogCollectOutcome,
   type SystemLogCrashFiles, type SystemLogGap, type SystemLogHcp, type SystemLogHcpFile, type SystemLogSource, type SystemLogSources, type SystemLogSpikeData,
 } from "../auth/adminApi";
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { Icon } from "../shell/Icon";
-import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
-import { PLANE_OPERATIONS, useRoleAllows } from "../shell/actionAccess";
-import { usePreferenceFlag } from "../shell/preference";
-import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../shell/States";
-import { useJobWindow } from "../shell/JobWindow";
-import type { Tone } from "../shell/tone";
-import { formatStamp, formatTime, relativeAge } from "../shell/time";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { Icon } from "../ui-kit/Icon";
+import { M3Button, M3Tabs, StatusChip } from "../ui-kit/M3Widgets";
+import { PLANE_OPERATIONS, useRoleAllows } from "../ui-kit/actionAccess";
+import { usePreferenceFlag } from "../ui-kit/preference";
+import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../ui-kit/States";
+import { useJobWindow } from "../ui-kit/JobWindow";
+import type { Tone } from "../ui-kit/tone";
+import { formatStamp, formatTime, relativeAge } from "../ui-kit/time";
 import { lineDeviceTime, lineSeverity, windowWords, type LineSeverity } from "./logLineTime";
-import { gapKindLabel, jobStateWord, statusWord } from "../shell/presenters";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { gapKindLabel, jobStateWord, statusWord } from "../ui-kit/presenters";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
 import type { LogFocusRequest } from "./LogViewerFocus";
 
@@ -107,7 +107,7 @@ export function gapWords(g: SystemLogGap): string {
   }
 }
 
-/** The gap-kind label now lives in `src/shell/presenters.ts` (`gapKindLabel`); re-exported here for existing importers. */
+/** The gap-kind label now lives in `src/ui-kit/presenters.ts` (`gapKindLabel`); re-exported here for existing importers. */
 export { gapKindLabel };
 
 /** Grey for what is informational, amber for a suspected gap or a backlog, red-tinted only for bytes known to be lost. */

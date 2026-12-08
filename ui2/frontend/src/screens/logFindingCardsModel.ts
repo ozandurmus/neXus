@@ -1,6 +1,6 @@
-import { severityTone } from "../shell/severity";
+import { severityTone } from "../ui-kit/severity";
 import type { LogFindingsAnswer, LogScenarioCard } from "../auth/adminApi";
-import type { Tone } from "../shell/tone";
+import type { Tone } from "../ui-kit/tone";
 
 /**
  * The reading of the layer C scenario cards (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 5). Pure functions, no fetch:

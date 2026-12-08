@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatCount, formatPercent, formatShare, formatTimestamp, joinDot, orUnknown, percentDenominator } from "../src/shell/format";
+import { formatCount, formatPercent, formatShare, formatTimestamp, joinDot, orUnknown, percentDenominator } from "../src/ui-kit/format";
 
 describe("format (UI Design Language v2)", () => {
   it("writes counts with thousands separators; zero is a fact, absent is UNKNOWN", () => {

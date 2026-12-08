@@ -12,9 +12,9 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { getEventTriggerPilotMeasurement, type EventTriggerPilotDay, type EventTriggerPilotMeasurement } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { StatusPill } from "../../shell/StatusPill";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { StatusPill } from "../../ui-kit/StatusPill";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { m3 } from "../../theme/m3Theme";
 import { DENSITY, LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import {

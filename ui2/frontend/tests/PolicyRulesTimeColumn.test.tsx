@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PolicyRuleTable } from "../src/screens/PolicyRuleViewer";
 import { ruleTimeWords } from "../src/screens/policyRuleTime";
-import { useServerTableSort } from "../src/shell/tableSort";
+import { useServerTableSort } from "../src/ui-kit/tableSort";
 import type { PolicyMetadata, PolicyObject, PolicyRule, PolicySchedule, PolicySection } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", name: "OBJ-POLICY-01", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "domain-1", containerName: "DOM-TANGO-01", collectedAt: "2026-12-01T00:00:00Z", artefactRef: "artifact-1", targets: [] };

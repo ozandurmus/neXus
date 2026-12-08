@@ -1,19 +1,19 @@
 import { useEffect, useState, useMemo } from "react";
-import { urlParam } from "../shell/urlParams";
+import { urlParam } from "../ui-kit/urlParams";
 import { getOverview } from "../auth/adminApi";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import { ScreenHeader, ListDetail, EmptyPanel, ScreenRoot } from "../shell/ScreenLayout";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { PLANE_COLLECT } from "../shell/actionAccess";
+import { ScreenHeader, ListDetail, EmptyPanel, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { PLANE_COLLECT } from "../ui-kit/actionAccess";
 import { m3 } from "../theme/m3Theme";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { listConfigurations, listDevices, requestBulkConfigurationCollect, type ConfigurationDeviceListEntry, type DeviceSummary } from "../auth/adminApi";
-import { describeApiError } from "../shell/apiErrorText";
+import { describeApiError } from "../ui-kit/apiErrorText";
 import { DeviceList, deviceMatchesSearch, isDeviceLive, useListView, vendorLabel } from "./InventoryScreen";
-import { useListSearch } from "../shell/listSearch";
+import { useListSearch } from "../ui-kit/listSearch";
 import { FilterBar, FilterRow, ListSettingsMenu } from "./DeviceShared";
 import { ClusterConfigurationDetail, DeviceConfigurationDetail } from "./ConfigurationDetail";
 

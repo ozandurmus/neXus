@@ -1,5 +1,5 @@
 import type { PolicyFirewallRef } from "../auth/adminApi";
-import { statusWord } from "../shell/presenters";
+import { statusWord } from "../ui-kit/presenters";
 
 export interface SyncWords { word: string; tone: "good" | "warn" | "neutral"; /** Whether the management server made a claim at all. */ reported: boolean; reason: string }
 /**

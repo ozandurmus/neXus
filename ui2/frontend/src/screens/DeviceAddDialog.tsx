@@ -1,4 +1,4 @@
-import { JobButton } from "./JobWindow";
+import { JobButton } from "../ui-kit/JobWindow";
 import { useEffect, useMemo, useState } from "react";
 import Box from "@mui/material/Box";
 import Alert from "@mui/material/Alert";
@@ -22,10 +22,10 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 
 import { m3 } from "../theme/m3Theme";
 import { PRODUCT_NAME } from "../brand/product";
-import { CreateCredentialDialog } from "../screens/CredentialsPanel";
-import { M3Button, StatusChip } from "./M3Widgets";
-import { PLANE_ADMIN } from "./actionAccess";
-import { useFetchOnMount } from "./useFetchOnMount";
+import { CreateCredentialDialog } from "./CredentialsPanel";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { PLANE_ADMIN } from "../ui-kit/actionAccess";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import {
   addDeviceSingle,
   getDevice,
@@ -47,7 +47,7 @@ import {
   setDeviceCredential,
   retryDeviceConfirm,
 } from "../auth/adminApi";
-import { enrollmentStateLabel, isTerminalJobState, jobPhaseLabel, peerFollowMessage } from "./deviceCopy";
+import { enrollmentStateLabel, isTerminalJobState, jobPhaseLabel, peerFollowMessage } from "./DeviceCopy";
 
 const POLL_INTERVAL_MS = 1750;
 const DISCOVERY_FAILURE_COPY: Record<string, string> = {

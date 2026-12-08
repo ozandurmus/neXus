@@ -6,9 +6,9 @@ import DialogContent from "@mui/material/DialogContent";
 import DialogTitle from "@mui/material/DialogTitle";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { PRODUCT_NAME } from "../brand/product";
-import { formatStamp } from "../shell/time";
+import { formatStamp } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { getCpFailoverRun, getPanConfigSync, requestPanConfigSync,
   type CpFailoverSummary, type CpFailoverUnit, type PanConfigSyncRecord, type ReadinessMember } from "../auth/adminApi";

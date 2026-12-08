@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { Box, Button, Chip, MenuItem, Stack, TextField, Typography } from "@mui/material";
-import { DISABLED_STYLE } from "../shell/disabledStyle";
-import { statusWord } from "../shell/presenters";
-import { formatStamp } from "../shell/time";
+import { DISABLED_STYLE } from "../ui-kit/disabledStyle";
+import { statusWord } from "../ui-kit/presenters";
+import { formatStamp } from "../ui-kit/time";
 import { lookupPolicy, type PolicyMetadata, type PolicyLookupQuery, type PolicyLookupResult, type PolicyLookupDecision } from "../auth/adminApi";
 import { lookupReasonParts, lookupReasonWords } from "./policyLookupReasonWords";
 import { SnapshotFreshnessChip, isPolicyBusy, POLICY_BUSY_MESSAGE } from "./PolicyRuleViewer";

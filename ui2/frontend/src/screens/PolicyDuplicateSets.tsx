@@ -3,7 +3,7 @@ import { Box, Button, Drawer, Typography } from "@mui/material";
 import { getPolicyObjectDuplicates, type PolicyDuplicateSet } from "../auth/adminApiPolicyDuplicates";
 import type { PolicyPanInventory, PolicyTypeState } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
-import { formatStamp } from "../shell/time";
+import { formatStamp } from "../ui-kit/time";
 import { SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import { evidenceRange, findDuplicateSet } from "./policyDuplicateSetsModel";
 

@@ -4,10 +4,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { JobLogsPanel } from "../src/screens/JobLogsPanel";
 import { JobReconcileDialog } from "../src/screens/JobReconcileDialog";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { JOB_TYPE_LABELS, jobStateWord } from "../src/shell/presenters";
+import { JOB_TYPE_LABELS, jobStateWord } from "../src/ui-kit/presenters";
 import { JOB_PILLS } from "../src/screens/JobLogsPanel";
 import { EVIDENCE_MAX, FAILOVER_EXECUTION_JOB_TYPES, FAILOVER_RELEASE_NOTE, RECONCILE_STATUS_WORD, isFailoverRunJob, isReconcilable, reconcileRefusalWords } from "../src/jobs/jobReconcile";
-import { planesAllGranted } from "../src/shell/actionAccess";
+import { planesAllGranted } from "../src/ui-kit/actionAccess";
 
 afterEach(() => { vi.unstubAllGlobals(); window.history.replaceState(null, "", "/"); });
 

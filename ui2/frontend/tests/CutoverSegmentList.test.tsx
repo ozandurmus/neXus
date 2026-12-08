@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import { CutoverScreen } from "../src/screens/CutoverScreen";
 import { FORBIDDEN_PATTERN } from "../src/screens/cutover/cutoverWording";
-import { formatStamp } from "../src/shell/time";
+import { formatStamp } from "../src/ui-kit/time";
 import { getCutoverSettings, listCutoverSegments, type CutoverAssessmentHead, type CutoverSegment } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({

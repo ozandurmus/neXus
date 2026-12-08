@@ -1,10 +1,10 @@
 import { act, render, screen, within, fireEvent } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { NavigationRail, DRAWER_BELOW_PX, EXPANDED_BY_DEFAULT_PX, SIDEBAR_PX, FOLDED_PX } from "../src/shell/NavigationRail";
-import { NAV_ENTRIES, NAV_LEAVES } from "../src/shell/navModel";
+import { NavigationRail, DRAWER_BELOW_PX, EXPANDED_BY_DEFAULT_PX, SIDEBAR_PX, FOLDED_PX } from "../src/app-shell/NavigationRail";
+import { NAV_ENTRIES, NAV_LEAVES } from "../src/app-shell/navModel";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { writeUrlParams } from "../src/shell/urlParams";
-import type { ScreenId } from "../src/shell/types";
+import { writeUrlParams } from "../src/ui-kit/urlParams";
+import type { ScreenId } from "../src/ui-kit/types";
 
 // A read-only session: two planes, no administration-read grant.
 const viewer: SessionInfo = { displayName: "aiview", roleTokens: [], permissions: ["Policy", "PacketAnalysis"], onSignOut: () => {} };

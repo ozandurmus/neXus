@@ -6,8 +6,8 @@ import Typography from "@mui/material/Typography";
 import {
   getLogRareTemplate, type LogRareTemplateDetail, type LogTemplateExample, type LogTemplateExamplesState,
 } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { describeApiError } from "../shell/apiErrorText";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
 import { m3 } from "../theme/m3Theme";
 import { sourceLabel } from "./DeviceLogsPanel";
 import { PointerLineBox, shortChunk, usePointerReads } from "./LogPointerLines";

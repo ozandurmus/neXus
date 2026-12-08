@@ -29,6 +29,13 @@ _REFERENCE_RE = re.compile(r"docs/design/([A-Za-z0-9_.\-]+\.md)")
 # happens to share a name is never exempted.
 _EXAMPLE_PLACEHOLDERS = {
     ("LOCAL_RELAY_PROTOCOL.md", "SOME_CONTRACT.md"),
+    # Recovered unaltered consultation outputs (2026-12-07) cite briefs whose originals were lost with a deleted worktree.
+    ("CHANGES_ACTOR_AND_DIFF_UX_CARBON_2026_12_02.md", "CHANGES_ACTOR_AND_DIFF_UX_BRIEF_2026_12_02.md"),
+    ("CHANGES_ACTOR_AND_DIFF_UX_CARBON_2026_12_02.md", "POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md"),
+    ("CHANGES_ACTOR_AND_DIFF_UX_FABLE_2026_12_02.md", "COMPLIANCE_UX_SIMPLIFICATION_BRIEF_2026_12_02.md"),
+    ("COMPLIANCE_UX_SIMPLIFICATION_CARBON_2026_12_02.md", "POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md"),
+    ("OPERATIONS_POLICY_INSTALL_P2_P4_CARBON_2026_12_02.md", "OPERATIONS_POLICY_INSTALL_P2_P4_BRIEF_2026_12_02.md"),
+    ("POLICY_UX_TOPNAV_REDESIGN_CARBON_2026_12_02.md", "POLICY_UX_TOPNAV_REDESIGN_BRIEF_2026_12_02.md"),
 }
 
 # Citations inside 2026-12-07 recovered external consultation records whose

@@ -1,12 +1,12 @@
-import { useGate } from "../shell/JobWindow";
+import { useGate } from "../ui-kit/JobWindow";
 import { PRODUCT_NAME } from "../brand/product";
 import { BackupAttempts, LatestAttemptCell, isFailedAttempt, latestAttemptTime, useLatestBackupAttempts, type LatestAttempt } from "./BackupAttempts";
 import { DeviationChip, ValidationChip, deviationState, isArchiveManifestComplete } from "./backupWords";
 import { BackupStoreQuotaCard } from "./BackupStoreQuotaCard";
 import { BackupDeviationCard, MajorDeviationDrawer, majorDeviceIds } from "./BackupDeviationCard";
-import { bytesTitle, formatBytes } from "../shell/bytes";
-import { urlParam } from "../shell/urlParams";
-import { relativeAge } from "../shell/time";
+import { bytesTitle, formatBytes } from "../ui-kit/bytes";
+import { urlParam } from "../ui-kit/urlParams";
+import { relativeAge } from "../ui-kit/time";
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Button from "@mui/material/Button";
@@ -57,18 +57,18 @@ import {
   type BackupDeviations,
   type BackupPolicy,
 } from "../auth/adminApi";
-import { ScreenHeader, MetricGrid, MetricCard, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, MetricGrid, MetricCard, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { backupFleetCounts, isBackupFleetRow, retentionNote, type BackupFleetCounts } from "./backupCounts";
 import { largeBackupFlag, largeBackupTitle, vendorMedianSizes, type LargeBackupFlag } from "./backupSize";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { PLANE_OPERATIONS, ROLE_REFUSAL, useRoleAllows } from "../shell/actionAccess";
-import { Icon } from "../shell/Icon";
-import { plural } from "../shell/plural";
-import { VendorBadge } from "../shell/States";
-import { Stamp } from "../shell/PresentedText";
-import { statusWord, vendorLabel } from "../shell/presenters";
-import { TableFooterBar } from "../shell/DataTable";
-import { SortHeaderCell, sortRows, useTableSort, type SortColumn, type TableSort } from "../shell/tableSort";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { PLANE_OPERATIONS, ROLE_REFUSAL, useRoleAllows } from "../ui-kit/actionAccess";
+import { Icon } from "../ui-kit/Icon";
+import { plural } from "../ui-kit/plural";
+import { VendorBadge } from "../ui-kit/States";
+import { Stamp } from "../ui-kit/PresentedText";
+import { statusWord, vendorLabel } from "../ui-kit/presenters";
+import { TableFooterBar } from "../ui-kit/DataTable";
+import { SortHeaderCell, sortRows, useTableSort, type SortColumn, type TableSort } from "../ui-kit/tableSort";
 
 
 import { MONO, m3 } from "../theme/m3Theme";

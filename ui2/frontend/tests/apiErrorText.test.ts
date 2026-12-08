@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { describeApiError } from "../src/shell/apiErrorText";
+import { describeApiError } from "../src/ui-kit/apiErrorText";
 
 describe("describeApiError", () => {
   it("prefers the server body.error string", () => {

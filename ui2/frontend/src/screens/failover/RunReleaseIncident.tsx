@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
-import { M3Button } from "../../shell/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { listFailoverIncidents, type CpFailoverRunDetail, type CpFailoverUnit, type FailoverIncidents } from "../../auth/adminApi";
 import type { SharedIncidents } from "../FailoverIncidentsPanel";
 import { ReleaseIncidentDialog } from "./ReleaseIncidentDialog";

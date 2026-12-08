@@ -5,8 +5,8 @@ import Typography from "@mui/material/Typography";
 import type { ReactNode } from "react";
 
 import { getSystemLogText } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { describeApiError } from "../shell/apiErrorText";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
 import { MONO, m3 } from "../theme/m3Theme";
 import { useOpenInLogViewer } from "./LogViewerFocus";
 
