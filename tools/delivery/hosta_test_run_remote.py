@@ -13,8 +13,18 @@ test-runner image (~/.config/nexus/test-runner-image), copies the candidate's wh
 plus the Mac's runner files into the pod, waits, and reads back the pod's one TESTRUN_SUMMARY line. Prints heartbeat
 lines (".") while it waits, then exactly one line: RESULT {json}. The Job and the temp directory are deleted on every
 path out: done, error, deadline, HUP/INT/TERM, or the ssh session closing (a heartbeat write fails).
+
+Lane test images (ship failure class 41). When the candidate's own dependency files differ from the recorded image (the pod
+answers IMAGE_STALE), the host side keys the candidate's dependency fingerprint (the same file set and text as
+test_runner_pod.sh --fingerprint), looks the key up in ~/.config/nexus/lane-test-images, and otherwise builds one image for
+that key on HOST-A (hosta_test_runner_image.py lane-build, the deployed checkout's copy; one build per key at a time, the
+other shards wait on a lock and then reuse it) inside the run's own deadline, then runs the same Job again from it. Never
+the recorded image of main. A build that is impossible or fails answers IMAGE_STALE with a lane_image_* reason (the caller
+falls back to the Mac, as before) and the reason is logged beside the cache.
 """
 import base64
+import fcntl
+import hashlib
 import io
 import json
 import os
@@ -31,10 +41,27 @@ import time
 NAMESPACE = "ui2-test"
 RUN = re.compile(r"ui2-test-run-[a-f0-9]{12}")
 SHA = re.compile(r"[0-9a-f]{40}")
-IMAGE = re.compile(r"registry\.kube-system\.svc\.cluster\.local/nexus-ui2-test-runner@sha256:[a-f0-9]{64}")
+IMAGE = re.compile(r"registry\.kube-system\.svc\.cluster\.local/nexus-ui2-test-runner(?:-lane)?@sha256:[a-f0-9]{64}")
+LANE_IMAGE = re.compile(r"registry\.kube-system\.svc\.cluster\.local/nexus-ui2-test-runner-lane@sha256:[a-f0-9]{64}")
 TASK = re.compile(r":[a-z0-9-]+:test")
 IMAGE_RECORD = Path.home() / ".config" / "nexus" / "test-runner-image"
 RUNNER_FILES = ("test_runner_pod.sh", "TestRunSummary.java")
+# Lane test images (ship failure class 41).
+LANE_ROOT = Path.home() / ".config" / "nexus" / "lane-test-images"
+LANE_IMAGE_TOOL = "/opt/nexus/tools/delivery/hosta_test_runner_image.py"
+# The same bound the deploy hook gives the main image rebuild (hosta_deploy.sh NEXUS_TEST_RUNNER_IMAGE_TIMEOUT_S, 1200 s);
+# a build never takes the time the tests need: LANE_TEST_RESERVE_S of the run's deadline always stays for them.
+LANE_BUILD_MAX_S = 1200
+LANE_TEST_RESERVE_S = 900
+LANE_MIN_BUILD_S = 300
+LANE_FAILURE_WINDOW_S = 600
+LANE_CACHE_KEEP = 8
+# The files test_runner_pod.sh fingerprint() hashes, as the shell globs name them (a `*` never matches a leading dot).
+DEPENDENCY_FILES = tuple(re.compile(p) for p in (
+    r"ui2/(?!\.)[^/]*\.gradle\.kts", r"ui2/(?!\.)[^/]*/build\.gradle\.kts", r"ui2/(?!\.)[^/]*/gradle\.lockfile",
+    r"ui2/settings-gradle\.lockfile", r"ui2/gradle\.properties", r"ui2/gradle/libs\.versions\.toml",
+    r"ui2/gradle/verification-metadata\.xml", r"ui2/gradle/wrapper/gradle-wrapper\.properties",
+    r"ui2/frontend/package\.json", r"ui2/frontend/package-lock\.json", r"requirements-dev\.txt"))
 STATUSES = ("PASS", "FAIL", "ERROR", "IMAGE_STALE")
 PHASES = ("java", "integration", "vitest", "tsc", "pytest", "governance")
 # Scope keys beyond the original four (java, tasks, integration, vitest): optional booleans, absent = off. `tsc` is the
@@ -192,6 +219,196 @@ def runner_tar(files):
     return buffer.getvalue()
 
 
+# ------------------------------------------------------------------------------------ lane test images (class 41)
+
+def stale_result(reason):
+    """An IMAGE_STALE answer of the host side itself (no pod produced it): the caller runs the scope on the Mac."""
+    return {"status": "IMAGE_STALE", "reason": reason,
+            "summary": {"status": "IMAGE_STALE", "reason": reason, "phases": []}}
+
+
+def fingerprint_text(files):
+    """{path: bytes} -> the text test_runner_pod.sh --fingerprint prints for those files: `<sha256>  <path>` per file, in
+    byte order of the path. The cache key below is its hash, and an image seeded from the same files carries this text."""
+    return "".join("%s  %s\n" % (hashlib.sha256(files[path]).hexdigest(), path) for path in sorted(files))
+
+
+def lane_key(text):
+    """The cache key of a dependency fingerprint, or None when the tree has no dependency file (nothing to build)."""
+    return hashlib.sha256(text.encode()).hexdigest() if text else None
+
+
+def tree_dependency_files(repo, commit, run=subprocess.run):
+    """{path: bytes} of the dependency files of <commit> as Git holds them. A symlink in the set, or any Git failure, is
+    ValueError: nothing is then guessed about the tree."""
+    git = ["git", "-C", repo]
+    try:
+        listed = run(git + ["ls-tree", "-r", "-z", "--full-tree", commit], capture_output=True, timeout=60, check=True).stdout
+        files = {}
+        for entry in listed.split(b"\0"):
+            if not entry:
+                continue
+            meta, _, path = entry.partition(b"\t")
+            mode, kind, sha = meta.decode().split(" ")
+            path = path.decode()
+            if kind != "blob" or not any(r.fullmatch(path) for r in DEPENDENCY_FILES):
+                continue
+            if mode not in ("100644", "100755"):
+                raise ValueError("dependency file is not a regular file")
+            files[path] = run(git + ["cat-file", "blob", sha], capture_output=True, timeout=60, check=True).stdout
+        return files
+    except (subprocess.SubprocessError, OSError, UnicodeDecodeError) as error:
+        raise ValueError("dependency files unreadable") from error
+
+
+def lane_cache_get(key, root):
+    try:
+        ref = (Path(root) / key).read_text().strip()
+    except OSError:
+        return None
+    return ref if LANE_IMAGE.fullmatch(ref) else None
+
+
+def lane_cache_put(key, ref, root, keep=LANE_CACHE_KEEP):
+    """Record the image of a key (atomically) and forget the oldest entries beyond `keep`; the registry is not touched."""
+    if not LANE_IMAGE.fullmatch(ref):
+        raise ValueError("lane image reference")
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    temporary = root / (key + ".tmp")
+    temporary.write_text(ref + "\n")
+    temporary.replace(root / key)
+    entries = sorted((e for e in root.iterdir() if re.fullmatch(r"[a-f0-9]{64}", e.name)),
+                     key=lambda e: e.stat().st_mtime, reverse=True)
+    for old in entries[keep:]:
+        old.unlink(missing_ok=True)
+
+
+def lane_cache_drop(key, root):
+    (Path(root) / key).unlink(missing_ok=True)
+
+
+def lane_log(root, key, commit, reason, now=time.time):
+    """One line per decision that is not a plain success, beside the cache: the reason a lane fell back to the Mac."""
+    try:
+        Path(root).mkdir(parents=True, exist_ok=True)
+        with open(Path(root) / "lane-image.log", "a", encoding="utf-8") as log:
+            log.write("%s key=%s commit=%s %s\n" % (time.strftime("%FT%TZ", time.gmtime(now())), key[:12], commit[:12], reason))
+    except OSError:
+        pass
+
+
+def lane_failed_recently(key, root, now=time.time):
+    try:
+        return now() - float((Path(root) / (key + ".failed")).read_text().strip()) < LANE_FAILURE_WINDOW_S
+    except (OSError, ValueError):
+        return False
+
+
+def lane_mark_failed(key, root, now=time.time):
+    try:
+        Path(root).mkdir(parents=True, exist_ok=True)
+        (Path(root) / (key + ".failed")).write_text("%d\n" % now())
+    except OSError:
+        pass
+
+
+def lane_budget(deadline, now):
+    """Seconds a build may take: the build bound, never more than leaves LANE_TEST_RESERVE_S of the run's deadline for the
+    tests. Below LANE_MIN_BUILD_S there is no build at all."""
+    left = min(LANE_BUILD_MAX_S, deadline - now - LANE_TEST_RESERVE_S)
+    return left if left >= LANE_MIN_BUILD_S else 0
+
+
+def lane_lock(key, root, until, state):
+    """The exclusive lock of one key (one build at a time per key across every shard and run on the host), polled with
+    heartbeats until `until`; the open descriptor, or None when `until` came first."""
+    Path(root).mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(str(Path(root) / (key + ".lock")), os.O_CREAT | os.O_RDWR, 0o600)
+    while True:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return descriptor
+        except OSError:
+            if time.monotonic() >= until:
+                os.close(descriptor)
+                return None
+            heartbeat()
+            wait(until, state["poll"])
+
+
+def build_lane_image(key, commit, repo, limit_s, state):
+    """(reference, None) or (None, reason): one `hosta_test_runner_image.py lane-build` of the deployed checkout, bounded by
+    `limit_s` (the tool also holds its own bound a little shorter) and killed on any way out of here."""
+    script = os.environ.get("NEXUS_TEST_RUNNER_IMAGE_SCRIPT") or LANE_IMAGE_TOOL
+    if not os.path.isfile(script):
+        return None, "lane_image_tool_missing"
+    argv = ["python3", "-I", script, "lane-build", "--key", key, "--commit", commit, "--repo", repo,
+            "--timeout", str(max(60, int(limit_s) - 30))]
+    try:
+        process = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   start_new_session=True)
+    except OSError:
+        return None, "lane_image_tool_missing"
+    end = time.monotonic() + limit_s
+    try:
+        while process.poll() is None:
+            if time.monotonic() >= end:
+                return None, "lane_image_build_timeout"
+            heartbeat()
+            wait(end, state["poll"])
+        lines = process.stdout.read().decode("utf-8", "replace").strip().splitlines()
+        reference = lines[-1].strip() if lines else ""
+        if process.returncode == 0 and LANE_IMAGE.fullmatch(reference):
+            return reference, None
+        return None, "lane_image_build_failed"
+    finally:
+        if process.poll() is None:
+            for sig in (signal.SIGTERM, signal.SIGKILL):
+                try:
+                    os.killpg(process.pid, sig)
+                except (ProcessLookupError, PermissionError):
+                    break
+                try:
+                    process.wait(timeout=30)
+                    break
+                except subprocess.TimeoutExpired:
+                    continue
+        process.stdout.close()
+
+
+def ensure_lane_image(key, commit, repo, deadline, state, root=None):
+    """(reference, None) or (None, reason): the lane image of `key`, from the cache or built now. One build per key at a
+    time: a shard that waited for the lock finds the winner's image in the cache; a build that failed lately is not
+    repeated by every waiting shard (LANE_FAILURE_WINDOW_S)."""
+    root = root or LANE_ROOT
+    budget = lane_budget(deadline, time.monotonic())
+    if not budget:
+        return None, "lane_image_no_time"
+    until = time.monotonic() + budget
+    descriptor = lane_lock(key, root, until, state)
+    if descriptor is None:
+        return None, "lane_image_wait_timeout"
+    try:
+        cached = lane_cache_get(key, root)
+        if cached:
+            return cached, None
+        if lane_failed_recently(key, root):
+            return None, "lane_image_build_failed"
+        left = until - time.monotonic()
+        if left < LANE_MIN_BUILD_S:
+            return None, "lane_image_no_time"
+        builder = state.get("lane_build") or build_lane_image
+        reference, reason = builder(key, commit, repo, left, state)
+        if reference:
+            lane_cache_put(key, reference, root)
+            return reference, None
+        lane_mark_failed(key, root)
+        return None, reason or "lane_image_build_failed"
+    finally:
+        os.close(descriptor)
+
+
 # ---------------------------------------------------------------------------------------------------- host side
 
 def kubectl(*args, data=None, timeout=60):
@@ -273,6 +490,59 @@ def job_conditions(name):
     return {c["type"] for c in job.get("status", {}).get("conditions", []) if c.get("status") == "True"}
 
 
+def execute(name, commit, repo, template, files, scope, image, started, deadline, deadline_s, state):
+    """One Job from `image` for the candidate at `commit`, to its answer: the result dict of run()."""
+    job = render_job(template, name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30))
+    state["job"] = name
+    if not create_job(job, deadline, state):
+        return {"status": "TIMEOUT", "reason": "quota_wait"}
+    pod = None
+    while True:
+        if time.monotonic() >= deadline:
+            return {"status": "TIMEOUT", "reason": "pod_not_started"}
+        pod, phase = pod_state(name)
+        if phase == "running":
+            break
+        if phase in ("image_pull", "preempted", "database", "done"):
+            return {"status": "ERROR", "reason": {"done": "runner_ended_early"}.get(phase, phase)}
+        heartbeat()
+        wait(deadline, state["poll"])
+    queued_s = round(time.monotonic() - started)
+    # Only the candidate's committed source crosses into the pod, plus the Mac's runner files. The WHOLE committed tree
+    # (2026-12-02, ship failure class 24): tests read repository files outside ui2/ (docs/design checklists and
+    # measurement records, deploy/ui2 hook SQL, docs/operations/sql), so a path list made 20 tests fail on HOST-A only.
+    exec_in = ["exec", "-i", pod, "-c", "runner", "--"]
+    with subprocess.Popen(["git", "-C", repo, "archive", commit], stdout=subprocess.PIPE,
+                          stderr=subprocess.DEVNULL) as archive:
+        copied = subprocess.run(["kubectl", "-n", NAMESPACE, *exec_in, "tar", "-xf", "-", "-C", "/workspace"],
+                                stdin=archive.stdout, capture_output=True, timeout=max(1, deadline - time.monotonic()))
+        archive.stdout.close()
+        if archive.wait(timeout=60) != 0 or copied.returncode != 0:
+            return {"status": "ERROR", "reason": "source_copy"}
+    kubectl(*exec_in, "tar", "-xf", "-", "-C", "/workspace", data=runner_tar(files))
+    kubectl(*exec_in, "touch", "/workspace/ready")
+    while True:
+        if time.monotonic() >= deadline:
+            return {"status": "TIMEOUT", "reason": "deadline"}
+        conditions = job_conditions(name)
+        if conditions & {"Complete", "Failed"}:
+            break
+        _, phase = pod_state(name)
+        if phase in ("preempted", "image_pull", "database"):
+            return {"status": "ERROR", "reason": phase}
+        heartbeat()
+        wait(deadline, state["poll"])
+    try:
+        summary = summary_from_logs(kubectl("logs", pod, "-c", "runner").decode("utf-8", "replace"))
+    except (ValueError, RuntimeError, subprocess.SubprocessError):
+        _, phase = pod_state(name)
+        return {"status": "ERROR", "reason": "preempted" if phase == "preempted" else "no_summary"}
+    if summary["status"] == "PASS" and "Complete" not in conditions:
+        return {"status": "ERROR", "reason": "summary_contradicts_job"}
+    return {"status": summary["status"], "reason": summary["reason"], "summary": summary,
+            "queued_s": queued_s, "host_s": round(time.monotonic() - started)}
+
+
 def run(name, commit, tree, deadline_s, payload, stdin, state):
     if not RUN.fullmatch(name) or not SHA.fullmatch(commit) or not SHA.fullmatch(tree):
         raise ValueError("arguments")
@@ -308,55 +578,43 @@ def run(name, commit, tree, deadline_s, payload, stdin, state):
         return {"status": "ERROR", "reason": "source"}
     if actual != tree:
         return {"status": "ERROR", "reason": "tree_mismatch"}
-    job = render_job(data["job"], name, image, scope, max(MIN_DEADLINE_S, int(deadline_s) - 30))
-    state["job"] = name
-    if not create_job(job, deadline, state):
-        return {"status": "TIMEOUT", "reason": "quota_wait"}
-    pod = None
-    while True:
-        if time.monotonic() >= deadline:
-            return {"status": "TIMEOUT", "reason": "pod_not_started"}
-        pod, phase = pod_state(name)
-        if phase == "running":
-            break
-        if phase in ("image_pull", "preempted", "database", "done"):
-            return {"status": "ERROR", "reason": {"done": "runner_ended_early"}.get(phase, phase)}
-        heartbeat()
-        wait(deadline, state["poll"])
-    queued_s = round(time.monotonic() - started)
-    # Only the candidate's committed source crosses into the pod, plus the Mac's runner files. The WHOLE committed tree
-    # (2026-12-02, ship failure class 24): tests read repository files outside ui2/ (docs/design checklists and
-    # measurement records, deploy/ui2 hook SQL, docs/operations/sql), so a path list made 20 tests fail on HOST-A only.
-    exec_in = ["exec", "-i", pod, "-c", "runner", "--"]
-    with subprocess.Popen(git + ["archive", commit], stdout=subprocess.PIPE,
-                          stderr=subprocess.DEVNULL) as archive:
-        copied = subprocess.run(["kubectl", "-n", NAMESPACE, *exec_in, "tar", "-xf", "-", "-C", "/workspace"],
-                                stdin=archive.stdout, capture_output=True, timeout=max(1, deadline - time.monotonic()))
-        archive.stdout.close()
-        if archive.wait(timeout=60) != 0 or copied.returncode != 0:
-            return {"status": "ERROR", "reason": "source_copy"}
-    kubectl(*exec_in, "tar", "-xf", "-", "-C", "/workspace", data=runner_tar(data["files"]))
-    kubectl(*exec_in, "touch", "/workspace/ready")
-    while True:
-        if time.monotonic() >= deadline:
-            return {"status": "TIMEOUT", "reason": "deadline"}
-        conditions = job_conditions(name)
-        if conditions & {"Complete", "Failed"}:
-            break
-        _, phase = pod_state(name)
-        if phase in ("preempted", "image_pull", "database"):
-            return {"status": "ERROR", "reason": phase}
-        heartbeat()
-        wait(deadline, state["poll"])
+    key = None
     try:
-        summary = summary_from_logs(kubectl("logs", pod, "-c", "runner").decode("utf-8", "replace"))
-    except (ValueError, RuntimeError, subprocess.SubprocessError):
-        _, phase = pod_state(name)
-        return {"status": "ERROR", "reason": "preempted" if phase == "preempted" else "no_summary"}
-    if summary["status"] == "PASS" and "Complete" not in conditions:
-        return {"status": "ERROR", "reason": "summary_contradicts_job"}
-    return {"status": summary["status"], "reason": summary["reason"], "summary": summary,
-            "queued_s": queued_s, "host_s": round(time.monotonic() - started)}
+        key = lane_key(fingerprint_text(tree_dependency_files(repo, commit)))
+    except ValueError:
+        key = None  # nothing is guessed about a tree whose dependency files cannot be read: no lane image for it
+    cached = lane_cache_get(key, LANE_ROOT) if key else None
+    args = (name, commit, repo, data["job"], data["files"], scope)
+    tail = (started, deadline, deadline_s, state)
+    result = execute(*args, cached or image, *tail)
+    if not key:
+        return result
+    if cached and result.get("status") == "IMAGE_STALE":
+        # The cached image answers a fingerprint other than this tree's: it never serves this key again; no second build.
+        lane_cache_drop(key, LANE_ROOT)
+        lane_log(LANE_ROOT, key, commit, "lane_image_still_stale (cached)")
+        return stale_result("lane_image_still_stale")
+    if cached and result.get("reason") == "image_pull":
+        lane_cache_drop(key, LANE_ROOT)  # the registry no longer has it: build once more below
+    elif cached or result.get("status") != "IMAGE_STALE":
+        return result
+    reference, reason = ensure_lane_image(key, commit, repo, deadline, state)
+    if not reference:
+        lane_log(LANE_ROOT, key, commit, reason)
+        return stale_result(reason)
+    drop_job(name)
+    result = execute(*args, reference, *tail)
+    if result.get("status") == "IMAGE_STALE" or result.get("reason") == "image_pull":
+        lane_cache_drop(key, LANE_ROOT)
+        reason = "lane_image_still_stale" if result.get("status") == "IMAGE_STALE" else "lane_image_unavailable"
+        lane_log(LANE_ROOT, key, commit, reason)
+        return stale_result(reason)
+    return result
+
+
+def drop_job(name):
+    """Remove the Job of a run that must start again, and wait for it: its pod answers the same label."""
+    kubectl("delete", "job", name, "--ignore-not-found", "--wait=true", "--cascade=foreground", timeout=180)
 
 
 def cleanup(state):

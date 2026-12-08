@@ -1389,6 +1389,9 @@ HOSTA_EXIT = {"PASS": 0, "FAIL": 1, "ERROR": 2, "TIMEOUT": 2, "NOT_CONFIGURED": 
 # host was reached. Every other answerless or erroring run is "unreachable".
 HOSTA_DEATH_REASONS = ("preempted", "pod_not_started", "runner_ended_early", "no_summary", "deadline", "session_deadline")
 IMAGE_STALE_MAIN_NOTE = "IMAGE_STALE on current main: rebuild with hosta_test_runner_image.py on HOST-A"
+# Ship failure class 41: a lane whose own dependency files differ from the image gets a lane test image built on HOST-A
+# (hosta_test_run_remote.py). Only when that build is impossible does the run answer IMAGE_STALE with one of these reasons.
+LANE_IMAGE_PREFIX = "lane_image_"
 HEX40 = re.compile(r"[0-9a-f]{40}")
 
 
@@ -1512,7 +1515,8 @@ def _call_hosta(ctx: Context, only: list | None = None) -> dict:
     result = _last_json(read_tail(ctx.log_dir / "hosta-tests.log", 1 << 20)) or {}
     status = result.get("status")
     summary = result.get("summary") if isinstance(result.get("summary"), dict) else None
-    run.update({"exit": rc, "status": status, "run": result.get("run", ""), "wall_s": result.get("wall_s")})
+    run.update({"exit": rc, "status": status, "run": result.get("run", ""), "wall_s": result.get("wall_s"),
+                "host_reason": str(result.get("reason") or "")})
     if timed_out:
         run["reason"] = "the HOST-A run timed out after %ss" % (timeout + 120)
     elif rc not in (0, 1):
@@ -1578,7 +1582,11 @@ def hosta_run(ctx: Context) -> dict:
             if run["used"] == "mac-fallback":
                 ctx.notes.append("carrier=mac-fallback: %s; %s ran on the Mac instead" % (run["reason"],
                                                                                      ", ".join(run["asked"])))
-                if run.get("status") == "IMAGE_STALE" and run.get("merged_with_base"):
+                if run.get("status") == "IMAGE_STALE" and run.get("host_reason", "").startswith(LANE_IMAGE_PREFIX):
+                    ctx.notes.append("class 41: no HOST-A lane test image for this tree's dependency files (%s); "
+                                     "the phases ran on the Mac instead (reason is in lane-image.log on HOST-A)"
+                                     % run["host_reason"])
+                elif run.get("status") == "IMAGE_STALE" and run.get("merged_with_base"):
                     ctx.notes.append(IMAGE_STALE_MAIN_NOTE)
         return ctx.hosta
 
