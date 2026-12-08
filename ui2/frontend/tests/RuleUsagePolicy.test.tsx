@@ -157,16 +157,17 @@ describe("whole-policy result: the rule table", () => {
     expect(bodyRows("Rules with traffic")[0]).toHaveTextContent("RULE-ALPHA");
   });
 
+  const applySearch = (value: string) => { const box = screen.getByRole("textbox", { name: "Search rules" }); fireEvent.change(box, { target: { value } }); fireEvent.keyDown(box, { key: "Enter" }); };
   it("searches by number, name or section in both lists, and narrows to the rules with objects not seen", () => {
     show();
-    fireEvent.change(screen.getByRole("textbox", { name: "Search rules" }), { target: { value: "bravo" } });
+    applySearch("bravo");
     expect(bodyRows("Rules with traffic").map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual(["RULE-BRAVO"]);
     // RULE-CHARLIE sits in SECTION-BRAVO
     expect(bodyRows("Rules with no traffic in this sample")).toHaveLength(1);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search rules" }), { target: { value: "" } });
+    applySearch("");
     fireEvent.click(screen.getByRole("button", { name: "With objects not seen" }));
     expect(bodyRows("Rules with traffic").map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual(["RULE-ALPHA"]);
-    fireEvent.change(screen.getByRole("textbox", { name: "Search rules" }), { target: { value: "no such rule" } });
+    applySearch("no such rule");
     expect(screen.getByRole("table", { name: "Rules with traffic" })).toHaveTextContent("No rule matches the search and the filter.");
   });
 
@@ -482,5 +483,34 @@ describe("upload: file, columns, analyze", () => {
     expect(panel).toHaveTextContent("no row was attributed to a stored policy");
     expect(within(panel).getByRole("note")).toHaveTextContent("send the file to one policy you choose");
     expect(screen.queryByRole("region", { name: "Whole policy result" })).toBeNull();
+  });
+});
+
+describe("whole-policy result: shared toolbar and drawer (UI Design Language v2 pilots)", () => {
+  it("filters through one toolbar with no Apply button, and shows the filter as a removable chip", () => {
+    show();
+    const toolbar = screen.getByRole("search", { name: "Rule filters" });
+    expect(within(toolbar).queryByRole("button", { name: /apply/i })).toBeNull();
+    fireEvent.click(within(toolbar).getByRole("button", { name: "With objects not seen" }));
+    expect(bodyRows("Rules with traffic").map((r) => within(r).getAllByRole("cell")[1].textContent)).toEqual(["RULE-ALPHA"]);
+    fireEvent.click(within(toolbar).getByRole("button", { name: "Remove filter Show: With objects not seen" }));
+    expect(bodyRows("Rules with traffic").length).toBeGreaterThan(1);
+  });
+
+  it("opens a rule in a 720 px drawer addressed by the URL, and closing removes it from the URL", async () => {
+    show();
+    fireEvent.click(screen.getByRole("button", { name: "Objects of rule 12 RULE-ALPHA" }));
+    const dialog = await screen.findByRole("dialog", { name: /Rule 12 · RULE-ALPHA/ });
+    expect(dialog).toHaveAttribute("data-drawer-width", "720");
+    expect(window.location.search).toContain("usage_rule=r1");
+    fireEvent.keyDown(dialog, { key: "Escape" });
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: /Rule 12/ })).toBeNull());
+    expect(window.location.search).not.toContain("usage_rule");
+  });
+
+  it("opens the rule named in the address on first render", async () => {
+    window.history.replaceState(null, "", "/?usage_rule=r1");
+    show();
+    expect(await screen.findByRole("dialog", { name: /Rule 12 · RULE-ALPHA/ })).toBeInTheDocument();
   });
 });

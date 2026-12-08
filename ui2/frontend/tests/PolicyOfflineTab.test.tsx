@@ -21,7 +21,7 @@ beforeEach(() => {
   vi.mocked(getOfflineAnalysis).mockResolvedValue(result); vi.mocked(uploadOfflineAnalysis).mockResolvedValue({ id: "a1" });
   vi.mocked(deleteOfflineAnalysis).mockResolvedValue({ deleted: true });
 });
-afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); });
+afterEach(() => { vi.clearAllMocks(); vi.restoreAllMocks(); vi.unstubAllGlobals(); window.localStorage.clear(); window.history.replaceState(null, "", "/"); });
 async function chooseAnalysis() {
   const select = await screen.findByLabelText("Stored analysis"); fireEvent.mouseDown(select); fireEvent.click(await screen.findByRole("option", { name: /FILE-ALPHA/ }));
   await screen.findByRole("region", { name: "Whole policy result" });
