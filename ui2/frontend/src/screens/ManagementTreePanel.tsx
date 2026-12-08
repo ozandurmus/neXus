@@ -14,11 +14,11 @@ import {
   acknowledgeManagedItem, getManagementTree, importDiscoveryCandidates, listCredentials, responsesAreMasked,
   type CredentialView, type DomainHa, type DomainHaEntry, type ManagementTree, type ManagementTreeNode,
 } from "../auth/adminApi";
-import { StatusChip } from "../shell/M3Widgets";
+import { StatusChip } from "../ui-kit/M3Widgets";
 import { PRODUCT_NAME } from "../brand/product";
-import { RoleChip, StatePanel, Ts, Unknown } from "../shell/States";
+import { RoleChip, StatePanel, Ts, Unknown } from "../ui-kit/States";
 import { m3 } from "../theme/m3Theme";
-import { plural } from "../shell/plural";
+import { plural } from "../ui-kit/plural";
 
 const CARD = { borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}`, boxShadow: "none" } as const;
 

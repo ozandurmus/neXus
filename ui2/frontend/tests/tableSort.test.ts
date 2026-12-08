@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { compareSortValues, nextTableSort, sortRows, type SortColumn } from "../src/shell/tableSort";
+import { compareSortValues, nextTableSort, sortRows, type SortColumn } from "../src/ui-kit/tableSort";
 
 /**
  * The shared column sort (Product Owner, 2026-11-04): text with numeric collation, numbers as numbers, times

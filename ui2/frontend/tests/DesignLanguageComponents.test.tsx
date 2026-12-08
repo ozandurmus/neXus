@@ -3,17 +3,17 @@ import { describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3, m3Theme } from "../src/theme/m3Theme";
-import { StatusPill } from "../src/shell/StatusPill";
-import { StatusChip } from "../src/shell/M3Widgets";
-import { ObjectHeader } from "../src/shell/ObjectHeader";
-import { KpiCard, KpiRow } from "../src/shell/KpiCard";
-import { DataTable, PaginationFooter } from "../src/shell/DataTable";
-import { RestrictedPanel, StatePanel, Ts, Unknown } from "../src/shell/States";
-import { Stamp } from "../src/shell/PresentedText";
-import { Timestamp } from "../src/shell/Timestamp";
-import { EmptyPanel, MetricCard, ScreenRoot } from "../src/shell/ScreenLayout";
-import { DensityScope } from "../src/shell/displayMode";
-import { statusWord } from "../src/shell/presenters";
+import { StatusPill } from "../src/ui-kit/StatusPill";
+import { StatusChip } from "../src/ui-kit/M3Widgets";
+import { ObjectHeader } from "../src/ui-kit/ObjectHeader";
+import { KpiCard, KpiRow } from "../src/ui-kit/KpiCard";
+import { DataTable, PaginationFooter } from "../src/ui-kit/DataTable";
+import { RestrictedPanel, StatePanel, Ts, Unknown } from "../src/ui-kit/States";
+import { Stamp } from "../src/ui-kit/PresentedText";
+import { Timestamp } from "../src/ui-kit/Timestamp";
+import { EmptyPanel, MetricCard, ScreenRoot } from "../src/ui-kit/ScreenLayout";
+import { DensityScope } from "../src/ui-kit/displayMode";
+import { statusWord } from "../src/ui-kit/presenters";
 
 /**
  * The seven unified components (design language 2026-10-19, `docs/design/UI_DESIGN_LANGUAGE.md`), each asserted on

@@ -3,9 +3,9 @@ import MenuItem from "@mui/material/MenuItem";
 import TextField from "@mui/material/TextField";
 
 import { listPolicies, type PolicyMetadata } from "../auth/adminApi";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
 import { PolicyOfflineTab, type RuleUsageMode } from "./PolicyOfflineTab";
 import { policyOptionLabel } from "./PolicyLookupTab";
 import { policyFailureText } from "./PolicyRuleViewer";

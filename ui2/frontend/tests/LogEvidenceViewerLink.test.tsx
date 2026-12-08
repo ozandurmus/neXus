@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/shell/JobWindow";
+import { JobWindowContext } from "../src/ui-kit/JobWindow";
 import type { SystemLogChunk, SystemLogSource, SystemLogSources, SystemLogTextPage } from "../src/auth/adminApi";
 
 const mocks = vi.hoisted(() => ({

@@ -21,8 +21,8 @@ import {
   type PacketTimeseriesView,
   type PacketTopology,
 } from "../../auth/adminApi";
-import { M3Button, M3Tabs, StatusChip } from "../../shell/M3Widgets";
-import { StatePanel } from "../../shell/States";
+import { M3Button, M3Tabs, StatusChip } from "../../ui-kit/M3Widgets";
+import { StatePanel } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { HeatmapChart, paTime } from "./PacketCharts";
 import { PacketDnsTab, PacketFlowsTab } from "./PacketFlowsTab";
@@ -48,7 +48,7 @@ import { PacketDeviceEventsTab } from "./PacketDeviceEventsTab";
 import { PacketTopologyTab } from "./PacketTopologyTab";
 
 export type WorkspaceTab = "overview" | "topology" | "flows" | "timeseries" | "dns" | "udp" | "device_events";
-/** The order of the "Investigation views" tabs below (labels registered in shell/tabCoverage.ts). */
+/** The order of the "Investigation views" tabs below (labels registered in ui-kit/tabCoverage.ts). */
 export const WORKSPACE_TABS: readonly WorkspaceTab[] = ["overview", "topology", "flows", "timeseries", "dns", "udp", "device_events"];
 
 function OverviewSection({

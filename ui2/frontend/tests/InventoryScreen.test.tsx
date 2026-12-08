@@ -4,9 +4,9 @@ import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { InventoryScreen, registeredLabel } from "../src/screens/InventoryScreen";
 import { deriveClusterTitle } from "../src/screens/InventoryPanels";
-import { GlobalSearch } from "../src/shell/GlobalSearch";
-import { setListSearchTerm } from "../src/shell/listSearch";
-import { navigateTo } from "../src/shell/urlParams";
+import { GlobalSearch } from "../src/app-shell/GlobalSearch";
+import { setListSearchTerm } from "../src/ui-kit/listSearch";
+import { navigateTo } from "../src/ui-kit/urlParams";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });

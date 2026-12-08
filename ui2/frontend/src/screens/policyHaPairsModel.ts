@@ -1,5 +1,5 @@
 import type { PolicyHaPairRow, PolicyHaPairsResponse } from "../auth/adminApi";
-import type { Tone } from "../shell/tone";
+import type { Tone } from "../ui-kit/tone";
 
 /**
  * Pure model of the Hygiene fleet view's "HA pair details" list (PO 2026-11-14 decision 6; design Q5): one display row per

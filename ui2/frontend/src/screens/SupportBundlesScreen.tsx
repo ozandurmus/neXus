@@ -28,12 +28,12 @@ import {
 import { PRODUCT_NAME } from "../brand/product";
 import { m3, } from "../theme/m3Theme";
 import { RADIUS } from "../theme/tokens";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { PLANE_COLLECT, ROLE_LOCK_LABEL, useRoleAllows } from "../shell/actionAccess";
-import { StatePanel } from "../shell/States";
-import { StatusPill } from "../shell/StatusPill";
-import { statusWord } from "../shell/presenters";
-import { displayInputToIso, formatStamp, isoToDisplayInput } from "../shell/time";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { PLANE_COLLECT, ROLE_LOCK_LABEL, useRoleAllows } from "../ui-kit/actionAccess";
+import { StatePanel } from "../ui-kit/States";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { statusWord } from "../ui-kit/presenters";
+import { displayInputToIso, formatStamp, isoToDisplayInput } from "../ui-kit/time";
 
 /**
  * Support bundles (docs/design/SUPPORT_BUNDLE_COLLECTION_DESIGN_2026_11_14.md, FROZEN 2026-11-15), under Tools. An

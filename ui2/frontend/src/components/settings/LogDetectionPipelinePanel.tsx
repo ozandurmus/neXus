@@ -9,11 +9,11 @@ import Typography from "@mui/material/Typography";
 
 import { getLogPipelineStatus, type LogPipelineStatus } from "../../auth/adminApi";
 import { sourceLabel } from "../../screens/DeviceLogsPanel";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { describeApiError } from "../../shell/apiErrorText";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { Timestamp } from "../../shell/Timestamp";
-import { useFetchOnMount } from "../../shell/useFetchOnMount";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { describeApiError } from "../../ui-kit/apiErrorText";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { Timestamp } from "../../ui-kit/Timestamp";
+import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { LogBacktestCard } from "./LogBacktestCard";
 import {

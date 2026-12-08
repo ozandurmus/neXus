@@ -3,10 +3,10 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import { DataTable, type DataColumn } from "../../shell/DataTable";
-import { StatusChip } from "../../shell/M3Widgets";
-import { M3Button } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
+import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
+import { StatusChip } from "../../ui-kit/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { Hint, SectionTitle, panelSx } from "./zoneMatrixUi";
 import { SummaryReadFailure, type ZoneSummaryHandle } from "./zoneMatrixSummaryUi";

@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Box, Button, Chip, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { downloadPolicyHygiene, getPolicyHygiene, getPolicyRule, type PolicyHygieneCoverage, type PolicyHygienePage, type PolicyRuleDetail } from "../auth/adminApi";
 import { RuleFields, blockedByLabel, hitsNotReadVendorName, policyFailureText, reasonGroupFor, unknownReasonGroup, unknownReasons, type ReasonGroup } from "./PolicyRuleViewer";
-import { formatStamp } from "../shell/time";
+import { formatStamp } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 
 /** Proven classes first, the coverage view ("not provable") last: it is where the analysis could not decide, not a finding. */

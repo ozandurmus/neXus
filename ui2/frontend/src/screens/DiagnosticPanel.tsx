@@ -1,14 +1,14 @@
-import { JobButton } from "../shell/JobWindow";
+import { JobButton } from "../ui-kit/JobWindow";
 import { PRODUCT_NAME } from "../brand/product";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, Divider, List, ListItemButton, ListItemText, ListSubheader,
   Paper, Stack, Step, StepLabel, Stepper, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, TextField, Typography } from "@mui/material";
-import { TableFooterBar } from "../shell/DataTable";
-import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
-import { Presented, Stamp } from "../shell/PresentedText";
-import { formatDuration, formatStamp } from "../shell/time";
-import { actorLabel, jobStateWord, vendorLabel } from "../shell/presenters";
+import { TableFooterBar } from "../ui-kit/DataTable";
+import { SortHeaderCell, useServerTableSort } from "../ui-kit/tableSort";
+import { Presented, Stamp } from "../ui-kit/PresentedText";
+import { formatDuration, formatStamp } from "../ui-kit/time";
+import { actorLabel, jobStateWord, vendorLabel } from "../ui-kit/presenters";
 import { getFmgDiagnostic, listFmgDiagnosticTargets, diagnosticHistory, runDiagnostic,
   type DiagnosticTarget, type DiagnosticResult, type DiagnosticHistoryRow, type ApiError } from "../auth/adminApi";
 

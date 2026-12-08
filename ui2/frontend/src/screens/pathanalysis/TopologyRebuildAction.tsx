@@ -3,8 +3,8 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import { rebuildTopology, responsesAreMasked } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { PLANE_ADMIN, useRoleAllows } from "../../shell/actionAccess";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { PLANE_ADMIN, useRoleAllows } from "../../ui-kit/actionAccess";
 import { m3 } from "../../theme/m3Theme";
 import { REBUILD_DONE, REBUILD_LABEL, REBUILD_SENTENCE, rebuildFailureWord } from "./topologyRebuildWords";
 

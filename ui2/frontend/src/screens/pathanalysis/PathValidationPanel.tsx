@@ -4,10 +4,10 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import { PATH_VALIDATION_MAX_HOPS, type PathResult, type PathValidation, type PathValidationHop } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel } from "../../shell/States";
-import { PillRow, StatusPill } from "../../shell/StatusPill";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel } from "../../ui-kit/States";
+import { PillRow, StatusPill } from "../../ui-kit/StatusPill";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import {

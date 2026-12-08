@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { Presented, Stamp } from "../src/shell/PresentedText";
+import { Presented, Stamp } from "../src/ui-kit/PresentedText";
 
 describe("<Presented>", () => {
   it("shows the label with the raw value on hover", () => {

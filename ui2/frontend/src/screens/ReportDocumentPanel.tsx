@@ -1,8 +1,8 @@
 import { Alert, Box, Stack, Table, TableBody, TableCell, TableContainer, TableHead, TableRow, Typography } from "@mui/material";
 import type { ReportDocumentView, ReportPlaneAsOf } from "../auth/adminApi";
-import { StatusChip } from "../shell/M3Widgets";
-import { formatStamp } from "../shell/time";
-import type { Tone } from "../shell/tone";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import { formatStamp } from "../ui-kit/time";
+import type { Tone } from "../ui-kit/tone";
 import { m3 } from "../theme/m3Theme";
 
 /** Shared by the Reports screen and its design preview: the rendering of one projected report document. */

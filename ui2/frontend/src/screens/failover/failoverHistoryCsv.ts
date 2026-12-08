@@ -1,5 +1,5 @@
 import type { CpFailoverRun, CpFailoverUnit } from "../../auth/adminApi";
-import { readinessReasonLabel } from "../../shell/presenters";
+import { readinessReasonLabel } from "../../ui-kit/presenters";
 
 /** The screen's own words, handed in by the History section so this file imports nothing from it (no import cycle). */
 export interface FailoverHistoryWords {

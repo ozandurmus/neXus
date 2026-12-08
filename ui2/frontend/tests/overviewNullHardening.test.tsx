@@ -5,7 +5,7 @@ import type { ChangeFeedPage, CpFailoverSummary, DeviceSummary, LifecycleDevice,
 import { readableEstate } from "../src/auth/adminApi";
 import { EstateDetails, OverviewScreen, readAges } from "../src/screens/OverviewScreen";
 import { buildAttention, RULES, unreadableOverviewParts, type AttentionInputs, type AttentionRow, type SourceRead } from "../src/screens/overview/attentionRules";
-import { DisplayModeProvider } from "../src/shell/displayMode";
+import { DisplayModeProvider } from "../src/ui-kit/displayMode";
 
 /**
  * The Overview never crashes on a null or missing field (incident 2026-11-23 13:15-15:09: a failed job without a target

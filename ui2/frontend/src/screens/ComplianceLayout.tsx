@@ -2,8 +2,8 @@ import { useCallback, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import { m3 } from "../theme/m3Theme";
-import { readPreference, writePreference } from "../shell/preference";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { readPreference, writePreference } from "../ui-kit/preference";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
 
 /**
  * Two layouts of the one Compliance screen (PO 2026-12-07: the new workspace is an alternative beside the current

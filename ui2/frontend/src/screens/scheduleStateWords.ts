@@ -1,5 +1,5 @@
 import type { PolicySchedule, PolicyScheduleState } from "../auth/adminApi";
-import { plural } from "../shell/plural";
+import { plural } from "../ui-kit/plural";
 
 /**
  * Pure words for the evaluated state of a stored schedule object (the container object list and the cross-container

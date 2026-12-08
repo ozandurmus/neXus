@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { primaryRoleLabel, roleTokenLabel } from "../src/shell/roleLabel";
+import { primaryRoleLabel, roleTokenLabel } from "../src/app-shell/roleLabel";
 
 /** B7 (UI review 2026-11-05): aiview read "Compliance Admin" in the top bar; the inspection persona's own word wins. */
 describe("the role words under the signed-in name", () => {

@@ -3,10 +3,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { RailFooter } from "../src/shell/RailFooter";
+import { RailFooter } from "../src/app-shell/RailFooter";
 import {
   PLATFORM_STATUS_HREF, PlatformHealthBadge, canOpenPlatformStatus, cronRunOf, platformHealth, podRoles, type PlatformHealth,
-} from "../src/shell/PlatformHealthIndicator";
+} from "../src/app-shell/PlatformHealthIndicator";
 import type { DiskHeadroomView, DiskVolumeView, PodsView, PodStatusView } from "../src/auth/adminApi";
 
 /**

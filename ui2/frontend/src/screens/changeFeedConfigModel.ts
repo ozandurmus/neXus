@@ -1,5 +1,5 @@
 import type { ChangeFeedAutomaticRead, ChangeFeedEvent, ChangeFeedReadRow } from "../auth/adminApi";
-import { formatStamp } from "../shell/time";
+import { formatStamp } from "../ui-kit/time";
 import { PRODUCT_NAME } from "../brand/product";
 
 /**

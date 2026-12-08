@@ -1,10 +1,10 @@
 import { useState } from "react";
 import { Alert, Box, FormControlLabel, Stack, Switch, Typography } from "@mui/material";
 import { acceptHttpsCertificate, getHttpsCertificate, setHttpsCertificateStrict, type HttpsCertificateView } from "../auth/adminApi";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { Ts } from "../shell/States";
-import type { Tone } from "../shell/tone";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { Ts } from "../ui-kit/States";
+import type { Tone } from "../ui-kit/tone";
 
 const DAY_MS = 86_400_000;
 

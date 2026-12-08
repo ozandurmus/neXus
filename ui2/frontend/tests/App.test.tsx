@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { App } from "../src/App";
-import { NAV_ENTRIES, NAV_LEAVES } from "../src/shell/navModel";
+import { NAV_ENTRIES, NAV_LEAVES } from "../src/app-shell/navModel";
 
 // Deliberately distinct from any navigation-rail label ("Compliance" and
 // "Operations" both also name a collapsed rail item, so the screen's own

@@ -1,11 +1,11 @@
 import { useCallback, useState } from "react";
 
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { DataTable, sortColumnsOf, type DataColumn } from "../shell/DataTable";
-import { useTableSort } from "../shell/tableSort";
-import { M3Button } from "../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../shell/States";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { DataTable, sortColumnsOf, type DataColumn } from "../ui-kit/DataTable";
+import { useTableSort } from "../ui-kit/tableSort";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../ui-kit/States";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { listAuditEvents, type ApiError, type AuditEventView } from "../auth/adminApi";
 
 function describeError(err: ApiError): string {

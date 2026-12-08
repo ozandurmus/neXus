@@ -21,10 +21,10 @@ import { exportTitle, rareEventsCsv, rareEventsFileName } from "../../screens/lo
 import {
   devicesLine, evidenceAge, firstSeenWord, moreWord, scoreWord, stateTone, stateWord, trendTone, trendWord,
 } from "../../screens/logRareEventsModel";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { describeApiError } from "../../shell/apiErrorText";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { useFetchOnMount } from "../../shell/useFetchOnMount";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { describeApiError } from "../../ui-kit/apiErrorText";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { useFetchOnMount } from "../../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../../theme/m3Theme";
 
 const DAY_CHOICES = [1, 3, 7, 14, 28] as const;

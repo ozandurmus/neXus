@@ -6,9 +6,9 @@ import DialogTitle from "@mui/material/DialogTitle";
 import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
-import { M3Button } from "../../shell/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { PRODUCT_NAME } from "../../brand/product";
-import { requestFailure } from "../../shell/presenters";
+import { requestFailure } from "../../ui-kit/presenters";
 import { releaseFailoverIncident } from "../../auth/adminApi";
 
 export const RELEASE_REASON_MAX = 500;

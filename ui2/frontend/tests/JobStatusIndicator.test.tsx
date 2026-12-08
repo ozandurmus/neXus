@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { JobStatusIndicator, latestJobSentence } from "../src/shell/JobStatusIndicator";
+import { JobStatusIndicator, latestJobSentence } from "../src/app-shell/JobStatusIndicator";
 import { liveBasis } from "../src/screens/DeviceShared";
 
 /**

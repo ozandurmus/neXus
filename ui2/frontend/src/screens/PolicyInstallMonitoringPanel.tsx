@@ -19,14 +19,14 @@ import {
   type PolicyInstallStatusResponse,
   type PolicyInstallStatusRow,
 } from "../auth/adminApi";
-import { Loadable } from "../shell/Loadable";
-import { SelectField } from "../shell/SelectField";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { StatusPill } from "../shell/StatusPill";
-import { loadFailureReason } from "../shell/loadFailure";
-import { Timestamp } from "../shell/Timestamp";
-import { UNKNOWN_WORD, formatCount, orUnknown } from "../shell/format";
-import { statusWord, vendorLabel } from "../shell/presenters";
+import { Loadable } from "../ui-kit/Loadable";
+import { SelectField } from "../ui-kit/SelectField";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { loadFailureReason } from "../ui-kit/loadFailure";
+import { Timestamp } from "../ui-kit/Timestamp";
+import { UNKNOWN_WORD, formatCount, orUnknown } from "../ui-kit/format";
+import { statusWord, vendorLabel } from "../ui-kit/presenters";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, TYPE, type StateRole } from "../theme/tokens";
 

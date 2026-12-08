@@ -15,9 +15,9 @@ import Typography from "@mui/material/Typography";
 import type { ApiError } from "../../auth/adminApi";
 import { LogFindingCards } from "../../screens/LogFindingCards";
 import { severityTone } from "../../screens/logFindingsModel";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { MONO, m3 } from "../../theme/m3Theme";
 import {
   LABEL_WORDS, drawReviewSample, getReviewFinding, getReviewSample, getReviewSampleResult, labelReviewItem, listReviewSamples,

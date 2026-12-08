@@ -2,8 +2,8 @@ import { useMemo, useState, type ReactNode } from "react";
 import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, TableRow, ToggleButton, ToggleButtonGroup, Typography } from "@mui/material";
 
 import type { OfflineAnalysisResult, OfflineRule, RuleObjectDimension, RuleObjectUsage } from "../auth/adminApi";
-import { StatusPill } from "../shell/StatusPill";
-import { formatStamp } from "../shell/time";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { formatStamp } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { csvText } from "./offlineCsv";
 import { STATE_ORDER, flowReasonWords, objectReasonWords, stateWords } from "./ruleUsageWords";

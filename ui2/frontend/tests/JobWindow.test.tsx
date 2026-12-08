@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { JobButton, JobWindowContext, JobWindowProvider, jobWindowUsable, windowView } from "../src/shell/JobWindow";
-import { M3Button } from "../src/shell/M3Widgets";
+import { JobButton, JobWindowContext, JobWindowProvider, jobWindowUsable, windowView } from "../src/ui-kit/JobWindow";
+import { M3Button } from "../src/ui-kit/M3Widgets";
 import { getJobWindow } from "../src/auth/adminApi";
 vi.mock("../src/auth/adminApi", () => ({ getJobWindow: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.resetAllMocks(); });

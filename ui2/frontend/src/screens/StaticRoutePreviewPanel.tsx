@@ -18,13 +18,13 @@ import {
   type StaticRoutePreviewRecord,
   type StaticRouteTargetOption,
 } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { StatusPill } from "../shell/StatusPill";
-import { loadFailureReason } from "../shell/loadFailure";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { loadFailureReason } from "../ui-kit/loadFailure";
 import Button from "@mui/material/Button";
-import { Timestamp } from "../shell/Timestamp";
-import { vendorLabel } from "../shell/presenters";
+import { Timestamp } from "../ui-kit/Timestamp";
+import { vendorLabel } from "../ui-kit/presenters";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, TYPE, type StateRole } from "../theme/tokens";
 

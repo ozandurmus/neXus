@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { LEGACY_ADMIN_TABS, lookupInPolicyHref, rewriteLegacyRoute } from "../src/shell/legacyRoutes";
+import { LEGACY_ADMIN_TABS, lookupInPolicyHref, rewriteLegacyRoute } from "../src/ui-kit/legacyRoutes";
 
 /** Old addresses keep working (UI review 2026-11-05, C2/C3/C4/B6): each lands on its new home with its own parameters kept. */
 const to = (search: string) => { const out = rewriteLegacyRoute(search); return out === null ? null : Object.fromEntries(new URLSearchParams(out)); };

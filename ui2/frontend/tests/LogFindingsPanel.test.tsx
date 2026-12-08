@@ -3,12 +3,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/shell/JobWindow";
+import { JobWindowContext } from "../src/ui-kit/JobWindow";
 import { SessionContext } from "../src/auth/SessionContext";
 import { InventoryScreen } from "../src/screens/InventoryScreen";
 import { LogFindingChip } from "../src/screens/LogFindingChip";
 import { LogFindingsPanel, chipFromAnswers } from "../src/screens/LogFindingsPanel";
-import { formatStamp } from "../src/shell/time";
+import { formatStamp } from "../src/ui-kit/time";
 import type { LogCoverageAnswer, LogFinding, LogScenarioCard, LogFindingChipData, LogFindingChipsAnswer, LogFindingsAnswer } from "../src/auth/adminApi";
 
 /**

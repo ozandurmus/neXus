@@ -1,6 +1,6 @@
 import type { InsightGrade, InsightNeeds, InsightOverlapDimensions, InsightType, PolicyInsight, PolicyInsightDetail, PolicyInsightsPage } from "../auth/adminApi";
-import { formatCount, formatTimestamp } from "../shell/format";
-import { readPreference, writePreference } from "../shell/preference";
+import { formatCount, formatTimestamp } from "../ui-kit/format";
+import { readPreference, writePreference } from "../ui-kit/preference";
 import { toCsv } from "./DeviceShared";
 import { actionWord } from "./PolicyRuleViewer";
 

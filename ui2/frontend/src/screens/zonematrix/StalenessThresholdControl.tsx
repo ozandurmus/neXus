@@ -4,8 +4,8 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { M3Button } from "../../shell/M3Widgets";
-import { Unknown } from "../../shell/States";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { Unknown } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { zoneErrorLines } from "./zoneMatrixApi";
 import { getZoneMatrixSettings, putZoneMatrixStalenessHours, type ZoneMatrixSettings } from "./zoneMatrixSettingsApi";

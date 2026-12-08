@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { TONE_COLORS } from "../src/shell/tone";
+import { TONE_COLORS } from "../src/ui-kit/tone";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { JobWindowContext } from "../src/shell/JobWindow";
+import { JobWindowContext } from "../src/ui-kit/JobWindow";
 import { getByAria } from "./fastQueries";
 import { BACKUP_PAGE_SIZE, BackupScreen, FLEET_COLUMNS } from "../src/screens/BackupScreen";
 

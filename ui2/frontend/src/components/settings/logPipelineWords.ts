@@ -1,5 +1,5 @@
 import type { LogPipelineSource, LogPipelineState, LogPipelineStatus } from "../../auth/adminApi";
-import type { Tone } from "../../shell/tone";
+import type { Tone } from "../../ui-kit/tone";
 
 /**
  * The words of the log detection pipeline panel (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 7.4). Pure functions, no

@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { DisplayModeProvider, useDisplayMode } from "../src/shell/displayMode";
+import { DisplayModeProvider, useDisplayMode } from "../src/ui-kit/displayMode";
 
 function Probe() {
   const { wall } = useDisplayMode();

@@ -2,10 +2,10 @@ import { Suspense, lazy, useEffect, useRef, type ComponentType } from "react";
 import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
 
-import { NavigationRail } from "./shell/NavigationRail";
-import { WallBar } from "./shell/WallBar";
+import { NavigationRail } from "./app-shell/NavigationRail";
+import { WallBar } from "./app-shell/WallBar";
 import { PreviewBanner } from "./preview/PreviewBanner";
-import { PanelErrorBoundary } from "./shell/PanelErrorBoundary";
+import { PanelErrorBoundary } from "./ui-kit/PanelErrorBoundary";
 const OverviewScreen = lazyNamed(() => import("./screens/OverviewScreen"), "OverviewScreen");
 const InventoryScreen = lazyNamed(() => import("./screens/InventoryScreen"), "InventoryScreen");
 const PolicyScreen = lazyNamed(() => import("./screens/PolicyScreen"), "PolicyScreen");
@@ -39,11 +39,11 @@ const BackupPreview = lazyNamed(() => import("./preview/BackupPreview"), "Backup
 const OperationsPreview = lazyNamed(() => import("./preview/OperationsPreview"), "OperationsPreview");
 const AdministrationPreview = lazyNamed(() => import("./preview/AdministrationPreview"), "AdministrationPreview");
 const PathAnalysisPreview = lazyNamed(() => import("./preview/PathAnalysisPreview"), "PathAnalysisPreview");
-import { DisplayModeProvider, isWall } from "./shell/displayMode";
-import { isScreenId, type ScreenId } from "./shell/types";
-import { rewriteLegacyRoute } from "./shell/legacyRoutes";
-import { reloadOnceForStaleChunk } from "./shell/chunkReload";
-import { URL_CHANGE_EVENT, handleInAppLinkClick, useLocationPathname, useLocationSearch } from "./shell/urlParams";
+import { DisplayModeProvider, isWall } from "./ui-kit/displayMode";
+import { isScreenId, type ScreenId } from "./ui-kit/types";
+import { rewriteLegacyRoute } from "./ui-kit/legacyRoutes";
+import { reloadOnceForStaleChunk } from "./app-shell/chunkReload";
+import { URL_CHANGE_EVENT, handleInAppLinkClick, useLocationPathname, useLocationSearch } from "./ui-kit/urlParams";
 
 /**
  * Route-level code splitting: each screen and preview is its own chunk, fetched when first routed to. The modules use
@@ -82,7 +82,7 @@ function ScreenFallback() {
  * artefact, while seeded rows on a product screen would be fabricated
  * certainty.
  */
-export type { ScreenId } from "./shell/types";
+export type { ScreenId } from "./ui-kit/types";
 
 const PRODUCT_SCREENS: Record<ScreenId, ComponentType> = {
   overview: OverviewScreen,

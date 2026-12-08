@@ -2,9 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   actorLabel, artefactClassLabel, completedReasonOutcome, formatClock, jobStateWord, jobTypeLabel, outcomeLine, presentRaw,
   readinessReasonLabel, statusWord, clusterModeWord, vendorLabel,
-} from "../src/shell/presenters";
+} from "../src/ui-kit/presenters";
 import { resultWords } from "../src/screens/JobLogsPanel";
-import { displayInputToIso, formatStamp, isoToDisplayInput } from "../src/shell/time";
+import { displayInputToIso, formatStamp, isoToDisplayInput } from "../src/ui-kit/time";
 
 describe("vendor labels", () => {
   it.each([
@@ -177,7 +177,7 @@ describe("packet analysis states and cluster modes in words", () => {
 
 describe("requestFailure", () => {
   it("prefers code, then error, adds the HTTP status, and never hides the status", async () => {
-    const { requestFailure } = await import("../src/shell/presenters");
+    const { requestFailure } = await import("../src/ui-kit/presenters");
     expect(requestFailure({ status: 403, body: { error: "ACTION_REFUSED" } })).toBe("ACTION_REFUSED (HTTP 403)");
     expect(requestFailure({ status: 409, body: { code: "RUN_STILL_OWNED", error: "x" } })).toBe("RUN_STILL_OWNED (HTTP 409)");
     expect(requestFailure({ body: { code: "RUN_STILL_OWNED" } })).toBe("RUN_STILL_OWNED");
@@ -189,7 +189,7 @@ describe("requestFailure", () => {
 
 describe("failureCauseLabel and the label-map additions (UI review 2026-12-07, lane B)", () => {
   it("words a failure cause and capitalises product names", async () => {
-    const { failureCauseLabel, statusWord, jobTypeLabel } = await import("../src/shell/presenters");
+    const { failureCauseLabel, statusWord, jobTypeLabel } = await import("../src/ui-kit/presenters");
     expect(failureCauseLabel("connect_failed: palo alto key generation failed")).toBe("Connection failed: Palo Alto key generation failed");
     expect(failureCauseLabel("timeout")).toBe("Timed out");
     expect(failureCauseLabel("")).toBe("UNKNOWN");

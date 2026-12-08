@@ -5,11 +5,11 @@ import {
   deleteCutoverAssessment, generateReport, getCutoverAssessment, getCutoverFlows, getCutoverSegment, getReportCatalogue, listDevices,
   type CutoverAssessmentView, type CutoverFlowItem, type CutoverFlowPage, type CutoverMissingRuleItem, type CutoverReasonCount, type DeviceSummary,
 } from "../../auth/adminApi";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { StatusPill } from "../../shell/StatusPill";
-import { formatStamp } from "../../shell/time";
-import { parseTraceTuple, traceTupleHref } from "../../shell/traceTupleLink";
-import { navigateTo, urlParam, writeUrlParams } from "../../shell/urlParams";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { StatusPill } from "../../ui-kit/StatusPill";
+import { formatStamp } from "../../ui-kit/time";
+import { parseTraceTuple, traceTupleHref } from "../../ui-kit/traceTupleLink";
+import { navigateTo, urlParam, writeUrlParams } from "../../ui-kit/urlParams";
 import { m3 } from "../../theme/m3Theme";
 import { cutoverFailureText } from "./cutoverErrors";
 import {

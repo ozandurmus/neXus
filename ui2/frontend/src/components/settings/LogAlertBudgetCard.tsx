@@ -9,8 +9,8 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import type { ApiError } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
 import { LogAlertBudgetBreakdown } from "./LogAlertBudgetBreakdown";
 import { getLogAlertBudget, type LogAlertBudgetAnswer, type LogBudgetWindow } from "./logBudgetApi";
 

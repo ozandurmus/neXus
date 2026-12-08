@@ -1,5 +1,5 @@
 import type { LogRareAnswer, LogRareState, LogRareTemplate, LogRareTrend } from "../auth/adminApi";
-import type { Tone } from "../shell/tone";
+import type { Tone } from "../ui-kit/tone";
 
 /**
  * The reading of the fleet rare-events answer (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 9). Pure functions, no fetch:

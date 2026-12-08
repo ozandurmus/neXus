@@ -1,5 +1,5 @@
 import type { ApiError, PathBranch, PathHop, PathRule } from "../../auth/adminApi";
-import type { Tone } from "../../shell/tone";
+import type { Tone } from "../../ui-kit/tone";
 
 /**
  * The path engine's fixed vocabulary (`PathReasons`, `HopPolicyEvaluator`) in the words a firewall engineer reads:

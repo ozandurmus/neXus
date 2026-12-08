@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { Alert, Box, Button, FormControlLabel, Stack, Switch, TextField, Typography } from "@mui/material";
 
 import { getCutoverSettings, putCutoverSettings, type CutoverSettings, type CutoverSettingsInput } from "../../auth/adminApi";
-import { formatStamp } from "../../shell/time";
+import { formatStamp } from "../../ui-kit/time";
 import { m3 } from "../../theme/m3Theme";
 import { cutoverFailureText } from "./cutoverErrors";
 

@@ -5,12 +5,12 @@ import Typography from "@mui/material/Typography";
 
 import { getOverview, type DeviceSummary, type OverviewView } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { vendorLabel } from "../shell/presenters";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { vendorLabel } from "../ui-kit/presenters";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
 import { EstateDetails } from "./OverviewScreen";
-import { FRESHNESS_LABEL } from "../shell/freshness";
+import { FRESHNESS_LABEL } from "../ui-kit/freshness";
 
 export interface QuickFilterChip { readonly label: string; readonly href: string; readonly title?: string }
 export interface QuickFilterGroup {

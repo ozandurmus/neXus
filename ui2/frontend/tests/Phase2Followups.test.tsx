@@ -12,7 +12,7 @@ import { InventoryScreen, formFromUrl, matchesForm } from "../src/screens/Invent
 import { HttpsCertificateCard, hasCertificateRecord } from "../src/screens/HttpsCertificatePanel";
 import { JobLogsPanel, resultWords } from "../src/screens/JobLogsPanel";
 import { OperationsScreen, tabFromUrl } from "../src/screens/OperationsScreen";
-import { rewriteLegacyRoute } from "../src/shell/legacyRoutes";
+import { rewriteLegacyRoute } from "../src/ui-kit/legacyRoutes";
 import type { DeviceSummary, OverviewView } from "../src/auth/adminApi";
 
 /**

@@ -8,9 +8,9 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { setBackupStoreQuota, type BackupStoreQuotaRow, type BackupStoreQuotas } from "../auth/adminApi";
-import { MetricCard } from "../shell/ScreenLayout";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { requestFailure } from "../shell/presenters";
+import { MetricCard } from "../ui-kit/ScreenLayout";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { requestFailure } from "../ui-kit/presenters";
 import { m3 } from "../theme/m3Theme";
 
 /**

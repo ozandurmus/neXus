@@ -2,11 +2,11 @@ import { useEffect, useState } from "react";
 
 import { listPolicies, type PolicyMetadata, type PolicyTarget } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
-import { M3Tabs } from "../shell/M3Widgets";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
-import type { ChangesView } from "../shell/legacyRoutes";
+import { M3Tabs } from "../ui-kit/M3Widgets";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
+import type { ChangesView } from "../ui-kit/legacyRoutes";
 import { ChangeFeedPanel } from "./ChangeFeedPanel";
 import { PolicyChangesTab } from "./PolicyChangesTab";
 import { policyFailureText } from "./PolicyRuleViewer";

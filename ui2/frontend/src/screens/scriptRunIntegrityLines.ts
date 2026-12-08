@@ -9,9 +9,9 @@
  */
 
 import type { ScriptRunSummary } from "../auth/adminApi";
-import { formatBytes } from "../shell/bytes";
-import { actorLabel } from "../shell/presenters";
-import { formatStamp } from "../shell/time";
+import { formatBytes } from "../ui-kit/bytes";
+import { actorLabel } from "../ui-kit/presenters";
+import { formatStamp } from "../ui-kit/time";
 
 /** What a masked inspection prints for a value the server did not send. */
 export const MASKED_ABSENT = "-";

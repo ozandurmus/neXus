@@ -3,7 +3,7 @@ import { Alert, Box, Button, Stack, Table, TableBody, TableCell, TableHead, Tabl
 
 import { getRuleLedgerDetail, type RuleLedgerDetail, type RuleLedgerMember } from "../auth/adminApi";
 import { RuleCoverageDays } from "./RuleCoverageDays";
-import { StatusPill } from "../shell/StatusPill";
+import { StatusPill } from "../ui-kit/StatusPill";
 import { m3 } from "../theme/m3Theme";
 import { downloadText, toCsv } from "./DeviceShared";
 import { countLabel, dayText, dimensionLabel, ledgerReasonWords, ledgerStateWords, observationLine } from "./ledgerObjectWords";

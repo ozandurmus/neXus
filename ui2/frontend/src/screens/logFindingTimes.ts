@@ -1,5 +1,5 @@
 import type { LogFinding } from "../auth/adminApi";
-import { formatStamp } from "../shell/time";
+import { formatStamp } from "../ui-kit/time";
 
 /**
  * The time line of a log finding card (design section 9; the stored columns `first_raised_at`, `updated_at`, `review_at`).

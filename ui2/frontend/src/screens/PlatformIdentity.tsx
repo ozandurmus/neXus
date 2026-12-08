@@ -4,10 +4,10 @@ import Card from "@mui/material/Card";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 
-import { RoleChip, Ts, Unknown } from "../shell/States";
-import { Timestamp } from "../shell/Timestamp";
-import { statusWord, vendorLabel } from "../shell/presenters";
-import { enrollmentStateLabel } from "../shell/deviceCopy";
+import { RoleChip, Ts, Unknown } from "../ui-kit/States";
+import { Timestamp } from "../ui-kit/Timestamp";
+import { statusWord, vendorLabel } from "../ui-kit/presenters";
+import { enrollmentStateLabel } from "./DeviceCopy";
 import { MONO, m3 } from "../theme/m3Theme";
 import type { DeviceSummary } from "../auth/adminApi";
 import { ContentVersions, PLATFORM_IDENTITY_GRID_ID, ReferenceCell, knownHaRole, vsListOf } from "./DeviceShared";
@@ -213,7 +213,7 @@ export function usePlatformIdentityPanel() {
   return useContext(PlatformIdentityPanelContext);
 }
 
-/** The per-viewer memory of the header panel's open state (a browser convenience; see `shell/preference.ts`). */
+/** The per-viewer memory of the header panel's open state (a browser convenience; see `ui-kit/preference.ts`). */
 export const PLATFORM_IDENTITY_OPEN_KEY = "nexus.device.platform-identity.open";
 
 /** The facts the collapsed header panel shows, in this order, when the device's grid has the tile. */

@@ -7,7 +7,7 @@ import { NOT_SEEN_WORDING, treeOrder } from "../src/screens/RuleUsageResult";
 import { RuleUsageScreen } from "../src/screens/RuleUsageScreen";
 import { headerDigest, rememberMapping, rememberedMapping, suggestMapping } from "../src/screens/offlineCsv";
 import { flowReasonWords, objectReasonWords, shareText } from "../src/screens/ruleUsageWords";
-import { formatStamp } from "../src/shell/time";
+import { formatStamp } from "../src/ui-kit/time";
 import { getOfflineAnalysis, listOfflineAnalyses, listPolicies, uploadBoundOfflineAnalysis, uploadOfflineAnalysis,
   type OfflineAnalysisResult, type OfflineBoundUpload, type OfflineRule, type RuleObjectUsage } from "../src/auth/adminApi";
 

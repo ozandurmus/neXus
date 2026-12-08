@@ -9,11 +9,11 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { queryPath, responsesAreMasked, type PathQueryRequest, type PathResult } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { EmptyPanel, ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { RestrictedPanel, StatePanel } from "../shell/States";
-import { parseTraceTuple } from "../shell/traceTupleLink";
-import { URL_CHANGE_EVENT } from "../shell/urlParams";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { EmptyPanel, ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { RestrictedPanel, StatePanel } from "../ui-kit/States";
+import { parseTraceTuple } from "../ui-kit/traceTupleLink";
+import { URL_CHANGE_EVENT } from "../ui-kit/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { RADIUS } from "../theme/tokens";
 import { PathResultView } from "./pathanalysis/PathResultView";

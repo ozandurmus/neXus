@@ -1,6 +1,6 @@
-import { formatBytes } from "../shell/bytes";
-import { vendorLabel } from "../shell/presenters";
-import { compareSortValues, nextTableSort, type SortDirection } from "../shell/tableSort";
+import { formatBytes } from "../ui-kit/bytes";
+import { vendorLabel } from "../ui-kit/presenters";
+import { compareSortValues, nextTableSort, type SortDirection } from "../ui-kit/tableSort";
 
 /**
  * Archive size on the Backups fleet table (Product Owner, 2026-11-02): a 28,537 MB Check Point backup sat on page 2 of

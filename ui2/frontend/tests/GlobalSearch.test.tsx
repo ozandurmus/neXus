@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { GlobalSearch } from "../src/shell/GlobalSearch";
-import { NAV_LEAVES } from "../src/shell/navModel";
+import { GlobalSearch } from "../src/app-shell/GlobalSearch";
+import { NAV_LEAVES } from "../src/app-shell/navModel";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 
 afterEach(() => vi.unstubAllGlobals());

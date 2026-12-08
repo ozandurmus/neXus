@@ -15,15 +15,15 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { Stamp } from "../shell/PresentedText";
-import { artefactClassLabel, vendorLabel } from "../shell/presenters";
-import { formatStamp } from "../shell/time";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { Stamp } from "../ui-kit/PresentedText";
+import { artefactClassLabel, vendorLabel } from "../ui-kit/presenters";
+import { formatStamp } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { getSystemPods, getSystemStorage, type PodStatusView, type PodsView, type StorageView } from "../auth/adminApi";
 import { SecurityScanCard } from "./SecurityScanCard";
-import { failedLatestRuns, platformHealth, podRoles, type PodRole } from "../shell/PlatformHealthIndicator";
-import { useEngineeringSurfaces } from "../shell/actionAccess";
+import { failedLatestRuns, platformHealth, podRoles, type PodRole } from "../app-shell/PlatformHealthIndicator";
+import { useEngineeringSurfaces } from "../ui-kit/actionAccess";
 
 export function formatBytes(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";

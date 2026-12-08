@@ -5,8 +5,8 @@ import { m3 } from "../theme/m3Theme";
 import { getSystemPods, type PodStatusView, type PodsView } from "../auth/adminApi";
 import { PRODUCT_NAME, PRODUCT_SHORT } from "../brand/product";
 import { NAV_LEAVES, leafLocked, leafShown, type NavSessionGrants } from "./navModel";
-import { plural } from "./plural";
-import { Icon } from "./Icon";
+import { plural } from "../ui-kit/plural";
+import { Icon } from "../ui-kit/Icon";
 
 /**
  * neXus' own health in the top bar (PO 2026-11-13 amendment of navigation decisions F1/F2). Platform status became an

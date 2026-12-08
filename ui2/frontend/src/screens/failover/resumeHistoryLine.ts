@@ -1,5 +1,5 @@
 import type { CpFailoverRun } from "../../auth/adminApi";
-import { formatStamp } from "../../shell/time";
+import { formatStamp } from "../../ui-kit/time";
 import { runStep } from "./failoverShared";
 import { resumeLabels, resumeStep, resumeText } from "./ResumeReturn";
 

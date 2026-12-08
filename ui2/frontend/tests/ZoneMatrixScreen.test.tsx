@@ -5,7 +5,7 @@ import { screenFromSearch } from "../src/App";
 import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
 import { moveText, zoneChangeLines } from "../src/screens/zonematrix/VersionsTab";
 import { addressCount, publishCheckText, zoneErrorLines } from "../src/screens/zonematrix/zoneMatrixApi";
-import { activeLeafId, groupOfLeaf } from "../src/shell/navModel";
+import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 
 /** Zone matrix delivery step 1 (ZONE_MATRIX_CONTRACT.md sections 3, 7.1, 10.1). Synthetic values only. */
 const HASH_ACTIVE = "a".repeat(64);

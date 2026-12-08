@@ -33,9 +33,9 @@ import {
   type PacketTopology,
   type PacketWaterfallView,
 } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import { PRODUCT_NAME, PRODUCT_SHORT } from "../../brand/product";
-import { statusWord } from "../../shell/presenters";
+import { statusWord } from "../../ui-kit/presenters";
 import { m3, MONO } from "../../theme/m3Theme";
 import { LadderChart, PacketChart, paNum, paTime } from "./PacketCharts";
 import { correlationStatusTone } from "./PacketTopologyTab";

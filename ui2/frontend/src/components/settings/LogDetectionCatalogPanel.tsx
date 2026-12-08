@@ -32,10 +32,10 @@ import { LogRetentionCountsCard } from "./LogRetentionCountsCard";
 import { LogReviewSampleCard } from "./LogReviewSampleCard";
 import { LogCatalogTemplatesSection } from "./LogCatalogTemplatesSection";
 import { LogDetectionTuningBlock } from "./LogDetectionTuningBlock";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { PLANE_ADMIN, planeGranted } from "../../shell/actionAccess";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { Timestamp } from "../../shell/Timestamp";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { PLANE_ADMIN, planeGranted } from "../../ui-kit/actionAccess";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { Timestamp } from "../../ui-kit/Timestamp";
 import { MONO, m3 } from "../../theme/m3Theme";
 
 function problemsOf(err: unknown): { readonly message: string; readonly code: string | null } {

@@ -1,10 +1,10 @@
-import { SeverityPill } from "../shell/severity";
+import { SeverityPill } from "../ui-kit/severity";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import type { LogScenarioCard } from "../auth/adminApi";
-import { StatusChip } from "../shell/M3Widgets";
+import { StatusChip } from "../ui-kit/M3Widgets";
 import { MONO, m3 } from "../theme/m3Theme";
 import {
   PROVISIONAL_CAP_WORD, cardCountsLine, cardKey, cardStateWord, cardTone, incompleteNote, isCapped, notEvaluatedLine, provenanceLine, reviewLine,

@@ -5,8 +5,8 @@ import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
-import { STATUS, STATUS_INK } from "../../shell/Charts";
-import { DISPLAY_TZ_LABEL, formatUtc, relativeAge } from "../../shell/time";
+import { STATUS, STATUS_INK } from "../../ui-kit/Charts";
+import { DISPLAY_TZ_LABEL, formatUtc, relativeAge } from "../../ui-kit/time";
 import { MONO, m3 } from "../../theme/m3Theme";
 import { SEVERITY_WORD, severityCounts, visibleRows, type AttentionResult, type AttentionRow, type AttentionSeverity } from "./attentionRules";
 

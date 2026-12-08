@@ -1,7 +1,7 @@
-import type { IconName } from "./Icon";
-import type { ScreenId } from "./types";
-import { engineeringGranted } from "./actionAccess";
-import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute, type AdminGroupSlug } from "./legacyRoutes";
+import type { IconName } from "../ui-kit/Icon";
+import type { ScreenId } from "../ui-kit/types";
+import { engineeringGranted } from "../ui-kit/actionAccess";
+import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute, type AdminGroupSlug } from "../ui-kit/legacyRoutes";
 
 /**
  * The one navigation model (NAVIGATION_REDESIGN_2026_11_12.md, PO approved 2026-11-12). The expanded sidebar, the folded

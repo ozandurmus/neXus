@@ -4,7 +4,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import type { LogFinding } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { m3 } from "../theme/m3Theme";
 import { PointerLineBox, shortChunk, usePointerReads } from "./LogPointerLines";
 

@@ -4,13 +4,13 @@ import {
   decideLifecycleFixRule, getLifecycleAdvisories, getLifecycleAdvisory, getLifecycleAdvisorySources,
   type LifecycleAdvisory, type LifecycleAdvisoryDevice, type LifecycleAdvisorySource, type LifecycleFixRule, type LifecycleVulnerabilities,
 } from "../auth/adminApi";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { PRODUCT_NAME } from "../brand/product";
-import { M3Button } from "../shell/M3Widgets";
-import { PillRow, StatusPill } from "../shell/StatusPill";
-import { severityLook, severitySx } from "../shell/severity";
-import { plural } from "../shell/plural";
-import { formatStamp, relativeAge } from "../shell/time";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { PillRow, StatusPill } from "../ui-kit/StatusPill";
+import { severityLook, severitySx } from "../ui-kit/severity";
+import { plural } from "../ui-kit/plural";
+import { formatStamp, relativeAge } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { RADIUS, TYPE } from "../theme/tokens";
 import { lifecycleError } from "./LifecycleCatalogPanel";

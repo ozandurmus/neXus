@@ -7,7 +7,7 @@ actions, tabs, filter chips, the state-chip vocabulary, and the shared
 component/drawer states from `M3Components` — to match the frame, without
 inventing data the empty database does not have.
 
-Shared components added under `ui2/frontend/src/shell/`: `StatusChip` (the
+Shared components added under `ui2/frontend/src/ui-kit/`: `StatusChip` (the
 six-tone chip vocabulary), `M3Tabs`, `ToggleRow` (a disabled `m3-switch`),
 `CapabilityMenu` (an overflow menu with a "shown, disabled, explained" item),
 `M3Button` (filled/tonal/outlined/text emphases) and `AddDeviceDialogTrigger`
@@ -115,3 +115,11 @@ the dialog and persists nothing, so showing a success snackbar afterward
 would be fabricated certainty, not a rendered surface. The frame's FAB is
 likewise a `M3Components` vocabulary entry only; no product frame places a
 FAB on an actual screen, so it was not forced onto one.
+
+## Module structure (2026-12-07)
+
+`src/ui-kit/` holds stable primitives (tables, pills, cards, dialog bases, format helpers); `src/app-shell/` holds
+navigation, global search and platform health. Module screens stay under `src/screens/` and are owned through the
+prefix rules in `ui2/MODULE_MAP.yaml`. `tests/moduleFence.test.ts` fails on a new cross-module import (baseline in
+`tests/moduleFence.baseline.json`; the count may only go down). Per-module tests:
+`cd ui2/frontend && npm run test:module -- policy` (any module name of `ui2/MODULE_MAP.yaml`).

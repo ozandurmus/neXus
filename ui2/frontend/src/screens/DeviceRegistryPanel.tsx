@@ -16,21 +16,21 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { describeApiError } from "../shell/apiErrorText";
-import { TableFooterBar } from "../shell/DataTable";
-import { SortHeaderCell, useTableSort, type SortColumn } from "../shell/tableSort";
-import { CapabilityMenu, M3Button, StatusChip } from "../shell/M3Widgets";
-import { ChangeCredentialsDialog } from "../shell/ChangeCredentialsDialog";
-import { RestrictedPanel, StatePanel, VendorBadge, isRestricted } from "../shell/States";
-import { Stamp } from "../shell/PresentedText";
-import { Icon } from "../shell/Icon";
-import { vendorLabel } from "../shell/presenters";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { TableFooterBar } from "../ui-kit/DataTable";
+import { SortHeaderCell, useTableSort, type SortColumn } from "../ui-kit/tableSort";
+import { CapabilityMenu, M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { ChangeCredentialsDialog } from "./DeviceChangeCredentialsDialog";
+import { RestrictedPanel, StatePanel, VendorBadge, isRestricted } from "../ui-kit/States";
+import { Stamp } from "../ui-kit/PresentedText";
+import { Icon } from "../ui-kit/Icon";
+import { vendorLabel } from "../ui-kit/presenters";
 import { m3 } from "../theme/m3Theme";
-import { PLANE_ADMIN, useRoleAllows } from "../shell/actionAccess";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { PLANE_ADMIN, useRoleAllows } from "../ui-kit/actionAccess";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { deleteDevice, listDevices, type ApiError, type BackupDisposition, type DeviceSummary } from "../auth/adminApi";
-import { deviceNameLabel, enrollmentStateLabel, enrollmentStateTone, missingHostnameReason, onboardingChip } from "../shell/deviceCopy";
+import { deviceNameLabel, enrollmentStateLabel, enrollmentStateTone, missingHostnameReason, onboardingChip } from "../screens/DeviceCopy";
 
 function requiredBackupDisposition(err: unknown): number | null {
   const apiErr = err as Partial<ApiError>;

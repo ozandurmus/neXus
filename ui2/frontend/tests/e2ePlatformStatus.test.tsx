@@ -2,7 +2,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PlatformHealthIndicator } from "../src/shell/PlatformHealthIndicator";
+import { PlatformHealthIndicator } from "../src/app-shell/PlatformHealthIndicator";
 import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
 import { SessionContext } from "../src/auth/SessionContext";
 import * as api from "../src/auth/adminApi";

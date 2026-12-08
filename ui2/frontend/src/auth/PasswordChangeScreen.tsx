@@ -5,7 +5,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { m3 } from "../theme/m3Theme";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 
 // This movement's own rule, stated plainly (WORKER.md): a bootstrap identity
 // that still holds its seeded password must change it before it can reach

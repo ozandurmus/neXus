@@ -5,12 +5,12 @@ import {
   createCutoverSegment, deleteCutoverSegment, getCutoverSegment, listCutoverSegments, updateCutoverSegment,
   type CutoverAssessmentHead, type CutoverSegment,
 } from "../auth/adminApi";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { StatusPill } from "../shell/StatusPill";
-import { ROLE_LOCK_LABEL } from "../shell/actionAccess";
-import { formatStamp } from "../shell/time";
-import { urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { ROLE_LOCK_LABEL } from "../ui-kit/actionAccess";
+import { formatStamp } from "../ui-kit/time";
+import { urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { CutoverAssessmentPage } from "./cutover/CutoverAssessmentPage";
 import { CutoverNewAssessment } from "./cutover/CutoverNewAssessment";

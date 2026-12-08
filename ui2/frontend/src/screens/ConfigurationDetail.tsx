@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { urlParam } from "../shell/urlParams";
+import { urlParam } from "../ui-kit/urlParams";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
 import InputBase from "@mui/material/InputBase";
@@ -14,11 +14,11 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { Icon } from "../shell/Icon";
-import { M3Button, M3Tabs, StatusChip } from "../shell/M3Widgets";
-import { RoleChip, Ts } from "../shell/States";
-import { plural } from "../shell/plural";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { Icon } from "../ui-kit/Icon";
+import { M3Button, M3Tabs, StatusChip } from "../ui-kit/M3Widgets";
+import { RoleChip, Ts } from "../ui-kit/States";
+import { plural } from "../ui-kit/plural";
 import { MONO, m3 } from "../theme/m3Theme";
 import {
   getDeviceConfiguration,

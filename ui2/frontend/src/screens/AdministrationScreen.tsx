@@ -4,16 +4,16 @@ import { useState } from "react";
 import type { ReactNode } from "react";
 import Box from "@mui/material/Box";
 
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { PRODUCT_NAME } from "../brand/product";
-import { M3Tabs } from "../shell/M3Widgets";
-import { AddDeviceDialogTrigger, ImportFromManagerTrigger } from "../shell/AddDeviceDialog";
-import { Icon } from "../shell/Icon";
-import { RestrictedPanel } from "../shell/States";
-import { PanelErrorBoundary } from "../shell/PanelErrorBoundary";
-import { useEngineeringSurfaces } from "../shell/actionAccess";
-import { LEGACY_ADMIN_TABS, type AdminGroupSlug } from "../shell/legacyRoutes";
-import { useLocationSearch, writeUrlParams } from "../shell/urlParams";
+import { M3Tabs } from "../ui-kit/M3Widgets";
+import { AddDeviceDialogTrigger, ImportFromManagerTrigger } from "./DeviceAddDialog";
+import { Icon } from "../ui-kit/Icon";
+import { RestrictedPanel } from "../ui-kit/States";
+import { PanelErrorBoundary } from "../ui-kit/PanelErrorBoundary";
+import { useEngineeringSurfaces } from "../ui-kit/actionAccess";
+import { LEGACY_ADMIN_TABS, type AdminGroupSlug } from "../ui-kit/legacyRoutes";
+import { useLocationSearch, writeUrlParams } from "../ui-kit/urlParams";
 import { CredentialsPanel } from "./CredentialsPanel";
 import { LocalIdentitiesPanel } from "./LocalIdentitiesPanel";
 import { SessionsPanel } from "./SessionsPanel";
@@ -45,7 +45,7 @@ interface AdminSectionDef {
 
 interface AdminPageDef {
   readonly slug: AdminGroupSlug;
-  /** The page's heading; the same words as its entry in the navigation (`shell/navModel.ts`). */
+  /** The page's heading; the same words as its entry in the navigation (`app-shell/navModel.ts`). */
   readonly label: string;
   /** The name of the page's one tab strip. A page with a single section has none and shows that section directly. */
   readonly tabList?: string;

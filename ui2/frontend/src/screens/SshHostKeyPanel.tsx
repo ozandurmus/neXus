@@ -6,8 +6,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { useSession } from "../auth/SessionContext";
 import { acceptSshHostKey, getSshHostKeyView, rejectSshHostKey, setSshTrustMode, type SshHostKeyView } from "../auth/adminApi";
-import { M3Button } from "../shell/M3Widgets";
-import { statusWord } from "../shell/presenters";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { statusWord } from "../ui-kit/presenters";
 
 export function SshHostKeyPanel({ deviceId, settings = false }: { deviceId?: string; settings?: boolean }) {
   const session = useSession();

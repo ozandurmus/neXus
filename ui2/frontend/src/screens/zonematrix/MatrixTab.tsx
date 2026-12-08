@@ -13,9 +13,9 @@ import ToggleButtonGroup from "@mui/material/ToggleButtonGroup";
 import Typography from "@mui/material/Typography";
 
 import { responsesAreMasked } from "../../auth/adminApi";
-import { DataTable, type DataColumn } from "../../shell/DataTable";
-import { M3Button } from "../../shell/M3Widgets";
-import { StatePanel } from "../../shell/States";
+import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { StatePanel } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
 import {

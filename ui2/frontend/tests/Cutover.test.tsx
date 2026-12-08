@@ -5,7 +5,7 @@ import { App } from "../src/App";
 import { CutoverScreen } from "../src/screens/CutoverScreen";
 import { CutoverAssessmentPage } from "../src/screens/cutover/CutoverAssessmentPage";
 import { FORBIDDEN_PATTERN, READINESS, REASON_SENTENCE, coverageText, reasonWords } from "../src/screens/cutover/cutoverWording";
-import { activeLeafId, groupOfLeaf } from "../src/shell/navModel";
+import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 import {
   createCutoverSegment, getCutoverAssessment, getCutoverSettings, getCutoverFlows, getCutoverSegment, listCutoverSegments, listDevices, listPolicies, runCutoverAssessment,
   type CutoverAssessmentView, type CutoverFlowItem,

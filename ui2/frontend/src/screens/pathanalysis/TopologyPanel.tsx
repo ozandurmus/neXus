@@ -7,9 +7,9 @@ import {
   getTopology, getTopologyOverrides, responsesAreMasked, revokeTopologyOverride,
   type TopologyOverrideView, type TopologySnapshotView,
 } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { PLANE_ADMIN, useRoleAllows } from "../../shell/actionAccess";
-import { Ts } from "../../shell/States";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { PLANE_ADMIN, useRoleAllows } from "../../ui-kit/actionAccess";
+import { Ts } from "../../ui-kit/States";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS } from "../../theme/tokens";
 import { TopologyRebuildAction } from "./TopologyRebuildAction";

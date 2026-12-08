@@ -6,8 +6,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { putEventTriggerReceiver, type EventTriggerReceiver } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { StatusPill } from "../../shell/StatusPill";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { StatusPill } from "../../ui-kit/StatusPill";
 import { m3 } from "../../theme/m3Theme";
 import { RADIUS, TYPE } from "../../theme/tokens";
 import { EventTriggerWriteDialog } from "./EventTriggerWriteDialog";

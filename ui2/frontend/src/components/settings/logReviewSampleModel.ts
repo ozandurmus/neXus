@@ -1,4 +1,4 @@
-import type { Tone } from "../../shell/tone";
+import type { Tone } from "../../ui-kit/tone";
 import type { ReviewLabel, ReviewShare, ReviewStratum, TargetStatus } from "./logReviewSampleApi";
 
 /** The words and small readings of the review sample card: pure, no fetch, no clock. UNKNOWN is shown as UNKNOWN. */

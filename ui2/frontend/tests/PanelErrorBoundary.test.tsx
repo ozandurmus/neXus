@@ -3,8 +3,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PanelErrorBoundary } from "../src/shell/PanelErrorBoundary";
-import { M3Tabs } from "../src/shell/M3Widgets";
+import { PanelErrorBoundary } from "../src/ui-kit/PanelErrorBoundary";
+import { M3Tabs } from "../src/ui-kit/M3Widgets";
 
 const withTheme = (node: React.ReactElement) => <ThemeProvider theme={m3Theme}>{node}</ThemeProvider>;
 

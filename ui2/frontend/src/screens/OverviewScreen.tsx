@@ -6,33 +6,33 @@ import Link from "@mui/material/Link";
 import Tooltip from "@mui/material/Tooltip";
 import Typography from "@mui/material/Typography";
 
-import { FINANCIAL_BASELINE_NOTICE } from "../shell/frameworkNotice";
+import { FINANCIAL_BASELINE_NOTICE } from "../ui-kit/frameworkNotice";
 import { PRODUCT_NAME } from "../brand/product";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { Icon, type IconName } from "../shell/Icon";
-import { StatusChip } from "../shell/M3Widgets";
-import { Donut, STATUS, STATUS_INK, StackedBar, UNKNOWN_COLOR } from "../shell/Charts";
-import { formatCount } from "../shell/format";
-import { StatePanel, Ts, isRestricted } from "../shell/States";
-import { useDisplayMode } from "../shell/displayMode";
-import { DISPLAY_TZ_LABEL, formatStamp, formatUtc, relativeAge } from "../shell/time";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { Icon, type IconName } from "../ui-kit/Icon";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import { Donut, STATUS, STATUS_INK, StackedBar, UNKNOWN_COLOR } from "../ui-kit/Charts";
+import { formatCount } from "../ui-kit/format";
+import { StatePanel, Ts, isRestricted } from "../ui-kit/States";
+import { useDisplayMode } from "../ui-kit/displayMode";
+import { DISPLAY_TZ_LABEL, formatStamp, formatUtc, relativeAge } from "../ui-kit/time";
 import { MONO, m3 } from "../theme/m3Theme";
 import { getChangeFeed, getComplianceControls, getLifecycle, getOverview, listCpFailoverSummary, listDevices, type ChangeFeedPage, type ComplianceControlItem, type CpFailoverSummary, type DeviceSummary, type CountTile, type EvidenceChip, type FailureReason, type LifecycleFleet, type OverviewView, type VersionSlice } from "../auth/adminApi";
 import { useSession } from "../auth/SessionContext";
-import { planeGranted } from "../shell/actionAccess";
+import { planeGranted } from "../ui-kit/actionAccess";
 import { EXEC } from "./overview/EstateMap";
 import { AttentionList } from "./overview/AttentionList";
 import { buildAttention, CHANGE_WINDOW_DAYS, sourceWanted, type SourceRead } from "./overview/attentionRules";
 import { getZoneMatrixSummaryForOverview } from "./overview/zoneMatrixAttention";
 import { RankedBars, majorVersionVerdict, rankRows, reportedVersionVerdict } from "./overview/RankedBars";
-import { vendorDisplayName } from "../shell/States";
-import { jobTypeLabel } from "../shell/presenters";
+import { vendorDisplayName } from "../ui-kit/States";
+import { jobTypeLabel } from "../ui-kit/presenters";
 import { groupClusters, haReadinessItems, readinessCounts, readinessFreshness } from "./HaReadinessList";
-import { freshnessOf, type FleetFreshness, type FreshnessLevel } from "../shell/freshness";
-import { StaleEvidenceBanner } from "../shell/StaleEvidenceBanner";
+import { freshnessOf, type FleetFreshness, type FreshnessLevel } from "../ui-kit/freshness";
+import { StaleEvidenceBanner } from "../ui-kit/StaleEvidenceBanner";
 import { evidencedShares, primaryFrameworksFirst } from "./overview/executiveHome";
 
-export { relativeAge } from "../shell/time";
+export { relativeAge } from "../ui-kit/time";
 
 /**
  * Overview -- the executive summary over stored evidence (OVERVIEW_EXCEPTION_SCREEN_CONTRACT, FROZEN 2026-09-23,

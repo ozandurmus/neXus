@@ -1,6 +1,6 @@
 import type { CpFailoverSummary, FailoverIncident } from "../../auth/adminApi";
-import { isPastFresh } from "../../shell/freshness";
-import { jobOutcomeWord, jobStateWord, readinessReasonLabel } from "../../shell/presenters";
+import { isPastFresh } from "../../ui-kit/freshness";
+import { jobOutcomeWord, jobStateWord, readinessReasonLabel } from "../../ui-kit/presenters";
 import { csvCell } from "../offlineCsv";
 import { readinessWarningChecks } from "../readinessWarnings";
 import { INCIDENTS_UNREADABLE, incidentsUnreadableRow, rowState, type ListItem, type RowState, type Status } from "./failoverRowModel";

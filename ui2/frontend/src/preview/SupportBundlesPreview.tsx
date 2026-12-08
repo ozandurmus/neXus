@@ -1,4 +1,4 @@
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 
 /** Synthetic: documentation-only names. The real screen reads the server; a preview sends nothing. */
 export function SupportBundlesPreview() {

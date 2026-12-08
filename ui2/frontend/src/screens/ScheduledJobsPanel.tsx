@@ -10,15 +10,15 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { Icon } from "../shell/Icon";
-import { isRecord, malformedResponse } from "../shell/malformedResponse";
-import { M3Button } from "../shell/M3Widgets";
-import { StatePanel } from "../shell/States";
-import { StatusPill } from "../shell/StatusPill";
-import { statusWord } from "../shell/presenters";
-import { Timestamp } from "../shell/Timestamp";
-import { DISPLAY_TZ, DISPLAY_TZ_LABEL, formatStamp } from "../shell/time";
-import type { Tone } from "../shell/tone";
+import { Icon } from "../ui-kit/Icon";
+import { isRecord, malformedResponse } from "../ui-kit/malformedResponse";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { StatePanel } from "../ui-kit/States";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { statusWord } from "../ui-kit/presenters";
+import { Timestamp } from "../ui-kit/Timestamp";
+import { DISPLAY_TZ, DISPLAY_TZ_LABEL, formatStamp } from "../ui-kit/time";
+import type { Tone } from "../ui-kit/tone";
 import { m3 } from "../theme/m3Theme";
 import {
   getScheduledJobs,

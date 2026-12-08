@@ -10,8 +10,8 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { listCredentials, retryDeviceConfirm, setDeviceCredential, setDeviceSecret, type CredentialView, type DeviceSummary } from "../auth/adminApi";
-import { useFetchOnMount } from "./useFetchOnMount";
-import { deviceNameLabel } from "./deviceCopy";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { deviceNameLabel } from "./DeviceCopy";
 import { m3 } from "../theme/m3Theme";
 
 /**

@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { useState } from "react";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DRAWER_WIDTHS, DetailDrawer, useDrawerItem } from "../src/shell/DetailDrawer";
+import { DRAWER_WIDTHS, DetailDrawer, useDrawerItem } from "../src/ui-kit/DetailDrawer";
 
 afterEach(() => { window.history.replaceState(null, "", "/"); });
 

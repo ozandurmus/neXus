@@ -13,7 +13,7 @@ import type {
   PacketTimeseriesView,
   PacketTopologyPoint,
 } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { m3 } from "../../theme/m3Theme";
 
 export const paTime = (v: number | null | undefined): string =>

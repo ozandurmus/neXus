@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { AdministrationScreen, resolveAdminRoute } from "../src/screens/AdministrationScreen";
-import { LEGACY_ADMIN_TABS } from "../src/shell/legacyRoutes";
-import { URL_CHANGE_EVENT, writeUrlParams } from "../src/shell/urlParams";
+import { LEGACY_ADMIN_TABS } from "../src/ui-kit/legacyRoutes";
+import { URL_CHANGE_EVENT, writeUrlParams } from "../src/ui-kit/urlParams";
 import { SessionContext } from "../src/auth/SessionContext";
 import { CredentialsPanel } from "../src/screens/CredentialsPanel";
 

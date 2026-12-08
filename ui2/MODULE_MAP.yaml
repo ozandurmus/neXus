@@ -255,6 +255,12 @@ paths:
   - {prefix: ui2/service/, module: platform-shared, shared: false}
   - {prefix: ui2/cli/, module: platform-shared, shared: false, deploy_targets: [service]}
   - {prefix: ui2/ldap-adapter/, module: platform-shared, shared: false, deploy_targets: [service]}
+  # Frontend split (PO decision record 2026-12-07 M2): ui-kit (stable primitives) and app-shell (navigation, global search,
+  # platform health, rail footer) are platform-shared; module screens live under src/screens/<Prefix>* (rules below).
+  # Import fence: ui2/frontend/tests/moduleFence.test.ts. Per-module tests: `cd ui2/frontend && npm run test:module -- <module>`
+  # (the tests importing the module's source files; ui2/frontend/scripts/test-module.mjs).
+  - {prefix: ui2/frontend/src/ui-kit/, module: platform-shared, shared: false}
+  - {prefix: ui2/frontend/src/app-shell/, module: platform-shared, shared: false}
   # Persistence packages only the service reads (step 4a): not shared; the service rolls, the workers do not use them.
   - {gradle: persistence, package: persistence/eventtrigger/, module: platform-shared, shared: false, deploy_targets: [service]}
   - {gradle: persistence, package: persistence/schedule/, module: platform-shared, shared: false, deploy_targets: [service]}
@@ -454,7 +460,7 @@ ci_components:
       - ui2/service/src/test/java/com/securityexpert/nexus/ui2/service/discovery/
       - ui2/worker-devices/src/main/java/com/securityexpert/nexus/ui2/worker/discovery/
       - ui2/worker-devices/src/test/java/com/securityexpert/nexus/ui2/worker/discovery/
-      - ui2/frontend/src/shell/AddDeviceDialog.tsx
+      - ui2/frontend/src/screens/DeviceAddDialog.tsx
       - ui2/frontend/tests/AddDeviceDialog.test.tsx
   inventory:
     module: devices
@@ -468,7 +474,7 @@ ci_components:
       - ui2/frontend/src/screens/DeviceRegistryPanel.tsx
       - ui2/frontend/src/screens/Inventory
       - ui2/frontend/src/screens/DeviceWorkspaceScreen.tsx
-      - ui2/frontend/src/shell/deviceCopy.ts
+      - ui2/frontend/src/screens/DeviceCopy.ts
       - ui2/frontend/tests/AdministrationScreen.test.tsx
       - ui2/frontend/tests/Inventory
   privacy:

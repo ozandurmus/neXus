@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Box, Button, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 
 import { getPolicyHaPairs } from "../auth/adminApi";
-import { StatusChip } from "../shell/M3Widgets";
+import { StatusChip } from "../ui-kit/M3Widgets";
 import { m3 } from "../theme/m3Theme";
 import { HA_PAIRS_COUNTS_WHAT, HA_PAIRS_NONE, HA_PAIRS_UNREADABLE, haPairsView, type HaPairsView } from "./policyHaPairsModel";
 

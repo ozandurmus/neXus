@@ -1,8 +1,8 @@
 import { Box, Chip, Table, TableBody, TableCell, TableHead, TableRow, Typography } from "@mui/material";
 
 import type { PolicyHygieneSummary, PolicyHygieneSummaryRow } from "../auth/adminApi";
-import { formatStamp } from "../shell/time";
-import { plural } from "../shell/plural";
+import { formatStamp } from "../ui-kit/time";
+import { plural } from "../ui-kit/plural";
 import { m3 } from "../theme/m3Theme";
 
 export type HaPairOutcome = "SAME" | "HA_POLICY_DIVERGENT" | "UNKNOWN";

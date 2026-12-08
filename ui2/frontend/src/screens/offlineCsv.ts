@@ -1,4 +1,4 @@
-import { readPreference, writePreference } from "../shell/preference";
+import { readPreference, writePreference } from "../ui-kit/preference";
 
 export const fields = ["source", "destination", "port", "protocol", "time", "action", "sourceZone", "destinationZone", "rule", "count"] as const;
 export type CsvField = typeof fields[number];

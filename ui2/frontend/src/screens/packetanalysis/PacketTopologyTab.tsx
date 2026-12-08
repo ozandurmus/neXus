@@ -32,11 +32,11 @@ import {
   type PacketTopologyOverlayView,
   type PacketTopologyPoint,
 } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import { PRODUCT_NAME, PRODUCT_SHORT } from "../../brand/product";
-import { statusWord } from "../../shell/presenters";
+import { statusWord } from "../../ui-kit/presenters";
 import { m3, MONO } from "../../theme/m3Theme";
-import type { Tone } from "../../shell/tone";
+import type { Tone } from "../../ui-kit/tone";
 import { paNum, reverseTuple } from "./PacketCharts";
 
 export function correlationStatusTone(status: PacketNexusCorrelationStatus): Tone {

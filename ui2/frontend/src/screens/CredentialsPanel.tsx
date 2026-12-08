@@ -10,10 +10,10 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../shell/States";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, Ts, isRestricted } from "../ui-kit/States";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import {
   createCredential,
   deleteCredential,

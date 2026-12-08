@@ -9,7 +9,7 @@ import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
 import { acknowledgeLogFinding, type LogFinding } from "../auth/adminApi";
-import { describeApiError } from "../shell/apiErrorText";
+import { describeApiError } from "../ui-kit/apiErrorText";
 import { m3 } from "../theme/m3Theme";
 import { ACKNOWLEDGE_MAX_NOTE, findingTitle } from "./logFindingsModel";
 

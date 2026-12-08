@@ -6,9 +6,9 @@ import TableHead from "@mui/material/TableHead";
 import TableRow from "@mui/material/TableRow";
 import Typography from "@mui/material/Typography";
 import { getClusterMemberDiff, type ClusterMemberDiff, type MemberDiffStatus } from "../auth/adminApi";
-import { EmptyPanel } from "../shell/ScreenLayout";
-import { StatusChip } from "../shell/M3Widgets";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { EmptyPanel } from "../ui-kit/ScreenLayout";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { m3 } from "../theme/m3Theme";
 
 const STATUS_WORD: Record<MemberDiffStatus, string> = { SAME: "Same", DIFFERS: "Differs", UNKNOWN: "Unknown (not stored)" };

@@ -4,17 +4,17 @@ import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
-import { ScreenHeader, EmptyPanel, ScreenRoot } from "../shell/ScreenLayout";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
+import { ScreenHeader, EmptyPanel, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
 import { m3 } from "../theme/m3Theme";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
-import { navigateTo } from "../shell/urlParams";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { navigateTo } from "../ui-kit/urlParams";
 import { deleteDevice, getDeviceWorkspace, type DeviceWorkspaceView, type ActionAffordance, type TransportSummary } from "../auth/adminApi";
-import { describeApiError } from "../shell/apiErrorText";
-import { enrollmentStateLabel } from "../shell/deviceCopy";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { enrollmentStateLabel } from "./DeviceCopy";
 import { HttpsCertificatePanel } from "./HttpsCertificatePanel";
-import { Ts } from "../shell/States";
-import { vendorLabel } from "../shell/presenters";
+import { Ts } from "../ui-kit/States";
+import { vendorLabel } from "../ui-kit/presenters";
 import { DeviceLifecycleLine } from "./LifecycleScreen";
 
 

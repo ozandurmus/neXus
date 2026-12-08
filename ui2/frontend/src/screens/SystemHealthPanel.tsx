@@ -10,19 +10,19 @@ import {
   getSystemHealth, requestSystemLogCollect, type ApiError, type HealthState, type SystemHealth, type SystemHealthDevice,
   type SystemLogCollectOutcome,
 } from "../auth/adminApi";
-import { isRecord, malformedResponse } from "../shell/malformedResponse";
-import { DataTable, type DataColumn } from "../shell/DataTable";
-import { KpiCard, KpiRow } from "../shell/KpiCard";
-import { M3Button } from "../shell/M3Widgets";
-import { PLANE_OPERATIONS, useRoleAllows } from "../shell/actionAccess";
-import { StatePanel, VendorBadge, isRestricted } from "../shell/States";
-import { StatusPill } from "../shell/StatusPill";
-import { SeverityPill } from "../shell/severity";
-import { Timestamp } from "../shell/Timestamp";
-import { vendorLabel } from "../shell/presenters";
-import { formatStamp } from "../shell/time";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
-import { navigateTo } from "../shell/urlParams";
+import { isRecord, malformedResponse } from "../ui-kit/malformedResponse";
+import { DataTable, type DataColumn } from "../ui-kit/DataTable";
+import { KpiCard, KpiRow } from "../ui-kit/KpiCard";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { PLANE_OPERATIONS, useRoleAllows } from "../ui-kit/actionAccess";
+import { StatePanel, VendorBadge, isRestricted } from "../ui-kit/States";
+import { StatusPill } from "../ui-kit/StatusPill";
+import { SeverityPill } from "../ui-kit/severity";
+import { Timestamp } from "../ui-kit/Timestamp";
+import { vendorLabel } from "../ui-kit/presenters";
+import { formatStamp } from "../ui-kit/time";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { navigateTo } from "../ui-kit/urlParams";
 import { m3 } from "../theme/m3Theme";
 import { TYPE, type StateRole } from "../theme/tokens";
 import { describeSystemLogCollectError, explainSystemLogRefusalCode, type SystemLogCollectMessage } from "./DeviceLogsPanel";

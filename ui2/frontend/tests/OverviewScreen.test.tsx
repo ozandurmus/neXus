@@ -164,7 +164,7 @@ describe("Overview -- what to look at today (OVERVIEW_ATTENTION_LIST_DESIGN_2026
 
 describe("display time zone", () => {
   it("shows Turkey time (GMT+3) and converts a UTC cron hour for the label", async () => {
-    const { formatUtc, utcHourToLocal } = await import("../src/shell/time");
+    const { formatUtc, utcHourToLocal } = await import("../src/ui-kit/time");
     expect(formatUtc("2026-09-22T22:57:54Z")).toBe("2026-09-23 01:57:54");
     expect(utcHourToLocal(2)).toBe("05:00 GMT+3");
   });

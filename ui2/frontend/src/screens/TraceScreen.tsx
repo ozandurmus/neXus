@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 
 import { listPolicies, type PolicyMetadata } from "../auth/adminApi";
-import { M3Tabs } from "../shell/M3Widgets";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../shell/urlParams";
+import { M3Tabs } from "../ui-kit/M3Widgets";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../ui-kit/urlParams";
 import { PathAnalysisPanel } from "./PathAnalysisScreen";
 import { PolicyLookupTab } from "./PolicyLookupTab";
 import { policyFailureText } from "./PolicyRuleViewer";

@@ -1,4 +1,4 @@
-import { SeverityPill } from "../shell/severity";
+import { SeverityPill } from "../ui-kit/severity";
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Stack from "@mui/material/Stack";
@@ -8,11 +8,11 @@ import {
   getLogCoverage, getLogFindings, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
   type LogFindingsAnswer,
 } from "../auth/adminApi";
-import { M3Button, StatusChip } from "../shell/M3Widgets";
-import { PLANE_OPERATIONS } from "../shell/actionAccess";
-import { describeApiError } from "../shell/apiErrorText";
-import { StatePanel } from "../shell/States";
-import { useFetchOnMount } from "../shell/useFetchOnMount";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { PLANE_OPERATIONS } from "../ui-kit/actionAccess";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { StatePanel } from "../ui-kit/States";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { MONO, m3 } from "../theme/m3Theme";
 import { LogFindingAcknowledgeDialog } from "./LogFindingAcknowledgeDialog";
 import { LogFindingCards } from "./LogFindingCards";

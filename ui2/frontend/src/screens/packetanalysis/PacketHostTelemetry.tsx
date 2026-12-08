@@ -18,7 +18,7 @@ import {
   type PacketTelemetry,
   type PacketTelemetryFormat,
 } from "../../auth/adminApi";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import { m3, MONO } from "../../theme/m3Theme";
 import { packetBytes, packetError } from "./packetFormat";
 

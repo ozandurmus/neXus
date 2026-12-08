@@ -1,11 +1,11 @@
-import { RestrictedDropZone } from "../shell/RestrictedDropZone";
+import { RestrictedDropZone } from "../ui-kit/RestrictedDropZone";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Dialog, DialogActions, DialogContent, DialogTitle, MenuItem, Stack, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import {
   confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, removeRuleUsageLedgerAlias, uploadRuleUsageLedgerDay,
   type PolicyTarget, type RuleUsageLedgerAlias, type RuleUsageLedgerReadiness, type RuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerSummary, type RuleUsageLedgerUpload,
 } from "../auth/adminApi";
-import { plural } from "../shell/plural";
+import { plural } from "../ui-kit/plural";
 import { m3 } from "../theme/m3Theme";
 import { FILE_HINT, NO_PREVIEW_NOTE, PLAIN_PREVIEW_BYTES, gzipPreviewText, isCsvName, isGzipName, parsePreview } from "./offlineCsv";
 import {

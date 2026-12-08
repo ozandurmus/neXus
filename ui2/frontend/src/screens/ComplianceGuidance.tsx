@@ -1,7 +1,7 @@
 import { useState } from "react";
 import Box from "@mui/material/Box";
 import Typography from "@mui/material/Typography";
-import { M3Button } from "../shell/M3Widgets";
+import { M3Button } from "../ui-kit/M3Widgets";
 import { MONO, m3 } from "../theme/m3Theme";
 import type { ComplianceGuidance as Guidance } from "../auth/adminApi";
 

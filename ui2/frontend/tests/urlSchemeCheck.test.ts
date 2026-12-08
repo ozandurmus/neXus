@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isInAppNavigationHref } from "../src/shell/urlParams";
+import { isInAppNavigationHref } from "../src/ui-kit/urlParams";
 
 describe("isInAppNavigationHref scheme check", () => {
   it.each([

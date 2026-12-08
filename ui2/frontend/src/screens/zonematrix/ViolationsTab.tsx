@@ -1,4 +1,4 @@
-import { SeverityPill } from "../../shell/severity";
+import { SeverityPill } from "../../ui-kit/severity";
 import { useMemo, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 import MenuItem from "@mui/material/MenuItem";
@@ -6,11 +6,11 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { DataTable, type DataColumn } from "../../shell/DataTable";
-import { M3Button, StatusChip } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../../shell/States";
-import type { Tone } from "../../shell/tone";
-import { parseTraceTuple, traceTupleHref } from "../../shell/traceTupleLink";
+import { DataTable, type DataColumn } from "../../ui-kit/DataTable";
+import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, Ts, Unknown, isRestricted } from "../../ui-kit/States";
+import type { Tone } from "../../ui-kit/tone";
+import { parseTraceTuple, traceTupleHref } from "../../ui-kit/traceTupleLink";
 import { m3 } from "../../theme/m3Theme";
 import { FlagChips } from "./zoneMatrixFlagChips";
 import { Hint, SectionTitle, mono, panelSx } from "./zoneMatrixUi";

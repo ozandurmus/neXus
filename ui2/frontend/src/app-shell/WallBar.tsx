@@ -3,10 +3,10 @@ import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 import { MONO, m3 } from "../theme/m3Theme";
-import { DISPLAY_TZ_LABEL, formatUtc } from "./time";
+import { DISPLAY_TZ_LABEL, formatUtc } from "../ui-kit/time";
 import { NexusWordmark } from "../brand/NexusWordmark";
 import { MaskChip } from "./RailFooter";
-import { useLocationSearch } from "./urlParams";
+import { useLocationSearch } from "../ui-kit/urlParams";
 
 /** The wall display's own slim bar (FABLE_SHELL_REDESIGN_2026_12_05.md): the wall has no rail, so it carries the wordmark. */
 export const WALL_BAR_PX = 44;

@@ -1,4 +1,4 @@
-import { readinessReasonLabel, requestFailure } from "../../shell/presenters";
+import { readinessReasonLabel, requestFailure } from "../../ui-kit/presenters";
 import type { CpFailoverOperation, CpFailoverRunDetail, CpFailoverState, CpFailoverUnit } from "../../auth/adminApi";
 
 export const activeStates: CpFailoverState[] = ["PLANNED", "PRECHECK", "FAILING_OVER", "SWITCHED", "POSTCHECK", "RETURNING"];

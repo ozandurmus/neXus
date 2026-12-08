@@ -10,8 +10,8 @@ import {
   type LogDetectionSettingsPatch,
   type LogDetectionTuningKey,
 } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { StatePanel } from "../../shell/States";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { StatePanel } from "../../ui-kit/States";
 
 interface Field {
   readonly key: LogDetectionTuningKey;

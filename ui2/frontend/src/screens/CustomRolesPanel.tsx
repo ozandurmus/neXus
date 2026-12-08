@@ -21,8 +21,8 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import Paper from "@mui/material/Paper";
-import { M3Button } from "../shell/M3Widgets";
-import { RestrictedPanel, Ts, isRestricted } from "../shell/States";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { RestrictedPanel, Ts, isRestricted } from "../ui-kit/States";
 import {
   listRoleBindings,
   createDirectoryRoleBinding,

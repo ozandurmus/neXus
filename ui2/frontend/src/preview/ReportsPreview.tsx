@@ -1,6 +1,6 @@
 import { Stack, Typography } from "@mui/material";
 import type { ReportDocumentView } from "../auth/adminApi";
-import { ScreenHeader, ScreenRoot } from "../shell/ScreenLayout";
+import { ScreenHeader, ScreenRoot } from "../ui-kit/ScreenLayout";
 import { ReportDocumentPanel } from "../screens/ReportDocumentPanel";
 
 /**

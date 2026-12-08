@@ -10,11 +10,11 @@ import Switch from "@mui/material/Switch";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { M3Button } from "../../shell/M3Widgets";
+import { M3Button } from "../../ui-kit/M3Widgets";
 import { PRODUCT_NAME } from "../../brand/product";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { Timestamp } from "../../shell/Timestamp";
-import { roleTokenLabel } from "../../shell/roleLabel";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { Timestamp } from "../../ui-kit/Timestamp";
+import { roleTokenLabel } from "../../app-shell/roleLabel";
 import {
   getSamlSettings,
   saveSamlSettings,

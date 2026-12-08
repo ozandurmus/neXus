@@ -1,9 +1,9 @@
 import type { LogCoverageAnswer, LogCoverageSummary, LogFinding, LogFindingChipData, LogFindingChipsAnswer, LogFindingSeverity, LogP2Status } from "../auth/adminApi";
 import type { LogCohortPreview, LogSuppressionRequest } from "../auth/adminApi";
-import { actorLabel } from "../shell/presenters";
-import { formatStamp } from "../shell/time";
-import { severityTone as sharedSeverityTone } from "../shell/severity";
-import type { Tone } from "../shell/tone";
+import { actorLabel } from "../ui-kit/presenters";
+import { formatStamp } from "../ui-kit/time";
+import { severityTone as sharedSeverityTone } from "../ui-kit/severity";
+import type { Tone } from "../ui-kit/tone";
 
 /**
  * The reading of the log detection engine's answers (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md sections 7.4 and 9).

@@ -19,11 +19,11 @@ import {
   type PacketDeviceEventsRow,
   type PacketDeviceEventsView,
 } from "../../auth/adminApi";
-import { M3Button } from "../../shell/M3Widgets";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../shell/States";
-import { PillRow, StatusPill } from "../../shell/StatusPill";
-import { DISPLAY_TZ_LABEL, formatUtc } from "../../shell/time";
-import { statusWord, vendorLabel } from "../../shell/presenters";
+import { M3Button } from "../../ui-kit/M3Widgets";
+import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
+import { PillRow, StatusPill } from "../../ui-kit/StatusPill";
+import { DISPLAY_TZ_LABEL, formatUtc } from "../../ui-kit/time";
+import { statusWord, vendorLabel } from "../../ui-kit/presenters";
 import { m3, MONO } from "../../theme/m3Theme";
 import { TYPE, type StateRole } from "../../theme/tokens";
 

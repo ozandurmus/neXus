@@ -1,22 +1,22 @@
-import { severitySx, severityTone } from "../shell/severity";
+import { severitySx, severityTone } from "../ui-kit/severity";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Box, Button, Checkbox, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from "@mui/material";
-import { relativeAge, formatTime, formatStamp, DISPLAY_TZ, DISPLAY_TZ_LABEL } from "../shell/time";
-import { LazyTooltip } from "../shell/LazyTooltip";
-import { VendorBadge } from "../shell/States";
+import { relativeAge, formatTime, formatStamp, DISPLAY_TZ, DISPLAY_TZ_LABEL } from "../ui-kit/time";
+import { LazyTooltip } from "../ui-kit/LazyTooltip";
+import { VendorBadge } from "../ui-kit/States";
 import { m3 } from "../theme/m3Theme";
 import { UNKNOWN_HATCH } from "../theme/tokens";
 import { getPolicyHistory, type PolicyCell, type PolicyHygieneAssessment, type PolicyMetadata, type PolicyObject, type PolicyPage, type PolicyRevision, type PolicyRule, type PolicySchedule, type PolicySection } from "../auth/adminApi";
-import { statusWord } from "../shell/presenters";
-import { SortHeaderCell, useServerTableSort, type ServerTableSortState } from "../shell/tableSort";
+import { statusWord } from "../ui-kit/presenters";
+import { SortHeaderCell, useServerTableSort, type ServerTableSortState } from "../ui-kit/tableSort";
 import { firewallLabels, firewallSerialTitle, withFirewallNames } from "./policyFirewalls";
 import { COUNTER_HEADER, FIRST_HIT_COUNTER_HEADER, LAST_HIT_COUNTER_HEADER, LEDGER_UNAVAILABLE, SEEN_IN_LOGS_HEADER, ruleLedgerFacts, ruleLedgerWords, type LedgerTone, type RuleLedgerLoad } from "./ruleLedgerWords";
 import { RuleLedgerObjectUsage } from "./RuleLedgerObjectUsage";
 import { ruleTimeWords, scheduleDate } from "./policyRuleTime";
 import { ZONE_UNKNOWN_STATUS_SENTENCE } from "./scheduleStateWords";
 import { ScheduleStateLine } from "./ScheduleStateLine";
-import { ColumnDetail } from "../shell/DataTable";
-import { fitColumns, useElementWidth, type ColumnPriority } from "../shell/fitColumns";
+import { ColumnDetail } from "../ui-kit/DataTable";
+import { fitColumns, useElementWidth, type ColumnPriority } from "../ui-kit/fitColumns";
 
 /**
  * The policy bulkhead answers `503 {"error":"POLICY_BUSY"}` (Retry-After: 5) when every analysis slot is taken. It is a
@@ -566,7 +566,7 @@ function Badge({ badge, onOpen }: { badge: HygieneBadge; onOpen?: (findingClass:
 function StateTag({ label, title }: { label: string; title?: string }) {
   return <Box component="span" title={title} sx={{ display: "inline-flex", alignItems: "center", height: 16, px: 0.5, borderRadius: "4px", fontSize: 10, fontWeight: 700, letterSpacing: "0.04em", textTransform: "uppercase", bgcolor: m3.scHigh, color: m3.onSurfaceVar, flex: "none" }}>{label}</Box>;
 }
-type Column = { key: string; label: string; /** Column priority (shell/fitColumns): 1 always, 2 hidden when compact, 3 only in the open rule's detail. */ priority?: ColumnPriority; /** False for a column the server cannot sort by (the ledger column); its header is plain text. */ sortable?: false; /** The header word when the full label cannot fit the column; the label stays the accessible name. */ short?: string; width: number | string; cell: (rule: PolicyRule, api: { open: () => void }) => React.ReactNode };
+type Column = { key: string; label: string; /** Column priority (ui-kit/fitColumns): 1 always, 2 hidden when compact, 3 only in the open rule's detail. */ priority?: ColumnPriority; /** False for a column the server cannot sort by (the ledger column); its header is plain text. */ sortable?: false; /** The header word when the full label cannot fit the column; the label stays the accessible name. */ short?: string; width: number | string; cell: (rule: PolicyRule, api: { open: () => void }) => React.ReactNode };
 function MeasuredRow({ id, onHeight, children }: { id: string; onHeight: (id: string, height: number) => void; children: React.ReactNode }) {
   const ref = useRef<HTMLTableRowElement>(null);
   useLayoutEffect(() => {

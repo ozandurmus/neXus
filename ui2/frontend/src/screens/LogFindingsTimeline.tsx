@@ -4,7 +4,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import type { LogCoverageAnswer, LogFindingsAnswer } from "../auth/adminApi";
-import { TONE_COLORS } from "../shell/tone";
+import { TONE_COLORS } from "../ui-kit/tone";
 import { MONO, m3 } from "../theme/m3Theme";
 import { sourceLabel } from "./DeviceLogsPanel";
 import { findingTitle } from "./logFindingsModel";

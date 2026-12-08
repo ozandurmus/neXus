@@ -40,12 +40,12 @@ import {
 } from "../auth/adminApi";
 import { useSession } from "../auth/SessionContext";
 import { PRODUCT_NAME } from "../brand/product";
-import { bytesTitle, formatBytes } from "../shell/bytes";
-import { M3Button } from "../shell/M3Widgets";
-import { actorLabel } from "../shell/presenters";
-import { RestrictedPanel, StatePanel, isRestricted } from "../shell/States";
-import { PillRow, StatusPill } from "../shell/StatusPill";
-import { Timestamp } from "../shell/Timestamp";
+import { bytesTitle, formatBytes } from "../ui-kit/bytes";
+import { M3Button } from "../ui-kit/M3Widgets";
+import { actorLabel } from "../ui-kit/presenters";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { PillRow, StatusPill } from "../ui-kit/StatusPill";
+import { Timestamp } from "../ui-kit/Timestamp";
 import {
   ScriptSchedulePreview,
   scheduleHelperText,

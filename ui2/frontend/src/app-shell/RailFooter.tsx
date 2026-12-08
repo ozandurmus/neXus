@@ -6,18 +6,18 @@ import MenuItem from "@mui/material/MenuItem";
 import Typography from "@mui/material/Typography";
 import Tooltip from "@mui/material/Tooltip";
 import { m3 } from "../theme/m3Theme";
-import { useDisplayMode } from "./displayMode";
-import { DISPLAY_TZ_LABEL } from "./time";
-import { Icon } from "./Icon";
-import { M3Button, StatusChip } from "./M3Widgets";
+import { useDisplayMode } from "../ui-kit/displayMode";
+import { DISPLAY_TZ_LABEL } from "../ui-kit/time";
+import { Icon } from "../ui-kit/Icon";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
 import { useSession } from "../auth/SessionContext";
 import { PRODUCT_NAME } from "../brand/product";
-import { useFetchOnMount } from "./useFetchOnMount";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
 import { listNotifications, getProjectPlan, responsesAreMasked } from "../auth/adminApi";
 import { primaryRoleLabel, roleTokenLabel } from "./roleLabel";
 import { PlatformHealthIndicator } from "./PlatformHealthIndicator";
-import { useLocationSearch } from "./urlParams";
-import { useEngineeringSurfaces } from "./actionAccess";
+import { useLocationSearch } from "../ui-kit/urlParams";
+import { useEngineeringSurfaces } from "../ui-kit/actionAccess";
 
 /**
  * The rail footer (FABLE_SHELL_REDESIGN_2026_12_05.md): everything the top app bar used to carry, pinned under the menu.

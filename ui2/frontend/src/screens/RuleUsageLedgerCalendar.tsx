@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Alert, Box, MenuItem, Table, TableBody, TableCell, TableHead, TableRow, TextField, Typography } from "@mui/material";
 import { getRuleUsageLedgerCalendar, type RuleUsageLedgerCalendar as Calendar, type RuleUsageLedgerCalendarDay, type RuleUsageLedgerGatewayWord } from "../auth/adminApi";
-import { plural } from "../shell/plural";
+import { plural } from "../ui-kit/plural";
 import { m3 } from "../theme/m3Theme";
 import { policyFailureText } from "./PolicyRuleViewer";
 

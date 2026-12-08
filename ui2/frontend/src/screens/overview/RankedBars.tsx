@@ -2,8 +2,8 @@ import Box from "@mui/material/Box";
 import Link from "@mui/material/Link";
 import Typography from "@mui/material/Typography";
 
-import { OTHER, UNKNOWN_COLOR, UNKNOWN_HATCH_CSS } from "../../shell/Charts";
-import { formatCount } from "../../shell/format";
+import { OTHER, UNKNOWN_COLOR, UNKNOWN_HATCH_CSS } from "../../ui-kit/Charts";
+import { formatCount } from "../../ui-kit/format";
 import { m3 } from "../../theme/m3Theme";
 
 /**

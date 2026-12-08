@@ -1,7 +1,7 @@
 import type { ApiError, PathBranch, PathHop, PathResult, PathValidation, PathValidationHop, PathQueryRequest } from "../../auth/adminApi";
 import { PATH_VALIDATION_MAX_HOPS } from "../../auth/adminApi";
 import { PRODUCT_NAME } from "../../brand/product";
-import type { Tone } from "../../shell/tone";
+import type { Tone } from "../../ui-kit/tone";
 
 /**
  * Stage A6 (PATH_ANALYSIS_DESIGN.md §7) in the words a firewall engineer reads. A verification asks each firewall's own

@@ -13,9 +13,9 @@ import MenuItem from "@mui/material/MenuItem";
 import Skeleton from "@mui/material/Skeleton";
 import Typography from "@mui/material/Typography";
 
-import { StatusChip } from "../shell/M3Widgets";
-import { SeverityPill } from "../shell/severity";
-import { formatStamp } from "../shell/time";
+import { StatusChip } from "../ui-kit/M3Widgets";
+import { SeverityPill } from "../ui-kit/severity";
+import { formatStamp } from "../ui-kit/time";
 import { m3 } from "../theme/m3Theme";
 import { getSecurityScanSummary, type SecurityScanSummaryView } from "../auth/adminApi";
 

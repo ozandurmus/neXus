@@ -1,8 +1,8 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
-import { SeverityPill, severityLook, severitySx, severityTone } from "../src/shell/severity";
-import { VendorBadge } from "../src/shell/States";
+import { SeverityPill, severityLook, severitySx, severityTone } from "../src/ui-kit/severity";
+import { VendorBadge } from "../src/ui-kit/States";
 import { DARK, LIGHT } from "../src/theme/m3Theme";
 
 describe("one severity mapping (D3)", () => {

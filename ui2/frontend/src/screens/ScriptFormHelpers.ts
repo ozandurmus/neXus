@@ -6,9 +6,9 @@ import type {
   ScriptRunSummary,
   ScriptSummary,
 } from "../auth/adminApi";
-import { actorLabel } from "../shell/presenters";
-import { roleTokenLabel } from "../shell/roleLabel";
-import type { Tone } from "../shell/tone";
+import { actorLabel } from "../ui-kit/presenters";
+import { roleTokenLabel } from "../app-shell/roleLabel";
+import type { Tone } from "../ui-kit/tone";
 
 export const SCRIPT_KINDS: readonly ScriptKind[] = [
   "sh",

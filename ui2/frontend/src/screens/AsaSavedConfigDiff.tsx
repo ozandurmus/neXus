@@ -4,8 +4,8 @@ import Card from "@mui/material/Card";
 import Typography from "@mui/material/Typography";
 
 import { getBackupDeviations, type AsaConfigRelation } from "../auth/adminApi";
-import { Stamp } from "../shell/PresentedText";
-import { StatusChip } from "../shell/M3Widgets";
+import { Stamp } from "../ui-kit/PresentedText";
+import { StatusChip } from "../ui-kit/M3Widgets";
 import { m3 } from "../theme/m3Theme";
 
 /**
