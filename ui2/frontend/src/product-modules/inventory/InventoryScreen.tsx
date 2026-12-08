@@ -1,6 +1,7 @@
 import { policyForDeviceHref, shellAdminHref } from "../../contracts/links";
 import { SshHostKeyPanel } from "../../shared-domain/SshHostKeyPanel";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
+import { inventoryEntryOf } from "./inventoryEntry";
 import { URL_CHANGE_EVENT, navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { freshnessOf, inFreshnessBucket } from "../../ui-kit/freshness";
 import Box from "@mui/material/Box";
@@ -1075,8 +1076,7 @@ export function matchesForm(device: Pick<DeviceSummary, "cluster_member_ref" | "
 
 export function InventoryScreen() {
   const isLifecycleAddress = () =>
-    (typeof window !== "undefined" && window.location.pathname === "/m/inventory/lifecycle")
-    || urlParam("view") === "lifecycle";
+    typeof window !== "undefined" && inventoryEntryOf(window.location.pathname, window.location.search) === "lifecycle";
   const [lifecycleView, setLifecycleView] = useState(isLifecycleAddress);
   // The view is part of the address (`/m/inventory/lifecycle` or legacy `?screen=inventory&view=lifecycle`), so it can be
   // bookmarked, the browser's Back leaves it, and the navigation lights "Lifecycle and security" rather than "Devices".

@@ -28,6 +28,7 @@ import {
 import { m3 } from "../../theme/m3Theme";
 import { LABEL_UPPER, RADIUS, TYPE } from "../../theme/tokens";
 import { RecentUpgradesPanel } from "./SoftwareHistoryPanel";
+import { LIFECYCLE_TABS, lifecycleTabOf, type LifecycleTab } from "./inventoryEntry";
 
 const headings = ["Device / cluster", "Vendor", "Model", "Version", "Vulnerabilities", "Vuln score", "Hardware end of support", "Software end of support", "Next milestone", "Nearest license expiry", "Risk", "Match basis", "Licenses", "Live Patch"];
 const SEVERITY_OPTION_LABELS = new Map<string, string>(VULN_SEVERITY_OPTIONS);
@@ -386,6 +387,8 @@ function drawerHref(deviceId: string): string {
 
 export function LifecycleScreen() {
   const fleet = useFetchOnMount(getLifecycle, lifecycleError);
+  const [tab, setTab] = useState<LifecycleTab>(() => (typeof window === "undefined" ? "fleet" : lifecycleTabOf(window.location.search)));
+  useUrlParamSync("tab", useCallback(() => setTab(lifecycleTabOf(window.location.search)), []));
   const [search, setSearch] = useState("");
   const [vendor, setVendor] = useState("all");
   const [risk, setRisk] = useState("all");
@@ -828,12 +831,16 @@ export function LifecycleScreen() {
 
   return (
     <Box sx={{ minWidth: 0 }}>
+      {/* The tab is part of the address (`?tab=catalog`), so it can be bookmarked and Back leaves it; the fleet is the bare address.
+          The labels stay literal: tests/tabCoverage.test.ts reads them from this strip, in the order of LIFECYCLE_TABS. */}
       <M3Tabs ariaLabel="Lifecycle view" tabs={[
         { label: "Fleet", panel: panel },
         { label: "Catalog", panel: <LifecycleCatalogPanel onChanged={fleet.refresh} /> },
         { label: "Vulnerabilities", panel: <LifecycleVulnerabilitiesPanel /> },
         { label: "Recent upgrades", panel: <RecentUpgradesPanel /> },
-      ]} />
+      ]}
+        value={LIFECYCLE_TABS.findIndex((t) => t.id === tab)}
+        onChange={(next) => writeUrlParams({ tab: next === 0 ? null : LIFECYCLE_TABS[next]!.id }, "push")} />
     </Box>
   );
 }

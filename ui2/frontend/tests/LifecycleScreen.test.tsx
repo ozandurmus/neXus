@@ -464,3 +464,32 @@ describe("lifecycle reason", () => {
     expect(lifecycleCells(old)[11]).toBe("Model/version missing · version train · operator entry");
   });
 });
+
+describe("lifecycle tabs are part of the address", () => {
+  it("opens the tab the address names and writes the tab on a click, leaving the fleet bare", async () => {
+    window.history.replaceState(null, "", "/m/inventory/lifecycle?tab=catalog");
+    themed(<LifecycleScreen />);
+    expect(await screen.findByRole("tab", { name: "Catalog", selected: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Recent upgrades" }));
+    expect(window.location.pathname).toBe("/m/inventory/lifecycle");
+    expect(new URLSearchParams(window.location.search).get("tab")).toBe("upgrades");
+    expect(screen.getByRole("tab", { name: "Recent upgrades", selected: true })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("tab", { name: "Fleet" }));
+    expect(new URLSearchParams(window.location.search).has("tab")).toBe(false);
+    expect(await screen.findByRole("table", { name: "Fleet lifecycle" })).toBeInTheDocument();
+  });
+  it("follows Back to the tab before", async () => {
+    window.history.replaceState(null, "", "/m/inventory/lifecycle");
+    themed(<LifecycleScreen />);
+    await screen.findByRole("table", { name: "Fleet lifecycle" });
+    fireEvent.click(screen.getByRole("tab", { name: "Vulnerabilities" }));
+    expect(screen.getByRole("tab", { name: "Vulnerabilities", selected: true })).toBeInTheDocument();
+    window.history.back();
+    await waitFor(() => expect(screen.getByRole("tab", { name: "Fleet", selected: true })).toBeInTheDocument());
+  });
+  it("opens the fleet for an unknown tab value, as the address did before tabs had one", async () => {
+    window.history.replaceState(null, "", "/?screen=inventory&view=lifecycle&tab=bogus");
+    themed(<LifecycleScreen />);
+    expect(await screen.findByRole("tab", { name: "Fleet", selected: true })).toBeInTheDocument();
+  });
+});
