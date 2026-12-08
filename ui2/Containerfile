@@ -84,6 +84,7 @@ COPY ui2/service/build.gradle.kts ui2/service/gradle.lockfile /build/service/
 COPY ui2/worker/build.gradle.kts ui2/worker/gradle.lockfile /build/worker/
 COPY ui2/worker-core/build.gradle.kts ui2/worker-core/gradle.lockfile /build/worker-core/
 COPY ui2/worker-backup/build.gradle.kts ui2/worker-backup/gradle.lockfile /build/worker-backup/
+COPY ui2/worker-compliance/build.gradle.kts ui2/worker-compliance/gradle.lockfile /build/worker-compliance/
 COPY ui2/worker-configuration/build.gradle.kts ui2/worker-configuration/gradle.lockfile /build/worker-configuration/
 COPY ui2/worker-devices/build.gradle.kts ui2/worker-devices/gradle.lockfile /build/worker-devices/
 COPY ui2/worker-policy/build.gradle.kts ui2/worker-policy/gradle.lockfile /build/worker-policy/

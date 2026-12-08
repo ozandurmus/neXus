@@ -1,18 +1,10 @@
-// worker-devices: inventory and discovery (packages worker.inventory, worker.discovery). Depends on worker-core, worker-backup and worker-configuration.
-// Shared test helper: inventory.Fixtures and the fixtures/inventory resources (worker-operations failover tests read them too).
-plugins {
-    `java-test-fixtures`
-}
-
+// worker-devices: inventory and discovery (packages worker.inventory, worker.discovery). Depends on worker-core only.
 dependencies {
     api(project(":worker-core"))
-    api(project(":worker-backup"))
-    api(project(":worker-configuration"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)
     implementation(libs.jackson.databind)
 
-    testFixturesApi(libs.junit.jupiter)
     testImplementation(testFixtures(project(":worker-core")))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.jooq)

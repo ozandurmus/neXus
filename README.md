@@ -115,7 +115,7 @@ The frontend is a build-time npm workspace, not a Gradle module.
 | Path | Responsibility |
 | --- | --- |
 | [ui2/service](ui2/service/) | Spring API, authentication, RBAC, masking and frontend packaging |
-| [ui2/worker-core](ui2/worker-core/), [-backup](ui2/worker-backup/), [-configuration](ui2/worker-configuration/), [-devices](ui2/worker-devices/), [-policy](ui2/worker-policy/), [-operations](ui2/worker-operations/) | Vendor collection and controlled job execution, split by module (the former `ui2/worker`) |
+| [ui2/worker-core](ui2/worker-core/), [-backup](ui2/worker-backup/), [-compliance](ui2/worker-compliance/), [-configuration](ui2/worker-configuration/), [-devices](ui2/worker-devices/), [-policy](ui2/worker-policy/), [-operations](ui2/worker-operations/) | Vendor collection and controlled job execution, split by module (the former `ui2/worker`); every `worker-<unit>` depends on `worker-core` only |
 | [ui2/app](ui2/app/) | Assembles the boot jar every role runs (service, worker, CLI, script runner) |
 | [ui2/worker](ui2/worker/) | Compatibility aggregate for `:worker:classes` and `:worker:unitTest`; no sources |
 | [ui2/job-engine](ui2/job-engine/) | Job lifecycle and execution contracts |

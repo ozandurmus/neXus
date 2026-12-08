@@ -14,6 +14,7 @@ dependencies {
     api(project(":job-engine"))
     api(project(":worker-core"))
     api(project(":worker-backup"))
+    api(project(":worker-compliance"))
     api(project(":worker-configuration"))
     api(project(":worker-devices"))
     api(project(":worker-policy"))

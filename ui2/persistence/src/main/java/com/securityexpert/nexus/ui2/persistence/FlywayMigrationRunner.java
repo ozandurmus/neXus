@@ -9,6 +9,7 @@ import java.sql.SQLException;
 import java.util.Properties;
 
 import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.configuration.FluentConfiguration;
 import org.flywaydb.core.api.output.MigrateResult;
 
 import com.securityexpert.nexus.ui2.platform.SecretFile;
@@ -27,6 +28,13 @@ import com.securityexpert.nexus.ui2.platform.SecretFile;
  */
 public final class FlywayMigrationRunner {
 
+    /**
+     * Ship failure class 40 (2026-12-08): a migration {@code ALTER TABLE} that waits for ACCESS EXCLUSIVE behind a long
+     * lock (the platform backup's {@code pg_dump}) makes every live read of that table queue behind it. Bounding the
+     * wait makes the migration, and so the deploy, fail fast instead. Applies to every migration connection.
+     */
+    static final String MIGRATION_INIT_SQL = "SET lock_timeout = '120s'";
+
     private final String jdbcUrl;
     private final Path userFile;
     private final Path passwordFile;
@@ -43,12 +51,14 @@ public final class FlywayMigrationRunner {
         String user = SecretFile.readRequired(userFile, "ui2_migrate.user");
         String password = SecretFile.readRequired(passwordFile, "ui2_migrate.password");
 
-        Flyway flyway = Flyway.configure()
+        return configuration(user, password).load().migrate();
+    }
+
+    FluentConfiguration configuration(String user, String password) {
+        return Flyway.configure()
                 .dataSource(jdbcUrl, user, password)
                 .locations(migrationLocation)
-                .load();
-
-        return flyway.migrate();
+                .initSql(MIGRATION_INIT_SQL);
     }
 
     /**

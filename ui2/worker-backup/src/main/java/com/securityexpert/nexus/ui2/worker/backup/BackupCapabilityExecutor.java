@@ -454,38 +454,13 @@ public final class BackupCapabilityExecutor {
 
     /** The same CLI-error vocabulary the interactive shell uses: any of these means the command
      * was not understood, so nothing in the output is a number to trust. */
-    private static final String[] CLI_ERROR_MARKERS = {"invalid command", "unknown command", "command not found",
-            "syntax error", "not a valid command", "permission denied", "not authorized", "clinfr", "clicmd"};
-
     static boolean looksLikeCliError(String output) {
-        if (output == null) {
-            return false;
-        }
-        String lower = output.toLowerCase(Locale.ROOT);
-        for (String marker : CLI_ERROR_MARKERS) {
-            if (lower.contains(marker)) {
-                return true;
-            }
-        }
-        return false;
+        return DfFreeSpace.looksLikeCliError(output);
     }
 
     /** {@code df -P /var/log}: POSIX format, one data line, "Available" is the 4th column in 1K blocks. */
     public static Optional<Long> parseDfAvailableBytes(String dfOutput) {
-        if (dfOutput == null || dfOutput.isBlank() || looksLikeCliError(dfOutput)) {
-            return Optional.empty();
-        }
-        for (String line : dfOutput.split("\\R")) {
-            String[] tokens = line.trim().split("\\s+");
-            if (tokens.length >= 6 && tokens[1].matches("\\d+") && tokens[3].matches("\\d+")) {
-                try {
-                    return Optional.of(Long.parseLong(tokens[3]) * 1024L);
-                } catch (NumberFormatException notANumber) {
-                    return Optional.empty();
-                }
-            }
-        }
-        return Optional.empty();
+        return DfFreeSpace.parseDfAvailableBytes(dfOutput);
     }
 
     /** Structure-only projection for a diagnostic log: names and archives are removed, digits masked. */

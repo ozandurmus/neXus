@@ -43,7 +43,7 @@ class SanitizerModuleFenceTest {
     void onlyTheServiceDependsOnTheEngine() throws Exception {
         Path ui2 = Paths.get(System.getProperty("user.dir")).getParent();
         for (String module : new String[] {"platform-core", "persistence", "capability-registry", "job-engine", "ldap-adapter",
-                "scheduler", "cli", "worker", "worker-core", "worker-backup", "worker-configuration", "worker-devices",
+                "scheduler", "cli", "worker", "worker-core", "worker-backup", "worker-compliance", "worker-configuration", "worker-devices",
                 "worker-policy", "worker-operations", "app"}) {
             String build = Files.readString(ui2.resolve(module).resolve("build.gradle.kts"));
             assertFalse(build.contains("project(\":sanitizer\")"), module + " must not depend on the sanitizer");

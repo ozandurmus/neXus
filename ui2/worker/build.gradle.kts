@@ -8,7 +8,7 @@
 //     They are enabled only when named on the command line (a plain `./gradlew test` already runs each module's own
 //     test task, so an always-on aggregate would run every worker test twice).
 // New work addresses the module that owns the package (ui2/MODULE_MAP.yaml gradle_tests).
-val parts = listOf("worker-core", "worker-backup", "worker-configuration", "worker-devices", "worker-policy", "worker-operations", "app")
+val parts = listOf("worker-core", "worker-backup", "worker-compliance", "worker-configuration", "worker-devices", "worker-policy", "worker-operations", "app")
 
 dependencies {
     parts.forEach { api(project(":$it")) }

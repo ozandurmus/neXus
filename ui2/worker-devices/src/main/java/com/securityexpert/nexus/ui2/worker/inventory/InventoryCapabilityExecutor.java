@@ -560,7 +560,7 @@ public final class InventoryCapabilityExecutor {
                             exit -> hostnameExit[0] = exit);
                     LOG.log(System.Logger.Level.INFO, "[INVENTORY_HOSTNAME_SHAPE] target={0}:{1} {2}", target.host(), target.port(),
                             HostnameReadShape.describe(hostnameOutput, hostnameExit[0]));
-                    gaiaHostname = com.securityexpert.nexus.ui2.worker.configuration.ConfigurationCapabilityExecutor.parseHostname(
+                    gaiaHostname = com.securityexpert.nexus.ui2.worker.configuration.core.GaiaHostnameLines.parseHostname(
                             hostnameOutput);
                 }
             } catch (RuntimeException e) {

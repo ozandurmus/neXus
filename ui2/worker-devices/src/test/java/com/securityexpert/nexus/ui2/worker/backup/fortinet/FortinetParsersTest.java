@@ -29,14 +29,6 @@ class FortinetParsersTest {
     }
 
     @Test
-    void diagnosticNeverReplaysARecordedAttempt() {
-        var prior = new com.securityexpert.nexus.ui2.jobs.stepattempt.StepAttempt("attempt-1", "job-1", 0, 0, 1,
-                "FMG_INTERFACE_DETAIL", "read", true, Optional.empty(), Optional.empty());
-        assertFalse(FortiManagerDiagnosticJobExecutor.mayDispatch(java.util.List.of(prior)));
-        assertTrue(FortiManagerDiagnosticJobExecutor.mayDispatch(java.util.List.of()));
-    }
-
-    @Test
     void systemStatus() {
         var st = FortiGatePlan.parseStatus("""
                 Version: FortiGate-1101E v7.0.12,build0523,230606 (GA.M)

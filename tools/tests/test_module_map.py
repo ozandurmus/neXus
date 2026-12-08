@@ -24,8 +24,9 @@ WORKER_POLICY_TEST = "ui2/worker-policy/src/test/java/" + J + "worker/policy/Che
 SERVICE_POLICY = "ui2/service/src/main/java/" + J + "service/policy/PolicyQueryService.java"
 PERSISTENCE_POLICY = "ui2/persistence/src/main/java/" + J + "persistence/policy/JooqPolicyRepository.java"
 POLICY_UI = "ui2/frontend/src/screens/PolicyScreen.tsx"
-WORKER_CONFIGURATION = "ui2/worker-configuration/src/main/java/" + J + "worker/configuration/core/ConfigSection.java"
-WORKER_BACKUP = "ui2/worker-backup/src/main/java/" + J + "worker/backup/BackupResult.java"
+# Module step 3: the parsed-configuration types moved into worker-core (same package); the map keeps them configuration-owned.
+WORKER_CONFIGURATION = "ui2/worker-core/src/main/java/" + J + "worker/configuration/core/ConfigSection.java"
+WORKER_BACKUP = "ui2/worker-core/src/main/java/" + J + "worker/backup/BackupResult.java"
 WORKER_SCRIPT = "ui2/worker-operations/src/main/java/" + J + "worker/scriptrunner/Ui2ScriptRunnerMain.java"
 MIGRATION = "ui2/service/src/main/resources/db/migration/V999__synthetic.sql"
 DIGEST = "sha256:" + "d" * 64
@@ -175,9 +176,9 @@ def test_an_unmapped_path_runs_the_full_suite_and_deploys_every_target(path):
 def test_a_policy_only_change_selects_policy_tests_and_rolls_policy_only():
     scope = ps.scope_for([WORKER_POLICY, WORKER_POLICY_TEST], ROOT)
     assert scope["scope"] == "scoped" and scope["map_modules"] == ["policy"]
-    # Module step 2: the service no longer depends on the worker, so a policy worker change selects the policy module and
-    # its dependents (operations, app) and no longer the service suite.
-    assert scope["gradle_tasks"] == [":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    # Module step 2: the service no longer depends on the worker, so a policy worker change selects no service suite.
+    # Step 3: the worker modules are a star, so it no longer selects the operations module either.
+    assert scope["gradle_tasks"] == [":worker-policy:test", ":app:test", ":architecture-tests:test"]
     assert scope["frontend"] is False
     plan = sa.deploy_plan([WORKER_POLICY, WORKER_POLICY_TEST, "docs/design/X.md"])
     assert plan == {"all": False, "targets": ("policy",), "modules": ["policy"], "no_runtime": False,
@@ -244,7 +245,7 @@ def test_a_stale_gradle_tests_declaration_widens_to_the_full_suite(monkeypatch):
         return module_map
     monkeypatch.setattr(ps, "load_module_map", narrowed)
     scope = ps.scope_for([WORKER_POLICY], ROOT)
-    assert scope["scope"] == "full" and ":worker-operations:test" in scope["why"]
+    assert scope["scope"] == "full" and ":app:test" in scope["why"]
 
 
 def test_ci_components_come_from_the_map():
@@ -524,3 +525,97 @@ def test_a_change_under_the_worker_aggregate_never_selects_its_own_test_task():
     if scope["scope"] == "scoped":
         assert ":worker:test" not in scope["gradle_tasks"]
     assert ":worker:test" not in ps.scope_for([WORKER_POLICY], ROOT)["gradle_tasks"]
+
+
+# ------------------------------------------------------------------------- module step 3: the worker star
+
+WORKER_UNITS = ("worker-backup", "worker-compliance", "worker-configuration", "worker-devices", "worker-policy",
+                "worker-operations")
+WORKER_COMPLIANCE = "ui2/worker-compliance/src/main/java/" + J + "worker/compliance/engine/ComplianceAssertionEngine.java"
+WORKER_COMPLIANCE_TEST = "ui2/worker-compliance/src/test/java/" + J + "worker/compliance/ComplianceGuidanceTest.java"
+
+
+def test_every_worker_unit_depends_on_worker_core_and_on_no_other_worker_unit():
+    graph = ps.dependencies(ROOT, ps.modules_of(ROOT))
+    for unit in WORKER_UNITS:
+        workers = {dep for dep in graph[unit] if dep.startswith("worker")}
+        assert workers == {"worker-core"}, (unit, workers)
+    assert {dep for dep in graph["worker-core"] if dep.startswith("worker")} == set()
+
+
+def test_a_compliance_only_evaluator_change_selects_three_gradle_tasks_not_six():
+    scope = ps.scope_for([WORKER_COMPLIANCE, WORKER_COMPLIANCE_TEST], ROOT)
+    assert scope["scope"] == "scoped" and scope["map_modules"] == ["compliance"]
+    assert scope["gradle_tasks"] == [":worker-compliance:test", ":app:test", ":architecture-tests:test"]
+    assert scope["frontend"] is False
+    assert sa.deploy_plan([WORKER_COMPLIANCE])["targets"] == ("compliance",)
+
+
+def test_a_moved_parser_in_worker_core_keeps_its_owner_and_rolls_its_consumers():
+    # worker/configuration/core moved into worker-core: still the configuration module's, still read by compliance and devices.
+    scope = ps.scope_for([WORKER_CONFIGURATION], ROOT)
+    assert scope["scope"] == "scoped" and scope["map_modules"] == ["configuration"]
+    assert ":worker-compliance:test" in scope["gradle_tasks"] and ":worker-core:test" in scope["gradle_tasks"]
+    # The classes of worker-core nobody moved there for one unit stay shared: the full suite.
+    shared = "ui2/worker-core/src/main/java/" + J + "worker/inventory/pan/PaloAltoTypeVersionParser.java"
+    assert ps.scope_for([shared], ROOT)["scope"] == "full"
+
+
+# --------------------------------------------- module step 3: advisory narrow scopes (service packages, vitest related)
+
+SERVICE_COMPLIANCE = "ui2/service/src/main/java/" + J + "service/compliance/ComplianceService.java"
+SERVICE_PACKAGE_PATH = "ui2/service/src/main/java/" + J + "service/api/AuditLogController.java"
+COMPLIANCE_FRONTEND_PATH = "ui2/frontend/src/modules/compliance/api.ts"
+
+
+def test_a_service_change_in_one_module_package_lists_that_packages_tests_and_the_route_tests():
+    scope = ps.scope_for([SERVICE_COMPLIANCE], ROOT)
+    assert scope["scope"] == "scoped" and ":service:test" in scope["gradle_tasks"]
+    assert scope["service_test_filters"] == ["com.securityexpert.nexus.ui2.service.compliance.*",
+                                             "*RouteAuthorizationDecisionTableTest*", "*ModuleRoutesTest*"]
+
+
+def test_a_service_change_adds_the_packages_of_modules_that_depend_on_it_along_a_known_edge():
+    scope = ps.scope_for(["ui2/service/src/main/java/" + J + "service/device/configuration/Synthetic.java"], ROOT)
+    filters = scope["service_test_filters"]
+    # compliance, devices and tools depend on configuration along KNOWN_EDGES of ServiceModuleVerticalFenceTest.
+    for module_package in ("device.configuration", "compliance", "device", "report"):
+        assert "com.securityexpert.nexus.ui2.service." + module_package + ".*" in filters, (module_package, filters)
+
+
+@pytest.mark.parametrize("paths", [
+    [SERVICE_PACKAGE_PATH],                                    # a platform package: no narrowing
+    [SERVICE_COMPLIANCE, WORKER_POLICY],              # still scoped, but a worker change does not widen the service list
+])
+def test_the_service_filter_is_absent_for_a_platform_package(paths):
+    scope = ps.scope_for(paths, ROOT)
+    assert scope["scope"] == "scoped"
+    if paths == [SERVICE_PACKAGE_PATH]:
+        assert scope["service_test_filters"] is None
+    else:
+        assert scope["service_test_filters"] is not None
+
+
+def test_a_persistence_change_keeps_the_whole_service_suite():
+    scope = ps.scope_for(["ui2/persistence/src/main/java/" + J + "persistence/policy/PolicyRepository.java", SERVICE_COMPLIANCE], ROOT)
+    assert scope["scope"] == "scoped" and ":service:test" in scope["gradle_tasks"]
+    assert scope["service_test_filters"] is None
+
+
+def test_a_module_api_client_change_scopes_vitest_to_the_files_that_import_it():
+    scope = ps.scope_for([COMPLIANCE_FRONTEND_PATH], ROOT)
+    assert scope["frontend"] is True and scope["frontend_related"] == [COMPLIANCE_FRONTEND_PATH]
+    assert scope["gradle_tasks"] == [":architecture-tests:test"]
+    wider = ps.scope_for([COMPLIANCE_FRONTEND_PATH, "ui2/frontend/src/screens/ComplianceScreen.tsx"], ROOT)
+    assert wider["frontend"] is True and wider["frontend_related"] is None
+
+
+def test_a_batch_keeps_the_wide_run_when_one_lane_has_no_narrow_scope():
+    lanes = {"a": [SERVICE_COMPLIANCE, COMPLIANCE_FRONTEND_PATH], "b": ["ui2/frontend/src/screens/ComplianceScreen.tsx"]}
+    union = ps.scope_for_lanes(lanes, ROOT)
+    assert set(union["service_test_filters"]) == set(ps.scope_for([SERVICE_COMPLIANCE], ROOT)["service_test_filters"])
+    assert union["frontend_related"] is None
+    both = ps.scope_for_lanes({"a": [COMPLIANCE_FRONTEND_PATH], "b": ["ui2/frontend/src/modules/policy/api.ts"]}, ROOT)
+    assert both["frontend_related"] == [COMPLIANCE_FRONTEND_PATH, "ui2/frontend/src/modules/policy/api.ts"]
+    other = ps.scope_for_lanes({"a": [SERVICE_COMPLIANCE], "b": [SERVICE_PACKAGE_PATH]}, ROOT)
+    assert other["service_test_filters"] is None

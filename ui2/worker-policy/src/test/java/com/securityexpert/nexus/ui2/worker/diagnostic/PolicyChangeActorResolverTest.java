@@ -196,7 +196,7 @@ class PolicyChangeActorResolverTest {
     }
 
     private void ingestConfigLogXml(List<String> xmlEntries) throws Exception {
-        String xml = PanSystemLogCollectJobExecutorTest.fin(xmlEntries);
+        String xml = PanLogTestData.fin(xmlEntries);
         PanLogPage page = PanLogPage.parse(xml);
         PanoramaConfigLogReader reader = new PanoramaConfigLogReader(null, k -> List.of(), null, null,
                 com.securityexpert.nexus.ui2.worker.policy.PolicyCompletenessSettings.OFF,

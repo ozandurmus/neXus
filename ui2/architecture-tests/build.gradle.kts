@@ -11,6 +11,7 @@ dependencies {
     // The worker role is split (module step 2): every worker-* module and the app composition root are inspected.
     testImplementation(project(":worker-core"))
     testImplementation(project(":worker-backup"))
+    testImplementation(project(":worker-compliance"))
     testImplementation(project(":worker-configuration"))
     testImplementation(project(":worker-devices"))
     testImplementation(project(":worker-policy"))

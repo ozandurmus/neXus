@@ -1,6 +1,6 @@
 package com.securityexpert.nexus.ui2.worker.inventory;
 
-import com.securityexpert.nexus.ui2.worker.configuration.ConfigurationCapabilityExecutor;
+import com.securityexpert.nexus.ui2.worker.configuration.core.GaiaHostnameLines;
 
 /**
  * The shape of a Check Point {@code show hostname} answer as counts and a class, for the 2026-11-11 measurement of three
@@ -22,16 +22,16 @@ final class HostnameReadShape {
         }
         int firstToken = 0;
         for (int i = 0; i < count; i++) {
-            if (ConfigurationCapabilityExecutor.isHostnameToken(lines[i])) {
+            if (GaiaHostnameLines.isHostnameToken(lines[i])) {
                 firstToken = i + 1;
                 break;
             }
         }
         String first = count == 0 ? "" : lines[0].strip();
-        boolean line1Clinfr = ConfigurationCapabilityExecutor.isCliMessageLine(first);
+        boolean line1Clinfr = GaiaHostnameLines.isCliMessageLine(first);
         String line1Class = count == 0 || first.isEmpty() ? "empty"
                 : line1Clinfr ? "warning"
-                : ConfigurationCapabilityExecutor.isHostnameToken(first) ? "token" : "other";
+                : GaiaHostnameLines.isHostnameToken(first) ? "token" : "other";
         return "exit=" + exitStatus + " lines=" + count + " first_token_line=" + firstToken
                 + " line1_clinfr=" + line1Clinfr + " line1_class=" + line1Class;
     }

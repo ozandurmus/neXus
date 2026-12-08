@@ -33,6 +33,7 @@ import com.securityexpert.nexus.ui2.worker.confirm.IdentityMismatchEvaluator;
 import com.securityexpert.nexus.ui2.worker.confirm.PresentedIdentity;
 import com.securityexpert.nexus.ui2.worker.backup.https.CyberControllers;
 import com.securityexpert.nexus.ui2.worker.backup.https.HttpsVendorExecutor;
+import com.securityexpert.nexus.ui2.worker.configuration.core.GaiaHostnameLines;
 import com.securityexpert.nexus.ui2.worker.configuration.cp.CheckPointGaiaConfigProcessor;
 import com.securityexpert.nexus.ui2.worker.configuration.pan.PaloAltoConfigStreamProcessor;
 import com.securityexpert.nexus.ui2.worker.configuration.pan.PanoramaCrossCheckPort;
@@ -504,38 +505,19 @@ public final class ConfigurationCapabilityExecutor {
         }
     }
 
-    private static final java.util.regex.Pattern HOSTNAME_TOKEN = java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9._-]{0,252}$");
-
-    private static final java.util.regex.Pattern CLINFR_LINE = java.util.regex.Pattern.compile("^CLINFR[0-9]+(\\s.*)?$");
-
     /** True for a Gaia CLI message line ({@code CLINFR<digits> ...}, an error or warning), never a hostname. */
     public static boolean isCliMessageLine(String line) {
-        return line != null && CLINFR_LINE.matcher(line.strip()).matches();
+        return GaiaHostnameLines.isCliMessageLine(line);
     }
 
     /** True when the whole stripped line is one hostname token. */
     public static boolean isHostnameToken(String line) {
-        return line != null && HOSTNAME_TOKEN.matcher(line.strip()).matches();
+        return GaiaHostnameLines.isHostnameToken(line);
     }
 
-    /**
-     * {@code show hostname}: one token on one line; anything else (a CLI error, a prompt) is no hostname. Known Gaia CLI
-     * message lines ({@code CLINFR<digits> ...}) are skipped wherever they stand, so a warning printed before or after the
-     * name does not hide it; the first remaining non-empty line must still be exactly one token (never an arbitrary token
-     * picked from a longer line).
-     */
+    /** {@code show hostname}: see {@link GaiaHostnameLines#parseHostname(String)}. */
     public static java.util.Optional<String> parseHostname(String output) {
-        if (output == null) {
-            return java.util.Optional.empty();
-        }
-        for (String line : output.split("\\R")) {
-            String t = line.strip();
-            if (t.isEmpty() || isCliMessageLine(t)) {
-                continue;
-            }
-            return HOSTNAME_TOKEN.matcher(t).matches() ? java.util.Optional.of(t) : java.util.Optional.empty();
-        }
-        return java.util.Optional.empty();
+        return GaiaHostnameLines.parseHostname(output);
     }
 
     private String execOutput(TransportSession session, String command, java.time.Duration timeout) {

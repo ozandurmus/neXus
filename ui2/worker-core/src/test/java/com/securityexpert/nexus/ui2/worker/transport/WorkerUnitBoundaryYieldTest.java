@@ -67,7 +67,7 @@ class WorkerUnitBoundaryYieldTest {
         // The worker role's sources are split over several modules (module step 2): scan every module that holds them.
         Path ui2 = Path.of(System.getProperty("user.dir")).getParent();
         Set<String> callers = new java.util.TreeSet<>();
-        for (String module : List.of("worker", "worker-core", "worker-backup", "worker-configuration", "worker-devices", "worker-policy",
+        for (String module : List.of("worker", "worker-core", "worker-backup", "worker-compliance", "worker-configuration", "worker-devices", "worker-policy",
                 "worker-operations", "app")) {
             Path root = ui2.resolve(module).resolve("src/main/java/com/securityexpert/nexus/ui2/worker");
             assertTrue(Files.isDirectory(root), "expected to find " + root);

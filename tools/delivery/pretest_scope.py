@@ -36,7 +36,16 @@ suite, which is what 28 of the last 30 ships did). `bookkeeping` (project/**, do
 tool checks and the ProjectPlanReaderTest; `tools` (tools/**) needs tools/tests; `architecture` (ui2/architecture-tests/**)
 needs :architecture-tests; `compile` (ui2/integration-tests/**) needs a compile of that module. Every kind still adds
 :architecture-tests (the pod runner refuses an empty task list and that module reads the whole tree). A path no rule
-maps still selects the full suite. A batch is scoped as the union of its lanes' scopes (`scope_for_lanes`)."""
+maps still selects the full suite. A batch is scoped as the union of its lanes' scopes (`scope_for_lanes`).
+
+Worker star and finer scopes (module independence phase 2, step 3, D6): the worker modules depend on worker-core only, so a
+change in one worker unit selects that unit, app and :architecture-tests (a compliance-only evaluator change: 3 tasks, it was
+6). Two ADVISORY keys narrow the rest, both None when they do not apply and both ignored by every runner that does not read
+them (the runners still run `:service:test` and the whole vitest suite): `service_test_filters` lists `--tests` patterns for a
+change that sits only in module-owned `service` packages (the packages of the changed module and of every module that
+depends on it along a KNOWN_EDGES line of ServiceModuleVerticalFenceTest, plus the route authorization tests), and
+`frontend_related` lists the files of a frontend change that sits only under ui2/frontend/src/modules/<m>/ for
+`vitest related`."""
 import argparse
 import json
 from pathlib import Path
@@ -57,6 +66,12 @@ FRONTEND_PREFIX = "ui2/frontend/"
 # build configuration changes how the Java service image is assembled, so they run everything.
 FRONTEND_SCOPED = ("ui2/frontend/src/", "ui2/frontend/tests/", "ui2/frontend/e2e/")
 DOCS_EXTENSIONS = (".md",)
+# Step 3: the advisory narrow scopes. The known module-pair edges of the service live in one place, this fence test.
+FENCE_TEST = "ui2/architecture-tests/src/test/java/com/securityexpert/nexus/ui2/architecture/ServiceModuleVerticalFenceTest.java"
+SERVICE_PACKAGE_ROOT = "com.securityexpert.nexus.ui2.service."
+# Service tests that read every module's routes: they run whatever module package changed.
+SERVICE_ALWAYS_TESTS = ("*RouteAuthorizationDecisionTableTest*", "*ModuleRoutesTest*")
+MODULE_FRONTEND_RE = re.compile(r"ui2/frontend/src/modules/([a-z][a-z-]*)/[^/]+")
 # What jt.sh runs before any Java test, on every ship (the order is jt.sh's).
 PRETEST_TOOL_TESTS = ("tools/tests/test_live_project_governance.py", "tools/tests/test_project_files_budget.py",
                       "tools/tests/test_cold_start_budget.py")
@@ -442,6 +457,38 @@ def full(why: str) -> dict:
     return {"scope": "full", "gradle_tasks": [], "frontend": True, "modules": [], "why": why}
 
 
+def known_service_edges(repo: Path = REPO) -> set[tuple[str, str]] | None:
+    """(from, to) module pairs of ServiceModuleVerticalFenceTest.KNOWN_EDGES (`from` depends on `to`); None if unreadable."""
+    try:
+        text = (repo / FENCE_TEST).read_text(encoding="utf-8")
+    except OSError:
+        return None
+    edges = set(re.findall(r'edges\.put\("([\w-]+) -> ([\w-]+)"', text))
+    return edges or None
+
+
+def service_test_filters(service_paths: set[str], module_map: "ModuleMap", repo: Path) -> list[str] | None:
+    """`--tests` patterns for a change that sits only in module-owned service packages; None when it does not (a platform
+    service package, a resource, anything with no `gradle: service` rule, or an unreadable edge list)."""
+    edges = known_service_edges(repo)
+    if not service_paths or edges is None:
+        return None
+    package_rules = [rule for rule in module_map.rules if rule.prefix.startswith("ui2/service/src/")
+                     and "/java/" in rule.prefix and rule.module != "platform-shared"]
+    owners = set()
+    for path in service_paths:
+        rule = next((r for r in package_rules if path.startswith(r.prefix)), None)
+        if rule is None:
+            return None
+        owners.add(rule.module)
+    # A module that depends on a changed module along a known edge can break with it.
+    modules = set(owners) | {a for a, b in edges if b in owners}
+    marker = "/java/com/securityexpert/nexus/ui2/service/"
+    packages = sorted({rule.prefix.split(marker, 1)[1].rstrip("/").replace("/", ".") for rule in package_rules
+                       if rule.module in modules and marker in rule.prefix})
+    return [SERVICE_PACKAGE_ROOT + package + ".*" for package in packages] + list(SERVICE_ALWAYS_TESTS)
+
+
 def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     paths = [p for p in paths if p]
     if not paths:
@@ -457,6 +504,10 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     kinds: set[str] = set()
     compile_tasks: set[str] = set()
     frontend = False
+    service_paths: set[str] = set()
+    other_paths = 0
+    module_frontend: set[str] = set()
+    frontend_other = False
     for path in paths:
         if (not path or path.startswith("/") or "\\" in path
                 or any(part in ("", ".", "..") for part in path.split("/"))):
@@ -482,10 +533,19 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
         owners.add(rule.module)
         if path.startswith(FRONTEND_SCOPED) and path.startswith(FRONTEND_PREFIX):
             frontend = True
+            related = MODULE_FRONTEND_RE.fullmatch(path)
+            if related is not None and related.group(1) == rule.module:
+                module_frontend.add(path)
+            else:
+                frontend_other = True
             continue
         head = path.split("/")
         if len(head) >= 3 and head[0] == "ui2" and head[1] in modules and head[1] not in NOT_IN_PRESHIP:
             changed.add(head[1])
+            if head[1] == "service":
+                service_paths.add(path)
+            else:
+                other_paths += 1
             continue
         return full("path outside the closed module scope: " + path[:120])
     selected = dependents_closure(changed, graph) if changed else set()
@@ -501,6 +561,12 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     if undeclared:
         return full("%s gradle_tests of %s miss %s" % (MODULE_MAP_PATH, ", ".join(sorted(owners)) or "-",
                                                          " ".join(undeclared)))
+    filters = None
+    # Narrow only when :service:test is selected by the service packages alone (no other changed module reaches it).
+    if service_paths and ":service:test" in tasks and "service" not in dependents_closure(changed - {"service"}, graph) \
+            - (changed - {"service"}):
+        filters = service_test_filters(service_paths, module_map, repo)
+    related_files = sorted(module_frontend) if frontend and module_frontend and not frontend_other else None
     notes = "".join(", " + note for kind, note in (("bookkeeping", "bookkeeping tool checks"), ("tools", "tools/tests"),
                                                    ("architecture", "architecture tests"),
                                                    ("compile", "compile " + " ".join(sorted(compile_tasks))))
@@ -508,8 +574,22 @@ def scope_for(paths: list[str], repo: Path = REPO) -> dict:
     return {"scope": "scoped", "gradle_tasks": tasks, "frontend": frontend,
             "modules": sorted(changed), "map_modules": sorted(owners),
             "tools_suite": "tools" in kinds, "compile_tasks": sorted(compile_tasks),
+            "service_test_filters": filters, "frontend_related": related_files,
             "why": "%d changed module(s), %d test task(s)%s%s" % (
                 len(changed), len(tasks), ", frontend tests" if frontend else "", notes)}
+
+
+def _union_narrow(verdicts: dict, key: str, needs) -> list | None:
+    """An advisory narrow scope of a batch: the union of the lanes' lists, and None as soon as one lane that needs the
+    wide run (every :service:test, every vitest test) has no narrow list: the wide run covers it, so the batch stays wide."""
+    merged: set[str] = set()
+    for verdict in verdicts.values():
+        if not needs(verdict):
+            continue
+        if verdict.get(key) is None:
+            return None
+        merged |= set(verdict[key])
+    return sorted(merged) or None
 
 
 def scope_for_lanes(lanes: dict[str, list[str]], repo: Path = REPO) -> dict:
@@ -535,6 +615,8 @@ def scope_for_lanes(lanes: dict[str, list[str]], repo: Path = REPO) -> dict:
              "map_modules": sorted({m for v in verdicts.values() for m in v["map_modules"]}),
              "tools_suite": any(v["tools_suite"] for v in verdicts.values()),
              "compile_tasks": sorted({t for v in verdicts.values() for t in v["compile_tasks"]}),
+             "service_test_filters": _union_narrow(verdicts, "service_test_filters", lambda v: ":service:test" in v["gradle_tasks"]),
+             "frontend_related": _union_narrow(verdicts, "frontend_related", lambda v: v["frontend"]),
              "lanes": {name: verdict["why"] for name, verdict in verdicts.items()}}
     union["why"] = "union of %d lane scope(s): %d test task(s)%s" % (
         len(verdicts), len(tasks), ", frontend tests" if frontend else "")
