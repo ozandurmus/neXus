@@ -1,5 +1,6 @@
 import type { IconName } from "./Icon";
 import type { ScreenId } from "./types";
+import { engineeringGranted } from "./actionAccess";
 import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute, type AdminGroupSlug } from "./legacyRoutes";
 
 /**
@@ -15,7 +16,7 @@ import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute, type AdminGro
  */
 
 /** How an Administration page reads for a session that may not use it: listed, with a lock (UI review 2026-11-05). */
-export type NavLock = "adminRead" | "adminPlane";
+export type NavLock = "adminRead";
 
 export interface NavLeaf {
   readonly id: string;
@@ -26,6 +27,8 @@ export interface NavLeaf {
   readonly requiredPlane?: string;
   /** Listed for every session; drawn locked when the session lacks the grant. Never hides the entry. */
   readonly lock?: NavLock;
+  /** An engineering surface (PO 2026-12-07): listed only for a session whose plane list names Engineering, never as the lit entry. */
+  readonly engineeringOnly?: boolean;
 }
 
 export interface NavLink extends NavLeaf {
@@ -43,8 +46,8 @@ export interface NavGroup {
 
 export type NavEntry = NavLink | NavGroup;
 
-const adminPage = (slug: AdminGroupSlug, label: string, lock?: NavLock): NavLeaf =>
-  ({ id: `admin-${slug}`, label, screen: "administration", href: `?screen=administration&tab=${slug}`, lock });
+const adminPage = (slug: AdminGroupSlug, label: string, lock?: NavLock, engineeringOnly?: boolean): NavLeaf =>
+  ({ id: `admin-${slug}`, label, screen: "administration", href: `?screen=administration&tab=${slug}`, lock, engineeringOnly });
 
 export const NAV_ENTRIES: readonly NavEntry[] = [
   { kind: "link", id: "overview", label: "Overview", icon: "grid", screen: "overview", href: "?screen=overview" },
@@ -104,7 +107,8 @@ export const NAV_ENTRIES: readonly NavEntry[] = [
     // under Operations; the top bar's health indicator links here.
     adminPage("platform-status", "Platform status"),
     adminPage("audit", "Audit log", "adminRead"),
-    adminPage("product", "Delivery plan", "adminPlane"),
+    // An engineering surface (PO 2026-12-07): listed for the aiview persona alone, hidden (not locked) for every customer role.
+    adminPage("product", "Delivery plan", undefined, true),
   ] },
 ];
 
@@ -169,6 +173,7 @@ export function activeLeafId(screen: ScreenId, search: string): string {
  * only, no role token.
  */
 export function leafShown(leaf: NavLeaf, permissions: readonly string[] | undefined, activeId: string): boolean {
+  if (leaf.engineeringOnly) return engineeringGranted(permissions);
   const restricted = Boolean(permissions && permissions.length > 0);
   return !restricted || !leaf.requiredPlane || permissions!.includes(leaf.requiredPlane) || leaf.id === activeId;
 }
@@ -193,16 +198,12 @@ export interface NavSessionGrants {
 }
 
 /**
- * Presentation only, the same two checks the Administration screen makes for its pages: a page whose every section
- * needs the server's administration-read grant is locked without it; the Delivery plan follows the Admin plane. No
- * session at all (previews, tests) locks nothing.
+ * Presentation only, the check the Administration screen makes for its pages: a page whose every section needs the
+ * server's administration-read grant is locked without it. No session at all (previews, tests) locks nothing. The
+ * Delivery plan is not locked: it is an engineering surface, absent from a customer session's list ({@link leafShown}).
  */
 export function leafLocked(leaf: NavLeaf, session: NavSessionGrants | null | undefined): boolean {
   if (!leaf.lock || !session) return false;
-  if (leaf.lock === "adminPlane") {
-    const permissions = session.permissions;
-    return Boolean(permissions && permissions.length > 0 && !permissions.includes("Admin"));
-  }
   return !session.canReadAdministration;
 }
 

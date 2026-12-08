@@ -114,13 +114,13 @@ const notReady = (p: PodStatusView) => {
  *  - the pod view is unavailable (no service account, the Kubernetes API unreadable): degraded, with the server's reason;
  *  - a service pod (owned by a ReplicaSet, StatefulSet or DaemonSet) is not Running with every container ready, which
  *    covers a pod waiting to restart (CrashLoopBackOff): degraded;
- *  - the latest scheduled run of a CronJob failed: degraded, naming the run. Older runs do not count;
+ *  - a scheduled run of a CronJob (a CI or end-to-end test run included) never counts, whether it failed or not: product
+ *    health is the product's own long-running service pods (PO 2026-12-07). The aiview-only service view lists such runs;
  *  - work is quarantined: degraded;
  *  - a volume is critically full right now (`disk.level === "critical"`, 90 % by default): degraded, naming the volume
  *    and its percentage. This is the current reading, never a past alert; a warning (80 %) does not degrade the light
  *    (it is raised as a notification and shown on the Platform status page), and an unmeasurable volume is not full;
- *  - otherwise OK. A one-off Job (one not started by a CronJob's schedule) never changes the state; the Platform status
- *    page lists it.
+ *  - otherwise OK. A one-off Job (one not started by a CronJob's schedule) never changes the state either.
  */
 export function platformHealth(read: PlatformRead): PlatformHealth | null {
   if ("error" in read) {
@@ -139,7 +139,6 @@ export function platformHealth(read: PlatformRead): PlatformHealth | null {
   // the replacement is the pod that must be ready.
   const services = view.pods.filter((p) => roles.get(p.name)?.kind === "service" && p.phase !== "Succeeded" && p.phase !== "Failed");
   const unready = services.filter(notReady);
-  const failedRuns = failedLatestRuns(view.pods, roles);
   const quarantined = (view.quarantined_by_role ?? view.modules ?? [])
     .filter((row, index, rows) => rows.findIndex((other) => other.owner === row.owner) === index)
     .reduce((n, row) => n + row.quarantined_permits, 0);
@@ -147,11 +146,6 @@ export function platformHealth(read: PlatformRead): PlatformHealth | null {
     const first = unready[0];
     const more = unready.length > 1 ? ` and ${plural(unready.length - 1, "other", "others")}` : "";
     return { state: "degraded", reason: `${plural(unready.length, "service pod", "service pods")} not ready: ${first.name} (${first.state})${more}.` };
-  }
-  if (failedRuns.length > 0) {
-    const first = failedRuns[0];
-    const more = failedRuns.length > 1 ? ` and ${plural(failedRuns.length - 1, "other scheduled job", "other scheduled jobs")}` : "";
-    return { state: "degraded", reason: `The latest scheduled run of ${first.cronJob} failed (${first.job})${more}.` };
   }
   if (quarantined > 0) {
     return { state: "degraded", reason: `${plural(quarantined, "permit or task lease", "permits or task leases")} quarantined; collection may be blocked.` };

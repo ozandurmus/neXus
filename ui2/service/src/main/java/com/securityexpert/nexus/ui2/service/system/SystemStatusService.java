@@ -86,6 +86,23 @@ public class SystemStatusService {
         return withAge(storageSnapshot.get(), STORAGE_FRESH_SECONDS);
     }
 
+    /** The owner kinds of the product's own long-running service pods; a Job's pod (CI, e2e, one-off) is none of them. */
+    private static final java.util.Set<String> SERVICE_OWNER_KINDS = java.util.Set.of("ReplicaSet", "StatefulSet", "DaemonSet");
+
+    /**
+     * The pod answer a customer role sees (PO 2026-12-07): only the product's own long-running service pods. Scheduled
+     * runs, CI and end-to-end test pods and one-off Jobs are engineering surfaces, listed for the aiview persona alone, so
+     * a failed test job can never reach the customer's view of the product's health. Does not change the snapshot.
+     */
+    public static Map<String, Object> serviceView(Map<String, Object> body) {
+        Object pods = body.get("pods");
+        if (!(pods instanceof List<?> rows)) return body;
+        Map<String, Object> view = new LinkedHashMap<>(body);
+        view.put("pods", rows.stream().filter(row -> row instanceof Map<?, ?> m
+                && m.get("owner_kind") instanceof String kind && SERVICE_OWNER_KINDS.contains(kind)).toList());
+        return view;
+    }
+
     private static Map<String, Object> withAge(BackgroundSnapshot.Value<Map<String, Object>> snapshot, int refreshEvery) {
         Map<String, Object> body = new LinkedHashMap<>(snapshot.value());
         body.put("cache_age_seconds", Math.max(0, Duration.between(snapshot.computedAt(), Instant.now()).toSeconds()));

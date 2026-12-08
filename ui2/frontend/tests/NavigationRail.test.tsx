@@ -70,8 +70,10 @@ describe("the expanded sidebar (navigation redesign 2026-11-12)", () => {
     const collect = () => within(nav()).getAllByRole("link").forEach((a) => seen.set(a.textContent ?? "", a.getAttribute("href")));
     collect();
     for (const entry of NAV_ENTRIES.filter((e) => e.kind === "group")) { fireEvent.click(header(entry.label)); collect(); }
-    expect(NAV_LEAVES.map((l) => [l.label, seen.get(l.label)])).toEqual(NAV_LEAVES.map((l) => [l.label, l.href]));
-    expect(seen.size).toBe(NAV_LEAVES.length);
+    // The Delivery plan is an engineering surface, absent for a session without the Engineering plane.
+    const listed = NAV_LEAVES.filter((l) => !l.engineeringOnly);
+    expect(listed.map((l) => [l.label, seen.get(l.label)])).toEqual(listed.map((l) => [l.label, l.href]));
+    expect(seen.size).toBe(listed.length);
     for (const entry of NAV_ENTRIES.filter((e) => e.kind === "group")) {
       const button = header(entry.label);
       expect(button.tagName).toBe("BUTTON");
@@ -112,7 +114,6 @@ describe("the expanded sidebar (navigation redesign 2026-11-12)", () => {
     ["operations", "?screen=operations&tab=platform-status", "Platform status", "Administration"],
     ["operations", "?screen=operations&tab=schedules", "Scheduled jobs", "Administration"],
     ["administration", "?screen=administration&tab=audit", "Audit log", "Administration"],
-    ["administration", "?screen=administration&tab=product", "Delivery plan", "Administration"],
   ])("lights exactly one entry for %s %s: %s", (screenId, search, label, groupLabel) => {
     rail(screenId, null, search);
     const lit = current();
@@ -123,6 +124,20 @@ describe("the expanded sidebar (navigation redesign 2026-11-12)", () => {
     const strong = [...nav().querySelectorAll('[data-holds-current="true"]')].map((b) => b.textContent);
     expect(strong).toEqual(groupLabel ? [groupLabel] : []);
     if (groupLabel) expect(header(groupLabel)).toHaveAttribute("aria-expanded", "true");
+  });
+
+  // PO 2026-12-07: the Delivery plan is an engineering surface, listed for the aiview persona alone.
+  it("lights the Delivery plan for a session with the Engineering plane", () => {
+    rail("administration", { ...viewer, permissions: ["Policy", "Engineering"] }, "?screen=administration&tab=product");
+    expect(current()).toHaveLength(1);
+    expect(current()[0]).toHaveTextContent("Delivery plan");
+  });
+
+  it("neither lists nor lights the Delivery plan for a customer session, and lights Device registry for its address", () => {
+    rail("administration", viewer, "?screen=administration&tab=product");
+    expect(current()).toHaveLength(1);
+    expect(current()[0]).toHaveTextContent("Device registry");
+    expect(within(nav()).queryByText("Delivery plan")).toBeNull();
   });
 
   it("follows a tab switched on the screen itself, and the browser's Back", () => {
@@ -232,7 +247,6 @@ describe("the expanded sidebar (navigation redesign 2026-11-12)", () => {
       ["Notifications and logging", "?screen=administration&tab=platform", "true"],
       ["Platform status", "?screen=administration&tab=platform-status", null],
       ["Audit log", "?screen=administration&tab=audit", "true"],
-      ["Delivery plan", "?screen=administration&tab=product", "true"],
     ]);
     expect(pages[1].querySelector("[data-nav-lock]")).toHaveAttribute("title", "Restricted for this account");
     for (const page of pages) expect(page).not.toHaveAttribute("aria-current");
@@ -259,7 +273,7 @@ describe("the narrow layout", () => {
     for (const entry of NAV_ENTRIES) {
       expect(within(drawer).getByText(entry.label)).toBeInTheDocument();
       if (entry.kind === "group") fireEvent.click(within(drawer).getByRole("button", { name: entry.label }));
-      if (entry.kind === "group") for (const leaf of entry.children) expect(within(drawer).getByRole("link", { name: leaf.label })).toHaveAttribute("href", leaf.href);
+      if (entry.kind === "group") for (const leaf of entry.children.filter((c) => !c.engineeringOnly)) expect(within(drawer).getByRole("link", { name: leaf.label })).toHaveAttribute("href", leaf.href);
     }
     // no placeholder, nothing disabled (D-NAV6b)
     expect(within(drawer).queryByText("Discovery")).toBeNull();
@@ -279,7 +293,7 @@ describe("the narrow layout", () => {
   });
 
   // PO 2026-11-12, question 2: the drawer used to hide the Administration pages without the Admin plane.
-  it("lists the seven Administration pages, locked where restricted, in the drawer of a session without the Admin plane", () => {
+  it("lists the six customer Administration pages, locked where restricted, in the drawer of a session without the Admin plane", () => {
     viewport(900);
     rail("overview", viewer);
     fireEvent.click(screen.getByRole("button", { name: "Open navigation" }));
@@ -288,7 +302,7 @@ describe("the narrow layout", () => {
     const pages = within(drawer).getAllByRole("link").filter((a) => (a.getAttribute("href") ?? "").startsWith("?screen=administration"));
     expect(pages.map((a) => [a.textContent, a.getAttribute("data-locked")])).toEqual([
       ["Device registry", null], ["Access and identity", "true"], ["Scheduled jobs", null], ["Notifications and logging", "true"], ["Platform status", null],
-      ["Audit log", "true"], ["Delivery plan", "true"],
+      ["Audit log", "true"],
     ]);
   });
 

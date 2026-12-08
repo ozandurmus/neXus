@@ -18,8 +18,9 @@ import { RailFooter } from "./RailFooter";
 import { useListSearchState } from "./listSearch";
 import { readPreference, writePreference } from "./preference";
 import { handleInAppLinkClick, useLocationSearch } from "./urlParams";
+import { engineeringGranted } from "./actionAccess";
 import {
-  activeLeafId, defaultOpenGroup, leafLocked, visibleEntries,
+  NAV_LEAVES, activeLeafId, defaultOpenGroup, leafLocked, visibleEntries,
   type NavEntry, type NavGroup, type NavLeaf, type NavSessionGrants,
 } from "./navModel";
 
@@ -157,7 +158,11 @@ export function NavigationRail({ active }: { readonly active: ScreenId }) {
 
   const session = useSession();
   const search = useLocationSearch();
-  const activeId = activeLeafId(active, search);
+  // An engineering page is not there for a session without the grant (the screen opens the default page instead), so the
+  // default page is the lit entry; the rail never lights an entry it does not list.
+  const addressed = activeLeafId(active, search);
+  const activeId = NAV_LEAVES.find((leaf) => leaf.id === addressed)?.engineeringOnly && !engineeringGranted(session?.permissions)
+    ? "admin-registry" : addressed;
   // The accordion: one open group, reset to the open page's group on every navigation.
   const [openGroup, setOpenGroup] = useState<string | null>(() => defaultOpenGroup(activeId));
   useEffect(() => { setOpenGroup(defaultOpenGroup(activeId)); }, [activeId]);

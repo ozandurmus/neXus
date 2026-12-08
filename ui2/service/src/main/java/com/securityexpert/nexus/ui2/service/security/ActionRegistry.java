@@ -578,8 +578,10 @@ public final class ActionRegistry {
         register(new ActionDescriptor(DEVICE_BACKUP_ORPHAN_DELETE, true, Optional.of(RoleToken.BACKUP_ADMIN)));
         register(new ActionDescriptor(DEVICE_BACKUP_BASELINE_SET, true, Optional.of(RoleToken.BACKUP_ADMIN)));
         register(new ActionDescriptor(BACKUP_SIZE_ANOMALY_ACCEPT, true, Optional.of(RoleToken.SECURITY_ADMIN)));
-        // WORKER.md: same open-to-any-authenticated-session gate as DEVICE_READ.
-        register(new ActionDescriptor(PROJECT_PLAN_READ, true, Optional.empty()));
+        // PO 2026-12-07 (UI review lane C): the Delivery plan is an engineering surface. Only the aiview persona
+        // (replay_viewer) reads it; every customer role is refused with 403. This is a PO-approved aiview grant; aiview
+        // stays read-only and nothing here writes.
+        register(new ActionDescriptor(PROJECT_PLAN_READ, true, Optional.of(RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(RBAC_ROLE_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(RBAC_ROLE_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(LDAP_CONFIG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
@@ -591,10 +593,10 @@ public final class ActionRegistry {
         register(new ActionDescriptor(NOTIFICATION_CONFIG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(NOTIFICATION_CONFIG_WRITE, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(SYSTEM_STATUS_READ, true, Optional.empty()));
-        // Latest daily scan: rule ids and paths of HIGH/MEDIUM findings, no device data. Administrators read it; aiview
-        // (replay_viewer) too, through the masking advice.
-        register(new ActionDescriptor(SECURITY_SCAN_SUMMARY_READ, true, Optional.of(RoleToken.SECURITY_ADMIN),
-                java.util.Set.of(RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)));
+        // Latest daily scan: rule ids and paths of HIGH/MEDIUM findings, no device data. PO 2026-12-07 (UI review lane C):
+        // the product's own CI scan is an engineering surface, read only by aiview (replay_viewer, through the masking
+        // advice); every customer role, administrators included, is refused with 403. PO-approved aiview grant; read-only.
+        register(new ActionDescriptor(SECURITY_SCAN_SUMMARY_READ, true, Optional.of(RoleToken.REPLAY_VIEWER)));
         register(new ActionDescriptor(AUDIT_LOG_READ, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(JOB_CANCEL, true, Optional.of(RoleToken.SECURITY_ADMIN)));
         register(new ActionDescriptor(JOB_RECONCILE, true, Optional.of(RoleToken.SECURITY_ADMIN),

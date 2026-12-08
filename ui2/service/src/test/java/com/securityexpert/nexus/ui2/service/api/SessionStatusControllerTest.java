@@ -63,6 +63,34 @@ class SessionStatusControllerTest {
         assertTrue((Boolean)controller.status(request).getBody().get("can_read_administration"));
         assertEquals(HttpStatus.OK, response.getStatusCode());
         assertFalse((Boolean) response.getBody().get("must_change_password"));
+        // PO 2026-12-07: the aiview persona alone carries the Engineering plane (CI scan card, Delivery plan, CI/test pods).
+        assertTrue(((List<?>) response.getBody().get("permissions")).contains("Engineering"));
+    }
+
+    @Test
+    void aCustomerRoleNeverCarriesTheEngineeringPlane() {
+        SessionRepository sessions = mock(SessionRepository.class);
+        LocalIdentityResolver identities = mock(LocalIdentityResolver.class);
+        LocalRoleTokenResolver roles = mock(LocalRoleTokenResolver.class);
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        when(request.getCookies()).thenReturn(new Cookie[]{new Cookie("ui2_session", "synthetic-cookie")});
+        Instant now = Instant.now();
+        SessionRecord session = new SessionRecord(SessionHasher.hash("synthetic-cookie"), "synthetic-actor",
+                "synthetic-csrf", SessionState.ACTIVE, now.minusSeconds(10), now,
+                now.plusSeconds(600), now.plusSeconds(1800), Optional.empty(), Optional.empty(),
+                Optional.empty(), false);
+        when(sessions.findBySessionId(session.sessionId())).thenReturn(Optional.of(session));
+        when(identities.resolve("synthetic-actor")).thenReturn(Optional.of(new LocalCredentialRecord(
+                "synthetic-id", "synthetic-admin", null, null, null, 0, 0, 0, 0,
+                Optional.empty(), now, now, true, "synthetic-actor", now, true)));
+        when(roles.resolve("synthetic-id")).thenReturn(List.of(RoleToken.SECURITY_ADMIN, RoleToken.OPERATION_ADMIN,
+                RoleToken.ONBOARDING_ADMIN, RoleToken.COMPLIANCE_ADMIN, RoleToken.VIEWER));
+        var controller = new SessionStatusController(sessions, identities, roles, true);
+
+        var permissions = (List<?>) controller.status(request).getBody().get("permissions");
+
+        assertFalse(permissions.contains("Engineering"));
+        assertTrue(permissions.contains("Admin"));
     }
 
     @Test

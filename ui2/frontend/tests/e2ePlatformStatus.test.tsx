@@ -4,6 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { m3Theme } from "../src/theme/m3Theme";
 import { PlatformHealthIndicator } from "../src/shell/PlatformHealthIndicator";
 import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
+import { SessionContext } from "../src/auth/SessionContext";
 import * as api from "../src/auth/adminApi";
 import type { PodsView, SecurityScanSummaryView, StorageView } from "../src/auth/adminApi";
 import {
@@ -94,15 +95,21 @@ function snapshotDom(): PlatformStatusSnapshot {
   return { hasPanel: Boolean(panel), hasStorageSection, servicePodsHeading, observedUnknown, indicator, summary, alerts };
 }
 
+// The nightly end-to-end run signs in as the aiview persona, the only one that sees the engineering surfaces (the CI scan
+// card, PO 2026-12-07); the page is rendered here with that persona's Engineering plane.
+const AIVIEW = { displayName: "aiview", roleTokens: [], permissions: ["Devices", "Engineering"], canReadAdministration: false, onSignOut: () => {} };
+
 function renderPlatformStatusPage() {
   return render(
     <ThemeProvider theme={m3Theme}>
-      <header><PlatformHealthIndicator session={SESSION} /></header>
-      <main>
-        <section aria-label="Platform status">
-          <SystemStatusPanel />
-        </section>
-      </main>
+      <SessionContext.Provider value={AIVIEW}>
+        <header><PlatformHealthIndicator session={SESSION} /></header>
+        <main>
+          <section aria-label="Platform status">
+            <SystemStatusPanel />
+          </section>
+        </main>
+      </SessionContext.Provider>
     </ThemeProvider>,
   );
 }

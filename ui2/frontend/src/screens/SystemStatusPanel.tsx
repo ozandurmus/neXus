@@ -23,6 +23,7 @@ import { m3 } from "../theme/m3Theme";
 import { getSystemPods, getSystemStorage, type PodStatusView, type PodsView, type StorageView } from "../auth/adminApi";
 import { SecurityScanCard } from "./SecurityScanCard";
 import { failedLatestRuns, platformHealth, podRoles, type PodRole } from "../shell/PlatformHealthIndicator";
+import { useEngineeringSurfaces } from "../shell/actionAccess";
 
 export function formatBytes(value: number | null | undefined): string {
   if (value === null || value === undefined) return "—";
@@ -74,6 +75,9 @@ function stateTone(p: PodStatusView, role: PodRole | undefined, failedLatest: Re
 }
 
 export function SystemStatusPanel() {
+  // Engineering surfaces (PO 2026-12-07): the CI scan card, the scheduled and one-off pods and the failed-run notes are for
+  // the aiview persona alone. The server also sends a customer role only the long-running service pods.
+  const engineering = useEngineeringSurfaces();
   const [observedAt, setObservedAt] = useState<string | null>(null);
   const [pods, setPods] = useState<PodsView | null>(null);
   const [storage, setStorage] = useState<StorageView | null>(null);
@@ -99,7 +103,8 @@ export function SystemStatusPanel() {
   </Stack>;
 
   const roles = podRoles(pods.pods);
-  const failedLatest = new Set(failedLatestRuns(pods.pods, roles).map((run) => run.job));
+  const failedRuns = engineering ? failedLatestRuns(pods.pods, roles) : [];
+  const failedLatest = new Set(failedRuns.map((run) => run.job));
   const health = platformHealth({ pods });
   const oneOff = pods.pods.filter((p) => roles.get(p.name)?.kind === "one-off").length;
   const backupStored = storage.backups.reduce((s, r) => s + r.stored_bytes, 0);
@@ -116,7 +121,7 @@ export function SystemStatusPanel() {
           {`Disk ${disk.level === "critical" ? "critical" : "warning"}: ${fullVolumes.map((v) => `${v.name} ${v.used_percent}% used (${v.level})`).join(", ")}. Thresholds: warning ${disk.thresholds.warning_percent}%, critical ${disk.thresholds.critical_percent}%.`}
         </Alert>
       )}
-      <SecurityScanCard />
+      {engineering && <SecurityScanCard />}
       <Card sx={{ p: 2, boxShadow: "none", borderRadius: "10px", bgcolor: m3.scLowest, border: `1px solid ${m3.outlineVar}` }}>
         <Typography variant="overline" sx={{ color: m3.onSurfaceVar }}>Storage</Typography>
         <Typography variant="h6" sx={{ fontWeight: 600, mt: -0.5, mb: 1.5 }}>What the evidence takes</Typography>
@@ -199,8 +204,11 @@ export function SystemStatusPanel() {
           <Box data-testid="platform-health-summary" sx={{ display: "flex", gap: 1, alignItems: "center", flexWrap: "wrap", mb: 1 }}>
             <StatusChip tone={health.state === "ok" ? "ok" : "bad"} label={`${PRODUCT_NAME} ${health.state === "ok" ? "OK" : health.state}`} dense />
             <Typography variant="body2">{health.reason}</Typography>
-            {oneOff > 0 && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
-              {oneOff} one-off job {oneOff === 1 ? "pod is" : "pods are"} listed below; one-off jobs and older scheduled runs do not change the status.
+            {engineering && oneOff > 0 && <Typography variant="body2" sx={{ color: m3.onSurfaceVar }}>
+              {oneOff} one-off job {oneOff === 1 ? "pod is" : "pods are"} listed below; one-off jobs and scheduled runs do not change the status.
+            </Typography>}
+            {engineering && failedRuns.length > 0 && <Typography variant="body2" data-testid="failed-scheduled-runs" sx={{ color: m3.onSurfaceVar }}>
+              {`The latest scheduled run of ${failedRuns[0].cronJob} failed (${failedRuns[0].job})${failedRuns.length > 1 ? ` and ${failedRuns.length - 1} other${failedRuns.length > 2 ? "s" : ""}` : ""}; this does not change the status.`}
             </Typography>}
           </Box>
         )}

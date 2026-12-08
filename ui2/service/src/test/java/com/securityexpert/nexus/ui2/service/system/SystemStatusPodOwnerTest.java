@@ -44,4 +44,29 @@ class SystemStatusPodOwnerTest {
         assertNull(row.get("owner_name"));
         assertNull(row.get("created_at"));
     }
+
+    @Test
+    void aCustomerViewKeepsOnlyTheLongRunningServicePods() {
+        java.util.List<Map<String, Object>> pods = new java.util.ArrayList<>();
+        for (String kind : new String[] {"ReplicaSet", "StatefulSet", "DaemonSet", "Job"}) {
+            Map<String, Object> pod = new java.util.LinkedHashMap<>();
+            pod.put("name", kind.toLowerCase(java.util.Locale.ROOT) + "-pod");
+            pod.put("owner_kind", kind);
+            pods.add(pod);
+        }
+        Map<String, Object> bare = new java.util.LinkedHashMap<>();
+        bare.put("name", "bare-pod");
+        bare.put("owner_kind", null);
+        pods.add(bare);
+        Map<String, Object> body = new java.util.LinkedHashMap<>();
+        body.put("available", true);
+        body.put("pods", pods);
+
+        Map<String, Object> view = SystemStatusService.serviceView(body);
+
+        assertEquals(java.util.List.of("replicaset-pod", "statefulset-pod", "daemonset-pod"),
+            ((java.util.List<?>) view.get("pods")).stream().map(p -> ((Map<?, ?>) p).get("name")).toList());
+        assertEquals(5, pods.size(), "the shared snapshot body is not changed");
+        assertEquals(true, view.get("available"));
+    }
 }

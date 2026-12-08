@@ -106,10 +106,17 @@ const NO_SYSTEM_STATUS = {
   "/api/v2/system/storage": { status: 503, body: { code: "SYSTEM_STATUS_READ_FAILED", message: "The system status read failed." } },
 };
 
-/** Renders the screen as the shell does after a click in the navigation: the page is named by the address. */
-function renderAt(query: string, node: React.ReactElement = <AdministrationScreen />) {
+/** The aiview persona's grants: every product plane plus Engineering (the server adds the last for replay_viewer alone). */
+const AIVIEW_PLANES = ["Devices", "Config", "Compliance", "Operations", "Admin", "Engineering"];
+
+/**
+ * Renders the screen as the shell does after a click in the navigation: the page is named by the address. By default as
+ * the aiview persona, which may open the Delivery plan; `planes` replaces the plane list (a customer role has no Engineering).
+ */
+function renderAt(query: string, node: React.ReactElement = <AdministrationScreen />, planes: readonly string[] = AIVIEW_PLANES) {
   window.history.replaceState(null, "", `/?screen=administration${query ? `&${query}` : ""}`);
-  return render(withTheme(node));
+  return render(withTheme(<SessionContext.Provider value={{ displayName: "Synthetic aiview", roleTokens: [], canReadAdministration: true,
+    permissions: planes, onSignOut: () => {} }}>{node}</SessionContext.Provider>));
 }
 
 function credential(kind: "ssh_password" | "ssh_private_key" | "api_password") {
@@ -303,7 +310,7 @@ describe("AdministrationScreen tabs", () => {
   it.each(Object.entries(LEGACY_ADMIN_TABS))("keeps the former address tab=%s: it lands on its page with that tab open", (slug, home) => {
     vi.stubGlobal("fetch", routedFetch({ ...NO_DEVICES, ...EMPTY_PROJECT_PLAN }));
     renderAt(`tab=${slug}`);
-    const resolved = resolveAdminRoute(slug, null);
+    const resolved = resolveAdminRoute(slug, null, true);
     expect(resolved.page.slug).toBe(home.group);
     expect(screen.getByRole("heading", { level: 2, name: resolved.page.label })).toBeInTheDocument();
     const label = resolved.page.sections.find(s => s.slug === home.section)!.label;
@@ -315,7 +322,10 @@ describe("AdministrationScreen tabs", () => {
     expect(resolveAdminRoute("ssh-trust", null)).toMatchObject({ page: { slug: "registry" }, section: "ssh-trust" });
     expect(resolveAdminRoute("sessions", null)).toMatchObject({ page: { slug: "access" }, section: "sessions" });
     expect(resolveAdminRoute("system-logs", null)).toMatchObject({ page: { slug: "platform" }, section: "system-logs" });
-    expect(resolveAdminRoute("delivery-plan", null)).toMatchObject({ page: { slug: "product" } });
+    expect(resolveAdminRoute("delivery-plan", null, true)).toMatchObject({ page: { slug: "product" } });
+    // An engineering page is not there for a session without the grant: its address lands on the default page.
+    expect(resolveAdminRoute("delivery-plan", null)).toMatchObject({ page: { slug: "registry" }, section: null });
+    expect(resolveAdminRoute("product", null)).toMatchObject({ page: { slug: "registry" }, section: null });
     expect(resolveAdminRoute("audit", "audit-logs")).toMatchObject({ page: { slug: "audit" }, section: "audit-logs" });
     expect(resolveAdminRoute(null, null).page.slug).toBe("registry");
   });
@@ -332,6 +342,16 @@ describe("AdministrationScreen tabs", () => {
     renderAt("tab=product");
     await waitFor(() => expect(screen.getByText("No project-plan source is configured.")).toBeInTheDocument());
     expect(screen.queryByText("Declared roadmap completion")).toBeNull();
+  });
+
+  it("a customer session neither lists nor opens the Delivery plan, and never reads the project plan (PO 2026-12-07)", async () => {
+    const fetchMock = routedFetch({ ...NO_DEVICES, ...EMPTY_PROJECT_PLAN });
+    vi.stubGlobal("fetch", fetchMock);
+    renderAt("tab=product", <AdministrationScreen />, ["Devices", "Config", "Compliance", "Operations", "Admin"]);
+    expect(screen.getByRole("heading", { level: 2, name: "Device registry" })).toBeInTheDocument();
+    expect(screen.queryByText("Declared roadmap completion")).toBeNull();
+    await waitFor(() => expect(screen.getByText("Device registry · 0 entries")).toBeInTheDocument());
+    expect(fetchMock.mock.calls.map(([input]) => String(input)).filter((url) => url.includes("project-plan"))).toEqual([]);
   });
 
   it("defaults to the Device management tab, empty", async () => {

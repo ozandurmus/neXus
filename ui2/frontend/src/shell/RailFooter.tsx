@@ -17,6 +17,7 @@ import { listNotifications, getProjectPlan, responsesAreMasked } from "../auth/a
 import { primaryRoleLabel, roleTokenLabel } from "./roleLabel";
 import { PlatformHealthIndicator } from "./PlatformHealthIndicator";
 import { useLocationSearch } from "./urlParams";
+import { useEngineeringSurfaces } from "./actionAccess";
 
 /**
  * The rail footer (FABLE_SHELL_REDESIGN_2026_12_05.md): everything the top app bar used to carry, pinned under the menu.
@@ -102,6 +103,8 @@ function AccountMenu({ initials, displayName, roles, onSignOut, compact }: {
 }) {
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const { mode, setMode } = useDisplayMode();
+  // The build stamp comes from the Delivery plan read, an engineering surface the server refuses to every customer role (PO 2026-12-07).
+  const engineering = useEngineeringSurfaces();
   const search = useLocationSearch();
   const wallHref = (() => {
     const p = new URLSearchParams(search);
@@ -141,7 +144,7 @@ function AccountMenu({ initials, displayName, roles, onSignOut, compact }: {
           <Tooltip title="Every time on every screen is Turkey time (Europe/Istanbul). Hover a time for the UTC value; exports carry UTC.">
             <Typography variant="caption" sx={{ color: m3.onSurfaceVar, width: "fit-content" }}>Times in {DISPLAY_TZ_LABEL}</Typography>
           </Tooltip>
-          {anchor && <Box sx={{ display: "inline-flex" }}><BuildBadge /></Box>}
+          {anchor && engineering && <Box sx={{ display: "inline-flex" }}><BuildBadge /></Box>}
         </Box>
         <Box sx={{ borderTop: `1px solid ${m3.outlineVar}`, mt: 0.5, pt: 0.5, display: "flex", flexDirection: "column" }}>
           <MenuItem aria-label={mode === "dark" ? "Switch to light mode" : "Switch to dark mode"} onClick={() => { setAnchor(null); setMode(mode === "dark" ? "light" : "dark"); }}

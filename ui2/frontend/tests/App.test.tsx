@@ -109,7 +109,9 @@ describe("the UI 2.0 shell navigation", () => {
       fireEvent.click(within(drawer).getByRole("button", { name: entry.label }));
       collect();
     }
-    expect(NAV_LEAVES.map((l) => [l.label, seen.get(l.label)])).toEqual(NAV_LEAVES.map((l) => [l.label, l.href]));
+    // The Delivery plan is an engineering surface: a session without the Engineering plane does not list it.
+    const listed = NAV_LEAVES.filter((l) => !l.engineeringOnly);
+    expect(listed.map((l) => [l.label, seen.get(l.label)])).toEqual(listed.map((l) => [l.label, l.href]));
     fireEvent.click(within(drawer).getByRole("button", { name: "Close navigation" }));
     expect(screen.getByRole("navigation", { name: "Primary" })).toBeInTheDocument();
   });

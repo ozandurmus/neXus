@@ -2,8 +2,9 @@ import { render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { SystemStatusPanel } from "../src/screens/SystemStatusPanel";
 import * as api from "../src/auth/adminApi";
+import { SessionContext } from "../src/auth/SessionContext";
 
-vi.mock("../src/auth/adminApi", () => ({ getSystemPods: vi.fn(), getSystemStorage: vi.fn() }));
+vi.mock("../src/auth/adminApi", () => ({ getSystemPods: vi.fn(), getSystemStorage: vi.fn(), getSecurityScanSummary: vi.fn() }));
 afterEach(() => vi.resetAllMocks());
 
 it("warns once per owner role and includes quarantined task leases", async () => {
@@ -32,7 +33,10 @@ it("warns once per owner role and includes quarantined task leases", async () =>
   expect(screen.getAllByRole("alert")).toHaveLength(3);
 });
 
-it("explains the top-bar light and lists one-off jobs and older scheduled runs without counting them (2026-11-14)", async () => {
+const AIVIEW = { displayName: "aiview", roleTokens: [], permissions: ["Devices", "Engineering"], canReadAdministration: false, onSignOut: () => {} };
+const CUSTOMER = { ...AIVIEW, displayName: "operator", permissions: ["Devices", "Admin"] };
+
+it("explains the top-bar light and lists one-off jobs and scheduled runs without counting them, for the aiview persona (2026-11-14, 2026-12-07)", async () => {
   const base = { ready: "0/1", restarts: 0, started_at: null, image_digest: null, cpu_millicores: null, cpu_limit_millicores: null, memory_bytes: null, memory_limit_bytes: null };
   vi.mocked(api.getSystemPods).mockResolvedValue({
     available: true, read_at: "2026-11-14T09:00:00Z", quarantined_by_role: [], pods: [
@@ -46,11 +50,11 @@ it("explains the top-bar light and lists one-off jobs and older scheduled runs w
     read_at: "2026-11-14T09:00:00Z", backups: [], top_devices: [], database_bytes: 0,
     configuration: { stored_bytes: 0, artefacts: 0, text_in_database_bytes: 0 }, artefact_volume: {},
   });
-  render(<SystemStatusPanel />);
+  render(<SessionContext.Provider value={AIVIEW}><SystemStatusPanel /></SessionContext.Provider>);
   const summary = await screen.findByTestId("platform-health-summary");
   expect(summary).toHaveTextContent("Overwatch OK");
   expect(summary).toHaveTextContent("All 1 service pod running and ready.");
-  expect(summary).toHaveTextContent("1 one-off job pod is listed below; one-off jobs and older scheduled runs do not change the status.");
+  expect(summary).toHaveTextContent("1 one-off job pod is listed below; one-off jobs and scheduled runs do not change the status.");
   // No error alert for a status that is fine (the e2e safety check fails closed on warning and error alerts).
   expect(screen.queryAllByRole("alert")).toHaveLength(0);
   screen.getByRole("button", { name: "Show service pods (4)" }).click();
@@ -58,6 +62,41 @@ it("explains the top-bar light and lists one-off jobs and older scheduled runs w
   expect(screen.getByText("nightly-check, latest run")).toBeInTheDocument();
   expect(screen.getByText("One-off job")).toBeInTheDocument();
   expect(screen.getByText("Service")).toBeInTheDocument();
+});
+
+it("keeps a failed CI or end-to-end run out of the status: the badge stays OK, the aiview persona is told in a note, a customer never sees the run (PO 2026-12-07)", async () => {
+  const base = { ready: "0/1", restarts: 0, started_at: null, image_digest: null, cpu_millicores: null, cpu_limit_millicores: null, memory_bytes: null, memory_limit_bytes: null };
+  const e2e = { ...base, name: "ui2-e2e-29910180-x", component: "e2e", phase: "Failed", state: "Failed", owner_kind: "Job", owner_name: "ui2-e2e-29910180", created_at: "2026-11-13T23:00:01Z" };
+  const service = { ...base, name: "svc-a-x", component: "svc", phase: "Running", state: "Running", ready: "1/1", owner_kind: "ReplicaSet", owner_name: "svc-a", created_at: "2026-11-13T18:00:00Z" };
+  const storage = { read_at: "2026-11-14T09:00:00Z", backups: [], top_devices: [], database_bytes: 0, configuration: { stored_bytes: 0, artefacts: 0, text_in_database_bytes: 0 }, artefact_volume: {} };
+
+  // aiview: the server sends every pod; the run is listed and named in a note, and the light does not move.
+  vi.mocked(api.getSystemPods).mockResolvedValue({ available: true, read_at: "2026-11-14T09:00:00Z", quarantined_by_role: [], pods: [service, e2e] });
+  vi.mocked(api.getSystemStorage).mockResolvedValue(storage);
+  const aiview = render(<SessionContext.Provider value={AIVIEW}><SystemStatusPanel /></SessionContext.Provider>);
+  const summary = await screen.findByTestId("platform-health-summary");
+  expect(summary).toHaveTextContent("Overwatch OK");
+  expect(summary).not.toHaveTextContent("degraded");
+  expect(screen.getByTestId("failed-scheduled-runs")).toHaveTextContent("The latest scheduled run of ui2-e2e failed (ui2-e2e-29910180); this does not change the status.");
+  aiview.unmount();
+
+  // A customer role: the server sends the service pods only; no engineering note, no one-off line, no scan card.
+  vi.mocked(api.getSystemPods).mockResolvedValue({ available: true, read_at: "2026-11-14T09:00:00Z", quarantined_by_role: [], pods: [service] });
+  render(<SessionContext.Provider value={CUSTOMER}><SystemStatusPanel /></SessionContext.Provider>);
+  const customer = await screen.findByTestId("platform-health-summary");
+  expect(customer).toHaveTextContent("Overwatch OK");
+  expect(customer).toHaveTextContent("All 1 service pod running and ready.");
+  expect(screen.queryByTestId("failed-scheduled-runs")).toBeNull();
+  expect(screen.queryByText(/Security scans/i)).toBeNull();
+  expect(screen.queryByText(/ui2-e2e/)).toBeNull();
+});
+
+it("does not even try to read the scan summary for a customer role", async () => {
+  vi.mocked(api.getSystemPods).mockResolvedValue({ available: true, read_at: "2026-11-14T09:00:00Z", quarantined_by_role: [], pods: [] });
+  vi.mocked(api.getSystemStorage).mockResolvedValue({ read_at: "2026-11-14T09:00:00Z", backups: [], top_devices: [], database_bytes: 0, configuration: { stored_bytes: 0, artefacts: 0, text_in_database_bytes: 0 }, artefact_volume: {} });
+  render(<SessionContext.Provider value={CUSTOMER}><SystemStatusPanel /></SessionContext.Provider>);
+  await screen.findByText("What the evidence takes");
+  expect(api.getSecurityScanSummary).not.toHaveBeenCalled();
 });
 
 const emptyStorage = {
