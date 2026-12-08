@@ -165,8 +165,17 @@ public final class RouteActionGate {
 
     /** The route key ({@code "METHOD /path"}, wildcards as written in the route maps) the request resolves to, or {@code null}. */
     String routeKeyFor(String method, String servletPath) {
+        return resolveRouteKey(actionIdByRoute.keySet(), method, servletPath);
+    }
+
+    /**
+     * The route key for a request over any set of route keys: the exact route, then one wildcarded segment at a time, last segment
+     * inward. Shared by the gate and by {@link AuditRequestContextFilter}, so the module tag of an audit row and the action of its
+     * decision always come from the same route.
+     */
+    static String resolveRouteKey(java.util.Collection<String> routeKeys, String method, String servletPath) {
         String exact = method + " " + servletPath;
-        if (actionIdByRoute.containsKey(exact)) {
+        if (routeKeys.contains(exact)) {
             return exact;
         }
         String[] segments = servletPath.split("/", -1);
@@ -177,7 +186,7 @@ public final class RouteActionGate {
             String[] wildcarded = segments.clone();
             wildcarded[i] = "*";
             String candidate = method + " " + String.join("/", wildcarded);
-            if (actionIdByRoute.containsKey(candidate)) {
+            if (routeKeys.contains(candidate)) {
                 return candidate;
             }
         }

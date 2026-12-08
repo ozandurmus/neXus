@@ -235,7 +235,7 @@ public final class SessionStatusController {
         body.put("entitled_modules", entitledModules);
         body.put("can_read_reports", canReadReports);
         body.put("can_view_engineering_surfaces", canViewEngineeringSurfaces);
-        body.put("permissions", new java.util.ArrayList<>(planes));
+        body.put("permissions", orderedPlanes(planes));
         return ResponseEntity.ok()
                 .cacheControl(org.springframework.http.CacheControl.noStore())
                 .body(body);
@@ -265,6 +265,29 @@ public final class SessionStatusController {
                 }
             }
         }
+    }
+
+    /**
+     * The order the plane list has always been answered in. {@code PLANE_ANCHOR_ACTIONS} is an immutable map whose iteration
+     * order differs from one JVM run to the next, so the answer is put in this fixed order instead (the HTTP surface golden
+     * pins it); a plane a custom role adds that is not listed here follows, in the order it was added.
+     */
+    private static final List<String> PLANE_ORDER = List.of("Policy", "Devices", "Config", "Compliance", "PacketAnalysis",
+            "Sanitizer", "Operations", "Admin", "Engineering");
+
+    private static List<String> orderedPlanes(java.util.Set<String> planes) {
+        List<String> ordered = new java.util.ArrayList<>();
+        for (String plane : PLANE_ORDER) {
+            if (planes.contains(plane)) {
+                ordered.add(plane);
+            }
+        }
+        for (String plane : planes) {
+            if (!PLANE_ORDER.contains(plane)) {
+                ordered.add(plane);
+            }
+        }
+        return ordered;
     }
 
     private java.util.Set<String> admittedRoles(String actionId) {

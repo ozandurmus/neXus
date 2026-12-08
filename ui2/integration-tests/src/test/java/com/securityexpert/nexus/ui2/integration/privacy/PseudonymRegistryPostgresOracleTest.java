@@ -20,6 +20,7 @@ import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -120,7 +121,17 @@ class PseudonymRegistryPostgresOracleTest {
                         return null;
                     }));
                 }
-                for (Future<?> future : futures) future.get(120, TimeUnit.SECONDS); // (b) no call throws
+                for (Future<?> future : futures) {
+                    try {
+                        future.get(120, TimeUnit.SECONDS); // (b) no call throws
+                    } catch (ExecutionException e) {
+                        // Surface the worker's own exception, so a failure on a loaded host names its real type (a bare
+                        // ExecutionException hides it in the test-run summary).
+                        if (e.getCause() instanceof RuntimeException cause) throw cause;
+                        if (e.getCause() instanceof Error cause) throw cause;
+                        throw e;
+                    }
+                }
             } finally {
                 pool.shutdownNow();
                 assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
