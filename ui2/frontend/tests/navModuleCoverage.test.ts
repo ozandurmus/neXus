@@ -112,6 +112,7 @@ const ADMIN_SECTION_OWNER_REGISTRY: ReadonlyArray<readonly [string, ProductModul
   ["access:ldap-settings", "shell"],
   ["access:saml-settings", "shell"],
   ["access:local-sign-in", "shell"],
+  ["access:password-policy", "shell"],
   ["scheduled-jobs:scheduled-jobs", "shell"],
   ["platform:notifications", "shell"],
   ["platform:system-logs", "shell"],

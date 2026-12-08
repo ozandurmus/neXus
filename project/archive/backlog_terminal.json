@@ -557,9 +557,9 @@
       "status": "done",
       "priority": "P1",
       "target": "PO priority 3 (2026-11-30 23:25); same pattern as the rules CSV export",
-        "note": ""
-      },
-      {
+      "note": ""
+    },
+    {
       "id": "overview_attention__failover_incident_and_ended_schedule",
       "category": "policy",
       "title": "Home attention list: open failover incident row and ended-schedule rules row - done when both rows read their stored sources and open the screen that fixes them",
@@ -575,6 +575,15 @@
       "status": "done",
       "priority": "P1",
       "target": "docs/design/POLICY_SCHEDULE_OBJECTS_ASA_FORTIGATE_CONTRACT_2026_11_30.md section 3.4; PO 2026-12-01 decisions 8 and 10",
+      "note": ""
+    },
+    {
+      "id": "local_password_policy__screen_and_cli",
+      "category": "security",
+      "title": "Administration Password policy screen and CLI for the configurable local password policy - done when the screen reads and saves it and local-password-policy shows it",
+      "status": "done",
+      "priority": "P2",
+      "target": "docs/history/backlog/ui2_password_policy_configurable.md; GET/PUT /api/v2/config/local-password-policy shipped (V223)",
       "note": ""
     }
   ]

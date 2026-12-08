@@ -32,7 +32,7 @@ export const TAB_COVERAGE: readonly TabCoverageRow[] = [
   { screen: "packet_analysis", tabList: "Forensic tools sections", labels: ["Packet analysis", "Data sanitizer"], alsoScreens: ["sanitizer"] },
   { screen: "administration", tabList: "Device registry sections", labels: ["Device management", "Inventory exclusions", "Credentials", "SNMP polling", "SSH trust"],
     href: "/admin/registry", query: "screen=administration&tab=registry", heading: "Device registry" },
-  { screen: "administration", tabList: "Access and identity sections", labels: ["Local identities", "Sessions", "Roles and permissions", "LDAP settings", "SAML sign-in", "Local sign-in"],
+  { screen: "administration", tabList: "Access and identity sections", labels: ["Local identities", "Sessions", "Roles and permissions", "LDAP settings", "SAML sign-in", "Local sign-in", "Password policy"],
     href: "/admin/access", query: "screen=administration&tab=access", heading: "Access and identity" },
   { screen: "administration", tabList: "Notifications and logging sections", labels: ["Notifications", "Log collection", "Change tracking", "Policy schedules", "Home attention", "Template catalog", "Log detection pipeline", "Rare log events", "Fleet log findings"],
     href: "/admin/platform", query: "screen=administration&tab=platform", heading: "Notifications and logging" },
