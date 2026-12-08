@@ -28,6 +28,7 @@ include(
     "worker",
     "worker-core",
     "worker-backup",
+    "worker-compliance",
     "worker-configuration",
     "worker-devices",
     "worker-policy",

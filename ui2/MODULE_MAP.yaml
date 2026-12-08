@@ -49,7 +49,7 @@ shared_suffixes: [build.gradle.kts, gradle.lockfile]
 
 modules:
   policy:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [policy]
     ui_bundle: true
     shared: false
@@ -66,7 +66,7 @@ modules:
       - "/api/v2/path-analysis"
       - "/api/v2/topology"
   backup:
-    gradle_tests: [":service:test", ":worker-backup:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    gradle_tests: [":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [backup, worker]
     ui_bundle: true
     shared: false
@@ -83,7 +83,7 @@ modules:
       - "/devices/*/backup-baseline"
       - "/devices/*/secrets"
   devices:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
@@ -101,7 +101,7 @@ modules:
       - "/api/v2/ssh-trust"
       - "/credentials"
   configuration:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [configuration, worker]
     ui_bundle: true
     shared: false
@@ -116,7 +116,7 @@ modules:
       - "/devices/configuration"
       - "/clusters/*/member-diff"
   compliance:
-    gradle_tests: [":service:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":architecture-tests:test"]
+    gradle_tests: [":service:test", ":worker-compliance:test", ":app:test", ":architecture-tests:test"]
     deploy_targets: [compliance]
     ui_bundle: true
     shared: false
@@ -129,7 +129,7 @@ modules:
       - "/api/v2/compliance"
       - "/devices/*/compliance"
   operations:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test"]
     deploy_targets: [worker]
     ui_bundle: true
     shared: false
@@ -157,7 +157,7 @@ modules:
       - "/api/v2/config/system-logs"
       - "/api/v2/config/snmp-polling"
   tools:
-    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":packet-analysis:test"]
+    gradle_tests: [":persistence:test", ":job-engine:test", ":service:test", ":worker-core:test", ":worker-backup:test", ":worker-compliance:test", ":worker-configuration:test", ":worker-devices:test", ":worker-policy:test", ":worker-operations:test", ":app:test", ":scheduler:test", ":cli:test", ":architecture-tests:test", ":sanitizer:test", ":packet-analysis:test"]
     deploy_targets: [packet-analysis]
     ui_bundle: true
     shared: false
@@ -225,6 +225,16 @@ paths:
   - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/PolicyOpsCli.java, module: policy, deploy_targets: [service]}
   - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/ZonesMatrixCli.java, module: policy, deploy_targets: [service]}
   - {prefix: ui2/cli/src/main/java/com/securityexpert/nexus/ui2/cli/CutoverCli.java, module: policy, deploy_targets: [service]}
+  # Step 3: each module's API client (src/modules/<m>/api.ts) belongs to the module, so a change there scopes vitest
+  # to the tests that import it (pretest_scope.py `frontend_related`). platform-shared's client stays platform-owned.
+  - {prefix: ui2/frontend/src/modules/policy/, module: policy}
+  - {prefix: ui2/frontend/src/modules/backup/, module: backup}
+  - {prefix: ui2/frontend/src/modules/devices/, module: devices}
+  - {prefix: ui2/frontend/src/modules/configuration/, module: configuration}
+  - {prefix: ui2/frontend/src/modules/compliance/, module: compliance}
+  - {prefix: ui2/frontend/src/modules/operations/, module: operations}
+  - {prefix: ui2/frontend/src/modules/tools/, module: tools}
+
   - {prefix: ui2/frontend/src/screens/Policy, module: policy}
   - {prefix: ui2/frontend/src/screens/policy, module: policy}
   - {prefix: ui2/frontend/src/screens/RuleUsage, module: policy}
@@ -236,9 +246,12 @@ paths:
   - {prefix: ui2/frontend/src/screens/change, module: policy}
 
   # ---- backup ------------------------------------------------------------------------------------------------------
-  # The general worker uses the backup plans and executors (inventory, discovery, failover, support bundles, static
-  # routes, configuration collection): consumers devices, operations and configuration.
-  - {gradle: worker-backup, package: worker/backup/, module: backup, contract: [backup, devices, operations, configuration]}
+  # Step 3 (2026-12-08): the worker modules are a star (every worker-<unit> depends on worker-core only). The backup plans and
+  # executors the general worker also uses (inventory, discovery, failover, support bundles, static routes, configuration
+  # collection) moved into worker-core, still package worker/backup/: consumers devices, operations and configuration.
+  # worker-backup keeps the rest (the vendor backup executors only the backup role runs).
+  - {gradle: worker-core, package: worker/backup/, module: backup, contract: [backup, devices, operations, configuration]}
+  - {gradle: worker-backup, package: worker/backup/, module: backup}
   - {gradle: service, package: service/device/backup/, module: backup}
   - {prefix: ui2/frontend/src/screens/Backup, module: backup}
   - {prefix: ui2/frontend/src/screens/backup, module: backup}
@@ -246,6 +259,15 @@ paths:
   # ---- devices (inventory, discovery, enrollment, lifecycle) ------------------------------------------------------
   - {gradle: worker-devices, package: worker/inventory/, module: devices}
   - {gradle: worker-devices, package: worker/discovery/, module: devices}
+  # Step 3: the parsers and command lists the failover, static route and policy collectors also use moved into worker-core
+  # (same packages): consumers operations (inventory parsers) and policy (discovery command lists). The other classes of
+  # worker-core's worker/inventory/ are shared (no rule: full suite).
+  - {gradle: worker-core, package: worker/inventory/ParsedRoute.java, module: devices, contract: [devices, operations]}
+  - {gradle: worker-core, package: worker/inventory/cp/, module: devices, contract: [devices, operations]}
+  - {gradle: worker-core, package: worker/inventory/pan/PaloAltoHaStateParser.java, module: devices, contract: [devices, operations]}
+  - {gradle: worker-core, package: worker/inventory/pan/PaloAltoRouteParser.java, module: devices, contract: [devices, operations]}
+  - {gradle: worker-core, package: worker/inventory/policy/, module: devices, contract: [devices, operations]}
+  - {gradle: worker-core, package: worker/discovery/, module: devices, contract: [devices, policy]}
   # Read by the policy collector (worker/policy): producer devices, consumer policy.
   - {gradle: persistence, package: persistence/discovery/, module: devices, contract: [devices, policy]}
   - {gradle: persistence, package: persistence/lifecycle/, module: devices}
@@ -259,14 +281,17 @@ paths:
 
   # ---- configuration -----------------------------------------------------------------------------------------------
   # The compliance evaluator and the inventory collector parse with these classes: consumers compliance and devices.
-  - {gradle: worker-configuration, package: worker/configuration/, module: configuration, contract: [configuration, compliance, devices]}
+  # Step 3: those parsing classes moved into worker-core (same packages), so worker-configuration no longer has a consumer.
+  - {gradle: worker-core, package: worker/configuration/, module: configuration, contract: [configuration, compliance, devices]}
+  - {gradle: worker-configuration, package: worker/configuration/, module: configuration}
   - {gradle: persistence, package: persistence/device/configuration/, module: configuration, contract: [configuration, devices]}
   - {gradle: service, package: service/device/configuration/, module: configuration}
   - {prefix: ui2/frontend/src/screens/Configuration, module: configuration}
   - {prefix: ui2/frontend/src/screens/configuration, module: configuration}
 
   # ---- compliance --------------------------------------------------------------------------------------------------
-  - {gradle: worker-configuration, package: worker/compliance/, module: compliance}
+  # Step 3: its own Gradle module, worker-compliance (depends on worker-core only).
+  - {gradle: worker-compliance, package: worker/compliance/, module: compliance}
   - {gradle: service, package: service/compliance/, module: compliance}
   - {prefix: ui2/frontend/src/screens/Compliance, module: compliance}
   - {prefix: ui2/frontend/src/screens/compliance, module: compliance}
@@ -275,14 +300,11 @@ paths:
   - {gradle: worker-operations, package: worker/failover/, module: operations}
   - {gradle: worker-operations, package: worker/diagnostic/, module: operations}
   # Module step 2: the Panorama config-log reader and its shapes sit in worker-policy (the Panorama policy collector
-  # uses them; policy cannot depend on operations): operations-owned code that the policy pod runs too.
-  - {gradle: worker-policy, package: worker/diagnostic/PanoramaConfigLogReader.java, module: operations, contract: [operations, policy]}
-  - {gradle: worker-policy, package: worker/diagnostic/PolicyChangeActorResolver.java, module: operations, contract: [operations, policy]}
-  - {gradle: worker-policy, package: worker/diagnostic/PanLogPage.java, module: operations, contract: [operations, policy]}
-  - {gradle: worker-policy, package: worker/diagnostic/PanConfigLogShapes.java, module: operations, contract: [operations, policy]}
-  - {gradle: worker-policy, package: worker/diagnostic/PanLogRedactor.java, module: operations, contract: [operations, policy]}
-  - {gradle: worker-policy, package: worker/diagnostic/PanRuleRef.java, module: operations, contract: [operations, policy]}
-  - {gradle: worker-policy, package: worker/diagnostic/PanLogMeasurementSummary.java, module: operations, contract: [operations, policy]}
+  # uses them; policy cannot depend on operations): operations-owned code that the policy pod runs too. Step 3: the three
+  # classes the operations log collectors also use (PanLogPage, PanLogRedactor, PanLogMeasurementSummary) moved into
+  # worker-core, same package.
+  - {gradle: worker-policy, package: worker/diagnostic/, module: operations, contract: [operations, policy]}
+  - {gradle: worker-core, package: worker/diagnostic/, module: operations, contract: [operations, policy]}
   - {gradle: worker-operations, package: worker/staticroute/, module: operations}
   - {gradle: worker-operations, package: worker/supportbundle/, module: operations}
   - {gradle: worker-operations, package: worker/snmp/, module: operations}

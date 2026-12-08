@@ -1,9 +1,9 @@
 package com.securityexpert.nexus.ui2.worker.diagnostic;
 
-import static com.securityexpert.nexus.ui2.worker.diagnostic.PanSystemLogCollectJobExecutorTest.ACTIVE;
-import static com.securityexpert.nexus.ui2.worker.diagnostic.PanSystemLogCollectJobExecutorTest.ENQUEUED;
-import static com.securityexpert.nexus.ui2.worker.diagnostic.PanSystemLogCollectJobExecutorTest.fin;
-import static com.securityexpert.nexus.ui2.worker.diagnostic.PanSystemLogCollectJobExecutorTest.ts;
+import static com.securityexpert.nexus.ui2.worker.diagnostic.PanLogTestData.ACTIVE;
+import static com.securityexpert.nexus.ui2.worker.diagnostic.PanLogTestData.ENQUEUED;
+import static com.securityexpert.nexus.ui2.worker.diagnostic.PanLogTestData.fin;
+import static com.securityexpert.nexus.ui2.worker.diagnostic.PanLogTestData.ts;
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;

@@ -477,7 +477,7 @@ public final class CpSupportBundleJobExecutor {
     }
 
     private void recordDf(Run run, String text) {
-        run.freeBytes = com.securityexpert.nexus.ui2.worker.backup.BackupCapabilityExecutor.parseDfAvailableBytes(text).orElse(null);
+        run.freeBytes = com.securityexpert.nexus.ui2.worker.backup.DfFreeSpace.parseDfAvailableBytes(text).orElse(null);
         run.dfRead = true;
         run.precheck.put("disk_free_bytes", run.freeBytes);
     }

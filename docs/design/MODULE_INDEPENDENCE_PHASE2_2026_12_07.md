@@ -186,6 +186,27 @@ tagged `every-tab` and `night-batch` tests still run in the nightly full run onl
 still runs the whole quick set (its wrapper takes a fixed argument list and is covered by tests that pin it), and the per-step
 module e2e of `module_deploy.py` is unchanged.
 
+Step 3 as built (lane `q-20261207-1921-G2024-D40-mi2-step3-worker-star-worker-compliance`): the worker Gradle graph is a star.
+Every `worker-<unit>` (`-backup`, `-compliance`, `-configuration`, `-devices`, `-policy`, `-operations`) depends on `worker-core`
+only; `app` still depends on all of them. The cross-module references moved into `worker-core` with their package names
+unchanged (44 classes, found by compiling the star; the 27 references of the baseline were the imports, the rest were same-package and fully qualified references): the backup plans and executors the general worker also calls
+(`worker.backup`: `BackupResult`, `BackupTranscript`, `BackupReadPlan`, the ASA, FortiGate/FortiManager and HTTPS vendor plans and
+executors), the inventory parsers and command lists failover, static route and policy collection read (`worker.inventory`,
+`worker.discovery`), the parsed-configuration types and the Check Point Gaia parser the compliance server needs
+(`worker.configuration.core`, `.cp`), and three Panorama log classes (`worker.diagnostic`). Two small static helpers were
+extracted instead of moving whole executors: `DfFreeSpace` (the `df -P` parser) and `GaiaHostnameLines` (the hostname line tests
+and `parseHostname`); the old methods delegate, so behaviour is unchanged. Their tests moved with them; `inventory.Fixtures` and its
+resources moved to `worker-core` test fixtures, with a shared `PanLogTestData`. `worker-compliance` is a new module (the
+`worker.compliance` package) that depends on `worker-core` only. `ui2/MODULE_MAP.yaml`: the moved packages keep their owner module
+and contract inside `worker-core` (longest prefix beats the shared `ui2/worker-core/`), `compliance` maps to `:worker-compliance`,
+each module's `gradle_tests` follow the star, and each module's `src/modules/<m>/` API client maps to the module.
+`WorkerStarFenceTest` (architecture-tests) fails when a `worker-<unit>` build file references another unit. `pretest_scope.py`
+gained two advisory keys no runner reads yet (the runners are guarded paths of a later lane): `service_test_filters` (`--tests`
+patterns for a service change that sits only in module-owned packages, widened along `ServiceModuleVerticalFenceTest.KNOWN_EDGES`)
+and `frontend_related` (files for `vitest related` when a change sits only in `src/modules/<m>/`). Measure, compliance-only
+evaluator change: Gradle tasks 6 (`:worker-configuration`, `:worker-devices`, `:worker-policy`, `:worker-operations`, `:app`,
+`:architecture-tests`) -> 3 (`:worker-compliance`, `:app`, `:architecture-tests`). A policy-only worker change: 4 -> 3.
+
 ## 5. Product Owner decisions
 
 The Product Owner answered D1-D7 on 2026-12-07. The engineering session received the answer from the PO assistant

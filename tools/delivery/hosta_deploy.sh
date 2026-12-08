@@ -121,6 +121,10 @@ case "$MODULE_E2E" in each|edges|off) ;; *) echo "NEXUS_MODULE_E2E must be each,
 YIELD_WAIT="${NEXUS_YIELD_WAIT_LIMIT_S:-900}"
 case "$YIELD_WAIT" in ''|*[!0-9]*) echo "NEXUS_YIELD_WAIT_LIMIT_S must be a whole number of seconds" >&2; exit 64 ;; esac
 
+# Failure class 40: never start the deploy (its Flyway migrations) while the platform backup's pg_dump holds the database.
+. "$REPO/tools/delivery/ops/platform_backup_wait.sh"
+wait_platform_backup "$HOST"
+
 for m in "${APPLY[@]:-}"; do
   [ -n "$m" ] && scp -q "$m" "$HOST:/tmp/$(basename "$m")"
 done

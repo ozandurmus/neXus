@@ -1,7 +1,6 @@
-// worker-policy: Check Point and Panorama policy collection (package worker.policy, plus the two Panorama log readers it owns). Depends on worker-core and worker-devices.
+// worker-policy: Check Point and Panorama policy collection (package worker.policy, plus the two Panorama log readers it owns). Depends on worker-core only.
 dependencies {
     api(project(":worker-core"))
-    api(project(":worker-devices"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)
     implementation(libs.jackson.databind)

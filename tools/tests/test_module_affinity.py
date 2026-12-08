@@ -20,7 +20,7 @@ import pretest_scope  # noqa: E402
 import standalone_orchestrate as so  # noqa: E402
 
 E2E_DIR = ROOT / "ui2" / "frontend" / "e2e"
-COMPLIANCE = "ui2/worker-configuration/src/main/java/com/securityexpert/nexus/ui2/worker/compliance/Evaluator.java"
+COMPLIANCE = "ui2/worker-compliance/src/main/java/com/securityexpert/nexus/ui2/worker/compliance/Evaluator.java"
 BACKUP = "ui2/frontend/src/screens/BackupScreen.tsx"
 PERSISTENCE = "ui2/persistence/src/main/java/com/securityexpert/nexus/ui2/persistence/Store.java"
 MIGRATION = "ui2/service/src/main/resources/db/migration/V999__synthetic.sql"
@@ -109,7 +109,7 @@ def select(ops, *entries, batch=3, setting=None):
 
 
 def java(name, pkg="worker/compliance"):
-    return {f"ui2/worker-configuration/src/main/java/com/securityexpert/nexus/ui2/{pkg}/{name}.java": "class A {}\n"}
+    return {f"ui2/worker-compliance/src/main/java/com/securityexpert/nexus/ui2/{pkg}/{name}.java": "class A {}\n"}
 
 
 def test_a_compliance_lane_and_a_persistence_lane_ship_in_separate_batches(ops):

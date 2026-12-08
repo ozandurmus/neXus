@@ -1,9 +1,6 @@
-// worker-operations: failover, diagnostic, static route, support bundle, SNMP, path validation, system log, script runner and packet analysis claim loops. Depends on worker-core, -backup, -devices, -policy.
+// worker-operations: failover, diagnostic, static route, support bundle, SNMP, path validation, system log, script runner and packet analysis claim loops. Depends on worker-core only.
 dependencies {
     api(project(":worker-core"))
-    api(project(":worker-backup"))
-    api(project(":worker-devices"))
-    api(project(":worker-policy"))
     implementation(project(":packet-analysis"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)
@@ -12,7 +9,6 @@ dependencies {
     implementation(libs.jackson.databind)
 
     testImplementation(testFixtures(project(":worker-core")))
-    testImplementation(testFixtures(project(":worker-devices")))
     testImplementation(libs.junit.jupiter)
     testImplementation(libs.jooq)
     testImplementation(libs.spring.boot.starter.test)

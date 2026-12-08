@@ -1,7 +1,7 @@
-// worker-configuration: configuration collection and compliance (packages worker.configuration, worker.compliance). Depends on worker-core and worker-backup.
+// worker-configuration: configuration collection (package worker.configuration). Depends on worker-core only (module step 3:
+// the worker modules are a star; the compliance evaluator is its own module, worker-compliance).
 dependencies {
     api(project(":worker-core"))
-    api(project(":worker-backup"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)
     implementation(libs.jackson.databind)
