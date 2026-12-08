@@ -11,7 +11,7 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 import { EmptyPanel } from "../shell/ScreenLayout";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 import { SortHeaderCell, useTableSort, type SortColumn } from "../shell/tableSort";
 import { M3Button, StatusChip } from "../shell/M3Widgets";
 import { plural } from "../shell/plural";
@@ -708,8 +708,8 @@ export function ClusterRoutesTable({
             })}
           </TableBody>
         </Table>
-        <Box component="nav" aria-label="Routes pages" sx={{ display: "flex", px: 1, py: 0.5 }}>
-          <PaginationFooter offset={safePage * ROUTES_PAGE_SIZE} size={ROUTES_PAGE_SIZE} total={displayedRoutes.length} onPage={(offset) => setPage(Math.floor(offset / ROUTES_PAGE_SIZE))} />
+        <Box component="nav" aria-label="Routes pages">
+          <TableFooterBar page={{ offset: safePage * ROUTES_PAGE_SIZE, size: ROUTES_PAGE_SIZE, total: displayedRoutes.length, onPage: (offset) => setPage(Math.floor(offset / ROUTES_PAGE_SIZE)) }} />
         </Box>
         </>
       )}

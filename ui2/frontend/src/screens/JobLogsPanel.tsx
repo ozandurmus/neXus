@@ -19,7 +19,7 @@ import Switch from "@mui/material/Switch";
 import { useSession, type SessionInfo } from "../auth/SessionContext";
 import { formatBytes } from "../shell/bytes";
 import { StatePanel, RestrictedPanel, VendorBadge, isRestricted } from "../shell/States";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
 import { StatusPill } from "../shell/StatusPill";
 import type { Tone } from "../shell/tone";
@@ -1030,11 +1030,9 @@ export function JobLogsPanel({
 
           {/* The one pagination footer (post-release review 2026-10-20, N15): `1–50 of 137 jobs`, Per page, and first/last
               beside previous/next because the history runs to hundreds of pages. */}
-          <Box sx={{ display: "flex" }}>
-            <PaginationFooter offset={(Math.min(pageNumber, pageCount) - 1) * pageSize} size={pageSize} total={page.total} noun="jobs" jump
-              onPage={(offset) => setPageNumber(Math.floor(offset / pageSize) + 1)}
-              sizes={PAGE_SIZES} onSize={(n) => { setPageSize(n); resetToFirstPage(); }} />
-          </Box>
+          <TableFooterBar page={{ offset: (Math.min(pageNumber, pageCount) - 1) * pageSize, size: pageSize, total: page.total, noun: "jobs", jump: true,
+            onPage: (offset) => setPageNumber(Math.floor(offset / pageSize) + 1),
+            sizes: PAGE_SIZES, onSize: (n) => { setPageSize(n); resetToFirstPage(); } }} />
         </>
       )}
       {reconcilingJobId && <JobReconcileDialog jobId={reconcilingJobId} onClose={() => setReconcilingJobId(null)}

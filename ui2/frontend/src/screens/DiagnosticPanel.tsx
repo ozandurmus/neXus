@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Alert, Box, Button, Chip, Divider, List, ListItemButton, ListItemText, ListSubheader,
   Paper, Stack, Step, StepLabel, Stepper, Table, TableBody, TableCell, TableContainer, TableHead,
   TableRow, TextField, Typography } from "@mui/material";
-import { PaginationFooter } from "../shell/DataTable";
+import { TableFooterBar } from "../shell/DataTable";
 import { SortHeaderCell, useServerTableSort } from "../shell/tableSort";
 import { Presented, Stamp } from "../shell/PresentedText";
 import { formatDuration, formatStamp } from "../shell/time";
@@ -264,10 +264,8 @@ export function DiagnosticPanel() {
           </TableRow>)}</TableBody>
         </Table></TableContainer>
         {history.length === 0 && <Typography color="text.secondary" sx={{ p: 2 }}>No diagnostic runs on this page.</Typography>}
-        <Box sx={{ display: "flex", px: 1, py: 0.5 }}>
-          <PaginationFooter offset={page * 50} size={50} total={null} shown={history.length} hasMore={history.length >= 50}
-            onPage={(offset) => { setPage(Math.floor(offset / 50)); setHistory([]); }} />
-        </Box>
+        <TableFooterBar page={{ offset: page * 50, size: 50, total: null, shown: history.length, hasMore: history.length >= 50,
+          onPage: (offset) => { setPage(Math.floor(offset / 50)); setHistory([]); } }} />
       </Paper>
     </>}
   </Box>;
