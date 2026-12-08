@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.Objects;
+import java.util.function.Supplier;
 
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
@@ -18,8 +19,10 @@ import com.securityexpert.nexus.ui2.persistence.rouledger.RouLedgerRepository;
 /**
  * The usage ledger's two housekeeping passes (amendment sections 6.3, 10, 11; step L4): once an hour it folds the daily rows
  * of days past the 35-day correction window into the cumulative rows, then deletes what retention lets go (observed value
- * sets after 90 days; cumulative, coverage, rule and registry rows 400 days after a removal). Thin on purpose: the rules live
- * in {@link RouLedgerRepository}. The ledger day is UTC until the installation setting of D8 exists. The log carries counts
+ * sets after the value-set window, 90 days by default; cumulative, coverage, rule and registry rows after the removal window,
+ * 400 days by default). The two windows are security_admin settings ({@link RouLedgerSettingsService#retention()}, read at the
+ * start of each retention pass; an unreadable setting means the defaults, never a failed pass) and are passed to the repository
+ * with the explicit {@code now} and {@code today}. Thin on purpose: the rules live in {@link RouLedgerRepository}. The ledger day is UTC until the installation setting of D8 exists. The log carries counts
  * and exception class names only, never a scope, rule key, object id or gateway value.
  * {@code ui2.rou-ledger.maintenance.enabled=false} switches the passes off.
  */
@@ -30,16 +33,19 @@ public class RouLedgerMaintenance {
     private static final System.Logger LOG = System.getLogger(RouLedgerMaintenance.class.getName());
 
     private final RouLedgerRepository repository;
+    private final Supplier<LedgerRetentionWindows.Current> retention;
     private final boolean enabled;
     private final Clock clock;
 
     @Autowired
-    public RouLedgerMaintenance(TransactionBoundary transactions, @Value("${ui2.rou-ledger.maintenance.enabled:true}") boolean enabled) {
-        this(new JooqRouLedgerRepository(transactions), enabled, Clock.systemUTC());
+    public RouLedgerMaintenance(TransactionBoundary transactions, RouLedgerSettingsService settings,
+            @Value("${ui2.rou-ledger.maintenance.enabled:true}") boolean enabled) {
+        this(new JooqRouLedgerRepository(transactions), settings::retention, enabled, Clock.systemUTC());
     }
 
-    RouLedgerMaintenance(RouLedgerRepository repository, boolean enabled, Clock clock) {
+    RouLedgerMaintenance(RouLedgerRepository repository, Supplier<LedgerRetentionWindows.Current> retention, boolean enabled, Clock clock) {
         this.repository = Objects.requireNonNull(repository, "repository");
+        this.retention = Objects.requireNonNull(retention, "retention");
         this.enabled = enabled;
         this.clock = Objects.requireNonNull(clock, "clock");
     }
@@ -63,9 +69,11 @@ public class RouLedgerMaintenance {
             LOG.log(System.Logger.Level.WARNING, TAG + " fold failed (" + failure.getClass().getSimpleName() + "); retried next pass");
         }
         try {
-            var retention = repository.retain(ACTOR, now, today, null);
-            LOG.log(System.Logger.Level.INFO, TAG + " retention: " + retention.valueSets() + " value set(s), " + retention.cumulativeRows()
-                + " cumulative, " + retention.coverageRows() + " coverage, " + retention.ruleRows() + " rule and " + retention.uploads()
+            var windows = retention.get();
+            var result = repository.retain(ACTOR, now, today, windows.valueSetDays(), windows.removalDays(), null);
+            LOG.log(System.Logger.Level.INFO, TAG + " retention (" + windows.valueSetDays() + "/" + windows.removalDays() + " days): "
+                + result.valueSets() + " value set(s), " + result.cumulativeRows()
+                + " cumulative, " + result.coverageRows() + " coverage, " + result.ruleRows() + " rule and " + result.uploads()
                 + " registry row(s) deleted");
         } catch (RuntimeException failure) {
             ok = false;

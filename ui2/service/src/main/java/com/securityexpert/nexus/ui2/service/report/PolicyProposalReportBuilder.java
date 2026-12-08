@@ -9,6 +9,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 
+import com.securityexpert.nexus.ui2.service.policy.PolicyProposalObservation;
 import com.securityexpert.nexus.ui2.service.policy.PolicyProposalService;
 import com.securityexpert.nexus.ui2.service.policy.PolicyQueryService;
 import com.securityexpert.nexus.ui2.service.report.ReportDocument.Cell;
@@ -80,6 +81,18 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             "VERDICT_SAFE_INSPECTION_CHANGES", "Verdict-safe, inspection changes", "BEHAVIOUR_MAY_CHANGE",
             "Behaviour may change", "RETENTION_NOTE", "Retention note");
     private static final List<String> GRADES = List.of("PROVEN", "SUPPORTED", "INDICATED", "NOT_ESTABLISHED", "NOT_EVALUABLE");
+    private static final List<String> ITEM_OBSERVATIONS = List.of(
+            "PENDING", "REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "MERGE_OBSERVED",
+            "KEPT_VALID", "KEPT_INVALIDATED", "DRIFTED");
+    private static final Map<String, String> ITEM_OBSERVATION_MEANING = Map.of(
+            "PENDING", "awaiting a newer completed policy collection or management change",
+            "REMOVAL_OBSERVED", "rule key absent in a completed post-approval snapshot",
+            "DISABLE_OBSERVED", "rule observed with enabled = false in a completed post-approval snapshot",
+            "REORDER_OBSERVED", "rule observed above its target rule in the same layer in a completed post-approval snapshot",
+            "MERGE_OBSERVED", "merged rule absent and surviving rule differing cell equals the union in a completed post-approval snapshot",
+            "KEPT_VALID", "kept rule and reachable object hashes still match in the latest completed snapshot",
+            "KEPT_INVALIDATED", "kept rule or reachable object hash changed in a later completed snapshot (rule resurfaced)",
+            "DRIFTED", "rule or target rule changed in a way that does not match the approved option");
     private static final String UNKNOWN = "UNKNOWN";
     private static final String NOT_DECIDED = "Not decided (queue snapshot)";
 
@@ -202,7 +215,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         List<Section> sections = new ArrayList<>();
         sections.add(headerSection(ctx, proposal, queue, days, f, collected, now));
         sections.add(coverageSection(f, rows, proposal != null, collected, proposal));
-        sections.add(summarySection(rows, proposal != null));
+        sections.add(summarySection(rows, proposal != null, proposal));
         sections.add(changeBoardSection(rows, total, proposal != null));
         if (proposal != null) {
             Section order = orderSection(rows);
@@ -239,7 +252,11 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             rows.add(kv("Created at (UTC)", Cell.time(instant(str(proposal, "createdAt")))));
             rows.add(kv("Approved by", principal(str(proposal, "approvedBy"))));
             rows.add(kv("Approved at (UTC)", Cell.time(instant(str(proposal, "approvedAt")))));
-            rows.add(kv("Observation state", Cell.text(orUnknown(str(proposal, "observationState")))));
+            rows.add(kv("Observation state", Cell.status(orUnknown(str(proposal, "observationState")))));
+            Instant latestObserved = latestObservedAt(proposal);
+            if (latestObserved != null) {
+                rows.add(kv("Latest passive observation at (UTC)", Cell.time(latestObserved)));
+            }
             rows.add(kv("Summary note", Cell.text(presence(str(proposal, "summaryNote")))));
             rows.add(kv("Change ticket reference", Cell.text(presence(str(proposal, "changeTicketRef")))));
         } else {
@@ -301,11 +318,13 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
         return new Section("coverage", "Coverage and UNKNOWN", List.of(), List.of(), List.of(countsTable, reasonTable), notes);
     }
 
-    private static Section summarySection(List<Row> rows, boolean proposalMode) {
+    private static Section summarySection(List<Row> rows, boolean proposalMode, Map<String, Object> proposal) {
         List<Table> tables = new ArrayList<>();
         List<Kpi> kpis = new ArrayList<>();
         if (proposalMode) {
             kpis.add(new Kpi("Proposal items", Integer.toString(rows.size()), "INFO"));
+            String obsState = proposal == null ? UNKNOWN : orUnknown(str(proposal, "observationState"));
+            kpis.add(new Kpi("Passive observation", obsState, observationKpiTone(obsState)));
             List<List<Cell>> byEffect = new ArrayList<>();
             List<List<Cell>> byGrade = new ArrayList<>();
             for (String option : OPTIONS) {
@@ -329,6 +348,21 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             for (String g : GRADES) gradeCols.add(new ReportDocument.Column(g, g));
             gradeCols.add(new ReportDocument.Column("total", "Total"));
             tables.add(new Table("options_by_grade", "Options by evidence grade", gradeCols, byGrade, "No items."));
+
+            List<List<Cell>> byObservation = new ArrayList<>();
+            for (String obs : ITEM_OBSERVATIONS) {
+                long count = rows.stream().filter(r -> obs.equals(r.observation)).count();
+                byObservation.add(List.of(Cell.status(obs), Cell.number(count),
+                        Cell.text(ITEM_OBSERVATION_MEANING.getOrDefault(obs, UNKNOWN))));
+            }
+            long otherObs = rows.stream().filter(r -> !ITEM_OBSERVATIONS.contains(r.observation)).count();
+            if (otherObs > 0) {
+                byObservation.add(List.of(Cell.status(UNKNOWN), Cell.number(otherObs),
+                        Cell.text("unrecognized or missing item observation status")));
+            }
+            tables.add(new Table("items_by_observation", "Passive observation summary",
+                    ReportBuilder.columns("observation", "Passive observation", "items", "Items", "counts", "What it counts"),
+                    byObservation, "No items."));
         } else {
             kpis.add(new Kpi("Findings listed", Integer.toString(rows.size()), "INFO"));
             List<List<Cell>> byType = new ArrayList<>();
@@ -360,7 +394,8 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             cells.add(List.of(Cell.number(r.step), Cell.text(r.number), Cell.text(r.name), Cell.text(r.ruleKey),
                     Cell.text(r.section), Cell.text(r.finding), Cell.text(r.grade), Cell.text(r.evidence),
                     Cell.text(r.option), Cell.text(r.effect), Cell.text(r.warnings), Cell.text(r.ruleHash),
-                    Cell.text(r.objectsHash), Cell.text(r.reason), Cell.text(r.observation)));
+                    Cell.text(r.objectsHash), Cell.text(r.reason),
+                    proposalMode ? Cell.status(r.observation) : Cell.text(r.observation)));
         }
         Table table = new Table("change_board", "Change board", ReportBuilder.columns("step", "Step", "number", "Rule #",
                 "name", "Rule name", "key", "Rule key", "section", "Layer / section", "finding", "Finding", "grade",
@@ -421,7 +456,7 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
             r.type = orUnknown(str(item, "insightType"));
             r.finding = r.type + " " + TYPE_LABEL.getOrDefault(r.type, UNKNOWN) + " (" + orUnknown(str(item, "findingQueue")) + ")";
             r.grade = orUnknown(str(item, "evidenceGrade"));
-            r.evidence = joined(item.get("evidenceCodes"));
+            r.evidence = joined(visibleEvidenceCodes(item.get("evidenceCodes")));
             r.optionCode = orUnknown(str(item, "optionKind"));
             r.option = OPTION_LABEL.getOrDefault(r.optionCode, UNKNOWN);
             r.effectCode = orUnknown(str(item, "changeEffect"));
@@ -601,6 +636,38 @@ public final class PolicyProposalReportBuilder implements ReportBuilder {
     private static String joined(Object value) {
         if (!(value instanceof List<?> list) || list.isEmpty()) return "";
         return String.join("; ", list.stream().map(String::valueOf).toList());
+    }
+
+    private static List<String> visibleEvidenceCodes(Object value) {
+        if (!(value instanceof List<?> list) || list.isEmpty()) return List.of();
+        List<String> out = new ArrayList<>(list.size());
+        for (Object item : list) {
+            String token = String.valueOf(item);
+            if (!PolicyProposalObservation.isInternalMergePinToken(token)) {
+                out.add(token);
+            }
+        }
+        return out;
+    }
+
+    private static String observationKpiTone(String obsState) {
+        if ("OBSERVED_PARTIAL".equals(obsState) || "STALE_SNAPSHOT".equals(obsState)) return "WARN";
+        if (UNKNOWN.equals(obsState)) return UNKNOWN;
+        return "INFO";
+    }
+
+    private static Instant latestObservedAt(Map<String, Object> proposal) {
+        if (proposal == null || !(proposal.get("items") instanceof List<?> items)) return null;
+        Instant latest = null;
+        for (Object o : items) {
+            if (!(o instanceof Map<?, ?> item)) continue;
+            Object raw = item.get("observedAt");
+            Instant parsed = raw instanceof String s ? instant(s) : null;
+            if (parsed != null && (latest == null || parsed.isAfter(latest))) {
+                latest = parsed;
+            }
+        }
+        return latest;
     }
 
     private static String str(Map<String, Object> map, String key) {

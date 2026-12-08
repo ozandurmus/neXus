@@ -5,6 +5,7 @@ import Stack from "@mui/material/Stack";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
+import { getChangeFeedSettings } from "../auth/changeFeedSettingsApi";
 import { getChangeFeed, listDevices, type ChangeFeedAutomaticReads, type ChangeFeedCoverage, type ChangeFeedEvent, type ChangeFeedPage, type ChangeFeedReadBlock, type ChangeKind, type DeviceSummary } from "../auth/adminApi";
 import { PRODUCT_NAME } from "../brand/product";
 import { Loadable, Skeleton } from "../ui-kit/Loadable";
@@ -28,14 +29,15 @@ import {
  * Operations > Change feed (mockup "Cihaz logları için dört ekran" 2026-10-17, screen 3; PO 2026-10-20): one vertical
  * timeline across the estate, newest first -- user changes (who, device, what, when, with the stored diff), neXus's
  * own jobs in a neutral colour, and device events (process restarts, new crash/dump files). Filters: time range
- * (24 h, 7 d, custom in GMT+3), kinds, vendor, device. The feed orders and shows; it never says what caused what.
+ * (the server's default range -- 24 h unless a security_admin changed it -- 7 d, custom in GMT+3), kinds, vendor, device. The feed orders and shows; it never says what caused what.
  *
  * Everything shown is what `GET /api/v2/changes/feed` returns from stored data: the server names each source and
  * its state in `coverage`, so an absent source reads as a note, never as "no changes". The aiview persona receives
  * the masked projection from the server; this panel renders names as they arrive and decides nothing by role.
  */
 
-export type RangePreset = "24h" | "7d" | "custom";
+/** "default" is the range the server opens on (a security_admin setting, 24 h until changed): the panel sends no from/to for it. */
+export type RangePreset = "default" | "7d" | "custom";
 export const KINDS: readonly { readonly id: ChangeKind; readonly label: string }[] = [
   { id: "USER", label: "User" },
   { id: "NEXUS_JOB", label: `${PRODUCT_NAME} job` },
@@ -93,15 +95,24 @@ export function coverageWord(state: string): string {
   }
 }
 
-/** The ISO instants a preset stands for, computed when the filters are applied (the server defaults to the last 24 h). */
+/** The ISO instants a preset stands for, computed when the filters are applied; the default range is the server's own (no from/to sent). */
 export function rangeToQuery(preset: RangePreset, custom: { readonly from: string; readonly to: string }, now: Date = new Date()): { from?: string; to?: string } {
-  if (preset === "24h") return { from: new Date(now.getTime() - 24 * 3600_000).toISOString(), to: now.toISOString() };
+  if (preset === "default") return {};
   if (preset === "7d") return { from: new Date(now.getTime() - 7 * 24 * 3600_000).toISOString(), to: now.toISOString() };
   return { from: custom.from || undefined, to: custom.to || undefined };
 }
 
 interface Filters { readonly preset: RangePreset; readonly from: string; readonly to: string; readonly kinds: readonly ChangeKind[]; readonly vendor: string; readonly device: string }
-const initialFilters: Filters = { preset: "24h", from: "", to: "", kinds: KINDS.map((k) => k.id), vendor: "", device: "" };
+const initialFilters: Filters = { preset: "default", from: "", to: "", kinds: KINDS.map((k) => k.id), vendor: "", device: "" };
+
+/** The label of the default-range chip: the server's hours (24 until the setting is read), whole days from two days up. */
+export function defaultRangeLabel(hours: number | null): string {
+  if (hours === null) return "Default range";
+  return hours >= 48 && hours % 24 === 0 ? `Last ${hours / 24} d` : `Last ${hours} h`;
+}
+
+/** What the server says about the ranges it serves; null until read (or when the read failed: the chips then stay as they were). */
+interface ServedRanges { readonly defaultRangeHours: number; readonly maxRangeDays: number }
 
 export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { readonly initialDevice?: string; readonly initialVendor?: string } = {}) {
   const [draft, setDraft] = useState<Filters>({ ...initialFilters, device: initialDevice, vendor: initialVendor });
@@ -113,6 +124,7 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
   const [slow, setSlow] = useState(false);
   const [revision, setRevision] = useState(0);
   const [devices, setDevices] = useState<readonly DeviceSummary[]>([]);
+  const [served, setServed] = useState<ServedRanges | null>(null);
   const cursor = cursors[cursors.length - 1];
   const failed = error !== null;
   const [exportCount, setExportCount] = useState<number | null>(null);
@@ -121,6 +133,14 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
   useEffect(() => {
     listDevices().then(({ devices: list }) => setDevices([...(list ?? [])].sort((a, b) => (a.hostname ?? a.device_id).localeCompare(b.hostname ?? b.device_id))))
       .catch(() => setDevices([]));
+  }, []);
+
+  useEffect(() => {
+    getChangeFeedSettings().then((view) => {
+      if (typeof view.default_range_hours === "number" && typeof view.max_range_days === "number") {
+        setServed({ defaultRangeHours: view.default_range_hours, maxRangeDays: view.max_range_days });
+      }
+    }).catch(() => setServed(null));
   }, []);
 
   useEffect(() => {
@@ -191,8 +211,10 @@ export function ChangeFeedPanel({ initialDevice = "", initialVendor = "" }: { re
       <Box component="form" aria-label="Change feed filters" onSubmit={(event) => { event.preventDefault(); apply(); }}>
         <Stack direction="row" gap={1} flexWrap="wrap" alignItems="center">
           <Box role="group" aria-label="Time range" sx={{ display: "flex", gap: 0.75, alignItems: "center" }}>
-            {chip(draft.preset === "24h", "Last 24 h", () => setDraft((d) => ({ ...d, preset: "24h" })))}
-            {chip(draft.preset === "7d", "7 d", () => setDraft((d) => ({ ...d, preset: "7d" })))}
+            {chip(draft.preset === "default", defaultRangeLabel(served?.defaultRangeHours ?? null), () => setDraft((d) => ({ ...d, preset: "default" })))}
+            {/* 7 d is offered only while the server serves it, and not twice when the default range already is 7 days */}
+            {(served === null || (served.maxRangeDays >= 7 && served.defaultRangeHours !== 168))
+              && chip(draft.preset === "7d", "7 d", () => setDraft((d) => ({ ...d, preset: "7d" })))}
             {chip(draft.preset === "custom", "Custom", () => setDraft((d) => ({ ...d, preset: "custom" })))}
           </Box>
           {draft.preset === "custom" && (["from", "to"] as const).map((field) => (

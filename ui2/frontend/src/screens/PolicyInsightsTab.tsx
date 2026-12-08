@@ -43,13 +43,16 @@ import { policyFailureText, SnapshotFreshnessChip } from "./PolicyRuleViewer";
 import {
   ACTION_QUEUE_ORDER, CHANGE_LIST_NOTICE, DEFAULT_UNUSED_DAYS, DIFFERING_CELL_WORDS, GRADE_EXPLAIN,
   OPTION_SHORT_LABEL, REORDER_RESULT_WORDS, TYPE_LABEL, UNUSED_DAY_PILLS, basketCsv, buildBasketItem,
-  buildProposalWriteRequest, bulkSetBasketOption, changeItem, changeListCsv, changeListText,
+  buildProposalWriteRequest, buildRecertificationCleanupCampaignHref, buildRecertificationHistoryHref,
+  bulkSetBasketOption, changeItem, changeListCsv, changeListText,
   clearLegacyLocalProposals, convertLegacyLocalToBasketItems, defaultOptionForInsight, defaultSubFilter,
-  deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText, formatProposalTitle,
-  i9SubKind, insightGradeColor, insightParties, insightSuggestion, isLegacyChangeListMigrated,
+  deriveInvalidatedKeptRules, deriveKeptRules, disabledObservation, formatCappedItems, formatProposalFreeText,
+  formatProposalTitle, i9SubKind, insightGradeColor, insightParties, insightSuggestion,
+  invalidatedKeptRecordForInsight, isLegacyChangeListMigrated,
   keptRecordForInsight, loadBasket, loadChangeList, loadSavedProposals, matchesQueueSubFilter,
   matchesReviewFilter, offeredOptionsForInsight, parseProposalDriftError, primaryRuleRef, queueCardSummaries,
-  queueNotEvaluable, queueSubFilters, raiseText, removeBasketByRuleKeys, ruleKeyOf, saveBasket, saveChangeList,
+  queueNotEvaluable, queueSubFilters, raiseText, recertificationBadgeMeta, recertificationOwnerHintLabel,
+  removeBasketByRuleKeys, ruleKeyOf, saveBasket, saveChangeList,
   shadowSubKind, storedProposalToBasketItems, summarizeBasket, updateBasketItemReason, upsertBasketItems,
   withChange, withoutChange,
   type ActionQueueSlug, type BasketItem, type ChangeItem, type ClientSavedProposal, type InsightsReviewFilter,
@@ -250,8 +253,23 @@ interface EditingDraftState {
   readonly summaryNote: string;
 }
 
-export function PolicyInsightsTab({ policy, policyName, openRule, openObject = () => {} }: { policy: string; policyName?: string;
-  openRule: (id: string, days: number) => void; openObject?: (id: string) => void }) {
+export function PolicyInsightsTab({
+  policy,
+  policyName,
+  openRule,
+  openObject = () => {},
+  onEnrollCleanupCampaign,
+  onOpenRecertificationHistory,
+}: {
+  policy: string;
+  policyName?: string;
+  openRule: (id: string, days: number) => void;
+  openObject?: (id: string) => void;
+  /** Lane R-7 seam: invoked when Rule Recertification cleanup campaign enrollment is triggered from an undecided finding. */
+  onEnrollCleanupCampaign?: (args: { policyId: string; ruleId: string; findingQueue: string; insightId: string }) => void;
+  /** Lane R-7 seam: invoked when an operator follows a rule's Recertification history link. */
+  onOpenRecertificationHistory?: (args: { policyId: string; ruleId: string; proposalId?: string }) => void;
+}) {
   const [data, setData] = useState<PolicyInsightsPage | null>(null), [error, setError] = useState("");
   // Full unfiltered report insights across all pages for (policy, days), backing Action Queue sub-counts and cross-page Select-all.
   const [reportPageData, setReportPageData] = useState<PolicyInsightsPage | null>(null);
@@ -288,6 +306,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
   // Lane R-5 server-ledgered proposals, server-supplied allowed-actions booleans (`may_write`, `may_approve`), and 409 drift prompt.
   const [storedProposals, setStoredProposals] = useState<StoredProposalHeader[]>([]);
   const [proposalsNote, setProposalsNote] = useState<string>("");
+  const [proposalsRecertAvailable, setProposalsRecertAvailable] = useState<boolean>(false);
   const [proposalDetailsById, setProposalDetailsById] = useState<Map<string, StoredProposalDetail>>(() => new Map());
   const [proposalsLoading, setProposalsLoading] = useState(false);
   const [proposalsError, setProposalsError] = useState("");
@@ -348,6 +367,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     setAllReportInsights([]);
     setStoredProposals([]);
     setProposalsNote("");
+    setProposalsRecertAvailable(false);
     setProposalDetailsById(new Map());
     setServerMayWrite(undefined);
     setServerMayApprove(undefined);
@@ -477,6 +497,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
       }
       setStoredProposals(resp.proposals);
       setProposalsNote(resp.proposalsNote ?? "");
+      setProposalsRecertAvailable(Boolean(resp.recertification?.available));
       setMasked(responsesAreMasked());
 
       const toHydrate = resp.proposals
@@ -1140,6 +1161,17 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     () => deriveKeptRules(storedProposals, proposalDetailsById),
     [storedProposals, proposalDetailsById],
   );
+  const invalidatedKeptIndex = useMemo(
+    () => deriveInvalidatedKeptRules(storedProposals, proposalDetailsById),
+    [storedProposals, proposalDetailsById],
+  );
+  const recertificationAvailable = Boolean(
+    baseData?.recertification?.available
+    || data?.recertification?.available
+    || proposalsRecertAvailable
+    || onEnrollCleanupCampaign
+    || onOpenRecertificationHistory,
+  );
 
   // Cross-page matching insights for the active queue + sub-filter across the FULL cached report (not just page 0).
   const baseMatchingQueueInsights = useMemo(() => {
@@ -1183,6 +1215,8 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     mayApprove,
     masked: masked === true,
     busyProposalId,
+    recertificationAvailable,
+    onOpenRecertificationHistory,
     onSubmit: id => void handleSubmitStoredProposal(id),
     onApprove: id => void handleApproveStoredProposal(id),
     onReject: (id, reason) => void handleRejectStoredProposal(id, reason),
@@ -1192,7 +1226,8 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     onInspect: handleInspectStoredProposal,
     onExportCsv: detail => exportBasketFile(storedProposalToBasketItems(detail, fullInsights, detail.vendor)),
   }), [
-    mayWrite, mayApprove, masked, busyProposalId, handleSubmitStoredProposal, handleApproveStoredProposal,
+    mayWrite, mayApprove, masked, busyProposalId, recertificationAvailable, onOpenRecertificationHistory,
+    handleSubmitStoredProposal, handleApproveStoredProposal,
     handleRejectStoredProposal, handleWithdrawStoredProposal, handleCloneStoredProposal, handleEditStoredInBasket,
     handleInspectStoredProposal, fullInsights,
   ]);
@@ -1345,6 +1380,27 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
           value={entry.decisionReason} onChange={e => updateReason(entry.ruleKey, e.target.value)}
           sx={{ maxWidth: 260, "& .MuiInputBase-input": { py: 0.5, fontSize: 12 } }} />
       )}
+      {recertificationAvailable && sub?.ruleId && !entry && !keptRecordForInsight(insight, keptIndex) && (
+        <Box
+          component="a"
+          data-recertification-campaign-hook={sub.ruleId}
+          href={buildRecertificationCleanupCampaignHref(policy, sub.ruleId, activeQueueSlug ?? undefined)}
+          onClick={e => {
+            if (onEnrollCleanupCampaign) {
+              e.preventDefault();
+              onEnrollCleanupCampaign({
+                policyId: policy,
+                ruleId: sub.ruleId,
+                findingQueue: activeQueueSlug ?? "all",
+                insightId: insight.insightId,
+              });
+            }
+          }}
+          sx={{ fontSize: 11.5, color: m3.primary, width: "fit-content" }}
+        >
+          Enrol in cleanup campaign
+        </Box>
+      )}
     </Box>;
   };
 
@@ -1359,13 +1415,18 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
     </Box>;
   };
 
-  const renderRuleIdentity = (insight: PolicyInsight) => {
+  const renderRuleBadgesAndSeam = (insight: PolicyInsight) => {
     const sub = primaryRuleRef(insight);
-    if (!sub) return <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>UNKNOWN</Typography>;
     const keptRec = keptRecordForInsight(insight, keptIndex);
+    const invalidatedKept = keptRec ? null : invalidatedKeptRecordForInsight(insight, invalidatedKeptIndex);
+    const recertBadge = insight.recertificationBadge ?? null;
+    const recertMeta = recertBadge ? recertificationBadgeMeta(recertBadge.recertificationState) : null;
+    const ownerHint = recertificationOwnerHintLabel(recertBadge);
+
+    if (!keptRec && !invalidatedKept && !recertBadge) return null;
+
     return (
-      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
-        <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>#{sub.number > 0 ? sub.number : "?"} {sub.name}</Box>
+      <Stack gap={0.25} sx={{ mt: 0.25 }}>
         {keptRec && (
           <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" data-kept-rule-badge>
             <StatusPill dense tone="neutral" word="Kept with reason" />
@@ -1374,8 +1435,81 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
                 {formatProposalFreeText(keptRec.decisionReason, masked === true)}
               </Typography>
             )}
+            {recertificationAvailable && sub?.ruleId && (
+              <Box
+                component="a"
+                data-recertification-history-link={sub.ruleId}
+                href={buildRecertificationHistoryHref(policy, sub.ruleId)}
+                onClick={e => {
+                  e.stopPropagation();
+                  if (onOpenRecertificationHistory) {
+                    e.preventDefault();
+                    onOpenRecertificationHistory({
+                      policyId: policy,
+                      ruleId: sub.ruleId,
+                      proposalId: keptRec.proposalId,
+                    });
+                  }
+                }}
+                sx={{ fontSize: 11.5, color: m3.primary }}
+              >
+                Recertification history
+              </Box>
+            )}
           </Stack>
         )}
+        {invalidatedKept && (
+          <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" data-kept-invalidated-badge>
+            <StatusPill dense tone="warn" word="Kept (invalidated)" />
+            <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>
+              Rule or object hash changed; resurfaced for review
+            </Typography>
+            {recertificationAvailable && sub?.ruleId && (
+              <Box
+                component="a"
+                data-recertification-history-link={sub.ruleId}
+                href={buildRecertificationHistoryHref(policy, sub.ruleId)}
+                onClick={e => {
+                  e.stopPropagation();
+                  if (onOpenRecertificationHistory) {
+                    e.preventDefault();
+                    onOpenRecertificationHistory({
+                      policyId: policy,
+                      ruleId: sub.ruleId,
+                      proposalId: invalidatedKept.proposalId,
+                    });
+                  }
+                }}
+                sx={{ fontSize: 11.5, color: m3.primary }}
+              >
+                Recertification history
+              </Box>
+            )}
+          </Stack>
+        )}
+        {recertBadge && recertMeta && (
+          <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap">
+            <Box component="span" data-recertification-badge={recertBadge.recertificationState}>
+              <StatusPill dense tone={recertMeta.tone} word={recertMeta.word} />
+            </Box>
+            {ownerHint && (
+              <Typography variant="caption" data-recertification-owner-hint sx={{ color: m3.onSurfaceVar }}>
+                {ownerHint}
+              </Typography>
+            )}
+          </Stack>
+        )}
+      </Stack>
+    );
+  };
+
+  const renderRuleIdentity = (insight: PolicyInsight) => {
+    const sub = primaryRuleRef(insight);
+    if (!sub) return <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>UNKNOWN</Typography>;
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 0.25 }}>
+        <Box component="span" sx={{ whiteSpace: "nowrap", fontWeight: 600 }}>#{sub.number > 0 ? sub.number : "?"} {sub.name}</Box>
+        {renderRuleBadgesAndSeam(insight)}
       </Box>
     );
   };
@@ -1524,6 +1658,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
                 <b>#{parties.subject?.number || "?"} {parties.subject?.name}</b> → above <b>#{parties.above?.number || "?"} {parties.above?.name}</b>
               </Typography>
             )}
+            {renderRuleBadgesAndSeam(insight)}
           </TableCell>
           <TableCell>
             {isMerge ? (
@@ -1666,7 +1801,16 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
           <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar }}>
             {storedProposals.length === 0
               ? "0 stored proposals"
-              : `${formatCount(storedProposals.filter(p => p.proposalState === "APPROVED").length)} approved · ${formatCount(storedProposals.filter(p => p.proposalState === "SUBMITTED" || p.proposalState === "DRAFT").length)} open`}
+              : (() => {
+                const approvedList = storedProposals.filter(p => p.proposalState === "APPROVED");
+                const openCount = storedProposals.filter(p => p.proposalState === "SUBMITTED" || p.proposalState === "DRAFT").length;
+                const observedDone = approvedList.filter(p => p.observationState === "OBSERVED_COMPLETE").length;
+                const staleCount = approvedList.filter(p => p.observationState === "STALE_SNAPSHOT").length;
+                const obsTail = approvedList.length > 0 && (observedDone > 0 || staleCount > 0)
+                  ? ` (${formatCount(observedDone)} observed${staleCount > 0 ? `, ${formatCount(staleCount)} stale` : ""})`
+                  : "";
+                return `${formatCount(approvedList.length)} approved${obsTail} · ${formatCount(openCount)} open`;
+              })()}
           </Typography>
         </Box>
       </Box>
@@ -1972,7 +2116,6 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
             const key = ruleKeyOf(insight);
             const inBasket = basketByRuleKey.has(key);
             const sub = primaryRuleRef(insight);
-            const keptRec = keptRecordForInsight(insight, keptIndex);
             const extraRules = insight.insightType === "I4" ? Number(insight.counter?.moreOverlapping ?? 0)
               : insight.insightType === "I7" ? Number(insight.counter?.moreCrossed ?? 0) : 0;
             const cappedRules = formatCappedItems(insight.rules, MAX_INLINE_ALL_RULES, extraRules);
@@ -1990,10 +2133,7 @@ export function PolicyInsightsTab({ policy, policyName, openRule, openObject = (
               <TableCell><Button size="small" tabIndex={-1} aria-label={`Open ${insight.insightType} detail`}>{insight.insightType} · {TYPE_LABEL[insight.insightType] ?? "UNKNOWN"}</Button></TableCell>
               <TableCell>{insight.rules.length > 0
                 ? <>{cappedRules.shown.map(r => `#${r.number || "?"} ${r.name}`).join(" · ")}{cappedRules.moreLabel ? <Box component="span" data-more-count sx={{ ml: 0.75, fontSize: 12, color: m3.onSurfaceVar }}>{cappedRules.moreLabel}</Box> : null}
-                  {keptRec && <Stack direction="row" gap={0.5} alignItems="center" flexWrap="wrap" data-kept-rule-badge sx={{ mt: 0.25 }}>
-                    <StatusPill dense tone="neutral" word="Kept with reason" />
-                    {keptRec.decisionReason && <Typography variant="caption" sx={{ color: m3.onSurfaceVar }}>{formatProposalFreeText(keptRec.decisionReason, masked === true)}</Typography>}
-                  </Stack>}</>
+                  {renderRuleBadgesAndSeam(insight)}</>
                 : typeof insight.counter?.scopeKind === "string"
                   ? `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} defined in ${scopeWord({ scopeKind: insight.counter.scopeKind, scopeName: typeof insight.counter.scopeName === "string" ? insight.counter.scopeName : null })}`
                   : `${insight.objectIds.length} ${insight.objectIds.length === 1 ? "object" : "objects"} (${insight.insightScope === "domain" ? "domain-wide" : "package"})`}</TableCell>

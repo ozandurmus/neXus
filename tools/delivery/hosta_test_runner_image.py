@@ -250,6 +250,11 @@ def _cleanup_lane(claim, loader, job):
             pass
 
 
+# The loader does not own the mount root, so the permission fix names only what tar extracted (never /workspace itself).
+LANE_LOAD_COMMAND = "tar -xf - -C /workspace && find /workspace -mindepth 1 -exec chmod a+rX {} +"
+LANE_LOAD_STDERR_BYTES = 1024
+
+
 def lane_build(key, commit, repo, timeout_s, checkout=REPO, sleep=time.sleep, monotonic=time.monotonic):
     """Build the lane test image of one dependency key; returns its reference by digest. Bounded by `timeout_s` (at most
     DEADLINE_S) for the whole of claim, stream and build. Every object it made is deleted on every path out."""
@@ -274,10 +279,12 @@ def lane_build(key, commit, repo, timeout_s, checkout=REPO, sleep=time.sleep, mo
             lane_context_tar(repo, commit, context, checkout)
             with open(context, "rb") as stream:
                 done = subprocess.run(["kubectl", "-n", "ui2-build", "exec", "-i", loader, "--", "sh", "-c",
-                                       "tar -xf - -C /workspace && chmod -R a+rX /workspace"],
+                                       LANE_LOAD_COMMAND],
                                       stdin=stream, capture_output=True, timeout=max(60, limit - (monotonic() - started)))
             if done.returncode:
-                raise RuntimeError("could not load the lane context")
+                # Repository source only passes through this pod, so the bounded stderr tail is safe to carry along.
+                reason = (done.stderr or b"")[-LANE_LOAD_STDERR_BYTES:].decode("utf-8", "replace").strip()
+                raise RuntimeError("could not load the lane context" + (": " + reason if reason else ""))
         builds.kubectl("delete", "pod", loader, "--ignore-not-found", "--wait=true", "--grace-period=1")
         left = limit - (monotonic() - started)
         if left < 60:

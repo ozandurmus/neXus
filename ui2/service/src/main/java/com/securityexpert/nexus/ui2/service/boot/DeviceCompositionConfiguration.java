@@ -693,11 +693,26 @@ public class DeviceCompositionConfiguration {
                         .JooqDeviceAdminAccountRepository(transactionBoundary));
     }
 
+    /** The Backups major-change window as an operator setting (PO 2026-12-02 configurable-not-constant): none stored is 7 days. */
+    @Bean
+    public com.securityexpert.nexus.ui2.persistence.artefact.BackupDeviationSettingsRepository backupDeviationSettingsRepository(
+            TransactionBoundary transactionBoundary) {
+        return new com.securityexpert.nexus.ui2.persistence.artefact.JooqBackupDeviationSettingsRepository(transactionBoundary);
+    }
+
+    @Bean
+    public com.securityexpert.nexus.ui2.service.device.backup.BackupDeviationSettingsService backupDeviationSettingsService(
+            com.securityexpert.nexus.ui2.persistence.artefact.BackupDeviationSettingsRepository repository) {
+        return new com.securityexpert.nexus.ui2.service.device.backup.BackupDeviationSettingsService(repository,
+                java.time.Clock.systemUTC());
+    }
+
     @Bean
     public com.securityexpert.nexus.ui2.service.device.configuration.BackupDeviationService backupDeviationService(
-            DeviceConfigurationRepository deviceConfigurationRepository, DeviceRepository deviceRepository) {
+            DeviceConfigurationRepository deviceConfigurationRepository, DeviceRepository deviceRepository,
+            com.securityexpert.nexus.ui2.service.device.backup.BackupDeviationSettingsService settings) {
         return new com.securityexpert.nexus.ui2.service.device.configuration.BackupDeviationService(
-                deviceConfigurationRepository, deviceRepository::listAll, java.time.Clock.systemUTC());
+                deviceConfigurationRepository, deviceRepository::listAll, java.time.Clock.systemUTC(), settings);
     }
 
     /** V253: the saved-vs-running relation of each ASA's newest backup, shown on the deviations read (counts only). */

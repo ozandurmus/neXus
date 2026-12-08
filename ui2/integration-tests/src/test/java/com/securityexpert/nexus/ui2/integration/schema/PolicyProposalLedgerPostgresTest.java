@@ -337,6 +337,114 @@ class PolicyProposalLedgerPostgresTest {
         }
     }
 
+    @Test
+    void passivePostCollectionObservationUpdatesApprovedProposalsThroughV344GuardsAndNeverConcludesRemovalOnIncompleteSnapshots() throws Exception {
+        try (var fixture = Ui2PostgresFixture.create("policy_proposal_observation")) {
+            fixture.runFlyway();
+            var env = Env.of(fixture);
+            Map<String, Object> body = PolicyProposalFixtures.body();
+            List<Object> withKeep = new ArrayList<>((List<?>) body.get("items"));
+            withKeep.add(PolicyProposalFixtures.item("rule-4", "broad", "I6", "INDICATED", "KEEP_WITH_REASON", "RETENTION_NOTE",
+                    null, "Retained catch-all drop rule for quarterly audit."));
+            body.put("items", withKeep);
+
+            Answer approved = env.service().proposeAndApprove(BOB, PolicyProposalFixtures.POLICY_ID, body);
+            assertTrue(approved.isOk(), () -> String.valueOf(approved.refusal()));
+            String id = (String) approved.body().get("proposalId");
+            String correlation = (String) approved.body().get("correlationId");
+
+            // 1. Incomplete post-approval snapshot with rule-2 absent: must NOT mark REMOVAL_OBSERVED or append OBSERVATION_RECORDED.
+            PolicySnapshot base = PolicyProposalFixtures.snapshot();
+            PolicySnapshot.Metadata m1 = new PolicySnapshot.Metadata(PolicyProposalFixtures.POLICY_ID, "src-01", "MGR-BRAVO-01", "CP",
+                    "dom-01", "DOM-ALPHA-01", "PKG-ALPHA-01", "2026-12-08T10:00:00Z", null, List.of());
+            PolicySnapshot incomplete = new PolicySnapshot(
+                    m1,
+                    List.of(new PolicySnapshot.Section("sec-1", "Access Layer", "CP access layer", null, List.of(
+                            PolicyProposalFixtures.rule(1, "RULE-ALPHA-01", false, "host-a", "Accept"),
+                            PolicyProposalFixtures.rule(3, "RULE-ALPHA-03", true, "net-a", "Drop"),
+                            PolicyProposalFixtures.rule(4, "RULE-ALPHA-04", true, "any", "Drop")))),
+                    base.objects(),
+                    List.of(new PolicySnapshot.CollectionFailure("layer-1", "TIMEOUT")));
+            env.stored().set(incomplete);
+            assertEquals(0, env.service().observeCompletedCollections());
+            assertEquals("WAITING_COLLECTION", env.repo().find(id).orElseThrow().header().observationState());
+            assertEquals(2, env.repo().events(id).size());
+
+            // 2. Complete post-approval snapshot: rule-2 deleted, rule-1 disabled, rule-3 promoted above rule-1, rule-4 unchanged.
+            PolicySnapshot.Rule promotedThree = new PolicySnapshot.Rule("rule-3", "00000000-0000-4000-8000-000000000003", 1,
+                    "RULE-ALPHA-03", true, new PolicySnapshot.Cell(List.of("net-a"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Drop", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Rule disabledOne = new PolicySnapshot.Rule("rule-1", "00000000-0000-4000-8000-000000000001", 2,
+                    "RULE-ALPHA-01", false, new PolicySnapshot.Cell(List.of("host-a"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Rule keptFour = new PolicySnapshot.Rule("rule-4", "00000000-0000-4000-8000-000000000004", 3,
+                    "RULE-ALPHA-04", true, new PolicySnapshot.Cell(List.of("any"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Drop", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Metadata m2 = new PolicySnapshot.Metadata(PolicyProposalFixtures.POLICY_ID, "src-01", "MGR-BRAVO-01", "CP",
+                    "dom-01", "DOM-ALPHA-01", "PKG-ALPHA-01", "2026-12-08T11:00:00Z", null, List.of());
+            PolicySnapshot complete = new PolicySnapshot(
+                    m2,
+                    List.of(new PolicySnapshot.Section("sec-1", "Access Layer", "CP access layer", null,
+                            List.of(promotedThree, disabledOne, keptFour))),
+                    base.objects());
+            env.stored().set(complete);
+            assertEquals(1, env.service().observeCompletedCollections());
+
+            var afterComplete = env.repo().find(id).orElseThrow();
+            assertEquals("OBSERVED_COMPLETE", afterComplete.header().observationState());
+            assertEquals(List.of("REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_VALID"),
+                    afterComplete.items().stream().map(i -> i.itemObservation()).toList());
+            for (var item : afterComplete.items()) {
+                assertEquals(Instant.parse("2026-12-08T11:00:00Z"), item.observedAt());
+            }
+
+            // 3. Subsequent complete snapshot where rule-4's action changes -> KEPT_INVALIDATED & STALE_SNAPSHOT.
+            PolicySnapshot.Rule modifiedFour = new PolicySnapshot.Rule("rule-4", "00000000-0000-4000-8000-000000000004", 3,
+                    "RULE-ALPHA-04", true, new PolicySnapshot.Cell(List.of("any"), false),
+                    new PolicySnapshot.Cell(List.of("net-a"), false), new PolicySnapshot.Cell(List.of("svc-https"), false),
+                    new PolicySnapshot.Cell(List.of(), false), "Accept", "Log", "", Map.of("layer-name", List.of("LAYER-ACCESS-01")));
+            PolicySnapshot.Metadata m3 = new PolicySnapshot.Metadata(PolicyProposalFixtures.POLICY_ID, "src-01", "MGR-BRAVO-01", "CP",
+                    "dom-01", "DOM-ALPHA-01", "PKG-ALPHA-01", "2026-12-08T12:00:00Z", null, List.of());
+            PolicySnapshot invalidated = new PolicySnapshot(
+                    m3,
+                    List.of(new PolicySnapshot.Section("sec-1", "Access Layer", "CP access layer", null,
+                            List.of(promotedThree, disabledOne, modifiedFour))),
+                    base.objects());
+            env.stored().set(invalidated);
+            assertEquals(1, env.service().observeCompletedCollections());
+
+            var afterInvalidated = env.repo().find(id).orElseThrow();
+            assertEquals("STALE_SNAPSHOT", afterInvalidated.header().observationState());
+            assertEquals(List.of("REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_INVALIDATED"),
+                    afterInvalidated.items().stream().map(i -> i.itemObservation()).toList());
+
+            List<String> eventTypes = env.repo().events(id).stream().map(e -> e.eventType()).toList();
+            assertEquals(List.of("CREATED", "APPROVED", "OBSERVATION_RECORDED", "OBSERVATION_RECORDED"), eventTypes);
+            var lastEvent = env.repo().events(id).get(3);
+            assertEquals(Instant.parse("2026-12-08T12:00:00Z"), lastEvent.snapshotCollectedAt());
+            assertEquals(PolicyProposalService.OBSERVE_ACTOR, lastEvent.actor());
+
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select action_id, correlation_run_id, after_state::text from audit_log "
+                            + "where table_name = 'policy_change_proposal' and action_id = 'policy_proposal_observe' order by audit_id")) {
+                int count = 0;
+                while (rs.next()) {
+                    count++;
+                    assertEquals("policy_proposal_observe", rs.getString(1));
+                    assertEquals(correlation, rs.getString(2));
+                    String after = rs.getString(3);
+                    for (String secret : new String[] {ALICE, BOB, "Quarterly cleanup", "Retained catch-all"}) {
+                        assertFalse(after.contains(secret), "audit_log must never leak free text or actor: " + secret);
+                    }
+                }
+                assertEquals(2, count, "one audited transition per recorded observation update");
+            }
+        }
+    }
+
     private static void assertGuard(Connection db, String sql, String code) {
         try (var st = db.createStatement()) {
             var e = assertThrows(SQLException.class, () -> st.execute(sql), sql);

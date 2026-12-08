@@ -34,7 +34,14 @@ import com.securityexpert.nexus.ui2.service.device.configuration.MajorDeviationR
  */
 public final class BackupDeviationService {
 
-    public static final Duration WINDOW = Duration.ofDays(7);
+    /** The built-in window (7 days): what the card looked back before the window became a setting, and the fallback. */
+    public static final Duration DEFAULT_WINDOW = Duration.ofDays(7);
+
+    /** Kept for existing readers: the default window. */
+    public static final Duration WINDOW = DEFAULT_WINDOW;
+
+    /** Where the window in force comes from: the built-in default, or a value an operator set. */
+    public enum WindowSource { DEFAULT, SETTING }
 
     /** A device's class over the window. */
     public enum DeviceClass { MAJOR, MINOR, NONE }
@@ -58,7 +65,7 @@ public final class BackupDeviationService {
             List<Category> categories) {
     }
 
-    public record Result(Instant evaluatedAt, Duration window, int devicesKnown, List<DeviceDeviation> compared,
+    public record Result(Instant evaluatedAt, Duration window, WindowSource windowSource, int devicesKnown, List<DeviceDeviation> compared,
             Map<NotComparedReason, Integer> notCompared, List<MajorDeviation> activeMajor) {
 
         public long count(DeviceClass deviceClass) {
@@ -69,9 +76,21 @@ public final class BackupDeviationService {
     private final DeviceConfigurationRepository repository;
     private final Supplier<List<DeviceSummaryRecord>> devices;
     private final Clock clock;
+    private final Supplier<Duration> window;
 
+    /** The built-in 7-day window. */
     public BackupDeviationService(DeviceConfigurationRepository repository, Supplier<List<DeviceSummaryRecord>> devices,
             Clock clock) {
+        this(repository, devices, clock, () -> DEFAULT_WINDOW);
+    }
+
+    /**
+     * @param window the window in force, read once per evaluation; it must not throw (the production supplier falls back
+     *        to {@link #DEFAULT_WINDOW} on any read failure)
+     */
+    public BackupDeviationService(DeviceConfigurationRepository repository, Supplier<List<DeviceSummaryRecord>> devices,
+            Clock clock, Supplier<Duration> window) {
+        this.window = Objects.requireNonNull(window, "window");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.devices = Objects.requireNonNull(devices, "devices");
         this.clock = Objects.requireNonNull(clock, "clock");
@@ -79,7 +98,8 @@ public final class BackupDeviationService {
 
     public Result evaluate() {
         Instant now = clock.instant();
-        Instant since = now.minus(WINDOW);
+        Duration windowInForce = window.get();
+        Instant since = now.minus(windowInForce);
         Map<String, String> known = repository.findDevicesWithPrimaryRun();
         Map<String, List<ConfigurationRunHead>> runsByDevice = new LinkedHashMap<>();
         for (ConfigurationRunHead run : repository.findPrimaryRunHeadsSince(since)) {
@@ -154,7 +174,8 @@ public final class BackupDeviationService {
         }
         activeMajor.sort(Comparator.comparing(MajorDeviation::changedAt).reversed()
                 .thenComparing(MajorDeviation::deviceId).thenComparing(MajorDeviation::category));
-        return new Result(now, WINDOW, known.size(), List.copyOf(compared), Map.copyOf(notCompared),
+        WindowSource source = windowInForce.equals(DEFAULT_WINDOW) ? WindowSource.DEFAULT : WindowSource.SETTING;
+        return new Result(now, windowInForce, source, known.size(), List.copyOf(compared), Map.copyOf(notCompared),
                 List.copyOf(activeMajor));
     }
 

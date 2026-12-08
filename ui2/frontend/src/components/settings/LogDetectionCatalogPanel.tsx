@@ -32,6 +32,7 @@ import { LogRetentionCountsCard } from "./LogRetentionCountsCard";
 import { LogReviewSampleCard } from "./LogReviewSampleCard";
 import { LogCatalogTemplatesSection } from "./LogCatalogTemplatesSection";
 import { LogDetectionTuningBlock } from "./LogDetectionTuningBlock";
+import { LogRetentionSettingsBlock } from "./LogRetentionSettingsBlock";
 import { M3Button, StatusChip } from "../../ui-kit/M3Widgets";
 import { PLANE_ADMIN, planeGranted } from "../../ui-kit/actionAccess";
 import { RestrictedPanel, StatePanel, isRestricted } from "../../ui-kit/States";
@@ -126,7 +127,7 @@ function DiffSection({ diff }: { readonly diff: LogCatalogDiffPayload | null }) 
  *
  * Governs the P1 switch (`enabled`), the shadow window (`shadow_days`), the P2 Layer-B switch (`p2_enabled`), the CRITICAL-card
  * notification switch (`notify_critical`, off by default), the tuning numbers (fleet finding device threshold, alert budget
- * targets; `LogDetectionTuningBlock`), offline Drain
+ * targets; `LogDetectionTuningBlock`), the retention ages (`LogRetentionSettingsBlock`), offline Drain
  * DRAFT catalog builds over masked chunks, version diffs, and freezing a DRAFT catalog. Holds counts, digests and closed-vocabulary
  * class summaries only, never a log line or unmasked identity.
  */
@@ -434,6 +435,8 @@ export function LogDetectionCatalogPanel() {
             </Stack>
 
             <LogDetectionTuningBlock settings={settings} canWrite={canWrite} onSaved={setSettings} />
+
+            <LogRetentionSettingsBlock settings={settings} canWrite={canWrite} onSaved={setSettings} />
 
             {saveNotice && <Typography role="status" variant="body2">{saveNotice}</Typography>}
             {saveError && <StatePanel variant="error" announce="status" title="Settings not saved" body={saveError.message} code={saveError.code} />}

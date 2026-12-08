@@ -1,5 +1,6 @@
 import { severitySx, severityTone } from "../ui-kit/severity";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { expiringHorizonDays, horizonDaysWords } from "../auth/policyScheduleSettingsApi";
 import { Box, Button, Checkbox, Chip, Stack, Table, TableBody, TableCell, TableHead, TableRow, Tooltip, Typography } from "@mui/material";
 import { relativeAge, formatTime, formatStamp, DISPLAY_TZ, DISPLAY_TZ_LABEL } from "../ui-kit/time";
 import { LazyTooltip } from "../ui-kit/LazyTooltip";
@@ -536,7 +537,7 @@ export function hygieneBadges(rule: PolicyRule): HygieneBadge[] {
   if (rule.timeStatus === "expired" && !byClass.has("expired")) byClass.set("expired", { key: "expired", label: "Expired", severity: "LOW", tip: "Stored schedule has expired." });
   if (rule.expiring && rule.timeStatus !== "expired") {
     const current = byClass.get("expired");
-    byClass.set("expired", { key: "expired", label: "Expiring", severity: current?.severity ?? "LOW", tip: current?.tip ?? "Stored schedule expires within 14 days." });
+    byClass.set("expired", { key: "expired", label: "Expiring", severity: current?.severity ?? "LOW", tip: current?.tip ?? `Stored schedule expires within ${horizonDaysWords(expiringHorizonDays(rule))}.` });
   }
   return [...byClass.values()].sort((a, b) => (hygieneOrder.indexOf(a.key) + 99) % 99 - (hygieneOrder.indexOf(b.key) + 99) % 99);
 }
@@ -847,7 +848,7 @@ export function RuleDetailPanel({ rule, section, metadata, objects, openObject, 
       {rule.identityFallback && <Chip size="small" color="warning" label="Name identity fallback" />}
       {rule.enabled === false && <Chip size="small" label="Disabled" />}
       {rule.timeStatus === "expired" && <Chip size="small" color="error" label="Expired" />}
-      {rule.expiring && <Chip size="small" color="warning" label="Expiring within 14 days" />}
+      {rule.expiring && <Chip size="small" color="warning" label={`Expiring within ${horizonDaysWords(expiringHorizonDays(rule))}`} />}
     </Stack>
     <Typography variant="caption" display="block" sx={{ color: m3.onSurfaceVar, mt: 0.5 }}>{metadata.sourceName} · {containerLabel(metadata, section, rule)} · Section: {sectionLabel(metadata, section)} · Domain: {metadata.containerName} · Tags: {rule.extras.tag?.join(", ") || "—"}</Typography>
     <Box sx={{ display: "grid", gridTemplateColumns: { xs: "minmax(0, 1fr)", sm: "130px minmax(0, 1fr)" }, gap: 2, mt: inline ? 1.5 : 2 }}>

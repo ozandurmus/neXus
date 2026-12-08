@@ -143,6 +143,7 @@ public final class BackupDeviationController {
     public static Map<String, Object> toBody(BackupDeviationService.Result result) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("window_days", result.window().toDays());
+        body.put("window_source", result.windowSource().name());
         body.put("evaluated_at", TIMESTAMP.format(result.evaluatedAt()));
         // The card's number: devices with at least one valid comparison in the window (not a run count).
         body.put("total_deviations_checked", result.compared().size());

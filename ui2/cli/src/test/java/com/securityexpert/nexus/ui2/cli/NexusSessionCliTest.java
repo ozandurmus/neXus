@@ -81,6 +81,21 @@ class NexusSessionCliTest {
 
             assertEquals(0, cli.run(new String[] {"backup-deviations"}));
             assertTrue(request.get().startsWith("GET /api/v2/backups/deviations "), request.get());
+
+            // The Backups major-change window setting: a GET, and a PUT with a number or "default" = 7; usage errors send nothing.
+            assertEquals(0, cli.run(new String[] {"backup-deviation-settings"}));
+            assertTrue(request.get().startsWith("GET /api/v2/backups/deviations/settings "), request.get());
+            assertEquals(0, cli.run(new String[] {"backup-deviation-settings-set", "window_days=14"}));
+            assertEquals("PUT /api/v2/backups/deviations/settings {\"window_days\":14}", request.get());
+            assertEquals(0, cli.run(new String[] {"backup-deviation-settings-set", "window_days=default"}));
+            assertEquals("PUT /api/v2/backups/deviations/settings {\"window_days\":7}", request.get());
+            request.set("untouched");
+            for (String[] bad : new String[][] {{"backup-deviation-settings", "extra"}, {"backup-deviation-settings-set"},
+                    {"backup-deviation-settings-set", "14"}, {"backup-deviation-settings-set", "window_days=abc"},
+                    {"backup-deviation-settings-set", "window_days=-3"}, {"backup-deviation-settings-set", "window_days=7", "x"}}) {
+                assertEquals(2, cli.run(bad), String.join(" ", bad));
+            }
+            assertEquals("untouched", request.get(), "a usage error sends nothing");
         } finally {
             server.stop(0);
         }
@@ -389,6 +404,12 @@ class NexusSessionCliTest {
                     + "\"budget_fleet_day\":40}", bodies.get(bodies.size() - 1));
             assertEquals(0, cli.run(new String[] {"log-detection-set", "budget_fleet_day=25"}));
             assertEquals("{\"budget_fleet_day\":25}", bodies.get(bodies.size() - 1));
+            // V356: the retention ages travel under their own key names through the same body path
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "retention_event_count_days=45", "retention_keep_days=365"}));
+            assertEquals("{\"retention_event_count_days\":45,\"retention_keep_days\":365}", bodies.get(bodies.size() - 1));
+            assertEquals(0, cli.run(new String[] {"log-detection-set", "retention_keep_days=90"}));
+            assertEquals("{\"retention_keep_days\":90}", bodies.get(bodies.size() - 1));
+            calls.subList(calls.size() - 2, calls.size()).clear();
             assertEquals(2, cli.run(new String[] {"log-detection-set", "fleet_min_devices"}));
             calls.subList(calls.size() - 2, calls.size()).clear();
             calls.subList(calls.size() - 2, calls.size()).clear();
@@ -1000,5 +1021,49 @@ class NexusSessionCliTest {
         }
         org.junit.jupiter.api.Assertions.assertThrows(RuntimeException.class, () -> NexusSessionCli.snmpPollingBody(
                 new String[] {"snmp-polling-set", "devices=none", "device=dev-1:polled"}));
+    }
+    @Test
+    void changeFeedSettingsCommandsCallTheSettingsRouteWithTheScreensBody(@TempDir Path home) throws Exception {
+        java.util.List<String> calls = new java.util.concurrent.CopyOnWriteArrayList<>();
+        java.util.List<String> bodies = new java.util.concurrent.CopyOnWriteArrayList<>();
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            calls.add(exchange.getRequestMethod() + " " + exchange.getRequestURI());
+            bodies.add(new String(exchange.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] out = "{}".getBytes(StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(200, out.length);
+            exchange.getResponseBody().write(out);
+            exchange.close();
+        });
+        server.start();
+        try {
+            NexusSessionCli cli = new NexusSessionCli(home);
+            cli.saveSession(new NexusSessionCli.Session("http://127.0.0.1:" + server.getAddress().getPort(), "opaque-cookie", "csrf-9"));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings"}));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours=72"}));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours=default"}));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings-set", "default_range_hours=6", "max_range_days=7", "failure_lookback_days=2"}));
+            assertEquals(0, cli.run(new String[] {"change-feed-settings-set", "default_range_hours=default", "max_range_days=default",
+                    "failure_lookback_days=default", "stale_after_hours=default"}));
+            assertEquals(java.util.List.of("GET /api/v2/changes/settings", "PUT /api/v2/changes/settings",
+                    "PUT /api/v2/changes/settings", "PUT /api/v2/changes/settings", "PUT /api/v2/changes/settings"), calls);
+            assertEquals("{\"stale_after_hours\":72}", bodies.get(1));
+            assertEquals("{\"stale_after_hours\":48}", bodies.get(2));
+            assertEquals("{\"default_range_hours\":6,\"max_range_days\":7,\"failure_lookback_days\":2}", bodies.get(3));
+            assertEquals("{\"default_range_hours\":24,\"max_range_days\":31,\"failure_lookback_days\":7,\"stale_after_hours\":48}", bodies.get(4));
+            calls.clear();
+            // a bad shape is usage and never a call; a non-number is sent as a string for the service to refuse with the range
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set"}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "hours=5"}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours="}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "stale_after_hours=5", "x=1"}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "max_range_days=5", "max_range_days=6"}));
+            assertEquals(2, cli.run(new String[] {"change-feed-settings-set", "max_range_days"}));
+            assertTrue(calls.isEmpty(), calls.toString());
+            assertEquals("{\"stale_after_hours\":\"abc\"}",
+                    NexusSessionCli.changeFeedSettingsBody(new String[] {"change-feed-settings-set", "stale_after_hours=abc"}));
+        } finally {
+            server.stop(0);
+        }
     }
 }

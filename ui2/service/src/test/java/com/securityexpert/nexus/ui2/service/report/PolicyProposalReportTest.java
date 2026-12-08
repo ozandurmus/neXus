@@ -505,4 +505,91 @@ class PolicyProposalReportTest {
         assertEquals(503, refused.status());
         assertTrue(runs.rows.isEmpty());
     }
+
+    @Test
+    void passiveObservationBadgesAndSummaryRenderAcrossPdfCsvAndXlsxAndStripInternalMergePins() throws Exception {
+        fx.observationState = "STALE_SNAPSHOT";
+        fx.itemObservations = List.of("REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_INVALIDATED");
+        fx.itemObservedAt = "2026-11-29T10:00:00Z";
+        fx.extraItemOneEvidence = List.of("MERGE_SURV:SELF", "MERGE_SHA:" + "a".repeat(48), "MERGE_DIM:" + "b".repeat(48));
+
+        ReportDocument rawDoc = build(proposal(), RAW);
+        Map<String, String> header = fields(rawDoc, "header");
+        assertEquals("STALE_SNAPSHOT", header.get("Observation state"));
+        assertEquals("2026-11-29T10:00:00Z", header.get("Latest passive observation at (UTC)"));
+
+        // Header Observation state cell and change_board column 14 cells are typed STATUS cells for badge rendering.
+        ReportDocument.Table headerTable = rawDoc.sections().get(0).tables().get(0);
+        assertTrue(headerTable.rows().stream()
+                .filter(r -> "Observation state".equals(r.get(0).text()))
+                .allMatch(r -> r.get(1).kind() == ReportDocument.CellKind.STATUS));
+        ReportDocument.Section summarySection = rawDoc.sections().get(2);
+        assertTrue(summarySection.kpis().stream()
+                .anyMatch(k -> "Passive observation".equals(k.label()) && "STALE_SNAPSHOT".equals(k.value()) && "WARN".equals(k.tone())));
+        assertEquals("1", optionRow(rawDoc, "items_by_observation", "REMOVAL_OBSERVED").get("Items"));
+        assertEquals("1", optionRow(rawDoc, "items_by_observation", "DISABLE_OBSERVED").get("Items"));
+        assertEquals("1", optionRow(rawDoc, "items_by_observation", "REORDER_OBSERVED").get("Items"));
+        assertEquals("1", optionRow(rawDoc, "items_by_observation", "KEPT_INVALIDATED").get("Items"));
+        assertEquals("0", optionRow(rawDoc, "items_by_observation", "PENDING").get("Items"));
+
+        ReportDocument.Table boardTable = rawDoc.sections().get(3).tables().get(0);
+        assertEquals("EXPIRED", boardTable.rows().get(0).get(7).text(), "internal MERGE_* pin tokens are stripped from Key evidence");
+        assertEquals(List.of("REMOVAL_OBSERVED", "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_INVALIDATED"),
+                boardTable.rows().stream().map(r -> r.get(14).text()).toList());
+        assertTrue(boardTable.rows().stream().allMatch(r -> r.get(14).kind() == ReportDocument.CellKind.STATUS));
+
+        // Verify all 3 file formats (PDF, CSV, XLSX) in MASKED mode carry the observation tokens and zero planted raw values.
+        ReportDocument maskedProjected = project(build(proposal(), MASKED), ProjectionMode.MASKED);
+
+        // 1. CSV golden structure & observation tokens
+        String maskedCsv = new String(new CsvReportRenderer().render(maskedProjected), StandardCharsets.UTF_8);
+        for (String expected : List.of(
+                "\"Observation state\",\"STALE_SNAPSHOT\"",
+                "\"Latest passive observation at (UTC)\",\"2026-11-29T10:00:00Z\"",
+                "\"Figure\",\"Passive observation\",\"STALE_SNAPSHOT\",\"WARN\"",
+                "\"Table\",\"Action and behavioural-effect summary - Passive observation summary\"",
+                "\"REMOVAL_OBSERVED\",\"1\"",
+                "\"DISABLE_OBSERVED\",\"1\"",
+                "\"REORDER_OBSERVED\",\"1\"",
+                "\"KEPT_INVALIDATED\",\"1\"")) {
+            assertTrue(maskedCsv.contains(expected), "CSV missing expected golden line: " + expected);
+        }
+        assertFalse(maskedCsv.contains("MERGE_SHA:"));
+        for (String raw : PolicyProposalReportFixture.RAW_VALUES) {
+            assertFalse(maskedCsv.contains(raw), "CSV MASKED leaked " + raw);
+        }
+
+        // 2. PDF extracted text & byte-scan golden check
+        byte[] pdfBytes = new PdfReportRenderer().render(maskedProjected);
+        String pdfScan = ReportMaskingBytesTest.scan(ReportFormat.PDF, pdfBytes);
+        for (String expected : List.of("STALE_SNAPSHOT", "Passive observation summary", "REMOVAL_OBSERVED",
+                "DISABLE_OBSERVED", "REORDER_OBSERVED", "KEPT_INVALIDATED", "2026-11-29T10:00:00Z")) {
+            assertTrue(pdfScan.contains(expected), "PDF text missing: " + expected);
+        }
+        assertFalse(pdfScan.contains("MERGE_SHA:"));
+        for (String raw : PolicyProposalReportFixture.RAW_VALUES) {
+            assertFalse(pdfScan.contains(raw), "PDF MASKED leaked " + raw);
+        }
+
+        // 3. XLSX sheets, frozen bold headers, autofilter, and observation cells
+        byte[] xlsxBytes = new XlsxReportRenderer().render(maskedProjected);
+        String xlsxScan = ReportMaskingBytesTest.scan(ReportFormat.XLSX, xlsxBytes);
+        for (String raw : PolicyProposalReportFixture.RAW_VALUES) {
+            assertFalse(xlsxScan.contains(raw), "XLSX MASKED leaked " + raw);
+        }
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(xlsxBytes))) {
+            XSSFSheet obsSheet = wb.getSheet("Passive observation summary");
+            assertTrue(obsSheet != null, "Passive observation summary sheet exists");
+            assertTrue(obsSheet.getRow(1).getCell(0).getCellStyle().getFont().getBold());
+            assertEquals("A2:C10", obsSheet.getCTWorksheet().getAutoFilter().getRef());
+            assertEquals("REMOVAL_OBSERVED", obsSheet.getRow(3).getCell(0).getStringCellValue());
+            assertEquals("1", obsSheet.getRow(3).getCell(1).getStringCellValue());
+
+            XSSFSheet changeBoard = wb.getSheet("Change board");
+            assertEquals("REMOVAL_OBSERVED", changeBoard.getRow(2).getCell(14).getStringCellValue());
+            assertEquals("DISABLE_OBSERVED", changeBoard.getRow(3).getCell(14).getStringCellValue());
+            assertEquals("REORDER_OBSERVED", changeBoard.getRow(4).getCell(14).getStringCellValue());
+            assertEquals("KEPT_INVALIDATED", changeBoard.getRow(5).getCell(14).getStringCellValue());
+        }
+    }
 }

@@ -13,14 +13,28 @@ import type {
   ProposalEquivalence,
   ProposalFindingQueue,
   ProposalState,
+  RecertificationRuleBadge,
   StoredProposalDetail,
   StoredProposalHeader,
   StoredProposalItem,
 } from "../auth/adminApi";
+import type { StateRole } from "../theme/tokens";
 import { formatCount, formatTimestamp } from "../ui-kit/format";
+import { actorLabel } from "../ui-kit/presenters";
 import { readPreference, writePreference } from "../ui-kit/preference";
 import { toCsv } from "./DeviceShared";
 import { actionWord } from "./PolicyRuleViewer";
+import { horizonDaysWords } from "../auth/policyScheduleSettingsApi";
+
+/** The finding sentence of a schedule that ends within the expiring horizon names the days it used ("... within 30 days."); "30 days" or null. */
+const EXPIRING_EVIDENCE = /^Stored schedule expires within ([0-9]{1,3}) days?\.$/;
+export function expiringWithin(evidence: readonly string[]): string | null {
+  for (const sentence of evidence) {
+    const found = EXPIRING_EVIDENCE.exec(sentence);
+    if (found && Number(found[1]) >= 1 && Number(found[1]) <= 90) return horizonDaysWords(Number(found[1]));
+  }
+  return null;
+}
 
 /**
  * Policy Insights detail panel (PO 2026-11-25): the headline sentence of an insight, the changes it suggests and the
@@ -218,8 +232,9 @@ export function insightHeadline(insight: PolicyInsight, detail?: PolicyInsightDe
     case "I8": return `${Subject} is disabled: it decides no packet while it stays disabled.`;
     case "I9":
       if (insight.evidenceGrade === "NOT_EVALUABLE") return `${Subject} has a time restriction the stored policy does not fully describe: whether its schedule has ended is UNKNOWN.`;
-      return insight.evidence.includes("Stored schedule expires within 14 days.")
-        ? `${Subject} is limited to a schedule that ends within 14 days.`
+      const endsWithin = expiringWithin(insight.evidence);
+      return endsWithin
+        ? `${Subject} is limited to a schedule that ends within ${endsWithin}.`
         : `${Subject} is limited to a schedule that has already ended.`;
     case "I10": {
       const zero = insight.counter?.hits === 0;
@@ -420,7 +435,7 @@ export function suggestedActions(insight: PolicyInsight, detail?: PolicyInsightD
     }
     case "I8": return [action("REMOVE_RULE", "Remove disabled rule", true, `Remove disabled ${rule}.`, "Behaviour may change", "Keep it for your team's holding period first.")];
     case "I9": {
-      const ending = insight.evidence.includes("Stored schedule expires within 14 days.");
+      const ending = expiringWithin(insight.evidence) !== null;
       return [
         action("REMOVE_RULE", "Remove rule", true, ending ? `Remove ${rule} once its schedule has ended.` : `Remove ${rule}: its schedule has ended.`, "Behaviour may change"),
         action("EXTEND_SCHEDULE", "Extend schedule", false, `Extend the schedule of ${rule} if the rule is still needed.`, "Behaviour may change"),
@@ -1930,6 +1945,132 @@ export function matchesReviewFilter(
   if (reviewFilter === "all") return true;
   const isKept = keptRecordForInsight(insight, kept) !== null;
   return reviewFilter === "kept" ? isKept : !isKept;
+}
+
+/**
+ * Derives rules whose newest active (`APPROVED`, `SUBMITTED`, or `DRAFT`) proposal decision was `KEEP_WITH_REASON`
+ * and flipped to `KEPT_INVALIDATED` after a rule or reachable-object hash change in a completed collection (lane R-7).
+ * Those rules are already excluded from `deriveKeptRules` so they resurface in `Unreviewed`; this index surfaces the
+ * `Kept (invalidated)` badge explaining why the rule reappeared.
+ */
+export function deriveInvalidatedKeptRules(
+  proposals: readonly StoredProposalHeader[],
+  detailsById: ReadonlyMap<string, StoredProposalDetail>,
+): KeptRulesIndex {
+  const byRuleId = new Map<string, KeptRuleRecord>();
+  const byRuleKey = new Map<string, KeptRuleRecord>();
+  const decidedRuleIds = new Set<string>();
+  const decidedRuleKeys = new Set<string>();
+
+  for (const header of proposals) {
+    if (!ACTIVE_KEPT_PROPOSAL_STATES.has(header.proposalState)) continue;
+    const detail = detailsById.get(header.proposalId);
+    if (!detail || !Array.isArray(detail.items)) continue;
+    for (const item of detail.items) {
+      const alreadyDecided = (item.ruleId && decidedRuleIds.has(item.ruleId))
+        || (item.ruleKey && decidedRuleKeys.has(item.ruleKey));
+      if (alreadyDecided) continue;
+      if (item.ruleId) decidedRuleIds.add(item.ruleId);
+      if (item.ruleKey) decidedRuleKeys.add(item.ruleKey);
+
+      if (item.optionKind === "KEEP_WITH_REASON" && item.itemObservation === "KEPT_INVALIDATED") {
+        const rec: KeptRuleRecord = {
+          proposalId: header.proposalId,
+          proposalTitle: header.proposalTitle,
+          proposalState: header.proposalState,
+          ruleId: item.ruleId,
+          ruleKey: item.ruleKey,
+          decisionReason: item.decisionReason,
+          itemObservation: item.itemObservation,
+          recordedAt: item.observedAt ?? header.approvedAt ?? header.submittedAt ?? header.createdAt,
+        };
+        if (item.ruleId) byRuleId.set(item.ruleId, rec);
+        if (item.ruleKey) byRuleKey.set(item.ruleKey, rec);
+      }
+    }
+  }
+  return { byRuleId, byRuleKey };
+}
+
+export function invalidatedKeptRecordForInsight(insight: PolicyInsight, invalidated: KeptRulesIndex): KeptRuleRecord | null {
+  return keptRecordForInsight(insight, invalidated);
+}
+
+/** Header passive observation pill metadata (UI Design Language v2: green means healthy only; completed/valid are neutral). */
+export function proposalObservationMeta(state: string | null | undefined): { readonly word: string; readonly tone: StateRole } | null {
+  if (!state || state === "NOT_APPLICABLE") return null;
+  switch (state) {
+    case "WAITING_COLLECTION": return { word: "Waiting for collection", tone: "neutral" };
+    case "OBSERVED_PARTIAL": return { word: "Observed partial", tone: "warn" };
+    case "OBSERVED_COMPLETE": return { word: "Observed complete", tone: "neutral" };
+    case "STALE_SNAPSHOT": return { word: "Stale snapshot", tone: "warn" };
+    default: return { word: "UNKNOWN", tone: "unknown" };
+  }
+}
+
+/** Per-item passive observation pill metadata (lane R-7; `DELETE_RULE` with `DISABLE_OBSERVED` keeps deletion pending per Q10). */
+export function itemObservationMeta(
+  obs: string | null | undefined,
+  optionKind?: string | null,
+): { readonly word: string; readonly tone: StateRole } {
+  if (!obs) return { word: "UNKNOWN", tone: "unknown" };
+  switch (obs) {
+    case "PENDING": return { word: "Pending collection", tone: "neutral" };
+    case "DISABLE_OBSERVED":
+      return optionKind === "DELETE_RULE"
+        ? { word: "Disable observed (deletion pending)", tone: "warn" }
+        : { word: "Disable observed", tone: "neutral" };
+    case "REMOVAL_OBSERVED": return { word: "Removal observed", tone: "neutral" };
+    case "REORDER_OBSERVED": return { word: "Reorder observed", tone: "neutral" };
+    case "MERGE_OBSERVED": return { word: "Merge observed", tone: "neutral" };
+    case "DRIFTED": return { word: "Drifted", tone: "warn" };
+    case "KEPT_VALID": return { word: "Kept (valid)", tone: "neutral" };
+    case "KEPT_INVALIDATED": return { word: "Kept (invalidated)", tone: "warn" };
+    default: return { word: "UNKNOWN", tone: "unknown" };
+  }
+}
+
+/**
+ * Rule Recertification badge metadata (`RULE_RECERTIFICATION_CONTRACT.md` §7 & `POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md` §2.6.3).
+ * Never uses green (`ok`): `CERTIFIED` and `NEVER_REVIEWED` are `neutral`, due/requested/invalidated are `warn`, overdue is `bad`,
+ * and `UNKNOWN` uses the hatched `unknown` role.
+ */
+export function recertificationBadgeMeta(state: string | null | undefined): { readonly word: string; readonly tone: StateRole } {
+  switch (state) {
+    case "CERTIFIED": return { word: "Certified", tone: "neutral" };
+    case "DUE": return { word: "Due", tone: "warn" };
+    case "OVERDUE": return { word: "Overdue", tone: "bad" };
+    case "INVALIDATED": return { word: "Invalidated", tone: "warn" };
+    case "REMOVAL_REQUESTED": return { word: "Removal requested", tone: "warn" };
+    case "MODIFICATION_REQUESTED": return { word: "Modification requested", tone: "warn" };
+    case "CHANGED_REVIEW_PENDING": return { word: "Changed (review pending)", tone: "warn" };
+    case "CHANGE_OVERDUE": return { word: "Change overdue", tone: "bad" };
+    case "NEVER_REVIEWED": return { word: "Never reviewed", tone: "neutral" };
+    default: return { word: "UNKNOWN", tone: "unknown" };
+  }
+}
+
+/** Non-authoritative V208 manager-change hint ("last changed on manager by <actor>"); never presented as an assigned owner. */
+export function recertificationOwnerHintLabel(badge: RecertificationRuleBadge | null | undefined): string | null {
+  if (!badge) return null;
+  if ((badge.attributionState === "VENDOR_STAMPED" || badge.attributionState === "MATCHED") && badge.actorName) {
+    return `Last changed on manager by ${actorLabel(badge.actorName).label}`;
+  }
+  if (badge.attributionState === "AMBIGUOUS") {
+    return "Last manager change: AMBIGUOUS";
+  }
+  return null;
+}
+
+/** Opaque deep link to a rule's Recertification history (`POLICY_INSIGHTS_ACTIONABLE_DESIGN_2026_12_07.md` §2.6.3). */
+export function buildRecertificationHistoryHref(policyId: string, ruleId: string): string {
+  return `/m/policy/recertification?from=policy&view=history&policy=${encodeURIComponent(policyId)}&rule=${encodeURIComponent(ruleId)}`;
+}
+
+/** Opaque deep link to enrol an undecided finding into a Recertification `CLEANUP` campaign. */
+export function buildRecertificationCleanupCampaignHref(policyId: string, ruleId: string, queue?: string | null): string {
+  const base = `/m/policy/recertification?from=policy&campaignType=CLEANUP&policy=${encodeURIComponent(policyId)}&rule=${encodeURIComponent(ruleId)}`;
+  return queue ? `${base}&queue=${encodeURIComponent(queue)}` : base;
 }
 
 /**

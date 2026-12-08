@@ -408,6 +408,15 @@ const STATUS_WORDS: Readonly<Record<string, string>> = {
   NOT_STARTED_DEVICE_BUSY: "Not started: the device was busy",
   CURRENT: "Current", COMPLETE: "Complete", INCOMPLETE: "Incomplete", STALE: "Stale",
   DEVICE_LOCAL: "Device clock", CHANGED_ONLY: "Changed objects only", FULL: "Full read",
+  WAITING_COLLECTION: "Waiting for collection", OBSERVED_PARTIAL: "Observed partial",
+  OBSERVED_COMPLETE: "Observed complete", STALE_SNAPSHOT: "Stale snapshot",
+  DISABLE_OBSERVED: "Disable observed", REMOVAL_OBSERVED: "Removal observed",
+  REORDER_OBSERVED: "Reorder observed", MERGE_OBSERVED: "Merge observed",
+  KEPT_VALID: "Kept (valid)", KEPT_INVALIDATED: "Kept (invalidated)", DRIFTED: "Drifted",
+  OBSERVATION_RECORDED: "Observation recorded", REPORT_GENERATED: "Report generated",
+  CERTIFIED: "Certified", NEVER_REVIEWED: "Never reviewed",
+  REMOVAL_REQUESTED: "Removal requested", MODIFICATION_REQUESTED: "Modification requested",
+  CHANGED_REVIEW_PENDING: "Changed (review pending)", CHANGE_OVERDUE: "Change overdue",
 };
 
 /**

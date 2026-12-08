@@ -3,6 +3,7 @@ package com.securityexpert.nexus.ui2.service.policy;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.policy.PolicySnapshotRepository;
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
@@ -16,6 +17,8 @@ public final class PolicyQueryService {
             "translated-source", "translated-destination", "translated-service", "translated-source-fallback", "translated-destination-dynamic");
     private final TransactionBoundary transactionsForSearch;
     private final java.time.Clock scheduleClock;
+    /** How far ahead a schedule end counts as "expiring"; read once per request through {@link #horizon()}, default 14 days. */
+    private volatile java.util.function.Supplier<java.time.Duration> expiringHorizon = () -> PolicySchedule.DEFAULT_EXPIRING_HORIZON;
     private final PolicySnapshotRepository repository;
     private final com.securityexpert.nexus.ui2.persistence.policy.PanPolicyInventoryRepository panInventory;
     private final PanSnapshotHydrator hydrator;
@@ -53,6 +56,29 @@ public final class PolicyQueryService {
         this.mapper = mapper;
         this.names = names;
     }
+    /** The stored expiring-horizon setting (production wiring); absent in unit tests, which keep the 14-day default. */
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setScheduleSettings(PolicyScheduleSettingsService settings) {
+        if (settings != null) this.expiringHorizon = settings::expiringHorizon;
+    }
+    /** Tests and other wiring: the supplier is read once per request and never fails a read (see {@link #horizon()}). */
+    void setExpiringHorizon(java.util.function.Supplier<java.time.Duration> supplier) {
+        this.expiringHorizon = Objects.requireNonNull(supplier);
+    }
+    /**
+     * The expiring horizon for one request: the supplier's value when it is a whole number of days from 1 to 90, else
+     * 14 days. A failing or implausible read never fails a policy read (the setting is a convenience, not evidence).
+     */
+    java.time.Duration horizon() {
+        try {
+            var value = expiringHorizon.get();
+            if (value != null && !value.isNegative() && value.toDaysPart() * 86400L == value.getSeconds() && value.getNano() == 0
+                    && value.toDays() >= PolicyHygiene.MIN_EXPIRING_DAYS && value.toDays() <= PolicyHygiene.MAX_EXPIRING_DAYS) return value;
+        } catch (RuntimeException unreadable) { /* the default below */ }
+        return PolicySchedule.DEFAULT_EXPIRING_HORIZON;
+    }
+    /** The horizon in whole days, as the fleet summary fingerprints it. */
+    int expiringHorizonDays() { return (int) horizon().toDays(); }
     /**
      * The source device's hostnames by device ID: a stored snapshot names its source "Panorama &lt;id&gt;" or "MDS &lt;id&gt;"
      * while the collection sources name it by the device's hostname, so the Policy tree and the container table
@@ -74,10 +100,22 @@ public final class PolicyQueryService {
 
     /** The stored zone names of each Palo Alto firewall virtual system (V229); absent in unit tests that set none: every zone universe is then unknown. */
     private volatile com.securityexpert.nexus.ui2.persistence.device.PanVsysZoneRepository zoneSets;
+    private volatile PolicyRecertificationBridge recertification = PolicyRecertificationBridge.UNWIRED;
 
     @org.springframework.beans.factory.annotation.Autowired(required = false)
     public void setPanVsysZoneRepository(com.securityexpert.nexus.ui2.persistence.device.PanVsysZoneRepository zoneSets) {
         this.zoneSets = zoneSets;
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setRecertificationBridge(PolicyRecertificationBridge bridge) {
+        this.recertification = bridge == null ? PolicyRecertificationBridge.UNWIRED : bridge;
+    }
+
+    /** Seam for wiring Rule Recertification when available (or in tests); null resets to {@link PolicyRecertificationBridge#UNWIRED}. */
+    public PolicyQueryService useRecertificationBridge(PolicyRecertificationBridge bridge) {
+        setRecertificationBridge(bridge);
+        return this;
     }
 
     /**
@@ -301,9 +339,10 @@ public final class PolicyQueryService {
         var objects = index.objects;
         // One instant per request; each row with a schedule is evaluated at it (the cached rows are never changed).
         java.time.Instant evaluatedAt = PolicyScheduleState.truncate(scheduleClock.instant());
+        var horizon = horizon();
         var scheduleStates = new HashMap<Integer, Map<String, Object>>();
         for (int i = 0; i < objects.size(); i++) {
-            var state = PolicyScheduleState.of(objects.get(i).get("schedule"), evaluatedAt);
+            var state = PolicyScheduleState.of(objects.get(i).get("schedule"), evaluatedAt, horizon);
             if (state != null) scheduleStates.put(i, state);
         }
         String sortKey = sort == null ? "" : sort.strip();
@@ -327,6 +366,7 @@ public final class PolicyQueryService {
         body.put("objects", items.stream().skip((long) page * 200).limit(200)
             .map(i -> withScheduleState(objects.get(i), scheduleStates.get(i))).toList());
         body.put("total", items.size()); body.put("page", page); body.put("pageSize", 200);
+        body.put("expiringHorizonDays", horizon.toDays());
         body.put("types", typeStates(index)); body.put("usageGaps", index.usageGaps);
         var inventory = panInventoryView(index);
         if (inventory != null) body.put("inventory", inventory);
@@ -846,7 +886,7 @@ public final class PolicyQueryService {
     @SuppressWarnings("unchecked")
     private Map<String, Object> map(Object value) { return mapper.convertValue(value, Map.class); }
 
-    private record CachedHygiene(PolicySnapshot snapshot, int days, java.time.Instant at, java.util.concurrent.CompletableFuture<PolicyHygiene.Result> result) {}
+    private record CachedHygiene(PolicySnapshot snapshot, int days, java.time.Duration horizon, java.time.Instant at, java.util.concurrent.CompletableFuture<PolicyHygiene.Result> result) {}
     private final Map<String, CachedHygiene> hygieneCache = new LinkedHashMap<>(8, 0.75f, true);
     /** At most two analyses run at once (each is single-threaded and CPU bound; the service pod has 4 CPUs). */
     private final java.util.concurrent.Semaphore hygieneSlots = new java.util.concurrent.Semaphore(2, true);
@@ -855,7 +895,8 @@ public final class PolicyQueryService {
         PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now);
     }
 
-    private volatile HygieneComputer hygieneComputer = this::compute;
+    /** A test override; null (production) means {@link #compute(PolicySnapshot, int, java.time.Instant, java.time.Duration)}. */
+    private volatile HygieneComputer hygieneComputer;
 
     void setHygieneComputer(HygieneComputer hygieneComputer) {
         this.hygieneComputer = Objects.requireNonNull(hygieneComputer);
@@ -879,12 +920,14 @@ public final class PolicyQueryService {
      */
     PolicyHygiene.Result analysis(PolicySnapshot snapshot, int days, java.time.Instant now) {
         String id = snapshot.metadata().id();
+        // One horizon per request; a changed setting is a different analysis, never a reused one.
+        var horizon = horizon();
         CachedHygiene entry; boolean compute = false;
         synchronized (hygieneCache) {
             entry = hygieneCache.get(id);
-            if (entry == null || entry.days() != days || entry.result().isDone() && java.time.Duration.between(entry.at(), now).abs().compareTo(java.time.Duration.ofSeconds(30)) >= 0
+            if (entry == null || entry.days() != days || !entry.horizon().equals(horizon) || entry.result().isDone() && java.time.Duration.between(entry.at(), now).abs().compareTo(java.time.Duration.ofSeconds(30)) >= 0
                     || entry.snapshot() != snapshot) {
-                entry = new CachedHygiene(snapshot, days, now, new java.util.concurrent.CompletableFuture<>()); compute = true;
+                entry = new CachedHygiene(snapshot, days, horizon, now, new java.util.concurrent.CompletableFuture<>()); compute = true;
                 hygieneCache.put(id, entry);
                 if (hygieneCache.size() > 4) hygieneCache.remove(hygieneCache.keySet().iterator().next());
             }
@@ -892,7 +935,8 @@ public final class PolicyQueryService {
         if (compute) {
             hygieneSlots.acquireUninterruptibly();
             try {
-                entry.result().complete(hygieneComputer.compute(snapshot, days, now));
+                var override = hygieneComputer;
+                entry.result().complete(override != null ? override.compute(snapshot, days, now) : compute(snapshot, days, now, horizon));
             } catch (RuntimeException | Error failed) {
                 entry.result().completeExceptionally(failed);
                 synchronized (hygieneCache) { hygieneCache.remove(id, entry); }
@@ -906,7 +950,10 @@ public final class PolicyQueryService {
         }
     }
     PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now) {
-        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot)), zoneUniverse(snapshot, now));
+        return compute(snapshot, days, now, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
+    }
+    PolicyHygiene.Result compute(PolicySnapshot snapshot, int days, java.time.Instant now, java.time.Duration horizon) {
+        return PolicyHygiene.analyze(snapshot, days, now, PolicyHygiene.TOTAL_WORK, breadthObjects(snapshot, evidenceIndex(snapshot)), zoneUniverse(snapshot, now), horizon);
     }
     /**
      * The per-class rule counts of one snapshot for the fleet summary: the same analysis the hygiene page runs, but computed
@@ -923,7 +970,11 @@ public final class PolicyQueryService {
      * literals ({@link PolicyHygiene#REASONS}) or {@link #NO_REASON}, never rule, object or address names.
      */
     record HygieneReport(Map<String, Integer> classes, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons,
-            int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf) {
+            int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf, int expiringHorizonDays) {
+        HygieneReport(Map<String, Integer> classes, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons,
+                int hitUnused, int hitOnlyUnknown, int expiredEnded, int expiringSoon, java.time.Instant asOf) {
+            this(classes, unknownReasons, blockerReasons, hitUnused, hitOnlyUnknown, expiredEnded, expiringSoon, asOf, (int) PolicySchedule.DEFAULT_EXPIRING_HORIZON.toDays());
+        }
         HygieneReport(Map<String, Integer> classes, Map<String, Integer> unknownReasons, Map<String, Integer> blockerReasons,
                 int hitUnused, int hitOnlyUnknown) {
             this(classes, unknownReasons, blockerReasons, hitUnused, hitOnlyUnknown, 0, 0, null);
@@ -938,7 +989,8 @@ public final class PolicyQueryService {
         PolicyHygiene.Result result;
         // One instant for the whole analysis: the schedules are evaluated at it and the report names it as "as of".
         var asOf = scheduleClock.instant();
-        try { result = compute(snapshot, days, asOf); }
+        var horizon = horizon();
+        try { result = compute(snapshot, days, asOf, horizon); }
         finally { hygieneSlots.release(); }
         Map<String, Integer> counts = new TreeMap<>(); PolicyHygiene.CLASSES.forEach(c -> counts.put(c, 0));
         Map<String, Integer> unknown = new TreeMap<>(), blockers = new TreeMap<>();
@@ -959,7 +1011,7 @@ public final class PolicyQueryService {
                 blockers.merge(reasonKey(blocker == null ? null : blocker.shadowReason()), 1, Integer::sum);
             }
         }
-        return new HygieneReport(counts, unknown, blockers, hitUnused, hitOnlyUnknown, ended, endingSoon, asOf);
+        return new HygieneReport(counts, unknown, blockers, hitUnused, hitOnlyUnknown, ended, endingSoon, asOf, (int) horizon.toDays());
     }
     private static String reasonKey(String reason) { return reason == null || reason.isBlank() ? NO_REASON : reason; }
     /** The objects a rule's schedules are read from: the joined map of the analysis (Check Point time stubs filled from the inventory). */
@@ -975,8 +1027,9 @@ public final class PolicyQueryService {
         var rule = map(r); rule.put("identityFallback", r.uuid() == null || r.uuid().isEmpty());
         var assessment = analysis.rules().get(r.id());
         rule.put("hygiene", map(assessment));
-        var time = PolicyRuleMetrics.time(r, joinedObjects(snapshot, analysis), now, snapshot.metadata().vendor());
+        var time = PolicyRuleMetrics.time(r, joinedObjects(snapshot, analysis), now, snapshot.metadata().vendor(), analysis.expiringHorizon());
         rule.put("timeStatus", time.status()); rule.put("expiring", time.expiring());
+        rule.put("expiringHorizonDays", analysis.expiringHorizonDays());
         if ("unknown".equals(time.status()) && time.zoneUnknown()) rule.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
         rule.put("schedules", time.schedules().stream().map(this::map).toList());
         rule.put("scheduleStates", time.schedules().stream().map(schedule -> PolicyScheduleState.of(schedule, now)).toList());
@@ -1004,8 +1057,9 @@ public final class PolicyQueryService {
             var objects = referencedObjects(snapshot, List.of(rule));
             var sectionView = map(new Section(section.id(), section.name(), section.source(), section.parentRuleId(), List.of()));
             sectionView.put("total", section.rules().size());
-            return Optional.of(new PolicyResponse(Map.of("metadata", metadata(snapshot.metadata()), "rule", ruleView(rule, snapshot, analysis(snapshot, days, now), now),
-                "section", sectionView, "objects", objects)));
+            var analysis = analysis(snapshot, days, now);
+            return Optional.of(new PolicyResponse(Map.of("metadata", metadata(snapshot.metadata()), "rule", ruleView(rule, snapshot, analysis, now),
+                "section", sectionView, "objects", objects, "expiringHorizonDays", analysis.expiringHorizonDays())));
         }
         return Optional.empty();
     }
@@ -1055,6 +1109,7 @@ public final class PolicyQueryService {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("rows", rows.stream().skip((long) page * 200).limit(200).toList()); body.put("total", rows.size());
         body.put("page", page); body.put("pageSize", 200); body.put("counts", counts); body.put("budgetReached", analysis.budgetReached()); body.put("days", days);
+        body.put("expiringHorizonDays", analysis.expiringHorizonDays());
         body.put("coverage", coverage); body.put("unknownReasons", unknownReasons);
         body.put("blockers", blockersWithSplit(snapshot, blocked, blockerNumbers));
         return new PolicyResponse(body);
@@ -1081,7 +1136,14 @@ public final class PolicyQueryService {
         body.put("merge", map(report.merge())); body.put("safeReorder", map(report.safeReorder()));
         body.put("notEvaluable", report.notEvaluable().stream().map(this::notEvaluableRow).toList());
         if (report.panObjects() != null) body.put("panObjects", panObjectsView(report.panObjects()));
-        body.put("insights", rows.stream().skip((long) page * 200).limit(200).map(this::insightRow).toList());
+        PolicyRecertificationBridge bridge = this.recertification;
+        Map<String, PolicyRecertificationBridge.RuleBadge> recertBadges = bridge == PolicyRecertificationBridge.UNWIRED
+                ? Map.of()
+                : bridge.badgesForSnapshot(snapshot);
+        Map<String, String> ruleKeysById = recertBadges.isEmpty() ? Map.of() : ruleKeysById(snapshot);
+        body.put("recertification", bridge.seamView());
+        body.put("insights", rows.stream().skip((long) page * 200).limit(200)
+                .map(i -> insightRow(i, bridge, recertBadges, ruleKeysById)).toList());
         return new PolicyResponse(body);
     }
     /** The cap of the insight rows one POL-01 report lists; the rest is counted ({@code total}), never listed. */
@@ -1144,10 +1206,16 @@ public final class PolicyQueryService {
             return (Map<String, Object>) row;
         }).toList();
         Map<String, Object> body = new LinkedHashMap<>();
-        body.put("insight", insightRow(insight)); body.put("rules", rules); body.put("objects", objects);
+        PolicyRecertificationBridge bridge = this.recertification;
+        Map<String, PolicyRecertificationBridge.RuleBadge> recertBadges = bridge == PolicyRecertificationBridge.UNWIRED
+                ? Map.of()
+                : bridge.badgesForSnapshot(snapshot);
+        Map<String, String> ruleKeysById = recertBadges.isEmpty() ? Map.of() : ruleKeysById(snapshot);
+        body.put("insight", insightRow(insight, bridge, recertBadges, ruleKeysById)); body.put("rules", rules); body.put("objects", objects);
         // The comparison view names the objects in each rule's cells; the same projection the rule detail carries.
         body.put("ruleObjects", referencedObjects(snapshot, involved));
         body.put("days", days); body.put("collectedAt", report.collectedAt()); body.put("complete", report.complete());
+        body.put("recertification", bridge.seamView());
         return Optional.of(new PolicyResponse(body));
     }
     private PolicyInsights.Report insightReport(PolicySnapshot snapshot, int days) {
@@ -1372,12 +1440,36 @@ public final class PolicyQueryService {
         return row;
     }
     private Map<String, Object> insightRow(PolicyInsights.Insight i) {
+        return insightRow(i, PolicyRecertificationBridge.UNWIRED, Map.of(), Map.of());
+    }
+
+    private Map<String, Object> insightRow(PolicyInsights.Insight i, PolicyRecertificationBridge bridge,
+            Map<String, PolicyRecertificationBridge.RuleBadge> badges, Map<String, String> ruleKeysById) {
         Map<String, Object> row = new LinkedHashMap<>();
         row.put("insightId", i.id()); row.put("insightType", i.type()); row.put("evidenceGrade", i.grade()); row.put("insightScope", i.scope());
         row.put("rules", i.rules().stream().map(this::map).toList()); row.put("objectIds", i.objectIds());
         row.put("raiseTo", Map.of("evidenceGrade", i.raiseGrade(), "insightNeeds", i.needs())); row.put("insightCaveats", i.caveats());
         row.put("evidence", i.evidence()); row.put("counter", i.counter());
+        if (!badges.isEmpty() && !i.rules().isEmpty()) {
+            PolicyInsights.RuleRef subject = i.rules().stream()
+                    .filter(r -> "subject".equals(r.insightRole()))
+                    .findFirst()
+                    .orElse(i.rules().get(0));
+            String ruleId = subject.ruleId();
+            String ruleKey = ruleKeysById.get(ruleId);
+            bridge.badgeForRule(badges, ruleId, ruleKey).ifPresent(b -> row.put("recertificationBadge", b.toView()));
+        }
         return row;
+    }
+
+    private static Map<String, String> ruleKeysById(PolicySnapshot snapshot) {
+        Map<String, String> out = new HashMap<>();
+        for (Section s : snapshot.sections()) {
+            for (Rule r : s.rules()) {
+                out.putIfAbsent(r.id(), PolicyDisabledRuleFacts.historyRuleKey(s, r));
+            }
+        }
+        return out;
     }
     /** How many rules each earlier rule keeps from being proven ("earlier rule has unsupported constraints"): the distinct count and the five biggest, ids, rule numbers and counts only. */
     static final int TOP_BLOCKERS = 5;
@@ -1493,7 +1585,7 @@ public final class PolicyQueryService {
         PolicySnapshot searchable = snapshot;
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names, ips), PolicySnapshot.class);
         // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor());
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
@@ -1523,8 +1615,9 @@ public final class PolicyQueryService {
                 sections.add(view); current = section;
             }
             var view = map(rule);
-            var time = PolicyRuleMetrics.time(rule, joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor());
+            var time = PolicyRuleMetrics.time(rule, joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
             view.put("timeStatus", time.status()); view.put("expiring", time.expiring());
+            view.put("expiringHorizonDays", hygiene.expiringHorizonDays());
             if ("unknown".equals(time.status()) && time.zoneUnknown()) view.put("timeStatusReason", TIME_STATUS_REASON_ZONE);
             view.put("schedules", time.schedules().stream().map(this::map).toList());
             var selectors = firewalls == null ? List.<Map<String, Object>>of() : firewalls.ruleSelectors(rule.extras());
@@ -1598,7 +1691,7 @@ public final class PolicyQueryService {
         if (masked) searchable = mapper.convertValue(PolicyPrivacy.mask(map(snapshot), "", names,
                 ips), PolicySnapshot.class);
         // The names searched are the (masked) snapshot's; the schedule terms read the joined objects the Time column reads, at the one request instant.
-        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor());
+        var predicate = PolicyRuleQuery.compile(query, searchable.objects(), joinedObjects(snapshot, hygiene), now, snapshot.metadata().vendor(), hygiene.expiringHorizon());
         Set<String> matches = searchable.sections().stream().flatMap(s -> s.rules().stream()).filter(predicate)
                 .map(Rule::id).collect(java.util.stream.Collectors.toSet());
         List<Rule> matching = snapshot.sections().stream().flatMap(s -> s.rules().stream()).filter(r -> matches.contains(r.id()))
@@ -1662,6 +1755,7 @@ public final class PolicyQueryService {
         body.put("policyKind", snapshot.sections().stream().anyMatch(s -> s.name().equals("Local rules")) ? "LOCAL_FIREWALL" : "MANAGEMENT");
         body.put("failures", snapshot.failures().stream().map(this::map).toList());
         body.put("sections", sections); body.put("objects", objects);
+        body.put("expiringHorizonDays", hygiene.expiringHorizonDays());
         body.put("page", page); body.put("pageSize", 200); body.put("total", matching.size());
         if (narrowed.info() != null) body.put("logFilter", narrowed.info());
         return new PolicyResponse(body);

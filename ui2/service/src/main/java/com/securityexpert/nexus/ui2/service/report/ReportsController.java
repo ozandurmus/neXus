@@ -15,6 +15,7 @@ import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
@@ -97,8 +98,31 @@ public final class ReportsController {
         body.put("frameworks", ReportParameters.FRAMEWORKS);
         body.put("license_scopes", ReportParameters.LICENSE_SCOPES);
         body.put("permissions", permissions(request));
-        body.put("retention_days", ReportService.RETENTION.toDays());
+        body.put("retention_days", service.settings().retention().toDays());
         return ok(body, true);
+    }
+
+    /**
+     * The retention days of newly generated report files (A3, amendment 2026-12-05): {@code report_read} reads it (the
+     * masked persona too; {@code can_write} is then false). The literal path {@code settings} is a route of its own, never
+     * a run id: run ids live under {@code /runs/}.
+     */
+    @GetMapping(BASE + "/settings")
+    public ResponseEntity<Object> settings(HttpServletRequest request) {
+        return ok(service.settings().view(service.maySetSettings(actor(request), masked(request))), true);
+    }
+
+    /** {@code {"retention_days": N}}, security_admin only ({@code report_settings_write}), never the masked persona. */
+    @PutMapping(BASE + "/settings")
+    public ResponseEntity<Object> writeSettings(@RequestBody(required = false) Map<String, Object> body,
+            HttpServletRequest request) {
+        String actor = actor(request);
+        if (actor == null || !service.maySetSettings(actor, masked(request))) {
+            return error(403, "REPORT_SETTINGS_NOT_PERMITTED", "Changing the report settings needs the Security Admin role.");
+        }
+        ReportSettingsService.Result result = service.settings().update(actor, body);
+        if (!result.isOk()) return error(result.refusal().status(), result.refusal().code(), result.refusal().message());
+        return ok(result.body(), true);
     }
 
     @PostMapping(BASE + "/preview")

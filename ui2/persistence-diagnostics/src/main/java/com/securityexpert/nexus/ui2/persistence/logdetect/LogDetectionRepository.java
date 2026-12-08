@@ -47,13 +47,41 @@ public interface LogDetectionRepository {
     }
 
     /**
+     * The retention ages of the log detection engine (design section 8.5, PROVISIONAL): event counts older than
+     * {@code eventCountDays} are rolled up to one row per day; findings, roll-ups, coverage and actions older than
+     * {@code keepDays} are removed (an OPEN finding is kept). Operator settings; the defaults are the contract values.
+     */
+    record Retention(int eventCountDays, int keepDays) {
+        public static final int DEFAULT_EVENT_COUNT_DAYS = 30;
+        public static final int DEFAULT_KEEP_DAYS = 180;
+        /** The baseline reads 28 days, so a rolled day must still be readable from the daily table: not below 14. */
+        public static final int MIN_EVENT_COUNT_DAYS = 14;
+        public static final int MAX_EVENT_COUNT_DAYS = 90;
+        public static final int MIN_KEEP_DAYS = 90;
+        public static final int MAX_KEEP_DAYS = 730;
+        public static final Retention DEFAULTS = new Retention(DEFAULT_EVENT_COUNT_DAYS, DEFAULT_KEEP_DAYS);
+
+        /** Whether either age differs from its contract default (an operator changed it). */
+        public boolean isOperatorSet() {
+            return eventCountDays != DEFAULT_EVENT_COUNT_DAYS || keepDays != DEFAULT_KEEP_DAYS;
+        }
+    }
+
+    /**
      * The P1 switch, the end of the shadow period and the P2 switch (V273, layer B); both switches are off by default.
      * P2 runs only while both are on.
      */
     record Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy, boolean p2Enabled,
-            boolean notifyCritical, Tuning tuning) {
+            boolean notifyCritical, Tuning tuning, Retention retention) {
         public Settings {
             tuning = tuning == null ? Tuning.DEFAULTS : tuning;
+            retention = retention == null ? Retention.DEFAULTS : retention;
+        }
+
+        /** The switches and the tuning numbers; the retention ages (V356) are the contract defaults. */
+        public Settings(boolean enabled, Instant shadowUntil, Instant updatedAt, String updatedBy, boolean p2Enabled,
+                boolean notifyCritical, Tuning tuning) {
+            this(enabled, shadowUntil, updatedAt, updatedBy, p2Enabled, notifyCritical, tuning, Retention.DEFAULTS);
         }
 
         /** P1, P2 and the notification switch; the tuning numbers (V340) are the contract defaults. */
@@ -227,6 +255,9 @@ public interface LogDetectionRepository {
 
     /** Audited write of the four tuning numbers only (security_admin), one row, one statement; the switches keep their value. */
     Settings writeTuning(String actorFingerprint, Tuning tuning);
+
+    /** Audited write of the two retention ages only (security_admin), one row, one statement; everything else keeps its value. */
+    Settings writeRetention(String actorFingerprint, Retention retention);
 
     /** Audited write of all three switches (security_admin), one row, one statement, one audit path (V272 trigger). */
     Settings writeSettings(String actorFingerprint, boolean enabled, Instant shadowUntil, boolean p2Enabled, boolean notifyCritical);

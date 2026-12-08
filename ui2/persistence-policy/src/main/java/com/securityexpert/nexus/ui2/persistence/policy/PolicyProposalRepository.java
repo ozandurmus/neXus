@@ -19,7 +19,22 @@ public interface PolicyProposalRepository {
     String APPROVED = "APPROVED";
     String REJECTED = "REJECTED";
     String WITHDRAWN = "WITHDRAWN";
+
+    String NOT_APPLICABLE = "NOT_APPLICABLE";
     String WAITING_COLLECTION = "WAITING_COLLECTION";
+    String OBSERVED_PARTIAL = "OBSERVED_PARTIAL";
+    String OBSERVED_COMPLETE = "OBSERVED_COMPLETE";
+    String STALE_SNAPSHOT = "STALE_SNAPSHOT";
+
+    String ITEM_PENDING = "PENDING";
+    String DISABLE_OBSERVED = "DISABLE_OBSERVED";
+    String REMOVAL_OBSERVED = "REMOVAL_OBSERVED";
+    String REORDER_OBSERVED = "REORDER_OBSERVED";
+    String MERGE_OBSERVED = "MERGE_OBSERVED";
+    String DRIFTED = "DRIFTED";
+    String KEPT_VALID = "KEPT_VALID";
+    String KEPT_INVALIDATED = "KEPT_INVALIDATED";
+
     int MAX_LIST = 100;
     /** A closed evidence or warning token: letters, digits and a few separators; never an address or a name. */
     Pattern TOKEN = Pattern.compile("[A-Za-z0-9_:.-]{1,64}");
@@ -100,4 +115,34 @@ public interface PolicyProposalRepository {
      */
     Transition transition(String actor, String proposalId, Set<String> fromStates, String toState,
             Function<Proposal, String> digestOf, String expectedDigestHex, String reason, Instant at);
+
+    /**
+     * Same as {@link #transition(String, String, Set, String, Function, String, String, Instant)}, recording
+     * {@code eventSnapshotCollectedAt} (when non-null) on the appended ledger event so an approval against a newer unchanged
+     * snapshot records the exact snapshot timestamp verified at approval.
+     */
+    default Transition transition(String actor, String proposalId, Set<String> fromStates, String toState,
+            Function<Proposal, String> digestOf, String expectedDigestHex, String reason, Instant at,
+            Instant eventSnapshotCollectedAt) {
+        return transition(actor, proposalId, fromStates, toState, digestOf, expectedDigestHex, reason, at);
+    }
+
+    /** Passive post-collection observation projection for one item of an APPROVED proposal (lane R-7; V344). */
+    record ObservedItem(String itemId, String itemObservation, Instant observedAt) {
+    }
+
+    /** Distinct policy ids that hold at least one APPROVED proposal, in deterministic order. */
+    List<String> policiesWithApprovedProposals();
+
+    /** All APPROVED proposals of one policy with their items, newest first. */
+    List<Proposal> listApproved(String policyId);
+
+    /**
+     * Records a passive post-collection observation on an APPROVED proposal in one audited transaction: updates
+     * {@code observation_state} on the header and {@code item_observation}/{@code observed_at} on changed items, and appends one
+     * {@code OBSERVATION_RECORDED} ledger event stamped with {@code snapshotCollectedAt}. Writes nothing when the stored proposal
+     * already holds the same observation state and item observations. Empty when the proposal is absent or not APPROVED.
+     */
+    Optional<Proposal> recordObservation(String actor, String proposalId, String observationState, List<ObservedItem> items,
+            Instant snapshotCollectedAt, Instant occurredAt);
 }

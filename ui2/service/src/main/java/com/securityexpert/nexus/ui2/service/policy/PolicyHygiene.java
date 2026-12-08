@@ -1,5 +1,6 @@
 package com.securityexpert.nexus.ui2.service.policy;
 
+import com.securityexpert.nexus.ui2.policy.PolicySchedule;
 import com.securityexpert.nexus.ui2.policy.PolicySnapshot;
 import static com.securityexpert.nexus.ui2.policy.PolicySnapshot.*;
 import static com.securityexpert.nexus.ui2.service.policy.PolicyNormalization.*;
@@ -51,8 +52,12 @@ public final class PolicyHygiene {
     public static final String ASA_ACL_NOT_REFERENCED = "ACL has no access-group binding and no other use was found; it is not enforced as an access rule.";
     /** An ASA ACL named only by a configuration line the parser does not read (ASA mapper use "unknown", PO 2026-11-23): never "unused". */
     public static final String ASA_ACL_USE_UNKNOWN = "ACL is named by a configuration feature the parser does not read; whether it is used is UNKNOWN.";
-    public static final Set<String> EVIDENCE = Set.of(
-        "Rule is disabled.", "Enabled state is unknown.", "Stored schedule has expired.", "Stored schedule expires within 14 days.",
+    /** The widest and narrowest expiring horizon the stored setting allows, in whole days (the Administration setting's range). */
+    public static final int MIN_EXPIRING_DAYS = 1, MAX_EXPIRING_DAYS = 90;
+    /** The finding sentence for a schedule that ends within {@code days} days; the number is the horizon the analysis used. */
+    public static String expiringEvidence(long days) { return "Stored schedule expires within " + days + (days == 1 ? " day." : " days."); }
+    private static final Set<String> FIXED_EVIDENCE = Set.of(
+        "Rule is disabled.", "Enabled state is unknown.", "Stored schedule has expired.",
         "Schedule evidence is incomplete.", "Permissiveness cannot be established from resolved selectors.",
         "Accept rule matches any source, destination, service and application.", "Broad selectors are present; see permissiveness reasons.",
         "Earlier enabled rule fully covers this match with a different action.", "Earlier enabled rule fully covers this match with the same action.",
@@ -61,6 +66,13 @@ public final class PolicyHygiene {
         "Zero-hit counter window is shorter than the threshold.", "Zero hits contradict a recorded last hit.",
         "Zero collected hits; counter reset/window is unknown.", "Last-hit time was not collected.",
         "Last hit predates the threshold at counter collection time.", ASA_ACL_NOT_REFERENCED, ASA_ACL_USE_UNKNOWN);
+    /** Every closed finding sentence, including the expiring sentence for each allowed horizon (the privacy passthrough list). */
+    public static final Set<String> EVIDENCE;
+    static {
+        var all = new LinkedHashSet<>(FIXED_EVIDENCE);
+        for (int d = MIN_EXPIRING_DAYS; d <= MAX_EXPIRING_DAYS; d++) all.add(expiringEvidence(d));
+        EVIDENCE = Collections.unmodifiableSet(all);
+    }
     /**
      * The finding evidence derived from rule hit counters. Counters are per member (an HA standby reports zero), so a finding
      * carrying one of these strings is member-specific runtime evidence, never proof about an HA pair.
@@ -84,8 +96,13 @@ public final class PolicyHygiene {
      * {@code objects} is the object map the analysis read for schedules and permissiveness (the snapshot objects, joined with
      * the stored Check Point inventory when one was supplied); null when the producer did not record it.
      */
-    public record Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects) {
+    public record Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects, Duration expiringHorizon) {
+        public Result(Map<String, Assessment> rules, boolean budgetReached, Map<String, PolicyObject> objects) {
+            this(rules, budgetReached, objects, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
+        }
         public Result(Map<String, Assessment> rules, boolean budgetReached) { this(rules, budgetReached, null); }
+        /** The horizon this result's {@code expiring} flags were computed with, in whole days (a screen prints only this number). */
+        public int expiringHorizonDays() { return (int) expiringHorizon.toDays(); }
     }
     /**
      * Shadowing work limits in {@link Budget} units (one object resolution, range step or candidate comparison each).
@@ -144,6 +161,13 @@ public final class PolicyHygiene {
         return analyze(snapshot, days, now, workLimit, ruleLimit, breadthObjects, nonContainment, upperBound, ZoneUniverse.UNKNOWN);
     }
     static Result analyze(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones) {
+        return analyze(snapshot, days, now, workLimit, ruleLimit, breadthObjects, nonContainment, upperBound, zones, PolicySchedule.DEFAULT_EXPIRING_HORIZON);
+    }
+    /** The production analysis: {@code zones} as above and {@code horizon} how far ahead a schedule end counts as expiring. */
+    static Result analyze(PolicySnapshot snapshot, int days, Instant now, int workLimit, Map<String, PolicyObject> breadthObjects, ZoneUniverse zones, Duration horizon) {
+        return analyze(snapshot, days, now, workLimit, RULE_WORK, breadthObjects, true, false, zones, horizon);
+    }
+    static Result analyze(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones, Duration horizon) {
         // Legacy only: Palo Alto application-default pairs are decided on the applications' standard ports where known
         // (PolicyNormalization#defaultPortsHold); the sound analysis keeps them undecided.
         boolean ports = upperBound && snapshot.metadata().vendor().equals("PAN") && workLimit >= 0;
@@ -151,10 +175,10 @@ public final class PolicyHygiene {
             var portsResolver = Resolver.shadowing(snapshot, new Budget(workLimit));
             PolicyNormalization.DEFAULT_PORTS.set(portsResolver::defaultPorts);
         }
-        try { return analyzeScoped(snapshot, days, now, workLimit, ruleLimit, breadthObjects, nonContainment, upperBound, zones); }
+        try { return analyzeScoped(snapshot, days, now, workLimit, ruleLimit, breadthObjects, nonContainment, upperBound, zones, horizon); }
         finally { if (ports) PolicyNormalization.DEFAULT_PORTS.remove(); }
     }
-    private static Result analyzeScoped(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones) {
+    private static Result analyzeScoped(PolicySnapshot snapshot, int days, Instant now, int workLimit, int ruleLimit, Map<String, PolicyObject> breadthObjects, boolean nonContainment, boolean upperBound, ZoneUniverse zones, Duration horizon) {
         if (days < 1 || days > 36500 || workLimit < 0 || ruleLimit < 0) throw new IllegalArgumentException("Invalid hygiene limits");
         Budget budget = new Budget(workLimit), side = budget.side();
         // Covering Palo Alto intrazone/interzone rules is work of its own pool (same total, same per-rule window): it only
@@ -210,10 +234,10 @@ public final class PolicyHygiene {
                     broad = PolicyRuleMetrics.permissiveness(broad.get("level"), List.copyOf(reasons), broad.get("score"));
                 }
                 // Schedules read the joined map: a Check Point time object the rulebase dictionary left as a stub resolves from the stored inventory.
-                var time = PolicyRuleMetrics.time(rule, breadthObjects, now, snapshot.metadata().vendor(), new int[]{PolicyRuleMetrics.RULE_BUDGET});
+                var time = PolicyRuleMetrics.time(rule, breadthObjects, now, snapshot.metadata().vendor(), new int[]{PolicyRuleMetrics.RULE_BUDGET}, horizon);
                 String timeStatus = time.status(); boolean expiring = time.expiring();
                 if (timeStatus.equals("expired")) findings.add(finding("expired", "LOW", "Stored schedule has expired."));
-                else if (expiring) findings.add(finding("expired", "LOW", "Stored schedule expires within 14 days."));
+                else if (expiring) findings.add(finding("expired", "LOW", expiringEvidence(horizon.toDays())));
                 // A readable schedule whose only open question is the device time zone is not incomplete evidence (Q19 option A): the finding list is what it was before the zone rule.
                 else if (timeStatus.equals("unknown") && !time.zoneUnknown()) findings.add(unknown("Schedule evidence is incomplete."));
                 if (broad.get("level").equals("Unknown")) findings.add(unknown("Permissiveness cannot be established from resolved selectors."));
@@ -281,7 +305,7 @@ public final class PolicyHygiene {
                     blocked ? blocker.id() : null, blocked ? blocker.number() : null));
             }
         }
-        return new Result(Collections.unmodifiableMap(results), budgetReached, breadthObjects);
+        return new Result(Collections.unmodifiableMap(results), budgetReached, breadthObjects, horizon);
     }
     /**
      * The enabled, fully resolved earlier rules of one evaluation scope, indexed so a rule does real work only against

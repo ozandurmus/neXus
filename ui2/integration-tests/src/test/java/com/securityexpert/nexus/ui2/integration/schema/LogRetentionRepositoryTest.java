@@ -25,6 +25,7 @@ import com.securityexpert.nexus.ui2.integration.support.Ui2Rows;
 import com.securityexpert.nexus.ui2.persistence.JooqTransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.JooqLogRetentionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.EventRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.FindingRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.IndexState;
@@ -220,6 +221,42 @@ class LogRetentionRepositoryTest {
                 assertEquals(0L, second.removed().get("log_finding_action"));
                 assertEquals(0L, second.removed().get("log_coverage"));
                 assertEquals(3, count(db, "select count(*) from log_finding"));
+            }
+        }
+    }
+
+    @Test
+    void aStoredFortyFiveAndThreeHundredSixtyFiveDaysAreHonouredByTheRealRepositoryAndAnOpenFindingStays() throws Exception {
+        var e = env("log_retention_stored_ages");
+        try (var closing = e.fixture()) {
+            e.detection().writeRetention("actor-synthetic", new LogDetectionRepository.Retention(45, 365));
+            for (int age : new int[] {50, 40}) seedDay(e.detection(), TODAY.minusDays(age));
+            String oldAcked = "a".repeat(32);
+            String oldOpen = "b".repeat(32);
+            String youngAcked = "c".repeat(32);
+            e.detection().upsertFinding(finding(oldAcked, "hw.mce", TODAY.minusDays(366)));
+            e.detection().upsertFinding(finding(oldOpen, "hw.edac.ue", TODAY.minusDays(400)));
+            e.detection().upsertFinding(finding(youngAcked, "kern.oops", TODAY.minusDays(300)));
+            for (String id : new String[] {oldAcked, youngAcked}) e.detection().acknowledge("actor-synthetic", id, "known");
+            try (var db = e.fixture().migrateConnection()) {
+                var pass = e.service().runOnce(Duration.ofMinutes(5));
+                assertEquals("COMPLETE", pass.status());
+                assertEquals(3L, pass.removed().get("log_event_count"), "only the day 50 days old (three rows) is past 45 days");
+                assertEquals(3, count(db, "select count(*) from log_event_count"), "the day 40 days old stays as evidence");
+                assertEquals(1L, pass.removed().get("log_finding"), "only the acknowledged finding past 365 days goes");
+                assertEquals(0, count(db, "select count(*) from log_finding where finding_id = '" + oldAcked + "'"));
+                assertEquals(1, count(db, "select count(*) from log_finding where finding_id = '" + oldOpen + "'"), "an OPEN finding is kept whatever its age");
+                assertEquals(1, count(db, "select count(*) from log_finding where finding_id = '" + youngAcked + "'"),
+                        "300 days old is kept under 365 (it would have gone under the default 180)");
+                assertEquals("Kept: findings 365 days, event counts 45 days then daily",
+                        e.service().read().body().get("kept"));
+                // lowering to the shortest ages takes effect at the next pass
+                e.detection().writeRetention("actor-synthetic", new LogDetectionRepository.Retention(14, 90));
+                var next = e.service().runOnce(Duration.ofMinutes(5));
+                assertEquals(3L, next.removed().get("log_event_count"));
+                assertEquals(0, count(db, "select count(*) from log_event_count"));
+                assertEquals(1L, next.removed().get("log_finding"), "the finding 300 days old is past 90 days");
+                assertEquals(1, count(db, "select count(*) from log_finding where finding_id = '" + oldOpen + "'"));
             }
         }
     }

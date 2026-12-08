@@ -18,6 +18,8 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 const rule = { id: "rule-1", uuid: "uuid-1", number: 1, name: "RULE-ONE", enabled: true, source: { refs: ["any-1"], negated: false }, destination: { refs: ["any-1"], negated: false },
   service: { refs: ["any-1"], negated: false }, application: { refs: [], negated: false }, action: "allow", log: "UNKNOWN", comment: "", extras: {} };
 
+/** The expiring horizon the mocked rules page answers with; undefined = an older answer that does not carry it (14 then). */
+let answeredHorizon: number | undefined;
 function mockEstate(vendors: string[]) {
   const all = vendors.map(metadataFor);
   const fetch = vi.fn(async (input: string) => {
@@ -34,7 +36,7 @@ function mockEstate(vendors: string[]) {
     const id = decodeURIComponent(input.split("/api/v2/policy/policies/")[1]?.split("?")[0] ?? "");
     const metadata = all.find(m => m.id === id) ?? all[0];
     return json({ metadata, sections: [{ id: "s1", name: "SEC-ONE", source: "Shared", parentRuleId: null, rules: [rule], total: 1 }],
-      objects: [{ id: "any-1", name: "ANY", type: "any", status: "RESOLVED" }], page: Number(new URL(input, "https://example.invalid").searchParams.get("page") ?? 0), pageSize: 200, total: 450 } as unknown as PolicyPage);
+      objects: [{ id: "any-1", name: "ANY", type: "any", status: "RESOLVED" }], page: Number(new URL(input, "https://example.invalid").searchParams.get("page") ?? 0), pageSize: 200, total: 450, ...(answeredHorizon === undefined ? {} : { expiringHorizonDays: answeredHorizon }) } as unknown as PolicyPage);
   });
   vi.stubGlobal("fetch", fetch);
   return fetch;
@@ -60,7 +62,7 @@ const usageSelect = () => screen.getByRole("combobox", { name: "Usage filter" })
 const choose = async (select: HTMLElement, name: string) => { fireEvent.mouseDown(select); fireEvent.click(await screen.findByRole("option", { name })); };
 const policyUrls = (fetch: ReturnType<typeof vi.fn>) => fetch.mock.calls.map(([url]) => String(url)).filter(url => url.includes("/api/v2/policy/policies/") && !url.includes("/rules.csv") && !url.includes("rule-usage-ledger"));
 const lastPolicyUrl = (fetch: ReturnType<typeof vi.fn>) => policyUrls(fetch).at(-1) ?? "";
-afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
+afterEach(() => { answeredHorizon = undefined; vi.useRealTimers(); vi.unstubAllGlobals(); vi.restoreAllMocks(); window.history.replaceState(null, "", "/"); });
 
 it.each(["CP", "PAN"])("offers the six time presets on a %s policy and sends exactly today's request for All rules", async vendor => {
   const fetch = await mountVendor([vendor]);
@@ -149,4 +151,15 @@ it("resets a preset chosen on a Check Point policy when an ASA policy is opened,
   await waitFor(() => expect(policyUrls(fetch).some(url => url.includes("policy-CP"))).toBe(true));
   await waitFor(() => expect(scheduleSelect()).not.toHaveAttribute("aria-disabled", "true"));
   expect(scheduleValue()).toBe("");
+});
+
+it.each([[1, "1 day"], [30, "30 days"], [90, "90 days"]])("prints the horizon the rules page was answered with (%i): the menu label and the sentence say %s", async (horizon, words) => {
+  answeredHorizon = horizon;
+  await mountVendor(["CP"]);
+  fireEvent.mouseDown(scheduleSelect());
+  expect((await screen.findAllByRole("option")).map(o => o.textContent)).toEqual(
+    ["All rules", "Time-limited", "Active now", "Not yet active", "Expired", `Expiring within ${words}`, "Recurring"]);
+  fireEvent.click(screen.getByRole("option", { name: `Expiring within ${words}` }));
+  await waitFor(() => expect(screen.getByText(`Rules whose time window ends within ${words}.`)).toBeInTheDocument());
+  expect(screen.queryByText(/within 14 days/)).toBeNull();
 });

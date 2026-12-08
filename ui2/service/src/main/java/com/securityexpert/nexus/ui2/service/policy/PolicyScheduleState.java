@@ -28,13 +28,15 @@ final class PolicyScheduleState {
     /** The one closed reason word of {@code statusBasis}: the status is unknown only because the device time zone is not stored. */
     static final String ZONE_UNKNOWN = "ZONE_UNKNOWN";
 
-    /** {status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf}; null for an object that carries no schedule. */
-    static Map<String, Object> of(Object schedule, Instant now) {
+    /** {status, statusBasis, expiring, daysLeft, recurring, timezoneKnown, asOf, expiringHorizonDays}; null for an object that carries no schedule. */
+    static Map<String, Object> of(Object schedule, Instant now) { return of(schedule, now, PolicySchedule.DEFAULT_EXPIRING_HORIZON); }
+    /** As {@link #of(Object, Instant)} with the request's expiring horizon; daysLeft is still the whole days to the end. */
+    static Map<String, Object> of(Object schedule, Instant now, java.time.Duration horizon) {
         if (!(schedule instanceof PolicySchedule s)) return null;
         String status = s.status(now);
         if (!STATUSES.contains(status)) status = "unknown";
-        // An expired or unreadable schedule is never "expiring"; the stored 14-day flag is kept for the others.
-        boolean expiring = s.expiring(now) && !status.equals("expired") && !status.equals("unknown");
+        // An expired or unreadable schedule is never "expiring"; the expiring flag is the horizon's for the others.
+        boolean expiring = s.expiring(now, horizon) && !status.equals("expired") && !status.equals("unknown");
         var state = new LinkedHashMap<String, Object>();
         state.put("status", status);
         state.put("statusBasis", status.equals("unknown") && s.zoneOnlyUnknown(now) ? ZONE_UNKNOWN : null);
@@ -43,6 +45,7 @@ final class PolicyScheduleState {
         state.put("recurring", recurring(s, now));
         state.put("timezoneKnown", s.timezoneKnown());
         state.put("asOf", now.toString());
+        state.put("expiringHorizonDays", horizon.toDays());
         return state;
     }
 
@@ -97,6 +100,7 @@ final class PolicyScheduleState {
         String asOf = null;
         try { asOf = state.get("asOf") instanceof String text ? Instant.parse(text).toString() : null; } catch (RuntimeException invalid) { /* dropped */ }
         out.put("asOf", asOf);
+        out.put("expiringHorizonDays", state.get("expiringHorizonDays") instanceof Number n && n.longValue() >= 1 && n.longValue() <= 90 ? n.longValue() : null);
         return out;
     }
 

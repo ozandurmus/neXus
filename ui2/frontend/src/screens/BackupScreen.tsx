@@ -598,7 +598,8 @@ export function BackupScreen() {
         <MetricCard title="Retention policy" value={policy ? `${policy.backup_retention_days} days` : null} state={policy ? "ok" : "unknown"}
           note={policy ? retentionNote(policy) : "Policy unavailable"} />
         {/* Zero deviations found and zero comparisons run look identical and mean opposite things: UNKNOWN until a device is compared. */}
-        <BackupDeviationCard deviations={deviations} onOpen={() => setDeviationsOpen(true)} />
+        <BackupDeviationCard deviations={deviations} onOpen={() => setDeviationsOpen(true)}
+          onWindowChanged={() => { getBackupDeviations().then(setDeviations).catch(() => setDeviations(null)); }} />
         <BackupStoreQuotaCard quotas={storeQuotas} onChanged={() => { getBackupStoreQuotas().then(setStoreQuotas).catch(() => setStoreQuotas(null)); }} />
       </MetricGrid>
       {/* UI review 2026-11-05, B2: the list opens from the card in a drawer, so the table below stays above the fold. */}

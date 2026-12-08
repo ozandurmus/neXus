@@ -67,6 +67,74 @@ class BackupDeviationServiceTest {
         return new BackupDeviationService(repository, () -> inventory, CLOCK).evaluate();
     }
 
+    private BackupDeviationService.Result evaluateWithWindow(int days) {
+        return new BackupDeviationService(repository, () -> inventory, CLOCK, () -> Duration.ofDays(days)).evaluate();
+    }
+
+    @Test
+    void theBuiltInWindowIsSevenDaysAndIsLabelledDefault() {
+        run("cp-a", "check_point", Duration.ofDays(1), ChangeState.UNCHANGED, Optional.empty());
+
+        BackupDeviationService.Result result = evaluate();
+
+        assertThat(result.window()).isEqualTo(Duration.ofDays(7));
+        assertThat(result.windowSource()).isEqualTo(BackupDeviationService.WindowSource.DEFAULT);
+    }
+
+    @Test
+    void aMajorChangeTenDaysAgoIsAbsentAtSevenDaysAndPresentAtFourteen() {
+        run("cp-a", "check_point", Duration.ofDays(10), ChangeState.CHANGED, computed(entry("physical", "interface", DeviationKind.RECOUNTED)));
+
+        BackupDeviationService.Result seven = evaluateWithWindow(7);
+        BackupDeviationService.Result fourteen = evaluateWithWindow(14);
+
+        assertThat(seven.activeMajor()).isEmpty();
+        assertThat(seven.compared()).isEmpty();
+        assertThat(seven.window()).isEqualTo(Duration.ofDays(7));
+        assertThat(seven.windowSource()).isEqualTo(BackupDeviationService.WindowSource.DEFAULT);
+        assertThat(fourteen.activeMajor()).extracting(m -> m.deviceId() + ":" + m.category().wire()).containsExactly("cp-a:interfaces");
+        assertThat(fourteen.window()).isEqualTo(Duration.ofDays(14));
+        assertThat(fourteen.windowSource()).isEqualTo(BackupDeviationService.WindowSource.SETTING);
+    }
+
+    @Test
+    void aDeviceWhoseTwoReadsAreTwentyDaysApartIsComparedAtThirtyButNotAtSeven() {
+        run("cp-a", "check_point", Duration.ofDays(28), ChangeState.FIRST_RUN, Optional.empty());
+        run("cp-a", "check_point", Duration.ofDays(8), ChangeState.CHANGED, computed(entry("physical", "ntp", DeviationKind.RECOUNTED)));
+
+        BackupDeviationService.Result seven = evaluateWithWindow(7);
+        BackupDeviationService.Result thirty = evaluateWithWindow(30);
+
+        assertThat(seven.compared()).isEmpty();
+        assertThat(seven.notCompared()).containsEntry(NotComparedReason.NO_READ_IN_WINDOW, 1);
+        assertThat(thirty.compared()).extracting(BackupDeviationService.DeviceDeviation::deviceId).containsExactly("cp-a");
+        assertThat(thirty.count(DeviceClass.MINOR)).isEqualTo(1);
+        assertThat(thirty.notCompared()).containsEntry(NotComparedReason.NO_READ_IN_WINDOW, 0)
+                .containsEntry(NotComparedReason.FIRST_READ_ONLY, 0);
+        assertThat(thirty.window()).isEqualTo(Duration.ofDays(30));
+    }
+
+    @Test
+    void aFirstReadOnlyDeviceStaysFirstReadOnlyWhateverTheWindow() {
+        run("cp-a", "check_point", Duration.ofDays(3), ChangeState.FIRST_RUN, Optional.empty());
+
+        assertThat(evaluateWithWindow(7).notCompared()).containsEntry(NotComparedReason.FIRST_READ_ONLY, 1);
+        assertThat(evaluateWithWindow(30).notCompared()).containsEntry(NotComparedReason.FIRST_READ_ONLY, 1);
+    }
+
+    @Test
+    void theWindowSupplierIsReadOncePerEvaluation() {
+        int[] reads = {0};
+        run("cp-a", "check_point", Duration.ofDays(1), ChangeState.UNCHANGED, Optional.empty());
+
+        new BackupDeviationService(repository, () -> inventory, CLOCK, () -> {
+            reads[0]++;
+            return Duration.ofDays(7);
+        }).evaluate();
+
+        assertThat(reads[0]).isEqualTo(1);
+    }
+
     @Test
     void checkPointInterfaceAndRouteChangesAreMajorAndObjectOrNtpChangesAreMinor() {
         run("cp-a", "check_point", Duration.ofDays(3), ChangeState.CHANGED,

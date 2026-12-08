@@ -43,7 +43,7 @@ class EstatePrincipalColumnSchemaTest {
     private static final Map<String, String> EXCLUDED_WITH_REASON = new TreeMap<>();
     static {
         for (String column : new String[] {
-                "artefact_store_quota.updated_by", "backup_deviation_record.resolved_by", "cutover_segment.created_by",
+                "artefact_store_quota.updated_by", "backup_deviation_record.resolved_by", "backup_deviation_settings.updated_by", "change_feed_settings.updated_by", "cutover_segment.created_by",
                 "cutover_segment.updated_by", "cutover_settings.updated_by", "event_intake_counter_setting.updated_by", "event_intake_limit_setting.updated_by", "event_intake_listener_setting.updated_by", "event_intake_retention_setting.updated_by", "event_intake_source.created_by", "event_trigger_settings.updated_by", "failover_vendor_execution_switch.updated_by", "https_endpoint_cert_trust.authorized_by", "job_reconciliation.recorded_by",
                 "jobs.diagnostic_viewed_by", "ha_pair_identity.recorded_by", "ldap_settings.updated_by",
                 "lifecycle_catalog.imported_by", "lifecycle_catalog_upload.uploaded_by", "local_auth_mode_settings.updated_by",
@@ -53,9 +53,9 @@ class EstatePrincipalColumnSchemaTest {
                 "policy_change_proposal.submitted_by", "policy_change_proposal.withdrawn_by",
                 "log_template_catalog.frozen_by", "management_endpoint_pan_cert_trust.authorized_by",
                 "management_endpoint_ssh_trust.authorized_by", "notification_routes.updated_by", "notification_settings.updated_by",
-                "packet_analysis_capture.uploaded_by", "packet_analysis_case.created_by", "packet_analysis_host_telemetry.aligned_by",
+                "packet_analysis_capture.uploaded_by", "policy_schedule_settings.updated_by", "packet_analysis_case.created_by", "packet_analysis_host_telemetry.aligned_by",
                 "packet_analysis_host_telemetry.uploaded_by", "packet_analysis_run.requested_by", "path_validation.submitted_by",
-                "policy_offline_analysis.uploader", "report_run.requested_by", "saml_settings.updated_by", "sanitize_job.created_by",
+                "policy_offline_analysis.uploader", "report_run.requested_by", "report_settings.updated_by", "saml_settings.updated_by", "sanitize_job.created_by",
                 "sanitize_revert_job.created_by", "scheduled_job_family.changed_by", "script_execution_settings.updated_by", "script_run.requested_by",
                 "script_version.created_by", "snmp_polling_override.updated_by", "snmp_polling_settings.updated_by",
                 "static_route_preview.requested_by", "support_bundle_request.cleanup_requested_by",

@@ -54,14 +54,16 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
 
     private static Settings selectSettings(DSLContext dsl) {
         return dsl.fetchOptional("select enabled, shadow_until, updated_at, updated_by, p2_enabled, notify_critical, "
-                + "fleet_finding_min_devices, budget_median_device_week, budget_p95_device_week, budget_fleet_day "
+                + "fleet_finding_min_devices, budget_median_device_week, budget_p95_device_week, budget_fleet_day, "
+                + "retention_event_count_days, retention_keep_days "
                 + "from log_detection_settings where settings_id = 'default'")
                 .map(r -> new Settings(Boolean.TRUE.equals(r.get("enabled", Boolean.class)), instant(r, "shadow_until"),
                         instant(r, "updated_at"), r.get("updated_by", String.class),
                         Boolean.TRUE.equals(r.get("p2_enabled", Boolean.class)),
                         Boolean.TRUE.equals(r.get("notify_critical", Boolean.class)),
                         new Tuning(r.get("fleet_finding_min_devices", Integer.class), r.get("budget_median_device_week", Integer.class),
-                                r.get("budget_p95_device_week", Integer.class), r.get("budget_fleet_day", Integer.class))))
+                                r.get("budget_p95_device_week", Integer.class), r.get("budget_fleet_day", Integer.class)),
+                        new Retention(r.get("retention_event_count_days", Integer.class), r.get("retention_keep_days", Integer.class))))
                 .orElse(new Settings(false, null, null, null, false, false));
     }
 
@@ -120,6 +122,20 @@ public final class JooqLogDetectionRepository implements LogDetectionRepository 
                     + "budget_p95_device_week = excluded.budget_p95_device_week, budget_fleet_day = excluded.budget_fleet_day",
                     actorFingerprint, tuning.fleetFindingMinDevices(), tuning.budgetMedianDeviceWeek(), tuning.budgetP95DeviceWeek(),
                     tuning.budgetFleetDay());
+            return selectSettings(dsl);
+        });
+    }
+
+    /** The two retention ages in one audited statement on the one settings row (the V272 audit trigger records it). */
+    @Override
+    public Settings writeRetention(String actorFingerprint, Retention retention) {
+        return audited.inTransaction(actorFingerprint, SETTINGS_ACTION, dsl -> {
+            dsl.execute("insert into log_detection_settings(settings_id, updated_at, updated_by, retention_event_count_days, "
+                    + "retention_keep_days) values ('default', now(), {0}, {1}, {2}) "
+                    + "on conflict (settings_id) do update set updated_at = now(), updated_by = excluded.updated_by, "
+                    + "retention_event_count_days = excluded.retention_event_count_days, "
+                    + "retention_keep_days = excluded.retention_keep_days",
+                    actorFingerprint, retention.eventCountDays(), retention.keepDays());
             return selectSettings(dsl);
         });
     }

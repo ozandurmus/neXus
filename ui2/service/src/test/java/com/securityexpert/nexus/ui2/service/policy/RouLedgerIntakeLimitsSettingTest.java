@@ -69,7 +69,7 @@ class RouLedgerIntakeLimitsSettingTest {
     RouLedgerDayIntake.Result ingest(InputStream stream) throws Exception { return intake.ingest("actor-synth", POLICY, stream, MAPPING); }
 
     void store(long rows, long bytes) {
-        settingsStore.stored = new RouLedgerSettingsRepository.Settings(rows, bytes, clock.instant(), "seed");
+        settingsStore.stored = new RouLedgerSettingsRepository.Settings(rows, bytes, 90, 400, clock.instant(), "seed");
     }
 
     @Test void withoutASettingTheDefaultsApplyExactlyAsBefore() throws Exception {

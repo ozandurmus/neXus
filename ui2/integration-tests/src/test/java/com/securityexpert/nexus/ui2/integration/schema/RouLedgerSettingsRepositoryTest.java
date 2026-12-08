@@ -20,6 +20,7 @@ import org.junit.jupiter.api.Test;
  */
 class RouLedgerSettingsRepositoryTest {
     private static final String MIGRATION = "V342__rou_ledger_upload_limits_setting.sql";
+    private static final String RETENTION_MIGRATION = "V357__rou_ledger_retention_settings.sql";
 
     @Test
     void theMigrationRunsTwiceInsideOneRolledBackTransactionOnAnEmptyAndOnAPopulatedDatabase() throws Exception {
@@ -27,11 +28,14 @@ class RouLedgerSettingsRepositoryTest {
             fixture.runFlyway();
             String sql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(MIGRATION));
             // empty: the seed row only
+            String retentionDry = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(RETENTION_MIGRATION));
             try (var db = fixture.migrateConnection()) {
                 db.setAutoCommit(false);
                 try (var st = db.createStatement()) {
                     st.execute(sql);
                     st.execute(sql);
+                    st.execute(retentionDry);
+                    st.execute(retentionDry);
                 } finally {
                     db.rollback();
                     db.setAutoCommit(true);
@@ -39,16 +43,22 @@ class RouLedgerSettingsRepositoryTest {
             }
             // populated: an operator's values survive a second run of the file (ON CONFLICT DO NOTHING keeps the row)
             var repository = new JooqRouLedgerSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            repository.write("actor-synthetic", 2_000_000L, 50_000_000L);
+            repository.write("actor-synthetic", 2_000_000L, 50_000_000L, 30, 200);
+            String retentionSql = java.nio.file.Files.readString(Ui2PostgresFixture.migrationDirectory().resolve(RETENTION_MIGRATION));
             try (var db = fixture.migrateConnection()) {
                 db.setAutoCommit(false);
                 try (var st = db.createStatement()) {
                     st.execute(sql);
                     st.execute(sql);
-                    try (ResultSet rs = st.executeQuery("select max_rows, max_bytes from rou_ledger_settings where settings_id = 'default'")) {
+                    st.execute(retentionSql);
+                    st.execute(retentionSql);
+                    try (ResultSet rs = st.executeQuery("select max_rows, max_bytes, value_set_retention_days, removal_retention_days "
+                            + "from rou_ledger_settings where settings_id = 'default'")) {
                         rs.next();
                         assertEquals(2_000_000L, rs.getLong(1));
                         assertEquals(50_000_000L, rs.getLong(2));
+                        assertEquals(30, rs.getInt(3), "a second run of the retention migration keeps the operator's window");
+                        assertEquals(200, rs.getInt(4));
                     }
                 } finally {
                     db.rollback();
@@ -67,22 +77,33 @@ class RouLedgerSettingsRepositoryTest {
             var seeded = repository.read().orElseThrow();
             assertEquals(10_000_000L, seeded.maxRows());
             assertEquals(1_000_000_000L, seeded.maxBytes());
+            assertEquals(90, seeded.valueSetRetentionDays(), "the retention windows are seeded with today's constants");
+            assertEquals(400, seeded.removalRetentionDays());
             assertNotNull(seeded.updatedAt());
             assertEquals("rou-ledger-migration", seeded.updatedBy());
 
-            var written = repository.write("actor-synthetic", 2_000_000L, 50_000_000L);
+            var written = repository.write("actor-synthetic", 2_000_000L, 50_000_000L, 30, 150);
+            assertEquals(30, written.valueSetRetentionDays());
+            assertEquals(150, written.removalRetentionDays());
             assertEquals(2_000_000L, written.maxRows());
             assertEquals(50_000_000L, written.maxBytes());
             assertEquals("actor-synthetic", written.updatedBy());
             assertEquals(2_000_000L, repository.read().orElseThrow().maxRows());
-            repository.write("actor-synthetic", 100_000L, 10_000_000L);
-            repository.write("actor-synthetic", 20_000_000L, 1_000_000_000L);
+            repository.write("actor-synthetic", 100_000L, 10_000_000L, 1, 800);
+            repository.write("actor-synthetic", 20_000_000L, 1_000_000_000L, 90, 100);
 
             try (var db = fixture.migrateConnection(); var st = db.createStatement();
                     ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'rou_ledger_settings' "
                             + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_offline_write'")) {
                 rs.next();
                 assertTrue(rs.getInt(1) >= 3, "the three writes are audited with the actor and the gate action");
+            }
+            try (var db = fixture.migrateConnection(); var st = db.createStatement();
+                    ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'rou_ledger_settings' "
+                            + "and actor_fingerprint = 'actor-synthetic' and action_id = 'policy_offline_write' "
+                            + "and cast(after_state as text) like '%\"removal_retention_days\": 150%'")) {
+                rs.next();
+                assertEquals(1, rs.getInt(1), "the audit row of the first write carries the new retention window");
             }
             try (var db = fixture.migrateConnection(); var st = db.createStatement();
                     ResultSet rs = st.executeQuery("select count(*) from audit_log where table_name = 'rou_ledger_settings' "
@@ -98,10 +119,17 @@ class RouLedgerSettingsRepositoryTest {
         try (var fixture = Ui2PostgresFixture.create("rou_ledger_settings_checks")) {
             fixture.runFlyway();
             var repository = new JooqRouLedgerSettingsRepository(new JooqTransactionBoundary(DSL.using(fixture.appDataSource(), SQLDialect.POSTGRES)));
-            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 99_999L, 1_000_000_000L));
-            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 20_000_001L, 1_000_000_000L));
-            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 9_999_999L));
-            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 1_000_000_001L));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 99_999L, 1_000_000_000L, 90, 400));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 20_000_001L, 1_000_000_000L, 90, 400));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 9_999_999L, 90, 400));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 1_000_000_001L, 90, 400));
+            // the retention windows: the value-set window may only be shortened (1..90), the removal window stays 100..800
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 1_000_000_000L, 0, 400));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 1_000_000_000L, 91, 400));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 1_000_000_000L, 90, 99));
+            assertThrows(RuntimeException.class, () -> repository.write("actor-synthetic", 10_000_000L, 1_000_000_000L, 90, 801));
+            assertEquals(90, repository.read().orElseThrow().valueSetRetentionDays(), "a refused write changes nothing");
+            assertEquals(400, repository.read().orElseThrow().removalRetentionDays());
             assertEquals(10_000_000L, repository.read().orElseThrow().maxRows(), "a refused write changes nothing");
             try (var db = fixture.migrateConnection(); var st = db.createStatement()) {
                 db.setAutoCommit(false);

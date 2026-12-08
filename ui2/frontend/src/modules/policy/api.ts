@@ -61,6 +61,8 @@ export interface PolicyHygieneCoverage { rules: number; shadowProven: number; sh
 export interface PolicyHygienePage {
   rows: { ruleId: string; number: number; name: string; sectionId: string; findings: PolicyHygieneFinding[]; hygiene: PolicyHygieneAssessment }[];
   counts: Record<string, number>; total: number; page: number; pageSize: number; budgetReached: boolean; days: number;
+  /** The expiring horizon (days) the `expired` class and the `expiring` flags were computed with; absent from an older service (14 then). */
+  expiringHorizonDays?: number;
   /** Absent from an older service; the tab then says the coverage is UNKNOWN rather than deriving it from a page. */
   coverage?: PolicyHygieneCoverage;
   /** Every `unknown` evidence string counted over the whole policy (rules carrying it), most frequent first. */
@@ -79,11 +81,36 @@ export type InsightNeeds = "NONE" | "TRAFFIC_LOGS" | "COUNTER_SAMPLES" | "NEW_CO
 
 export interface InsightRuleRef { ruleId: string; number: number; name: string; insightRole: "subject" | "covering" | "overlapping" | "promoteAbove" | "crossed" | "merged" | "UNKNOWN" }
 
+export type RecertificationState =
+  | "CERTIFIED"
+  | "DUE"
+  | "OVERDUE"
+  | "INVALIDATED"
+  | "REMOVAL_REQUESTED"
+  | "MODIFICATION_REQUESTED"
+  | "CHANGED_REVIEW_PENDING"
+  | "CHANGE_OVERDUE"
+  | "NEVER_REVIEWED"
+  | "UNKNOWN";
+
+export interface RecertificationRuleBadge {
+  readonly recertificationState: RecertificationState | string;
+  readonly recertificationReason?: string | null;
+  readonly attributionState?: string | null;
+  readonly actorName?: string | null;
+  readonly actorReason?: string | null;
+}
+
+export interface RecertificationSeamInfo {
+  readonly available: boolean;
+}
+
 export interface PolicyInsight {
   insightId: string; insightType: InsightType; evidenceGrade: InsightGrade; insightScope: "package" | "domain";
   rules: InsightRuleRef[]; objectIds: string[];
   raiseTo: { evidenceGrade: InsightGrade; insightNeeds: InsightNeeds };
   insightCaveats: string[]; evidence: string[];
+  recertificationBadge?: RecertificationRuleBadge | null;
   /**
    * I10: the counter evidence (hits, first/last hit, source, collection time, window); I11/I12: counts; I3: coveringRules
    * and coverAction (SAME | DIFFERENT | INLINE_LAYER), or unionReason when the work budget ran out; I4: overlappingRules and
@@ -151,6 +178,7 @@ export interface PolicyInsightsPage {
   safeReorder?: { evaluated: number; safe: number; safeInspectionChanges: number; unsafeDifferentEffect: number; anchorBlocked: number; crossesSection: number;
     notProven: number; notEvaluable: { reorderReason: string; rules: number }[] };
   total?: number; page?: number; pageSize?: number; days?: number; collectedAt?: string; complete?: boolean;
+  recertification?: RecertificationSeamInfo;
 }
 
 export interface PolicyInsightDetail {
@@ -158,6 +186,7 @@ export interface PolicyInsightDetail {
   /** The objects the involved rules' cells and reference extras name (id, name, type, status), for the cell-by-cell comparison. Absent from an older service. */
   ruleObjects?: PolicyObject[];
   days: number; collectedAt?: string; complete?: boolean;
+  recertification?: RecertificationSeamInfo;
 }
 
 export const getPolicyInsights = (id: string, page = 0, type = "", grade = "", days = 90) =>
@@ -296,6 +325,7 @@ export interface StoredProposalHeader {
   readonly withdrawnBy: string | null;
   readonly withdrawnAt: string | null;
   readonly supersedesProposalId: string | null;
+  readonly recertification?: RecertificationSeamInfo;
   readonly may_write?: boolean;
   readonly may_approve?: boolean;
 }
@@ -327,13 +357,14 @@ export interface StoredProposalItem {
   readonly decisionReason: string | null;
   readonly itemObservation: ProposalItemObservation | string;
   readonly observedAt: string | null;
+  readonly recertificationBadge?: RecertificationRuleBadge | null;
 }
 
 export interface StoredProposalEvent {
   readonly eventId: number;
   readonly eventType: string;
   readonly fromState: string | null;
-  readonly toState: string;
+  readonly toState: string | null;
   readonly actor: string;
   readonly occurredAt: string | null;
   readonly proposalDigest: string | null;
@@ -352,6 +383,7 @@ export interface StoredProposalDetail extends StoredProposalHeader {
 export interface StoredProposalListResponse {
   readonly proposals: StoredProposalHeader[];
   readonly proposalsNote?: string;
+  readonly recertification?: RecertificationSeamInfo;
   readonly may_write?: boolean;
   readonly may_approve?: boolean;
 }
@@ -420,7 +452,7 @@ export const clonePolicyProposal = (proposalId: string) =>
 export const getPolicyInsight = (id: string, insightId: string, days = 90) =>
   call<PolicyInsightDetail>(`/api/v2/policy/policies/${encodeURIComponent(id)}/insight?${new URLSearchParams({ insightId, days: String(days) })}`, "GET");
 
-export interface PolicyRuleDetail { metadata: PolicyMetadata; rule: PolicyRule; section: PolicySection; objects: PolicyObject[] }
+export interface PolicyRuleDetail { metadata: PolicyMetadata; rule: PolicyRule; section: PolicySection; objects: PolicyObject[]; expiringHorizonDays?: number }
 
 const hygieneParams = (findingClass: string, severity: string, days: number) => new URLSearchParams({ findingClass, severity, days: String(days) });
 
@@ -437,7 +469,7 @@ export interface PolicyHygieneSummaryRow {
 /** Counts only: enrolled gateways of one vendor, how many are in the policy list, and why the rest are not (absent coverage is unknown, not zero). */
 export interface PolicyLocalGatewayCoverage { enrolled: number; listed: number; noStoredConfiguration: number; notReadable: number }
 
-export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
+export interface PolicyHygieneSummary { containers: PolicyHygieneSummaryRow[]; totals: Record<string, number>; rules: number; pending: number; days: number; expiringHorizonDays?: number; unknownReasons?: Record<string, number>; blockerReasons?: Record<string, number>; localGateways?: { cisco_asa?: PolicyLocalGatewayCoverage; fortinet?: PolicyLocalGatewayCoverage } }
 
 export const getPolicyHygieneSummary = () => call<PolicyHygieneSummary>("/api/v2/policy/hygiene-summary", "GET");
 
@@ -545,7 +577,7 @@ export interface PolicyRule {
   targetDevices?: PolicyFirewallRef[];
   hitCounts?: PolicyHitCounts | null;
   hygiene?: PolicyHygieneAssessment;
-  identityFallback?: boolean; timeStatus?: string; schedules?: PolicySchedule[]; expiring?: boolean;
+  identityFallback?: boolean; timeStatus?: string; schedules?: PolicySchedule[]; expiring?: boolean; expiringHorizonDays?: number;
   /** "TIMEZONE_UNKNOWN" when `timeStatus` is "unknown" only because the device time zone is not stored; absent otherwise. */
   timeStatusReason?: "TIMEZONE_UNKNOWN";
   /** One evaluated state per entry of `schedules`, same order, judged at one instant (`asOf`); absent from an older server. */
@@ -555,7 +587,7 @@ export interface PolicyRule {
 
 export interface PolicySection { id: string; name: string; source: string; parentRuleId: string | null; rules: PolicyRule[]; total: number }
 
-export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number;
+export interface PolicyPage { failures?: { layerRef: string; reason: string; layerName?: string; offset?: number }[]; policyKind?: "LOCAL_FIREWALL" | "MANAGEMENT"; metadata: PolicyMetadata; sections: PolicySection[]; objects: PolicyObject[]; page: number; pageSize: number; total: number; expiringHorizonDays?: number;
   /** Present only when `logState` was asked: what the "Seen in logs" filter counted. `unreadable` means no rule could be told apart and none was dropped. */
   logFilter?: PolicyLogFilter }
 /** The answer's account of the "Seen in logs" filter: the state asked for, the rules that matched it, the rules looked at, and whether the ledger could be read. */
@@ -591,6 +623,8 @@ export interface PolicyScheduleState {
   daysLeft?: number | null; timezoneKnown: boolean; asOf: string;
   /** True for a readable recurring schedule, false for a readable one-time one, null when the kind is unknown or the schedule unreadable; absent from an older service. */
   recurring?: boolean | null;
+  /** The expiring horizon (days) this state was evaluated with; absent from an older service (14 then). */
+  expiringHorizonDays?: number;
 }
 export interface PolicyInventoryObject extends Omit<PolicyObject, "status"> {
   scheduleState?: PolicyScheduleState | null;
@@ -612,7 +646,7 @@ export interface PolicyPanScope { scopeRef: string; scopeKind: "SHARED" | "DEVIC
 export interface PolicyPanInventory { inventoryStatus: string; inventoryReason: string | null; scopes: PolicyPanScope[];
   oldestCollectedAt: string | null; inventoryNote: string }
 
-export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; types: PolicyTypeState[]; usageGaps?: string[]; inventory?: PolicyPanInventory }
+export interface PolicyObjectPage { objects: PolicyInventoryObject[]; total: number; page: number; pageSize: number; expiringHorizonDays?: number; types: PolicyTypeState[]; usageGaps?: string[]; inventory?: PolicyPanInventory }
 
 export interface PolicyUsage {
   object: PolicyInventoryObject; rules: { policyId: string; policyName: string; layerRef: string; layerName: string; ruleId: string; number: number }[];

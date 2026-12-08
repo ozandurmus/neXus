@@ -388,6 +388,10 @@ class AuditRedactionPolicyTest {
             "lifecycle_catalog_upload.entries_parsed", "lifecycle_catalog_upload.page_form",
             "lifecycle_catalog_upload.rows_skipped", "lifecycle_catalog_upload.upload_id",
             "lifecycle_catalog_upload.uploaded_at", "lifecycle_catalog_upload.vendor",
+            // change_feed_settings (V354): the stale-read window; one integer, a timestamp and the opaque actor fingerprint of the writer
+            "change_feed_settings.settings_id", "change_feed_settings.stale_after_hours", "change_feed_settings.default_range_hours",
+            "change_feed_settings.max_range_days", "change_feed_settings.failure_lookback_days", "change_feed_settings.updated_at",
+            "change_feed_settings.updated_by",
             // log_detection_settings (V272): the P1 switch row; a boolean, a shadow-period end, a timestamp and the
             // opaque actor fingerprint of the writer (same classification as system_log_settings.updated_by)
             "log_detection_settings.enabled", "log_detection_settings.settings_id", "log_detection_settings.shadow_until",
@@ -415,6 +419,21 @@ class AuditRedactionPolicyTest {
             // fingerprint of the writer (same classification as log_detection_settings)
             "rou_ledger_settings.settings_id", "rou_ledger_settings.max_rows", "rou_ledger_settings.max_bytes",
             "rou_ledger_settings.updated_at", "rou_ledger_settings.updated_by",
+            // backup_deviation_settings: the one settings row; the window in days (a count), a timestamp and the opaque actor
+            // fingerprint of the writer (same classification as log_detection_settings)
+            "backup_deviation_settings.settings_id", "backup_deviation_settings.window_days",
+            "backup_deviation_settings.updated_at", "backup_deviation_settings.updated_by",
+            // log_detection_settings (V356): the two retention ages, whole numbers of days
+            "log_detection_settings.retention_event_count_days", "log_detection_settings.retention_keep_days",
+            // rou_ledger_settings (V357): the two retention windows, day counts on the same row
+            "rou_ledger_settings.value_set_retention_days", "rou_ledger_settings.removal_retention_days",
+            // report_settings: the one settings row (retention days of newly generated report files); a number, a timestamp and
+            // the opaque actor fingerprint of the writer (same classification as log_detection_settings.updated_by)
+            "report_settings.retention_days", "report_settings.settings_id", "report_settings.updated_at",
+            "report_settings.updated_by",
+            // policy_schedule_settings (V360): the singleton row; the horizon in days, a timestamp, the opaque actor fingerprint
+            "policy_schedule_settings.expiring_horizon_days", "policy_schedule_settings.settings_id",
+            "policy_schedule_settings.updated_at", "policy_schedule_settings.updated_by",
             // log_template_catalog (V273): catalog versions; manifest and diff hold closed keys, versions, ids and counts,
             // never a log line; created_by and frozen_by are tier-2 redacted
             "log_template_catalog.catalog_version", "log_template_catalog.state", "log_template_catalog.previous_version",

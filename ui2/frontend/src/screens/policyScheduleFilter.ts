@@ -1,3 +1,5 @@
+import { DEFAULT_EXPIRING_HORIZON_DAYS, horizonDaysWords } from "../auth/policyScheduleSettingsApi";
+
 /**
  * One-click time-object filters of the Policy rules table (frontend only). Each preset is one clause of the rule query grammar the server
  * already answers (`time`, `schedule`, `expiring`, `recurring`), read through the rule's schedule status with three-valued truth: a rule
@@ -17,27 +19,29 @@ const CLAUSES: Readonly<Record<SchedulePreset, string>> = {
   recurring: "recurring=true",
 };
 
-/** The menu labels, in menu order. */
-export const SCHEDULE_PRESET_LABELS: Readonly<Record<SchedulePreset, string>> = {
+/** The menu labels, in menu order; "expiring" names the horizon the rules page was answered with (14 days until a page says otherwise). */
+export const schedulePresetLabels = (horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS): Readonly<Record<SchedulePreset, string>> => ({
   "": "All rules",
   bound: "Time-limited",
   active: "Active now",
   upcoming: "Not yet active",
   expired: "Expired",
-  expiring: "Expiring within 14 days",
+  expiring: `Expiring within ${horizonDaysWords(horizonDays)}`,
   recurring: "Recurring",
-};
+});
+export const SCHEDULE_PRESET_LABELS: Readonly<Record<SchedulePreset, string>> = schedulePresetLabels();
 
 /** One sentence per preset: what the filter lists. */
-export const SCHEDULE_PRESET_SENTENCES: Readonly<Record<SchedulePreset, string>> = {
+export const schedulePresetSentences = (horizonDays: number = DEFAULT_EXPIRING_HORIZON_DAYS): Readonly<Record<SchedulePreset, string>> => ({
   "": "Every rule, whatever its time objects.",
   bound: "Rules that carry a time object limiting when they apply.",
   active: "Rules whose time object allows them to apply now.",
   upcoming: "Rules whose time window has not started yet.",
   expired: "Rules whose time window has ended.",
-  expiring: "Rules whose time window ends within 14 days.",
+  expiring: `Rules whose time window ends within ${horizonDaysWords(horizonDays)}.`,
   recurring: "Rules that apply on a recurring window.",
-};
+});
+export const SCHEDULE_PRESET_SENTENCES: Readonly<Record<SchedulePreset, string>> = schedulePresetSentences();
 
 /** The fixed sentence shown while a preset is active: UNKNOWN is never listed. */
 export const SCHEDULE_UNKNOWN_SENTENCE = "Rules whose schedule could not be read are not listed by any time filter.";

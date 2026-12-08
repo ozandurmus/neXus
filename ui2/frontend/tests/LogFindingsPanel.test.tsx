@@ -17,7 +17,7 @@ import type { LogCoverageAnswer, LogFinding, LogScenarioCard, LogFindingChipData
  */
 const DEVICE = "FW-TANGO-04";
 const json = (body: unknown, status = 200) => Promise.resolve(new Response(JSON.stringify(body), { status }));
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => { vi.unstubAllGlobals(); retentionKept = undefined; });
 
 const envelope = { enabled: true, shadow: false, shadow_until: null, phase: "P1", layers: ["A"], time_basis: "DEVICE_LOCAL" };
 const finding = (over: Partial<LogFinding> = {}): LogFinding => ({
@@ -40,9 +40,12 @@ const coverage = (total: number, evaluated: number, by: Record<string, number> =
   sources: [{ source_key: "cp_messages", ...summary(total, evaluated, by) }, { source_key: "cp_fwk_elg", ...summary(1, 0, { UNSUPPORTED: 1 }) }], windows: [],
 });
 
+/** The `kept` sentence the stubbed retention read answers; undefined: the read fails (the default text is shown). */
+let retentionKept: string | undefined;
 function stub(f: LogFindingsAnswer | number, c: LogCoverageAnswer | number, ack?: (init?: RequestInit) => Promise<Response>) {
   vi.stubGlobal("fetch", vi.fn((url: string, init?: RequestInit) => {
     if (url.includes("/acknowledge")) return ack ? ack(init) : json({ ...envelope, finding: finding({ review_state: "ACKNOWLEDGED" }) });
+    if (url.startsWith("/api/v2/log-findings/retention")) return retentionKept === undefined ? json({}, 404) : json({ kept: retentionKept });
     if (url.startsWith("/api/v2/log-findings/coverage")) return typeof c === "number" ? json({ error: "X" }, c) : json(c);
     if (url.startsWith("/api/v2/log-findings?")) return typeof f === "number" ? json({ error: "X" }, f) : json(f);
     if (url.includes("csrf") || url.includes("/session")) return json({ token: "t", csrf_token: "t" });
@@ -127,6 +130,14 @@ describe("LogFindingsPanel", () => {
     expect(screen.getAllByText("45 lines on 2026-11-24, 00:30 to 04:54 (device-local)").length).toBe(2);
     expect(screen.getAllByTestId("finding-evidence-expired").length).toBe(1);
     expect(screen.getAllByTestId("finding-evidence-unknown").length).toBe(1);
+  });
+
+  it("prints the server's kept sentence (the retention ages are settings) and the default text only when the read has none", async () => {
+    retentionKept = "Kept: findings 365 days, event counts 45 days then daily";
+    stub(findings([finding()]), coverage(4, 4));
+    view();
+    await screen.findByText("hw.edac.ce on CPU_SrcID#1_MC#0_Chan#2_DIMM#0");
+    await waitFor(() => expect(screen.getByTestId("log-findings-kept").textContent).toBe("Kept: findings 365 days, event counts 45 days then daily"));
   });
 
   it("mounts the device timeline under the coverage block from the two answers already read, and anchors each card by its finding id", async () => {

@@ -125,6 +125,8 @@ final class NexusSessionCli {
         System.out.println("  software-history <deviceId>                    when the device's software version / hotfix changed");
         System.out.println("  software-changes [days=90]                     fleet-wide software upgrades in the last N days");
         System.out.println("  backup-deviations                              major deviations and open backup size anomalies");
+        System.out.println("  backup-deviation-settings                      the Backups major-change window: days (1 to 30), default 7, source");
+        System.out.println("  backup-deviation-settings-set window_days=<1..30|default>   security_admin (audited); default = 7 days");
         System.out.println("  backup-size-accept <deviceId> <reason>         security_admin: accept a new backup size (releases the last-good pin)");
         System.out.println("  policy | policy-set <on|off> <cron> <retentionDays> <snapshotDepth>");
         System.out.println("  backup-store-quotas | backup-store-quota-set <store> <bytes|clear>   per-store storage quota (no quota = unlimited)");
@@ -157,10 +159,15 @@ final class NexusSessionCli {
         EventTriggerRetentionCli.printUsage();
         EventTriggerPilotCli.printUsage();
         LogReviewSampleCli.printUsage();
-        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20); security_admin, audited; the output lists the four numbers");
+        System.out.println("  log-detection | log-detection-set "+"[enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]"+"   the P1 switch, shadow period, P2 switch, the CRITICAL-card notification switch and the tuning numbers: fleet finding device threshold (2-50, default 3) and alert budget targets (median 1-20 default 1, p95 1-50 default 5, fleet day 1-500 default 20) and the retention ages in days: event counts rolled up to days after retention_event_count_days (14-90, default 30), findings, roll-ups and coverage kept retention_keep_days (90-730, default 180; an open finding is kept; lowering removes rows at the next daily pass and cannot be undone); security_admin, audited; the output lists the four numbers");
         System.out.println("  log-catalog | log-catalog-diff <version> [from-version] | log-catalog-build from=yyyy-mm-dd to=yyyy-mm-dd | log-catalog-freeze <version>   P2 template catalog (security_admin; build and freeze audited)");
         System.out.println("  log-templates-draft <version> [source] [text-filter] [limit=N]   templates of a catalog version (vocabulary form, class, S, prevalence, lines per day, chronic share, active suppressions, reclassified mark); default 100, at most 500");
         System.out.println("  log-template-reclassify <version> <templateId> [s=0.4] [class=UNCLASSED] reason=\"...\"   security_admin: lower or raise a DRAFT template's S (0.05 to 1) or class, reason 8 to 500 characters (audited; effective only through the freeze)");
+        System.out.println("  change-feed-settings                           Changes screen settings: stale-read window, default range, longest range, failed-read look-back");
+        System.out.println("  change-feed-settings-set <key>=N|default ...   security_admin (audited), any subset: stale_after_hours 6-720 (default 48), default_range_hours 1-168 (24),");
+        System.out.println("                                                 max_range_days 1-31 (31), failure_lookback_days 1-31 (7); the default range may not exceed the longest range");
+        System.out.println("  policy-schedule-settings                       Administration > Policy schedules: how many days ahead a schedule end counts as expiring (1 to 90, default 14)");
+        System.out.println("  policy-schedule-settings-set expiring_horizon_days=N|default   security_admin (audited); default sets 14 days");
         System.out.println("  snmp-polling                                   Administration > SNMP polling: switch, interval, credentials, scope, last outcomes");
         System.out.println("  snmp-polling-set <key>=<value> ...             security_admin (audited); enabled=true interval_s=300 scope_mode=VENDORS|DEVICES");
         System.out.println("                                                 default_credential_reference_id=<ref>|null; vendor=<vendor>:on|off[:<ref>] (repeat: the");
@@ -293,6 +300,19 @@ final class NexusSessionCli {
                 }
                 case "software-changes" -> print(call("GET", "/api/v2/software-history/changes" + queryString(args, 1), null));
                 case "backup-deviations" -> print(call("GET", "/api/v2/backups/deviations", null));
+                case "backup-deviation-settings" -> {
+                    if (args.length != 1) {
+                        throw new UsageException("backup-deviation-settings");
+                    }
+                    yield print(call("GET", BACKUP_DEVIATION_SETTINGS, null));
+                }
+                case "backup-deviation-settings-set" -> {
+                    String usage = "backup-deviation-settings-set window_days=<1..30|default>";
+                    if (args.length != 2) {
+                        throw new UsageException(usage);
+                    }
+                    yield print(call("PUT", BACKUP_DEVIATION_SETTINGS, "{\"window_days\":" + windowDays(args[1], usage) + "}"));
+                }
                 case "backup-size-accept" -> {
                     // V180 / PO decision 2026-10-30: the Backups card's "Accept new size"; the actor is the session.
                     require(args, 3, "backup-size-accept <deviceId> <reason>");
@@ -319,6 +339,11 @@ final class NexusSessionCli {
                 }
                 case "jobs" -> print(call("GET", "/api/v2/jobs" + queryString(args, 1), null));
                 case "changes" -> print(call("GET", "/api/v2/changes/feed" + queryString(args, 1), null));
+                case "change-feed-settings" -> print(call("GET", CHANGE_FEED_SETTINGS, null));
+                case "change-feed-settings-set" -> {
+                    require(args, 2, CHANGE_FEED_SETTINGS_USAGE);
+                    yield print(call("PUT", CHANGE_FEED_SETTINGS, changeFeedSettingsBody(args)));
+                }
                 case "jobs-export" -> {
                     require(args, 2, "jobs-export <dest.csv> [filters]");
                     yield saveTo(call("GET", "/api/v2/jobs/export.csv" + queryString(args, 2), null), Path.of(args[1]));
@@ -411,7 +436,7 @@ final class NexusSessionCli {
                 case "log-templates", "log-template", "log-fleet-findings" -> new LogTemplateCli(this).run(args);
                 case "log-detection" -> print(call("GET", LOG_DETECTION_SETTINGS, null));
                 case "log-detection-set" -> {
-                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N]");
+                    require(args, 2, "log-detection-set [enabled=true|false] [shadow_days=N] [p2_enabled=true|false] [notify_critical=true|false] [fleet_min_devices=N] [budget_median=N] [budget_p95=N] [budget_fleet_day=N] [retention_event_count_days=N] [retention_keep_days=N]");
                     yield print(call("PUT", LOG_DETECTION_SETTINGS, json(logDetectionBody(args))));
                 }
                 case "log-catalog" -> print(call("GET", LOG_DETECTION_SETTINGS + "/catalogs", null));
@@ -442,6 +467,11 @@ final class NexusSessionCli {
                             json(reclassifyBody(args))));
                 }
                 case "syslog-settings" -> print(call("GET", SYSLOG_SETTINGS, null));
+                case "policy-schedule-settings" -> print(call("GET", POLICY_SCHEDULE_SETTINGS, null));
+                case "policy-schedule-settings-set" -> {
+                    require(args, 2, "policy-schedule-settings-set expiring_horizon_days=N|default");
+                    yield print(call("PUT", POLICY_SCHEDULE_SETTINGS, policyScheduleSettingsBody(args)));
+                }
                 case "snmp-polling" -> print(call("GET", SNMP_POLLING, null));
                 case "snmp-polling-set" -> {
                     require(args, 2, "snmp-polling-set <key>=<value> [<key>=<value> ...]");
@@ -655,6 +685,25 @@ final class NexusSessionCli {
                 ? found.replaceFirst(replacement)
                 : body.replaceFirst("\\{", Matcher.quoteReplacement("{" + replacement + ","));
         return print(call("PUT", NOTIFICATIONS, updated));
+    }
+
+    /** The Backups major-change window ({@code backup-deviation-settings} / {@code -set}; security_admin to set). */
+    static final String BACKUP_DEVIATION_SETTINGS = "/api/v2/backups/deviations/settings";
+
+    /** {@code window_days=N} as a JSON number, or {@code window_days=default} as the default 7; the server checks the range. */
+    private static String windowDays(String argument, String usage) {
+        String prefix = "window_days=";
+        if (!argument.startsWith(prefix)) {
+            throw new UsageException(usage);
+        }
+        String value = argument.substring(prefix.length());
+        if (value.equals("default")) {
+            return "7";
+        }
+        if (!value.matches("[0-9]{1,9}")) {
+            throw new UsageException(usage);
+        }
+        return value;
     }
 
     private static void require(String[] args, int count, String usage) {
@@ -1161,6 +1210,58 @@ final class NexusSessionCli {
      * other value is sent as a string and refused by the service with the key named. Keys are the service's own
      * closed list; a key outside it is refused there too, so a misspelt key never silently changes nothing.
      */
+    /** The Changes screen's settings ({@code change-feed-settings} / {@code change-feed-settings-set}; the write is security_admin). */
+    static final String CHANGE_FEED_SETTINGS = "/api/v2/changes/settings";
+    /** The keys of the Changes settings and the defaults {@code <key>=default} returns to; the service holds the same numbers. */
+    static final java.util.Map<String, Integer> CHANGE_FEED_DEFAULTS = java.util.Map.of(
+            "stale_after_hours", 48, "default_range_hours", 24, "max_range_days", 31, "failure_lookback_days", 7);
+    private static final java.util.List<String> CHANGE_FEED_KEYS =
+            java.util.List.of("stale_after_hours", "default_range_hours", "max_range_days", "failure_lookback_days");
+    static final String CHANGE_FEED_SETTINGS_USAGE = "change-feed-settings-set stale_after_hours=N|default default_range_hours=N|default "
+            + "max_range_days=N|default failure_lookback_days=N|default (any subset)";
+
+    /**
+     * {@code change-feed-settings-set <key>=N|default ...}: one to four arguments, each key at most once. A run of digits is
+     * sent as a JSON number, {@code default} as the setting's default (48 / 24 / 31 / 7), any other value as a string that
+     * the service refuses with the allowed range. A key outside the four is usage, never a call.
+     */
+    static String changeFeedSettingsBody(String[] args) {
+        if (args.length < 2 || args.length > 1 + CHANGE_FEED_KEYS.size()) throw new UsageException(CHANGE_FEED_SETTINGS_USAGE + ", got: " + String.join(" ", args));
+        java.util.Map<String, String> typed = new java.util.LinkedHashMap<>();
+        for (int i = 1; i < args.length; i++) {
+            int eq = args[i].indexOf('=');
+            String key = eq < 0 ? "" : args[i].substring(0, eq);
+            if (!CHANGE_FEED_KEYS.contains(key) || typed.containsKey(key)) throw new UsageException(CHANGE_FEED_SETTINGS_USAGE + ", got: " + String.join(" ", args));
+            String value = args[i].substring(eq + 1).strip();
+            if (value.isEmpty()) throw new UsageException(CHANGE_FEED_SETTINGS_USAGE);
+            typed.put(key, value.equals("default") ? Integer.toString(CHANGE_FEED_DEFAULTS.get(key))
+                    : value.matches("[0-9]{1,18}") ? value : "\"" + escape(value) + "\"");
+        }
+        StringBuilder body = new StringBuilder("{");
+        typed.forEach((key, value) -> body.append(body.length() > 1 ? "," : "").append('"').append(key).append("\":").append(value));
+        return body.append('}').toString();
+    }
+
+    /** Administration > Policy schedules ({@code policy-schedule-settings} / {@code policy-schedule-settings-set}; the write is security_admin). */
+    static final String POLICY_SCHEDULE_SETTINGS = "/api/v2/policy/schedule-settings";
+    /** The default expiring horizon the service declares ({@code default_days}); {@code default} on the command line sends it. */
+    static final int POLICY_SCHEDULE_DEFAULT_DAYS = 14;
+
+    /**
+     * {@code policy-schedule-settings-set expiring_horizon_days=N|default}: the one documented key; a run of digits is a JSON
+     * number, {@code default} sends 14, any other value is sent as a string and refused by the service with the allowed range
+     * in its words (1 to 90). Any other key is usage, never a call.
+     */
+    static String policyScheduleSettingsBody(String[] args) {
+        String usage = "policy-schedule-settings-set expiring_horizon_days=N|default";
+        if (args.length != 2) throw new UsageException(usage);
+        int eq = args[1].indexOf('=');
+        if (eq <= 0 || !args[1].substring(0, eq).equals("expiring_horizon_days")) throw new UsageException(usage + ", got: " + args[1]);
+        String value = args[1].substring(eq + 1).strip();
+        if (value.equals("default")) return "{\"expiring_horizon_days\":" + POLICY_SCHEDULE_DEFAULT_DAYS + "}";
+        return "{\"expiring_horizon_days\":" + (value.matches("[0-9]{1,9}") ? value : "\"" + escape(value) + "\"") + "}";
+    }
+
     /** Administration > SNMP polling ({@code snmp-polling} / {@code snmp-polling-set}; security_admin). */
     static final String SNMP_POLLING = "/api/v2/config/snmp-polling";
     private static final Pattern SNMP_ROW = Pattern.compile("([A-Za-z0-9_.:-]{1,128}?):(on|off|polled|excluded)(?::([A-Za-z0-9_.:-]{1,128}))?");

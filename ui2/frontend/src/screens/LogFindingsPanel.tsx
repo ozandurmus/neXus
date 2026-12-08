@@ -5,7 +5,7 @@ import Stack from "@mui/material/Stack";
 import Typography from "@mui/material/Typography";
 
 import {
-  getLogCoverage, getLogFindings, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
+  getLogCoverage, getLogFindings, getLogRetention, getLogSuppressions, type LogCoverageAnswer, type LogFinding, type LogFindingChipData,
   type LogFindingsAnswer,
 } from "../auth/adminApi";
 import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
@@ -23,7 +23,7 @@ import { LogFindingsTimeline } from "./LogFindingsTimeline";
 import { FINDING_TIMES_HINT, findingTimeLine } from "./logFindingTimes";
 import {
   acknowledgementLine, acknowledgementNote, analysedCoverageLine, countedFindings, coverageEvaluated, coverageLine, expectedWindowReason, findingCounts, findingTitle, labelWord, layerBKindWord, layerBKinds,
-  LOG_RETENTION_NOTE, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
+  logRetentionNote, layerBStatsLine, layerBStatusLine, scoreLine, severityRuleWord, severityTone, shadowNote, splitSuppressed, suppressedCountLine, suppressionLine,
 } from "./logFindingsModel";
 import { cardsOf } from "./logFindingCardsModel";
 import { RevokeControl, SuppressControl } from "./LogSuppressionControls";
@@ -150,6 +150,8 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
   const coverage = useFetchOnMount(() => getLogCoverage(deviceId), describeApiError);
   // Whether this session may suppress is the server's answer (`may_write`); a failed read only means the action is not offered.
   const suppressions = useFetchOnMount(() => getLogSuppressions(), describeApiError);
+  // The sentence of what is kept comes from the server (the retention ages are settings); a failed read only means the default text.
+  const retention = useFetchOnMount(() => getLogRetention(), describeApiError);
   const [showSuppressed, setShowSuppressed] = useState(false);
 
   if (findings.error || coverage.error) {
@@ -211,7 +213,7 @@ export function LogFindingsPanel({ deviceId, clusterMember = false }: { readonly
           ))}
         </Stack>
       </Box>
-      <Typography data-testid="log-findings-kept" variant="caption" sx={{ color: m3.onSurfaceVar }}>{LOG_RETENTION_NOTE}</Typography>
+      <Typography data-testid="log-findings-kept" variant="caption" sx={{ color: m3.onSurfaceVar }}>{logRetentionNote(retention.data?.kept)}</Typography>
       <LogFindingsTimeline findings={{ ...f, findings: shown }} coverage={c} />
       <LogFindingCards cards={cardsOf(f)} complete={f.cards_complete} />
       {f.findings.length === 0 ? (

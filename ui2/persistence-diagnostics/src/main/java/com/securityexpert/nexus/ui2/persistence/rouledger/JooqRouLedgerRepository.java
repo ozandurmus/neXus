@@ -392,9 +392,10 @@ public final class JooqRouLedgerRepository implements RouLedgerRepository {
     }
 
     @Override
-    public RetentionResult retain(String actor, Instant now, LocalDate today, String onlyScope) {
-        OffsetDateTime valueSetCutoff = utc(now.minus(Duration.ofDays(VALUE_SET_RETENTION_DAYS)));
-        LocalDate removalCutoff = today.minusDays(REMOVAL_RETENTION_DAYS);
+    public RetentionResult retain(String actor, Instant now, LocalDate today, int valueSetDays, int removalDays, String onlyScope) {
+        if (valueSetDays < 1 || removalDays < 1) throw new IllegalArgumentException("a retention window is at least one day");
+        OffsetDateTime valueSetCutoff = utc(now.minus(Duration.ofDays(valueSetDays)));
+        LocalDate removalCutoff = today.minusDays(removalDays);
         return audited.inTransaction(actor, ACTION, dsl -> {
             long valueSets = dsl.execute("delete from rou_ledger_value_set where created_at <= {0} and (cast({1} as text) is null or scope = {1})",
                     valueSetCutoff, onlyScope);

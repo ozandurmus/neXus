@@ -153,6 +153,8 @@ export interface BackupDeviations {
   /** Devices with any primary configuration run; the "of M" of "N of M devices compared". */
   readonly devices_known?: number;
   readonly window_days?: number;
+  /** Where the window comes from: the built-in 7 days, or a value a security_admin set. */
+  readonly window_source?: "DEFAULT" | "SETTING";
   readonly evaluated_at?: string;
   readonly not_compared?: Readonly<Record<string, number>>;
   readonly major_devices?: number;

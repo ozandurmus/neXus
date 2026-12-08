@@ -39,7 +39,8 @@ const rulesRequest = (usage: UsagePreset, days: number, query: string, schedule:
   return schedule ? { ...request, q: withScheduleClause(request.q, schedule) } : request;
 };
 
-import { SCHEDULE_PRESETS, SCHEDULE_PRESET_LABELS, SCHEDULE_PRESET_SENTENCES, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
+import { expiringHorizonDays } from "../auth/policyScheduleSettingsApi";
+import { SCHEDULE_PRESETS, schedulePresetLabels, schedulePresetSentences, SCHEDULE_UNKNOWN_SENTENCE, scheduleNotReadSentence, scheduleNotReadVendorName, withScheduleClause, type SchedulePreset } from "./policyScheduleFilter";
 import { PolicyChangesTab } from "./PolicyChangesTab";
 import { PolicyHygieneTab } from "./PolicyHygieneTab";
 import { PolicyInsightsTab } from "./PolicyInsightsTab";
@@ -398,6 +399,8 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
   const [search, setSearch] = useState("");
   const [query, setQuery] = useState("");
   const [data, setData] = useState<PolicyPage | null>(null);
+  // How far ahead the server counts a schedule end as expiring: the horizon of the last rules page (14 until a page says otherwise).
+  const scheduleHorizon = expiringHorizonDays(data);
   // Log evidence of the visible page (the usage ledger), read after the page renders; never blocks the table.
   const pageRuleIds = useMemo(() => data ? data.sections.flatMap(section => section.rules.map(rule => rule.id)) : [], [data]);
   const ruleLedger = useRuleLedger(data?.metadata.id, pageRuleIds);
@@ -955,9 +958,9 @@ export function PolicyScreen({ preview = false }: { preview?: boolean }) {
                   { value: "never", label: "No hits recorded (0 hits)" }, { value: "recent30", label: "Hit in last 30 d" },
                 ]} />
               <SelectField label="Time objects" value={schedule} disabled={!!scheduleNotReadName}
-                helperText={scheduleNotReadName ? scheduleNotReadSentence(scheduleNotReadName) : schedule ? SCHEDULE_PRESET_SENTENCES[schedule] : undefined}
+                helperText={scheduleNotReadName ? scheduleNotReadSentence(scheduleNotReadName) : schedule ? schedulePresetSentences(scheduleHorizon)[schedule] : undefined}
                 onChange={value => { setSchedule(value as SchedulePreset); setPage(0); }}
-                options={SCHEDULE_PRESETS.map(preset => ({ value: preset, label: SCHEDULE_PRESET_LABELS[preset] }))} />
+                options={SCHEDULE_PRESETS.map(preset => ({ value: preset, label: schedulePresetLabels(scheduleHorizon)[preset] }))} />
               {ledgerVendor && <SelectField label={LOG_STATE_LABEL} value={logChoice} minWidth={220}
                 helperText={logChoice === "NOT_SEEN_IN_COVERED_PERIOD" ? "From the uploaded logs; not proof that the rule is unused" : undefined}
                 onChange={value => { setLogChoice(value as LogStateChoice); setPage(0); }}

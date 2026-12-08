@@ -15,13 +15,14 @@ import { acceptBackupSize, type BackupDeviations, type BackupMajorDeviation, typ
 import { MetricCard } from "../ui-kit/ScreenLayout";
 import { Stamp } from "../ui-kit/PresentedText";
 import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { BackupDeviationWindowControl } from "./BackupDeviationWindowControl";
 import { requestFailure } from "../ui-kit/presenters";
 import { m3 } from "../theme/m3Theme";
 
 /**
  * Backups "Active major deviations" (docs/design/BACKUP_MAJOR_DEVIATIONS_2026_10_23.md): the number of devices whose
- * configuration changed in a major section (interfaces, routing, rules, NAT, admin access, HA) in the last 7 days,
- * read from the configuration runs. UNKNOWN only when no device could be compared; otherwise "N of M devices
+ * configuration changed in a major section (interfaces, routing, rules, NAT, admin access, HA) in the window (the last
+ * 7 days until a security_admin sets 1 to 30; the answer's `window_days`), read from the configuration runs. UNKNOWN only when no device could be compared; otherwise "N of M devices
  * compared", so a partial comparison is never read as "no deviation".
  *
  * Backup size anomalies (V180, PO decision 2026-10-30, docs/design/BACKUP_SIZE_ANOMALY_RETENTION.md) count on the same
@@ -78,13 +79,18 @@ export function majorDeviationsByDevice(rows: readonly BackupMajorDeviation[]): 
   return Array.from(byDevice.values()).sort((a, b) => (a.changedAt < b.changedAt ? 1 : a.changedAt > b.changedAt ? -1 : a.name.localeCompare(b.name)));
 }
 
+/** The days the answer was computed over; 7 only when an older answer carries none. */
+export const windowDaysOf = (deviations: Pick<BackupDeviations, "window_days"> | null): number => deviations?.window_days ?? 7;
+
+const daysWord = (days: number) => (days === 1 ? "day" : "days");
+
 function comparedSentence(deviations: BackupDeviations): string {
-  const days = deviations.window_days ?? 7;
+  const days = windowDaysOf(deviations);
   const known = deviations.devices_known;
   const n = deviations.total_deviations_checked;
   return known !== undefined && known > 0
-    ? `${n} of ${known} devices compared · last ${days} days`
-    : `${n} device${n === 1 ? "" : "s"} compared · last ${days} days`;
+    ? `${n} of ${known} devices compared · last ${days} ${daysWord(days)}`
+    : `${n} device${n === 1 ? "" : "s"} compared · last ${days} ${daysWord(days)}`;
 }
 
 /** Minute key in UTC ("2026-10-20T06:00"); the raw value when it is not a date, so nothing unequal is merged. */
@@ -119,24 +125,34 @@ export function changeWords(line: Pick<DeviationLine, "categories" | "sections">
   return sections ? `${line.categories.join(", ")}: ${sections}` : line.categories.join(", ");
 }
 
-export function BackupDeviationCard({ deviations, onOpen }: { readonly deviations: BackupDeviations | null; readonly onOpen?: () => void }) {
+export function BackupDeviationCard({ deviations, onOpen, onWindowChanged }: { readonly deviations: BackupDeviations | null; readonly onOpen?: () => void;
+  /** Given by the screen: renders the window control under the card and runs after the window is saved. */
+  readonly onWindowChanged?: () => void }) {
   // An open size anomaly is known without any configuration comparison, so it alone makes the figure known.
   const compared = deviations !== null && (deviations.total_deviations_checked > 0 || (deviations.size_anomalies ?? []).length > 0);
   const count = majorDeviceIds(deviations).size;
-  return (
+  const days = windowDaysOf(deviations);
+  const card = (
     <MetricCard
       title="Active major deviations"
       value={compared ? count : null}
       unit={compared ? (count === 1 ? "device" : "devices") : undefined}
       state={compared ? "ok" : "unknown"}
       reason={deviations
-        ? "No device has two configuration reads to compare in the last 7 days, so no deviation can be claimed or ruled out"
+        ? `No device has two configuration reads to compare in the last ${days} ${daysWord(days)}, so no deviation can be claimed or ruled out`
         : "The deviation read failed"}
       note={deviations ? comparedSentence(deviations) : "Deviation state unavailable"}
       href={compared && count > 0 ? "#major-deviations" : undefined}
       linkLabel="Which devices →"
       onLinkClick={onOpen}
     />
+  );
+  if (!onWindowChanged) return card;
+  return (
+    <Box sx={{ display: "flex", flexDirection: "column", gap: 1, minWidth: 0 }}>
+      {card}
+      <BackupDeviationWindowControl onChanged={onWindowChanged} />
+    </Box>
   );
 }
 
@@ -150,7 +166,7 @@ export function MajorDeviationList({ deviations, onChanged }: { readonly deviati
       {sizes.length > 0 && <SizeAnomalyList rows={sizes} canAccept={deviations?.can_accept_size === true}
         roleNote={deviations?.size_role_note ?? null} onChanged={onChanged} />}
       {rows.length > 0 && <Typography sx={{ fontSize: 11, fontWeight: 600, letterSpacing: "0.04em", textTransform: "uppercase", color: m3.onSurfaceVar, mb: 1 }}>
-        Major configuration changes · last {deviations?.window_days ?? 7} days
+        Major configuration changes · last {windowDaysOf(deviations)} {daysWord(windowDaysOf(deviations))}
       </Typography>}
       {rows.length > 0 && <Box component="ul" sx={{ listStyle: "none", m: 0, p: 0, display: "flex", flexDirection: "column", gap: 0.75 }}>
         {groupSimultaneousDeviations(rows).map((group) => group.devices.length === 1

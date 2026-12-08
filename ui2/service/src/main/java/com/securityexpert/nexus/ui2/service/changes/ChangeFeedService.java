@@ -74,7 +74,7 @@ import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobSwitches;
  * <p><b>Last successful read per device.</b> {@code coverage_by_device} answers, for every enrolled device the vendor and
  * device filters select, how old its newest primary configuration read is and whether a configuration job failed
  * after it ("never read" and "last read failed" are named, never "no changes"); a read older than
- * {@link #STALE_AFTER} is flagged because changes since then may be missing. Closed words, ages and counts only.</p>
+ * the stale window (a security_admin setting, default 48 h, see {@link StaleWindow}) is flagged because changes since then may be missing. Closed words, ages and counts only.</p>
  *
  * <p><b>Next automatic reads.</b> {@code automatic_reads} says when the product next reads on a schedule and whether that
  * schedule is switched on, from the scheduled-job switches (read only; nothing is submitted or changed): the configuration
@@ -99,18 +99,12 @@ import com.securityexpert.nexus.ui2.service.schedule.ScheduledJobSwitches;
 public final class ChangeFeedService {
     public static final int DEFAULT_LIMIT = 50;
     public static final int MAX_LIMIT = 200;
-    public static final Duration DEFAULT_RANGE = Duration.ofHours(24);
-    public static final Duration MAX_RANGE = Duration.ofDays(31);
     /** A chunk collected at the end of a job window holds lines from the window before it. */
     static final Duration CHUNK_SLACK = Duration.ofHours(6);
     /** Chunks read per source per request; more is PARTIAL with a note. */
     static final int CHUNK_CAP = 400;
     static final int JOB_CAP = 5000;
     static final int ROW_CAP = 2000;
-    /** A newest configuration read older than this may hide changes (the daily configuration refresh runs at 00:00). */
-    static final Duration STALE_AFTER = Duration.ofDays(2);
-    /** Failed configuration jobs are looked for this far back; older failures are not known to this block. */
-    static final Duration FAILURE_LOOKBACK = Duration.ofDays(7);
     /** Devices listed in {@code coverage_by_device}; the rest is "+N more". */
     static final int DEVICE_ROW_CAP = 30;
     /** Section lines per configuration event; the rest is one "+N more sections" line. */
@@ -166,6 +160,10 @@ public final class ChangeFeedService {
     private final Supplier<DefaultProjection> plain;
     private final Supplier<DefaultProjection> masked;
     private ScheduledJobSwitches schedule;
+    /** A newest configuration read older than this may hide changes (the daily configuration refresh runs at 00:00). */
+    private final Supplier<StaleWindow> staleWindow;
+    /** The default range, the longest range and the failed-read look-back in force (security_admin settings; defaults 24 h, 31 d, 7 d). */
+    private final Supplier<FeedWindows> feedWindows;
 
     /**
      * @param plain  builds the plain projection for one request
@@ -174,6 +172,28 @@ public final class ChangeFeedService {
      */
     public ChangeFeedService(ChangeFeedRepository repository, PolicyChangesService policy, ChunkTextReader chunks,
             Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked, DeviceConfigurationRepository configuration) {
+        this(repository, policy, chunks, plain, masked, configuration, () -> StaleWindow.DEFAULT);
+    }
+
+    /**
+     * @param staleWindow the stale-read window in force, read once per answer (the stored setting in production, the
+     *                    48-hour default in the constructor above)
+     */
+    public ChangeFeedService(ChangeFeedRepository repository, PolicyChangesService policy, ChunkTextReader chunks,
+            Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked, DeviceConfigurationRepository configuration,
+            Supplier<StaleWindow> staleWindow) {
+        this(repository, policy, chunks, plain, masked, configuration, staleWindow, () -> FeedWindows.DEFAULT);
+    }
+
+    /**
+     * @param feedWindows the default range, longest range and failed-read look-back in force, read once per answer (the
+     *                    stored setting in production, 24 hours / 31 days / 7 days in the constructors above)
+     */
+    public ChangeFeedService(ChangeFeedRepository repository, PolicyChangesService policy, ChunkTextReader chunks,
+            Supplier<DefaultProjection> plain, Supplier<DefaultProjection> masked, DeviceConfigurationRepository configuration,
+            Supplier<StaleWindow> staleWindow, Supplier<FeedWindows> feedWindows) {
+        this.feedWindows = Objects.requireNonNull(feedWindows, "feedWindows");
+        this.staleWindow = Objects.requireNonNull(staleWindow, "staleWindow");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.configuration = Objects.requireNonNull(configuration, "configuration");
         this.policy = Objects.requireNonNull(policy, "policy");
@@ -195,13 +215,18 @@ public final class ChangeFeedService {
     }
 
     Window window(Request request, Instant now) {
+        return window(request, now, currentFeedWindows());
+    }
+
+    /** EXPLICIT TIME: {@code now} and the three durations are parameters; nothing here reads a clock or a setting. */
+    Window window(Request request, Instant now, FeedWindows windows) {
         int limit = request.limit() <= 0 ? DEFAULT_LIMIT : request.limit();
         if (limit > MAX_LIMIT) throw new RefusedException(400, "LIMIT_INVALID", "limit must be 1.." + MAX_LIMIT + ".");
         Instant to = parseInstant(request.to(), "to").orElse(now);
-        Instant from = parseInstant(request.from(), "from").orElse(to.minus(DEFAULT_RANGE));
+        Instant from = parseInstant(request.from(), "from").orElse(to.minus(windows.defaultRange()));
         if (!from.isBefore(to)) throw new RefusedException(400, "RANGE_INVALID", "from must be before to.");
-        if (Duration.between(from, to).compareTo(MAX_RANGE) > 0) {
-            throw new RefusedException(400, "RANGE_TOO_LONG", "The range may span at most " + MAX_RANGE.toDays() + " days.");
+        if (Duration.between(from, to).compareTo(windows.maxRange()) > 0) {
+            throw new RefusedException(400, "RANGE_TOO_LONG", "The range may span at most " + days(windows.maxRange()) + ".");
         }
         Set<Kind> kinds = EnumSet.allOf(Kind.class);
         if (request.kinds() != null && !request.kinds().isBlank()) {
@@ -275,11 +300,13 @@ public final class ChangeFeedService {
     }
 
     public ChangeFeedResponse feed(Request request, boolean maskedView, Permissions permissions, Instant now) {
-        Window w = window(request, now);
+        FeedWindows windows = currentFeedWindows(); // one read per answer: the range, the look-back and the sentences agree
+        Window w = window(request, now, windows);
         DefaultProjection projection = maskedView ? masked.get() : plain.get();
         List<SourceResult> results = new ArrayList<>();
         // One read of the configuration run heads serves the deviation source and the per-device block.
-        Instant headsSince = w.from().isBefore(now.minus(FAILURE_LOOKBACK)) ? w.from() : now.minus(FAILURE_LOOKBACK);
+        Instant lookbackStart = now.minus(windows.failureLookback());
+        Instant headsSince = w.from().isBefore(lookbackStart) ? w.from() : lookbackStart;
         Once<List<ConfigurationRunHead>> heads = new Once<>(() -> configuration.findPrimaryRunHeadsSince(headsSince));
         if (w.kinds().contains(Kind.USER)) {
             results.add(guard("policy_rule_history", Kind.USER, () -> policyHistory(w, projection)));
@@ -295,7 +322,7 @@ public final class ChangeFeedService {
             results.add(guard("cp_cpwd_elg", Kind.DEVICE_EVENT, () -> cpwd(w, projection, permissions)));
             results.add(guard("device_crash_alert", Kind.DEVICE_EVENT, () -> crashAlerts(w, projection)));
         }
-        Map<String, Object> byDevice = w.kinds().contains(Kind.USER) ? coverageByDevice(w, projection, heads, now) : null;
+        Map<String, Object> byDevice = w.kinds().contains(Kind.USER) ? coverageByDevice(w, projection, heads, now, windows) : null;
         return assemble(w, projection, results, byDevice, automaticReads(now));
     }
 
@@ -824,16 +851,44 @@ public final class ChangeFeedService {
         };
     }
 
+    private static String days(Duration d) {
+        long n = d.toDays();
+        return n + (n == 1 ? " day" : " days");
+    }
+
+    /** One read per answer; a failing or empty supplier gives today's 24 h / 31 d / 7 d, so a feed read never fails on the setting. */
+    private FeedWindows currentFeedWindows() {
+        try {
+            FeedWindows windows = feedWindows.get();
+            return windows == null ? FeedWindows.DEFAULT : windows;
+        } catch (RuntimeException e) {
+            return FeedWindows.DEFAULT;
+        }
+    }
+
+    /** One read per answer, so the hours shown and the verdicts use the same value; a failing supplier gives the default. */
+    private StaleWindow currentStaleWindow() {
+        try {
+            StaleWindow window = staleWindow.get();
+            return window == null ? StaleWindow.DEFAULT : window;
+        } catch (RuntimeException e) {
+            return StaleWindow.DEFAULT;
+        }
+    }
+
     /**
      * The last successful configuration read of every enrolled device the filters select, and whether a configuration
      * job failed after it. Never "no changes": a device never read, or whose last read failed, or whose newest read is
-     * older than {@link #STALE_AFTER} is named. A failing read gives {@code state UNAVAILABLE} with no row.
+     * older than the stale window is named. A failing read gives {@code state UNAVAILABLE} with no row.
      */
-    Map<String, Object> coverageByDevice(Window w, DefaultProjection p, Once<List<ConfigurationRunHead>> heads, Instant now) {
+    Map<String, Object> coverageByDevice(Window w, DefaultProjection p, Once<List<ConfigurationRunHead>> heads, Instant now,
+            FeedWindows windows) {
         Map<String, Object> block = new LinkedHashMap<>();
         block.put("state", "OK");
-        block.put("stale_after_hours", STALE_AFTER.toHours());
-        block.put("failure_lookback_days", FAILURE_LOOKBACK.toDays());
+        StaleWindow window = currentStaleWindow();
+        block.put("stale_after_hours", window.value().toHours());
+        block.put("stale_after_source", window.source());
+        block.put("failure_lookback_days", windows.failureLookback().toDays());
         block.put("cap", DEVICE_ROW_CAP);
         try {
             List<DefaultProjection.ConfigurationDevice> scope = p.configurationDevices().stream()
@@ -857,7 +912,7 @@ public final class ChangeFeedService {
             String failedReads = "OK";
             Map<String, Integer> failedAfter = new HashMap<>();
             try {
-                List<JobRow> jobs = repository.jobs(now.minus(FAILURE_LOOKBACK), now.plusSeconds(1), w.device(), JOB_CAP + 1);
+                List<JobRow> jobs = repository.jobs(now.minus(windows.failureLookback()), now.plusSeconds(1), w.device(), JOB_CAP + 1);
                 if (jobs.size() > JOB_CAP) {
                     failedReads = "CAPPED";
                     jobs = jobs.subList(0, JOB_CAP);
@@ -883,7 +938,7 @@ public final class ChangeFeedService {
                 Instant at = newest.get(d.deviceId());
                 int fails = failedAfter.getOrDefault(d.deviceId(), 0);
                 String state = at == null ? "NEVER_READ" : fails > 0 ? "LAST_READ_FAILED" : "READ";
-                boolean isStale = at != null && Duration.between(at, now).compareTo(STALE_AFTER) > 0;
+                boolean isStale = at != null && Duration.between(at, now).compareTo(window.value()) > 0;
                 switch (state) {
                     case "NEVER_READ" -> never++;
                     case "LAST_READ_FAILED" -> failed++;
@@ -917,7 +972,7 @@ public final class ChangeFeedService {
             block.put("more", rows.size() - shown.size());
             block.put("rows", shown);
             block.put("note", "newest primary configuration read per enrolled gateway (and Check Point management server); a failed "
-                    + "configuration job counts only when submitted after that read and within the last " + FAILURE_LOOKBACK.toDays() + " days");
+                    + "configuration job counts only when submitted after that read and within the last " + days(windows.failureLookback()));
         } catch (RuntimeException e) {
             block.put("state", "UNAVAILABLE");
             block.put("note", "query failed: " + e.getClass().getSimpleName());

@@ -20,10 +20,16 @@ import java.util.Optional;
 public interface RouLedgerRepository {
     /** A day older than this many days is sealed: no re-upload, its daily rows fold into the cumulative rows (6.3). */
     int CORRECTION_WINDOW_DAYS = 35;
-    /** Observed value sets are tuple-derived traffic metadata: kept 90 days (PO Q6, D15). */
+    /** Observed value sets are tuple-derived traffic metadata: kept 90 days (PO Q6, D15). The default and the settable ceiling of the value-set window. */
     int VALUE_SET_RETENTION_DAYS = 90;
-    /** Cumulative and coverage rows of a removed rule or member, and the registry rows that proved them, outlive removal by this many days (D15). */
+    /** Cumulative and coverage rows of a removed rule or member, and the registry rows that proved them, outlive removal by this many days (D15). The default of the removal window. */
     int REMOVAL_RETENTION_DAYS = 400;
+    /** Smallest settable value-set window: yesterday's value sets are still kept. */
+    int MIN_VALUE_SET_RETENTION_DAYS = 1;
+    /** Smallest settable removal window: the frozen D1 evidence needs more than 90 days, so a removed rule keeps at least 100. */
+    int MIN_REMOVAL_RETENTION_DAYS = 100;
+    /** Largest settable removal window: the amendment's one-year-end reasoning (400 days) plus a margin. */
+    int MAX_REMOVAL_RETENTION_DAYS = 800;
 
     /** True when {@code day} is sealed on ledger day {@code today}: older than the correction window. */
     static boolean isSealed(LocalDate day, LocalDate today) {
@@ -216,13 +222,14 @@ public interface RouLedgerRepository {
     /** As {@link #fold(String, LocalDate)}, limited to one scope when {@code onlyScope} is not null. */
     FoldResult fold(String actor, LocalDate today, String onlyScope);
 
-    /** Deletes what section 11 lets go: value sets 90 days after creation; cumulative, coverage, rule and registry rows 400 days after removal. */
-    default RetentionResult retain(String actor, Instant now, LocalDate today) {
-        return retain(actor, now, today, null);
-    }
-
-    /** As {@link #retain(String, Instant, LocalDate)}, limited to one scope when {@code onlyScope} is not null. */
-    RetentionResult retain(String actor, Instant now, LocalDate today, String onlyScope);
+    /**
+     * Deletes what section 11 lets go: value sets {@code valueSetDays} days after creation; cumulative, coverage, rule and registry
+     * rows {@code removalDays} days after removal (defaults {@link #VALUE_SET_RETENTION_DAYS} and {@link #REMOVAL_RETENTION_DAYS};
+     * the windows are operator settings and the caller passes them, so no clock and no setting is read in here). A window below 1
+     * day is refused with {@link IllegalArgumentException}; the settable bounds are the caller's. Limited to one scope when
+     * {@code onlyScope} is not null.
+     */
+    RetentionResult retain(String actor, Instant now, LocalDate today, int valueSetDays, int removalDays, String onlyScope);
 
     /** Deletes the observed value sets of one scope on demand (PO Q6). Returns the rows deleted. */
     long deleteValueSets(String actor, String scope);

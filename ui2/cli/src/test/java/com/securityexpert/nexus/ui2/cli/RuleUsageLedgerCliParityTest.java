@@ -286,7 +286,15 @@ class RuleUsageLedgerCliParityTest {
             assertEquals("{\"max_rows\":3000000}", one(cli, seen, "rou-ledger-settings-set", "max_rows=3000000").body());
             assertEquals("{\"max_bytes\":80000000,\"max_rows\":10000000}", one(cli, seen, "rou-ledger-settings-set", "max_bytes=80000000", "max_rows=default").body());
             assertEquals("{\"max_bytes\":1000000000}", one(cli, seen, "rou-ledger-settings-set", "max_bytes=default").body());
-            assertEquals("{\"max_rows\":10000000,\"max_bytes\":1000000000}", one(cli, seen, "rou-ledger-settings-set", "default").body());
+            assertEquals("{\"max_rows\":10000000,\"max_bytes\":1000000000,\"value_set_retention_days\":90,\"removal_retention_days\":400}",
+                    one(cli, seen, "rou-ledger-settings-set", "default").body(), "the bare default form means all four defaults");
+            assertEquals("{\"value_set_retention_days\":30}", one(cli, seen, "rou-ledger-settings-set", "value_set_retention_days=30").body());
+            assertEquals("{\"removal_retention_days\":150}", one(cli, seen, "rou-ledger-settings-set", "removal_retention_days=150").body());
+            assertEquals("{\"value_set_retention_days\":90,\"removal_retention_days\":400}",
+                    one(cli, seen, "rou-ledger-settings-set", "value_set_retention_days=default", "removal_retention_days=default").body());
+            assertEquals("{\"max_rows\":2000000,\"max_bytes\":50000000,\"value_set_retention_days\":7,\"removal_retention_days\":100}",
+                    one(cli, seen, "rou-ledger-settings-set", "max_rows=2000000", "max_bytes=50000000", "value_set_retention_days=7", "removal_retention_days=100").body(),
+                    "any subset with the limits in one call");
             assertEquals("", one(cli, seen, "rou-ledger-settings").body());
         });
     }
@@ -304,6 +312,12 @@ class RuleUsageLedgerCliParityTest {
                 new String[] {"rou-ledger-settings-set", "max_other=5"},
                 new String[] {"rou-ledger-settings-set", "max_rows=200000", "max_rows=300000"},
                 new String[] {"rou-ledger-settings-set", "max_rows=200000", "max_bytes=20000000", "extra"},
+                new String[] {"rou-ledger-settings-set", "value_set_retention_days=abc"},
+                new String[] {"rou-ledger-settings-set", "removal_retention_days=-1"},
+                new String[] {"rou-ledger-settings-set", "removal_retention_days=1.5"},
+                new String[] {"rou-ledger-settings-set", "value_set_retention_days=30", "value_set_retention_days=40"},
+                new String[] {"rou-ledger-settings-set", "retention_days=30"},
+                new String[] {"rou-ledger-settings-set", "max_rows=200000", "max_bytes=20000000", "value_set_retention_days=30", "removal_retention_days=150", "max_rows=1"},
                 new String[] {"rou-ledger-settings-set", "default", "extra"});
         PrintStream err = System.err;
         try {

@@ -14,6 +14,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.LongSupplier;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Retention;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository.TableState;
 
@@ -22,16 +23,18 @@ import com.securityexpert.nexus.ui2.persistence.logdetect.LogRetentionRepository
  * section 8.5, PROVISIONAL values):
  *
  * <ul>
- *   <li>{@code log_event_count} rows of a device-local day older than {@link #EVENT_COUNT_DAYS} days are rolled up into
+ *   <li>{@code log_event_count} rows of a device-local day older than the roll-up age ({@link #EVENT_COUNT_DAYS} days by default) are rolled up into
  *       {@code log_event_count_daily} and removed, in bounded batches of one transaction each; a day is rolled whole or
  *       not at all, so a reader finds a day in one table;</li>
- *   <li>roll-up rows, coverage rows and findings older than {@link #KEEP_DAYS} days are removed; a finding that is still
+ *   <li>roll-up rows, coverage rows and findings older than the keep age ({@link #KEEP_DAYS} days by default) are removed; a finding that is still
  *       OPEN is never removed, and its action rows go with it. Action rows of a removed finding are removed in the same
  *       audited transaction;</li>
  *   <li>catalogs, templates, template statistics, index state and chunks are not touched.</li>
  * </ul>
  *
- * <p>The pass does nothing while the P1 switch is off. A failed batch ends that step only: the batches before it committed
+ * <p>Both ages are operator settings (V356: 14 to 90 and 90 to 730 days); the pass reads them once at its start, so a change
+ * takes effect with the next pass, never in the middle of one; a failed read gives the defaults and the pass still runs.
+ * The pass does nothing while the P1 switch is off. A failed batch ends that step only: the batches before it committed
  * whole (each batch moves counts and removes the rows it moved in one transaction), the other steps still run, and the
  * state row of the table says {@code FAILED}. Every reader window is shorter than the age a row must reach before it goes:
  * layer-B baselines read 28 days, the timeline 7, the chip 7, the budget 28, the list at most 180; a rolled day is still read
@@ -41,23 +44,44 @@ public final class LogRetentionService {
     private static final System.Logger LOG = System.getLogger(LogRetentionService.class.getName());
     /** The system actor of the audited removal of action rows. */
     public static final String SYSTEM_ACTOR = "system:log-retention";
-    /** Evidence rows older than this many days are rolled up to days (design 8.5). */
-    public static final int EVENT_COUNT_DAYS = 30;
-    /** Roll-ups, findings, actions and coverage are kept this many days (design 8.5). */
-    public static final int KEEP_DAYS = 180;
+    /** The default: evidence rows older than this many days are rolled up to days (design 8.5). */
+    public static final int EVENT_COUNT_DAYS = Retention.DEFAULT_EVENT_COUNT_DAYS;
+    /** The default: roll-ups, findings, actions and coverage are kept this many days (design 8.5). */
+    public static final int KEEP_DAYS = Retention.DEFAULT_KEEP_DAYS;
     /** Rows one batch moves; one transaction each, so a transaction never holds more than this. */
     static final int BATCH_ROWS = 2000;
     /** Batches one step may run in one pass (bounded work; the next day's pass continues). */
     static final int MAX_BATCHES_PER_STEP = 500;
-    /** The sentence the findings panel and the read carry. */
-    public static final String KEPT = "Kept: findings 180 days, event counts 30 days then daily";
+    /** The sentence the findings panel and the read carry, with the default ages. */
+    public static final String KEPT = kept(Retention.DEFAULTS);
     private static final ZoneId ZONE = ZoneId.of("Europe/Istanbul");
-    private static final Map<String, String> POLICY = Map.of(
-            "log_event_count", "30 days, then rolled up to days",
-            "log_event_count_daily", "180 days",
-            "log_finding", "180 days; an OPEN finding is kept",
-            "log_finding_action", "180 days; kept with a finding that is kept",
-            "log_coverage", "180 days");
+
+    /** The sentence the findings panel and the read carry for the ages in force. */
+    static String kept(Retention r) {
+        return "Kept: findings " + r.keepDays() + " days, event counts " + r.eventCountDays() + " days then daily";
+    }
+
+    /** The per-table words of the read for the ages in force. */
+    static Map<String, String> policy(Retention r) {
+        return Map.of(
+                "log_event_count", r.eventCountDays() + " days, then rolled up to days",
+                "log_event_count_daily", r.keepDays() + " days",
+                "log_finding", r.keepDays() + " days; an OPEN finding is kept",
+                "log_finding_action", r.keepDays() + " days; kept with a finding that is kept",
+                "log_coverage", r.keepDays() + " days");
+    }
+
+    /** The ages in force: the stored ones, or the defaults when the read fails (a pass is never skipped for a setting read). */
+    private Retention retention() {
+        try {
+            Retention r = settings.settings().retention();
+            if (r != null && r.eventCountDays() >= 1 && r.keepDays() >= r.eventCountDays()) return r;
+        } catch (RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, "log retention settings read failed cause={0}; the defaults apply",
+                    e.getClass().getSimpleName());
+        }
+        return Retention.DEFAULTS;
+    }
 
     /** What one pass did, per table. */
     public record PassSummary(String status, Map<String, Long> removed, Map<String, String> outcomes) {
@@ -109,8 +133,9 @@ public final class LogRetentionService {
     private PassSummary pass(Duration budget) {
         long deadline = nanoClock.getAsLong() + budget.toNanos();
         LocalDate today = today();
-        LocalDate rollBefore = today.minusDays(EVENT_COUNT_DAYS);
-        LocalDate keepBefore = today.minusDays(KEEP_DAYS);
+        Retention ages = retention();
+        LocalDate rollBefore = today.minusDays(ages.eventCountDays());
+        LocalDate keepBefore = today.minusDays(ages.keepDays());
         Instant keepInstant = keepBefore.atStartOfDay(ZONE).toInstant();
         Map<String, Long> removed = new LinkedHashMap<>();
         Map<String, String> outcomes = new LinkedHashMap<>();
@@ -191,14 +216,18 @@ public final class LogRetentionService {
     public LogFindingReadService.Answer read() {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("time_basis", "DEVICE_LOCAL");
-        body.put("kept", KEPT);
+        Retention ages = retention();
+        body.put("kept", kept(ages));
+        body.put("retention_event_count_days", ages.eventCountDays());
+        body.put("retention_keep_days", ages.keepDays());
         body.put("pass_runs", false);
         body.put("counts", "rows per table now; the oldest device-local day each holds; the last pass's time and the rows it removed "
                 + "(event counts: rows rolled up to days)");
         List<Map<String, Object>> tables = new ArrayList<>();
         try {
             body.put("pass_runs", settings.settings().enabled());
-            for (TableState t : store.states()) tables.add(table(t));
+            Map<String, String> words = policy(ages);
+            for (TableState t : store.states()) tables.add(table(t, words));
             body.put("state", "READ");
         } catch (RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, "log retention read failed cause={0}", e.getClass().getSimpleName());
@@ -210,11 +239,11 @@ public final class LogRetentionService {
         return LogFindingReadService.Answer.ok(body);
     }
 
-    private static Map<String, Object> table(TableState t) {
+    private static Map<String, Object> table(TableState t, Map<String, String> policy) {
         Map<String, Object> m = new LinkedHashMap<>();
         // "table" is a key the masking layer rewrites as a routing-table name; the field is named "store" so it stays as sent.
         m.put("store", t.table());
-        m.put("retention", POLICY.get(t.table()));
+        m.put("retention", policy.get(t.table()));
         m.put("rows", t.rows());
         m.put("oldest_day", t.oldestDay() == null ? null : t.oldestDay().toString());
         m.put("last_pass_at", t.lastPassAt() == null ? null : t.lastPassAt().toString());

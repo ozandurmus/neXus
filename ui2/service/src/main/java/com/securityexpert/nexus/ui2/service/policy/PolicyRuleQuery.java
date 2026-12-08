@@ -22,9 +22,10 @@ final class PolicyRuleQuery {
     private final Map<String, PolicyObject> timeObjects;
     private final java.time.Instant now;
     private final String vendor;
+    private final java.time.Duration horizon;
     private int pos;
-    private PolicyRuleQuery(String query, Map<String, PolicyObject> objects, Map<String, PolicyObject> timeObjects, java.time.Instant now, String vendor) {
-        this.objects = objects; this.timeObjects = timeObjects; this.now = now; this.vendor = vendor;
+    private PolicyRuleQuery(String query, Map<String, PolicyObject> objects, Map<String, PolicyObject> timeObjects, java.time.Instant now, String vendor, java.time.Duration horizon) {
+        this.objects = objects; this.timeObjects = timeObjects; this.now = now; this.vendor = vendor; this.horizon = horizon;
         var matcher = TOKEN.matcher(query);
         int offset = 0;
         while (matcher.find()) { tokens.add(matcher.group(1)); offset = matcher.end(); }
@@ -32,21 +33,29 @@ final class PolicyRuleQuery {
     }
     static Predicate<Rule> compile(String query, Map<String, PolicyObject> objects, java.time.Instant now) { return compile(query, objects, now, ""); }
     static Predicate<Rule> compile(String query, Map<String, PolicyObject> objects, java.time.Instant now, String vendor) {
-        return compile(query, objects, objects, now, vendor);
+        return compile(query, objects, objects, now, vendor, com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON);
+    }
+    /** {@code horizon} is how far ahead the {@code expiring} field looks (one value per request, never read here). */
+    static Predicate<Rule> compile(String query, Map<String, PolicyObject> objects, java.time.Instant now, String vendor, java.time.Duration horizon) {
+        return compile(query, objects, objects, now, vendor, horizon);
+    }
+    static Predicate<Rule> compile(String query, Map<String, PolicyObject> objects, Map<String, PolicyObject> timeObjects,
+            java.time.Instant now, String vendor) {
+        return compile(query, objects, timeObjects, now, vendor, com.securityexpert.nexus.ui2.policy.PolicySchedule.DEFAULT_EXPIRING_HORIZON);
     }
     /**
      * {@code timeObjects} are the objects the schedule terms resolve a rule's time references through: the joined map the Time
      * column reads (a Check Point time stub filled from the domain inventory). Only ids, status, type, members and schedules are
      * read from it, never a name, so a masked {@code objects} map keeps every name search on masked names. {@code now} is the
-     * request's one instant; the predicate never reads a clock.
+     * request's one instant; the predicate never reads a clock. {@code horizon} is how far ahead the {@code expiring} field looks.
      */
     static Predicate<Rule> compile(String query, Map<String, PolicyObject> objects, Map<String, PolicyObject> timeObjects,
-            java.time.Instant now, String vendor) {
+            java.time.Instant now, String vendor, java.time.Duration horizon) {
         if (!query.contains("=") && !query.contains(">") && !query.contains("<") && !query.matches("(?is).*\\b(AND|OR|NOT)\\b.*") && !query.contains("(") && !query.contains(")")) {
             String term = query.toLowerCase(Locale.ROOT);
             return r -> (r.name() + " " + r.comment()).toLowerCase(Locale.ROOT).contains(term);
         }
-        var parser = new PolicyRuleQuery(query, objects, timeObjects, now, vendor);
+        var parser = new PolicyRuleQuery(query, objects, timeObjects, now, vendor, horizon);
         Match match = parser.or(0);
         if (parser.pos != parser.tokens.size()) throw invalid();
         return rule -> match.test(rule) == Truth.YES;
@@ -104,7 +113,7 @@ final class PolicyRuleQuery {
             case "expired" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(status.equals("expired") == Boolean.parseBoolean(expected)); }
             case "time" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(expected.equals("any") == status.equals("always")); }
             case "schedule" -> { String status = PolicyRuleMetrics.time(r, timeObjects, now, vendor).status(); yield status.equals("unknown") ? Truth.UNKNOWN : truth(status.equals(expected)); }
-            case "expiring" -> { var t = PolicyRuleMetrics.time(r, timeObjects, now, vendor); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.expiring() == Boolean.parseBoolean(expected)); }
+            case "expiring" -> { var t = PolicyRuleMetrics.time(r, timeObjects, now, vendor, horizon); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.expiring() == Boolean.parseBoolean(expected)); }
             case "recurring" -> { var t = PolicyRuleMetrics.time(r, timeObjects, now, vendor); yield t.status().equals("unknown") ? Truth.UNKNOWN : truth(t.schedules().stream().anyMatch(s -> s.kind().equals("recurring")) == Boolean.parseBoolean(expected)); }
             case "service", "application" -> cells.computeIfAbsent(field.equals("service") ? r.service() : r.application(), c -> refs(c, expected));
             default -> {

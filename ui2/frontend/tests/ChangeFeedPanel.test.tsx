@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor, within } from "@testing-librar
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { batchCounts, foldBatches, foldJobRuns, ChangeFeedPanel, coverageTone, coverageWord, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
+import { batchCounts, foldBatches, foldJobRuns, ChangeFeedPanel, coverageTone, coverageWord, defaultRangeLabel, kindTone, rangeToQuery } from "../src/screens/ChangeFeedPanel";
 import { automaticReadWords } from "../src/screens/changeFeedConfigModel";
 import { loadErrorText } from "../e2e/safety";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
@@ -187,7 +187,7 @@ describe("ChangeFeedPanel", () => {
     const first = calls.find((u) => u.startsWith("/api/v2/changes/feed"))!;
     expect(first).toContain("kinds=USER%2CNEXUS_JOB%2CDEVICE_EVENT");
     expect(first).toContain("limit=50");
-    expect(first).toMatch(/from=\d{4}-/);
+    expect(first).not.toMatch(/from=|to=/); // the default range is the server's own: no instants are sent
     fireEvent.click(screen.getByRole("button", { name: "7 d" }));
     fireEvent.click(screen.getByRole("button", { name: "Overwatch job" })); // off
     fireEvent.mouseDown(screen.getByLabelText("Vendor"));
@@ -208,6 +208,30 @@ describe("ChangeFeedPanel", () => {
     expect(third).toContain("to=2026-10-17T09%3A00%3A00Z");
     expect(await screen.findByText(/page 2/)).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Newer changes" })).toBeEnabled();
+  });
+
+  it("opens on the server's default range: no from/to on the first read, the chip names the server's hours, and 7 d is offered only while it is served", async () => {
+    const settings = { default_range_hours: 6, max_range_days: 3, stale_after_hours: 48, failure_lookback_days: 7 };
+    const calls = stub((url) => response(url === "/api/v2/changes/settings" ? settings : page));
+    mount();
+    await screen.findByRole("list", { name: "Change timeline" });
+    const feeds = calls.filter((u) => u.startsWith("/api/v2/changes/feed"));
+    expect(feeds).toHaveLength(1);
+    expect(feeds[0]).not.toMatch(/from=|to=/);
+    expect(await screen.findByRole("button", { name: "Last 6 h" })).toHaveAttribute("aria-pressed", "true");
+    expect(screen.queryByRole("button", { name: "7 d" })).toBeNull(); // the longest range is 3 days: a 7-day preset would be refused
+    expect(screen.queryByRole("button", { name: "Last 24 h" })).toBeNull();
+  });
+
+  it("keeps the 7 d chip and names a default of 7 days once, from the server's hours", async () => {
+    stub((url) => response(url === "/api/v2/changes/settings" ? { default_range_hours: 24, max_range_days: 31 } : page));
+    mount();
+    expect(await screen.findByRole("button", { name: "Last 24 h" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "7 d" })).toBeInTheDocument();
+    expect(defaultRangeLabel(168)).toBe("Last 7 d");
+    expect(defaultRangeLabel(72)).toBe("Last 3 d");
+    expect(defaultRangeLabel(30)).toBe("Last 30 h");
+    expect(defaultRangeLabel(null)).toBe("Default range");
   });
 
   it("lists four vendors and sends vendor=cisco_asa and vendor=fortinet", async () => {
@@ -244,7 +268,7 @@ describe("ChangeFeedPanel", () => {
     expect(screen.queryByRole("alert")).toBeNull();
     vi.unstubAllGlobals();
     let failures = 0;
-    stub(() => { failures++; return failures === 1 ? response({ error: "boom", code: "FEED_DOWN" }, 500) : response(page); });
+    stub((url) => { if (!url.startsWith("/api/v2/changes/feed")) return response(page); failures++; return failures === 1 ? response({ error: "boom", code: "FEED_DOWN" }, 500) : response(page); });
     mount();
     const error = await screen.findByText("Could not load the change feed");
     expect(error.closest("[data-state]")).toHaveAttribute("data-state", "error");
@@ -402,7 +426,7 @@ describe("change feed helpers", () => {
   });
   it("turns a preset into the instants the server expects and leaves a custom range to its fields", () => {
     const now = new Date("2026-10-17T09:00:00Z");
-    expect(rangeToQuery("24h", { from: "", to: "" }, now)).toEqual({ from: "2026-10-16T09:00:00.000Z", to: "2026-10-17T09:00:00.000Z" });
+    expect(rangeToQuery("default", { from: "", to: "" }, now)).toEqual({});
     expect(rangeToQuery("7d", { from: "", to: "" }, now)).toEqual({ from: "2026-10-10T09:00:00.000Z", to: "2026-10-17T09:00:00.000Z" });
     expect(rangeToQuery("custom", { from: "2026-10-01T00:00:00.000Z", to: "" }, now)).toEqual({ from: "2026-10-01T00:00:00.000Z", to: undefined });
   });
