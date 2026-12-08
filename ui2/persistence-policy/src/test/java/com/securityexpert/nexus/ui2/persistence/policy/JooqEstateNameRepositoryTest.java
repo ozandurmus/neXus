@@ -1,4 +1,4 @@
-package com.securityexpert.nexus.ui2.persistence.diagnostic;
+package com.securityexpert.nexus.ui2.persistence.policy;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;

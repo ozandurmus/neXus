@@ -22,7 +22,7 @@ J = "com/securityexpert/nexus/ui2/"
 WORKER_POLICY = "ui2/worker-policy/src/main/java/" + J + "worker/policy/CheckPointPolicyRuleParser.java"
 WORKER_POLICY_TEST = "ui2/worker-policy/src/test/java/" + J + "worker/policy/CheckPointPolicyRuleParserTest.java"
 SERVICE_POLICY = "ui2/service/src/main/java/" + J + "service/policy/PolicyQueryService.java"
-PERSISTENCE_POLICY = "ui2/persistence/src/main/java/" + J + "persistence/policy/JooqPolicyRepository.java"
+PERSISTENCE_POLICY = "ui2/persistence-policy/src/main/java/" + J + "persistence/policy/JooqPolicyRepository.java"
 POLICY_UI = "ui2/frontend/src/screens/PolicyScreen.tsx"
 # Module step 3: the parsed-configuration types moved into worker-core (same package); the map keeps them configuration-owned.
 WORKER_CONFIGURATION = "ui2/worker-core/src/main/java/" + J + "worker/configuration/core/ConfigSection.java"
@@ -197,7 +197,7 @@ def test_a_ui_or_service_package_change_adds_the_service():
 def test_persistence_code_rolls_its_module_and_the_service():
     # persistence/policy is also read by the general worker's diagnostic readers (contract: policy, operations).
     assert sa.deploy_plan([PERSISTENCE_POLICY])["targets"] == ("service", "worker", "policy")
-    lifecycle = "ui2/persistence/src/main/java/" + J + "persistence/lifecycle/LifecycleRepository.java"
+    lifecycle = "ui2/persistence-devices/src/main/java/" + J + "persistence/lifecycle/LifecycleRepository.java"
     assert sa.deploy_plan([lifecycle])["targets"] == ("service", "worker")
 
 
@@ -205,7 +205,7 @@ def test_safeguard_b_a_contract_path_rolls_its_producer_and_consumer_modules():
     # worker/configuration parsers run in the configuration pod, the general worker (inventory) and the compliance pod.
     assert sa.deploy_plan([WORKER_CONFIGURATION])["targets"] == ("worker", "configuration", "compliance")
     assert sa.deploy_plan([WORKER_BACKUP])["targets"] == ("worker", "configuration", "backup")
-    discovery = "ui2/persistence/src/main/java/" + J + "persistence/discovery/DiscoveryRepository.java"
+    discovery = "ui2/persistence-devices/src/main/java/" + J + "persistence/discovery/DiscoveryRepository.java"
     assert sa.deploy_plan([discovery])["targets"] == ("service", "worker", "policy")
     for rule in MAP.rules:
         assert not rule.contract or rule.module in rule.contract
@@ -597,7 +597,7 @@ def test_the_service_filter_is_absent_for_a_platform_package(paths):
 
 
 def test_a_persistence_change_keeps_the_whole_service_suite():
-    scope = ps.scope_for(["ui2/persistence/src/main/java/" + J + "persistence/policy/PolicyRepository.java", SERVICE_COMPLIANCE], ROOT)
+    scope = ps.scope_for([PERSISTENCE_POLICY, SERVICE_COMPLIANCE], ROOT)
     assert scope["scope"] == "scoped" and ":service:test" in scope["gradle_tasks"]
     assert scope["service_test_filters"] is None
 

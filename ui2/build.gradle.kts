@@ -15,6 +15,13 @@ plugins {
 val javaProjects = listOf(
     "platform-core",
     "persistence",
+    "persistence-policy",
+    "persistence-devices",
+    "persistence-configuration",
+    "persistence-failover",
+    "persistence-diagnostics",
+    "persistence-script",
+    "persistence-platform",
     "capability-registry",
     "job-engine",
     "ldap-adapter",

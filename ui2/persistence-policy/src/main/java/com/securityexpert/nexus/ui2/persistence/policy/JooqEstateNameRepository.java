@@ -1,4 +1,4 @@
-package com.securityexpert.nexus.ui2.persistence.diagnostic;
+package com.securityexpert.nexus.ui2.persistence.policy;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

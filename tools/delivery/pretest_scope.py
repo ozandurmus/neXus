@@ -87,6 +87,8 @@ MODULE_MAP_PATH = "ui2/MODULE_MAP.yaml"
 JAVA_PACKAGE_ROOT = "src/%s/java/com/securityexpert/nexus/ui2/"
 # Sources that never reach the image: a change there rolls out nothing (tests run them before the merge).
 TEST_ONLY_PREFIXES = ("ui2/frontend/tests/", "ui2/frontend/e2e/")
+# The persistence core and its per-unit slices (module independence phase 2, step 4b): all of them are read by the service.
+PERSISTENCE_PREFIXES = ("ui2/persistence/", "ui2/persistence-")
 # The kinds a `test_scopes` entry of the module map may name (see the module docstring).
 TEST_SCOPE_KINDS = ("bookkeeping", "tools", "architecture", "compile")
 # Kinds whose prefix is a Gradle test module nothing depends on: the module name is the second path segment.
@@ -385,7 +387,8 @@ class ModuleMap:
             targets = {"service"}
         else:
             targets = set(self.modules[rule.module]["deploy_targets"])
-            if path.startswith("ui2/persistence/"):
+            # The core (ui2/persistence/) and every slice (ui2/persistence-<unit>/, module step 4b): the service reads every table.
+            if path.startswith(PERSISTENCE_PREFIXES):
                 targets.add("service")
         for name in rule.contract:
             targets |= set(self.modules[name]["deploy_targets"])

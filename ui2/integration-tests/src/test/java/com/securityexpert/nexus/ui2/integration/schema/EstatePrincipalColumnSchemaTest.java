@@ -17,7 +17,7 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
 import com.securityexpert.nexus.ui2.integration.support.Ui2PostgresFixture;
-import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqEstateNameRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.JooqEstateNameRepository;
 
 /**
  * aiview free-text masking keeps a person's login name out of reasons, messages and check texts when Overwatch stored

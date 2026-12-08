@@ -34,7 +34,7 @@ import com.securityexpert.nexus.ui2.persistence.artefact.FileArtefactStore;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceSummaryRecord;
 import com.securityexpert.nexus.ui2.persistence.device.JooqDevicePlatformFactsRepository;
 import com.securityexpert.nexus.ui2.persistence.device.JooqDeviceRepository;
-import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqEstateNameRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.JooqEstateNameRepository;
 import com.securityexpert.nexus.ui2.platform.ArtefactStoreCipher;
 import com.securityexpert.nexus.ui2.platform.SecretFile;
 import com.securityexpert.nexus.ui2.platform.SystemLogCensusFeed;

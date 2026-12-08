@@ -13,7 +13,7 @@ import org.springframework.context.annotation.Configuration;
 import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DevicePlatformFactsRepository;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
-import com.securityexpert.nexus.ui2.persistence.diagnostic.JooqEstateNameRepository;
+import com.securityexpert.nexus.ui2.persistence.policy.JooqEstateNameRepository;
 import com.securityexpert.nexus.ui2.sanitizer.core.EstateIdentity;
 import com.securityexpert.nexus.ui2.service.privacy.EstateDictionarySource;
 import com.securityexpert.nexus.ui2.service.privacy.FreeTextEstate;

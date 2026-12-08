@@ -1,6 +1,8 @@
 // worker-operations: failover, diagnostic, static route, support bundle, SNMP, path validation, system log, script runner and packet analysis claim loops. Depends on worker-core only.
 dependencies {
     api(project(":worker-core"))
+    implementation(project(":persistence-failover"))
+    implementation(project(":persistence-diagnostics"))
     implementation(project(":packet-analysis"))
     implementation(libs.slf4j.api)
     implementation(libs.jsch)

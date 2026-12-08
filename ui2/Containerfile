@@ -77,6 +77,13 @@ COPY ui2/gradlew ui2/settings.gradle.kts ui2/settings-gradle.lockfile ui2/build.
 COPY ui2/gradle/ /build/gradle/
 COPY ui2/platform-core/build.gradle.kts ui2/platform-core/gradle.lockfile /build/platform-core/
 COPY ui2/persistence/build.gradle.kts ui2/persistence/gradle.lockfile /build/persistence/
+COPY ui2/persistence-policy/build.gradle.kts ui2/persistence-policy/gradle.lockfile /build/persistence-policy/
+COPY ui2/persistence-devices/build.gradle.kts ui2/persistence-devices/gradle.lockfile /build/persistence-devices/
+COPY ui2/persistence-configuration/build.gradle.kts ui2/persistence-configuration/gradle.lockfile /build/persistence-configuration/
+COPY ui2/persistence-failover/build.gradle.kts ui2/persistence-failover/gradle.lockfile /build/persistence-failover/
+COPY ui2/persistence-diagnostics/build.gradle.kts ui2/persistence-diagnostics/gradle.lockfile /build/persistence-diagnostics/
+COPY ui2/persistence-script/build.gradle.kts ui2/persistence-script/gradle.lockfile /build/persistence-script/
+COPY ui2/persistence-platform/build.gradle.kts ui2/persistence-platform/gradle.lockfile /build/persistence-platform/
 COPY ui2/capability-registry/build.gradle.kts ui2/capability-registry/gradle.lockfile /build/capability-registry/
 COPY ui2/job-engine/build.gradle.kts ui2/job-engine/gradle.lockfile /build/job-engine/
 COPY ui2/ldap-adapter/build.gradle.kts ui2/ldap-adapter/gradle.lockfile /build/ldap-adapter/
