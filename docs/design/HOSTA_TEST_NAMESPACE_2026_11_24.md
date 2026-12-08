@@ -113,7 +113,7 @@ is under 6 minutes).
 | Failure | Answer | Cleanup |
 |---|---|---|
 | No `~/.config/nexus/test-runner-image`, or no namespace | `NOT_CONFIGURED` (3) | No Job was created |
-| Dependency files changed since the image | `IMAGE_STALE` (3) | Job deleted |
+| Dependency files changed since the image | A lane image for the tree's dependency fingerprint is built on HOST-A (or taken from the cache) and the Job runs again from it; only when that is impossible `IMAGE_STALE` (3) with a `lane_image_*` reason (see "Lane test images") | Job deleted |
 | Image pull error | `ERROR image_pull` (2) | Job deleted |
 | Database sidecar or password init fails | `ERROR database` (2) | Job deleted |
 | Quota full (three runs active) | Heartbeats until the deadline, then `TIMEOUT pod_not_started` (2) | Job deleted |
@@ -217,3 +217,29 @@ the test and the runner files, not from output; where that is not enough it says
   the Job sets `UI2_TEST_HTTP_TIMEOUT_S=180` (bounded 30..600 by the test; the Mac and CI keep 30 s). The sweep checks
   the same routes, values and coverage. The CPU request was not raised: that would take CPU share from production
   under contention, which is a PO call.
+
+## Lane test images (ship failure class 41)
+
+Class 28 keeps the image current with main. A lane whose own diff changes a dependency file (`ui2/frontend/package*.json`,
+`ui2/**/build.gradle.kts`, lock files, `requirements-dev.txt`; the set `test_runner_pod.sh --fingerprint` hashes) used to
+be answered `IMAGE_STALE` every time and ran on the loaded Mac.
+
+- **Decision** (`hosta_test_run_remote.py`, host side): the tree's dependency fingerprint (same files and text as the pod
+  script, read from Git objects) is hashed to a key. A cached lane image for the key is used first; otherwise the run
+  starts from the recorded image and, when the pod answers `IMAGE_STALE`, one lane image is built for the key and the Job
+  runs again from it. The recorded image of main is never changed or replaced.
+- **Build** (`hosta_test_runner_image.py lane-build`, the deployed checkout's copy): own claim, loader and kaniko Job per key
+  in `ui2-build` (never the deploy's `ui2-build-context` claim), the lane's `ui2/` and `requirements-dev.txt` plus the
+  deployed checkout's `ui2/.gradle-home`, `ui2/.ca`, build recipe and runner scripts; pushed to
+  `nexus-ui2-test-runner-lane` (so the nightly prune of the main runner repository never counts it). All three objects are
+  deleted on every path out.
+- **Bounds**: the build is bounded by 1200 s (the deploy hook's rebuild bound) and never takes the last 900 s of the run's
+  deadline; below 300 s there is no build. One build per key at a time (a lock beside the cache); the other shards wait for
+  it and reuse the result; a failed build is not repeated for 10 minutes. Test timeouts are unchanged.
+- **Fallback**: no tool, a failed or timed-out build, no time, a still-stale or unpullable lane image: `IMAGE_STALE` with
+  `lane_image_tool_missing | lane_image_build_failed | lane_image_build_timeout | lane_image_no_time |
+  lane_image_wait_timeout | lane_image_still_stale | lane_image_unavailable`; the harness runs the phases on the Mac and
+  names the reason in the report. Each reason is also a line in `~/.config/nexus/lane-test-images/lane-image.log`.
+- **Not done**: a `package.json` change outside the dependency blocks still changes the fingerprint (it hashes the raw
+  file). An exact exclusion would change the fingerprint text the existing image was seeded with and make every run stale
+  until a rebuild, and lifecycle scripts (`postinstall`) live in the same `scripts` block as the build scripts.

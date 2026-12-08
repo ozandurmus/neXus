@@ -995,6 +995,21 @@ def test_carrier_hosta_image_stale_on_current_main_reports_rebuild_line(carrier,
     assert lh.IMAGE_STALE_MAIN_NOTE in out
 
 
+def test_carrier_hosta_lane_image_failure_falls_back_to_the_mac_with_a_class_41_note(carrier, capsys):
+    # Failure class 41: the lane's own dependency change is answered by a HOST-A lane image; only when that build is
+    # impossible does IMAGE_STALE reach the Mac, with a lane_image_* reason that the report names (not the "rebuild main" line).
+    repo = carrier["repo"]
+    write(repo, "ui2/frontend/package.json", "{\"name\": \"a\"}\n")
+    commit(repo, "Lane changes a dependency file")
+    stale = {"status": "IMAGE_STALE", "reason": "lane_image_build_failed"}
+    code, report, calls = carrier["run"](3, stale, "--jobs", "1")
+    out = capsys.readouterr().out
+    assert code == 0 and len(calls) == 1 and report["carrier"] == "mac-fallback"
+    assert report["hosta_run"]["host_reason"] == "lane_image_build_failed"
+    assert any(n.startswith("class 41:") and "lane_image_build_failed" in n for n in report["notes"])
+    assert lh.IMAGE_STALE_MAIN_NOTE not in report["notes"] and lh.IMAGE_STALE_MAIN_NOTE not in out
+
+
 def test_carrier_hosta_conflict_stops_at_main_conflict_and_keep_going_does_not_claim_current_main(carrier):
     repo = carrier["repo"]
     write(repo, "ui2/frontend/src/a.ts", "export const a = 0;\n")
