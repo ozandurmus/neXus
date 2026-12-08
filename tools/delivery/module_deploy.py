@@ -783,6 +783,22 @@ def replace_image(target, image, sync_manifest=False):
     run("kubectl", "-n", "ui2", "patch", "deployment/ui2-worker", "--type=strategic", "-p", json.dumps(patch))
 
 
+def pod_template(target):
+    """The pod template of ui2-<target> as canonical JSON, or None when it cannot be read or parsed. None never counts
+    as "unchanged": an unreadable template keeps today's behavior (fail closed)."""
+    try:
+        workload = json.loads(run("kubectl", "-n", "ui2", "get", "deployment/ui2-" + target, "-o", "json"))
+        return json.dumps(workload["spec"]["template"], sort_keys=True)
+    except (Blocked, ValueError, KeyError, TypeError):
+        return None
+
+
+def unchanged_result(target, old, image, generation=None):
+    """The result of a module a release left alone because its pod template did not change (G2119, failure class 46)."""
+    return {"module": target, "e2e": "SKIPPED", "old_digest": old.rsplit("@", 1)[1] if old else None,
+            "new_digest": image.rsplit("@", 1)[1], "ready": None, "drain_generation": generation, "unchanged": True}
+
+
 def replace(target, image, snapshot, limit=14400, commit=None, authorization=None, rollback=False, defer_e2e=False,
             allow_transfer=True):
     """Replace one module. With `defer_e2e` the module e2e and the result line are left to the caller (a concurrent
@@ -819,9 +835,18 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
         return result
     if old is not None and not re.fullmatch(IMMUTABLE_IMAGE, old):
         raise Blocked("old workload digest is not immutable")
+    if rollback and not fallback and old is not None and old == image:
+        # G2119 (failure class 46): the snapshot digest is already what runs. A drain would stop nothing (the pod never
+        # restarts) and an expired old-pod wait would leave the module drained. Nothing is drained, replaced or waited for.
+        print("ROLLBACK: unchanged %s (running digest equals snapshot digest); no drain, no replace" % target, flush=True)
+        result = unchanged_result(target, old, image)
+        if not defer_e2e:
+            print(json.dumps(result), flush=True)
+        return result
     if target in SYNCED_MANIFESTS and old is not None and not rollback:
         check_synced_manifest(target, image)
     generation = None
+    prior_drain = False
     # A first release (ensure_packet_analysis created the deployment with the candidate image: old is None) has no
     # old owner to drain; draining it would wait for the new pod itself to stop (2026-10-16: drain retained).
     if target in ROLES and not (target in ("packet-analysis", "script-runner") and old is None):
@@ -858,6 +883,7 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
                           continuable=expired.continuable) from None
     old_pods = json.loads(run("kubectl", "-n", "ui2", "get", "pods", "-l", "app.kubernetes.io/component=" + TARGETS[target], "-o", "json"))
     old_uids = {pod["metadata"]["uid"] for pod in old_pods["items"]}
+    template_before = pod_template(target) if generation is not None and not fallback else None
     try:
         with phase(target, "replace"):
             # A rollback restores the recorded digest only; the committed manifest belongs to the forward release.
@@ -871,6 +897,20 @@ def replace(target, image, snapshot, limit=14400, commit=None, authorization=Non
                     if not old_uids.intersection(pod["metadata"]["uid"] for pod in pods["items"]):
                         break
                     if time.monotonic() >= deadline:
+                        if template_before is not None and pod_template(target) == template_before:
+                            # G2119 (failure class 46): the replace changed nothing (same pod template, no new
+                            # ReplicaSet), so the old pod can never stop. That is the no-change case, not a stuck
+                            # replacement: this release's drain is lifted unless an earlier fence or a quarantine holds it.
+                            lifted = not prior_drain and not quarantine_holds(target, generation)
+                            if lifted:
+                                cancel_drain(target, generation, snapshot)
+                            print("%s: replace changed nothing (pod template unchanged); %s" % (target,
+                                  "drain lifted, old owner claims again" if lifted else "drain retained (earlier fence "
+                                  "or quarantine)"), flush=True)
+                            result = unchanged_result(target, old, image, generation)
+                            if not defer_e2e:
+                                print(json.dumps(result), flush=True)
+                            return result
                         raise Blocked("old owner did not stop; drain retained")
                     time.sleep(OLD_POD_POLL_S)
                 # Forget the old instance, retaining the split-module fence until a new heartbeat.
@@ -962,7 +1002,7 @@ def replace_concurrently(group, image_for, snapshot, limit, commit, authorizatio
             print(json.dumps({"module": target, "status": "BLOCKED", "reason": str(error)}), flush=True)
         return list(group), not error.continuable
     for target in group:
-        if not run_e2e:
+        if not run_e2e and not results[target].get("unchanged"):
             results[target]["e2e"] = "BATCHED"
         print(json.dumps(results[target]), flush=True)
     return [], False
@@ -1195,6 +1235,8 @@ def main():
                     args.packet_analysis_image if target == "packet-analysis" else args.image)
 
         stopped = False
+        unchanged = 0  # steps a rollback left alone because the running digest already equals the snapshot digest
+        unverified = False  # a changed module whose e2e was deferred and has not run since
         steps = rollout_steps(targets, args.concurrent_safe and not args.rollback)
         # A rollback keeps the e2e after every step by default (--rollback-e2e each): it is the recovery path.
         e2e_mode = args.rollback_e2e if args.rollback else "each" if returning else args.module_e2e
@@ -1218,13 +1260,27 @@ def main():
             target = step[0]
             try:
                 if run_e2e:
-                    replace(target, image_for(target), directory.name, args.wait_limit, args.commit,
-                            args.authorization_ref, rollback=args.rollback, allow_transfer=args.ownership_transfer)
+                    result = replace(target, image_for(target), directory.name, args.wait_limit, args.commit,
+                                     args.authorization_ref, rollback=args.rollback, allow_transfer=args.ownership_transfer)
+                    if result and result.get("unchanged"):
+                        unchanged += 1
+                        if unverified:
+                            # Earlier steps skipped their e2e; this step changed nothing, so the e2e that would have
+                            # covered the finished state still runs once here.
+                            with phase(target, "e2e"):
+                                module_e2e(args.commit)
+                            unverified = False
+                    else:
+                        unverified = False
                 else:
                     result = replace(target, image_for(target), directory.name, args.wait_limit, args.commit,
                                      args.authorization_ref, rollback=args.rollback, defer_e2e=True,
                                      allow_transfer=args.ownership_transfer)
-                    result["e2e"] = "BATCHED"
+                    if result.get("unchanged"):
+                        unchanged += 1
+                    else:
+                        result["e2e"] = "BATCHED"
+                        unverified = True
                     print(json.dumps(result), flush=True)
             except Blocked as error:
                 failures.append(target)
@@ -1234,7 +1290,8 @@ def main():
         if failures:
             raise SystemExit(5)
         if args.rollback:
-            print("ROLLBACK: complete (%d restored, %d skipped)" % (len(targets), skipped), flush=True)
+            print("ROLLBACK: complete (%d restored, %d skipped%s)" % (
+                len(targets) - unchanged, skipped, ", %d unchanged" % unchanged if unchanged else ""), flush=True)
     except Blocked as error:
         print("BLOCKED: " + str(error))
         raise SystemExit(5)

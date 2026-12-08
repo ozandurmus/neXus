@@ -23,6 +23,8 @@ import hosta_preview_e2e as preview
 
 IMAGE = 'registry.example.invalid/image@sha256:' + 'a' * 64
 OLD = 'registry.example.invalid/image@sha256:' + 'b' * 64
+# A rollback target that differs from the running digest (OLD); a rollback to the running digest is skipped (G2119).
+PREVIOUS = 'registry.example.invalid/image@sha256:' + 'c' * 64
 
 
 def test_the_module_is_a_closed_release_target_with_its_own_role():
@@ -179,8 +181,8 @@ def test_a_manifest_with_other_than_one_image_line_is_refused(monkeypatch, tmp_p
 
 def test_a_rollback_restores_only_the_recorded_image(monkeypatch):
     events, queries, diffs = existing_deployment_cluster(monkeypatch)
-    deploy.replace('packet-analysis', OLD, 'synthetic-snapshot', 20, rollback=True)
-    assert any(args[-1] == 'packet-analysis=' + OLD for args, _ in events if 'set' in args)
+    deploy.replace('packet-analysis', PREVIOUS, 'synthetic-snapshot', 20, rollback=True)
+    assert any(args[-1] == 'packet-analysis=' + PREVIOUS for args, _ in events if 'set' in args)
     assert not any('apply' in args for args, _ in events) and not diffs, 'the forward manifest is not re-applied'
 
 
