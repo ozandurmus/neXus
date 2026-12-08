@@ -522,6 +522,15 @@
       "priority": "P1",
       "target": "",
       "note": ""
+    },
+    {
+      "id": "policy_insights_p2__cli_stored_proposals",
+      "category": "policy",
+      "title": "CLI for the stored policy change proposals (list, get, draft, update, submit, approve, reject, withdraw, clone, propose-and-approve) - done when every PolicyProposalController route has a pinned CLI command",
+      "status": "done",
+      "priority": "P2",
+      "target": "",
+      "note": ""
     }
   ]
 }

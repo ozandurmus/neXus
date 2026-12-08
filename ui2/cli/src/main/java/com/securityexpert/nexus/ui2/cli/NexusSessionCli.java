@@ -225,6 +225,7 @@ final class NexusSessionCli {
         AdminAccountsCli.printUsage();
         PathTopologyCli.printUsage();
         PolicyCli.printUsage();
+        PolicyProposalCli.printUsage();
         RuleUsageLedgerCli.printUsage();
         PolicyOpsCli.printUsage();
         ComplianceCli.printUsage();
@@ -601,6 +602,8 @@ final class NexusSessionCli {
                     if (pathTopology != -1) yield pathTopology;
                     int policyScreens = new PolicyCli(this).run(args);
                     if (policyScreens != -1) yield policyScreens;
+                    int policyProposals = new PolicyProposalCli(this).run(args);
+                    if (policyProposals != -1) yield policyProposals;
                     int ledger = new RuleUsageLedgerCli(this).run(args);
                     if (ledger != -1) yield ledger;
                     int compliance = new ComplianceCli(this).run(args);
