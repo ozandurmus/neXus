@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
-import { ReadinessCard } from "../src/screens/ReadinessChecksTable";
+import { ReadinessCard } from "../src/product-modules/operations/ReadinessChecksTable";
 import type { ReadinessCheck } from "../src/auth/adminApi";
 import { m3 } from "../src/theme/m3Theme";
 

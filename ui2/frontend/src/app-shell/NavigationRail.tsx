@@ -9,7 +9,7 @@ import Tooltip from "@mui/material/Tooltip";
 import useMediaQuery from "@mui/material/useMediaQuery";
 import { m3 } from "../theme/m3Theme";
 import { Icon } from "../ui-kit/Icon";
-import type { ScreenId } from "../ui-kit/types";
+import type { ScreenId } from "../contracts/screens";
 import { NexusMark } from "../brand/NexusMark";
 import { NexusWordmark } from "../brand/NexusWordmark";
 import { useSession } from "../auth/SessionContext";
@@ -17,8 +17,8 @@ import { GlobalSearch } from "./GlobalSearch";
 import { RailFooter } from "./RailFooter";
 import { useListSearchState } from "../ui-kit/listSearch";
 import { readPreference, writePreference } from "../ui-kit/preference";
-import { handleInAppLinkClick, useLocationSearch } from "../ui-kit/urlParams";
-import { engineeringGranted } from "../ui-kit/actionAccess";
+import { handleInAppLinkClick, useLocationSearch } from "./urlParams";
+import { engineeringGranted } from "./actionAccess";
 import {
   NAV_LEAVES, activeLeafId, defaultOpenGroup, leafLocked, visibleEntries,
   type NavEntry, type NavGroup, type NavLeaf, type NavSessionGrants,

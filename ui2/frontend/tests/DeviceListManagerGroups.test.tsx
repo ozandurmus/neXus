@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { DeviceSummary } from "../src/auth/adminApi";
-import { DeviceList } from "../src/screens/InventoryScreen";
+import { DeviceList } from "../src/product-modules/inventory/InventoryScreen";
 
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 

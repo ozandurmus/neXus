@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { BackupDeviations } from "../src/auth/adminApi";
 import type { BackupDeviationSettings } from "../src/modules/backup/deviationSettingsApi";
-import { BackupDeviationCard, MajorDeviationList } from "../src/screens/BackupDeviationCard";
-import { BackupDeviationWindowControl, parseWindowDays, WINDOW_SENTENCE } from "../src/screens/BackupDeviationWindowControl";
+import { BackupDeviationCard, MajorDeviationList } from "../src/product-modules/recovery/BackupDeviationCard";
+import { BackupDeviationWindowControl, parseWindowDays, WINDOW_SENTENCE } from "../src/product-modules/recovery/BackupDeviationWindowControl";
 
 /**
  * The Backups "major configuration changes" window as a setting (PO rule 2026-12-02 configurable, not constant): the card's

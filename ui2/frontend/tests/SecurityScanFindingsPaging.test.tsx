@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 
 vi.mock("../src/auth/adminApi", () => ({ getSecurityScanSummary: vi.fn() }));
 import * as api from "../src/auth/adminApi";
-import { SecurityScanCard } from "../src/screens/SecurityScanCard";
+import { SecurityScanCard } from "../src/app-shell/admin/SecurityScanCard";
 
 afterEach(cleanup);
 

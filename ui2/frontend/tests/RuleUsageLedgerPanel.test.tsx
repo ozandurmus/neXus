@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RuleUsageLedgerPanel } from "../src/screens/RuleUsageLedgerPanel";
-import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/screens/ruleUsageLedgerWords";
+import { RuleUsageLedgerPanel } from "../src/product-modules/policy/RuleUsageLedgerPanel";
+import { elapsedWords, ledgerMappingValid, previewGateways, sharedGatewayNotes, suggestLedgerMapping } from "../src/product-modules/policy/ruleUsageLedgerWords";
 import { confirmRuleUsageLedgerAlias, deleteRuleUsageLedgerUpload, getRuleUsageLedger, getRuleUsageLedgerReadiness, listRuleUsageLedgerAliases, uploadRuleUsageLedgerDay, type RuleUsageLedgerOutcome, type RuleUsageLedgerReadiness, type RuleUsageLedgerReadinessKnown, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
 
 vi.mock("../src/auth/adminApi", async (original) => ({

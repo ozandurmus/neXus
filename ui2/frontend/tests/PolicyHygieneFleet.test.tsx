@@ -2,14 +2,14 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyHygieneFleet, reasonList } from "../src/screens/PolicyHygieneFleet";
-import type { PolicyHygieneSummaryWithHa } from "../src/screens/PolicyHygieneSummaryTable";
+import { PolicyHygieneFleet, reasonList } from "../src/product-modules/policy/PolicyHygieneFleet";
+import type { PolicyHygieneSummaryWithHa } from "../src/product-modules/policy/PolicyHygieneSummaryTable";
 import type { PolicyHygieneSummary } from "../src/auth/adminApi";
-import type { ContainerSummary } from "../src/screens/PolicyScreen";
-import { downloadText } from "../src/screens/DeviceShared";
-import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "../src/screens/policyHygieneFleetCsv";
+import type { ContainerSummary } from "../src/product-modules/policy/PolicyScreen";
+import { downloadText } from "../src/ui-kit/csv";
+import { buildHygieneFleetCsv, hygieneFleetCsvFileName } from "../src/product-modules/policy/policyHygieneFleetCsv";
 
-vi.mock("../src/screens/DeviceShared", async original => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async original => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 
 const now = new Date("2026-11-23T10:00:00Z");
 const rows = [{ sourceId: "s1", sourceName: "MGR-BRAVO-01", vendor: "PAN", containerId: "c1", containerName: "DOM-TANGO-01", collectedAt: "2026-11-23T08:00:00Z", policyIds: ["p1"], gateways: ["FW-TANGO-04"] }] as unknown as ContainerSummary[];

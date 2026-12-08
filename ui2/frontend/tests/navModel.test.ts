@@ -3,9 +3,9 @@ import {
   NAV_ENTRIES, NAV_LEAVES, activeLeafId, defaultOpenGroup, groupOfLeaf, leafLocked, leavesOf, visibleEntries,
   type NavGroup,
 } from "../src/app-shell/navModel";
-import { LEGACY_ADMIN_TABS, rewriteLegacyRoute } from "../src/ui-kit/legacyRoutes";
-import { SCREEN_IDS, isScreenId, type ScreenId } from "../src/ui-kit/types";
-import { SCREEN_HEADINGS, TAB_COVERAGE } from "../src/ui-kit/tabCoverage";
+import { LEGACY_ADMIN_TABS, rewriteLegacyRoute } from "../src/app-shell/legacyRoutes";
+import { SCREEN_IDS, isScreenId, type ScreenId } from "../src/contracts/screens";
+import { SCREEN_HEADINGS, TAB_COVERAGE } from "../src/app-shell/tabCoverage";
 
 const leafIds = NAV_LEAVES.map((l) => l.id);
 const group = (id: string) => NAV_ENTRIES.find((e): e is NavGroup => e.kind === "group" && e.id === id)!;

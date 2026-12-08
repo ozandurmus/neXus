@@ -3,11 +3,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext } from "../src/auth/SessionContext";
-import { TopologyRebuildAction } from "../src/screens/pathanalysis/TopologyRebuildAction";
-import { rebuildFailureWord } from "../src/screens/pathanalysis/topologyRebuildWords";
-import { FailureState } from "../src/screens/PathAnalysisScreen";
-import { ValidationFailureState } from "../src/screens/pathanalysis/PathValidationPanel";
-import { CutoverNewAssessment } from "../src/screens/cutover/CutoverNewAssessment";
+import { TopologyRebuildAction } from "../src/product-modules/policy/pathanalysis/TopologyRebuildAction";
+import { rebuildFailureWord } from "../src/product-modules/policy/pathanalysis/topologyRebuildWords";
+import { FailureState } from "../src/product-modules/policy/PathAnalysisScreen";
+import { ValidationFailureState } from "../src/product-modules/policy/pathanalysis/PathValidationPanel";
+import { CutoverNewAssessment } from "../src/product-modules/policy/cutover/CutoverNewAssessment";
 import * as api from "../src/auth/adminApi";
 import type { ApiError } from "../src/auth/adminApi";
 

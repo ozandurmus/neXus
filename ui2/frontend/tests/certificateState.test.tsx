@@ -1,6 +1,6 @@
 import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { CertificateStatePill, certificateState } from "../src/screens/HttpsCertificatePanel";
+import { CertificateStatePill, certificateState } from "../src/product-modules/inventory/HttpsCertificatePanel";
 
 const NOW = new Date("2026-10-18T09:00:00Z");
 const view = (notAfter: string, status: "ACTIVE" | "PENDING" = "ACTIVE") => ({

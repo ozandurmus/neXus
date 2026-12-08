@@ -2,9 +2,9 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { RuleFields } from "../src/screens/PolicyRuleViewer";
-import { PolicyChangesTab } from "../src/screens/PolicyChangesTab";
-import { firewallLabel, firewallLabels, firewallSecondary, installationSummary, syncStatusWords, withFirewallNames } from "../src/screens/policyFirewalls";
+import { RuleFields } from "../src/product-modules/policy/PolicyRuleViewer";
+import { PolicyChangesTab } from "../src/product-modules/policy/PolicyChangesTab";
+import { firewallLabel, firewallLabels, firewallSecondary, installationSummary, syncStatusWords, withFirewallNames } from "../src/product-modules/policy/policyFirewalls";
 import type { PolicyChangesPage, PolicyFirewallRef, PolicyRule } from "../src/auth/adminApi";
 
 // Serial-shaped values are built at runtime so no literal trips the secret and privacy gates.

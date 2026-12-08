@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { POLICY_SCHEDULE_EXPLANATION, PolicyScheduleSettingsPanel } from "../src/components/settings/PolicyScheduleSettingsPanel";
+import { POLICY_SCHEDULE_EXPLANATION, PolicyScheduleSettingsPanel } from "../src/app-shell/admin/settings/PolicyScheduleSettingsPanel";
 import type { PolicyScheduleSettingsView } from "../src/auth/policyScheduleSettingsApi";
 
 const api = vi.hoisted(() => ({ get: vi.fn(), save: vi.fn() }));

@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import type { RuleCoverageWord, RuleLedgerEntry } from "../src/auth/adminApi";
-import { LEDGER_LOADING, LEDGER_UNAVAILABLE, NOT_SEEN_SENTENCE, coverageWordText, coveredDaysText, evidenceAge, ledgerDate, parseRuleLedger, ruleLedgerFacts, ruleLedgerWords, type RuleLedgerLoad } from "../src/screens/ruleLedgerWords";
+import { LEDGER_LOADING, LEDGER_UNAVAILABLE, NOT_SEEN_SENTENCE, coverageWordText, coveredDaysText, evidenceAge, ledgerDate, parseRuleLedger, ruleLedgerFacts, ruleLedgerWords, type RuleLedgerLoad } from "../src/product-modules/policy/ruleLedgerWords";
 
 const entry = (over: Partial<RuleLedgerEntry> = {}): RuleLedgerEntry => ({ ruleId: "rule-1", state: "SEEN", reason: null, lastSeen: "2026-10-02T09:15:00Z", firstSeen: "2026-09-20T01:00:00Z",
   flowCount: 1234, daysSeen: 6, coveredDays: 3, calendarSpanDays: 5, latestCoverageWord: "COVERED", latestCoverageDay: "2026-11-30", missingGateways: 0, identityFallback: false, ...over });
@@ -99,7 +99,7 @@ it("dates and counts are plain words", () => {
   expect(coveredDaysText({ coveredDays: 0 })).toBe("0 covered days");
 });
 
-import { chunkRuleIds, LEDGER_QUERY_BUDGET, LEDGER_RULE_CHUNK } from "../src/screens/useRuleLedger";
+import { chunkRuleIds, LEDGER_QUERY_BUDGET, LEDGER_RULE_CHUNK } from "../src/product-modules/policy/useRuleLedger";
 it("chunks ids under the id count and the query length budget, losing none", () => {
     const ids = Array.from({ length: 1000 }, (_, i) => `rule-${String(i).padStart(4, "0")}-${"x".repeat(36)}`);
     const chunks = chunkRuleIds(ids);

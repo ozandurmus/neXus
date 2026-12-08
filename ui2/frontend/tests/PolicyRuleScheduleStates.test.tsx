@@ -2,8 +2,8 @@ import { render } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { RuleDetailPanel } from "../src/screens/PolicyRuleViewer";
-import { ZONE_UNKNOWN_STATUS_SENTENCE } from "../src/screens/scheduleStateWords";
+import { RuleDetailPanel } from "../src/product-modules/policy/PolicyRuleViewer";
+import { ZONE_UNKNOWN_STATUS_SENTENCE } from "../src/product-modules/policy/scheduleStateWords";
 import type { PolicyMetadata, PolicyRule, PolicySchedule, PolicyScheduleState, PolicySection } from "../src/auth/adminApi";
 
 const metadata: PolicyMetadata = { id: "policy-1", name: "OBJ-POLICY-01", sourceId: "source-1", sourceName: "MGR-BRAVO-01", vendor: "CP", containerId: "domain-1", containerName: "DOM-TANGO-01", collectedAt: "2026-12-01T00:00:00Z", artefactRef: "artifact-1", targets: [] };

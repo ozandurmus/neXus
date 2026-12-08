@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ComplianceGuidance, GUIDANCE_WARNING, observedValue } from "../src/screens/ComplianceGuidance";
-import { remediationReport } from "../src/screens/complianceReport";
+import { ComplianceGuidance, GUIDANCE_WARNING, observedValue } from "../src/product-modules/inventory/ComplianceGuidance";
+import { remediationReport } from "../src/product-modules/inventory/complianceReport";
 import type { DeviceComplianceResult } from "../src/auth/adminApi";
 
 const guidance = { summary: "Review the setting", steps: ["Open vendor settings", "Review the approved value"],

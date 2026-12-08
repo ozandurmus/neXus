@@ -2,9 +2,9 @@ import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 
 import { SessionContext } from "../src/auth/SessionContext";
-import { JobButton, JobWindowContext, useGate, withGateSuffix } from "../src/ui-kit/JobWindow";
+import { JobButton, JobWindowContext, useGate, withGateSuffix } from "../src/app-shell/JobWindow";
 import { M3Button } from "../src/ui-kit/M3Widgets";
-import { PLANE_ADMIN, PLANE_COLLECT, PLANE_OPERATIONS, planeGranted } from "../src/ui-kit/actionAccess";
+import { PLANE_ADMIN, PLANE_COLLECT, PLANE_OPERATIONS, planeGranted } from "../src/app-shell/actionAccess";
 
 /** One suffix rule for every gated control (UI review 2026-10-18, F-7): " · Role: not permitted" or " · Next window: HH:MM". */
 type WindowView = { open: boolean; label: string | null };

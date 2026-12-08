@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { ManagedDevicesPanel, managedHealth } from "../src/screens/ManagedDevicesPanel";
+import { ManagedDevicesPanel, managedHealth } from "../src/product-modules/inventory/ManagedDevicesPanel";
 import type { GridMemberView } from "../src/auth/adminApi";
 
 /**

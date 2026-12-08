@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { CpFailoverPanel } from "../src/screens/CpFailoverPanel";
+import { CpFailoverPanel } from "../src/product-modules/operations/CpFailoverPanel";
 import type { CpFailoverApproval } from "../src/auth/adminApi";
 
 const api = vi.hoisted(() => ({ units: vi.fn(), approvals: vi.fn(), runs: vi.fn(), detail: vi.fn(), readiness: vi.fn(), approve: vi.fn(), second: vi.fn(),

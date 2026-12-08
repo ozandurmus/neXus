@@ -1,0 +1,80 @@
+import type { ScreenId } from "./screens";
+
+/**
+ * Closed module and shell set (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 1.1, PO M1).
+ * Modules are navigation and RBAC groupings only -- never separate products, SKUs, or licences.
+ */
+export const PRODUCT_MODULE_IDS = ["inventory", "policy", "operations", "recovery", "change", "shell"] as const;
+export type ProductModuleId = (typeof PRODUCT_MODULE_IDS)[number];
+
+export const BUSINESS_MODULE_IDS = ["inventory", "policy", "operations", "recovery", "change"] as const;
+export type BusinessModuleId = (typeof BUSINESS_MODULE_IDS)[number];
+
+export const ACTIVE_BUSINESS_MODULE_IDS = ["inventory", "policy", "operations", "recovery"] as const;
+export type ActiveBusinessModuleId = (typeof ACTIVE_BUSINESS_MODULE_IDS)[number];
+
+export function isProductModuleId(value: string | null | undefined): value is ProductModuleId {
+  return typeof value === "string" && (PRODUCT_MODULE_IDS as readonly string[]).includes(value);
+}
+
+export function isBusinessModuleId(value: string | null | undefined): value is BusinessModuleId {
+  return typeof value === "string" && (BUSINESS_MODULE_IDS as readonly string[]).includes(value);
+}
+
+export const PRODUCT_MODULE_DISPLAY_NAMES: Readonly<Record<ProductModuleId, string>> = {
+  inventory: "Overwatch Inventory",
+  policy: "Overwatch Policy Manager",
+  operations: "Overwatch Operations",
+  recovery: "Overwatch Recovery",
+  change: "Overwatch Change",
+  shell: "Platform Shell",
+};
+
+/** Mapped backend code-module API slices per product module (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md sections 4.2, 8.2, 8.3). */
+export const CODE_MODULES_BY_PRODUCT_MODULE: Readonly<Record<ProductModuleId, readonly string[]>> = {
+  inventory: ["devices", "configuration", "compliance"],
+  policy: ["policy"],
+  operations: ["operations", "tools"],
+  recovery: ["backup"],
+  change: [],
+  shell: ["platform-shared", "tools"],
+};
+
+/** Canonical owner of each ScreenId (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 2.1). */
+export const SCREEN_OWNER_BY_ID: Readonly<Record<ScreenId, ProductModuleId>> = {
+  overview: "shell",
+  reports: "shell",
+  administration: "shell",
+  inventory: "inventory",
+  configuration: "inventory",
+  compliance: "inventory",
+  policy: "policy",
+  trace: "policy",
+  changes: "policy",
+  rule_usage: "policy",
+  zone_matrix: "policy",
+  cutover: "policy",
+  backups: "recovery",
+  operations: "operations",
+  diagnostics: "operations",
+  support_bundles: "operations",
+  packet_analysis: "operations",
+  sanitizer: "operations",
+};
+
+export interface ModuleRailEntry {
+  readonly id: string;
+  readonly label: string;
+  readonly canonicalPath: string;
+  readonly legacyHref: string;
+  readonly screen: ScreenId;
+}
+
+export interface ModuleManifest {
+  readonly id: BusinessModuleId;
+  readonly displayName: string;
+  readonly reserved?: boolean;
+  readonly screens: readonly ScreenId[];
+  readonly codeModules: readonly string[];
+  readonly railEntries: readonly ModuleRailEntry[];
+}

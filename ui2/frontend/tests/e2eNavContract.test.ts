@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
 import ts from "typescript";
-import { ADMIN_PAGES, SCREEN_HEADINGS, TAB_COVERAGE } from "../src/ui-kit/tabCoverage";
+import { ADMIN_PAGES, SCREEN_HEADINGS, TAB_COVERAGE } from "../src/app-shell/tabCoverage";
 import { NAV_LEAVES } from "../src/app-shell/navModel";
 
 // The ship's preview runs only the quick e2e suite; the full suite (every-tab.spec.ts) runs at night. On 2026-11-14 the
@@ -31,7 +31,7 @@ it("visits every navigation entry at its address under the heading the entry nam
   }
 });
 
-const sources = import.meta.glob("../src/screens/**/*.tsx", { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
+const sources = import.meta.glob(["../src/product-modules/**/*.tsx", "../src/app-shell/{Home,reports,admin}/**/*.tsx"], { eager: true, query: "?raw", import: "default" }) as Record<string, string>;
 
 /** Literal `title` props of every ScreenHeader / CompactScreenHeader in the screens. */
 function renderedTitles(): Set<string> {

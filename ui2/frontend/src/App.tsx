@@ -6,29 +6,32 @@ import { NavigationRail } from "./app-shell/NavigationRail";
 import { WallBar } from "./app-shell/WallBar";
 import { PreviewBanner } from "./preview/PreviewBanner";
 import { PanelErrorBoundary } from "./ui-kit/PanelErrorBoundary";
-const OverviewScreen = lazyNamed(() => import("./screens/OverviewScreen"), "OverviewScreen");
-const InventoryScreen = lazyNamed(() => import("./screens/InventoryScreen"), "InventoryScreen");
-const PolicyScreen = lazyNamed(() => import("./screens/PolicyScreen"), "PolicyScreen");
-const PolicyPreview = lazyNamed(() => import("./screens/PolicyScreen"), "PolicyPreview");
-const TraceScreen = lazyNamed(() => import("./screens/TraceScreen"), "TraceScreen");
-const ChangesScreen = lazyNamed(() => import("./screens/ChangesScreen"), "ChangesScreen");
-const DiagnosticsScreen = lazyNamed(() => import("./screens/DiagnosticsScreen"), "DiagnosticsScreen");
-const RuleUsageScreen = lazyNamed(() => import("./screens/RuleUsageScreen"), "RuleUsageScreen");
-const ZoneMatrixScreen = lazyNamed(() => import("./screens/zonematrix/ZoneMatrixScreen"), "ZoneMatrixScreen");
-const CutoverScreen = lazyNamed(() => import("./screens/CutoverScreen"), "CutoverScreen");
-const ConfigurationScreen = lazyNamed(() => import("./screens/ConfigurationScreen"), "ConfigurationScreen");
-const ComplianceScreen = lazyNamed(() => import("./screens/ComplianceScreen"), "ComplianceScreen");
-const BackupScreen = lazyNamed(() => import("./screens/BackupScreen"), "BackupScreen");
-const OperationsScreen = lazyNamed(() => import("./screens/OperationsScreen"), "OperationsScreen");
-const PacketAnalysisScreen = lazyNamed(() => import("./screens/PacketAnalysisScreen"), "PacketAnalysisScreen");
+const OverviewScreen = lazyNamed(() => import("./app-shell/Home/OverviewScreen"), "OverviewScreen");
+const InventoryScreen = lazyNamed(() => import("./product-modules/inventory/manifest"), "InventoryScreen");
+const PolicyScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "PolicyScreen");
+const PolicyPreview = lazyNamed(() => import("./product-modules/policy/manifest"), "PolicyPreview");
+const TraceScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "TraceScreen");
+const ChangesScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "ChangesScreen");
+const DiagnosticsScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "DiagnosticsScreen");
+const RuleUsageScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "RuleUsageScreen");
+const ZoneMatrixScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "ZoneMatrixScreen");
+const CutoverScreen = lazyNamed(() => import("./product-modules/policy/manifest"), "CutoverScreen");
+const ConfigurationScreen = lazyNamed(() => import("./product-modules/inventory/manifest"), "ConfigurationScreen");
+const ComplianceScreen = lazyNamed(() => import("./product-modules/inventory/manifest"), "ComplianceScreen");
+const BackupScreen = lazyNamed(() => import("./product-modules/recovery/manifest"), "BackupScreen");
+const OperationsScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "OperationsScreen");
+const PacketAnalysisScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "PacketAnalysisScreen");
 const PacketAnalysisPreview = lazyNamed(() => import("./preview/PacketAnalysisPreview"), "PacketAnalysisPreview");
-const SanitizerScreen = lazyNamed(() => import("./screens/SanitizerScreen"), "SanitizerScreen");
+const SanitizerScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "SanitizerScreen");
 const SanitizerPreview = lazyNamed(() => import("./preview/SanitizerPreview"), "SanitizerPreview");
-const SupportBundlesScreen = lazyNamed(() => import("./screens/SupportBundlesScreen"), "SupportBundlesScreen");
+const SupportBundlesScreen = lazyNamed(() => import("./product-modules/operations/manifest"), "SupportBundlesScreen");
 const SupportBundlesPreview = lazyNamed(() => import("./preview/SupportBundlesPreview"), "SupportBundlesPreview");
-const ReportsScreen = lazyNamed(() => import("./screens/ReportsScreen"), "ReportsScreen");
-const AdministrationScreen = lazyNamed(() => import("./screens/AdministrationScreen"), "AdministrationScreen");
-const DeviceWorkspaceScreen = lazyNamed(() => import("./screens/DeviceWorkspaceScreen"), "DeviceWorkspaceScreen");
+const ReportsScreen = lazyNamed(() => import("./app-shell/reports/ReportsScreen"), "ReportsScreen");
+const AdministrationScreen = lazyNamed(() => import("./app-shell/admin/AdministrationScreen"), "AdministrationScreen");
+const DeviceWorkspaceScreen = lazyNamed(() => import("./product-modules/inventory/manifest"), "DeviceWorkspaceScreen");
+const LazyCpFailoverPanel = lazyNamed(() => import("./product-modules/operations/manifest"), "CpFailoverPanel");
+import { registerClusterFailoverPanel } from "./shared-domain/moduleSlots";
+registerClusterFailoverPanel(LazyCpFailoverPanel);
 import { PRODUCT_NAME } from "./brand/product";
 const OverviewPreview = lazyNamed(() => import("./preview/OverviewPreview"), "OverviewPreview");
 const ReportsPreview = lazyNamed(() => import("./preview/ReportsPreview"), "ReportsPreview");
@@ -40,10 +43,10 @@ const OperationsPreview = lazyNamed(() => import("./preview/OperationsPreview"),
 const AdministrationPreview = lazyNamed(() => import("./preview/AdministrationPreview"), "AdministrationPreview");
 const PathAnalysisPreview = lazyNamed(() => import("./preview/PathAnalysisPreview"), "PathAnalysisPreview");
 import { DisplayModeProvider, isWall } from "./ui-kit/displayMode";
-import { isScreenId, type ScreenId } from "./ui-kit/types";
-import { rewriteLegacyRoute } from "./ui-kit/legacyRoutes";
+import { isScreenId, type ScreenId } from "./contracts/screens";
+import { rewriteLegacyRoute } from "./app-shell/legacyRoutes";
 import { reloadOnceForStaleChunk } from "./app-shell/chunkReload";
-import { URL_CHANGE_EVENT, handleInAppLinkClick, useLocationPathname, useLocationSearch } from "./ui-kit/urlParams";
+import { URL_CHANGE_EVENT, handleInAppLinkClick, useLocationPathname, useLocationSearch } from "./app-shell/urlParams";
 
 /**
  * Route-level code splitting: each screen and preview is its own chunk, fetched when first routed to. The modules use
@@ -82,7 +85,7 @@ function ScreenFallback() {
  * artefact, while seeded rows on a product screen would be fabricated
  * certainty.
  */
-export type { ScreenId } from "./ui-kit/types";
+export type { ScreenId } from "./contracts/screens";
 
 const PRODUCT_SCREENS: Record<ScreenId, ComponentType> = {
   overview: OverviewScreen,

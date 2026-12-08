@@ -1,7 +1,7 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { JobWindowProvider } from "./ui-kit/JobWindow";
-import { BusinessHoursConfirmProvider } from "./ui-kit/BusinessHoursConfirm";
+import { JobWindowProvider } from "./app-shell/JobWindow";
+import { BusinessHoursConfirmProvider } from "./app-shell/BusinessHoursConfirm";
 import { App } from "./App";
 import { AuthGate } from "./auth/AuthGate";
 import { PRODUCT_NAME } from "./brand/product";

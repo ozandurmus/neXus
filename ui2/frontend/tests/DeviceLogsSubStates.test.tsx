@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
-import { DeviceLogsPanel, classifyCollection, type LatestCollection } from "../src/screens/DeviceLogsPanel";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
+import { DeviceLogsPanel, classifyCollection, type LatestCollection } from "../src/product-modules/inventory/DeviceLogsPanel";
 import type { SystemLogSource, SystemLogSources } from "../src/auth/adminApi";
 
 /**

@@ -2,12 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { clickWhenEnabled } from "./clickWhenEnabled";
 
-import { evaluationHeadlineText, evaluationProven, evaluationWitnessTraceHref } from "../src/screens/zonematrix/EvaluateTab";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { evaluationHeadlineText, evaluationProven, evaluationWitnessTraceHref } from "../src/product-modules/policy/zonematrix/EvaluateTab";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   EvaluationRuleRow, EvaluationWitness, ZoneMatrixCan, ZoneMatrixEvaluationResponse, ZoneMatrixPoliciesResponse,
   ZoneVersionDetail, ZoneVersionSummary,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Contract pins for Zone Matrix EvaluateTab (docs/design/ZONE_MATRIX_CONTRACT.md sections 7.1-7.2; ZM-7, ZM-26,

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, expect, it, vi } from "vitest";
-import { SshHostKeyPanel } from "../src/screens/SshHostKeyPanel";
+import { SshHostKeyPanel } from "../src/shared-domain/SshHostKeyPanel";
 import { SessionContext } from "../src/auth/SessionContext";
 const api = vi.hoisted(() => ({ get: vi.fn(), mode: vi.fn(), accept: vi.fn(), reject: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ getSshHostKeyView: api.get, setSshTrustMode: api.mode,

@@ -3,7 +3,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { downloadPolicyChanges, getSessionStatus, resetSharedApiCache } from "../src/auth/adminApi";
-import { CustomRolesPanel } from "../src/screens/CustomRolesPanel";
+import { CustomRolesPanel } from "../src/app-shell/admin/CustomRolesPanel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -13,7 +13,7 @@ import { m3Theme } from "../src/theme/m3Theme";
 /** The API client family (module step 3 split adminApi.ts into the shared request path and one file per module). */
 const MODULE_API_FILES = Object.keys(import.meta.glob("../src/modules/*/api.ts")).map((key) => key.slice("../".length)).sort();
 const API_CLIENT_FILES = ["src/auth/apiClient.ts", ...MODULE_API_FILES];
-const MODULES = [...API_CLIENT_FILES, "src/screens/CustomRolesPanel.tsx"];
+const MODULES = [...API_CLIENT_FILES, "src/app-shell/admin/CustomRolesPanel.tsx"];
 const CONSUMES = /\.(text|json|blob|arrayBuffer|formData)\(|body\?*\.cancel\(/;
 const BRANCH = /!response\.ok|response\.status === 403/g;
 

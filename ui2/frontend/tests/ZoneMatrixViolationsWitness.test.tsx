@@ -1,9 +1,9 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { WITNESS_AUDIT_NOTICE } from "../src/screens/zonematrix/ViolationsTab";
-import type { SummaryFinding, ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { WITNESS_AUDIT_NOTICE } from "../src/product-modules/policy/zonematrix/ViolationsTab";
+import type { SummaryFinding, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Zone matrix step 4b-2, Violations tab "Show witness" (contract 7.1, 8.1, 3.4; ZM-33): offered only when the server says

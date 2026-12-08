@@ -2,8 +2,8 @@ import { fireEvent, render, screen, within, waitFor } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { DeviceInventoryPanels } from "../src/screens/InventoryPanels";
-import { DeviceList, InventoryScreen } from "../src/screens/InventoryScreen";
+import { DeviceInventoryPanels } from "../src/product-modules/inventory/InventoryPanels";
+import { DeviceList, InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
 import type { DeviceSummary } from "../src/auth/adminApi";
 const manager = { device_id:"smc", hostname:"FW-DELTA-01", vendor_hint:"bluecoat", role:"management_server",
   enrollment_state:"ENROLLED", cluster_member_ref:null, virtual_systems:"FW-TANGO-04, FW-BRAVO-02",

@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, expect, it, vi } from "vitest";
-import { CustomRolesPanel } from "../src/screens/CustomRolesPanel";
+import { CustomRolesPanel } from "../src/app-shell/admin/CustomRolesPanel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 afterEach(() => vi.unstubAllGlobals());

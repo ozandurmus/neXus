@@ -2,10 +2,10 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
-import { LogReviewSampleCard } from "../src/components/settings/LogReviewSampleCard";
+import { LogReviewSampleCard } from "../src/app-shell/admin/settings/LogReviewSampleCard";
 import type {
   ReviewGroupResult, ReviewSampleAnswer, ReviewSampleItem, ReviewSampleListAnswer, ReviewSampleResultAnswer, ReviewSampleSummary, ReviewShare,
-} from "../src/components/settings/logReviewSampleApi";
+} from "../src/app-shell/admin/settings/logReviewSampleApi";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /** The review sample card (LOG_DETECTION_ENGINE_DESIGN_2026_11_24.md section 6.2 items 5 and 6). Synthetic ids, devices and counts only. */
@@ -13,8 +13,8 @@ const api = vi.hoisted(() => ({
   list: vi.fn(), one: vi.fn(), result: vi.fn(), finding: vi.fn(), draw: vi.fn(), label: vi.fn(),
 }));
 
-vi.mock("../src/components/settings/logReviewSampleApi", async (importOriginal) => {
-  const real = await importOriginal<typeof import("../src/components/settings/logReviewSampleApi")>();
+vi.mock("../src/app-shell/admin/settings/logReviewSampleApi", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/app-shell/admin/settings/logReviewSampleApi")>();
   return {
     ...real,
     listReviewSamples: api.list,

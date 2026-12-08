@@ -4,7 +4,7 @@ import Button from "@mui/material/Button";
 import Drawer from "@mui/material/Drawer";
 import Typography from "@mui/material/Typography";
 import { m3 } from "../theme/m3Theme";
-import { urlParam, useLocationSearch, writeUrlParams } from "./urlParams";
+import { urlParam, useLocationSearch, writeUrlParams } from "./locationStore";
 
 /** The three drawer widths of UI Design Language v2, in px: a summary, triage and evidence, and a full diff or timeline. */
 export const DRAWER_WIDTHS = { summary: 480, triage: 720, full: 960 } as const;

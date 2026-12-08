@@ -1,0 +1,32 @@
+{
+  "extends": "../../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "../..",
+    "outDir": "../../../.cache/tsc/out",
+    "tsBuildInfoFile": "../../../.cache/tsc/product-modules-policy.tsbuildinfo"
+  },
+  "include": [
+    "./**/*.ts",
+    "./**/*.tsx"
+  ],
+  "exclude": [
+    "./tests/**"
+  ],
+  "references": [
+    {
+      "path": "../../contracts"
+    },
+    {
+      "path": "../../ui-kit"
+    },
+    {
+      "path": "../../modules"
+    },
+    {
+      "path": "../../app-shell/tsconfig.core.json"
+    },
+    {
+      "path": "../../shared-domain"
+    }
+  ]
+}

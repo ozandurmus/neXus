@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { COMPUTING_POLL_MS, MAX_COMPUTING_POLLS, SLOW_COMPUTING_POLL_MS, SystemHealthPanel, logsHref, reasonWords, sparklineWords } from "../src/screens/SystemHealthPanel";
+import { COMPUTING_POLL_MS, MAX_COMPUTING_POLLS, SLOW_COMPUTING_POLL_MS, SystemHealthPanel, logsHref, reasonWords, sparklineWords } from "../src/product-modules/operations/SystemHealthPanel";
 import type { SystemHealth, SystemHealthDevice } from "../src/auth/adminApi";
 
 // Synthetic data only: pseudonym device names, opaque ids, invented counters.

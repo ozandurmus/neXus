@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { describe, expect, it, vi, afterEach } from "vitest";
-import { JobTranscriptDrawer, transcriptAsText } from "../src/screens/JobTranscriptDrawer";
-import { istanbulStamp, transcriptFileName } from "../src/screens/transcriptDownload";
+import { JobTranscriptDrawer, transcriptAsText } from "../src/shared-domain/JobTranscriptDrawer";
+import { istanbulStamp, transcriptFileName } from "../src/shared-domain/transcriptDownload";
 import type { JobTranscriptEntry } from "../src/auth/adminApi";
 
 const entries: JobTranscriptEntry[] = [

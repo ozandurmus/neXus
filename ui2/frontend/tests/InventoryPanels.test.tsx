@@ -5,8 +5,8 @@ import { m3Theme } from "../src/theme/m3Theme";
 
 // The header's Platform identity panel remembers open/closed in the browser store (PO 2026-11-06): one test must not leave it open for the next.
 afterEach(() => { try { window.localStorage.clear(); } catch { /* a blocked store is fine */ } });
-import { InventoryScreen } from "../src/screens/InventoryScreen";
-import { BackupPanel, GridMembersPanel, buildUnifiedContextTabs } from "../src/screens/InventoryPanels";
+import { InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
+import { BackupPanel, GridMembersPanel, buildUnifiedContextTabs } from "../src/product-modules/inventory/InventoryPanels";
 
 describe("Infoblox grid summary", () => {
   it("shows available counts and utilisation while omitting missing parts", () => {
@@ -737,7 +737,7 @@ describe("buildUnifiedContextTabs", () => {
 
 describe("interface link facts (V148)", () => {
   it("shows Zone and MAC columns only when the device reported them", async () => {
-    const { InterfacesPanel } = await import("../src/screens/InventoryPanels");
+    const { InterfacesPanel } = await import("../src/product-modules/inventory/InventoryPanels");
     const contexts = [{
       context: "physical", vs_name: null, ha: null, routes: [],
       interfaces: [
@@ -755,7 +755,7 @@ describe("interface link facts (V148)", () => {
   });
 
   it("hides both columns when no interface carries a zone or MAC", async () => {
-    const { InterfacesPanel } = await import("../src/screens/InventoryPanels");
+    const { InterfacesPanel } = await import("../src/product-modules/inventory/InventoryPanels");
     const contexts = [{ context: "physical", vs_name: null, ha: null, routes: [],
       interfaces: [{ name: "eth0", parent: null, kind: "physical", state: "up", vlan_id: null, addresses: [] }] }];
     render(withTheme(<InterfacesPanel contexts={contexts as never} member={{ device_id: "d1", hostname: "FW-TANGO-04" }} />));

@@ -2,11 +2,11 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { ChangeFeedPanel } from "../src/screens/ChangeFeedPanel";
-import { downloadText } from "../src/screens/DeviceShared";
+import { ChangeFeedPanel } from "../src/product-modules/policy/ChangeFeedPanel";
+import { downloadText } from "../src/ui-kit/csv";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
 
-vi.mock("../src/screens/DeviceShared", async (original) => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 
 const PINNED = "2026-11-30T12:00:00.000Z";
 beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); vi.setSystemTime(new Date(PINNED)); });

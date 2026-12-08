@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
-import { EventTriggerLimitsCard } from "../src/screens/eventtrigger/EventTriggerLimitsCard";
-import { changedLimits, limitProblem, limitsFieldsProblem, readLimits } from "../src/screens/eventtrigger/eventTriggerPilotModel";
+import { EventTriggerLimitsCard } from "../src/product-modules/operations/eventtrigger/EventTriggerLimitsCard";
+import { changedLimits, limitProblem, limitsFieldsProblem, readLimits } from "../src/product-modules/operations/eventtrigger/eventTriggerPilotModel";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const NOW = new Date("2026-12-05T12:00:00Z");

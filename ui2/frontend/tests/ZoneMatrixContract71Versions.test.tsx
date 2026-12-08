@@ -1,12 +1,12 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { REF_CELLS_CAP, buildResolvedByVersionGroups } from "../src/screens/zonematrix/VersionsTab";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { REF_CELLS_CAP, buildResolvedByVersionGroups } from "../src/product-modules/policy/zonematrix/VersionsTab";
 import type {
   MatrixCellView, ReferenceStatus, SummaryResolvedFinding, ZoneDiff, ZoneMatrixCan, ZoneMatrixSummaryResponse,
   ZoneMatrixView, ZoneVersionDetail, ZoneVersionSummary,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Contract 7.1 conformance pins for the Versions tab (docs/design/ZONE_MATRIX_CONTRACT.md sections 7.1, 3.2, 3.4, 3.5, 6.1, 7.2).

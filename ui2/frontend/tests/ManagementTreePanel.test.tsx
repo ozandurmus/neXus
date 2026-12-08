@@ -1,7 +1,7 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import type { ManagementTree, ManagementTreeNode } from "../src/auth/adminApi";
-import { ManagementTreePanel, domainHaLine, gatewayHaWord, notImported, splitDomainHa } from "../src/screens/ManagementTreePanel";
+import { ManagementTreePanel, domainHaLine, gatewayHaWord, notImported, splitDomainHa } from "../src/product-modules/inventory/ManagementTreePanel";
 
 afterEach(() => vi.unstubAllGlobals());
 

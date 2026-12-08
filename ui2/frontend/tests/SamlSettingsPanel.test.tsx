@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-import { SamlSettingsPanel } from "../src/components/settings/SamlSettingsPanel";
+import { SamlSettingsPanel } from "../src/app-shell/admin/settings/SamlSettingsPanel";
 
 const view = (over: Record<string, unknown> = {}) => ({
   configured: true, enabled: false, spBaseUrl: "https://nexus.example.test", spEntityId: "https://nexus.example.test/saml2/service-provider-metadata/adfs",

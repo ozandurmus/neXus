@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChangeFeedEvent, ChangeFeedPage } from "../src/auth/adminApi";
-import { sourceLabel } from "../src/screens/ChangeFeedPanel";
-import { EXPORT_INCOMPLETE_REASON, buildChangeFeedCsv, changeFeedCsvFileName, collectChangeFeedExport } from "../src/screens/changeFeedCsv";
+import { sourceLabel } from "../src/product-modules/policy/ChangeFeedPanel";
+import { EXPORT_INCOMPLETE_REASON, buildChangeFeedCsv, changeFeedCsvFileName, collectChangeFeedExport } from "../src/product-modules/policy/changeFeedCsv";
 
 /** Fixture instants are built from a pinned clock, never from the real one. */
 const PINNED = "2026-11-30T12:00:00.000Z";

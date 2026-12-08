@@ -3,7 +3,7 @@ import { ThemeProvider } from "@mui/material/styles";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { resetSharedApiCache, type ScriptSummary } from "../src/auth/adminApi";
-import { ScriptRunsSection } from "../src/screens/ScriptRunsSection";
+import { ScriptRunsSection } from "../src/product-modules/operations/ScriptRunsSection";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution: Run now of a disabled script is refused (PO 2026-11-30). The button is off and says why; a server

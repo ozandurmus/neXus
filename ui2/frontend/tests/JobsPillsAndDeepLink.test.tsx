@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { JobLogsPanel, JOB_PILLS, pillCount, pillForState, resultWords } from "../src/screens/JobLogsPanel";
-import { operationsHeadline, tabFromUrl } from "../src/screens/OperationsScreen";
+import { JobLogsPanel, JOB_PILLS, pillCount, pillForState, resultWords } from "../src/product-modules/operations/JobLogsPanel";
+import { operationsHeadline, tabFromUrl } from "../src/product-modules/operations/OperationsScreen";
 import { jobOutcomeWord, outcomeEchoesState } from "../src/ui-kit/presenters";
 
 /** The Failed state opens on the last seven days (UI review 2026-11-05, B6): its page request carries a `since`. */

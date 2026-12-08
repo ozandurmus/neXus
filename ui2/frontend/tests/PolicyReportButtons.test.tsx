@@ -2,8 +2,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/re
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyReportButtons } from "../src/screens/PolicyReportButtons";
-import type { PolicyReportTarget } from "../src/screens/policyReportRun";
+import { PolicyReportButtons } from "../src/product-modules/policy/PolicyReportButtons";
+import type { PolicyReportTarget } from "../src/product-modules/policy/policyReportRun";
 
 /**
  * The one-click POL-01 report buttons (Policy Insights Part R lane R-6): three formats, the run request, the download, the

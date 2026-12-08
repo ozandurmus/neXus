@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyProposalPanel } from "../src/screens/PolicyProposalPanel";
-import { loadChangeList } from "../src/screens/policyInsightActions";
-import { ACROSS_LABEL, ACROSS_NOTE, ACROSS_NOT_OFFERED, CROSSING_HEADING, crossingStepCount, proposalChangeItems, refusalItems, refusalWords, resultWord, stepSentence } from "../src/screens/policyProposalModel";
+import { PolicyProposalPanel } from "../src/product-modules/policy/PolicyProposalPanel";
+import { loadChangeList } from "../src/product-modules/policy/policyInsightActions";
+import { ACROSS_LABEL, ACROSS_NOTE, ACROSS_NOT_OFFERED, CROSSING_HEADING, crossingStepCount, proposalChangeItems, refusalItems, refusalWords, resultWord, stepSentence } from "../src/product-modules/policy/policyProposalModel";
 import { getPolicyProposal } from "../src/modules/policy/api";
 import type { PolicyProposalResponse } from "../src/auth/adminApi";
 

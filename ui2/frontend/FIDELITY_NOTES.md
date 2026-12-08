@@ -118,8 +118,11 @@ FAB on an actual screen, so it was not forced onto one.
 
 ## Module structure (2026-12-07)
 
-`src/ui-kit/` holds stable primitives (tables, pills, cards, dialog bases, format helpers); `src/app-shell/` holds
-navigation, global search and platform health. Module screens stay under `src/screens/` and are owned through the
-prefix rules in `ui2/MODULE_MAP.yaml`. `tests/moduleFence.test.ts` fails on a new cross-module import (baseline in
+`src/ui-kit/` holds pure design-system primitives (tables, pills, cards, dialog bases, format helpers); `src/contracts/`
+holds `ProductModuleId`, `ModuleManifest`, and schema v1 route/deep-link builders; `src/shared-domain/` holds cross-module
+shell-backed widgets (`JobTranscriptDrawer`, `SshHostKeyPanel`, `AddDeviceDialog`, `ChangeCredentialsDialog`);
+`src/app-shell/` holds navigation, global search, platform health, `Home/`, `reports/`, and `admin/`; and business module
+screens live under `src/product-modules/{inventory,policy,operations,recovery,change}/` (enforced by
+`tests/moduleBoundary.test.ts` and `tests/navModuleCoverage.test.ts`). `tests/moduleFence.test.ts` fails on a new cross-module import (baseline in
 `tests/moduleFence.baseline.json`; the count may only go down). Per-module tests:
 `cd ui2/frontend && npm run test:module -- policy` (any module name of `ui2/MODULE_MAP.yaml`).

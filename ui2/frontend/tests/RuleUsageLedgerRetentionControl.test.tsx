@@ -1,8 +1,8 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { RuleUsageLedgerPanel } from "../src/screens/RuleUsageLedgerPanel";
-import { RuleUsageLedgerRetentionControl } from "../src/screens/RuleUsageLedgerRetentionControl";
+import { RuleUsageLedgerPanel } from "../src/product-modules/policy/RuleUsageLedgerPanel";
+import { RuleUsageLedgerRetentionControl } from "../src/product-modules/policy/RuleUsageLedgerRetentionControl";
 import { getRuleUsageLedger, listRuleUsageLedgerAliases, type RuleUsageLedgerSummary } from "../src/auth/adminApi";
 import { getLedgerSettings, putLedgerSettings, type LedgerSettings } from "../src/modules/policy/ledgerSettingsApi";
 

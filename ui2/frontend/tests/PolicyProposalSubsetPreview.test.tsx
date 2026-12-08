@@ -3,9 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
 import { resetSharedApiCache } from "../src/auth/apiClient";
-import { PolicyInsightsTab } from "../src/screens/PolicyInsightsTab";
-import { loadBasket } from "../src/screens/policyInsightActions";
-import { MAX_PREVIEW_SUBJECTS, defaultSubsetSelection, orderedSubsetIds, proposalBasketItems } from "../src/screens/policyProposalModel";
+import { PolicyInsightsTab } from "../src/product-modules/policy/PolicyInsightsTab";
+import { loadBasket } from "../src/product-modules/policy/policyInsightActions";
+import { MAX_PREVIEW_SUBJECTS, defaultSubsetSelection, orderedSubsetIds, proposalBasketItems } from "../src/product-modules/policy/policyProposalModel";
 import type {
   InsightGrade,
   InsightType,

@@ -3,7 +3,7 @@ import {
   actorLabel, artefactClassLabel, completedReasonOutcome, formatClock, jobStateWord, jobTypeLabel, outcomeLine, presentRaw,
   readinessReasonLabel, statusWord, clusterModeWord, vendorLabel,
 } from "../src/ui-kit/presenters";
-import { resultWords } from "../src/screens/JobLogsPanel";
+import { resultWords } from "../src/product-modules/operations/JobLogsPanel";
 import { displayInputToIso, formatStamp, isoToDisplayInput } from "../src/ui-kit/time";
 
 describe("vendor labels", () => {

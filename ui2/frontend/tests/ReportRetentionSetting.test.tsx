@@ -1,6 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ReportsScreen } from "../src/screens/ReportsScreen";
+import { ReportsScreen } from "../src/app-shell/reports/ReportsScreen";
 import type { ReportCatalogue } from "../src/auth/adminApi";
 
 /**

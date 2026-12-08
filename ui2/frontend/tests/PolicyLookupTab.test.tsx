@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { PolicyLookupTab } from "../src/screens/PolicyLookupTab";
+import { PolicyLookupTab } from "../src/product-modules/policy/PolicyLookupTab";
 import type { PolicyLookupResult, PolicyMetadata } from "../src/auth/adminApi";
 const policy: PolicyMetadata = { id: "p1", sourceId: "s1", sourceName: "MGR-ALPHA", vendor: "PAN", containerId: "c1", containerName: "DOM-ALPHA", name: "POL-ALPHA", collectedAt: "2026-10-09T12:00:00Z", artefactRef: "a1", targets: [] };
 const rule = { ruleId: "r2", number: 2, name: "RULE-BRAVO", sectionId: "s2", sectionName: "SECTION-BRAVO", action: "allow" };

@@ -10,6 +10,7 @@
   "scripts": {
     "test": "vitest run",
     "test:module": "node scripts/test-module.mjs",
+    "typecheck": "tsc --noEmit -p . && tsc -b tsconfig.refs.json",
     "e2e": "playwright test",
     "e2e:login": "node --experimental-strip-types e2e/login.mjs",
     "build": "tsc --noEmit && vite build"

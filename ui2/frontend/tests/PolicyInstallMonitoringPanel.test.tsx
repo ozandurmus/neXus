@@ -7,8 +7,8 @@ import {
   groupByContainer,
   parityLabel,
   stateTone,
-} from "../src/screens/PolicyInstallMonitoringPanel";
-import { tabFromUrl } from "../src/screens/OperationsScreen";
+} from "../src/product-modules/operations/PolicyInstallMonitoringPanel";
+import { tabFromUrl } from "../src/product-modules/operations/OperationsScreen";
 import type { PolicyInstallStatusResponse } from "../src/auth/adminApi";
 
 afterEach(() => {

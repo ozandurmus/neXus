@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { decomposeIpRange } from "../src/screens/zonematrix/cidrDecomposition";
+import { decomposeIpRange } from "../src/product-modules/policy/zonematrix/cidrDecomposition";
 
 /** Parse a canonical CIDR string into `[start, end]` inclusive BigInt bounds for round-trip verification. */
 function cidrToInterval(cidr: string): { readonly start: bigint; readonly end: bigint; readonly size: bigint } {

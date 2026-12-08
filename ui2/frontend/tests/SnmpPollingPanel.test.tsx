@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { SNMP_SWITCH_ON_STARTS, SnmpPollingPanel, snmpPatch } from "../src/components/settings/SnmpPollingPanel";
+import { SNMP_SWITCH_ON_STARTS, SnmpPollingPanel, snmpPatch } from "../src/app-shell/admin/settings/SnmpPollingPanel";
 import type { SnmpPollingView } from "../src/auth/adminApi";
 
 // Synthetic data only: pseudonym device names, opaque ids and references.

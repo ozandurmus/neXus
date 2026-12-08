@@ -1,11 +1,11 @@
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { CoverageTab } from "../src/screens/zonematrix/CoverageTab";
-import { parseHours } from "../src/screens/zonematrix/StalenessThresholdControl";
-import type { ZoneMatrixSettings } from "../src/screens/zonematrix/zoneMatrixSettingsApi";
-import type { SummaryPolicy, ZoneMatrixCan, ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
-import type { ZoneSummaryHandle } from "../src/screens/zonematrix/zoneMatrixSummaryUi";
+import { CoverageTab } from "../src/product-modules/policy/zonematrix/CoverageTab";
+import { parseHours } from "../src/product-modules/policy/zonematrix/StalenessThresholdControl";
+import type { ZoneMatrixSettings } from "../src/product-modules/policy/zonematrix/zoneMatrixSettingsApi";
+import type { SummaryPolicy, ZoneMatrixCan, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
+import type { ZoneSummaryHandle } from "../src/product-modules/policy/zonematrix/zoneMatrixSummaryUi";
 
 /**
  * Zone matrix Coverage tab: the snapshot staleness threshold setting (contract 5.9, 6.2 item 9, Amendment 2026-11-23; PO rule

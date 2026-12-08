@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ReportsScreen, ZONE_MATRIX_REPORT_OUTCOMES, parameterLabel, reportError } from "../src/screens/ReportsScreen";
+import { ReportsScreen, ZONE_MATRIX_REPORT_OUTCOMES, parameterLabel, reportError } from "../src/app-shell/reports/ReportsScreen";
 import type { ReportCatalogue, ReportDocumentView, ReportRunView } from "../src/auth/adminApi";
 
 // ZM-01 parameters on the Reports screen (ZONE_MATRIX_CONTRACT.md 7.3, REPORTS_R1_CONTRACT.md "UI"). Synthetic ids only.

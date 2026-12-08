@@ -3,11 +3,11 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { OverviewView } from "../src/auth/adminApi";
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
-import { OverviewScreen } from "../src/screens/OverviewScreen";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
+import { OverviewScreen } from "../src/app-shell/Home/OverviewScreen";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
 import type {
   SummaryFinding, SummaryHeadline, SummaryPolicy, SummaryRun, ZoneMatrixSummaryResponse,
-} from "../src/screens/zonematrix/zoneMatrixApi";
+} from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /**
  * Step 5 acceptance-traceability pins (docs/design/ZONE_MATRIX_CONTRACT.md sections 7.1, 7.2, 10.2; ZM-26, ZM-35, ZM-36)

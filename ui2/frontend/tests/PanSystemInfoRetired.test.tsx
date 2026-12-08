@@ -3,8 +3,8 @@ import { describe, expect, it } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { IdentityCard, identityTiles, platformFactsNote } from "../src/screens/PlatformIdentity";
-import { interfacesNotCollected } from "../src/screens/InventoryPanels";
+import { IdentityCard, identityTiles, platformFactsNote } from "../src/product-modules/inventory/PlatformIdentity";
+import { interfacesNotCollected } from "../src/product-modules/inventory/InventoryPanels";
 import type { DeviceSummary } from "../src/auth/adminApi";
 
 /**

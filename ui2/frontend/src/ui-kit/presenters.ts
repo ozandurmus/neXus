@@ -11,6 +11,7 @@
  */
 import { PRODUCT_NAME } from "../brand/product";
 import { DISPLAY_TZ, formatDuration, formatStamp } from "./time";
+import type { Tone } from "./tone";
 
 /** A presented value: the plain label, and the raw identifier it came from (null when the raw value is the label). */
 export interface PresentedValue {
@@ -580,4 +581,100 @@ export function failureCauseLabel(reason: string | null | undefined): string {
   }
   if (/^[a-z][a-z0-9_]*$/.test(value)) return CAUSE_CODES[value] ?? (value.charAt(0).toUpperCase() + value.slice(1).replace(/_/g, " "));
   return named(value);
+}
+
+// -------------------------------------------------------------------------------------------------------------------
+// System-log sources, collection refusals, finding severities, and backup deviation categories
+// -------------------------------------------------------------------------------------------------------------------
+
+const SYSTEM_LOG_SOURCE_LABELS: Readonly<Record<string, string>> = {
+  cp_messages: "messages", cp_fwd_elg: "fwd.elg", cp_cpd_elg: "cpd.elg", cp_cpwd_elg: "cpwd.elg", cp_fwk_elg: "fwk.elg",
+  cp_mq_mng_elg: "mq_mng.elg", cp_spike_log: "spike log", cp_spike_csv: "spike csv", pan_system: "system", pan_config: "config",
+  cp_sar_daily: "sar (daily)", cp_hcp_report: "HCP report", cp_spike_data: "Spike data", cp_crash_listing: "Crash listing",
+};
+
+export function systemLogSourceLabel(key: string): string {
+  return SYSTEM_LOG_SOURCE_LABELS[key] ?? key;
+}
+
+export interface SystemLogCollectMessage {
+  readonly tone: "ok" | "warn" | "bad";
+  readonly text: string;
+}
+
+export function explainSystemLogRefusalCode(code: string, nextWindowStart?: string | null): string {
+  switch (code) {
+    case "OUTSIDE_JOB_WINDOW": {
+      const next = nextWindowStart ? formatStamp(nextWindowStart.replace(/\[.*\]$/, "")) : null;
+      return next && next !== "UNKNOWN"
+        ? `Refused: outside the job window (next window at ${next})`
+        : "Refused: outside the job window";
+    }
+    case "SYSTEM_LOG_VENDOR_UNSUPPORTED":
+      return "Refused: unsupported vendor (system logs are collected from Check Point and Palo Alto gateways only)";
+    case "SYSTEM_LOG_DISABLED_ON_MANAGEMENT":
+      return "Refused: system-log collection is disabled on management servers";
+    case "DEVICE_NOT_FOUND":
+      return "Refused: device not found";
+    case "BUSINESS_HOURS_CONFIRM_REQUIRED":
+      return "Not started: business hours were not confirmed";
+    default:
+      return `Refused: ${code}`;
+  }
+}
+
+export function describeSystemLogCollectOutcome(
+  outcome: { readonly admitted?: number; readonly deduplicated?: number; readonly refusal_codes?: readonly string[]; readonly next_window_start?: string | null },
+): SystemLogCollectMessage {
+  if ((outcome.admitted ?? 0) > 0) {
+    return { tone: "ok", text: "System-log collection queued as a new job. It starts as soon as a worker is free and reads only data newer than the last stored position." };
+  }
+  if ((outcome.deduplicated ?? 0) > 0) {
+    return { tone: "warn", text: "No new job was created: the request matched a job that already exists. See the job state below." };
+  }
+  const codes = Array.isArray(outcome.refusal_codes) ? outcome.refusal_codes.filter((c): c is string => typeof c === "string") : [];
+  if (codes.length > 0) {
+    return { tone: "bad", text: codes.map((c) => explainSystemLogRefusalCode(c, outcome.next_window_start)).join(" · ") };
+  }
+  return { tone: "bad", text: "System-log collection refused." };
+}
+
+export function describeSystemLogCollectError(err: unknown): SystemLogCollectMessage {
+  const e = err as { readonly status?: number; readonly body?: Record<string, unknown> } | null;
+  const body = (e?.body ?? {}) as Record<string, unknown>;
+  const nextWindow = typeof body.next_window_start === "string" ? body.next_window_start : null;
+  const refusalCodes = Array.isArray(body.refusal_codes)
+    ? body.refusal_codes.filter((c): c is string => typeof c === "string")
+    : [];
+  const code = typeof body.code === "string" ? body.code : typeof body.error === "string" ? body.error : "";
+  const codes = refusalCodes.length > 0 ? refusalCodes : code ? [code] : [];
+  if (codes.length > 0) {
+    return { tone: "bad", text: codes.map((c) => explainSystemLogRefusalCode(c, nextWindow)).join(" · ") };
+  }
+  const reason = typeof body.reason === "string" ? body.reason : "";
+  const status = typeof e?.status === "number" ? e.status : 0;
+  const fallback = code || `request failed${status ? ` (status ${status})` : ""}`;
+  return { tone: "bad", text: reason ? `Refused: ${reason}` : fallback };
+}
+
+export function logFindingSeverityTone(severity: "CRITICAL" | "ATTENTION" | "INFO" | "UNKNOWN"): Tone {
+  switch (severity) {
+    case "CRITICAL": return "bad";
+    case "ATTENTION": return "warn";
+    case "INFO": return "neutral";
+    case "UNKNOWN": return "unknown";
+  }
+}
+
+const BACKUP_CATEGORY_WORDS: Readonly<Record<string, string>> = {
+  interfaces: "Interfaces",
+  routing: "Routing",
+  access_rules: "Access rules",
+  nat: "NAT",
+  admin_access: "Admin access",
+  high_availability: "Cluster / HA",
+};
+
+export function backupCategoryWord(category: string): string {
+  return BACKUP_CATEGORY_WORDS[category] ?? category;
 }

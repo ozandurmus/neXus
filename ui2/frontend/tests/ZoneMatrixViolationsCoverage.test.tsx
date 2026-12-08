@@ -1,10 +1,10 @@
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { headlineProven } from "../src/screens/zonematrix/ViolationsTab";
-import { ageText } from "../src/screens/zonematrix/zoneMatrixSummaryUi";
-import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/screens/zonematrix/zoneMatrixApi";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { headlineProven } from "../src/product-modules/policy/zonematrix/ViolationsTab";
+import { ageText } from "../src/product-modules/policy/zonematrix/zoneMatrixSummaryUi";
+import type { SummaryFinding, SummaryHeadline, SummaryPolicy, ZoneMatrixSummaryResponse } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 
 /** Zone matrix step 4b-2b part 2: Violations and Coverage tabs on the stored summary. Synthetic values only. */
 const HASH = "a".repeat(64);

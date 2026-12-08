@@ -1,4 +1,4 @@
-import { useGate } from "./JobWindow";
+import { useGate } from "./gateContext";
 import { DISABLED_STYLE } from "./disabledStyle";
 import { useState } from "react";
 import type { ReactNode } from "react";

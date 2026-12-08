@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { ThemeProvider } from '@mui/material/styles';
 import { m3Theme } from '../src/theme/m3Theme';
-import { AdminAccountsSection } from '../src/screens/AdminAccountsSection';
+import { AdminAccountsSection } from '../src/product-modules/inventory/AdminAccountsSection';
 
 afterEach(() => vi.unstubAllGlobals());
 

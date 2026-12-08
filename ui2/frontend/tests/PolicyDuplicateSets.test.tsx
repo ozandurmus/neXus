@@ -3,8 +3,8 @@ import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { PRODUCT_NAME } from "../src/brand/product";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PolicyDomainTab } from "../src/screens/PolicyDomainTabs";
-import { DUPLICATE_SET_SENTENCE } from "../src/screens/PolicyDuplicateSets";
+import { PolicyDomainTab } from "../src/product-modules/policy/PolicyDomainTabs";
+import { DUPLICATE_SET_SENTENCE } from "../src/product-modules/policy/PolicyDuplicateSets";
 import type { PolicyInventoryObject, PolicyMetadata, PolicyObjectPage, PolicyTypeState } from "../src/auth/adminApi";
 import type { PolicyDuplicateSet, PolicyDuplicateSetPage } from "../src/auth/adminApiPolicyDuplicates";
 

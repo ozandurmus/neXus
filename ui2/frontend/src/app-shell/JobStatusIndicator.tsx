@@ -2,7 +2,7 @@ import Box from "@mui/material/Box";
 import CircularProgress from "@mui/material/CircularProgress";
 import Tooltip from "@mui/material/Tooltip";
 import { m3 } from "../theme/m3Theme";
-import { jobTypeLabel } from "../jobs/jobTypeLabel";
+import { jobTypeLabel } from "../ui-kit/presenters";
 
 /**
  * The device's latest job as one sentence (`Latest job: Inventory collection completed.`), for the hover text of the

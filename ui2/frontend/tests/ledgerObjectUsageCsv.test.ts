@@ -1,6 +1,6 @@
 import { expect, it } from "vitest";
-import { LEDGER_OBJECT_USAGE_CSV_HEADER, ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "../src/screens/ledgerObjectUsageCsv";
-import { toCsv } from "../src/screens/DeviceShared";
+import { LEDGER_OBJECT_USAGE_CSV_HEADER, ledgerObjectUsageCsv, ledgerObjectUsageFileName } from "../src/product-modules/policy/ledgerObjectUsageCsv";
+import { toCsv } from "../src/ui-kit/csv";
 import type { RuleLedgerDetail, RuleLedgerMember } from "../src/auth/adminApi";
 
 const member = (over: Partial<RuleLedgerMember>): RuleLedgerMember => ({

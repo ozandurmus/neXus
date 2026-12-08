@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
 import type { DeviceSummary } from "../src/auth/adminApi";
-import { DeviceList, InventoryScreen } from "../src/screens/InventoryScreen";
+import { DeviceList, InventoryScreen } from "../src/product-modules/inventory/InventoryScreen";
 
 /**
  * The Devices tree (UI review 2026-10-18, F-18): member rows under a cluster that has no virtual systems, the parent kept

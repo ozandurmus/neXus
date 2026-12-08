@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { SessionContext, type SessionInfo } from "../src/auth/SessionContext";
 import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "../src/auth/adminApi";
-import { ScriptRunsSection } from "../src/screens/ScriptRunsSection";
+import { ScriptRunsSection } from "../src/product-modules/operations/ScriptRunsSection";
 import { m3Theme } from "../src/theme/m3Theme";
 
 const SESSION: SessionInfo = {

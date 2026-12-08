@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { refusalText } from "../src/screens/BackupScreen";
+import { refusalText } from "../src/product-modules/recovery/BackupScreen";
 
 describe("refusalText", () => {
   it("shows the server code and reason of an ApiError", () => {

@@ -3,9 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogFleetFinding, LogFleetFindingsAnswer } from "../src/auth/logFleetFindingsApi";
-import { sourceLabel } from "../src/screens/DeviceLogsPanel";
-import { LogFleetFindingsPanel } from "../src/components/settings/LogFleetFindingsPanel";
-import { downloadText } from "../src/screens/DeviceShared";
+import { sourceLabel } from "../src/product-modules/inventory/DeviceLogsPanel";
+import { LogFleetFindingsPanel } from "../src/app-shell/admin/settings/LogFleetFindingsPanel";
+import { downloadText } from "../src/ui-kit/csv";
 import { m3Theme } from "../src/theme/m3Theme";
 
 /**
@@ -18,7 +18,7 @@ vi.mock("../src/auth/logFleetFindingsApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/logFleetFindingsApi")>();
   return { ...actual, getLogFleetFindings: api.list };
 });
-vi.mock("../src/screens/DeviceShared", async (original) => ({ ...(await original<typeof import("../src/screens/DeviceShared")>()), downloadText: vi.fn() }));
+vi.mock("../src/ui-kit/csv", async (original) => ({ ...(await original<typeof import("../src/ui-kit/csv")>()), downloadText: vi.fn() }));
 vi.mock("../src/auth/adminApi", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../src/auth/adminApi")>();
   return { ...actual, responsesAreMasked: api.masked };

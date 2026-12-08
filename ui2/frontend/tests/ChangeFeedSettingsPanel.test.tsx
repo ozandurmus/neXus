@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { ChangeFeedSettingsPanel } from "../src/components/settings/ChangeFeedSettingsPanel";
+import { ChangeFeedSettingsPanel } from "../src/app-shell/admin/settings/ChangeFeedSettingsPanel";
 
 // Synthetic data only. The panel renders a Timestamp, so the clock is pinned (Date only, timers stay real).
 interface Values { stale_after_hours: number; default_range_hours: number; max_range_days: number; failure_lookback_days: number }

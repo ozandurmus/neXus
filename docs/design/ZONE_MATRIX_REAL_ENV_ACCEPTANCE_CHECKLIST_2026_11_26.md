@@ -153,7 +153,7 @@ Positive reads of `zone-matrix-finding-witness` and `zone-matrix-lookup` require
 
 ### O — Overview attention row (`ZONE_MATRIX_CONTRACT.md` §7.2; `ZM-26`, `ZM-35`, `ZM-36`)
 
-**Engineering-default note (not a PO decision).** The Overview attention-row severity mapping in `ui2/frontend/src/screens/overview/attentionRules.ts` (`critical` / `"Act now"` when `headline.critical_rules > 0`, `serious` / `"Review"` when other rules violate or findings were resolved by a version change in the last 7 days, `unknown` / `"UNKNOWN"` when zero violations are proven but staleness, incomplete coverage or undecided findings remain; never `"warning"`) is an engineering default awaiting Product Owner confirmation (backlog item `zone_matrix_attention_severity_po`), not a frozen contract rule.
+**Engineering-default note (not a PO decision).** The Overview attention-row severity mapping in `ui2/frontend/src/app-shell/Home/attentionRules.ts` (`critical` / `"Act now"` when `headline.critical_rules > 0`, `serious` / `"Review"` when other rules violate or findings were resolved by a version change in the last 7 days, `unknown` / `"UNKNOWN"` when zero violations are proven but staleness, incomplete coverage or undecided findings remain; never `"warning"`) is an engineering default awaiting Product Owner confirmation (backlog item `zone_matrix_attention_severity_po`), not a frozen contract rule.
 
 | Step | Action | Expected observation | Clause | Evidence to record | PASS / FAIL / NOT_RUN |
 |---|---|---|---|---|---|

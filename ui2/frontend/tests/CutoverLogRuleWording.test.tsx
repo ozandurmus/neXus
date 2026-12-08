@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { PRODUCT_NAME } from "../src/brand/product";
-import { FORBIDDEN_PATTERN, coverageText, flagText } from "../src/screens/cutover/cutoverWording";
+import { FORBIDDEN_PATTERN, coverageText, flagText } from "../src/product-modules/policy/cutover/cutoverWording";
 
 describe("LOG_RULE_DISAGREES and LOG_RULE_COMPARISON wording", () => {
   it("words the flag without deciding which side is right", () => {

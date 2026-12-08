@@ -4,8 +4,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { listDevices, listPolicies, runCutoverAssessment } from "../src/auth/adminApi";
 import {
   CUTOVER_FIELDS, CutoverNewAssessment, LOG_RULE_CAPTION, LOG_RULE_NO_OLD_PATH_WARNING, mappingValid,
-} from "../src/screens/cutover/CutoverNewAssessment";
-import { FORBIDDEN_PATTERN } from "../src/screens/cutover/cutoverWording";
+} from "../src/product-modules/policy/cutover/CutoverNewAssessment";
+import { FORBIDDEN_PATTERN } from "../src/product-modules/policy/cutover/cutoverWording";
 
 vi.mock("../src/auth/adminApi", async (original) => ({
   ...(await original<typeof import("../src/auth/adminApi")>()),

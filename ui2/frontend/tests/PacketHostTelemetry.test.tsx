@@ -2,8 +2,8 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { PacketAnalysisScreen } from "../src/screens/PacketAnalysisScreen";
-import { PacketHostTelemetry, packetAlignmentText } from "../src/screens/packetanalysis/PacketHostTelemetry";
+import { PacketAnalysisScreen } from "../src/product-modules/operations/PacketAnalysisScreen";
+import { PacketHostTelemetry, packetAlignmentText } from "../src/product-modules/operations/packetanalysis/PacketHostTelemetry";
 import * as api from "../src/auth/adminApi";
 import type { PacketCaseDetail, PacketCaseList, PacketTelemetry } from "../src/auth/adminApi";
 

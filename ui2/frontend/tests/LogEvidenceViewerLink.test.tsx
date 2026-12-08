@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
-import { JobWindowContext } from "../src/ui-kit/JobWindow";
+import { JobWindowContext } from "../src/app-shell/JobWindow";
 import type { SystemLogChunk, SystemLogSource, SystemLogSources, SystemLogTextPage } from "../src/auth/adminApi";
 
 const mocks = vi.hoisted(() => ({
@@ -22,9 +22,9 @@ vi.mock("../src/auth/adminApi", async (importOriginal) => ({
   listJobs: async () => ({ items: [], total: 0, page: 1, page_size: 1 }),
 }));
 
-import { DeviceLogsPanel } from "../src/screens/DeviceLogsPanel";
-import { LogFindingEvidenceLines } from "../src/screens/LogFindingEvidenceLines";
-import { LogViewerFocusScope } from "../src/screens/LogViewerFocus";
+import { DeviceLogsPanel } from "../src/product-modules/inventory/DeviceLogsPanel";
+import { LogFindingEvidenceLines } from "../src/product-modules/inventory/LogFindingEvidenceLines";
+import { LogViewerFocusScope } from "../src/ui-kit/LogViewerFocus";
 
 // Synthetic data only: FW-TANGO-04 style names and documentation addresses; every page is the masked view.
 const A = "dev-a";

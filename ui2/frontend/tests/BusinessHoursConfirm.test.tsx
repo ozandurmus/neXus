@@ -2,7 +2,7 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { newBusinessHoursAckScope, requestInventoryCollect, runCpFailoverReadiness, setBusinessHoursConfirm, startCpFailover,
   type CpFailoverUnit } from "../src/auth/adminApi";
-import { BusinessHoursConfirmProvider } from "../src/ui-kit/BusinessHoursConfirm";
+import { BusinessHoursConfirmProvider } from "../src/app-shell/BusinessHoursConfirm";
 
 // PO decision 2026-10-20: an administrator's manual device job inside business hours is confirmed, then resubmitted
 // with the acknowledgement header; nothing is admitted before the confirmation.

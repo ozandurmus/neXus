@@ -283,7 +283,7 @@ class CutoverImpactReportTest {
 
     @Test
     void theWordsMatchTheScreensWordsInCutoverWordingTs() throws Exception {
-        Path ts = locate("ui2/frontend/src/screens/cutover/cutoverWording.ts");
+        Path ts = locate("ui2/frontend/src/product-modules/policy/cutover/cutoverWording.ts");
         org.junit.jupiter.api.Assumptions.assumeTrue(ts != null, "the frontend source is not next to this module");
         String source = Files.readString(ts, StandardCharsets.UTF_8);
         for (String sentence : CutoverImpactWording.REASON_SENTENCE.values()) assertTrue(source.contains(sentence), sentence);

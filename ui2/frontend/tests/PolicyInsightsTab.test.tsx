@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { COVER_ACTION_WORDS, INSIGHT_TYPES, INSTALL_CAVEAT, PolicyInsightsTab, packageNumbers, raiseText } from "../src/screens/PolicyInsightsTab";
-import { I7_INSPECTION_SUGGESTION, TYPE_SUGGESTION } from "../src/screens/policyInsightActions";
-import { POLICY_TAB_GROUPS, policyTabFromSlug } from "../src/screens/PolicyScreen";
+import { COVER_ACTION_WORDS, INSIGHT_TYPES, INSTALL_CAVEAT, PolicyInsightsTab, packageNumbers, raiseText } from "../src/product-modules/policy/PolicyInsightsTab";
+import { I7_INSPECTION_SUGGESTION, TYPE_SUGGESTION } from "../src/product-modules/policy/policyInsightActions";
+import { POLICY_TAB_GROUPS, policyTabFromSlug } from "../src/product-modules/policy/PolicyScreen";
 import type { PolicyInsight, PolicyInsightCounts, PolicyInsightDetail, PolicyInsightsPage } from "../src/auth/adminApi";
 
 const counts: PolicyInsightCounts = {

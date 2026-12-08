@@ -1,12 +1,11 @@
 import { useMemo, useState, type ReactNode } from "react";
 import Box from "@mui/material/Box";
 
-import type { ChangeFeedEvent } from "../auth/adminApi";
 import { m3, MONO } from "../theme/m3Theme";
 import { RADIUS, TYPE } from "../theme/tokens";
 import {
   ARROW, logSentence, pairDiffLines, plural, summariseChanges,
-  type FieldChange, type KeyChange, type RefItem, type RefsChange, type Side, type TextSegment,
+  type DiffLine, type FieldChange, type KeyChange, type RefItem, type RefsChange, type Side, type TextSegment,
 } from "./ruleDiffModel";
 import { StatusPill } from "./StatusPill";
 
@@ -31,7 +30,7 @@ import { StatusPill } from "./StatusPill";
  * Any other diff -- and a rule diff the client cannot pair reliably -- is the raw mono block alone, as before.
  * Names are rendered as they arrive: the masked view stays masked because nothing here rewrites a value.
  */
-export function RuleDiff({ lines, readable }: { readonly lines: ChangeFeedEvent["diff"]; readonly readable: boolean }) {
+export function RuleDiff({ lines, readable }: { readonly lines: readonly DiffLine[]; readonly readable: boolean }) {
   const changes = useMemo(() => (readable ? pairDiffLines(lines) : null), [lines, readable]);
   const [raw, setRaw] = useState(false);
   const added = lines.filter((l) => l.op === "+").length, removed = lines.filter((l) => l.op === "-").length;
@@ -61,7 +60,7 @@ export function RuleDiff({ lines, readable }: { readonly lines: ChangeFeedEvent[
 }
 
 /** The exact stored lines in mono: removed lines in the error ink, added lines in the success ink. */
-function RawLines({ lines }: { readonly lines: ChangeFeedEvent["diff"] }) {
+function RawLines({ lines }: { readonly lines: readonly DiffLine[] }) {
   return (
     <Box component="pre" sx={{ m: 0, mt: 0.5, p: 1, fontFamily: MONO, fontSize: TYPE.mono.fontSize, lineHeight: TYPE.mono.lineHeight,
                                bgcolor: m3.scLow, border: `1px solid ${m3.outlineVar}`, borderRadius: `${RADIUS.pill}px`, overflowX: "auto", whiteSpace: "pre" }}>

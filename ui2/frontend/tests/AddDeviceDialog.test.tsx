@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ThemeProvider } from "@mui/material/styles";
 import { m3Theme } from "../src/theme/m3Theme";
-import { AddDeviceDialogTrigger } from "../src/screens/DeviceAddDialog";
+import { AddDeviceDialogTrigger } from "../src/shared-domain/AddDeviceDialog";
 
 function jsonResponse(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });
@@ -860,7 +860,7 @@ describe("Import from manager (review 2026-09-23: the button had no handler)", (
   afterEach(() => vi.unstubAllGlobals());
 
   it("opens the add-device dialog directly in management-server discovery mode", async () => {
-    const { ImportFromManagerTrigger } = await import("../src/screens/DeviceAddDialog");
+    const { ImportFromManagerTrigger } = await import("../src/shared-domain/AddDeviceDialog");
     vi.stubGlobal("fetch", routedFetch({ "/credentials": CREDENTIALS_ROUTE, "/session/status": { body: { csrf_token: "t" } } }));
     render(<ImportFromManagerTrigger />);
     fireEvent.click(screen.getByRole("button", { name: "Import from manager" }));

@@ -1,6 +1,6 @@
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { DeviceLogsPanel, hcpListingReason } from "../src/screens/DeviceLogsPanel";
+import { DeviceLogsPanel, hcpListingReason } from "../src/product-modules/inventory/DeviceLogsPanel";
 import type { SystemLogHcpFile } from "../src/auth/adminApi";
 
 // Synthetic data only. No fixture carries a date that code compares with the clock.

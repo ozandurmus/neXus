@@ -5,7 +5,7 @@ import type { CpFailoverRunDetail, CpFailoverUnit } from "../src/auth/adminApi";
 const api = vi.hoisted(() => ({ incidents: vi.fn(), release: vi.fn() }));
 vi.mock("../src/auth/adminApi", () => ({ resumeCpFailoverReturn: vi.fn(), approveCpFailoverResume: vi.fn(),
   listFailoverIncidents: api.incidents, releaseFailoverIncident: api.release }));
-const { FailoverRunView } = await import("../src/screens/failover/FailoverRunView");
+const { FailoverRunView } = await import("../src/product-modules/operations/failover/FailoverRunView");
 
 afterEach(() => { cleanup(); vi.useRealTimers(); });
 beforeEach(() => { vi.resetAllMocks(); api.release.mockResolvedValue({ incidentRef: "run-opaque", status: "RELEASED" }); });

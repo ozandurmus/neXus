@@ -2,9 +2,9 @@ import { fireEvent, render, screen, waitFor, within } from "@testing-library/rea
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { screenFromSearch } from "../src/App";
-import { ZoneMatrixScreen } from "../src/screens/zonematrix/ZoneMatrixScreen";
-import { moveText, zoneChangeLines } from "../src/screens/zonematrix/VersionsTab";
-import { addressCount, publishCheckText, zoneErrorLines } from "../src/screens/zonematrix/zoneMatrixApi";
+import { ZoneMatrixScreen } from "../src/product-modules/policy/zonematrix/ZoneMatrixScreen";
+import { moveText, zoneChangeLines } from "../src/product-modules/policy/zonematrix/VersionsTab";
+import { addressCount, publishCheckText, zoneErrorLines } from "../src/product-modules/policy/zonematrix/zoneMatrixApi";
 import { activeLeafId, groupOfLeaf } from "../src/app-shell/navModel";
 
 /** Zone matrix delivery step 1 (ZONE_MATRIX_CONTRACT.md sections 3, 7.1, 10.1). Synthetic values only. */

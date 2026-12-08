@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { gapKindLabel } from "../src/ui-kit/presenters";
-import * as DeviceLogsPanel from "../src/screens/DeviceLogsPanel";
+import * as DeviceLogsPanel from "../src/product-modules/inventory/DeviceLogsPanel";
 
 describe("gapKindLabel (device-log gap kinds)", () => {
   it.each([

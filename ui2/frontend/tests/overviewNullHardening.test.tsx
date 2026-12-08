@@ -3,8 +3,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { ChangeFeedPage, CpFailoverSummary, DeviceSummary, LifecycleDevice, LifecycleFleet, OverviewView } from "../src/auth/adminApi";
 import { readableEstate } from "../src/auth/adminApi";
-import { EstateDetails, OverviewScreen, readAges } from "../src/screens/OverviewScreen";
-import { buildAttention, RULES, unreadableOverviewParts, type AttentionInputs, type AttentionRow, type SourceRead } from "../src/screens/overview/attentionRules";
+import { EstateDetails, OverviewScreen, readAges } from "../src/app-shell/Home/OverviewScreen";
+import { buildAttention, RULES, unreadableOverviewParts, type AttentionInputs, type AttentionRow, type SourceRead } from "../src/app-shell/Home/attentionRules";
 import { DisplayModeProvider } from "../src/ui-kit/displayMode";
 
 /**

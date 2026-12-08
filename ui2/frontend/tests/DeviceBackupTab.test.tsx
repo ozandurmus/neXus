@@ -4,8 +4,8 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import { m3Theme } from "../src/theme/m3Theme";
 import { SessionContext } from "../src/auth/SessionContext";
-import { ASA_BACKUP_LABEL, BACKUP_ATTEMPTS_SHOWN, BackupPanel } from "../src/screens/InventoryPanels";
-import { CREDENTIALS_HREF, CREDENTIALS_LABEL, attemptWords, isArchiveManifestComplete } from "../src/screens/backupWords";
+import { ASA_BACKUP_LABEL, BACKUP_ATTEMPTS_SHOWN, BackupPanel } from "../src/product-modules/inventory/InventoryPanels";
+import { CREDENTIALS_HREF, CREDENTIALS_LABEL, attemptWords, isArchiveManifestComplete } from "../src/shared-domain/backupWords";
 import { bytesTitle, formatBytes } from "../src/ui-kit/bytes";
 import type { JobEventView } from "../src/auth/adminApi";
 
