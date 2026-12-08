@@ -7,6 +7,9 @@ import java.util.Optional;
 import java.util.Set;
 
 import jakarta.servlet.http.Cookie;
+
+import com.securityexpert.nexus.ui2.platform.ProductModuleId;
+import com.securityexpert.nexus.ui2.platform.RouteKind;
 import jakarta.servlet.http.HttpServletRequest;
 
 /**
@@ -83,6 +86,11 @@ public final class RouteActionGate {
             return Verdict.refuse(403, Map.of("error", "ACTION_MAPPING_REQUIRED"));
         }
 
+        // Module structure step 3 (contract section 3.3): a DOMAIN route of a business module is refused with
+        // MODULE_ACCESS_DENIED when the actor holds no entitlement to that module. Shell routes and the capability probe
+        // keep the action's own refusal.
+        ProductModuleMapping.Placement placement = ProductModuleMapping.placementOf(routeKeyFor(request.getMethod(), path));
+        ProductModuleId domainModule = placement != null && placement.kind() == RouteKind.DOMAIN ? placement.module() : null;
         GateRequest gateRequest = new GateRequest(
                 request.getMethod(),
                 findSessionCookie(request),
@@ -98,7 +106,8 @@ public final class RouteActionGate {
                                 || ActionRegistry.DATA_SANITIZE_RUN.equals(actionId)
                                 || ActionRegistry.DATA_SANITIZE_REVERT.equals(actionId)
                                 || ActionRegistry.SCRIPT_WRITE.equals(actionId) ? Optional.empty()
-                        : Optional.ofNullable(request.getParameter("target_ref")));
+                        : Optional.ofNullable(request.getParameter("target_ref")),
+                domainModule);
 
         GateOutcome outcome = gateChain.evaluate(gateRequest, Instant.now());
         if (outcome instanceof GateOutcome.Proceed proceed) {
@@ -150,8 +159,14 @@ public final class RouteActionGate {
     }
 
     String actionIdFor(String method, String servletPath) {
-        String exact = actionIdByRoute.get(method + " " + servletPath);
-        if (exact != null) {
+        String key = routeKeyFor(method, servletPath);
+        return key == null ? null : actionIdByRoute.get(key);
+    }
+
+    /** The route key ({@code "METHOD /path"}, wildcards as written in the route maps) the request resolves to, or {@code null}. */
+    String routeKeyFor(String method, String servletPath) {
+        String exact = method + " " + servletPath;
+        if (actionIdByRoute.containsKey(exact)) {
             return exact;
         }
         String[] segments = servletPath.split("/", -1);
@@ -161,8 +176,8 @@ public final class RouteActionGate {
             }
             String[] wildcarded = segments.clone();
             wildcarded[i] = "*";
-            String candidate = actionIdByRoute.get(method + " " + String.join("/", wildcarded));
-            if (candidate != null) {
+            String candidate = method + " " + String.join("/", wildcarded);
+            if (actionIdByRoute.containsKey(candidate)) {
                 return candidate;
             }
         }

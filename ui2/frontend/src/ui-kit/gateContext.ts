@@ -8,6 +8,12 @@ export interface SessionInfo {
   readonly displayName: string;
   readonly roleTokens: readonly string[];
   readonly canReadAdministration?: boolean;
+  /** The business modules the server derived for this session (`entitled_modules`); never computed from a role token. */
+  readonly entitledModules?: readonly string[];
+  /** Shell capability flag: the session may open Reports. */
+  readonly canReadReports?: boolean;
+  /** Shell capability flag: the engineering surfaces are for this session. */
+  readonly canViewEngineeringSurfaces?: boolean;
   readonly permissions: readonly string[];
   readonly onSignOut: () => void;
 }
