@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Alert from "@mui/material/Alert";
 import Box from "@mui/material/Box";
 import Card from "@mui/material/Card";
@@ -69,7 +69,29 @@ export function packetWindowText(window: PacketAnalysisWindow | undefined): stri
 const day = (iso: string) => (iso && iso.length >= 10 ? iso.slice(0, 10) : "UNKNOWN");
 const time = (iso: string | null) => (iso ? iso.replace("T", " ").replace(/\.\d+Z$/, "Z") : "—");
 
-export function PacketAnalysisScreen() {
+/**
+ * The page frame. On its own route: screen root and header. Embedded as a tab of Forensic tools (module structure step 8d)
+ * the page already carries the title, so only the contract sentence stays, as the one calm line above the tool.
+ * (A local copy of `ToolFrame`: this file is owned by another code module and may not import the operations one.)
+ */
+function ToolFrame({ embedded, title, subtitle, children }: { readonly embedded: boolean; readonly title: string; readonly subtitle: string; readonly children: ReactNode }) {
+  if (embedded) {
+    return (
+      <Box sx={{ display: "flex", flexDirection: "column", gap: 3, minWidth: 0 }}>
+        <Typography variant="body2" data-testid="tool-contract" sx={{ color: m3.onSurfaceVar, overflowWrap: "anywhere" }}>{subtitle}</Typography>
+        {children}
+      </Box>
+    );
+  }
+  return (
+    <ScreenRoot screenType="tool">
+      <ScreenHeader title={title} subtitle={subtitle} />
+      {children}
+    </ScreenRoot>
+  );
+}
+
+export function PacketAnalysisScreen({ embedded = false }: { readonly embedded?: boolean } = {}) {
   const [list, setList] = useState<PacketCaseList | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
   const [detail, setDetail] = useState<PacketCaseDetail | null>(null);
@@ -148,9 +170,8 @@ export function PacketAnalysisScreen() {
   };
 
   return (
-    <ScreenRoot screenType="tool">
-      {/* Tool page (UI review 2026-10-18 §3, roadmap 3.3): the contract in two sentences -- what it does, what it never does. */}
-      <ScreenHeader title="Packet analysis" subtitle={packetContract(limits?.retention_days ?? 7)} />
+    // Tool page (UI review 2026-10-18 §3, roadmap 3.3): the contract in two sentences -- what it does, what it never does.
+    <ToolFrame embedded={embedded} title="Packet analysis" subtitle={packetContract(limits?.retention_days ?? 7)}>
       {error && <Alert severity="error">{error}</Alert>}
       {notice && <Alert severity="success">{notice}</Alert>}
       {!list && !error && <Typography role="status">Loading cases…</Typography>}
@@ -247,7 +268,7 @@ export function PacketAnalysisScreen() {
       )}
 
       {report && <ResultView report={report} />}
-    </ScreenRoot>
+    </ToolFrame>
   );
 }
 

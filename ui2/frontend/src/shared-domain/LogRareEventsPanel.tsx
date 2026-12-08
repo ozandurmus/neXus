@@ -13,19 +13,19 @@ import Typography from "@mui/material/Typography";
 
 import {
   getLogRareTemplate, getLogRareTemplates, responsesAreMasked, type LogRareAnswer, type LogRareTemplate, type LogRareTemplateDetail,
-} from "../../../auth/adminApi";
-import { systemLogSourceLabel as sourceLabel } from "../../../ui-kit/presenters";
-import { downloadText } from "../../../ui-kit/csv";
+} from "../auth/adminApi";
+import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
+import { downloadText } from "../ui-kit/csv";
 import { LogTemplateExamples } from "./LogTemplateExamples";
 import { exportTitle, rareEventsCsv, rareEventsFileName } from "./logFindingsCsv";
 import {
   devicesLine, evidenceAge, firstSeenWord, moreWord, scoreWord, stateTone, stateWord, trendTone, trendWord,
 } from "./logRareEventsModel";
-import { M3Button, StatusChip } from "../../../ui-kit/M3Widgets";
-import { describeApiError } from "../../../ui-kit/apiErrorText";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/States";
-import { useFetchOnMount } from "../../../ui-kit/useFetchOnMount";
-import { MONO, m3 } from "../../../theme/m3Theme";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { MONO, m3 } from "../theme/m3Theme";
 
 const DAY_CHOICES = [1, 3, 7, 14, 28] as const;
 

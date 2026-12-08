@@ -4,7 +4,7 @@ import { ThemeProvider } from "@mui/material/styles";
 
 import type { LogFleetFinding, LogFleetFindingsAnswer } from "../src/auth/logFleetFindingsApi";
 import { sourceLabel } from "../src/product-modules/inventory/DeviceLogsPanel";
-import { LogFleetFindingsPanel } from "../src/app-shell/admin/settings/LogFleetFindingsPanel";
+import { LogFleetFindingsPanel } from "../src/shared-domain/LogFleetFindingsPanel";
 import { downloadText } from "../src/ui-kit/csv";
 import { m3Theme } from "../src/theme/m3Theme";
 

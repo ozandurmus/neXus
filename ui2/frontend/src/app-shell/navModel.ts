@@ -436,21 +436,8 @@ export function subContextItemsFor(
   session: NavSessionGrants | null | undefined,
 ): readonly SubContextItem[] {
   switch (railItemId) {
-    // `changes` (Changes and install) is one screen with three in-page tabs since step 8b: no secondary bar.
-    case "operations-diagnostics":
-      return [
-        { id: "diagnostics", label: "Diagnostics", href: "/m/operations/diagnostics", leafId: "diagnostics" },
-        { id: "support-bundles", label: "Support bundles", href: "/m/operations/diagnostics?tab=support-bundles", leafId: "support-bundles" },
-      ];
-    case "operations-forensics": {
-      const items: SubContextItem[] = [
-        { id: "packet-analysis", label: "Packet analysis", href: "/m/operations/forensics", leafId: "packet-analysis" },
-      ];
-      if (sanitizerPermitted(session)) {
-        items.push({ id: "sanitizer", label: "Data sanitizer", href: "/m/operations/forensics?tab=sanitizer", leafId: "sanitizer" });
-      }
-      return items.length > 1 ? items : [];
-    }
+    // `changes` (Changes and install) is one screen with three in-page tabs since step 8b; Diagnostics and
+    // Forensic tools are tabbed pages since step 8d: no secondary bar for them.
     case "admin-collection":
       return [
         { id: "scheduled-jobs", label: "Scheduled jobs", href: "/admin/collection", leafId: "admin-scheduled-jobs" },

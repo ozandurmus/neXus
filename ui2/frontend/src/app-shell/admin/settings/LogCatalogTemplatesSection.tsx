@@ -17,7 +17,7 @@ import {
   type LogTemplateReclassifyRequest,
 } from "../../../auth/adminApi";
 import { systemLogSourceLabel as sourceLabel } from "../../../ui-kit/presenters";
-import { LogCatalogTemplateExample } from "./LogTemplateExamples";
+import { LogCatalogTemplateExample } from "../../../shared-domain/LogTemplateExamples";
 import { M3Button, StatusChip } from "../../../ui-kit/M3Widgets";
 import { StatePanel } from "../../../ui-kit/States";
 import { MONO, m3 } from "../../../theme/m3Theme";

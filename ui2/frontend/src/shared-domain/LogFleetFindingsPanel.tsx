@@ -11,17 +11,17 @@ import TableRow from "@mui/material/TableRow";
 import TextField from "@mui/material/TextField";
 import Typography from "@mui/material/Typography";
 
-import { responsesAreMasked } from "../../../auth/adminApi";
-import { getLogFleetFindings, type LogFleetFinding, type LogFleetFindingsAnswer } from "../../../auth/logFleetFindingsApi";
-import { systemLogSourceLabel as sourceLabel } from "../../../ui-kit/presenters";
-import { downloadText } from "../../../ui-kit/csv";
+import { responsesAreMasked } from "../auth/adminApi";
+import { getLogFleetFindings, type LogFleetFinding, type LogFleetFindingsAnswer } from "../auth/logFleetFindingsApi";
+import { systemLogSourceLabel as sourceLabel } from "../ui-kit/presenters";
+import { downloadText } from "../ui-kit/csv";
 import { exportTitle, fleetFindingsCsv, fleetFindingsFileName } from "./logFindingsCsv";
 import { evidenceAge, scoreWord, stateTone, stateWord } from "./logRareEventsModel";
-import { M3Button, StatusChip } from "../../../ui-kit/M3Widgets";
-import { describeApiError } from "../../../ui-kit/apiErrorText";
-import { RestrictedPanel, StatePanel, isRestricted } from "../../../ui-kit/States";
-import { useFetchOnMount } from "../../../ui-kit/useFetchOnMount";
-import { MONO, m3 } from "../../../theme/m3Theme";
+import { M3Button, StatusChip } from "../ui-kit/M3Widgets";
+import { describeApiError } from "../ui-kit/apiErrorText";
+import { RestrictedPanel, StatePanel, isRestricted } from "../ui-kit/States";
+import { useFetchOnMount } from "../ui-kit/useFetchOnMount";
+import { MONO, m3 } from "../theme/m3Theme";
 
 const VENDOR_WORDS: Record<string, string> = { check_point: "Check Point", palo_alto: "Palo Alto" };
 
