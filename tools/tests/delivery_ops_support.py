@@ -34,6 +34,8 @@ class OpsEnv:
             "NEXUS_OPS_STATE": str(self.state),
             "NEXUS_OPS_CODO": str(self.codo),
             "NEXUS_OPS_REPO": str(self.repo),
+            "NEXUS_RUNNER_CHECKOUT": str(tmp / "no-runner-checkout"),   # watch-check never inspects or fetches a real checkout
+            "NEXUS_WATCH_FETCH": "0",
             "NEXUS_FLAKY_ALLOWLIST": str(tmp / "allowlist.txt"),
             "NEXUS_FLAKY_LOG": str(tmp / "flaky.log"),
             "NEXUS_JT_TMP": str(tmp),

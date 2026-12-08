@@ -175,8 +175,13 @@ finish_batch() {
     # State sync used to queue a Sonnet lane here after every 2 shipped batches (13 lanes/day, 18 % of all lane starts on
     # 2026-11-24). The records are now folded deterministically from what merged (a later lane); until then this is a no-op.
     record_fold_hook "${names[*]}"
-    # A shipped change to the runner scripts takes effect once no batch is in flight (self_update_if_idle).
-    git -C "$REPO" diff --name-only "batch/$ID~1" "batch/$ID" 2>/dev/null | grep -q '^tools/delivery/ops/' && SELF_UPDATE=1
+    # A shipped change to any pipeline file takes effect once no batch is in flight (self_update_if_idle): a change under
+    # tools/delivery/ops/ also re-executes the runner (SELF_UPDATE=1); any other tools/delivery/ or requirements*.txt
+    # change only moves the runner checkout (SELF_UPDATE=2). Failure class 42: a lane_harness.py change shipped at 08:49
+    # on 2026-12-08 but the runner kept running the old copy for 40+ minutes.
+    changed=$(git -C "$REPO" diff --name-only "batch/$ID~1" "batch/$ID" 2>/dev/null)
+    if printf '%s\n' "$changed" | grep -q '^tools/delivery/ops/'; then SELF_UPDATE=1
+    elif [ "$SELF_UPDATE" != 1 ] && printf '%s\n' "$changed" | grep -Eq '^(tools/delivery/|requirements[^/]*\.txt$)'; then SELF_UPDATE=2; fi
     rm -rf "$D"; return 0
   fi
   # Back into the queue (mv keeps the mtime, so the order holds); the decisions below annotate or move them there.
@@ -683,10 +688,11 @@ infra=0; SELF_UPDATE=0
 runner_checkout() { git -C "$OPS_DIR" rev-parse --show-toplevel 2>/dev/null; }
 # runner_reexec: replace this process with the new script (a function so tests can stub it).
 runner_reexec() { exec /bin/bash "$SHIP_SELF" "$BATCH0"; }
-# self_update_if_idle: after a SHIPPED batch touched tools/delivery/ops/, update the runner checkout to origin/main and
-# re-exec, but only when no batch is in flight (a re-exec never orphans a ship in progress). Same with or without AGY_ONLY.
+# self_update_if_idle: after a SHIPPED batch touched tools/delivery/, update the runner checkout to origin/main, but only
+# when no batch is in flight (a re-exec never orphans a ship in progress). SELF_UPDATE=1 (the ops scripts changed) then
+# re-executes; SELF_UPDATE=2 (other pipeline files only) keeps the running scripts. Same with or without AGY_ONLY.
 self_update_if_idle() {
-  [ "$SELF_UPDATE" = 1 ] || return 0
+  [ "$SELF_UPDATE" = 1 ] || [ "$SELF_UPDATE" = 2 ] || return 0
   [ "$(ls -d "$SQ"/inflight/*/ 2>/dev/null | wc -l | tr -d ' ')" -eq 0 ] || return 0
   local co; co=$(runner_checkout) || return 0
   [ -n "$co" ] || return 0
@@ -701,7 +707,8 @@ self_update_if_idle() {
   for d in ${ro[@]+"${ro[@]}"}; do [ -d "$d" ] && chmod -R a-w "$d" 2>/dev/null; done
   chmod -R a-w "$co/tools/delivery/ops" 2>/dev/null
   if [ "$rc" -eq 0 ]; then
-    SELF_UPDATE=0; log "runner checkout updated to origin/main -> re-executing"; runner_reexec
+    if [ "$SELF_UPDATE" = 1 ]; then SELF_UPDATE=0; log "runner checkout updated to origin/main -> re-executing"; runner_reexec
+    else SELF_UPDATE=0; log "runner checkout updated to origin/main (ops scripts unchanged, no re-exec)"; fi
   else
     line=$(printf '%s' "$err" | head -n 1 | sed -E -e "s#$co/##g" -e "s#(^|[ (\"'])/[^ )\"']+#\\1<path>#g" | cut -c1-300)
     log "ALERT runner checkout update failed ($line); keeping the running scripts"; SELF_UPDATE=0
