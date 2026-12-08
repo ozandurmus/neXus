@@ -12,6 +12,7 @@ const base: PolicyProposalResponse = { vendor: "CP", supported: true, packageVer
 it("headlines follow packageVerdict and label only", () => {
   expect(proposalHeadline(base)).toBe("No behaviour change");
   expect(proposalHeadline({ ...base, label: "verdict-safe, inspection changes" })).toBe(INSPECTION_HEADLINE);
+  expect(proposalHeadline({ ...base, packageVerdict: "CHANGES", label: "verdict-safe, inspection changes" })).toBe(INSPECTION_HEADLINE);
   expect(proposalHeadline({ ...base, label: null })).toBe("UNKNOWN");
   expect(proposalHeadline({ ...base, packageVerdict: "NOT_PROVEN", label: null })).toBe(NOT_PROVEN_HEADLINE);
   expect(proposalHeadline({ ...base, packageVerdict: "CHANGES", label: null })).toBe(CHANGES_HEADLINE);

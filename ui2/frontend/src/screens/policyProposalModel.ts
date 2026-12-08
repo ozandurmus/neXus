@@ -1,5 +1,8 @@
-import type { PolicyProposalResponse, ProposalMerge, ProposalRuleRef, ProposalSectionOrder, ProposalSectionRef, ProposalStep } from "../auth/adminApi";
-import { DIFFERING_CELL_WORDS, REORDER_RESULT_WORDS, type ChangeEffect, type ChangeItem } from "./policyInsightActions";
+import type { PolicyInsight, PolicyProposalResponse, ProposalCrossedProof, ProposalMerge, ProposalRuleRef, ProposalSectionOrder, ProposalSectionRef, ProposalStep } from "../auth/adminApi";
+import {
+  CROSSED_REASON_WORDS, DIFFERING_CELL_WORDS, POLICY_WARNING_WORDS, REORDER_CAVEAT, REORDER_RESULT_WORDS, mergeCaveat, primaryRuleRef,
+  type BasketEffect, type BasketItem, type ChangeEffect, type ChangeItem, type PolicyWarningCode,
+} from "./policyInsightActions";
 
 /**
  * Policy Insights reorder proposal (design section 8 items 4 and 6, decision record Q2/Q3/Q7/Q9). Words only: the claim
@@ -124,7 +127,7 @@ export function proposalHeadline(resp: PolicyProposalResponse): string {
       if (resp.label === "verdict-safe, inspection changes") return INSPECTION_HEADLINE;
       return "UNKNOWN";
     case "NOT_PROVEN": return NOT_PROVEN_HEADLINE;
-    case "CHANGES": return CHANGES_HEADLINE;
+    case "CHANGES": return resp.label === "verdict-safe, inspection changes" ? INSPECTION_HEADLINE : CHANGES_HEADLINE;
     case "NO_MOVES": return (resp.emptyReason && EMPTY_REASON_WORDS[resp.emptyReason]) || "No moves proposed: UNKNOWN reason.";
     default: return "UNKNOWN";
   }
@@ -169,8 +172,21 @@ export function mergeEmptySentence(resp: PolicyProposalResponse): string | null 
   return resp.mergesBudgetStopped === false && resp.mergesAccepted === 0 ? NO_MERGE_OFFERED : "UNKNOWN";
 }
 
-export const crossedRefs = (step: ProposalStep): ProposalRuleRef[] => Array.isArray(step.crossedRules) ? step.crossedRules : [];
-export const crossedCount = (step: ProposalStep) => Array.isArray(step.crossedRules) ? step.crossedRules.length : typeof step.crossedRules === "number" ? step.crossedRules : 0;
+export const MAX_PREVIEW_SUBJECTS = 100;
+export type CrossedDisplayItem = ProposalRuleRef & { reason?: string; crossedReason?: string; inspectionChanges?: boolean };
+export const crossedRefs = (step: ProposalStep): CrossedDisplayItem[] =>
+  Array.isArray(step.crossedProof) ? (step.crossedProof as ProposalCrossedProof[]) : Array.isArray(step.crossedRules) ? step.crossedRules : [];
+export const crossedCount = (step: ProposalStep) =>
+  typeof step.crossedRules === "number" ? step.crossedRules
+    : Array.isArray(step.crossedRules) ? step.crossedRules.length
+      : Array.isArray(step.crossedProof) ? step.crossedProof.length + (typeof step.moreCrossed === "number" ? step.moreCrossed : 0) : 0;
+export const crossedReasonWord = (entry: { reason?: string; crossedReason?: string }): string | null => {
+  const raw = entry.crossedReason ?? entry.reason;
+  if (!raw) return null;
+  return CROSSED_REASON_WORDS[raw] ?? "UNKNOWN";
+};
+export const moreCrossedNote = (step: ProposalStep): string | null =>
+  typeof step.moreCrossed === "number" && step.moreCrossed > 0 ? `+${n(step.moreCrossed)} more` : null;
 
 export function stepSentence(step: ProposalStep): string {
   const base = `Move ${refText(step.subject)} above ${refText(step.above)}`;
@@ -210,7 +226,11 @@ export function orderRows(section: ProposalSectionOrder, nameById: ReadonlyMap<s
 export function namesById(resp: PolicyProposalResponse): Map<string, string> {
   const out = new Map<string, string>();
   const add = (ref: ProposalRuleRef | null | undefined) => { if (ref?.ruleId) out.set(ref.ruleId, `#${ref.ruleNumber || "?"} ${ref.ruleName || "UNKNOWN"}`); };
-  for (const s of resp.steps ?? []) { add(s.subject); add(s.above); if (Array.isArray(s.crossedRules)) s.crossedRules.forEach(add); }
+  for (const s of resp.steps ?? []) {
+    add(s.subject); add(s.above);
+    if (Array.isArray(s.crossedRules)) s.crossedRules.forEach(add);
+    if (Array.isArray(s.crossedProof)) s.crossedProof.forEach(add);
+  }
   for (const m of resp.merges ?? []) { add(m.surviving); add(m.merged); }
   return out;
 }
@@ -236,3 +256,142 @@ export function proposalChangeItems(resp: PolicyProposalResponse, snapshotAt: st
 /** Ids of rules an ACCEPTED merge folded into a surviving rule: the only rules the order view may show as merged away. */
 export const mergedAwayIds = (resp: PolicyProposalResponse): Set<string> =>
   new Set((resp.merges ?? []).filter(m => m.accepted && m.merged?.ruleId).map(m => m.merged!.ruleId));
+
+/**
+ * Default pre-ticked subset when opening the Reorder & merge queue (§2.2 row 6):
+ * proven no-behaviour-change I7 moves (`SAFE`) and proven I5 adjacent merges (`MERGE_CANDIDATE`), in stored order.
+ */
+export function defaultSubsetSelection(allInsights: readonly PolicyInsight[]): { moveRuleIds: string[]; mergeSurvivingRuleIds: string[] } {
+  const moveRuleIds: string[] = [];
+  const mergeSurvivingRuleIds: string[] = [];
+  const seenMoves = new Set<string>();
+  const seenMerges = new Set<string>();
+  for (const insight of allInsights) {
+    if (insight.evidenceGrade !== "PROVEN") continue;
+    const sub = primaryRuleRef(insight);
+    if (!sub?.ruleId) continue;
+    if (insight.insightType === "I7" && insight.counter?.reorderResult === "SAFE" && !seenMoves.has(sub.ruleId)) {
+      seenMoves.add(sub.ruleId);
+      moveRuleIds.push(sub.ruleId);
+    } else if (insight.insightType === "I5" && insight.counter?.mergeResult === "MERGE_CANDIDATE" && !seenMerges.has(sub.ruleId)) {
+      seenMerges.add(sub.ruleId);
+      mergeSurvivingRuleIds.push(sub.ruleId);
+    }
+  }
+  return { moveRuleIds, mergeSurvivingRuleIds };
+}
+
+/**
+ * Orders the operator's ticked `selectedMoves` and `selectedMerges` sets according to stored package candidate order
+ * so stacked preview evaluation (`PolicyProposal` + `PolicyProposalMerges`) is deterministic regardless of click sequence.
+ */
+export function orderedSubsetIds(
+  allInsights: readonly PolicyInsight[],
+  selectedMoves: ReadonlySet<string>,
+  selectedMerges: ReadonlySet<string>,
+): { moveRuleIds: string[]; mergeSurvivingRuleIds: string[] } {
+  const moveRuleIds: string[] = [];
+  const mergeSurvivingRuleIds: string[] = [];
+  const placedMoves = new Set<string>();
+  const placedMerges = new Set<string>();
+
+  for (const insight of allInsights) {
+    const sub = primaryRuleRef(insight);
+    if (!sub?.ruleId) continue;
+    if ((insight.insightType === "I7" || insight.insightType === "I4") && selectedMoves.has(sub.ruleId) && !placedMoves.has(sub.ruleId)) {
+      placedMoves.add(sub.ruleId);
+      moveRuleIds.push(sub.ruleId);
+    }
+    if (insight.insightType === "I5" && selectedMerges.has(sub.ruleId) && !placedMerges.has(sub.ruleId)) {
+      placedMerges.add(sub.ruleId);
+      mergeSurvivingRuleIds.push(sub.ruleId);
+    }
+  }
+  for (const id of selectedMoves) {
+    if (!placedMoves.has(id)) { placedMoves.add(id); moveRuleIds.push(id); }
+  }
+  for (const id of selectedMerges) {
+    if (!placedMerges.has(id)) { placedMerges.add(id); mergeSurvivingRuleIds.push(id); }
+  }
+  return { moveRuleIds, mergeSurvivingRuleIds };
+}
+
+/**
+ * Builds Proposal Basket items (`BasketItem[]`) from the ACCEPTED steps and merges of a recomputed stacked preview response.
+ * Uses the recomputed stacked target `above` and behavioural effect; generates zero vendor command text.
+ */
+export function proposalBasketItems(
+  resp: PolicyProposalResponse,
+  snapshotAt: string | null | undefined,
+  vendor?: string | null,
+  now: Date = new Date(),
+): BasketItem[] {
+  const addedAt = now.toISOString();
+  const snap = snapshotAt ?? resp.collectedAt ?? null;
+  const moveItems = (resp.steps ?? []).filter(s => s.accepted && s.subject?.ruleId).map((s): BasketItem => {
+    const sub = s.subject!;
+    const above = s.above;
+    const isInspection = s.result === "SAFE_INSPECTION_CHANGES" || s.inspectionChanges === true;
+    const effect: BasketEffect = isInspection ? "Verdict-safe, inspection changes" : "No behaviour change";
+    const warnings: PolicyWarningCode[] = isInspection ? ["INSPECTION_PROFILE_OR_LOG_CHANGES"] : [];
+    return {
+      ruleKey: sub.ruleId,
+      ruleId: sub.ruleId,
+      ruleNumber: sub.ruleNumber || 0,
+      ruleName: sub.ruleName || "UNKNOWN",
+      sectionName: s.entersSection?.sectionName ?? s.leavesSection?.sectionName ?? null,
+      insightId: `preview:move:${sub.ruleId}:${above?.ruleId ?? ""}`,
+      insightType: "I7",
+      findingQueue: "reorder",
+      evidenceGrade: "PROVEN",
+      optionKind: "REORDER_RULE",
+      targetRuleKey: above?.ruleId ?? null,
+      targetRuleLabel: above ? (above.ruleNumber > 0 ? `#${above.ruleNumber} ${above.ruleName}` : above.ruleName) : null,
+      differingCell: null,
+      effect,
+      policyWarnings: warnings,
+      warningText: warnings.map(w => POLICY_WARNING_WORDS[w]).join(" "),
+      caveat: resp.caveat ?? REORDER_CAVEAT,
+      decisionReason: "",
+      plan: stepSentence(s),
+      snapshotAt: snap,
+      addedAt,
+      alsoInsightIds: [],
+      alsoInsightTypes: [],
+      replaceNotice: null,
+    };
+  });
+
+  const mergeItems = (resp.merges ?? []).filter(m => m.accepted && m.surviving?.ruleId && m.merged?.ruleId).map((m): BasketItem => {
+    const surv = m.surviving!;
+    const mrg = m.merged!;
+    return {
+      ruleKey: surv.ruleId,
+      ruleId: surv.ruleId,
+      ruleNumber: surv.ruleNumber || 0,
+      ruleName: surv.ruleName || "UNKNOWN",
+      sectionName: null,
+      insightId: `preview:merge:${surv.ruleId}:${mrg.ruleId}`,
+      insightType: "I5",
+      findingQueue: "reorder",
+      evidenceGrade: "PROVEN",
+      optionKind: "MERGE_RULES",
+      targetRuleKey: mrg.ruleId,
+      targetRuleLabel: mrg.ruleNumber > 0 ? `#${mrg.ruleNumber} ${mrg.ruleName}` : mrg.ruleName,
+      differingCell: m.differingCell ?? null,
+      effect: "No behaviour change",
+      policyWarnings: [],
+      warningText: "",
+      caveat: mergeCaveat(vendor ?? undefined),
+      decisionReason: "",
+      plan: mergeSentence(m),
+      snapshotAt: snap,
+      addedAt,
+      alsoInsightIds: [],
+      alsoInsightTypes: [],
+      replaceNotice: null,
+    };
+  });
+
+  return [...moveItems, ...mergeItems];
+}

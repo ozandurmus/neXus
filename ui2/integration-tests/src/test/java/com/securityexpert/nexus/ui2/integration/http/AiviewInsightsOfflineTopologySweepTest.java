@@ -107,6 +107,7 @@ class AiviewInsightsOfflineTopologySweepTest {
     private static final String INSIGHTS = "GET /api/v2/policy/policies/{id}/insights";
     private static final String INSIGHT = "GET /api/v2/policy/policies/{id}/insight";
     private static final String PROPOSAL = "GET /api/v2/policy/policies/{id}/proposal";
+    private static final String PROPOSAL_PREVIEW = "POST /api/v2/policy/policies/{id}/proposals/preview";
     private static final String OFFLINE_LIST = "GET /api/v2/policy/policies/{id}/offline-analyses";
     private static final String OFFLINE_ONE = "GET /api/v2/policy/offline-analyses/{id}";
     private static final String VALIDATION = "GET /api/v2/path-analysis/validate/{validationId}";
@@ -125,6 +126,7 @@ class AiviewInsightsOfflineTopologySweepTest {
     private static final String INSIGHT_CP_I8 = INSIGHT + " [Check Point I8]";
     private static final String INSIGHT_CP_I9 = INSIGHT + " [Check Point I9]";
     private static final String INSIGHT_PAN_I8 = INSIGHT + " [Palo Alto I8]";
+    private static final String PROPOSAL_PREVIEW_PAN = PROPOSAL_PREVIEW + " [Palo Alto package]";
 
     private static final List<String> COVERED = List.of(INSIGHTS, INSIGHT, PROPOSAL, OFFLINE_LIST, OFFLINE_ONE, VALIDATION, OVERRIDES,
             SOURCES, HCP, SPIKE, SANITIZE_JOBS);
@@ -855,6 +857,29 @@ class AiviewInsightsOfflineTopologySweepTest {
         return new Resp(response.statusCode(), new String(response.body(), StandardCharsets.UTF_8));
     }
 
+    private static Resp postJson(String target, String cookie, String csrf, Object payload) throws Exception {
+        String origin = "http://127.0.0.1:" + port;
+        var request = HttpRequest.newBuilder(URI.create(origin + target))
+                .timeout(REQUEST_TIMEOUT)
+                .header("Accept", "application/json, text/plain, */*")
+                .header("Content-Type", "application/json")
+                .header("Origin", origin)
+                .header("X-CSRF-Token", csrf);
+        if (cookie != null) request.header("Cookie", "ui2_session=" + cookie);
+        HttpResponse<byte[]> response = HTTP.send(
+                request.POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(payload))).build(),
+                HttpResponse.BodyHandlers.ofByteArray());
+        return new Resp(response.statusCode(), new String(response.body(), StandardCharsets.UTF_8));
+    }
+
+    private static String csrfToken(String cookie) throws Exception {
+        Resp status = get("/session/status", cookie);
+        assertEquals(200, status.status(), "aiview /session/status");
+        String csrf = tree(status).path("csrf_token").asText("");
+        assertFalse(csrf.isBlank(), "csrf_token present");
+        return csrf;
+    }
+
     private static String login() throws Exception {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/login"))
                 .timeout(REQUEST_TIMEOUT).header("Content-Type", "application/json")
@@ -986,6 +1011,30 @@ class AiviewInsightsOfflineTopologySweepTest {
                     "a planted Palo Alto name reached aiview through /proposal");
         }
         assertEquals(Map.of(), count(panBody, e.raw()), "no planted raw value (rule, device group, zone, address) survives");
+
+        // Part R lane R-3: POST /api/v2/policy/policies/{id}/proposals/preview for both Check Point and Palo Alto packages.
+        String csrf = csrfToken(cookie);
+        String cpMoveRuleId = proposal.path("steps").get(0).path("subject").path("ruleId").asText();
+        responses.put(PROPOSAL_PREVIEW, postJson(policy + "/proposals/preview", cookie, csrf, Map.of(
+                "moveRuleIds", List.of(cpMoveRuleId, e.ruleOne(), e.cpA().hostname()),
+                "mergeSurvivingRuleIds", List.of(e.cpA().address()),
+                "acrossSections", false,
+                "days", 180)));
+        assertEquals(200, responses.get(PROPOSAL_PREVIEW).status(), PROPOSAL_PREVIEW);
+        JsonNode cpPreview = tree(responses.get(PROPOSAL_PREVIEW));
+        assertTrue(cpPreview.path("supported").asBoolean() && cpPreview.path("accepted").asInt() >= 1,
+                "Check Point subset preview accepts the seeded move");
+
+        responses.put(PROPOSAL_PREVIEW_PAN, postJson(
+                "/api/v2/policy/policies/" + url(e.panPackage().policyId()) + "/proposals/preview", cookie, csrf, Map.of(
+                        "moveRuleIds", List.of(ids.get("panMovedRuleId"), pan.ruleSpecific(), e.pan().hostname()),
+                        "mergeSurvivingRuleIds", List.of(),
+                        "acrossSections", false,
+                        "days", 180)));
+        assertEquals(200, responses.get(PROPOSAL_PREVIEW_PAN).status(), PROPOSAL_PREVIEW_PAN);
+        JsonNode panPreview = tree(responses.get(PROPOSAL_PREVIEW_PAN));
+        assertTrue(panPreview.path("supported").asBoolean() && panPreview.path("accepted").asInt() >= 1,
+                "Palo Alto subset preview accepts the seeded move");
 
         targets.put(OFFLINE_LIST, policy + "/offline-analyses");
         responses.put(OFFLINE_LIST, get(targets.get(OFFLINE_LIST), cookie));
