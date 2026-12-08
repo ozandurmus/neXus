@@ -60,11 +60,16 @@ class JooqSystemLogSettingsRepositoryTest {
         Field<Long> spikeCap = DSL.field(DSL.name("spike_data_cap_bytes"), Long.class);
         Field<Integer> ledger = DSL.field(DSL.name("ledger_retention_days"), Integer.class);
         Field<Boolean> spike = DSL.field(DSL.name("spike_data_enabled"), Boolean.class);
+        Field<Integer> healthCpu = DSL.field(DSL.name("health_cpu_p95_threshold_percent"), Integer.class);
+        Field<Integer> healthDays = DSL.field(DSL.name("health_cpu_days_critical"), Integer.class);
+        Field<Integer> healthRestarts = DSL.field(DSL.name("health_restarts_per_hour_attention"), Integer.class);
         Field<OffsetDateTime> at = DSL.field(DSL.name("updated_at"), OffsetDateTime.class);
         Field<String> updatedBy = DSL.field(DSL.name("updated_by"), String.class);
         var create = DSL.using(SQLDialect.POSTGRES);
-        var result = create.newResult(raw, mds, cap, hcp, spikeDays, spikeCap, ledger, spike, at, updatedBy);
-        var row = create.newRecord(raw, mds, cap, hcp, spikeDays, spikeCap, ledger, spike, at, updatedBy);
+        var result = create.newResult(raw, mds, cap, hcp, spikeDays, spikeCap, ledger, spike, healthCpu, healthDays,
+                healthRestarts, at, updatedBy);
+        var row = create.newRecord(raw, mds, cap, hcp, spikeDays, spikeCap, ledger, spike, healthCpu, healthDays,
+                healthRestarts, at, updatedBy);
         row.set(raw, s.rawRetentionDays());
         row.set(mds, s.includeManagementServers());
         row.set(cap, s.deviceCapBytes());
@@ -73,6 +78,9 @@ class JooqSystemLogSettingsRepositoryTest {
         row.set(spikeCap, s.spikeDataCapBytes());
         row.set(ledger, s.ledgerRetentionDays());
         row.set(spike, s.spikeDataEnabled());
+        row.set(healthCpu, s.healthCpuP95ThresholdPercent());
+        row.set(healthDays, s.healthCpuDaysCritical());
+        row.set(healthRestarts, s.healthRestartsPerHourAttention());
         row.set(at, OffsetDateTime.parse("2026-10-20T09:00:00Z"));
         row.set(updatedBy, by);
         result.add(row);
@@ -81,7 +89,7 @@ class JooqSystemLogSettingsRepositoryTest {
 
     @Test
     void theWriteSetsTheAuditContextBeforeTheUpsertAndReadsTheRowBackInTheSameTransaction() {
-        Settings next = new Settings(45, true, 4L * 1024 * 1024 * 1024, 7, 30, Settings.DEFAULT_SPIKE_DATA_CAP_BYTES, 180, true);
+        Settings next = new Settings(45, true, 4L * 1024 * 1024 * 1024, 7, 30, Settings.DEFAULT_SPIKE_DATA_CAP_BYTES, 180, true, 70, 2, 5);
         Capture db = new Capture(context -> storedRow(context, next, "af3a9c1e2b7d"));
         var repository = new JooqSystemLogSettingsRepository(db);
 
@@ -95,8 +103,11 @@ class JooqSystemLogSettingsRepositoryTest {
         assertTrue(upsert.startsWith("insert into system_log_settings"), upsert);
         assertTrue(upsert.contains("on conflict (settings_id) do update set"), upsert);
         assertTrue(upsert.contains("updated_at = now()"), upsert);
-        assertEquals(List.of(45, 4L * 1024 * 1024 * 1024, 7, 30, Settings.DEFAULT_SPIKE_DATA_CAP_BYTES, 180, true, true, "af3a9c1e2b7d"),
+        assertEquals(List.of(45, 4L * 1024 * 1024 * 1024, 7, 30, Settings.DEFAULT_SPIKE_DATA_CAP_BYTES, 180, true, true, 70, 2, 5, "af3a9c1e2b7d"),
                 List.of(db.bindings.get(2)), "every column and the actor as updated_by are bound, never inlined");
+        assertTrue(upsert.contains("health_cpu_p95_threshold_percent = excluded.health_cpu_p95_threshold_percent"), upsert);
+        assertTrue(upsert.contains("health_cpu_days_critical = excluded.health_cpu_days_critical"), upsert);
+        assertTrue(upsert.contains("health_restarts_per_hour_attention = excluded.health_restarts_per_hour_attention"), upsert);
         assertTrue(db.statements.get(3).toLowerCase(java.util.Locale.ROOT).startsWith("select raw_retention_days"), db.statements.get(3));
         assertEquals(next, row.settings());
         assertEquals(Instant.parse("2026-10-20T09:00:00Z"), row.updatedAt());

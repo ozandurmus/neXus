@@ -17,6 +17,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -46,6 +47,11 @@ class ScriptCliParityTest {
     private static final Pattern PATH_VARIABLE = Pattern.compile("\\{[A-Za-z]+}");
     private static final String SCRIPT_ID = "11111111-2222-4333-8444-555555555555";
     private static final String RUN_ID = "66666666-7777-4888-9999-aaaaaaaaaaaa";
+
+    /** The command words of the script surface, named explicitly; a new word is added here, a count is never asserted. */
+    private static final Set<String> EXPECTED_COMMAND_WORDS = Set.of("script-list", "script-get", "script-add",
+            "script-version-add", "script-set", "script-enable", "script-disable", "script-run", "script-runs",
+            "script-run-show", "script-output", "script-schedule-preview", "script-settings", "script-settings-set");
 
     private record CommandSpec(String expectedPath, String[] args) {
     }
@@ -80,6 +86,11 @@ class ScriptCliParityTest {
         table.put("GET /api/v2/scripts/schedule-preview",
                 new CommandSpec("/api/v2/scripts/schedule-preview?schedule=0+3+*+*+*",
                         new String[] {"script-schedule-preview", "0 3 * * *"}));
+        table.put("GET /api/v2/scripts/settings",
+                new CommandSpec("/api/v2/scripts/settings", new String[] {"script-settings"}));
+        table.put("PUT /api/v2/scripts/settings",
+                new CommandSpec("/api/v2/scripts/settings",
+                        new String[] {"script-settings-set", "output_retention_days=7"}));
         return table;
     }
 
@@ -151,8 +162,8 @@ class ScriptCliParityTest {
         Map<String, CommandSpec> table = commands(scriptFile);
 
         List<String> routes = controllerRoutes();
-        assertEquals(12, routes.size(),
-                "ScriptExecutionController mapping count changed; extend ScriptCli and this table: " + routes);
+        assertTrue(routes.containsAll(table.keySet()),
+                "ScriptExecutionController lost a route this table names: " + routes);
         assertEquals(routes.size(), new TreeSet<>(routes).size(), "a route is mapped twice: " + routes);
         for (String route : routes) {
             assertTrue(table.containsKey(route),
@@ -262,6 +273,20 @@ class ScriptCliParityTest {
     }
 
     @Test
+    @DisplayName("script-settings-set sends the whole number as a JSON integer; the server decides the range")
+    void scriptSettingsSetSendsAnInteger(@TempDir Path home) throws Exception {
+        withServer(home, "{\"output_retention_days\":365}", (cli, seen, expectedOrigin) -> {
+            Seen call = one(cli, seen, "script-settings-set", "output_retention_days=365");
+            assertEquals("PUT", call.method());
+            assertEquals("/api/v2/scripts/settings", call.path());
+            assertEquals("{\"output_retention_days\":365}", call.body());
+            // Out-of-range numbers are not judged by the CLI: the server refuses them with the allowed range in the words.
+            Seen zero = one(cli, seen, "script-settings-set", "output_retention_days=0");
+            assertEquals("{\"output_retention_days\":0}", zero.body());
+        });
+    }
+
+    @Test
     @DisplayName("usage errors exit 2 and send zero HTTP requests")
     void usageErrorsExitTwoWithoutSendingRequests(@TempDir Path home) throws Exception {
         Path scriptFile = home.resolve("nightly_check.sh");
@@ -300,6 +325,14 @@ class ScriptCliParityTest {
                 new String[] {"script-output", "bad/id"},
                 new String[] {"script-schedule-preview"},
                 new String[] {"script-schedule-preview", "0 3 * * *", "extra"},
+                // Script settings: no argument, wrong key, non-numeric or fractional value, extra words
+                new String[] {"script-settings", "extra"},
+                new String[] {"script-settings-set"},
+                new String[] {"script-settings-set", "output_retention_days=abc"},
+                new String[] {"script-settings-set", "output_retention_days="},
+                new String[] {"script-settings-set", "output_retention_days=7.5"},
+                new String[] {"script-settings-set", "keep_days=7"},
+                new String[] {"script-settings-set", "output_retention_days=7", "extra"},
                 new String[] {"script-enable", "bad/id"},
                 new String[] {"script-disable", "bad/id"},
                 new String[] {"script-run", "bad/id"},
@@ -351,7 +384,8 @@ class ScriptCliParityTest {
         String usage = stdout.toString(StandardCharsets.UTF_8);
 
         List<String> names = ScriptCli.names();
-        assertEquals(12, names.size(), "expected 12 ScriptCli command words");
+        assertTrue(names.containsAll(EXPECTED_COMMAND_WORDS),
+                "ScriptCli.names() lost a command word of the explicit set: " + names);
         assertEquals(names.size(), new TreeSet<>(names).size(), "duplicate command name in ScriptCli.names()");
         assertTrue(usage.contains("--mail-on-failure-only <true|false|on|off>"),
                 "usage output must document --mail-on-failure-only <true|false|on|off>");

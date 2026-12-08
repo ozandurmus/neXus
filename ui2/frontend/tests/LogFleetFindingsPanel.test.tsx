@@ -77,6 +77,15 @@ describe("LogFleetFindingsPanel", () => {
     expect(screen.getByTestId("fleet-window-note")).toHaveTextContent(NOTE);
   });
 
+  it("shows the live threshold label of the answer, with the operator note, instead of the default", async () => {
+    const operatorLabel = "2 devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review; set by an operator";
+    api.list.mockResolvedValue({ ...okAnswer, threshold: { ...okAnswer.threshold, min_devices: 2, source: "OPERATOR", label: operatorLabel } });
+    mount();
+    await screen.findByTestId(`fleet-row-${T1}`);
+    expect(screen.getByTestId("fleet-threshold")).toHaveTextContent(operatorLabel);
+    expect(screen.getByTestId("fleet-threshold")).toHaveTextContent("PROVISIONAL");
+  });
+
   it("lists the findings with n of N gateways, the trend, the not-counted line, the evidence age and +N more", async () => {
     mount();
     const row = await screen.findByTestId(`fleet-row-${T1}`);

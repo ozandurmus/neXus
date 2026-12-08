@@ -73,7 +73,9 @@ class SystemLogPhaseBSchemaTest {
                     "bytes_stored", "reads_issued", "duration_ms", "detail", "created_at"),
             "system_log_settings", Set.of("settings_id", "raw_retention_days", "device_cap_bytes", "hcp_retention_days",
                     "spike_data_retention_days", "spike_data_cap_bytes", "ledger_retention_days",
-                    "include_management_servers", "spike_data_enabled", "updated_at", "updated_by"));
+                    "include_management_servers", "spike_data_enabled", "updated_at", "updated_by",
+                    // V341: the Device health thresholds
+                    "health_cpu_p95_threshold_percent", "health_cpu_days_critical", "health_restarts_per_hour_attention"));
 
     private static Ui2PostgresFixture fixture;
 
@@ -176,7 +178,8 @@ class SystemLogPhaseBSchemaTest {
             String sql = new String(resource.readAllBytes(), StandardCharsets.UTF_8);
             // Repeatability is a property of V160 on the schema it was written for, so it is proved on a database
             // migrated to V160 only. On the head schema a re-run is not meaningful: V189 (15e75f8d, backup size
-            // anomaly) widened notification_routes_type_check and seeded a backup_size_anomaly route, which V160's
+            // anomaly) widened notification_routes_type_check and seeded a backup_size_anomaly route (V337 does the same for
+            // log_finding_critical), which V160's
             // own narrower check rejects. Flyway applies V160 exactly once, before V189, so that is not a defect.
             try (var atV160 = Ui2PostgresFixture.create("system_log_phase_b_v160")) {
                 org.flywaydb.core.Flyway.configure().dataSource(atV160.migrateDataSource())
@@ -360,8 +363,8 @@ class SystemLogPhaseBSchemaTest {
                             + "|| spike_data_retention_days || '|' || spike_data_cap_bytes || '|' || ledger_retention_days || '|' "
                             + "|| include_management_servers || '|' || spike_data_enabled from system_log_settings where settings_id='default'"));
             assertEquals("1", scalar(db, "select count(*) from notification_routes where type='device_crash_file' and enabled=false"));
-            // nine from V100/V113/V160, plus backup_size_anomaly (V189)
-            assertEquals("10", scalar(db, "select count(*) from notification_routes"));
+            // nine from V100/V113/V160, plus backup_size_anomaly (V189) and log_finding_critical (V337)
+            assertEquals("11", scalar(db, "select count(*) from notification_routes"));
             assertEquals("1", scalar(db, "select count(*) from audit_log where table_name='system_log_settings' and row_pk='default' "
                     + "and operation='INSERT'"));
         }

@@ -117,6 +117,15 @@ describe("LogAlertBudgetCard", () => {
     expect(text.toLowerCase()).not.toContain("healthy");
   });
 
+  it("shows the stored budget numbers and says an operator set them", async () => {
+    api.read.mockResolvedValue(answer({ budget: { median_device_week: 2, p95_device_week: 9, fleet_day: 40, status: "PROVISIONAL", source: "OPERATOR" } }));
+    renderCard();
+    const p95 = await screen.findByTestId("log-alert-budget-row-p95");
+    expect(p95.textContent).toContain("budget: at most 9");
+    expect(screen.getByTestId("log-alert-budget-row-fleet-day").textContent).toContain("budget: at most 40");
+    expect(screen.getByText("Budget status: PROVISIONAL; set by an operator")).toBeTruthy();
+  });
+
   it("marks only the p95 row over budget and names that counter in the verdict", async () => {
     api.read.mockResolvedValue(answer({ p95_device_week: 6, within_budget: false }));
     renderCard();

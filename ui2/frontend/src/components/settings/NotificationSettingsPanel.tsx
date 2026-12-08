@@ -36,6 +36,7 @@ const TYPES: { type: NotificationRouteView["type"]; title: string; description: 
   { type: "security_scan", title: "Security scans", description: "Daily and weekly security findings: new, fixed and accepted counts" },
   { type: "device_crash_file", title: "Device crash and dump files", description: "New crash or process-dump files on a managed gateway: process, count and time" },
   { type: "backup_size_anomaly", title: "Backup size deviation", description: "A backup far above its device's own history or its vendor's fleet, or carrying firewall log files: sizes and ratio only" },
+  { type: "log_finding_critical", title: "Critical log findings", description: "A CRITICAL memory, disk or unexpected-reboot card on a device: counts and times only. Nothing is sent until log detection's \"Notify on CRITICAL cards\" switch is on" },
 ];
 
 /** Kinds with a user name and a password: the only ones the relay login (AUTH PLAIN / LOGIN) can use. */

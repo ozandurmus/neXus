@@ -529,4 +529,153 @@ class SystemHealthServiceTest {
         assertEquals("READY", part(service.health(NOW), "computation").get("state"));
         assertEquals("NOT_APPLICABLE", part(row(service.health(NOW), PAN), "cpu").get("level"));
     }
+
+    // ---------------------------------------------------------------- thresholds are stored settings (PO 2026-12-02)
+
+    private void thresholds(int cpuPercent, int cpuDays, int restarts) {
+        var d = com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogCollectionRepository.Settings.DEFAULTS;
+        org.mockito.Mockito.doReturn(new com.securityexpert.nexus.ui2.persistence.diagnostic.SystemLogCollectionRepository.Settings(
+                d.rawRetentionDays(), d.includeManagementServers(), d.deviceCapBytes(), d.hcpRetentionDays(), d.spikeDataRetentionDays(),
+                d.spikeDataCapBytes(), d.ledgerRetentionDays(), d.spikeDataEnabled(), cpuPercent, cpuDays, restarts))
+                .when(fx.settings).settings();
+    }
+
+    /** CP_HOT: p95 75, 78, 80 on the last three days (under 85, over 70); CP_CALM: 60 and four cpwd restarts in one hour. */
+    private void storeThresholdFixture() throws Exception {
+        LocalDate d = LocalDate.of(2026, 10, 19);
+        storeSar(CP_HOT, d.minusDays(2), sarText(75, 12, true));
+        storeSar(CP_HOT, d.minusDays(1), sarText(78, 12, true));
+        storeSar(CP_HOT, d, sarText(80, 12, true));
+        ran(CP_HOT, "job-h", NOW.minusSeconds(600), "cp_messages=COLLECTED", "cp_cpwd_elg=NO_NEW_DATA", "cp_crash_listing=NO_NEW_DATA", "cp_sar_daily=COLLECTED");
+        storeSar(CP_CALM, d, sarText(60, 12, true));
+        storeCpwd(CP_CALM, "c-calm", cpwdLine("05:41:14", "Restarting process FWD") + cpwdLine("05:42:00", "Restarting process FWD")
+                + cpwdLine("05:43:00", "Restarting process FWD") + cpwdLine("05:44:00", "Restarting process FWD"));
+        ran(CP_CALM, "job-c", NOW.minusSeconds(900), "cp_messages=COLLECTED", "cp_cpwd_elg=COLLECTED", "cp_crash_listing=NO_NEW_DATA", "cp_sar_daily=COLLECTED");
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void theDefaultSettingsReproduceTheFormerConstants() throws Exception {
+        storeThresholdFixture();
+        var service = service();
+        service.refreshNow(NOW);
+        var body = service.health(NOW);
+        assertEquals("NORMAL", row(body, CP_HOT).get("state"), "75, 78 and 80 are under 85");
+        assertEquals("RESTARTS_4_IN_ONE_HOUR", row(body, CP_CALM).get("state_reason"), "4 restarts reach the default of 3");
+        assertEquals(85, body.get("cpu_p95_threshold_percent"));
+        assertEquals(Map.of("cpu_p95_threshold_percent", 85, "cpu_days_critical", 3, "restarts_per_hour_attention", 3), body.get("thresholds"));
+        var rules = part(body, "rules");
+        assertEquals(List.of("a new crash or dump file alert in the last 7 days (files present before monitoring never alarm)",
+                "CPU p95 above 85 % on 3 stored sar days in a row"), rules.get("critical"));
+        assertEquals(List.of("CPU p95 above 85 % on 1 or 2 stored sar days", "3 or more cpwd process restarts in one hour"), rules.get("attention"));
+        assertFalse(part(body, "computation").containsKey("thresholds_pending"));
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void lowerStoredThresholdsMakeANormalFixtureAttentionOrCritical() throws Exception {
+        storeThresholdFixture();
+        thresholds(70, 2, 5);
+        var service = service();
+        service.refreshNow(NOW);
+        var body = service.health(NOW);
+        var hot = row(body, CP_HOT);
+        assertEquals("CRITICAL", hot.get("state"), "75, 78 and 80 are over 70 on 3 days in a row, 2 are enough");
+        assertEquals("CPU_P95_OVER_THRESHOLD_3_DAYS_IN_A_ROW", hot.get("state_reason"));
+        assertEquals(70, part(hot, "cpu").get("threshold_percent"));
+        var calm = row(body, CP_CALM);
+        assertEquals("NORMAL", calm.get("state"), "4 restarts in one hour stay under 5");
+        assertEquals(70, body.get("cpu_p95_threshold_percent"));
+        assertEquals(Map.of("cpu_p95_threshold_percent", 70, "cpu_days_critical", 2, "restarts_per_hour_attention", 5), body.get("thresholds"));
+        var rules = part(body, "rules");
+        assertEquals("CPU p95 above 70 % on 2 stored sar days in a row", ((List<String>) rules.get("critical")).get(1));
+        assertEquals(List.of("CPU p95 above 70 % on 1 stored sar day", "5 or more cpwd process restarts in one hour"), rules.get("attention"));
+        var cpuKpi = (Map<String, Object>) part(body, "kpis").get("cpu_over_threshold");
+        assertEquals(1, cpuKpi.get("devices"), "the newest day of CP_HOT (80) is over 70");
+    }
+
+    @Test
+    void higherStoredThresholdsTurnACriticalAndAnAttentionDeviceNormal() throws Exception {
+        LocalDate d = LocalDate.of(2026, 10, 19);
+        storeSar(CP_HOT, d.minusDays(2), sarText(90, 12, true));
+        storeSar(CP_HOT, d.minusDays(1), sarText(91, 12, true));
+        storeSar(CP_HOT, d, sarText(92, 12, true));
+        ran(CP_HOT, "job-h", NOW.minusSeconds(600), "cp_messages=COLLECTED", "cp_cpwd_elg=NO_NEW_DATA", "cp_crash_listing=NO_NEW_DATA", "cp_sar_daily=COLLECTED");
+        storeSar(CP_CALM, d, sarText(60, 12, true));
+        storeCpwd(CP_CALM, "c-calm", cpwdLine("05:41:14", "Restarting process FWD") + cpwdLine("05:42:00", "Restarting process FWD")
+                + cpwdLine("05:43:00", "Restarting process FWD"));
+        ran(CP_CALM, "job-c", NOW.minusSeconds(900), "cp_messages=COLLECTED", "cp_cpwd_elg=COLLECTED", "cp_crash_listing=NO_NEW_DATA", "cp_sar_daily=COLLECTED");
+
+        var service = service();
+        service.refreshNow(NOW);
+        assertEquals("CRITICAL", row(service.health(NOW), CP_HOT).get("state"));
+        assertEquals("ATTENTION", row(service.health(NOW), CP_CALM).get("state"));
+
+        thresholds(95, 3, 4);
+        var higher = service();
+        higher.refreshNow(NOW);
+        var body = higher.health(NOW);
+        assertEquals("NORMAL", row(body, CP_HOT).get("state"), "92 is not over 95");
+        assertEquals("NORMAL", row(body, CP_CALM).get("state"), "3 restarts do not reach 4");
+    }
+
+    @Test
+    void oneDayCriticalMeansNoCpuAttentionSentenceAndASingleDayOverIsCritical() throws Exception {
+        storeSar(CP_HOT, LocalDate.of(2026, 10, 19), sarText(90, 12, true));
+        ran(CP_HOT, "job-h", NOW.minusSeconds(600), "cp_messages=COLLECTED", "cp_cpwd_elg=NO_NEW_DATA", "cp_crash_listing=NO_NEW_DATA", "cp_sar_daily=COLLECTED");
+        thresholds(85, 1, 3);
+        var service = service();
+        service.refreshNow(NOW);
+        var body = service.health(NOW);
+        assertEquals("CRITICAL", row(body, CP_HOT).get("state"));
+        assertEquals("CPU_P95_OVER_THRESHOLD_1_DAYS_IN_A_ROW", row(body, CP_HOT).get("state_reason"));
+        assertEquals("CPU p95 above 85 % on 1 stored sar day in a row", ((List<?>) part(body, "rules").get("critical")).get(1));
+        assertEquals(List.of("3 or more cpwd process restarts in one hour"), part(body, "rules").get("attention"));
+    }
+
+    @Test
+    void aFailingSettingsReadGivesTheDefaultsAndTheDeployPropertyForTheCpuAndNeverAnException() throws Exception {
+        storeThresholdFixture();
+        org.mockito.Mockito.doThrow(new IllegalStateException("database unreachable")).when(fx.settings).settings();
+        var service = new SystemHealthService(fx.repository, fx.settings, () -> targets, fx.devices, fx.store, 90);
+        var body = service.health(NOW);
+        assertEquals(Map.of("cpu_p95_threshold_percent", 90, "cpu_days_critical", 3, "restarts_per_hour_attention", 3), body.get("thresholds"));
+        assertEquals(90, body.get("cpu_p95_threshold_percent"), "the deploy property is the CPU fallback only");
+        assertEquals("CPU p95 above 90 % on 3 stored sar days in a row", ((List<?>) part(body, "rules").get("critical")).get(1));
+        assertEquals(new SystemHealthService.Thresholds(90, 3, 3), service.thresholds());
+
+        // A snapshot computed while the row was readable survives an unreadable row: it is not read as a change.
+        thresholds(70, 2, 5);
+        var kept = service();
+        kept.refreshNow(NOW);
+        org.mockito.Mockito.doThrow(new IllegalStateException("database unreachable")).when(fx.settings).settings();
+        var answer = kept.health(NOW.plusSeconds(5));
+        assertEquals("READY", part(answer, "computation").get("state"));
+        assertEquals(70, answer.get("cpu_p95_threshold_percent"));
+        assertEquals("CRITICAL", row(answer, CP_HOT).get("state"));
+    }
+
+    @Test
+    void aChangedThresholdMarksTheCachedSnapshotStaleAndTheRefreshedOneUsesTheNewValues() throws Exception {
+        storeThresholdFixture();
+        var service = service();
+        service.refreshNow(NOW);
+        assertEquals("READY", part(service.health(NOW.plusSeconds(1)), "computation").get("state"));
+
+        thresholds(70, 2, 5);
+        var stale = service.health(NOW.plusSeconds(2)); // injected instants only: the TTL (10 minutes) has not passed
+        var comp = part(stale, "computation");
+        assertEquals("REFRESHING", comp.get("state"));
+        assertEquals(Map.of("cpu_p95_threshold_percent", 70, "cpu_days_critical", 2, "restarts_per_hour_attention", 5),
+                comp.get("thresholds_pending"));
+        assertEquals(85, stale.get("cpu_p95_threshold_percent"), "the stale answer names the values it was computed with");
+        assertEquals("NORMAL", row(stale, CP_HOT).get("state"), "one snapshot never mixes two rules");
+
+        service.refreshNow(NOW.plusSeconds(3));
+        var fresh = service.health(NOW.plusSeconds(4));
+        assertEquals("READY", part(fresh, "computation").get("state"));
+        assertFalse(part(fresh, "computation").containsKey("thresholds_pending"));
+        assertEquals(70, fresh.get("cpu_p95_threshold_percent"));
+        assertEquals("CRITICAL", row(fresh, CP_HOT).get("state"));
+    }
 }

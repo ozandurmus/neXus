@@ -96,7 +96,14 @@ class SystemLogSettingsControllerTest {
         assertEquals(true, view.get("can_write"));
         @SuppressWarnings("unchecked")
         Map<String, Map<String, Object>> bounds = (Map<String, Map<String, Object>>) view.get("bounds");
-        assertEquals(8, bounds.size());
+        assertEquals(11, bounds.size());
+        // Device health thresholds (PO 2026-12-02): the defaults equal the constants they replaced, the bounds are the CHECKs.
+        assertEquals(85, view.get("health_cpu_p95_threshold_percent"));
+        assertEquals(3, view.get("health_cpu_days_critical"));
+        assertEquals(3, view.get("health_restarts_per_hour_attention"));
+        assertEquals(Map.of("type", "integer", "min", 1L, "max", 100L), bounds.get("health_cpu_p95_threshold_percent"));
+        assertEquals(Map.of("type", "integer", "min", 1L, "max", 7L), bounds.get("health_cpu_days_critical"));
+        assertEquals(Map.of("type", "integer", "min", 1L, "max", 60L), bounds.get("health_restarts_per_hour_attention"));
         assertEquals(Map.of("type", "boolean"), bounds.get("spike_data_enabled"));
         assertEquals(1L, bounds.get("raw_retention_days").get("min"));
         assertEquals(3650L, bounds.get("raw_retention_days").get("max"));
@@ -201,5 +208,70 @@ class SystemLogSettingsControllerTest {
 
     private static Map<String, Object> response(org.springframework.http.ResponseEntity<Map<String, Object>> entity) {
         return entity.getBody();
+    }
+
+    @Test
+    void theThreeDeviceHealthThresholdsAreWrittenTogetherAndMergedOverTheStoredRow() {
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("health_cpu_p95_threshold_percent", 90);
+        body.put("health_cpu_days_critical", 2);
+        body.put("health_restarts_per_hour_attention", 5);
+        var response = controller.write(body, request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals(90, response.getBody().get("health_cpu_p95_threshold_percent"));
+        assertEquals(2, response.getBody().get("health_cpu_days_critical"));
+        assertEquals(5, response.getBody().get("health_restarts_per_hour_attention"));
+        assertEquals(30, response.getBody().get("raw_retention_days"), "untouched keys keep their stored value");
+        verify(repository).write("actor-" + RoleToken.SECURITY_ADMIN, new Settings(30, false, Settings.DEFAULT_DEVICE_CAP_BYTES, 7, 30,
+                Settings.DEFAULT_SPIKE_DATA_CAP_BYTES, 180, false, 90, 2, 5));
+        // A later write of one other key keeps the three.
+        var next = controller.write(body("raw_retention_days", 45), request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(200, next.getStatusCode().value());
+        assertEquals(90, next.getBody().get("health_cpu_p95_threshold_percent"));
+        assertEquals(5, next.getBody().get("health_restarts_per_hour_attention"));
+    }
+
+    @Test
+    void theDeviceHealthBoundsAreInclusiveAndEverythingOutsideOrNotAWholeNumberIsRefusedWithNothingStored() {
+        Map<String, long[]> bounds = Map.of("health_cpu_p95_threshold_percent", new long[] {1, 100},
+                "health_cpu_days_critical", new long[] {1, 7}, "health_restarts_per_hour_attention", new long[] {1, 60});
+        for (var bound : bounds.entrySet()) {
+            for (long inside : bound.getValue()) {
+                assertEquals(200, controller.write(body(bound.getKey(), inside), request(RoleToken.SECURITY_ADMIN, false))
+                        .getStatusCode().value(), bound.getKey() + "=" + inside);
+            }
+        }
+        org.mockito.Mockito.clearInvocations(repository);
+        Map<String, Object[]> refused = Map.of(
+                "health_cpu_p95_threshold_percent", new Object[] {0, 101, "85", 85.5},
+                "health_cpu_days_critical", new Object[] {0, 8, "3", true},
+                "health_restarts_per_hour_attention", new Object[] {0, 61, "3", -1});
+        for (var entry : refused.entrySet()) {
+            for (Object value : entry.getValue()) {
+                var response = controller.write(body(entry.getKey(), value), request(RoleToken.SECURITY_ADMIN, false));
+                assertEquals(400, response.getStatusCode().value(), entry.getKey() + "=" + value);
+                assertEquals("SYSTEM_LOG_SETTINGS_INVALID", response.getBody().get("code"));
+            }
+        }
+        var response = controller.write(body("health_cpu_days_critical", 8), request(RoleToken.SECURITY_ADMIN, false));
+        assertEquals(List.of("health_cpu_days_critical: must be between 1 and 7"), response.getBody().get("problems"));
+        // One refused key refuses the whole body: the valid key beside it is not stored either.
+        Map<String, Object> mixed = new LinkedHashMap<>();
+        mixed.put("health_cpu_p95_threshold_percent", 90);
+        mixed.put("health_restarts_per_hour_attention", 61);
+        assertEquals(400, controller.write(mixed, request(RoleToken.SECURITY_ADMIN, false)).getStatusCode().value());
+        // A misspelt health key is still an unknown key.
+        assertEquals(400, controller.write(body("health_cpu_threshold", 90), request(RoleToken.SECURITY_ADMIN, false)).getStatusCode().value());
+        verify(repository, never()).write(anyString(), any(Settings.class));
+    }
+
+    @Test
+    void theDeviceHealthThresholdsFollowTheSameRolesAsEveryOtherSetting() {
+        for (String r : List.of(RoleToken.OPERATOR, RoleToken.VIEWER, RoleToken.OPERATION_ADMIN, RoleToken.REPLAY_VIEWER)) {
+            assertEquals(403, controller.write(body("health_cpu_p95_threshold_percent", 90), request(r, false)).getStatusCode().value(), r);
+        }
+        assertEquals(403, controller.write(body("health_cpu_p95_threshold_percent", 90), request(RoleToken.SECURITY_ADMIN, true))
+                .getStatusCode().value());
+        verify(repository, never()).write(anyString(), any(Settings.class));
     }
 }

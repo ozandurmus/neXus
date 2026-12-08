@@ -780,15 +780,44 @@ export interface LogDetectionSettings {
   readonly shadow: boolean;
   readonly p2_enabled: boolean;
   readonly p2_runs: boolean;
+  /** Send one syslog line and one mail row per CRITICAL card of the closed list; off by default (V337). */
+  readonly notify_critical: boolean;
+  /** Fleet finding: the same new template first counted on at least this many devices of one vendor within 24 h (V340). */
+  readonly fleet_finding_min_devices: number;
+  /** Alert budget targets (design section 7.2): a tuning target, not a filter (V340). */
+  readonly budget_median_device_week: number;
+  readonly budget_p95_device_week: number;
+  readonly budget_fleet_day: number;
+  /** The default and the technical range of each tuning number. */
+  readonly tuning_limits: LogDetectionTuningLimits;
   readonly updated_at: string | null;
   readonly updated_by: string | null;
   readonly can_write?: boolean;
 }
 
+export type LogDetectionTuningKey =
+  | "fleet_finding_min_devices"
+  | "budget_median_device_week"
+  | "budget_p95_device_week"
+  | "budget_fleet_day";
+
+export interface LogDetectionTuningLimit {
+  readonly default: number;
+  readonly min: number;
+  readonly max: number;
+}
+
+export type LogDetectionTuningLimits = Readonly<Record<LogDetectionTuningKey, LogDetectionTuningLimit>>;
+
 export interface LogDetectionSettingsPatch {
   readonly enabled?: boolean;
   readonly shadow_days?: number;
   readonly p2_enabled?: boolean;
+  readonly notify_critical?: boolean;
+  readonly fleet_finding_min_devices?: number;
+  readonly budget_median_device_week?: number;
+  readonly budget_p95_device_week?: number;
+  readonly budget_fleet_day?: number;
 }
 
 export interface LogCatalogSummary {
@@ -1490,6 +1519,7 @@ export const putEventTriggerKillSwitch = (body: EventTriggerKillSwitchPut) =>
 export const SYSTEM_LOG_SETTING_KEYS = [
   "raw_retention_days", "device_cap_bytes", "hcp_retention_days", "spike_data_retention_days", "spike_data_cap_bytes",
   "ledger_retention_days", "include_management_servers", "spike_data_enabled",
+  "health_cpu_p95_threshold_percent", "health_cpu_days_critical", "health_restarts_per_hour_attention",
 ] as const;
 
 export type SystemLogSettingKey = (typeof SYSTEM_LOG_SETTING_KEYS)[number];
@@ -1503,6 +1533,12 @@ export interface SystemLogSettingsView {
   readonly ledger_retention_days: number;
   readonly include_management_servers: boolean;
   readonly spike_data_enabled: boolean;
+  /** Device health: CPU p95 above this percent counts as a day over the threshold (1 to 100, default 85). */
+  readonly health_cpu_p95_threshold_percent: number;
+  /** Device health: this many consecutive stored days over the threshold make a device Critical (1 to 7, default 3). */
+  readonly health_cpu_days_critical: number;
+  /** Device health: this many process restarts in one hour make a device Attention (1 to 60, default 3). */
+  readonly health_restarts_per_hour_attention: number;
   /** When the row was last written (the database clock), or null before any write. */
   readonly updated_at: string | null;
   /** Who wrote it last: an actor fingerprint, or the migration that seeded the defaults. */
@@ -1986,7 +2022,7 @@ export interface ScriptRunSummary {
   readonly output_sha256: string | null;
   readonly output_size_bytes: number | null;
   readonly output_tail: string | null;
-  /** True once the run finished more than 30 days ago: no output or tail is served for it (PO 2026-11-30). */
+  /** True once the run finished before the stored output retention (default 30 days, 1 to 365): no output or tail is served for it (PO 2026-11-30). */
   readonly output_expired?: boolean;
   readonly egress: readonly string[];
   readonly egress_device_targets: readonly string[];

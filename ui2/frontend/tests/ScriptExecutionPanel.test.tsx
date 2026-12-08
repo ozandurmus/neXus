@@ -367,7 +367,9 @@ describe("ScriptExecutionPanel list, empty, error, restricted, and runner availa
   it("renders error state with Retry on 503 and RestrictedPanel on 403", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ message: "Database offline" }), { status: 503 })),
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ message: "Database offline" }), { status: 503 })),
+      ),
     );
     const first = renderWithSession(OPERATOR_SESSION);
     expect(await screen.findByText("Could not load scripts.")).toBeInTheDocument();
@@ -377,7 +379,9 @@ describe("ScriptExecutionPanel list, empty, error, restricted, and runner availa
 
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue(new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 })),
+      vi.fn().mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ error: "ACTION_REFUSED" }), { status: 403 })),
+      ),
     );
     renderWithSession(OPERATOR_SESSION);
     expect(await screen.findByText(/This account cannot view or change it/)).toBeInTheDocument();

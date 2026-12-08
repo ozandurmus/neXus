@@ -45,14 +45,18 @@ public final class JooqSystemLogCollectionRepository implements CheckPointSystem
     public Settings settings() {
         return transactions.inTransaction(dsl -> dsl.fetchOptional(
                 "select raw_retention_days, include_management_servers, device_cap_bytes, hcp_retention_days, "
-                        + "spike_data_retention_days, spike_data_cap_bytes, ledger_retention_days, spike_data_enabled "
+                        + "spike_data_retention_days, spike_data_cap_bytes, ledger_retention_days, spike_data_enabled, "
+                        + "health_cpu_p95_threshold_percent, health_cpu_days_critical, health_restarts_per_hour_attention "
                         + "from system_log_settings where settings_id = 'default'")
                 .map(r -> new Settings(r.get("raw_retention_days", Integer.class),
                         Boolean.TRUE.equals(r.get("include_management_servers", Boolean.class)),
                         r.get("device_cap_bytes", Long.class), r.get("hcp_retention_days", Integer.class),
                         r.get("spike_data_retention_days", Integer.class), r.get("spike_data_cap_bytes", Long.class),
                         r.get("ledger_retention_days", Integer.class),
-                        Boolean.TRUE.equals(r.get("spike_data_enabled", Boolean.class))))
+                        Boolean.TRUE.equals(r.get("spike_data_enabled", Boolean.class)),
+                        r.get("health_cpu_p95_threshold_percent", Integer.class),
+                        r.get("health_cpu_days_critical", Integer.class),
+                        r.get("health_restarts_per_hour_attention", Integer.class)))
                 .orElse(Settings.DEFAULTS));
     }
 

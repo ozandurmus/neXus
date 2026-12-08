@@ -5,8 +5,10 @@ import com.securityexpert.nexus.ui2.persistence.TransactionBoundary;
 import com.securityexpert.nexus.ui2.persistence.device.DeviceRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.JooqZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.JooqZoneMatrixRunRepository;
+import com.securityexpert.nexus.ui2.persistence.zonematrix.JooqZoneMatrixSettingsRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRepository;
 import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixRunRepository;
+import com.securityexpert.nexus.ui2.persistence.zonematrix.ZoneMatrixSettingsRepository;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRequestSizeFilter;
 import com.securityexpert.nexus.ui2.platform.RoleToken;
 import com.securityexpert.nexus.ui2.service.policy.HaPolicyPairService;
@@ -17,6 +19,7 @@ import com.securityexpert.nexus.ui2.service.privacy.TopologyNamePseudonymizer;
 import com.securityexpert.nexus.ui2.service.security.RbacEvaluator;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixRunService;
 import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixService;
+import com.securityexpert.nexus.ui2.service.zonematrix.ZoneMatrixSettingsService;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -80,12 +83,24 @@ public class ZoneMatrixConfiguration {
         return new JooqZoneMatrixRunRepository(transactionBoundary);
     }
 
+    @Bean
+    public ZoneMatrixSettingsRepository zoneMatrixSettingsRepository(TransactionBoundary transactionBoundary) {
+        return new JooqZoneMatrixSettingsRepository(transactionBoundary);
+    }
+
+    /** The snapshot staleness threshold as an operator setting (contract 5.9, 6.2 item 9, Amendment 2026-11-23): none stored is the interim 24 h. */
+    @Bean
+    public ZoneMatrixSettingsService zoneMatrixSettingsService(ZoneMatrixSettingsRepository settings) {
+        return new ZoneMatrixSettingsService(settings, Clock.systemUTC());
+    }
+
     /** The own bounded pool lives inside the service; {@code close} shuts it down in order when the context stops. */
     @Bean(destroyMethod = "close")
     public ZoneMatrixRunService zoneMatrixRunService(
             ZoneMatrixRunRepository runs,
             ZoneMatrixRepository versions,
             ObjectProvider<PolicyQueryService> policies,
+            ZoneMatrixSettingsService settings,
             @Value("${ui2.zone-matrix.run-time-limit-seconds:30}") long timeLimitSeconds,
             @Value("${ui2.zone-matrix.run-heap-ceiling-mb:512}") long heapCeilingMb) {
         if (heapCeilingMb < 1L) {
@@ -93,7 +108,7 @@ public class ZoneMatrixConfiguration {
         }
         return new ZoneMatrixRunService(runs, versions, ZoneMatrixRunService.catalogOf(policies.getIfAvailable()),
                 new ObjectMapper(), Clock.systemUTC(), Duration.ofSeconds(timeLimitSeconds),
-                Math.multiplyExact(heapCeilingMb, 1024L * 1024L));
+                Math.multiplyExact(heapCeilingMb, 1024L * 1024L), settings::threshold);
     }
 
     /**

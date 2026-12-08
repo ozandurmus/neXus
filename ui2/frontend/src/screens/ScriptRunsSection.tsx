@@ -28,7 +28,7 @@ import { LABEL_UPPER, RADIUS, TYPE } from "../theme/tokens";
 import { describeApiError, describeRunNotification, formatRunAs, runStatusPill } from "./ScriptFormHelpers";
 import { scriptRunFailureLine, scriptRunFailureParts, startAttemptRefused } from "./scriptRunFailureWords";
 import {
-  OUTPUT_EXPIRED_SENTENCE,
+  outputExpiredSentence,
   scriptRunDownloadSizeNote,
   scriptRunOutputExpired,
   scriptRunStoredOutput,
@@ -75,6 +75,7 @@ export function ScriptRunsSection({
   canReadOutput,
   isMasked,
   externalRun,
+  outputRetentionDays = null,
 }: {
   readonly script: ScriptSummary;
   readonly canRun: boolean;
@@ -82,6 +83,8 @@ export function ScriptRunsSection({
   readonly canReadOutput: boolean;
   readonly isMasked: boolean;
   readonly externalRun: ScriptRunSummary | null;
+  /** The stored output retention in days; null while unknown (the expired sentence then names no number). */
+  readonly outputRetentionDays?: number | null;
 }) {
   const [runs, setRuns] = useState<readonly ScriptRunSummary[]>([]);
   const [runsLoading, setRunsLoading] = useState(true);
@@ -146,7 +149,7 @@ export function ScriptRunsSection({
   }, [externalRun, script.script_id, loadRuns, inspectRun]);
 
   const canRunNow = !isMasked && canRun && runnerAvailable && script.enabled;
-  const storedOutput = selectedRunDetail ? scriptRunStoredOutput(selectedRunDetail, isMasked) : null;
+  const storedOutput = selectedRunDetail ? scriptRunStoredOutput(selectedRunDetail, isMasked, outputRetentionDays) : null;
 
   const handleRunNow = async () => {
     if (!canRunNow || runBusy) return;
@@ -485,7 +488,7 @@ export function ScriptRunsSection({
 
                 {canReadOutput && !isMasked && scriptRunOutputExpired(selectedRunDetail) ? (
                   <Typography sx={{ ...TYPE.body, color: m3.onSurfaceVar }} data-testid="script-run-output-expired">
-                    {OUTPUT_EXPIRED_SENTENCE}
+                    {outputExpiredSentence(outputRetentionDays)}
                   </Typography>
                 ) : canReadOutput && !isMasked && selectedRunDetail.output_tail ? (
                   <Box>

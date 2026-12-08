@@ -6,14 +6,14 @@ import { resetSharedApiCache, type ScriptRunSummary, type ScriptSummary } from "
 import { ScriptRunsSection } from "../src/screens/ScriptRunsSection";
 import {
   NO_STORED_OUTPUT_SENTENCE,
-  OUTPUT_EXPIRED_SENTENCE,
+  outputExpiredSentence,
   scriptRunOutputExpired,
   scriptRunStoredOutput,
 } from "../src/screens/scriptRunIntegrityLines";
 import { m3Theme } from "../src/theme/m3Theme";
 
 // Script Execution: output older than 30 days is never served (PO 2026-11-30, B2 clause 2). The run detail says
-// "Output expired (kept 30 days)" instead of an empty box or a download button that would answer 410. Synthetic values only.
+// "Output expired (kept N days)" (N is the stored retention, default 30) instead of an empty box or a download button that would answer 410. Synthetic values only.
 
 const SCRIPT: ScriptSummary = {
   script_id: "scr-1",
@@ -77,7 +77,7 @@ afterEach(() => {
   resetSharedApiCache();
 });
 
-async function openRunDetail(run: ScriptRunSummary, isMasked = false, outputText = "x") {
+async function openRunDetail(run: ScriptRunSummary, isMasked = false, outputText = "x", retentionDays: number | null = 30) {
   vi.stubGlobal(
     "fetch",
     vi.fn().mockImplementation((input: RequestInfo | URL) => {
@@ -91,7 +91,7 @@ async function openRunDetail(run: ScriptRunSummary, isMasked = false, outputText
   );
   render(
     <ThemeProvider theme={m3Theme}>
-      <ScriptRunsSection script={SCRIPT} canRun runnerAvailable canReadOutput isMasked={isMasked} externalRun={null} />
+      <ScriptRunsSection script={SCRIPT} canRun runnerAvailable canReadOutput isMasked={isMasked} externalRun={null} outputRetentionDays={retentionDays} />
     </ThemeProvider>,
   );
   fireEvent.click(await screen.findByRole("button", { name: "Inspect run" }));
@@ -104,7 +104,7 @@ const EXPIRED = { ...RUN, output_expired: true, output_tail: null };
 
 describe("scriptRunOutputExpired", () => {
   it("is true only when the server says so and the run had output", () => {
-    expect(OUTPUT_EXPIRED_SENTENCE).toBe("Output expired (kept 30 days)");
+    expect(outputExpiredSentence(30)).toBe("Output expired (kept 30 days)");
     expect(scriptRunOutputExpired(EXPIRED)).toBe(true);
     expect(scriptRunOutputExpired({ ...EXPIRED, has_output: false })).toBe(true);
     expect(scriptRunOutputExpired({ ...RUN, output_expired: false })).toBe(false);
@@ -115,18 +115,34 @@ describe("scriptRunOutputExpired", () => {
   });
 
   it("replaces the stored size and checksum with the sentence", () => {
-    expect(scriptRunStoredOutput(EXPIRED, false)).toEqual({ kind: "expired", sentence: OUTPUT_EXPIRED_SENTENCE });
+    expect(scriptRunStoredOutput(EXPIRED, false, 30)).toEqual({ kind: "expired", sentence: outputExpiredSentence(30) });
     expect(
       scriptRunStoredOutput({ ...RUN, has_output: false, stdout_bytes: 0, output_expired: true }, false),
     ).toEqual({ kind: "none", sentence: NO_STORED_OUTPUT_SENTENCE });
   });
 });
 
+describe("outputExpiredSentence", () => {
+  it("names the stored days, one day in the singular, and no number when the days are unknown", () => {
+    expect(outputExpiredSentence(7)).toBe("Output expired (kept 7 days)");
+    expect(outputExpiredSentence(365)).toBe("Output expired (kept 365 days)");
+    expect(outputExpiredSentence(1)).toBe("Output expired (kept 1 day)");
+    expect(outputExpiredSentence(null)).toBe("Output expired");
+    expect(outputExpiredSentence(undefined)).toBe("Output expired");
+  });
+});
+
 describe("run detail of an expired output", () => {
+  it("names the stored retention, not a fixed 30", async () => {
+    await openRunDetail({ ...EXPIRED, output_tail: null }, false, "x", 7);
+    expect(screen.getByTestId("script-run-output-expired")).toHaveTextContent("Output expired (kept 7 days)");
+    expect(screen.getByTestId("script-run-stored-output")).toHaveTextContent("Output expired (kept 7 days)");
+  });
+
   it("says the output expired and offers neither a tail nor a download", async () => {
     await openRunDetail({ ...EXPIRED, output_tail: null });
-    expect(screen.getByTestId("script-run-output-expired")).toHaveTextContent(OUTPUT_EXPIRED_SENTENCE);
-    expect(screen.getByTestId("script-run-stored-output")).toHaveTextContent(OUTPUT_EXPIRED_SENTENCE);
+    expect(screen.getByTestId("script-run-output-expired")).toHaveTextContent("Output expired (kept 30 days)");
+    expect(screen.getByTestId("script-run-stored-output")).toHaveTextContent("Output expired (kept 30 days)");
     expect(screen.queryByTestId("script-run-output-tail")).toBeNull();
     expect(screen.queryByTestId("script-run-stored-output-checksum")).toBeNull();
     expect(screen.queryByRole("button", { name: "Download run output" })).toBeNull();

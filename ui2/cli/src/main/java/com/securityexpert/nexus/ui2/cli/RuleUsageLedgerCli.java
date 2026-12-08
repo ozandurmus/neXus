@@ -53,6 +53,11 @@ final class RuleUsageLedgerCli {
     }
 
     static final String BASE = "/api/v2/policy/policies/{id}/rule-usage-ledger";
+    /** The upload limits setting (rows and decompressed bytes per file): a global route, not per policy, so it is not in the policy table below. */
+    static final String SETTINGS_ROUTE = "/api/v2/policy/rule-usage-ledger-settings";
+    static final String SETTINGS = "rou-ledger-settings";
+    static final String SETTINGS_SET = "rou-ledger-settings-set";
+    static final String SETTINGS_SET_USAGE = SETTINGS_SET + " max_rows=<100000..20000000|default> max_bytes=<10000000..1000000000|default> | default";
     private static final String[] NONE = {};
     private static final String UPLOAD = "rou-ledger-upload";
     private static final String UPLOAD_USAGE = UPLOAD + " <policyId> <file.csv|file.csv.gz> <field=column>...";
@@ -79,12 +84,16 @@ final class RuleUsageLedgerCli {
     static List<String> names() {
         List<String> names = new ArrayList<>(COMMANDS.stream().map(Command::name).toList());
         names.add(UPLOAD);
+        names.add(SETTINGS);
+        names.add(SETTINGS_SET);
         return names;
     }
 
     static void printUsage() {
         System.out.println("  " + USAGE + "   " + DESCRIPTION);
         for (Command command : COMMANDS) System.out.println("  " + command.usage() + "   " + command.description());
+        System.out.println("  " + SETTINGS + "   the upload limits per file (rows, decompressed bytes), their defaults, bounds and source");
+        System.out.println("  " + SETTINGS_SET_USAGE + "   set either or both limits, or default (alone: both) for the 10 000 000 rows / 1 GB defaults (security_admin)");
         System.out.println("  " + UPLOAD_USAGE + "   upload one day of an S1 export; the mapping needs rule, device and time (and source, destination, port, protocol, count)");
     }
 
@@ -92,6 +101,11 @@ final class RuleUsageLedgerCli {
     int run(String[] args) throws IOException, InterruptedException {
         if (args[0].equals(NAME)) return uploadQueue(args);
         if (args[0].equals(UPLOAD)) return upload(args);
+        if (args[0].equals(SETTINGS)) {
+            if (args.length != 1) throw new IllegalArgumentException("usage: " + SETTINGS);
+            return NexusSessionCli.print(cli.call("GET", SETTINGS_ROUTE, null));
+        }
+        if (args[0].equals(SETTINGS_SET)) return settingsSet(args);
         Command command = COMMANDS.stream().filter(c -> c.name().equals(args[0])).findFirst().orElse(null);
         if (command == null) return -1;
         if (args.length != command.args()) throw new IllegalArgumentException("usage: " + command.usage());
@@ -102,6 +116,36 @@ final class RuleUsageLedgerCli {
         String idField = command.fields()[0];
         if (!idField.equals("logValue")) NexusSessionCli.id(body.get(idField));
         return NexusSessionCli.print(cli.call(command.method(), route, NexusSessionCli.json(body)));
+    }
+
+    /**
+     * {@code max_rows=N|default} and/or {@code max_bytes=N|default}, each at most once, as the JSON body the screen sends; {@code default} is the
+     * default number, so the stored row ends up at the defaults. The server checks the bounds and answers with the bound it names.
+     */
+    private int settingsSet(String[] args) throws IOException, InterruptedException {
+        String usage = "usage: " + SETTINGS_SET_USAGE;
+        if (args.length < 2 || args.length > 3) throw new IllegalArgumentException(usage);
+        if (args.length == 2 && args[1].equals("default")) {
+            return NexusSessionCli.print(cli.call("PUT", SETTINGS_ROUTE, "{\"max_rows\":10000000,\"max_bytes\":1000000000}"));
+        }
+        Map<String, String> body = new LinkedHashMap<>();
+        for (int i = 1; i < args.length; i++) {
+            int eq = args[i].indexOf('=');
+            if (eq <= 0) throw new IllegalArgumentException(usage);
+            String key = args[i].substring(0, eq), value = args[i].substring(eq + 1);
+            String defaultValue = switch (key) {
+                case "max_rows" -> "10000000";
+                case "max_bytes" -> "1000000000";
+                default -> throw new IllegalArgumentException(usage);
+            };
+            if (body.containsKey(key)) throw new IllegalArgumentException(usage);
+            if (value.equals("default")) value = defaultValue;
+            else if (!value.matches("[0-9]{1,12}")) throw new IllegalArgumentException(usage);
+            body.put(key, value);
+        }
+        StringBuilder json = new StringBuilder("{");
+        body.forEach((key, value) -> json.append(json.length() > 1 ? "," : "").append('"').append(key).append("\":").append(value));
+        return NexusSessionCli.print(cli.call("PUT", SETTINGS_ROUTE, json.append('}').toString()));
     }
 
     /** One day: a multipart body of the {@code mapping} JSON object first, then the {@code file}, exactly as the screen sends it. */

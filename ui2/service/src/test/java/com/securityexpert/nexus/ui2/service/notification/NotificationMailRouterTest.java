@@ -42,7 +42,21 @@ class NotificationMailRouterTest {
         return DSL.using(new MockConnection(ctx -> {
             String sql = ctx.sql();
             Result<Record> result;
-            if (sql.contains("from notification_state")) {
+            if (sql.contains("updated_at from notification_state")) {
+                // The announced CRITICAL cards (LogCriticalFindingNotifier writes the state row after its send).
+                assertTrue(sql.contains("updated_at > cast(? as timestamp)") && sql.contains("order by updated_at, key"), sql);
+                result = rows(create, new String[] { "key", "value", "updated_at" },
+                        new String[] { "log_finding_notified:card.disk:dev-9:2026-09-27",
+                                new LogCriticalFindingNotifier.Notice("dev-9", "card.disk", "CRITICAL", 3, "2026-09-27T08:12",
+                                        "2026-09-27T09:40", "f1").serialise(), AT },
+                        new String[] { "log_finding_notified:card.memory.dimm:dev-8:2026-09-27",
+                                new LogCriticalFindingNotifier.Notice("dev-8", "card.memory.dimm", "CRITICAL", 14, "2026-09-27T07:00",
+                                        "2026-09-27T09:55", "f2").serialise(), "2026-09-27 10:05:00" });
+            } else if (sql.contains("from devices where device_id")) {
+                String[] columns = { "device_id", "device_name", "observed_hostname" };
+                result = "dev-9".equals(String.valueOf(ctx.bindings()[0])) ? rows(create, columns,
+                        new String[] { "dev-9", "FW-TANGO-04", "FW-TANGO-04" }) : rows(create, columns);
+            } else if (sql.contains("from notification_state")) {
                 result = rows(create, new String[] { "key", "value" },
                         new String[] { "c:device-a:CTRL-1", "PASS" }, new String[] { "h:device-a", "reachable" });
             } else if (sql.contains("from audit_log")) {
@@ -164,7 +178,26 @@ class NotificationMailRouterTest {
                 "the watermark is the newest alert row's detected_at");
         assertEquals(0, batch.audit());
         assertTrue(NotificationMailRouter.subject("backup_size_anomaly", 3).contains("Backup size deviations"));
-        assertEquals("backup_size_anomaly", NotificationRoute.TYPES.getLast());
+        assertEquals("log_finding_critical", NotificationRoute.TYPES.getLast());
+        assertEquals("Critical log findings", NotificationRoute.TITLES.get("log_finding_critical"));
+    }
+
+    @Test
+    void criticalLogFindingDigestCarriesCountsCardAndTimesOnlyAndAdvancesTheWatermarkToTheNewestAnnouncement() throws Exception {
+        NotificationMailRouter.Batch batch = NotificationMailRouter.collect(fixture(), "log_finding_critical", 0,
+                Instant.parse("2026-09-26T00:00:00Z"), NotificationIdentity.raw());
+        assertEquals(2, batch.lines().size());
+        assertTrue(batch.lines().get(0).contains("FW-TANGO-04  card.disk  CRITICAL  3 line(s)  first 2026-09-27T08:12  last 2026-09-27T09:40"),
+                batch.lines().get(0));
+        // A device the lookup cannot resolve is named "a device" with its finding id, never skipped.
+        assertTrue(batch.lines().get(1).contains("a device (finding f2)  card.memory.dimm  CRITICAL  14 line(s)"), batch.lines().get(1));
+        assertEquals(java.sql.Timestamp.valueOf("2026-09-27 10:05:00").toInstant(), batch.time());
+        assertEquals(List.of("FW-TANGO-04", "card.disk", "CRITICAL", "3", "2026-09-27T08:12", "2026-09-27T09:40"),
+                batch.rows().get(0).subList(1, 7));
+        NotificationMailTemplate.RenderedMail mail = NotificationMailTemplate.render("log_finding_critical", batch);
+        assertTrue(mail.subject().contains("Critical log findings"), mail.subject());
+        assertTrue(mail.html().contains("card.disk") && mail.html().contains("Last (device time)"), mail.html());
+        assertTrue(mail.text().contains("2 critical log cards on 2 devices"), mail.text());
     }
 
     @Test

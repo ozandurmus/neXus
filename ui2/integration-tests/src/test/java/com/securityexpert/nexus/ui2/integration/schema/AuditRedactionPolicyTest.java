@@ -398,6 +398,23 @@ class AuditRedactionPolicyTest {
             "cutover_settings.updated_at", "cutover_settings.updated_by",
             // log_detection_settings (V273): the P2 switch, a boolean on the same row
             "log_detection_settings.p2_enabled",
+            // log_detection_settings (V337): the CRITICAL-card notification switch, a boolean on the same row
+            "log_detection_settings.notify_critical",
+            // script_execution_settings (V338): the single settings row; a whole number of retention days, a timestamp and the
+            // opaque actor fingerprint of the writer (same classification as log_detection_settings.updated_by)
+            "script_execution_settings.output_retention_days", "script_execution_settings.settings_id",
+            "script_execution_settings.updated_at", "script_execution_settings.updated_by",
+            // zone_matrix_settings (V339): the one settings row; the staleness hours (a count, or null = interim), a
+            // timestamp and the opaque actor fingerprint of the writer (same classification as log_detection_settings)
+            "zone_matrix_settings.settings_id", "zone_matrix_settings.staleness_hours", "zone_matrix_settings.updated_at",
+            "zone_matrix_settings.updated_by",
+            // log_detection_settings (V340): the fleet finding device threshold and the three alert budget targets, whole numbers
+            "log_detection_settings.fleet_finding_min_devices", "log_detection_settings.budget_median_device_week",
+            "log_detection_settings.budget_p95_device_week", "log_detection_settings.budget_fleet_day",
+            // rou_ledger_settings (V342): the one settings row; two limits (counts), a timestamp and the opaque actor
+            // fingerprint of the writer (same classification as log_detection_settings)
+            "rou_ledger_settings.settings_id", "rou_ledger_settings.max_rows", "rou_ledger_settings.max_bytes",
+            "rou_ledger_settings.updated_at", "rou_ledger_settings.updated_by",
             // log_template_catalog (V273): catalog versions; manifest and diff hold closed keys, versions, ids and counts,
             // never a log line; created_by and frozen_by are tier-2 redacted
             "log_template_catalog.catalog_version", "log_template_catalog.state", "log_template_catalog.previous_version",
@@ -649,6 +666,9 @@ class AuditRedactionPolicyTest {
             "system_log_settings.spike_data_cap_bytes", "system_log_settings.spike_data_enabled",
             "system_log_settings.spike_data_retention_days", "system_log_settings.updated_at",
             "system_log_settings.updated_by",
+            // V341: the three Device health thresholds are plain bounded integers
+            "system_log_settings.health_cpu_days_critical", "system_log_settings.health_cpu_p95_threshold_percent",
+            "system_log_settings.health_restarts_per_hour_attention",
             // system_log_measurement (V151): counts, field names, formats and enum-like values only
             "system_log_measurement.device_id", "system_log_measurement.job_id",
             "system_log_measurement.measured_at", "system_log_measurement.measurement_id",

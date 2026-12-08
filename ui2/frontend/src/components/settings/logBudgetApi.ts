@@ -10,6 +10,8 @@ export interface LogAlertBudgetNumbers {
   readonly p95_device_week: number;
   readonly fleet_day: number;
   readonly status: string;
+  /** Where the three numbers come from: the contract defaults or a security_admin setting (V340). */
+  readonly source?: "DEFAULT" | "OPERATOR";
 }
 
 /** Median, p90 and maximum of a count per device-day or per device-week; null each when the vendor is NOT_EVALUABLE. */

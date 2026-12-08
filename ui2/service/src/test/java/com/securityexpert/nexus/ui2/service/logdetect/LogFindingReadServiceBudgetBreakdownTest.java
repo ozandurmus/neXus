@@ -125,7 +125,7 @@ class LogFindingReadServiceBudgetBreakdownTest {
             assertEquals(1, body.get("critical_total"));
             assertEquals(true, body.get("within_budget"), "median 0 <= 1, p95 5 <= 5, fleet day 5 <= 20");
             assertEquals(true, body.get("evaluable"));
-            assertEquals(Map.of("median_device_week", 1, "p95_device_week", 5, "fleet_day", 20, "status", "PROVISIONAL"), body.get("budget"));
+            assertEquals(Map.of("median_device_week", 1, "p95_device_week", 5, "fleet_day", 20, "status", "PROVISIONAL", "source", "DEFAULT"), body.get("budget"));
         }
         assertEquals(service.budget().body().get("p95_device_week"), service.budget("28").body().get("p95_device_week"));
     }

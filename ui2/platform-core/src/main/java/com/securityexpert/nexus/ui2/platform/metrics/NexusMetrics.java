@@ -56,7 +56,7 @@ public final class NexusMetrics {
             "admin_event", "login_security", "backup_failure", "job_failure", "config_change",
             "device_crash_file", "backup_size_anomaly", "compliance_regression", "device_health",
             "security_scan", "syslog", "syslog_audit", "syslog_credential_alert", "syslog_break_glass",
-            "syslog_job_failure", "syslog_disk_headroom", "syslog_test", "smtp", "mail_test");
+            "syslog_job_failure", "syslog_disk_headroom", "syslog_log_finding", "log_finding_critical", "syslog_test", "smtp", "mail_test");
     private static final Set<String> NOTIFICATION_RESULTS = Set.of("success", "failure", "skipped");
 
     private static PrometheusMeterRegistry registry;

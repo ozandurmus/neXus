@@ -364,7 +364,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
     private final long heapCeilingBytes;
     private final Duration heapSampleInterval;
     private final LongUnaryOperator threadAllocatedBytes;
-    private final StalenessThreshold stalenessThreshold;
+    private final Supplier<StalenessThreshold> stalenessThreshold;
     private final ExecutorService pool;
     private final ScheduledExecutorService watchdog;
     private final Map<String, String> inFlight = new ConcurrentHashMap<>();
@@ -426,8 +426,33 @@ public final class ZoneMatrixRunService implements AutoCloseable {
                 DEFAULT_HEAP_SAMPLE_INTERVAL, DEFAULT_THREAD_ALLOCATED_BYTES, pool, watchdog);
     }
 
+    /**
+     * Production wiring (the stored operator setting): {@code stalenessThreshold} is read at the time of every summary, so a
+     * change of the setting reaches the next read. A {@code null} supplier, or one that fails or answers {@code null}, is the
+     * labelled interim value (Amendment 2026-11-23).
+     */
+    public ZoneMatrixRunService(ZoneMatrixRunRepository runs, ZoneMatrixRepository versions, PolicyCatalog catalog,
+            ObjectMapper mapper, Clock clock, Duration timeLimit, long heapCeilingBytes,
+            Supplier<StalenessThreshold> stalenessThreshold) {
+        this(runs, versions, catalog, mapper, clock, timeLimit, stalenessThreshold, heapCeilingBytes,
+                DEFAULT_HEAP_SAMPLE_INTERVAL, DEFAULT_THREAD_ALLOCATED_BYTES, newPool(), newWatchdog());
+    }
+
     ZoneMatrixRunService(ZoneMatrixRunRepository runs, ZoneMatrixRepository versions, PolicyCatalog catalog,
             ObjectMapper mapper, Clock clock, Duration timeLimit, StalenessThreshold stalenessThreshold,
+            long heapCeilingBytes, Duration heapSampleInterval, LongUnaryOperator threadAllocatedBytes,
+            ExecutorService pool, ScheduledExecutorService watchdog) {
+        this(runs, versions, catalog, mapper, clock, timeLimit, constant(stalenessThreshold), heapCeilingBytes,
+                heapSampleInterval, threadAllocatedBytes, pool, watchdog);
+    }
+
+    private static Supplier<StalenessThreshold> constant(StalenessThreshold threshold) {
+        StalenessThreshold fixed = threshold == null ? ZoneMatrixStaleness.INTERIM_PO_2026_11_23 : threshold;
+        return () -> fixed;
+    }
+
+    ZoneMatrixRunService(ZoneMatrixRunRepository runs, ZoneMatrixRepository versions, PolicyCatalog catalog,
+            ObjectMapper mapper, Clock clock, Duration timeLimit, Supplier<StalenessThreshold> stalenessThreshold,
             long heapCeilingBytes, Duration heapSampleInterval, LongUnaryOperator threadAllocatedBytes,
             ExecutorService pool, ScheduledExecutorService watchdog) {
         this.runs = Objects.requireNonNull(runs, "runs");
@@ -449,7 +474,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         this.heapSampleInterval = heapSampleInterval;
         this.threadAllocatedBytes = Objects.requireNonNull(threadAllocatedBytes, "threadAllocatedBytes");
         this.stalenessThreshold = stalenessThreshold == null
-                ? ZoneMatrixStaleness.INTERIM_PO_2026_11_23
+                ? () -> ZoneMatrixStaleness.INTERIM_PO_2026_11_23
                 : stalenessThreshold;
         this.pool = Objects.requireNonNull(pool, "pool");
         this.watchdog = Objects.requireNonNull(watchdog, "watchdog");
@@ -464,9 +489,19 @@ public final class ZoneMatrixRunService implements AutoCloseable {
         this.haPairResults = source;
     }
 
-    /** The configured staleness threshold (defaults to {@link ZoneMatrixStaleness#INTERIM_PO_2026_11_23}). */
+    /**
+     * The staleness threshold in force at this call (defaults to {@link ZoneMatrixStaleness#INTERIM_PO_2026_11_23}). It is
+     * read from the supplier every time, never kept from construction; a supplier that fails or answers {@code null} gives
+     * the interim value, so a settings problem never fails a summary or a run.
+     */
     public StalenessThreshold stalenessThreshold() {
-        return stalenessThreshold;
+        try {
+            StalenessThreshold current = stalenessThreshold.get();
+            if (current != null) return current;
+        } catch (RuntimeException e) {
+            LOG.warn("zone_matrix_staleness_threshold_read_failed error_class={}", e.getClass().getSimpleName());
+        }
+        return ZoneMatrixStaleness.INTERIM_PO_2026_11_23;
     }
 
     /** The configured additional-heap ceiling in bytes (defaults to {@value #DEFAULT_HEAP_CEILING_BYTES}). */
@@ -671,7 +706,7 @@ public final class ZoneMatrixRunService implements AutoCloseable {
 
     /** Assembles stored coverage, staleness, findings, headline and version-change resolutions using the default threshold. */
     public StoredSummary storedSummary() {
-        return storedSummary(stalenessThreshold);
+        return storedSummary(stalenessThreshold());
     }
 
     /** Assembles stored coverage, staleness, findings, headline and version-change resolutions using {@code threshold}. */

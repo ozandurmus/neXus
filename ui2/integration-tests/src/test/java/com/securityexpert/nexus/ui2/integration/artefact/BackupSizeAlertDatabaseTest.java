@@ -65,7 +65,11 @@ class BackupSizeAlertDatabaseTest {
             try (Connection db = fixture.migrateConnection()) {
                 assertEquals(1, count(db, "select count(*) from notification_routes where type = 'backup_size_anomaly' "
                         + "and enabled = true and recipients is null"));
-                assertEquals(10, count(db, "select count(*) from notification_routes"));
+                // ten from V100..V189, plus log_finding_critical (V337), seeded enabled the same way
+                assertEquals(11, count(db, "select count(*) from notification_routes"));
+                assertEquals(1, count(db, "select count(*) from notification_routes where type = 'log_finding_critical' "
+                        + "and enabled = true and recipients is null"));
+                assertEquals(0, count(db, "select count(*) from log_detection_settings where notify_critical"));
             }
         }
     }

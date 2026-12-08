@@ -18,6 +18,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository;
+import com.securityexpert.nexus.ui2.persistence.logdetect.LogDetectionRepository.Tuning;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.CountRow;
 import com.securityexpert.nexus.ui2.persistence.logdetect.LogTemplateRepository.DeviceStatRow;
@@ -35,7 +36,7 @@ import com.securityexpert.nexus.ui2.service.logdetect.LogRareTemplateReadService
  * template first counted on several devices of one vendor in one short window, shown once instead of once per device (a vendor
  * update service failing everywhere). Read-only; it reads the frozen catalog and the stored counts and never starts the engine.
  *
- * <p><b>Fleet finding</b> = one (source, template) for which at least {@value #FLEET_FINDING_MIN_DEVICES} distinct devices of
+ * <p><b>Fleet finding</b> = one (source, template) for which at least {@value #DEFAULT_FLEET_FINDING_MIN_DEVICES} distinct devices (the default; a security_admin setting, V340) of
  * one vendor first counted the template, on device-local days inside the last {@value #FLEET_FINDING_WINDOW_DAYS} closed days,
  * all those first days at most {@value #FLEET_FINDING_MAX_SPREAD_DAYS} day apart. "First counted" is the engine's own
  * NEW_ON_DEVICE meaning ({@link LayerBEvaluator}): the template is neither in the device's catalog baseline nor counted on the
@@ -54,14 +55,18 @@ public final class LogFleetFindingReadService {
      * PROVISIONAL threshold (PO decision 2026-12-01, Group B 6 = A): the same new template first seen on at least 3 devices
      * of one vendor within 24 hours; revisited at the 2026-12-09 shadow review. Every number here is labelled PROVISIONAL on screen.
      */
-    public static final int FLEET_FINDING_MIN_DEVICES = 3;
+    public static final int DEFAULT_FLEET_FINDING_MIN_DEVICES = Tuning.DEFAULT_FLEET_FINDING_MIN_DEVICES;
     /** Closed device-local days read: the 24 hours of the threshold fall on this day and its neighbour (PROVISIONAL, as above). */
     public static final int FLEET_FINDING_WINDOW_DAYS = 2;
     /** First days at most this many days apart count as "within 24 hours" (PROVISIONAL, as above). */
     public static final int FLEET_FINDING_MAX_SPREAD_DAYS = 1;
     public static final String THRESHOLD_STATE = "PROVISIONAL";
-    public static final String THRESHOLD_LABEL =
-            "3 devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review";
+    /** The label of the threshold in force: built from the live number; an operator-set number says so. */
+    public static String thresholdLabel(int minDevices, boolean operatorSet) {
+        return minDevices + " devices, 24 h, one vendor; PO 2026-12-01; revisited at the 2026-12-09 shadow review"
+                + (operatorSet ? "; set by an operator" : "");
+    }
+
     public static final String WINDOW_NOTE = "The data is per device-local day, so within 24 hours is read as the same or the neighbouring day.";
 
     public static final int DEFAULT_LIMIT = 50;
@@ -87,6 +92,7 @@ public final class LogFleetFindingReadService {
     private final LogTemplateRepository templates;
     private final DeviceNames deviceNames;
     private final DeviceFacts deviceFacts;
+    private final LogDetectionTuningSource tuning;
 
     public LogFleetFindingReadService(LogDetectionRepository detection, LogTemplateRepository templates, DeviceNames deviceNames,
             DeviceFacts deviceFacts, Clock clock) {
@@ -94,6 +100,7 @@ public final class LogFleetFindingReadService {
         this.deviceNames = Objects.requireNonNull(deviceNames, "deviceNames");
         this.deviceFacts = Objects.requireNonNull(deviceFacts, "deviceFacts");
         this.rare = new LogRareTemplateReadService(detection, templates, deviceNames, clock);
+        this.tuning = new LogDetectionTuningSource(detection, clock);
     }
 
     /** The vendor word of a source key, or empty when the source key names no known vendor. */
@@ -114,6 +121,8 @@ public final class LogFleetFindingReadService {
         }
         LocalDate today = rare.today();
         LocalDate from = today.minusDays(FLEET_FINDING_WINDOW_DAYS);
+        LogDetectionTuningSource.Live live = tuning.current();
+        int minDevices = live.tuning().fleetFindingMinDevices();
         Situation sit = rare.situation(src, from, today);
         Map<String, Object> body = rare.envelope(sit, FLEET_FINDING_WINDOW_DAYS, from, today);
         body.put("counts", "n = distinct devices of one vendor that first counted the template in the window (not in the device's "
@@ -123,12 +132,13 @@ public final class LogFleetFindingReadService {
         body.put("thresholdState", THRESHOLD_STATE);
         Map<String, Object> threshold = new LinkedHashMap<>();
         threshold.put("state", THRESHOLD_STATE);
-        threshold.put("min_devices", FLEET_FINDING_MIN_DEVICES);
+        threshold.put("min_devices", minDevices);
+        threshold.put("source", live.fleetSource());
         threshold.put("window_hours", 24);
         threshold.put("scope", "one vendor");
         threshold.put("decision", "PO 2026-12-01");
         threshold.put("revisit", "2026-12-09 shadow review");
-        threshold.put("label", THRESHOLD_LABEL);
+        threshold.put("label", thresholdLabel(minDevices, LogDetectionTuningSource.SOURCE_OPERATOR.equals(live.fleetSource())));
         threshold.put("window_note", WINDOW_NOTE);
         body.put("threshold", threshold);
 
@@ -137,7 +147,7 @@ public final class LogFleetFindingReadService {
         Integer unknownDevices = null;
         Integer learningDevices = null;
         if (LogRareTemplateReadService.OK.equals(sit.state())) {
-            Found found = find(sit, from, today);
+            Found found = find(sit, from, today, minDevices);
             unknownDevices = found.unknownDevices();
             learningDevices = found.learningDevices();
             List<Group> all = found.groups();
@@ -184,7 +194,7 @@ public final class LogFleetFindingReadService {
     private static final Comparator<Group> ORDER = Comparator.comparingInt((Group g) -> g.firstDays().size()).reversed()
             .thenComparing(Comparator.comparing(Group::sourceKey)).thenComparing(Group::templateId);
 
-    private Found find(Situation sit, LocalDate from, LocalDate today) {
+    private Found find(Situation sit, LocalDate from, LocalDate today, int minDevices) {
         String version = sit.catalog().catalogVersion();
         List<Group> groups = new ArrayList<>();
         Set<String> unknown = new TreeSet<>();
@@ -215,7 +225,7 @@ public final class LogFleetFindingReadService {
             }
             for (var e : firstByTemplate.entrySet()) {
                 Map<String, LocalDate> best = bestCluster(e.getValue());
-                if (best.size() >= FLEET_FINDING_MIN_DEVICES) {
+                if (best.size() >= minDevices) {
                     groups.add(new Group(source, vendor.orElseThrow(), e.getKey(), cover.cohortDevices(), best));
                 }
             }

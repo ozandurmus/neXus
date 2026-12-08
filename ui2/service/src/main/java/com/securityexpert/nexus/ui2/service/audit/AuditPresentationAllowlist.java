@@ -364,8 +364,10 @@ public final class AuditPresentationAllowlist {
             Map.entry("snmp_polling_override", Set.of(
                     "credential_reference_id", "device_id", "in_scope", "override_key", "scope_kind", "updated_at",
                     "updated_by", "vendor")),
+            // V341: the three Device health thresholds are plain bounded integers.
             Map.entry("system_log_settings", Set.of(
-                    "device_cap_bytes", "hcp_retention_days", "include_management_servers", "ledger_retention_days",
+                    "device_cap_bytes", "hcp_retention_days", "health_cpu_days_critical", "health_cpu_p95_threshold_percent",
+                    "health_restarts_per_hour_attention", "include_management_servers", "ledger_retention_days",
                     "raw_retention_days", "settings_id", "spike_data_cap_bytes", "spike_data_enabled",
                     "spike_data_retention_days", "updated_at", "updated_by")),
             // V272 (log detection engine P1): the switch row holds a boolean, a shadow-period end and the writer's opaque
@@ -373,8 +375,17 @@ public final class AuditPresentationAllowlist {
             // V273 (P2): p2_enabled is the second switch (a boolean). The catalog row is a version id, a DRAFT/FROZEN word,
             // a digest, a count and two closed-key JSON objects written by the service (versions, parameters, ids,
             // counts; no log text); its created_by and frozen_by are tier-2 redacted.
-            Map.entry("log_detection_settings", Set.of("enabled", "p2_enabled", "settings_id", "shadow_until", "updated_at",
-                    "updated_by")),
+            // V340: the fleet finding device threshold and the three alert budget targets are four whole numbers.
+            Map.entry("log_detection_settings", Set.of("budget_fleet_day", "budget_median_device_week", "budget_p95_device_week",
+                    "enabled", "fleet_finding_min_devices", "notify_critical", "p2_enabled", "settings_id", "shadow_until",
+                    "updated_at", "updated_by")),
+            // V338 (Script Execution settings): the single settings row holds a whole number of retention days, a timestamp and
+            // the writer's opaque actor fingerprint.
+            Map.entry("script_execution_settings", Set.of("output_retention_days", "settings_id", "updated_at", "updated_by")),
+            // V339: the zone matrix settings row: the staleness hours (a count, or null = interim), a timestamp and the actor.
+            Map.entry("zone_matrix_settings", Set.of("settings_id", "staleness_hours", "updated_at", "updated_by")),
+            // V342: the ledger upload limits row: two counts, a timestamp and the actor.
+            Map.entry("rou_ledger_settings", Set.of("max_bytes", "max_rows", "settings_id", "updated_at", "updated_by")),
             // V313: the cutover runtime settings row (flow retention days and its switch); numbers and a switch, no identity.
             Map.entry("cutover_settings", Set.of("flow_retention_days", "retention_enabled", "settings_id", "updated_at",
                     "updated_by")),

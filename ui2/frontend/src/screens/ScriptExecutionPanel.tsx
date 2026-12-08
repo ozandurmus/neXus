@@ -76,6 +76,7 @@ import {
   validateFiveFieldCronShape,
 } from "./ScriptFormHelpers";
 import { ScriptRunsSection } from "./ScriptRunsSection";
+import { ScriptOutputRetentionControl, useScriptSettings } from "./ScriptOutputRetentionControl";
 
 export {
   SCRIPT_KINDS,
@@ -439,6 +440,7 @@ function ScriptSettingsAndDetailCard({
   credentials,
   credentialsError,
   externalRun,
+  outputRetentionDays,
   onUpdated,
   onOpenUploadVersion,
   onClose,
@@ -454,6 +456,7 @@ function ScriptSettingsAndDetailCard({
   readonly credentials: readonly CredentialView[] | null;
   readonly credentialsError: string | null;
   readonly externalRun: ScriptRunSummary | null;
+  readonly outputRetentionDays: number | null;
   readonly onUpdated: (updated: ScriptSummary, showPostSaveBanner: boolean) => void;
   readonly onOpenUploadVersion: () => void;
   readonly onClose: () => void;
@@ -671,6 +674,7 @@ function ScriptSettingsAndDetailCard({
           canReadOutput={canReadOutput}
           isMasked={isMasked}
           externalRun={externalRun}
+          outputRetentionDays={outputRetentionDays}
         />
 
         {canEdit ? (
@@ -955,6 +959,7 @@ export function ScriptExecutionPanel() {
   const [rowBusyId, setRowBusyId] = useState<string | null>(null);
   const [rowError, setRowError] = useState<string | null>(null);
   const [externalRun, setExternalRun] = useState<ScriptRunSummary | null>(null);
+  const scriptSettings = useScriptSettings();
 
   const isMasked = data?.masked === true;
   const canEdit =
@@ -1150,6 +1155,13 @@ export function ScriptExecutionPanel() {
               </Typography>
             </Box>
           ) : null}
+
+          <ScriptOutputRetentionControl
+            settings={scriptSettings.settings}
+            loadError={scriptSettings.loadError}
+            canEdit={canEdit}
+            onSaved={scriptSettings.replace}
+          />
 
           <Stack
             direction="row"
@@ -1474,6 +1486,7 @@ export function ScriptExecutionPanel() {
           credentials={credentials}
           credentialsError={credentialsError}
           externalRun={externalRun}
+          outputRetentionDays={scriptSettings.settings?.output_retention_days ?? null}
           onUpdated={(updated, showBanner) => {
             setSelectedDetail(updated);
             if (showBanner) setPostSaveScript(updated);

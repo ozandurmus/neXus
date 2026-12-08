@@ -14,6 +14,7 @@ import { Hint, SectionTitle, panelSx } from "./zoneMatrixUi";
 import { stalenessHeadlineText } from "./ViolationsTab";
 import { runFailureWords } from "./zoneMatrixRunFailureWords";
 import { coverageItemText } from "./coverageItemWords";
+import { StalenessThresholdControl } from "./StalenessThresholdControl";
 import { ALL_VENDORS, coverageVendorOptions, matchesCoverageVendor, showingText } from "./coverageVendorFilter";
 import { UNKNOWN_VENDOR_VALUE } from "./violationFilters";
 import {
@@ -193,11 +194,12 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
       <SummaryReadFailure summary={summary} />
       <Typography variant="body2" data-testid="summary-state-text" sx={{ color: m3.onSurfaceVar }}>{data.state_text}</Typography>
       <ThresholdNote threshold={data.staleness_threshold} />
+      <StalenessThresholdControl onChanged={summary.reload} />
       {data.headline ? <Typography variant="body2" data-testid="staleness-headline">{stalenessHeadlineText(data, data.headline)}</Typography> : null}
       {data.masked ? <Hint>Names are shown as the server masked them.</Hint> : null}
 
       <Box sx={panelSx}>
-        <SectionTitle note="Every stored Check Point and Palo Alto policy. A policy that is stale or incomplete is never counted as clean.">
+        <SectionTitle note="Every stored policy of the supported vendors (Check Point, Palo Alto, Cisco ASA and FortiGate). A policy that is stale or incomplete is never counted as clean.">
           Policies evaluated
         </SectionTitle>
         {submissionNotice !== null ? (
@@ -228,7 +230,7 @@ export function CoverageTab({ summary }: { readonly summary: ZoneSummaryHandle }
           rowKey={(p) => p.policy_id}
           emptyText={filtered && data.policies.length > 0
             ? "No listed policy has this vendor. This is not a statement that nothing needs evaluating."
-            : "No stored Check Point or Palo Alto policy is listed. This is not a statement that nothing needs evaluating."}
+            : "No stored Check Point, Palo Alto, Cisco ASA or FortiGate policy is listed. This is not a statement that nothing needs evaluating."}
         />
       </Box>
 

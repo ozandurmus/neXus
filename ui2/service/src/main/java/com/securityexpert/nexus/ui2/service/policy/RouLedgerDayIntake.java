@@ -21,6 +21,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Supplier;
 import java.util.regex.Pattern;
 
 import org.springframework.beans.factory.annotation.Autowired;
@@ -109,7 +110,8 @@ public class RouLedgerDayIntake {
     private final RouLedgerRepository repository;
     private final Clock clock;
     private final ZoneId zone;
-    private final long maxRows;
+    /** The limits are read once at the start of each upload and kept for all of it: a setting changed mid-stream applies to the next upload. */
+    private volatile Supplier<LedgerUploadLimits.Current> limits;
     private volatile CoverageRecompute coverage;
 
     @Autowired
@@ -124,11 +126,24 @@ public class RouLedgerDayIntake {
 
     /** {@code maxRows} is {@link LedgerUploadLimits#MAX_ROWS} in production; a test passes a small figure to reach the limit without ten million rows. */
     RouLedgerDayIntake(PolicyQueryService policies, RouLedgerRepository repository, Clock clock, ZoneId zone, long maxRows) {
-        this.maxRows = maxRows;
+        this(policies, repository, clock, zone, () -> new LedgerUploadLimits.Current(maxRows, LedgerUploadLimits.MAX_BYTES,
+            LedgerUploadLimits.MAX_COMPRESSED_BYTES, LedgerUploadLimits.Source.DEFAULT));
+    }
+
+    /** {@code limits} is read once at the start of each upload; in production it is the cached settings read. */
+    RouLedgerDayIntake(PolicyQueryService policies, RouLedgerRepository repository, Clock clock, ZoneId zone,
+            Supplier<LedgerUploadLimits.Current> limits) {
+        this.limits = Objects.requireNonNull(limits, "limits");
         this.policies = Objects.requireNonNull(policies, "policies");
         this.repository = Objects.requireNonNull(repository, "repository");
         this.clock = Objects.requireNonNull(clock, "clock");
         this.zone = Objects.requireNonNull(zone, "zone");
+    }
+
+    /** The stored upload limits (a security_admin setting); without it the defaults apply, exactly as before the setting existed. */
+    @Autowired(required = false)
+    public void setSettings(RouLedgerSettingsService settings) {
+        this.limits = settings;
     }
 
     @Autowired(required = false)
@@ -155,6 +170,7 @@ public class RouLedgerDayIntake {
      */
     public Result ingest(String actor, String policyId, InputStream decompressed, Map<String, String> mapping) throws IOException {
         String uploader = actor == null || actor.isBlank() ? ACTOR_FALLBACK : actor;
+        final LedgerUploadLimits.Current limits = this.limits.get();
         Optional<PolicySnapshot> found = policies.find(policyId);
         if (found.isEmpty()) return Result.refused(Outcome.POLICY_NOT_FOUND, "POLICY_NOT_FOUND");
         PolicySnapshot snapshot = found.get();
@@ -192,13 +208,13 @@ public class RouLedgerDayIntake {
         Set<String> gatewayValues = new HashSet<>();
         LocalDate day = null;
         try {
-            var counted = new CountingStream(new DigestInputStream(decompressed, digest), LedgerUploadLimits.MAX_BYTES);
+            var counted = new CountingStream(new DigestInputStream(decompressed, digest), limits.maxBytes());
             var csv = new OfflineCsv(counted, Long.MAX_VALUE);
             List<String> headers = csv.next();
             Map<String, Integer> columns = OfflineCsv.mapping(headers, mapping);
             List<String> row;
             while ((row = csv.next()) != null) {
-                if (++rows > maxRows) throw new LimitExceeded("ROWS");
+                if (++rows > limits.maxRows()) throw new LimitExceeded("ROWS");
                 if (Thread.currentThread().isInterrupted()) throw new IOException("ANALYSIS_INTERRUPTED");
                 long count; Instant first, last; String source, destination, port, protocol;
                 try {
@@ -372,7 +388,7 @@ public class RouLedgerDayIntake {
         return "ROW_INVALID";
     }
 
-    /** Counts the decompressed bytes of the day against {@link LedgerUploadLimits#MAX_BYTES}. */
+    /** Counts the decompressed bytes of the day against the byte limit the upload started with. */
     private static final class CountingStream extends java.io.FilterInputStream {
         private final long limit; private long bytes;
         CountingStream(InputStream in, long limit) { super(in); this.limit = limit; }
