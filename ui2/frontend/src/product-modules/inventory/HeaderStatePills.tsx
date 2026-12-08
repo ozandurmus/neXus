@@ -1,4 +1,4 @@
-import { operationsClusterReadinessHref, recoveryBackupsHref } from "../../contracts/links";
+import { operationsClusterReadinessHref, recoveryBackupsHref, type RecoveryBackupsTarget } from "../../contracts/links";
 import { useEffect, useState } from "react";
 import Box from "@mui/material/Box";
 
@@ -43,11 +43,11 @@ export interface HeaderFact {
 export const READINESS_VENDORS: ReadonlySet<string> = new Set(["check_point", "palo_alto"]);
 
 export const complianceHref = (vendor: string | null | undefined) =>
-  `?screen=compliance&result=fail&severity=critical${vendor ? `&vendor=${encodeURIComponent(vendor)}` : ""}`;
+  `/m/inventory/compliance?result=fail&severity=critical${vendor ? `&vendor=${encodeURIComponent(vendor)}` : ""}`;
 /** The Compliance screen filtered to one device's checks (`?device=<opaque id>`; the screen names the device itself). */
-export const complianceDeviceHref = (deviceId: string) => `?screen=compliance&device=${encodeURIComponent(deviceId)}`;
-export const configChangedHref = () => "?screen=inventory&change_state=changed";
-export const backupsHref = (q: string) => recoveryBackupsHref(q);
+export const complianceDeviceHref = (deviceId: string) => `/m/inventory/compliance?device=${encodeURIComponent(deviceId)}`;
+export const configChangedHref = () => "/m/inventory/devices?change_state=changed";
+export const backupsHref = (target: string | RecoveryBackupsTarget) => recoveryBackupsHref(target);
 export const readinessHref = (clusterRef: string) => operationsClusterReadinessHref(clusterRef);
 
 // -------------------------------------------------------------------------------------------------------------------
@@ -169,7 +169,7 @@ export function clusterConfigChangedFact(members: ReadonlyArray<{ readonly label
 // Members compared (TRACE): the cluster member comparison the Overview already carries
 // -------------------------------------------------------------------------------------------------------------------
 
-export const clusterCompareHref = (clusterRef: string) => `?screen=inventory&cluster_ref=${encodeURIComponent(clusterRef)}&tab=configuration`;
+export const clusterCompareHref = (clusterRef: string) => `/m/inventory/devices?cluster_ref=${encodeURIComponent(clusterRef)}&tab=configuration`;
 
 type ClusterDiffOverview = Pick<OverviewView, "exceptions" | "attention">;
 

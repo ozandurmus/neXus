@@ -389,8 +389,8 @@ export type ContextScreen = "inventory" | "configuration" | "backups" | "readine
 export function clusterContextLinks(clusterRef: string): ReadonlyArray<{ readonly id: ContextScreen; readonly label: string; readonly href: string }> {
   const r = encodeURIComponent(clusterRef);
   return [
-    { id: "inventory", label: "Device screen", href: `?screen=inventory&cluster_ref=${r}` },
-    { id: "backups", label: "Backups", href: recoveryBackupsHref(clusterRef) },
+    { id: "inventory", label: "Device screen", href: `/m/inventory/devices?cluster_ref=${r}` },
+    { id: "backups", label: "Backups", href: recoveryBackupsHref({ clusterRef }) },
     { id: "readiness", label: "Readiness", href: operationsClusterReadinessHref(clusterRef) },
   ];
 }

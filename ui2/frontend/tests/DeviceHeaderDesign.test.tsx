@@ -612,8 +612,8 @@ describe("the cluster Logs tab (F-21)", () => {
     mount(<ClusterDetailPanels clusterRef="CLS-ROMEO-01" members={members} />);
     const header = await screen.findByTestId("entity-header");
     expect(within(header).getByRole("heading", { name: "CLS-ROMEO-01" })).toBeInTheDocument();
-    expect(within(header).getByRole("link", { name: "Backups" })).toHaveAttribute("href", "?screen=backups&q=CLS-ROMEO-01");
-    expect(within(header).getByRole("link", { name: "Readiness" })).toHaveAttribute("href", "?screen=operations&cluster_ref=CLS-ROMEO-01");
+    expect(within(header).getByRole("link", { name: "Backups" })).toHaveAttribute("href", "/m/recovery/fleet?cluster_ref=CLS-ROMEO-01");
+    expect(within(header).getByRole("link", { name: "Readiness" })).toHaveAttribute("href", "/m/operations/ha?cluster_ref=CLS-ROMEO-01");
     expect(screen.queryByText("This cluster in:")).toBeNull();
   });
 });

@@ -104,7 +104,7 @@ describe("SystemHealthPanel", () => {
     expect(within(hot).getByText("92 %")).toBeInTheDocument();
     expect(within(hot).getByText("4 in 1 h")).toBeInTheDocument();
     expect(within(hot).getByText("New")).toBeInTheDocument();
-    expect(within(hot).getByRole("link", { name: "FW-TANGO-04" })).toHaveAttribute("href", "?screen=inventory&device_id=d-hot&tab=logs&log_day=2026-10-19");
+    expect(within(hot).getByRole("link", { name: "FW-TANGO-04" })).toHaveAttribute("href", "/m/inventory/devices?device_id=d-hot&tab=logs&log_day=2026-10-19");
   });
 
   it("writes UNKNOWN for a fact without evidence and No source for a vendor without one; never a 0 or a dash", async () => {
@@ -270,7 +270,7 @@ describe("SystemHealthPanel", () => {
   });
 
   it("helpers: the deep link, the reason words and the sparkline words", () => {
-    expect(logsHref(FRESH)).toBe("?screen=inventory&device_id=d-new&tab=logs");
+    expect(logsHref(FRESH)).toBe("/m/inventory/devices?device_id=d-new&tab=logs");
     expect(reasonWords("NO_SAR_DAY_STORED")).toBe("no sar text of the window is stored");
     // The counts come from the reason code; the Attention and Critical counts are settings, so no number is baked into the sentence.
     expect(reasonWords("RESTARTS_5_IN_ONE_HOUR")).toBe("5 cpwd process restarts in one hour, at or above the Attention restart count");

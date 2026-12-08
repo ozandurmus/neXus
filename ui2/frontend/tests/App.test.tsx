@@ -150,11 +150,13 @@ describe("sign-in entry, last-used module, unentitled 403 shell fence, and &from
       </SessionContext.Provider>,
     );
     expect(await screen.findByText("No HA pair or cluster enrolled")).toBeInTheDocument();
-    expect(window.location.search).toBe("?screen=operations");
+    expect(window.location.pathname).toBe("/m/operations/ha");
+    expect(window.location.search).toBe("");
     expect(screen.queryByText("Reading the fleet…")).toBeNull();
     fireEvent.click(screen.getByTestId("module-switcher"));
     fireEvent.click(screen.getByTestId("module-switcher-option-inventory"));
     expect(await screen.findByText("No device to show")).toBeInTheDocument();
+    expect(window.location.pathname).toBe("/m/inventory/devices");
     expect(window.localStorage.getItem(LAST_USED_MODULE_KEY)).toBe("inventory");
   });
 
@@ -178,7 +180,8 @@ describe("sign-in entry, last-used module, unentitled 403 shell fence, and &from
       </SessionContext.Provider>,
     );
     expect(await screen.findByText("Reading the fleet…")).toBeInTheDocument();
-    expect(window.location.search).toBe("?screen=overview");
+    expect(window.location.pathname).toBe("/home");
+    expect(window.location.search).toBe("");
   });
 
   it("renders fail-closed Restricted view without module API calls when navigating directly to an unentitled module URL (§3.3)", async () => {
@@ -204,7 +207,7 @@ describe("sign-in entry, last-used module, unentitled 403 shell fence, and &from
     );
     const bar = await screen.findByTestId("cross-module-return");
     const link = within(bar).getByRole("link", { name: "← Back to Recovery" });
-    expect(link).toHaveAttribute("href", "?screen=backups");
+    expect(link).toHaveAttribute("href", "/m/recovery/fleet");
     valid.unmount();
 
     const invalid = render(
@@ -263,18 +266,19 @@ describe("the product screens and previews", () => {
   });
 
   it.each([
-    ["?screen=path_analysis", "trace", "No path evaluated yet"],
-    ["?screen=operations&tab=changes", "changes", "Who changed what, and when"],
-    ["?screen=operations&tab=diagnostics", "diagnostics", "Run an approved read-only diagnostic"],
-    ["?screen=administration&tab=job-logs", "operations", "All jobs"],
-    ["?screen=administration&tab=platform&section=scheduled-jobs", "administration", "The scheduled jobs list is unavailable"],
-    ["?screen=operations&tab=schedules", "administration", "The scheduled jobs list is unavailable"],
-    ["?screen=operations&tab=platform-status", "administration", "Overwatch itself: what the evidence takes"],
-    ["?screen=administration&tab=system", "administration", "Overwatch itself: what the evidence takes"],
-  ])("lands %s on its new screen", async (search, screenId, marker) => {
+    ["?screen=path_analysis", "/m/policy/trace", "?mode=path", "No path evaluated yet"],
+    ["?screen=operations&tab=changes", "/m/policy/changes", "?view=feed", "Who changed what, and when"],
+    ["?screen=operations&tab=diagnostics", "/m/operations/diagnostics", "", "Run an approved read-only diagnostic"],
+    ["?screen=administration&tab=job-logs", "/m/operations/jobs", "", "All jobs"],
+    ["?screen=administration&tab=platform&section=scheduled-jobs", "/admin/collection", "", "The scheduled jobs list is unavailable"],
+    ["?screen=operations&tab=schedules", "/admin/collection", "", "The scheduled jobs list is unavailable"],
+    ["?screen=operations&tab=platform-status", "/admin/platform-status", "", "Overwatch itself: what the evidence takes"],
+    ["?screen=administration&tab=system", "/admin/platform-status", "", "Overwatch itself: what the evidence takes"],
+  ])("lands %s on its canonical path %s%s", async (search, expectedPath, expectedSearch, marker) => {
     const { unmount } = render(<App search={search} />);
     expect(await screen.findByText(new RegExp(marker))).toBeInTheDocument();
-    expect(new URLSearchParams(window.location.search).get("screen")).toBe(screenId);
+    expect(window.location.pathname).toBe(expectedPath);
+    expect(window.location.search).toBe(expectedSearch);
     unmount();
     window.history.replaceState(null, "", "/");
   });

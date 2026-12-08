@@ -3,25 +3,25 @@ import {
   ACTIVE_BUSINESS_MODULE_IDS,
   PRODUCT_MODULE_DISPLAY_NAMES,
   PRODUCT_MODULE_SHORT_NAMES,
-  SCREEN_OWNER_BY_ID,
   isActiveBusinessModuleId,
   parseEntitledModules,
   type ActiveBusinessModuleId,
   type ProductModuleId,
 } from "../contracts/modules";
-import { isScreenId, type ScreenId } from "../contracts/screens";
+import type { ScreenId } from "../contracts/screens";
 import { engineeringGranted } from "./actionAccess";
-import { ADMIN_GROUP_SLUGS, LEGACY_ADMIN_TABS, rewriteLegacyRoute, type AdminGroupSlug } from "./legacyRoutes";
+import { type AdminGroupSlug, rewriteToCanonicalUrl } from "./legacyRoutes";
 
 /**
- * Overwatch modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md sections 1-3, 6, 9 row 6;
+ * Overwatch modular navigation model (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md sections 1-3, 6, 9 rows 6-7;
  * UI_DESIGN_LANGUAGE_V2.md section 3):
  *
  * - Top-of-rail ModuleSwitcher listing strictly the session's server-computed `entitled_modules`
  *   (unentitled business modules are hidden; reserved `change` is omitted).
- * - Flat 1-level rail of 3-6 items per active business module (zero nested accordions).
- * - Thin shell entries: Home (`?screen=overview`), Reports (`?screen=reports` when `canReadReports`),
- *   and Administration separated above the footer by a 1 px hairline and split into two sections:
+ * - Flat 1-level rail of 3-6 items per active business module (zero nested accordions), emitting
+ *   canonical `/m/<module>/<entry>` URLs.
+ * - Thin shell entries: Home (`/home`), Reports (`/reports` when `canReadReports`), and Administration
+ *   (`/admin/<page>`) separated above the footer by a 1 px hairline and split into two sections:
  *   Fleet setup and Platform and access (`Delivery plan` omitted unless `canViewEngineeringSurfaces` is true).
  * - Zero role-token checks in frontend code (`NoRoleConditionalRenderingInFrontendTest` / AG-J3).
  */
@@ -36,6 +36,7 @@ export interface NavLeaf {
   readonly label: string;
   readonly screen: ScreenId;
   readonly href: string;
+  readonly legacyHref: string;
   readonly owner: Exclude<ProductModuleId, "change">;
   readonly railId: string;
   readonly adminSection?: AdminSectionId;
@@ -69,6 +70,7 @@ export interface FlatRailItem {
   readonly icon: IconName;
   readonly canonicalPath: string;
   readonly href: string;
+  readonly legacyHref: string;
   readonly screen: ScreenId;
   readonly lock?: NavLock;
   readonly engineeringOnly?: boolean;
@@ -93,59 +95,59 @@ export const MODULE_SWITCHER_ITEMS: readonly SwitcherModuleItem[] = [
     label: PRODUCT_MODULE_SHORT_NAMES.inventory,
     displayName: PRODUCT_MODULE_DISPLAY_NAMES.inventory,
     icon: "devices",
-    defaultHref: "?screen=inventory",
+    defaultHref: "/m/inventory/devices",
   },
   {
     id: "policy",
     label: PRODUCT_MODULE_SHORT_NAMES.policy,
     displayName: PRODUCT_MODULE_DISPLAY_NAMES.policy,
     icon: "policy",
-    defaultHref: "?screen=policy",
+    defaultHref: "/m/policy/rules",
   },
   {
     id: "operations",
     label: PRODUCT_MODULE_SHORT_NAMES.operations,
     displayName: PRODUCT_MODULE_DISPLAY_NAMES.operations,
     icon: "operations",
-    defaultHref: "?screen=operations",
+    defaultHref: "/m/operations/ha",
   },
   {
     id: "recovery",
     label: PRODUCT_MODULE_SHORT_NAMES.recovery,
     displayName: PRODUCT_MODULE_DISPLAY_NAMES.recovery,
     icon: "backup",
-    defaultHref: "?screen=backups",
+    defaultHref: "/m/recovery/fleet",
   },
 ];
 
 /** Flat 3-6 item rail per active business module (zero nested accordions, 1:1 with `src/product-modules/<M>/manifest.ts`). */
 export const MODULE_RAILS: Readonly<Record<ActiveBusinessModuleId, readonly FlatRailItem[]>> = {
   inventory: [
-    { id: "devices", label: "Devices", icon: "devices", canonicalPath: "/m/inventory/devices", href: "?screen=inventory", screen: "inventory" },
-    { id: "lifecycle", label: "Lifecycle and security", icon: "compliance", canonicalPath: "/m/inventory/lifecycle", href: "?screen=inventory&view=lifecycle", screen: "inventory" },
-    { id: "compliance", label: "Compliance", icon: "compliance", canonicalPath: "/m/inventory/compliance", href: "?screen=compliance", screen: "compliance" },
+    { id: "devices", label: "Devices", icon: "devices", canonicalPath: "/m/inventory/devices", href: "/m/inventory/devices", legacyHref: "?screen=inventory", screen: "inventory" },
+    { id: "lifecycle", label: "Lifecycle and security", icon: "compliance", canonicalPath: "/m/inventory/lifecycle", href: "/m/inventory/lifecycle", legacyHref: "?screen=inventory&view=lifecycle", screen: "inventory" },
+    { id: "compliance", label: "Compliance", icon: "compliance", canonicalPath: "/m/inventory/compliance", href: "/m/inventory/compliance", legacyHref: "?screen=compliance", screen: "compliance" },
   ],
   policy: [
-    { id: "policy", label: "Policy", icon: "policy", canonicalPath: "/m/policy/rules", href: "?screen=policy", screen: "policy" },
-    { id: "trace", label: "Trace", icon: "route", canonicalPath: "/m/policy/trace", href: "?screen=trace", screen: "trace" },
-    { id: "changes", label: "Changes and install", icon: "clock", canonicalPath: "/m/policy/changes", href: "?screen=changes", screen: "changes" },
-    { id: "rule-usage", label: "Rule object usage", icon: "rows", canonicalPath: "/m/policy/rule-usage", href: "?screen=rule_usage", screen: "rule_usage" },
-    { id: "zone-matrix", label: "Zone matrix", icon: "grid", canonicalPath: "/m/policy/zone-matrix", href: "?screen=zone_matrix", screen: "zone_matrix" },
-    { id: "cutover", label: "Cutover impact", icon: "operations", canonicalPath: "/m/policy/cutover", href: "?screen=cutover", screen: "cutover" },
+    { id: "policy", label: "Policy", icon: "policy", canonicalPath: "/m/policy/rules", href: "/m/policy/rules", legacyHref: "?screen=policy", screen: "policy" },
+    { id: "trace", label: "Trace", icon: "route", canonicalPath: "/m/policy/trace", href: "/m/policy/trace", legacyHref: "?screen=trace", screen: "trace" },
+    { id: "changes", label: "Changes and install", icon: "clock", canonicalPath: "/m/policy/changes", href: "/m/policy/changes", legacyHref: "?screen=changes", screen: "changes" },
+    { id: "rule-usage", label: "Rule object usage", icon: "rows", canonicalPath: "/m/policy/rule-usage", href: "/m/policy/rule-usage", legacyHref: "?screen=rule_usage", screen: "rule_usage" },
+    { id: "zone-matrix", label: "Zone matrix", icon: "grid", canonicalPath: "/m/policy/zone-matrix", href: "/m/policy/zone-matrix", legacyHref: "?screen=zone_matrix", screen: "zone_matrix" },
+    { id: "cutover", label: "Cutover impact", icon: "operations", canonicalPath: "/m/policy/cutover", href: "/m/policy/cutover", legacyHref: "?screen=cutover", screen: "cutover" },
   ],
   operations: [
-    { id: "operations-ha", label: "HA and failover", icon: "operations", canonicalPath: "/m/operations/ha", href: "?screen=operations", screen: "operations" },
-    { id: "operations-jobs", label: "Jobs", icon: "list", canonicalPath: "/m/operations/jobs", href: "?screen=operations&tab=jobs", screen: "operations" },
-    { id: "operations-health", label: "Device health", icon: "devices", canonicalPath: "/m/operations/health", href: "?screen=operations&tab=health", screen: "operations" },
-    { id: "operations-automation", label: "Automation and routes", icon: "config", canonicalPath: "/m/operations/automation", href: "?screen=operations&tab=routes", screen: "operations" },
-    { id: "operations-diagnostics", label: "Diagnostics and support", icon: "tools", canonicalPath: "/m/operations/diagnostics", href: "?screen=diagnostics", screen: "diagnostics" },
-    { id: "operations-forensics", label: "Forensic tools", icon: "search", canonicalPath: "/m/operations/forensics", href: "?screen=packet_analysis", screen: "packet_analysis" },
+    { id: "operations-ha", label: "HA and failover", icon: "operations", canonicalPath: "/m/operations/ha", href: "/m/operations/ha", legacyHref: "?screen=operations", screen: "operations" },
+    { id: "operations-jobs", label: "Jobs", icon: "list", canonicalPath: "/m/operations/jobs", href: "/m/operations/jobs", legacyHref: "?screen=operations&tab=jobs", screen: "operations" },
+    { id: "operations-health", label: "Device health", icon: "devices", canonicalPath: "/m/operations/health", href: "/m/operations/health", legacyHref: "?screen=operations&tab=health", screen: "operations" },
+    { id: "operations-automation", label: "Automation and routes", icon: "config", canonicalPath: "/m/operations/automation", href: "/m/operations/automation", legacyHref: "?screen=operations&tab=routes", screen: "operations" },
+    { id: "operations-diagnostics", label: "Diagnostics and support", icon: "tools", canonicalPath: "/m/operations/diagnostics", href: "/m/operations/diagnostics", legacyHref: "?screen=diagnostics", screen: "diagnostics" },
+    { id: "operations-forensics", label: "Forensic tools", icon: "search", canonicalPath: "/m/operations/forensics", href: "/m/operations/forensics", legacyHref: "?screen=packet_analysis", screen: "packet_analysis" },
   ],
   recovery: [
-    { id: "recovery-fleet", label: "Backup fleet", icon: "backup", canonicalPath: "/m/recovery/fleet", href: "?screen=backups", screen: "backups" },
-    { id: "recovery-deviations", label: "Deviations and anomalies", icon: "warning", canonicalPath: "/m/recovery/deviations", href: "?screen=backups&section=deviations", screen: "backups" },
-    { id: "recovery-retention", label: "Retention and quotas", icon: "config", canonicalPath: "/m/recovery/retention", href: "?screen=backups&section=retention", screen: "backups" },
-    { id: "recovery-jobs", label: "Recovery and jobs", icon: "operations", canonicalPath: "/m/recovery/jobs", href: "?screen=backups&section=jobs", screen: "backups" },
+    { id: "recovery-fleet", label: "Backup fleet", icon: "backup", canonicalPath: "/m/recovery/fleet", href: "/m/recovery/fleet", legacyHref: "?screen=backups", screen: "backups" },
+    { id: "recovery-deviations", label: "Deviations and anomalies", icon: "warning", canonicalPath: "/m/recovery/deviations", href: "/m/recovery/deviations", legacyHref: "?screen=backups&section=deviations", screen: "backups" },
+    { id: "recovery-retention", label: "Retention and quotas", icon: "config", canonicalPath: "/m/recovery/retention", href: "/m/recovery/retention", legacyHref: "?screen=backups&section=retention", screen: "backups" },
+    { id: "recovery-jobs", label: "Recovery and jobs", icon: "operations", canonicalPath: "/m/recovery/jobs", href: "/m/recovery/jobs", legacyHref: "?screen=backups&section=jobs", screen: "backups" },
   ],
 };
 
@@ -154,7 +156,8 @@ export const SHELL_HOME_ITEM: FlatRailItem = {
   label: "Home",
   icon: "grid",
   canonicalPath: "/home",
-  href: "?screen=overview",
+  href: "/home",
+  legacyHref: "?screen=overview",
   screen: "overview",
 };
 
@@ -163,7 +166,8 @@ export const SHELL_REPORTS_ITEM: FlatRailItem = {
   label: "Reports",
   icon: "report",
   canonicalPath: "/reports",
-  href: "?screen=reports",
+  href: "/reports",
+  legacyHref: "?screen=reports",
   screen: "reports",
 };
 
@@ -178,25 +182,26 @@ export const ADMIN_SECTIONS: readonly AdminRailSection[] = [
     id: "fleet-setup",
     label: "Fleet setup",
     items: [
-      { id: "admin-registry", label: "Device registry", icon: "devices", canonicalPath: "/admin/registry", href: "?screen=administration&tab=registry", screen: "administration" },
-      { id: "admin-collection", label: "Collection and intake", icon: "clock", canonicalPath: "/admin/collection", href: "?screen=administration&tab=scheduled-jobs", screen: "administration" },
+      { id: "admin-registry", label: "Device registry", icon: "devices", canonicalPath: "/admin/registry", href: "/admin/registry", legacyHref: "?screen=administration&tab=registry", screen: "administration" },
+      { id: "admin-collection", label: "Collection and intake", icon: "clock", canonicalPath: "/admin/collection", href: "/admin/collection", legacyHref: "?screen=administration&tab=scheduled-jobs", screen: "administration" },
     ],
   },
   {
     id: "platform-access",
     label: "Platform and access",
     items: [
-      { id: "admin-access", label: "Access and identity", icon: "lock", canonicalPath: "/admin/access", href: "?screen=administration&tab=access", screen: "administration", lock: "adminRead" },
-      { id: "admin-platform", label: "Notifications and logging", icon: "bell", canonicalPath: "/admin/platform", href: "?screen=administration&tab=platform", screen: "administration", lock: "adminRead" },
-      { id: "admin-platform-status", label: "Platform status", icon: "info", canonicalPath: "/admin/platform-status", href: "?screen=administration&tab=platform-status", screen: "administration" },
-      { id: "admin-audit", label: "Audit log", icon: "list", canonicalPath: "/admin/audit", href: "?screen=administration&tab=audit", screen: "administration", lock: "adminRead" },
-      { id: "admin-product", label: "Delivery plan", icon: "rows", canonicalPath: "/admin/product", href: "?screen=administration&tab=product", screen: "administration", engineeringOnly: true },
+      { id: "admin-access", label: "Access and identity", icon: "lock", canonicalPath: "/admin/access", href: "/admin/access", legacyHref: "?screen=administration&tab=access", screen: "administration", lock: "adminRead" },
+      { id: "admin-platform", label: "Notifications and logging", icon: "bell", canonicalPath: "/admin/platform", href: "/admin/platform", legacyHref: "?screen=administration&tab=platform", screen: "administration", lock: "adminRead" },
+      { id: "admin-platform-status", label: "Platform status", icon: "info", canonicalPath: "/admin/platform-status", href: "/admin/platform-status", legacyHref: "?screen=administration&tab=platform-status", screen: "administration" },
+      { id: "admin-audit", label: "Audit log", icon: "list", canonicalPath: "/admin/audit", href: "/admin/audit", legacyHref: "?screen=administration&tab=audit", screen: "administration", lock: "adminRead" },
+      { id: "admin-product", label: "Delivery plan", icon: "rows", canonicalPath: "/admin/product", href: "/admin/product", legacyHref: "?screen=administration&tab=product", screen: "administration", engineeringOnly: true },
     ],
   },
 ];
 
 const adminLeaf = (
   slug: AdminGroupSlug,
+  canonicalPath: string,
   label: string,
   adminSection: AdminSectionId,
   railId: string,
@@ -206,7 +211,8 @@ const adminLeaf = (
   id: `admin-${slug}`,
   label,
   screen: "administration",
-  href: `?screen=administration&tab=${slug}`,
+  href: canonicalPath,
+  legacyHref: `?screen=administration&tab=${slug}`,
   owner: "shell",
   railId,
   adminSection,
@@ -219,36 +225,36 @@ const adminLeaf = (
  * Every existing screen and tab destination remains addressable and searchable with zero lost capability.
  */
 export const NAV_LEAVES: readonly NavLeaf[] = [
-  { id: "overview", label: "Home", screen: "overview", href: "?screen=overview", owner: "shell", railId: "overview" },
-  { id: "devices", label: "Devices", screen: "inventory", href: "?screen=inventory", owner: "inventory", railId: "devices", requiredPlane: "Devices" },
-  { id: "lifecycle", label: "Lifecycle and security", screen: "inventory", href: "?screen=inventory&view=lifecycle", owner: "inventory", railId: "lifecycle", requiredPlane: "Devices" },
-  { id: "compliance", label: "Compliance", screen: "compliance", href: "?screen=compliance", owner: "inventory", railId: "compliance", requiredPlane: "Compliance" },
-  { id: "policy", label: "Policy", screen: "policy", href: "?screen=policy", owner: "policy", railId: "policy", requiredPlane: "Policy" },
-  { id: "trace", label: "Trace", screen: "trace", href: "?screen=trace", owner: "policy", railId: "trace" },
-  { id: "changes", label: "Changes", screen: "changes", href: "?screen=changes", owner: "policy", railId: "changes" },
-  { id: "operations-policy-install", label: "Policy installation", screen: "operations", href: "?screen=operations&tab=policy-install", owner: "policy", railId: "changes" },
-  { id: "rule-usage", label: "Rule object usage", screen: "rule_usage", href: "?screen=rule_usage", owner: "policy", railId: "rule-usage", requiredPlane: "Policy" },
-  { id: "zone-matrix", label: "Zone matrix", screen: "zone_matrix", href: "?screen=zone_matrix", owner: "policy", railId: "zone-matrix", requiredPlane: "Policy" },
-  { id: "cutover", label: "Cutover impact", screen: "cutover", href: "?screen=cutover", owner: "policy", railId: "cutover", requiredPlane: "Policy" },
-  { id: "backups", label: "Backups", screen: "backups", href: "?screen=backups", owner: "recovery", railId: "recovery-fleet" },
-  { id: "operations-ha", label: "HA and failover", screen: "operations", href: "?screen=operations", owner: "operations", railId: "operations-ha" },
-  { id: "operations-jobs", label: "Jobs", screen: "operations", href: "?screen=operations&tab=jobs", owner: "operations", railId: "operations-jobs" },
-  { id: "operations-health", label: "Device health", screen: "operations", href: "?screen=operations&tab=health", owner: "operations", railId: "operations-health" },
-  { id: "operations-routes", label: "Static routes", screen: "operations", href: "?screen=operations&tab=routes", owner: "operations", railId: "operations-automation" },
-  { id: "operations-script-execution", label: "Script execution", screen: "operations", href: "?screen=operations&tab=script-execution", owner: "operations", railId: "operations-automation" },
-  { id: "operations-event-trigger", label: "Event trigger", screen: "operations", href: "?screen=operations&tab=event-trigger", owner: "shell", railId: "admin-collection", adminSection: "fleet-setup" },
-  { id: "reports", label: "Reports", screen: "reports", href: "?screen=reports", owner: "shell", railId: "reports" },
-  { id: "packet-analysis", label: "Packet analysis", screen: "packet_analysis", href: "?screen=packet_analysis", owner: "operations", railId: "operations-forensics", requiredPlane: "PacketAnalysis" },
-  { id: "sanitizer", label: "Data sanitizer", screen: "sanitizer", href: "?screen=sanitizer", owner: "operations", railId: "operations-forensics", requiredPlane: "Sanitizer" },
-  { id: "diagnostics", label: "Diagnostics", screen: "diagnostics", href: "?screen=diagnostics", owner: "operations", railId: "operations-diagnostics" },
-  { id: "support-bundles", label: "Support bundles", screen: "support_bundles", href: "?screen=support_bundles", owner: "operations", railId: "operations-diagnostics" },
-  adminLeaf("registry", "Device registry", "fleet-setup", "admin-registry"),
-  adminLeaf("access", "Access and identity", "platform-access", "admin-access", "adminRead"),
-  adminLeaf("scheduled-jobs", "Scheduled jobs", "fleet-setup", "admin-collection"),
-  adminLeaf("platform", "Notifications and logging", "platform-access", "admin-platform", "adminRead"),
-  adminLeaf("platform-status", "Platform status", "platform-access", "admin-platform-status"),
-  adminLeaf("audit", "Audit log", "platform-access", "admin-audit", "adminRead"),
-  adminLeaf("product", "Delivery plan", "platform-access", "admin-product", undefined, true),
+  { id: "overview", label: "Home", screen: "overview", href: "/home", legacyHref: "?screen=overview", owner: "shell", railId: "overview" },
+  { id: "devices", label: "Devices", screen: "inventory", href: "/m/inventory/devices", legacyHref: "?screen=inventory", owner: "inventory", railId: "devices", requiredPlane: "Devices" },
+  { id: "lifecycle", label: "Lifecycle and security", screen: "inventory", href: "/m/inventory/lifecycle", legacyHref: "?screen=inventory&view=lifecycle", owner: "inventory", railId: "lifecycle", requiredPlane: "Devices" },
+  { id: "compliance", label: "Compliance", screen: "compliance", href: "/m/inventory/compliance", legacyHref: "?screen=compliance", owner: "inventory", railId: "compliance", requiredPlane: "Compliance" },
+  { id: "policy", label: "Policy", screen: "policy", href: "/m/policy/rules", legacyHref: "?screen=policy", owner: "policy", railId: "policy", requiredPlane: "Policy" },
+  { id: "trace", label: "Trace", screen: "trace", href: "/m/policy/trace", legacyHref: "?screen=trace", owner: "policy", railId: "trace" },
+  { id: "changes", label: "Changes", screen: "changes", href: "/m/policy/changes", legacyHref: "?screen=changes", owner: "policy", railId: "changes" },
+  { id: "operations-policy-install", label: "Policy installation", screen: "operations", href: "/m/policy/changes?view=install", legacyHref: "?screen=operations&tab=policy-install", owner: "policy", railId: "changes" },
+  { id: "rule-usage", label: "Rule object usage", screen: "rule_usage", href: "/m/policy/rule-usage", legacyHref: "?screen=rule_usage", owner: "policy", railId: "rule-usage", requiredPlane: "Policy" },
+  { id: "zone-matrix", label: "Zone matrix", screen: "zone_matrix", href: "/m/policy/zone-matrix", legacyHref: "?screen=zone_matrix", owner: "policy", railId: "zone-matrix", requiredPlane: "Policy" },
+  { id: "cutover", label: "Cutover impact", screen: "cutover", href: "/m/policy/cutover", legacyHref: "?screen=cutover", owner: "policy", railId: "cutover", requiredPlane: "Policy" },
+  { id: "backups", label: "Backups", screen: "backups", href: "/m/recovery/fleet", legacyHref: "?screen=backups", owner: "recovery", railId: "recovery-fleet" },
+  { id: "operations-ha", label: "HA and failover", screen: "operations", href: "/m/operations/ha", legacyHref: "?screen=operations", owner: "operations", railId: "operations-ha" },
+  { id: "operations-jobs", label: "Jobs", screen: "operations", href: "/m/operations/jobs", legacyHref: "?screen=operations&tab=jobs", owner: "operations", railId: "operations-jobs" },
+  { id: "operations-health", label: "Device health", screen: "operations", href: "/m/operations/health", legacyHref: "?screen=operations&tab=health", owner: "operations", railId: "operations-health" },
+  { id: "operations-routes", label: "Static routes", screen: "operations", href: "/m/operations/automation?tab=routes", legacyHref: "?screen=operations&tab=routes", owner: "operations", railId: "operations-automation" },
+  { id: "operations-script-execution", label: "Script execution", screen: "operations", href: "/m/operations/automation?tab=scripts", legacyHref: "?screen=operations&tab=script-execution", owner: "operations", railId: "operations-automation" },
+  { id: "operations-event-trigger", label: "Event trigger", screen: "operations", href: "/admin/collection?section=event-trigger", legacyHref: "?screen=operations&tab=event-trigger", owner: "shell", railId: "admin-collection", adminSection: "fleet-setup" },
+  { id: "reports", label: "Reports", screen: "reports", href: "/reports", legacyHref: "?screen=reports", owner: "shell", railId: "reports" },
+  { id: "packet-analysis", label: "Packet analysis", screen: "packet_analysis", href: "/m/operations/forensics", legacyHref: "?screen=packet_analysis", owner: "operations", railId: "operations-forensics", requiredPlane: "PacketAnalysis" },
+  { id: "sanitizer", label: "Data sanitizer", screen: "sanitizer", href: "/m/operations/forensics?tab=sanitizer", legacyHref: "?screen=sanitizer", owner: "operations", railId: "operations-forensics", requiredPlane: "Sanitizer" },
+  { id: "diagnostics", label: "Diagnostics", screen: "diagnostics", href: "/m/operations/diagnostics", legacyHref: "?screen=diagnostics", owner: "operations", railId: "operations-diagnostics" },
+  { id: "support-bundles", label: "Support bundles", screen: "support_bundles", href: "/m/operations/diagnostics?tab=support-bundles", legacyHref: "?screen=support_bundles", owner: "operations", railId: "operations-diagnostics" },
+  adminLeaf("registry", "/admin/registry", "Device registry", "fleet-setup", "admin-registry"),
+  adminLeaf("access", "/admin/access", "Access and identity", "platform-access", "admin-access", "adminRead"),
+  adminLeaf("scheduled-jobs", "/admin/collection", "Scheduled jobs", "fleet-setup", "admin-collection"),
+  adminLeaf("platform", "/admin/platform", "Notifications and logging", "platform-access", "admin-platform", "adminRead"),
+  adminLeaf("platform-status", "/admin/platform-status", "Platform status", "platform-access", "admin-platform-status"),
+  adminLeaf("audit", "/admin/audit", "Audit log", "platform-access", "admin-audit", "adminRead"),
+  adminLeaf("product", "/admin/product", "Delivery plan", "platform-access", "admin-product", undefined, true),
 ];
 
 export interface NavGroupSummary {
@@ -340,80 +346,44 @@ export function visibleAdminSections(session: NavSessionGrants | null | undefine
   }));
 }
 
-/** Resolves the canonical `ProductModuleId` owner for any open screen and query string (after legacy rewrite). */
-export function resolveRouteOwner(screen: ScreenId, search: string): Exclude<ProductModuleId, "change"> {
-  const rewritten = rewriteLegacyRoute(search);
-  const params = new URLSearchParams(rewritten ?? search);
-  const movedScreen =
-    rewritten !== null && new URLSearchParams(search).get("screen") === screen ? params.get("screen") : null;
-  if (movedScreen && movedScreen !== screen && isScreenId(movedScreen)) {
-    return resolveRouteOwner(movedScreen, rewritten!);
+function resolveFromScreenAndAddress(screen: ScreenId, search: string, pathname = "/") {
+  let effectivePath = pathname || "/";
+  let effectiveSearch = search;
+  if (search.startsWith("/")) {
+    const qIdx = search.indexOf("?");
+    effectivePath = qIdx >= 0 ? search.slice(0, qIdx) : search;
+    effectiveSearch = qIdx >= 0 ? search.slice(qIdx) : "";
   }
-  if (screen === "operations") {
-    const tab = params.get("tab");
-    if (tab === "policy-install") return "policy";
-    if (tab === "event-trigger") return "shell";
-    return "operations";
-  }
-  if (screen === "administration") {
-    const tab = params.get("tab");
-    const section = params.get("section");
-    if (tab === "platform" && (section === "log-rare-events" || section === "log-fleet-findings")) {
-      return "operations";
+  const cleanPath = effectivePath.length > 1 && effectivePath.endsWith("/") ? effectivePath.slice(0, -1) : effectivePath;
+  if (cleanPath === "/") {
+    const params = new URLSearchParams(effectiveSearch);
+    if (!params.has("screen") && !params.has("preview") && !params.has("job")) {
+      params.set("screen", screen);
+      effectiveSearch = `?${params.toString()}`;
     }
-    return "shell";
   }
-  const owner = SCREEN_OWNER_BY_ID[screen];
-  return owner === "change" ? "shell" : owner;
+  return rewriteToCanonicalUrl(effectivePath, effectiveSearch);
+}
+
+/** Resolves the canonical `ProductModuleId` owner for any open screen, query string, and pathname (after legacy rewrite). */
+export function resolveRouteOwner(
+  screen: ScreenId,
+  search: string,
+  pathname = "/",
+): Exclude<ProductModuleId, "change"> {
+  const resolved = resolveFromScreenAndAddress(screen, search, pathname);
+  return resolved.owner === "change" ? "shell" : resolved.owner;
 }
 
 /**
- * Resolves the underlying 30-leaf destination ID for `screen` and `search` (preserving legacy rewrite resolution).
+ * Resolves the underlying 30-leaf destination ID for `screen`, `search`, and `pathname` (preserving legacy rewrite resolution).
  */
-export function activeLeafId(screen: ScreenId, search: string): string {
-  const rewritten = rewriteLegacyRoute(search);
-  const params = new URLSearchParams(rewritten ?? search);
-  const moved = rewritten !== null && new URLSearchParams(search).get("screen") === screen ? params.get("screen") : null;
-  if (moved && moved !== screen && isScreenId(moved)) return activeLeafId(moved, rewritten!);
-  switch (screen) {
-    case "inventory":
-    case "configuration":
-      return params.get("view") === "lifecycle" ? "lifecycle" : "devices";
-    case "operations": {
-      const tab = params.get("tab");
-      if (tab === "jobs" || tab === "queue" || tab === "history") return "operations-jobs";
-      if (tab === "health") return "operations-health";
-      if (tab === "policy-install") return "operations-policy-install";
-      if (tab === "routes") return "operations-routes";
-      if (tab === "script-execution") return "operations-script-execution";
-      if (tab === "event-trigger") return "operations-event-trigger";
-      if (tab === "ha") return "operations-ha";
-      return params.get("job") ? "operations-jobs" : "operations-ha";
-    }
-    case "administration": {
-      const tab = params.get("tab");
-      if (tab === "collection") {
-        return params.get("section") === "event-trigger" ? "operations-event-trigger" : "admin-scheduled-jobs";
-      }
-      if (tab && (ADMIN_GROUP_SLUGS as readonly string[]).includes(tab)) return `admin-${tab}`;
-      const legacy = tab ? LEGACY_ADMIN_TABS[tab] : undefined;
-      return `admin-${legacy ? legacy.group : "registry"}`;
-    }
-    case "packet_analysis":
-      return "packet-analysis";
-    case "rule_usage":
-      return "rule-usage";
-    case "zone_matrix":
-      return "zone-matrix";
-    case "support_bundles":
-      return "support-bundles";
-    default:
-      return screen;
-  }
+export function activeLeafId(screen: ScreenId, search: string, pathname = "/"): string {
+  return resolveFromScreenAndAddress(screen, search, pathname).leafId;
 }
 
 /**
- * Resolves the single lit flat-rail item ID (`aria-current="page"`) for `screen`, `search`, and `session`.
+ * Resolves the single lit flat-rail item ID (`aria-current="page"`) for `screen`, `search`, `session`, and `pathname`.
  * An engineering-only destination (`admin-product`) never lights for a session without `canViewEngineeringSurfaces`
  * (Administration falls back to `admin-registry`, so the rail lights `admin-registry`).
  */
@@ -421,21 +391,13 @@ export function activeRailItemId(
   screen: ScreenId,
   search: string,
   session?: NavSessionGrants | null,
+  pathname = "/",
 ): string {
-  const leafId = activeLeafId(screen, search);
-  if (leafId === "admin-product" && !engineeringShown(session)) {
+  const resolved = resolveFromScreenAndAddress(screen, search, pathname);
+  if (resolved.leafId === "admin-product" && !engineeringShown(session)) {
     return "admin-registry";
   }
-  if (leafId === "backups") {
-    const rewritten = rewriteLegacyRoute(search);
-    const section = new URLSearchParams(rewritten ?? search).get("section");
-    if (section === "deviations") return "recovery-deviations";
-    if (section === "retention") return "recovery-retention";
-    if (section === "jobs") return "recovery-jobs";
-    return "recovery-fleet";
-  }
-  const leaf = NAV_LEAVES.find((l) => l.id === leafId);
-  return leaf?.railId ?? leafId;
+  return resolved.railId;
 }
 
 /** True when `railItemId` belongs to the two-section Administration console. */
@@ -450,7 +412,7 @@ export function isAdminRailItemId(railItemId: string): boolean {
  *    prefers `lastUsedModule` if entitled, falling back to the first entitled business module (or `null` if none).
  */
 export function selectedBusinessModule(
-  routeOwner: Exclude<ProductModuleId, "change">,
+  routeOwner: ProductModuleId,
   session: NavSessionGrants | null | undefined,
   lastUsedModule: ActiveBusinessModuleId | null,
 ): ActiveBusinessModuleId | null {
@@ -476,27 +438,27 @@ export function subContextItemsFor(
   switch (railItemId) {
     case "changes":
       return [
-        { id: "changes", label: "Changes", href: "?screen=changes", leafId: "changes" },
-        { id: "policy-install", label: "Policy installation", href: "?screen=operations&tab=policy-install", leafId: "operations-policy-install" },
+        { id: "changes", label: "Changes", href: "/m/policy/changes", leafId: "changes" },
+        { id: "policy-install", label: "Policy installation", href: "/m/policy/changes?view=install", leafId: "operations-policy-install" },
       ];
     case "operations-diagnostics":
       return [
-        { id: "diagnostics", label: "Diagnostics", href: "?screen=diagnostics", leafId: "diagnostics" },
-        { id: "support-bundles", label: "Support bundles", href: "?screen=support_bundles", leafId: "support-bundles" },
+        { id: "diagnostics", label: "Diagnostics", href: "/m/operations/diagnostics", leafId: "diagnostics" },
+        { id: "support-bundles", label: "Support bundles", href: "/m/operations/diagnostics?tab=support-bundles", leafId: "support-bundles" },
       ];
     case "operations-forensics": {
       const items: SubContextItem[] = [
-        { id: "packet-analysis", label: "Packet analysis", href: "?screen=packet_analysis", leafId: "packet-analysis" },
+        { id: "packet-analysis", label: "Packet analysis", href: "/m/operations/forensics", leafId: "packet-analysis" },
       ];
       if (sanitizerPermitted(session)) {
-        items.push({ id: "sanitizer", label: "Data sanitizer", href: "?screen=sanitizer", leafId: "sanitizer" });
+        items.push({ id: "sanitizer", label: "Data sanitizer", href: "/m/operations/forensics?tab=sanitizer", leafId: "sanitizer" });
       }
       return items.length > 1 ? items : [];
     }
     case "admin-collection":
       return [
-        { id: "scheduled-jobs", label: "Scheduled jobs", href: "?screen=administration&tab=scheduled-jobs", leafId: "admin-scheduled-jobs" },
-        { id: "event-trigger", label: "Event trigger", href: "?screen=operations&tab=event-trigger", leafId: "operations-event-trigger" },
+        { id: "scheduled-jobs", label: "Scheduled jobs", href: "/admin/collection", leafId: "admin-scheduled-jobs" },
+        { id: "event-trigger", label: "Event trigger", href: "/admin/collection?section=event-trigger", leafId: "operations-event-trigger" },
       ];
     default:
       return [];

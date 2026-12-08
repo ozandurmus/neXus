@@ -51,7 +51,10 @@ describe("assessment page: Export CSV", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
     await waitFor(() => expect(generateReport).toHaveBeenCalledTimes(1));
     expect(generateReport).toHaveBeenCalledWith({ template_id: "ACI-01", assessment_id: ASSESSMENT_ID, projection: "MASKED", format: "CSV" });
-    await waitFor(() => expect(window.location.search).toBe(`?screen=reports&run=${RUN_ID}`));
+    await waitFor(() => {
+      expect(window.location.pathname).toBe("/reports");
+      expect(window.location.search).toBe(`?run=${RUN_ID}`);
+    });
   });
 
   it("follows the raw view only for a session that holds the raw report right", async () => {

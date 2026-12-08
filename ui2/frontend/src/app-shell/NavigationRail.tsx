@@ -44,7 +44,7 @@ import {
   type NavSessionGrants,
 } from "./navModel";
 import { RailFooter } from "./RailFooter";
-import { handleInAppLinkClick, useLocationSearch } from "./urlParams";
+import { handleInAppLinkClick, useLocationPathname, useLocationSearch } from "./urlParams";
 
 /**
  * Modular left navigation rail (OVERWATCH_MODULE_STRUCTURE_CONTRACT.md section 3.2, UI_DESIGN_LANGUAGE_V2.md section 3):
@@ -328,13 +328,14 @@ export function NavigationRail({ active }: { readonly active: ScreenId }) {
 
   const session = useSession();
   const search = useLocationSearch();
-  const routeOwner = resolveRouteOwner(active, search);
-  const activeRailId = activeRailItemId(active, search, session);
+  const pathname = useLocationPathname();
+  const routeOwner = resolveRouteOwner(active, search, pathname);
+  const activeRailId = activeRailItemId(active, search, session, pathname);
 
   const [lastUsed, setLastUsed] = useState<ActiveBusinessModuleId | null>(() => readLastUsedModule());
   useEffect(() => {
     setLastUsed(readLastUsedModule());
-  }, [active, search]);
+  }, [active, pathname, search]);
 
   const switcherModules = visibleSwitcherModules(session);
   const activeBusinessOwner =

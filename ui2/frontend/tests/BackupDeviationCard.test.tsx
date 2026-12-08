@@ -46,7 +46,7 @@ describe("Active major deviations card (2026-10-23)", () => {
   it("links every listed device to its configuration Changes tab", () => {
     render(<MajorDeviationList deviations={deviations} />);
     const tango = screen.getByRole("link", { name: "FW-TANGO-04-M1: open the configuration changes" });
-    expect(tango).toHaveAttribute("href", "?screen=inventory&device_id=d1&tab=configuration&config_tab=changes");
+    expect(tango).toHaveAttribute("href", "/m/inventory/devices?device_id=d1&tab=configuration&config_tab=changes");
     expect(screen.getByRole("link", { name: "FW-ROMEO-01-M1: open the configuration changes" })).toHaveAttribute("href", configChangesHref("d2"));
     const list = document.getElementById("major-deviations")!;
     expect(list.textContent).toContain("Routing");

@@ -67,13 +67,14 @@ const rowOf = (name: string) => screen.getByText(name).closest("tr")!;
 
 describe("Rule object usage: address and menu", () => {
   it.each([
-    ["?screen=offline_analysis", "screen=rule_usage&mode=policy"],
-    ["?screen=offline_analysis&policy_id=p1", "screen=rule_usage&policy_id=p1&mode=policy"],
-    ["?screen=policy&tab=offline&policy_id=p1", "screen=rule_usage&policy_id=p1&mode=policy"],
-    ["?screen=policy&tab=offline-analysis&policy_id=p1", "screen=rule_usage&policy_id=p1&mode=policy"],
-  ])("%s lands on the screen with its parameters kept", (old, home) => {
+    ["?screen=offline_analysis", "?mode=policy"],
+    ["?screen=offline_analysis&policy_id=p1", "?policy_id=p1&mode=policy"],
+    ["?screen=policy&tab=offline&policy_id=p1", "?policy_id=p1&mode=policy"],
+    ["?screen=policy&tab=offline-analysis&policy_id=p1", "?policy_id=p1&mode=policy"],
+  ])("%s lands on the screen with its parameters kept", (old, expectedSearch) => {
     expect(screenFromSearch(old)).toEqual({ screen: "rule_usage", preview: false });
-    expect(window.location.search).toBe(`?${home}`);
+    expect(window.location.pathname).toBe("/m/policy/rule-usage");
+    expect(window.location.search).toBe(expectedSearch);
     expect(activeLeafId("rule_usage", old)).toBe("rule-usage");
   });
 

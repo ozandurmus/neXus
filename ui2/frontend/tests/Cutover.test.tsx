@@ -345,10 +345,10 @@ describe("assessment page (ACI-1, ACI-6)", () => {
     render(<CutoverAssessmentPage assessmentId={ASSESSMENT_ID} back={() => undefined} />);
 
     const tcpLink = await screen.findByRole("link", { name: "Open Trace for this tuple (192.0.2.10 → 198.51.100.20 tcp/22)" });
-    expect(tcpLink).toHaveAttribute("href", "?screen=trace&mode=path#tuple=192.0.2.10,198.51.100.20,tcp,22");
+    expect(tcpLink).toHaveAttribute("href", "/m/policy/trace?mode=path#tuple=192.0.2.10,198.51.100.20,tcp,22");
 
     const udpLink = screen.getByRole("link", { name: "Open Trace for this tuple (192.0.2.20 → 198.51.100.30 UDP/53)" });
-    expect(udpLink).toHaveAttribute("href", "?screen=trace&mode=path#tuple=192.0.2.20,198.51.100.30,udp,53");
+    expect(udpLink).toHaveAttribute("href", "/m/policy/trace?mode=path#tuple=192.0.2.20,198.51.100.30,udp,53");
 
     expect(screen.queryByRole("link", { name: /192\.0\.2\.21/ })).toBeNull();
     expect(screen.getByText("Open Trace for this tuple (192.0.2.21 → 198.51.100.31 icmp/8) · tuple not linkable")).toBeInTheDocument();
@@ -372,7 +372,8 @@ describe("assessment page (ACI-1, ACI-6)", () => {
     const link = await screen.findByRole("link", { name: "Open Trace for this tuple (192.0.2.10 → 198.51.100.20 tcp/22)" });
     fireEvent.click(link);
 
-    expect(window.location.search).toBe("?screen=trace&mode=path");
+    expect(window.location.pathname).toBe("/m/policy/trace");
+    expect(window.location.search).toBe("?mode=path");
     expect(window.location.hash).toBe("#tuple=192.0.2.10,198.51.100.20,tcp,22");
     expect(await screen.findByRole("heading", { name: "Trace" })).toBeInTheDocument();
     expect(screen.getByTestId("path-prefilled-note")).toHaveTextContent("Filled from a link: check the values, then press Evaluate path.");

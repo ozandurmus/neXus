@@ -1,7 +1,7 @@
 import { policyForDeviceHref, shellAdminHref } from "../../contracts/links";
 import { SshHostKeyPanel } from "../../shared-domain/SshHostKeyPanel";
 import { useState, useEffect, useMemo, useRef, useCallback } from "react";
-import { URL_CHANGE_EVENT, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
+import { URL_CHANGE_EVENT, navigateTo, urlParam, useUrlParamSync, writeUrlParams } from "../../app-shell/urlParams";
 import { freshnessOf, inFreshnessBucket } from "../../ui-kit/freshness";
 import Box from "@mui/material/Box";
 import Chip from "@mui/material/Chip";
@@ -1074,11 +1074,30 @@ export function matchesForm(device: Pick<DeviceSummary, "cluster_member_ref" | "
 }
 
 export function InventoryScreen() {
-  const [lifecycleView, setLifecycleView] = useState(() => urlParam("view") === "lifecycle");
-  // The view is part of the address (`?screen=inventory&view=lifecycle`), so it can be bookmarked, the browser's Back
-  // leaves it, and the navigation lights "Lifecycle and security" rather than "Devices" (navigation redesign 2026-11-12).
-  const showLifecycle = (on: boolean) => { setLifecycleView(on); writeUrlParams({ view: on ? "lifecycle" : null }, "push"); };
-  useUrlParamSync("view", useCallback((value: string | null) => setLifecycleView(value === "lifecycle"), []));
+  const isLifecycleAddress = () =>
+    (typeof window !== "undefined" && window.location.pathname === "/m/inventory/lifecycle")
+    || urlParam("view") === "lifecycle";
+  const [lifecycleView, setLifecycleView] = useState(isLifecycleAddress);
+  // The view is part of the address (`/m/inventory/lifecycle` or legacy `?screen=inventory&view=lifecycle`), so it can be
+  // bookmarked, the browser's Back leaves it, and the navigation lights "Lifecycle and security" rather than "Devices".
+  const showLifecycle = (on: boolean) => {
+    setLifecycleView(on);
+    if (typeof window !== "undefined" && window.location.pathname.startsWith("/m/inventory/")) {
+      navigateTo(on ? "/m/inventory/lifecycle" : "/m/inventory/devices", "push");
+    } else {
+      writeUrlParams({ view: on ? "lifecycle" : null }, "push");
+    }
+  };
+  useEffect(() => {
+    const syncLifecycle = () => setLifecycleView(isLifecycleAddress());
+    window.addEventListener("popstate", syncLifecycle);
+    window.addEventListener(URL_CHANGE_EVENT, syncLifecycle);
+    return () => {
+      window.removeEventListener("popstate", syncLifecycle);
+      window.removeEventListener(URL_CHANGE_EVENT, syncLifecycle);
+    };
+  }, []);
+  useUrlParamSync("view", useCallback(() => setLifecycleView(isLifecycleAddress()), []));
   const { data, error, refresh } = useFetchOnMount(
     () => listDevices().then((result) => result.devices ?? []),
     describeApiError,
@@ -1172,6 +1191,8 @@ export function InventoryScreen() {
     const onUrlChange = () => {
       const screen = urlParam("screen");
       if (screen && screen !== "inventory") return;
+      const currentPath = window.location.pathname;
+      if (currentPath !== "/" && currentPath !== "/m/inventory/devices") return;
       const signature = filterUrlSignature();
       if (signature === lastFilterUrlRef.current) return;
       lastFilterUrlRef.current = signature;

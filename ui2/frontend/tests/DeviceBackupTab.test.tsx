@@ -186,7 +186,7 @@ describe("one status word per attempt", () => {
     render(themed(<BackupPanel deviceId="dev-1" />));
     expect(await screen.findByText("Failed · backup receiver credential (backup_receiver) is missing")).toBeInTheDocument();
     const link = screen.getByRole("link", { name: "Administration > Credentials" });
-    expect(link).toHaveAttribute("href", "?screen=administration&tab=registry&section=credentials");
+    expect(link).toHaveAttribute("href", "/admin/registry?section=credentials");
   });
 
   it("surfaces the stage and transport detail for cp_gateway_backup OUTCOME_UNKNOWN", () => {

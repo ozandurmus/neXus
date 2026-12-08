@@ -11,6 +11,7 @@ import { Icon } from "../ui-kit/Icon";
 import { StatePanel, isRestricted, VendorBadge } from "../ui-kit/States";
 import { setListSearchTerm, useListSearchState } from "../ui-kit/listSearch";
 import { NAV_LEAVES, groupOfLeaf, leafLocked, leafShown, type NavSessionGrants } from "./navModel";
+import { rewriteToCanonicalUrl } from "./legacyRoutes";
 import { useSession } from "../auth/SessionContext";
 import { handleInAppLinkClick, navigateTo } from "./urlParams";
 import { globalSearch, listDevices, type DeviceSummary, type GlobalSearchResponse, type IpSearchGroup } from "../auth/adminApi";
@@ -52,18 +53,18 @@ function hits(devices: readonly DeviceSummary[], term: string, session: NavSessi
     if (fields.some((f) => f && String(f).toLowerCase().includes(t))) {
       out.push({ kind: "device", label: d.hostname ?? d.device_id.slice(0, 8), vendor: d.vendor_hint,
         sub: [d.model ?? d.platform_family, d.software_version, d.cluster_member_ref].filter(Boolean).join(" · ") || "Device",
-        href: `?screen=inventory&device_id=${encodeURIComponent(d.device_id)}` });
+        href: `/m/inventory/devices?device_id=${encodeURIComponent(d.device_id)}` });
     }
     if (d.cluster_member_ref && d.cluster_member_ref.toLowerCase().includes(t)) clusters.set(d.cluster_member_ref, d);
     for (const vs of (d.virtual_systems ?? "").split(/[,;\s]+/).filter(Boolean)) {
       if (vs.toLowerCase().includes(t)) {
         out.push({ kind: "vs", label: vs, sub: `Virtual system on ${d.hostname ?? "a device"}`, vendor: d.vendor_hint,
-          href: `?screen=inventory&device_id=${encodeURIComponent(d.device_id)}` });
+          href: `/m/inventory/devices?device_id=${encodeURIComponent(d.device_id)}` });
       }
     }
   }
   for (const [ref, d] of clusters) {
-    out.push({ kind: "cluster", label: ref, sub: "Cluster", vendor: d.vendor_hint, href: `?screen=inventory&cluster_ref=${encodeURIComponent(ref)}` });
+    out.push({ kind: "cluster", label: ref, sub: "Cluster", vendor: d.vendor_hint, href: `/m/inventory/devices?cluster_ref=${encodeURIComponent(ref)}` });
   }
   const seen = new Set<string>();
   return { list: out.filter((h) => (seen.has(h.kind + h.label) ? false : (seen.add(h.kind + h.label), true))).slice(0, 10), moreScreens };
@@ -83,26 +84,36 @@ function emphasis(value: string, term: string) {
   return <>{value.slice(0, at)}<Box component="mark" sx={{ bgcolor: m3.primaryContainer, color: m3.onPrimaryContainer }}>{value.slice(at, at + term.trim().length)}</Box>{value.slice(at + term.trim().length)}</>;
 }
 
+function canonicalSearchHref(rawHref: string): string {
+  try {
+    const parsed = new URL(rawHref, "http://overwatch.local/");
+    return rewriteToCanonicalUrl(parsed.pathname, parsed.search, parsed.hash).href;
+  } catch {
+    return rawHref;
+  }
+}
+
 function grouped(local: readonly Hit[], remote: GlobalSearchResponse | null): DisplayHit[] {
   const out: DisplayHit[] = (remote?.counts ? [] : local).map(h => ({ ...h, group: h.kind === "screen" ? "Screens" : "Devices" }));
   for (const d of remote?.devices ?? []) {
+    const href = canonicalSearchHref(d.href);
     const hit: DisplayHit = { group: "Devices", label: d.name ?? d.device_id.slice(0, 8),
       sub: [d.model, d.software_version, d.cluster, d.management_address, d.serial].filter(Boolean).join(" · "),
-      href: d.href, vendor: d.vendor };
-    const existing = out.findIndex(h => h.href === d.href);
+      href, vendor: d.vendor };
+    const existing = out.findIndex(h => canonicalSearchHref(h.href) === href);
     if (existing < 0) out.push(hit); else out[existing] = hit;
   }
   for (const s of remote?.settings ?? []) out.push({ group: "Settings", label: s.setting,
     sub: [s.device_count && s.device_count > 1 ? `${s.device_count} devices (e.g. ${s.device})` : s.device, s.section, s.value_excerpt].filter(Boolean).join(" · "),
-    href: s.href });
-  for (const e of remote?.evidence ?? []) out.push({ group: "Evidence", label: e.label, sub: e.detail, href: e.href });
+    href: canonicalSearchHref(s.href) });
+  for (const e of remote?.evidence ?? []) out.push({ group: "Evidence", label: e.label, sub: e.detail, href: canonicalSearchHref(e.href) });
   for (const i of remote?.interfaces ?? []) out.push({ group: "Interfaces", label: i.address,
-    sub: [i.device, i.context, i.interface].filter(Boolean).join(" · "), href: i.href });
+    sub: [i.device, i.context, i.interface].filter(Boolean).join(" · "), href: canonicalSearchHref(i.href) });
   for (const r of remote?.routes ?? []) out.push({ group: "Routes", label: r.destination,
     sub: [r.device, r.context, r.route_table, r.next_hop, r.interface, r.protocol,
-      r.default_fallback ? "Default route fallback" : null].filter(Boolean).join(" · "), href: r.href });
+      r.default_fallback ? "Default route fallback" : null].filter(Boolean).join(" · "), href: canonicalSearchHref(r.href) });
   for (const o of remote?.policy_objects ?? []) out.push({ group: "Policy objects", label: o.name,
-    sub: `${o.type} · used in ${o.rule_count} rules`, href: o.href });
+    sub: `${o.type} · used in ${o.rule_count} rules`, href: canonicalSearchHref(o.href) });
   const order = ["Screens", "Devices", "Interfaces", "Routes", "Policy objects", "Settings", "Evidence"];
   return out.sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group));
 }
@@ -236,7 +247,7 @@ export function GlobalSearch({ autoFocus = false }: { readonly autoFocus?: boole
                 </Typography>
               )}
               {group === "Devices" && deviceTotal > 0 && (
-                <Link href={`?screen=inventory&device_search=${encodeURIComponent(term.trim())}`} underline="none" data-see-all-devices
+                <Link href={`/m/inventory/devices?device_search=${encodeURIComponent(term.trim())}`} underline="none" data-see-all-devices
                   onClick={(e) => { if (filtersList) { e.preventDefault(); setOpen(false); } }}
                   sx={{ display: "block", px: 1.5, py: 0.75, fontSize: 13, fontWeight: 600, color: m3.primary, "&:hover": { bgcolor: m3.sc } }}>
                   See all {deviceTotal} {deviceTotal === 1 ? "device" : "devices"}

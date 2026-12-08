@@ -70,7 +70,7 @@ export function DeviceWorkspaceScreen({ deviceId }: { readonly deviceId: string 
     if (!window.confirm("Delete this device and all of its collected records? This cannot be undone.")) return;
     try {
       await deleteDevice(deviceId);
-      navigateTo("?screen=inventory");
+      navigateTo("/m/inventory/devices");
     } catch (err) {
       setDeleteError(describeApiError(err));
     }
@@ -82,7 +82,7 @@ export function DeviceWorkspaceScreen({ deviceId }: { readonly deviceId: string 
       <ScreenHeader
         title="Device Workspace"
         subtitle={device ? device.device_id : "Loading..."}
-        actions={<><M3Button emphasis="outlined" href={policyForDeviceHref(deviceId, { rootRelative: true })}>Open assigned policy</M3Button><M3Button emphasis="outlined" onClick={onDelete}>Delete Device</M3Button><M3Button emphasis="outlined" href="?screen=inventory">Back to Inventory</M3Button></>}
+        actions={<><M3Button emphasis="outlined" href={policyForDeviceHref(deviceId, { rootRelative: true })}>Open assigned policy</M3Button><M3Button emphasis="outlined" onClick={onDelete}>Delete Device</M3Button><M3Button emphasis="outlined" href="/m/inventory/devices">Back to Inventory</M3Button></>}
       />
       <Box sx={{ p: 3, display: "flex", flexDirection: "column", gap: 3, maxWidth: 800 }}>
         {error && (

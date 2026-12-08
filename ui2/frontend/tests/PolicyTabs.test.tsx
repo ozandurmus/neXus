@@ -43,7 +43,7 @@ it("opens the tabs and the Installation section, retains Rules and sends hit fil
   expect(tabs.map(t => t.getAttribute("aria-label"))).toEqual(["Rules & Containers", "Objects", "Hygiene", "Insights", "Changes"]);
   expect(tabs.map(t => t.getAttribute("data-tab-group"))).toEqual(["Browse", "Browse", "Judge", "Judge", "Trace"]);
   // The deep link to Trace > Policy rule lookup, scoped to the open policy.
-  expect(screen.getByRole("link", { name: "Search in this policy" })).toHaveAttribute("href", "?screen=trace&mode=lookup&policy_id=policy-1");
+  expect(screen.getByRole("link", { name: "Search in this policy" })).toHaveAttribute("href", "/m/policy/trace?mode=lookup&policy_id=policy-1");
   fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "No hits recorded (0 hits)" }));
   await waitFor(() => expect(request.mock.calls.some(([url]) => url.includes("hitFilter=never"))).toBe(true));
   fireEvent.mouseDown(screen.getByLabelText("Usage filter")); fireEvent.click(await screen.findByRole("option", { name: "Unused 90 d" }));
@@ -106,7 +106,7 @@ it.each(["Objects", "Installation"] as const)("shows %s empty and incomplete evi
 it("keeps ALL intent distinct from unknown installation and links only matched inventory IDs", async () => {
   const request = mock(installationPage); mount(<PolicyDomainTab tab="Installation" metadata={metadata} policies={[metadata]} />);
   const table = await screen.findByRole("table", { name: "Policy installation" });
-  expect(within(table).getByRole("link", { name: "FW-TANGO-04" })).toHaveAttribute("href", "/?screen=inventory&device_id=device-1");
+  expect(within(table).getByRole("link", { name: "FW-TANGO-04" })).toHaveAttribute("href", "/m/inventory/devices?device_id=device-1");
   expect(within(table).getByText("ALL")).toBeInTheDocument(); expect(within(table).getByText("UNKNOWN")).toBeInTheDocument();
   fireEvent.mouseDown(screen.getByLabelText("Package")); fireEvent.click(await screen.findByRole("option", { name: metadata.name }));
   await waitFor(() => expect(request.mock.calls.at(-1)?.[0]).toContain("policy=policy-1"));
@@ -180,7 +180,7 @@ it("keeps the Changes tab inline, linked to the estate-wide Changes screen, and 
   expect(screen.queryByRole("tab", { name: "Offline analysis" })).toBeNull();
   fireEvent.click(screen.getByRole("tab", { name: "Changes" }));
   expect(await screen.findByText("No rule changes match these filters.")).toBeVisible();
-  expect(screen.getByRole("link", { name: "Changes" })).toHaveAttribute("href", "?screen=changes&view=feed");
+  expect(screen.getByRole("link", { name: "Changes" })).toHaveAttribute("href", "/m/policy/changes?view=feed");
   // The tab is part of the address.
   expect(new URLSearchParams(window.location.search).get("tab")).toBe("changes");
   window.history.replaceState(null, "", "/");

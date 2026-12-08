@@ -1251,7 +1251,7 @@ export function DeviceInventoryPanels({
   const stateFacts = [
     assessed ? complianceFact(complianceFetch.data, { configurationRead: Boolean(configRead?.collected_at), vendor: device.vendor_hint, deviceId: device.device_id }) : null,
     configChangedFact(configRead),
-    backupFact(backupsFetch.data?.backups, device, backupsHref(device.cluster_member_ref ?? device.device_id)),
+    backupFact(backupsFetch.data?.backups, device, backupsHref(device.cluster_member_ref ? { clusterRef: device.cluster_member_ref } : { deviceId: device.device_id })),
     readinessRead && device.cluster_member_ref ? readinessFact(readinessFetch.data, device.cluster_member_ref) : null,
   ];
 
@@ -1301,7 +1301,7 @@ export function DeviceInventoryPanels({
                   {device.cluster_member_ref ? (
                     // The member's way to its parent (roadmap 2.2): the cluster page holds Cluster members, Failover and the side-by-side configuration.
                     <HeaderPillLink title="Open the cluster: its members, failover and the members' configuration side by side"
-                      {...(onOpenCluster ? { onClick: () => onOpenCluster(device.cluster_member_ref!) } : { href: `?screen=inventory&cluster_ref=${encodeURIComponent(device.cluster_member_ref)}` })}>
+                      {...(onOpenCluster ? { onClick: () => onOpenCluster(device.cluster_member_ref!) } : { href: `/m/inventory/devices?cluster_ref=${encodeURIComponent(device.cluster_member_ref)}` })}>
                       {clusterVendorLabel(device.vendor_hint)} · {device.cluster_member_ref}
                     </HeaderPillLink>
                   ) : (
@@ -1577,7 +1577,7 @@ export function ClusterDetailPanels({
   // makes; only a vendor with a configuration read is compared. A failed read makes no claim (no pill).
   const overviewFetch = useFetchOnMount<OverviewView | null>(() => (configuration ? getOverview() : Promise.resolve(null)), () => "Overview unavailable.");
   const labelled = orderedMembers.map((m, i) => ({ id: m.device_id, label: `M${i + 1}`, member: m }));
-  const backupFacts = labelled.map((f) => backupFact(memberReads.backups[f.id], f.member, backupsHref(clusterRef), f.label));
+  const backupFacts = labelled.map((f) => backupFact(memberReads.backups[f.id], f.member, backupsHref({ clusterRef }), f.label));
   const readiness = readinessRead ? readinessFact(readinessFetch.data, clusterRef) : null;
   const clusterFacts = [
     configuration ? clusterComplianceFact(labelled.map((f) => ({ label: f.label, result: memberReads.compliance[f.id] ?? null,

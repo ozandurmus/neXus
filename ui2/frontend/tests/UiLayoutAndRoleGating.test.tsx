@@ -105,7 +105,7 @@ describe("read-only roles see locked controls with a role reason", () => {
     vi.stubGlobal("fetch", vi.fn(() => jsonResponse(200, { devices: [], items: [] })));
     render(as(adminPlanes, <OperationsScreen />));
     const link = await screen.findByRole("link", { name: "Collection schedules" });
-    expect(link).toHaveAttribute("href", "?screen=administration&tab=scheduled-jobs");
+    expect(link).toHaveAttribute("href", "/admin/collection");
     expect(screen.queryByRole("button", { name: /Schedule collection/ })).toBeNull();
   });
 

@@ -173,7 +173,7 @@ describe("the indicator", () => {
 
   it("links to Administration > Platform status only where the session may open it", () => {
     const { unmount } = badge({ state: "degraded", reason: "Synthetic reason." }, true);
-    expect(screen.getByRole("link")).toHaveAttribute("href", "?screen=administration&tab=platform-status");
+    expect(screen.getByRole("link")).toHaveAttribute("href", "/admin/platform-status");
     unmount();
     badge({ state: "degraded", reason: "Synthetic reason." }, false);
     expect(screen.queryByRole("link")).toBeNull();
@@ -181,7 +181,7 @@ describe("the indicator", () => {
   });
 
   it("follows the menu's own checks for the Platform status entry: every signed-in session may open it, no session may not", () => {
-    expect(PLATFORM_STATUS_HREF).toBe("?screen=administration&tab=platform-status");
+    expect(PLATFORM_STATUS_HREF).toBe("/admin/platform-status");
     expect(canOpenPlatformStatus({ permissions: ["Devices"], canReadAdministration: false })).toBe(true);
     expect(canOpenPlatformStatus({ permissions: [], canReadAdministration: false })).toBe(true);
     expect(canOpenPlatformStatus(null)).toBe(false);
@@ -209,7 +209,7 @@ describe("in the rail footer", () => {
     stub({ status: 200, body: HEALTHY });
     bar(true);
     const link = await screen.findByRole("link", { name: /^Overwatch status: OK\./ });
-    expect(link).toHaveAttribute("href", "?screen=administration&tab=platform-status");
+    expect(link).toHaveAttribute("href", "/admin/platform-status");
   });
 
   it("shows down when the read fails", async () => {

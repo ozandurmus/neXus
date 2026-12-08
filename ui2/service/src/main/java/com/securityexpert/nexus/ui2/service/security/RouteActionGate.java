@@ -97,16 +97,12 @@ public final class RouteActionGate {
                 Optional.ofNullable(request.getHeader("X-CSRF-Token")),
                 Optional.ofNullable(request.getHeader("Origin")),
                 actionId,
+                // Module structure step 7 (contract section 6.2 & section 9 row 7): never read untrusted query-string
+                // target_ref (which also avoids spooling multipart bodies before authorization). Only routes whose action
+                // binds a path-segment identifier extract it from the matched path.
                 ActionRegistry.JOB_TRANSCRIPT_READ.equals(actionId)
                         ? Optional.of(path.split("/")[2])
-                        // getParameter can make the servlet container spool a multipart file before authorization.
-                        : ActionRegistry.POLICY_OFFLINE_WRITE.equals(actionId)
-                                || ActionRegistry.CUTOVER_ASSESSMENT_WRITE.equals(actionId)
-                                || ActionRegistry.PACKET_ANALYSIS_RUN.equals(actionId)
-                                || ActionRegistry.DATA_SANITIZE_RUN.equals(actionId)
-                                || ActionRegistry.DATA_SANITIZE_REVERT.equals(actionId)
-                                || ActionRegistry.SCRIPT_WRITE.equals(actionId) ? Optional.empty()
-                        : Optional.ofNullable(request.getParameter("target_ref")),
+                        : Optional.empty(),
                 domainModule);
 
         GateOutcome outcome = gateChain.evaluate(gateRequest, Instant.now());
